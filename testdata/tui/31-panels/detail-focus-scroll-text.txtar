@@ -5,6 +5,10 @@ keys j j j
 frame scrolled
 keys k
 frame up
+keys G k
+frame bottom-up
+keys gg <C-d>
+frame half
 -- config.toml --
 show_sidebar = false
 -- todo.txt --
@@ -27,6 +31,26 @@ Second
 │  1   Second                                                                             ││ k5:epsilon k6:zeta k7:eta k8:theta  │
 │                                                                                         ││ k9:iota k10:kappa                   │
 │                                                                                         ││ ─────────────────────────────────── │
+│                                                                                         ││ …                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
+ N  sort(manual)  x done  <CR> link  <Tab> projects  dd delete  <C-w>1 list                                                 9.9.9
+-- bottom-up --
+┌[1]─"~/todo.txt"─────────────────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
+│  1   Plan the quarterly roadmap review +work @phone k1:alpha k2:beta k3:gamma       mon ││ …                                   │
+│      k4:delta k5:epsilon k6:zeta k7:eta k8:theta k9:iota k10:kappa                      ││ k5     epsilon                      │
+│  1   Second                                                                             ││ k6     zeta                         │
+│                                                                                         ││ k7     eta                          │
+│                                                                                         ││ k8     theta                        │
+│                                                                                         ││ …                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
+ N  sort(manual)  x done  <CR> link  <Tab> projects  dd delete  <C-w>1 list                                                 9.9.9
+-- half --
+┌[1]─"~/todo.txt"─────────────────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
+│  1   Plan the quarterly roadmap review +work @phone k1:alpha k2:beta k3:gamma       mon ││ …                                   │
+│      k4:delta k5:epsilon k6:zeta k7:eta k8:theta k9:iota k10:kappa                      ││ k5:epsilon k6:zeta k7:eta k8:theta  │
+│  1   Second                                                                             ││ k9:iota k10:kappa                   │
+│                                                                                         ││ ─────────────────────────────────── │
+│                                                                                         ││ state  todo                         │
 │                                                                                         ││ …                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
  N  sort(manual)  x done  <CR> link  <Tab> projects  dd delete  <C-w>1 list                                                 9.9.9
