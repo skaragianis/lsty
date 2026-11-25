@@ -3,6 +3,12 @@ start
 dragon "B" "D"
 frame frame
 bg frame-bg
+keys <Esc>
+down 8 2
+move 8 4
+move 8 2
+up 8 2
+status ^ V  .* 2\|6│1 
 -- config.toml --
 show_sidebar = false
 show_detail = false

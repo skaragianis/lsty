@@ -1,7 +1,12 @@
 size 130 30
 start
-clickon "+work   2/2"
+down 4 2
+move 5 2
+up 5 2
 tick 50ms
+down 4 16
+up 4 8
+status  x done
 keys j
 frame frame
 bg frame-bg

@@ -13,6 +13,13 @@ click 10 1
 keys t
 frame clicks-end-the-window
 file todo.txt call-new-claim
+write todo.txt todo.txt
+event
+tick 50ms
+keys gg t
+rightclick 10 1
+keys t
+file todo.txt call-new-claim
 -- config.toml --
 show_sidebar = false
 show_detail = false
