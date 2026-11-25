@@ -1,6 +1,7 @@
 size 130 30
 start
 wheel down 2 5
+wheel down 2 26
 frame frame
 bg frame-bg
 -- config.toml --
@@ -72,9 +73,9 @@ Task 40 +proj40
 ├[4]─Contexts─┤│ 21   Task 22 +proj22                                                                                            │
 │             ││ 22   Task 23 +proj23                                                                                            │
 ├[5]─Filters──┤│ 23   Task 24 +proj24                                                                                            │
-│ [x] Done    ││ 24   Task 25 +proj25                                                                                            │
-│ [ ] Later   ││ 25   Task 26 +proj26                                                                                            │
-│ [x] Blocked ││ 26   Task 27 +proj27                                                                                            │
+│ [ ] Archive ││ 24   Task 25 +proj25                                                                                            │
+│ ─────────── ││ 25   Task 26 +proj26                                                                                            │
+│ Today       ││ 26   Task 27 +proj27                                                                                            │
 └─────────────┘└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help                       1|40  9.9.9
 -- frame-bg --
