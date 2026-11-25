@@ -8,6 +8,7 @@ use std::{
 use lsty_core::{config::Config, errs::lossy_path, list::SortField};
 
 use crate::{
+    layout::cells,
     model::Model,
     session::keep,
     store::{Folds, Saved, Store, save},
@@ -387,20 +388,26 @@ fn a_folder_failure_names_the_folder_that_failed() {
 
 #[test]
 fn a_fold_by_the_mouse_is_kept_like_one_by_key() {
-    let dir = workdir(LIST);
+    let dir = workdir("A +work @home.desk\nB +work.acme @home.lab\n");
     let mut model = model_in(dir.path(), Config::default());
-    let screen = screen(&model, 80, 24);
-    let at = screen.iter().enumerate().find_map(|(y, line)| {
-        let before = line.split_once('▾')?.0;
-        Some((before.chars().count(), y))
-    });
-    let Some((x, y)) = at else {
-        panic!("no node to fold in {screen:?}");
-    };
-    click(&mut model, crate::layout::cells(x), crate::layout::cells(y));
+    // The node of the projects, then the one of the contexts.
+    for _ in 0..2 {
+        let screen = screen(&model, 80, 24);
+        let at = screen.iter().enumerate().find_map(|(y, line)| {
+            let before = line.split_once('▾')?.0;
+            Some((before.chars().count(), y))
+        });
+        let Some((x, y)) = at else {
+            panic!("no node to fold in {screen:?}");
+        };
+        click(&mut model, cells(x), cells(y));
+    }
     let folds = state_of(dir.path()).join("folds.toml");
     let text = fs::read_to_string(folds).unwrap_or_default();
-    assert!(text.contains("\"work\""), "{text}");
+    assert!(
+        text.contains("\"work\"") && text.contains("\"home\""),
+        "{text}"
+    );
 }
 
 #[test]

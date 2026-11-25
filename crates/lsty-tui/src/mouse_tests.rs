@@ -339,9 +339,14 @@ fn the_wheel_does_nothing_over_the_status_line_or_a_closed_input() {
     let (_dir, mut model) = workdir_model(&long_list(100), alone());
     wheel(&mut model, false, 10, 23);
     assert_eq!(model.top, 0);
-    press(&mut model, ":");
-    wheel(&mut model, false, 10, 5);
-    assert_eq!(model.top, 0);
+    // The `:` line, the theme picker and the field each keep the wheel
+    // from the list.
+    for open in [":", ":theme<CR>", "a"] {
+        keys(&mut model, open);
+        wheel(&mut model, false, 10, 5);
+        assert_eq!(model.top, 0, "{open}");
+        keys(&mut model, "<Esc>");
+    }
 }
 
 #[test]
