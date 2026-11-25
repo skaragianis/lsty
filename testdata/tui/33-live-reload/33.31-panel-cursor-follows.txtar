@@ -7,6 +7,9 @@ write todo.txt next
 tick 50ms
 frame after
 bg after_cursor
+write todo.txt longer
+tick 50ms
+frame wider
 -- todo.txt --
 A +w
 B +x
@@ -14,6 +17,10 @@ C +y
 -- next --
 A +w
 B
+C +y
+-- longer --
+A +w
+B +a-longer-project
 C +y
 -- before --
 ┌[3]─Projects─┐┌[1]─"~/todo.txt"───────────────────────────────────────────────────────────────────┐
@@ -67,3 +74,16 @@ GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG
 ....................................................................................................
 ....................................................................................................
 GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG
+-- wider --
+┌[3]─Projects───────────┐┌[1]─"~/todo.txt"─────────────────────────────────────────────────────────┐
+│ +a-longer-project  1/1││  1   A +w                                                               │
+│ +w                 1/1││  1   B +a-longer-project                                                │
+│ +y                 1/1││  2   C +y                                                               │
+├[4]─Contexts───────────┤└─────────────────────────────────────────────────────────────────────────┘
+│                       │┌[2]─Detail───────────────────────────────────────────────────────────────┐
+├[5]─Filters────────────┤│ A +w                                                                    │
+│ [x] Done              ││ ─────────────────────────────────────────────────────────────────────── │
+│ [ ] Later             ││ state  todo                                                             │
+│ [x] Blocked           ││ nr     1                                                                │
+└───────────────────────┘└─────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  x filter  <CR> list  <Tab> next  h fold  l unfold                           9.9.9
