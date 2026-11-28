@@ -20,7 +20,8 @@ pub use counts::Count;
 pub(crate) use ids::no_task;
 pub use load::load;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};
-pub use sort::SortField;
+
+pub use crate::sortfield::SortField;
 
 #[cfg(test)]
 mod build_tests;

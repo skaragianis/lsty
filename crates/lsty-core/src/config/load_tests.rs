@@ -8,7 +8,7 @@ use super::{
     Config, DetailPosition, Filter, Hidden, LineNumbers, Paths, Value,
     Warning, find_paths, is_option, layer_project, load, set,
 };
-use crate::todotxt::Priority;
+use crate::{sortfield::SortField, todotxt::Priority};
 
 fn paths_for(file: &Path) -> Paths {
     Paths {
@@ -63,6 +63,7 @@ fn defaults() {
         priority_range: letter('D'),
         upcoming_days: 7,
         hidden_tasks: vec![Hidden::Later, Hidden::Archive, Hidden::Done],
+        sort: SortField::File,
         show_sidebar: true,
         sidebar_min_width: 80,
         show_detail: true,
@@ -99,6 +100,7 @@ default_priority = "c"
 priority_range = "F"
 upcoming_days = 3
 hidden_tasks = ["blocked", "done"]
+sort = "due"
 show_sidebar = false
 sidebar_min_width = 0
 show_detail = false
@@ -138,6 +140,7 @@ fn every_option_is_read() {
         priority_range: letter('F'),
         upcoming_days: 3,
         hidden_tasks: vec![Hidden::Blocked, Hidden::Done],
+        sort: SortField::Due,
         show_sidebar: false,
         sidebar_min_width: 0,
         show_detail: false,
@@ -311,6 +314,13 @@ const WARNINGS: &[WarningRow] = &[
         &[r#"detail_position: "left" is not one of right, bottom"#],
     ),
     (
+        "sort",
+        r#"sort = "size""#,
+        &[
+            r#"sort: "size" is not one of manual, file, priority, due, created, alpha, done"#,
+        ],
+    ),
+    (
         "07.13 hidden tasks",
         r#"hidden_tasks = ["later", "foo", "done", "later"]"#,
         &[r#"hidden_tasks: unknown value "foo""#],
@@ -439,6 +449,9 @@ fn line_numbers(c: &Config) -> String {
 fn detail_position(c: &Config) -> String {
     c.detail_position.as_str().into()
 }
+fn sort(c: &Config) -> String {
+    c.sort.as_str().into()
+}
 fn hidden(c: &Config) -> String {
     c.hidden_tasks
         .iter()
@@ -515,6 +528,9 @@ const VALUES: &[ValueRow] = &[
         "hybrid",
         1,
     ),
+    ("sort default kept", r#"sort = "size""#, sort, "manual", 1),
+    ("sort alpha", r#"sort = "alpha""#, sort, "alpha", 0),
+    ("sort file", r#"sort = "file""#, sort, "manual", 0),
     (
         "detail position default kept",
         r#"detail_position = "left""#,
@@ -988,6 +1004,7 @@ fn the_readme_lists_every_option_once_with_its_default() {
         priority_range,
         upcoming_days,
         hidden_tasks,
+        sort,
         show_sidebar,
         sidebar_min_width,
         show_detail,
