@@ -1,6 +1,7 @@
 //! `lsty completions SHELL`: a short script that hands the line to
-//! `lsty completions complete -- ALIAS WORD… CURRENT` and offers what comes
-//! back, so the rules of the command line live here and not in each shell.
+//! `lsty completions complete -- ALIAS WORD… CURRENT` (bash: `complete-line
+//! -- ALIAS LINE`) and offers what comes back, so the rules of the command
+//! line live here and not in each shell.
 //!
 //! The answer is one candidate per line, `word` or `word<TAB>description`;
 //! a first line `:files` asks the shell for file names. Whatever the line
@@ -17,24 +18,25 @@ use crate::{
     commands::{Bare, COMMAND, COMMANDS},
     env::Env,
     output::Output,
-    parse::{CONFIG_SHORT, Opt, Parsed, Scope, Takes, needs, parse, too_many},
+    parse::{CONFIG_SHORT, Last, Opt, Parsed, Scope, needs, parse, too_many},
     tty::ColorMode,
 };
 
 /// The word of `completions` that asks for candidates.
 const ASK: &str = "complete";
+/// The question that carries the line itself, for a shell that breaks the
+/// words of the line at more than blanks.
+const ASK_LINE: &str = "complete-line";
+
+/// The same question, for a shell that matches the rows itself: they are
+/// not kept by the word under the cursor.
+const ASK_TEXT: &str = "complete-text";
 
 /// The line that asks the shell for file names, then the text of the word
 /// in front of the name.
 const FILES: &str = ":files";
 
 type Rows = Vec<Vec<u8>>;
-
-/// The option of a `--name` that takes the next word.
-fn valued(token: &str) -> Option<Opt> {
-    let opt = Opt::from_name(token.strip_prefix("--")?)?;
-    (opt.takes() == Takes::Value).then_some(opt)
-}
 
 /// The words a value can be, for the options that have a fixed set.
 fn values(opt: Opt) -> Option<Vec<String>> {
@@ -49,63 +51,135 @@ fn values(opt: Opt) -> Option<Vec<String>> {
     }
 }
 
-/// The words of a line of shell text, one level of quotes removed.
-fn split(text: &str) -> Vec<String> {
-    let (mut words, mut word, mut quote, mut live) =
-        (Vec::new(), String::new(), None, false);
-    for c in text.chars() {
-        match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), c) => word.push(c),
-            (None, '"' | '\'') => (quote, live) = (Some(c), true),
-            (None, c) if c.is_whitespace() => {
-                if std::mem::take(&mut live) {
-                    words.push(std::mem::take(&mut word));
-                }
+/// What a backslash inside double quotes escapes.
+const ESC: &str = "$`\"\\\n";
+
+/// The words of a line of shell text, one level of quotes and backslashes
+/// removed, and the word still open at its end, if any. A backslash
+/// escapes any character outside quotes, but inside double quotes only
+/// those that `"` leaves special, and not at all inside single quotes;
+/// a backslash and newline vanish outside single quotes. A
+/// `~` the shell would expand, at the start of a word or after the `=` of
+/// `NAME=`, becomes `home`.
+fn lex(text: &str, home: Option<&str>) -> (Vec<Tok>, Option<Tok>) {
+    let (mut words, mut open) = (Vec::new(), None::<String>);
+    let (mut quote, mut escaped, mut mark, mut cut) =
+        (None, false, None, None);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        let rest = chars.as_str();
+        let skip = continued(quote, escaped, c, rest);
+        let bare = (quote, escaped, c) == (None, false, '~');
+        let (at, fresh) =
+            (open.as_ref().map_or(0, String::len), open.is_none());
+        mark =
+            mark.or_else(|| (bare && tilde_ends(rest)).then_some((at, fresh)));
+        let kept;
+        (quote, escaped, kept) = match (quote, escaped, c) {
+            _ if skip => {
+                chars.next();
+                continue;
             }
-            (None, c) => {
-                word.push(c);
-                live = true;
+            (None, false, c) if c.is_whitespace() => {
+                words.extend(
+                    open.take()
+                        .map(|w| expand(home, w, mark.take(), cut.take())),
+                );
+                continue;
             }
-        }
+            (Some('"'), true, c) if !ESC.contains(c) => {
+                open.get_or_insert_default().push('\\');
+                (quote, false, Some(c))
+            }
+            (None | Some('"'), false, '\\') => (quote, true, None),
+            (None, false, '"' | '\'') => (Some(c), false, None),
+            (Some(q), false, c) if c == q => (None, false, None),
+            (_, _, c) => (quote, false, Some(c)),
+        };
+        let word = open.get_or_insert_default();
+        word.extend(kept);
+        let quoted = (quote, escaped) != (None, false);
+        cut = cut.or_else(|| quoted.then_some(word.len()));
     }
-    if live {
-        words.push(word);
-    }
-    words
+    (words, open.map(|w| expand(home, w, mark, cut)))
 }
 
-/// A word of the line without the quotes around it.
-fn unquote(word: &str) -> &str {
-    ['"', '\'']
-        .iter()
-        .find_map(|&q| word.strip_prefix(q)?.strip_suffix(q))
-        .unwrap_or(word)
+/// Whether `c` and the next character are a backslash and newline the
+/// shell drops: outside single quotes, and not itself escaped.
+fn continued(quote: Option<char>, escaped: bool, c: char, rest: &str) -> bool {
+    let next = rest.chars().next();
+    (quote != Some('\''), escaped, c, next) == (true, false, '\\', Some('\n'))
+}
+
+/// Whether a `~` is a whole tilde prefix: what follows it, past any
+/// dropped continuation, is nothing, a `/` or a blank.
+fn tilde_ends(rest: &str) -> bool {
+    let next = rest.trim_start_matches("\\\n").chars().next();
+    next.is_none_or(|n| n == '/' || n.is_whitespace())
+}
+
+/// A word of shell text, and the length of its `NAME` when it is `NAME=…`.
+type Tok = (String, Option<usize>);
+
+/// `word` with its `~` at `mark` (the offset of the first unquoted `~` that
+/// ends the word or is followed by `/`, and whether it began the word)
+/// written out, when it starts the word or the value of a `NAME=`; `cut`
+/// is where its first quote or backslash began.
+fn expand(
+    home: Option<&str>,
+    word: String,
+    mark: Option<(usize, bool)>,
+    cut: Option<usize>,
+) -> Tok {
+    let plain = cut.unwrap_or(usize::MAX);
+    let name = assignment(&word, plain).map(|(k, _)| k.len());
+    let word = match mark {
+        Some((at, fresh)) if fresh || name.is_some_and(|n| n + 1 == at) => {
+            format!("{}{}", &word[..at], tilde(home, &word[at..]))
+        }
+        _ => word,
+    };
+    (word, name)
+}
+
+/// `NAME` and the value of a word that is `NAME=value`, its name and `=`
+/// within the first `plain` characters.
+fn assignment(word: &str, plain: usize) -> Option<(&str, &str)> {
+    let (name, value) = word.split_once('=')?;
+    (name.len() < plain).then_some(())?;
+    let mut chars = name.chars();
+    chars.next().filter(|c| c.is_alphabetic() || *c == '_')?;
+    chars
+        .all(|c| c.is_alphanumeric() || c == '_')
+        .then_some((name, value))
 }
 
 /// `~` and `~/…` the way the shell would have written them.
-fn tilde(env: &Env<'_>, path: &str) -> String {
-    let home = env.home.as_deref().and_then(Path::to_str);
-    match (path.strip_prefix('~'), home) {
+fn tilde(home: Option<&str>, word: &str) -> String {
+    match (word.strip_prefix('~'), home) {
         (Some(rest), Some(home))
             if rest.is_empty() || rest.starts_with('/') =>
         {
             format!("{home}{rest}")
         }
-        _ => path.to_owned(),
+        _ => word.to_owned(),
     }
 }
 
-/// The lines `lsty ARGS` prints, run in this process; nothing when it
-/// fails.
-fn run_lines(env: &Env<'_>, args: &[String]) -> Rows {
+/// The lines `lsty ARGS` prints, run in this process with the variables
+/// `set` on top of the environment's; nothing when it fails.
+fn run_lines(env: &Env<'_>, set: &[Var], args: Vec<OsString>) -> Rows {
     let (mut stdout, mut stderr) = (Vec::new(), io::sink());
+    let vars = |name: &str| {
+        let set = set.iter().rfind(|(k, _)| k == name);
+        set.map(|(_, v)| v.into()).or_else(|| (env.vars)(name))
+    };
     let sub = Env {
-        args: args.iter().map(OsString::from).collect(),
+        args,
         stdin: &mut io::empty(),
         stdout: &mut stdout,
         stderr: &mut stderr,
-        vars: env.vars,
+        vars: &vars,
         cwd: env.cwd.clone(),
         home: env.home.clone(),
         is_tty: [false; 3],
@@ -128,13 +202,12 @@ fn run_lines(env: &Env<'_>, args: &[String]) -> Rows {
         .collect()
 }
 
-/// The names of the projects or contexts (`list` is the command that lists
-/// them) of the file the line would use.
-fn names_of(env: &Env<'_>, line: &Parsed, list: &str) -> Rows {
-    let mut args = Vec::new();
-    let mut pass = |flag: &str, value: &str| {
-        args.extend([flag.to_owned(), tilde(env, value)]);
-    };
+/// The projects or contexts, of the file the line would use.
+fn names_of(env: &Env<'_>, line: &Line, names: Names) -> Rows {
+    let mut args: Vec<OsString> = Vec::new();
+    let mut pass =
+        |flag: &str, value: &str| args.extend([flag, value].map(Into::into));
+    let Line { parsed: line, set } = line;
     if let Some(file) = line.opts.first(Opt::File) {
         pass("--file", file);
     }
@@ -142,18 +215,16 @@ fn names_of(env: &Env<'_>, line: &Parsed, list: &str) -> Rows {
         pass(&format!("-{CONFIG_SHORT}"), config);
     }
     if line.opts.has(Opt::NoConfig) {
-        args.push("--no-config".to_owned());
+        args.push("--no-config".into());
     }
-    args.push(list.to_owned());
-    run_lines(env, &args)
-}
-
-/// A row for each word, with `pre` in front.
-fn rows(pre: &str, words: impl IntoIterator<Item = String>) -> Rows {
-    words
-        .into_iter()
-        .map(|w| format!("{pre}{w}").into_bytes())
-        .collect()
+    args.push(
+        match names {
+            Names::Projects => "listproj",
+            Names::Contexts => "listcon",
+        }
+        .into(),
+    );
+    run_lines(env, set, args)
 }
 
 /// A row for each name, with its sentence.
@@ -162,19 +233,38 @@ fn described<'a>(names: impl IntoIterator<Item = (String, &'a str)>) -> Rows {
     names.into_iter().map(|n| row(n).into_bytes()).collect()
 }
 
-/// The line before the cursor as the parser reads it: what the alias
-/// stands for, then the words typed.
-fn line_tokens(alias: &str, before: &[String]) -> Vec<String> {
-    let aliased = split(alias).into_iter().skip_while(|w| w.contains('='));
-    let typed = before.iter().map(|w| unquote(w).into());
-    let mut tokens: Vec<String> = Vec::new();
-    for word in aliased.skip(1).chain(typed) {
-        // a shell that breaks a word at `=` hands the `=` on as a word
-        let attached = tokens.last().is_some_and(|t| valued(t).is_some());
-        if word != "=" || !attached {
-            tokens.push(word);
-        }
-    }
+/// A variable the shell sets for one command: `NAME=value`.
+type Var = (String, String);
+
+/// A line as the parser reads it, with the variables its alias sets.
+struct Line {
+    parsed: Parsed,
+    set: Vec<Var>,
+}
+
+/// The line as the parser reads it: what the alias stands for, then the
+/// words typed before the cursor and the word under it. The alias's
+/// leading `NAME=value` words are the variables of the line, their values
+/// taken as written.
+fn read_line(
+    home: Option<&str>,
+    alias: &str,
+    before: &[String],
+    current: &str,
+) -> Line {
+    let (words, open) = lex(alias, home);
+    let aliased: Vec<Tok> = words.into_iter().chain(open).collect();
+    let var = |(w, name): &Tok| {
+        name.map(|n| (w[..n].to_owned(), w[n + 1..].to_owned()))
+    };
+    let set: Vec<Var> = aliased.iter().map_while(var).collect();
+    let lead = set.len();
+    let typed = before.iter().cloned();
+    // the words that run the program, `command lsty`, are not its arguments
+    let wrapper = |t: &Tok| t.0 == "command";
+    let program = aliased.into_iter().skip(lead).skip_while(wrapper);
+    let rest = program.skip(1).map(|t| t.0);
+    let mut tokens: Vec<String> = rest.chain(typed).collect();
     // `command` hides the command after it; the options before the
     // command word are the same
     while let Some((n, c)) = (1..=tokens.len())
@@ -183,31 +273,67 @@ fn line_tokens(alias: &str, before: &[String]) -> Vec<String> {
     {
         tokens.remove(n - 1);
     }
-    tokens
+    tokens.push(current.to_owned());
+    Line {
+        parsed: parse(&tokens).0,
+        set,
+    }
 }
 
-/// What the word under the cursor is the value of: a file when the parser
-/// takes it for the config file of todo.sh, else the option before it.
-/// With the text in front of the value (`--sort=`, `-d`) and the value.
-fn value_of<'a>(
-    current: &'a str,
-    tokens: &[String],
-    line: &Parsed,
-) -> (Option<Opt>, &'a str, &'a str) {
-    let (stem, rest) = current.split_once('=').unwrap_or(("", current));
-    if let Some(opt) = valued(stem) {
-        return (Some(opt), &current[..=stem.len()], rest);
+/// Which names a word starting with `+` or `@` can be.
+#[derive(Clone, Copy)]
+enum Names {
+    Projects,
+    Contexts,
+}
+
+/// What the word under the cursor is, by the parser's reading of the line.
+enum Word<'a> {
+    /// A file name, after the text that is not part of it.
+    Files(&'a str),
+    /// One of the words a value can be, each after the text in front.
+    Fixed(Vec<String>, &'a str),
+    /// Projects or contexts, after the text in front.
+    Name(Names, &'a str),
+    Flag,
+    Command,
+    Text,
+}
+
+/// Reads the word under the cursor from what the parser made of it: the
+/// value of an option or of `-d` (a file), else a name, an option, a
+/// command or text.
+fn word<'a>(current: &'a str, line: &Parsed) -> Word<'a> {
+    let value = |opt, n: usize| {
+        let (pre, rest) = current.split_at(n);
+        match (opt, values(opt)) {
+            (Opt::File, _) => Word::Files(pre),
+            (_, Some(words)) => Word::Fixed(words, pre),
+            _ => name(pre, rest).unwrap_or(Word::Text),
+        }
+    };
+    match line.last {
+        Last::Opt(opt, n) if line.command.is_none_or(|c| c.takes(opt)) => {
+            value(opt, n)
+        }
+        Last::Config(n) => Word::Files(&current[..n]),
+        Last::Flag => Word::Flag,
+        Last::Word if line.command.is_none() || line.args.is_empty() => {
+            name("", current).unwrap_or(Word::Command)
+        }
+        Last::Word => name("", current).unwrap_or(Word::Text),
+        Last::Text | Last::Opt(..) => Word::Text,
     }
-    let with = [tokens, &[current.to_owned()]].concat();
-    let config = parse(&with)
-        .0
-        .config
-        .filter(|f| line.config.as_ref() != Some(f));
-    if let Some(pre) = config.and_then(|f| current.strip_suffix(&f)) {
-        return (Some(Opt::File), pre, current);
-    }
-    let prev = tokens.last().and_then(|t| valued(t));
-    (prev, "", current)
+}
+
+/// A project or context, when `rest` starts like one, after `pre`.
+fn name<'a>(pre: &'a str, rest: &str) -> Option<Word<'a>> {
+    let names = match rest.chars().next()? {
+        '+' => Names::Projects,
+        '@' => Names::Contexts,
+        _ => return None,
+    };
+    Some(Word::Name(names, pre))
 }
 
 /// The options the line takes.
@@ -227,82 +353,67 @@ fn options(line: &Parsed) -> Rows {
     described(named)
 }
 
-/// What to offer for `words`: the line before the cursor, and the word
-/// under it last. `alias` is what the shell has the first word stand for.
-fn offers(env: &Env<'_>, alias: &str, words: &[String]) -> Rows {
-    let Some((current, before)) = words.split_last() else {
-        return Rows::new();
-    };
-    let tokens = line_tokens(alias, before);
-    let line = parse(&tokens).0;
-    let (opt, pre, rest) = value_of(current, &tokens, &line);
-    if opt == Some(Opt::File) {
-        return vec![format!("{FILES}\t{pre}").into()];
-    }
-    if let Some(words) = opt.and_then(values) {
-        return rows(pre, words);
-    }
-    let list = match rest.chars().next() {
-        Some('+') => Some("listproj"),
-        Some('@') => Some("listcon"),
-        _ => None,
-    };
-    if let Some(list) = list {
-        let found = names_of(env, &line, list);
-        return found
-            .into_iter()
-            .map(|n| [pre.as_bytes(), &n].concat())
-            .collect();
-    }
-    match line.command {
-        _ if opt.is_some() => Rows::new(),
-        _ if current.starts_with('-') => options(&line),
-        None => {
-            described(COMMANDS.iter().flat_map(|c| {
+/// What to offer for the word under the cursor, the last of `line`. With
+/// `filter`, only the rows that start with that word.
+fn offers(env: &Env<'_>, line: &Line, current: &str, filter: bool) -> Rows {
+    let mut rows =
+        match word(current, &line.parsed) {
+            Word::Files(pre) => return vec![format!("{FILES}\t{pre}").into()],
+            Word::Fixed(words, pre) => {
+                words.iter().map(|w| format!("{pre}{w}").into()).collect()
+            }
+            Word::Name(names, pre) => names_of(env, line, names)
+                .into_iter()
+                .map(|n| [pre.as_bytes(), &n].concat())
+                .collect(),
+            Word::Flag => options(&line.parsed),
+            Word::Command => described(COMMANDS.iter().flat_map(|c| {
                 c.names().map(|name| (name.to_owned(), c.about))
-            }))
-        }
-        Some(_) => Rows::new(),
+            })),
+            Word::Text => Rows::new(),
+        };
+    if filter {
+        rows.retain(|r| r.starts_with(current.as_bytes()));
     }
+    rows
 }
 
 /// What `-d` does.
 const CONFIG_ABOUT: &str = "use this config file of todo.sh";
 
 const BASH: &str = r#"_lsty() {
-    local cur=${COMP_WORDS[COMP_CWORD]} n=$COMP_CWORD pre= als= w q
-    if [[ $cur == = ]]; then
-        cur= pre=${COMP_WORDS[n-1]}=
-        ((n--))
-    elif [[ ${COMP_WORDS[n-1]} == = ]]; then
-        pre=${COMP_WORDS[n-2]}=
-        ((n -= 2))
-    fi
-    ((BASH_VERSINFO[0] > 3)) && als=${BASH_ALIASES[${COMP_WORDS[0]}]}
+    local line=${COMP_LINE:0:COMP_POINT} cur=$2 als= w x q pre y
+    pre=${line%"$cur"} pre=${pre##*[[:space:]]} pre=${pre//[\\\"\']}
+    ((BASH_VERSINFO[0] > 3)) && als=${BASH_ALIASES[$1]}
     while IFS=$'\t' read -r w x; do
         if [[ $w == :files ]]; then
             compopt -o filenames 2>/dev/null
-            x=${x#"$pre"}
-            while IFS= read -r w; do [[ -n $x && -d $w ]] && { w+=/; compopt -o nospace 2>/dev/null; }; COMPREPLY+=("$x$w"); done < <(compgen -f -- "${cur#"$x"}")
-        elif [[ $w == "$pre$cur"* ]]; then
+            y=${pre#"$x"} x=${x:${#pre}}
+            while IFS= read -r w; do [[ -n $x && -d $w ]] && { w+=/; compopt -o nospace 2>/dev/null; }; COMPREPLY+=("$x${w#"$y"}"); done < <(compgen -f -- "$y${cur#"$x"}")
+        else
             printf -v q %q "${w#"$pre"}"
             COMPREPLY+=("$q")
         fi
-    done < <(lsty completions complete -- "$als" "${COMP_WORDS[@]:1:n-1}" "$pre$cur" 2>/dev/null)
+    done < <(lsty completions complete-line -- "$als" "$line" 2>/dev/null)
 }
 complete -F _lsty lsty"#;
 
 const ZSH: &str = r#"#compdef lsty
 
 _lsty() {
-    local -a offers
-    offers=(${(f)"$(lsty completions complete -- "$aliases[$words[1]]" "${(@Q)words[2,CURRENT-1]}" "$words[CURRENT]" 2>/dev/null)"})
-    compset -P '--[^=]#='
+    local -a offers typed
+    local w
+    for w in "${(@)words[1,CURRENT-1]}"; do
+        [[ $w == \$\'* ]] && w=${(qq)${(Q)w}}
+        typed+=("$w")
+    done
+    offers=(${(f)"$(lsty completions complete-text -- "$aliases[$words[1]]" "${(j: :)typed} $words[CURRENT]" 2>/dev/null)"})
     if [[ $offers[1] == :files* ]]; then
         compset -P "${offers[1]#*$'\t'}"
         _files
         return
     fi
+    compset -P '--[^=]#='
     offers=("${(@)${(@)${(@)offers#$IPREFIX}//\\/\\\\}//:/\\:}")
     offers=("${(@)offers/$'\t'/:}")
     _describe -t offers lsty offers
@@ -318,7 +429,7 @@ const FISH: &str = r#"complete -c lsty -f
 function __lsty_offers
     set -l o (lsty completions complete -- "" (commandline -opc)[2..] (commandline -ct) 2>/dev/null)
     set -l p (string match -r -g "^:files\t(.*)" -- $o[1]); or begin; string join \n -- $o; return; end
-    __fish_complete_path (string sub -s (math (string length -- "$p") + 1) -- (commandline -ct)) | string replace -r '^' -- "$p"
+    __fish_complete_path (string sub -s (math (string length -- "$p") + 1) -- (commandline -ct) | string replace -a = '\=') | string replace -r '^' -- "$p"
 end
 complete -c lsty -a '(__lsty_offers)'"#;
 
@@ -326,22 +437,39 @@ complete -c lsty -a '(__lsty_offers)'"#;
 const SHELLS: [(&str, &str); 3] =
     [("bash", BASH), ("zsh", ZSH), ("fish", FISH)];
 
-/// `lsty completions SHELL`, and the question the stubs ask.
-pub(crate) fn completions(bare: &mut Bare<'_, '_>) -> Result<Output> {
-    if let [ask, alias, words @ ..] = bare.parsed.args.as_slice()
-        && ask == ASK
-    {
-        return Ok(Output {
-            lines: offers(bare.env, alias, words),
-            ..Output::default()
-        });
+/// The rows for the question a stub asks, or `None` when `args` ask for a
+/// script. A line the shell broke only at blanks is lexed here, and the
+/// rows kept are the ones that start with the word under the cursor as it
+/// stands once the quotes are gone.
+fn answer(env: &Env<'_>, args: &[String]) -> Option<Rows> {
+    let home = env.home.as_deref().and_then(Path::to_str);
+    match args {
+        [ask, alias, before @ .., current] if ask == ASK => {
+            // the stub took the quotes off, so a quoted `~` cannot be told
+            // from a bare one: every `~` is expanded
+            let typed: Vec<String> =
+                before.iter().map(|w| tilde(home, w)).collect();
+            let current = lex(current, home).1.unwrap_or_default().0;
+            let line = read_line(home, alias, &typed, &current);
+            Some(offers(env, &line, &current, false))
+        }
+        [ask, _] if ask == ASK => Some(Rows::new()),
+        [ask, alias, line] if [ASK_LINE, ASK_TEXT].contains(&ask.as_str()) => {
+            let (before, open) = lex(line, home);
+            let before: Vec<String> =
+                before.into_iter().skip(1).map(|t| t.0).collect();
+            let current = open.unwrap_or_default().0;
+            let line = read_line(home, alias, &before, &current);
+            Some(offers(env, &line, &current, ask == ASK_LINE))
+        }
+        _ => None,
     }
-    let [shell] = bare.parsed.args.as_slice() else {
-        return Err(if bare.parsed.args.is_empty() {
-            needs()
-        } else {
-            too_many()
-        });
+}
+
+/// The stub of the shell `args` names.
+fn script(args: &[String]) -> Result<Output> {
+    let [shell] = args else {
+        return Err(if args.is_empty() { needs() } else { too_many() });
     };
     let names = SHELLS.map(|s| s.0);
     let Some((_, stub)) = SHELLS.iter().find(|s| s.0 == shell) else {
@@ -350,4 +478,18 @@ pub(crate) fn completions(bare: &mut Bare<'_, '_>) -> Result<Output> {
         return Err(Error::invalid_named(message, shell, &names));
     };
     Ok(Output::lines(stub.lines()))
+}
+
+/// `lsty completions SHELL`, and the question the stubs ask.
+pub(crate) fn completions(bare: &mut Bare<'_, '_>) -> Result<Output> {
+    let args = &bare.parsed.args;
+    answer(bare.env, args).map_or_else(
+        || script(args),
+        |lines| {
+            Ok(Output {
+                lines,
+                ..Output::default()
+            })
+        },
+    )
 }

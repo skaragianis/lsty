@@ -27,39 +27,38 @@ stdout '"code":"usage"'
 
 -- bash --
 _lsty() {
-    local cur=${COMP_WORDS[COMP_CWORD]} n=$COMP_CWORD pre= als= w q
-    if [[ $cur == = ]]; then
-        cur= pre=${COMP_WORDS[n-1]}=
-        ((n--))
-    elif [[ ${COMP_WORDS[n-1]} == = ]]; then
-        pre=${COMP_WORDS[n-2]}=
-        ((n -= 2))
-    fi
-    ((BASH_VERSINFO[0] > 3)) && als=${BASH_ALIASES[${COMP_WORDS[0]}]}
+    local line=${COMP_LINE:0:COMP_POINT} cur=$2 als= w x q pre y
+    pre=${line%"$cur"} pre=${pre##*[[:space:]]} pre=${pre//[\\\"\']}
+    ((BASH_VERSINFO[0] > 3)) && als=${BASH_ALIASES[$1]}
     while IFS=$'\t' read -r w x; do
         if [[ $w == :files ]]; then
             compopt -o filenames 2>/dev/null
-            x=${x#"$pre"}
-            while IFS= read -r w; do [[ -n $x && -d $w ]] && { w+=/; compopt -o nospace 2>/dev/null; }; COMPREPLY+=("$x$w"); done < <(compgen -f -- "${cur#"$x"}")
-        elif [[ $w == "$pre$cur"* ]]; then
+            y=${pre#"$x"} x=${x:${#pre}}
+            while IFS= read -r w; do [[ -n $x && -d $w ]] && { w+=/; compopt -o nospace 2>/dev/null; }; COMPREPLY+=("$x${w#"$y"}"); done < <(compgen -f -- "$y${cur#"$x"}")
+        else
             printf -v q %q "${w#"$pre"}"
             COMPREPLY+=("$q")
         fi
-    done < <(lsty completions complete -- "$als" "${COMP_WORDS[@]:1:n-1}" "$pre$cur" 2>/dev/null)
+    done < <(lsty completions complete-line -- "$als" "$line" 2>/dev/null)
 }
 complete -F _lsty lsty
 -- zsh --
 #compdef lsty
 
 _lsty() {
-    local -a offers
-    offers=(${(f)"$(lsty completions complete -- "$aliases[$words[1]]" "${(@Q)words[2,CURRENT-1]}" "$words[CURRENT]" 2>/dev/null)"})
-    compset -P '--[^=]#='
+    local -a offers typed
+    local w
+    for w in "${(@)words[1,CURRENT-1]}"; do
+        [[ $w == \$\'* ]] && w=${(qq)${(Q)w}}
+        typed+=("$w")
+    done
+    offers=(${(f)"$(lsty completions complete-text -- "$aliases[$words[1]]" "${(j: :)typed} $words[CURRENT]" 2>/dev/null)"})
     if [[ $offers[1] == :files* ]]; then
         compset -P "${offers[1]#*$'\t'}"
         _files
         return
     fi
+    compset -P '--[^=]#='
     offers=("${(@)${(@)${(@)offers#$IPREFIX}//\\/\\\\}//:/\\:}")
     offers=("${(@)offers/$'\t'/:}")
     _describe -t offers lsty offers
@@ -75,7 +74,7 @@ complete -c lsty -f
 function __lsty_offers
     set -l o (lsty completions complete -- "" (commandline -opc)[2..] (commandline -ct) 2>/dev/null)
     set -l p (string match -r -g "^:files\t(.*)" -- $o[1]); or begin; string join \n -- $o; return; end
-    __fish_complete_path (string sub -s (math (string length -- "$p") + 1) -- (commandline -ct)) | string replace -r '^' -- "$p"
+    __fish_complete_path (string sub -s (math (string length -- "$p") + 1) -- (commandline -ct) | string replace -a = '\=') | string replace -r '^' -- "$p"
 end
 complete -c lsty -a '(__lsty_offers)'
 -- missing --

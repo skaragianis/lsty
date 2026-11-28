@@ -215,6 +215,24 @@ pub(crate) struct Parsed {
     pub hide: Hide,
     /// `-d`: the config file of todo.sh.
     pub config: Option<String>,
+    /// What the last token is.
+    pub last: Last,
+}
+
+/// What the last token of a line is.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum Last {
+    /// A positional word.
+    #[default]
+    Word,
+    /// A word starting with `-`, before any `--`.
+    Flag,
+    /// A word that looks like an option, after `--`: text.
+    Text,
+    /// The value of a long option, from this byte of the token.
+    Opt(Opt, usize),
+    /// The file of `-d`, from this byte of the token.
+    Config(usize),
 }
 
 /// A usage error with the generic hint.
@@ -285,6 +303,7 @@ pub(crate) fn parse(tokens: &[String]) -> (Parsed, Result<()>) {
         color,
         hide: shorts.hide,
         config: shorts.config,
+        last: scan.last,
     };
     if let Some(c) = command {
         // A short option reaches only a command that takes the long one.
@@ -320,6 +339,7 @@ struct Scanner {
     args: Vec<String>,
     opts: Opts,
     only_args: bool,
+    last: Last,
     shorts: Shorts,
     error: Option<Error>,
 }
@@ -335,8 +355,14 @@ impl Scanner {
         let mut at = 0;
         while let Some(token) = tokens.get(at) {
             at += 1;
+            let dash = token.starts_with('-');
+            self.last = match (dash, self.only_args) {
+                (false, _) => Last::Word,
+                (true, false) => Last::Flag,
+                (true, true) => Last::Text,
+            };
             let word = token.len() < 2
-                || !token.starts_with('-')
+                || !dash
                 || (!self.args.is_empty()
                     && !token.starts_with("--")
                     && token != "-h");
@@ -372,7 +398,7 @@ impl Scanner {
                     return 0;
                 }
                 CONFIG_SHORT => {
-                    return self.config_file(&letters[at + 1..], next);
+                    return self.config_file(&letters[at + 1..], at + 2, next);
                 }
                 'h' => self.add(Opt::Help, String::new()),
                 'V' => self.add(Opt::Version, String::new()),
@@ -387,14 +413,23 @@ impl Scanner {
 
     /// The file of `-d`: the rest of the word, else the next one. Returns
     /// how many following tokens it took.
-    fn config_file(&mut self, rest: &str, next: Option<&String>) -> usize {
+    fn config_file(
+        &mut self,
+        rest: &str,
+        from: usize,
+        next: Option<&String>,
+    ) -> usize {
         match (rest, next) {
             ("", None) => self.fail("option -d needs a file".to_owned()),
             ("", Some(file)) => {
+                self.last = Last::Config(0);
                 self.shorts.config = Some(file.clone());
                 return 1;
             }
-            _ => self.shorts.config = Some(rest.to_owned()),
+            _ => {
+                self.last = Last::Config(from);
+                self.shorts.config = Some(rest.to_owned());
+            }
         }
         0
     }
@@ -418,8 +453,13 @@ impl Scanner {
                     self.fail(format!("option --{name} needs a value"));
                     return 0;
                 };
+                self.last = Last::Opt(opt, 0);
                 self.add(opt, next.clone());
                 return 1;
+            }
+            (Takes::Value, Some(value)) => {
+                self.last = Last::Opt(opt, name.len() + 3);
+                self.add(opt, value.to_owned());
             }
             (_, value) => self.add(opt, value.unwrap_or("").to_owned()),
         }
