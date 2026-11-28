@@ -36,6 +36,8 @@ pub mod discover;
 
 pub mod watch;
 
+mod sortfield;
+
 pub mod config;
 
 pub mod list;

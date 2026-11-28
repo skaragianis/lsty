@@ -6,7 +6,7 @@
 
 use std::{collections::BTreeMap, fmt, path::PathBuf, time::Duration};
 
-use crate::{errs::quote, todotxt::Priority};
+use crate::{errs::quote, sortfield::SortField, todotxt::Priority};
 
 mod load;
 mod options;
@@ -153,6 +153,8 @@ pub struct Config {
     pub upcoming_days: u64,
     /// `hidden_tasks`: without repeats, in the order given.
     pub hidden_tasks: Vec<Hidden>,
+    /// `sort`: the order the TUI starts with.
+    pub sort: SortField,
     /// `show_sidebar`.
     pub show_sidebar: bool,
     /// `sidebar_min_width`.
@@ -223,6 +225,7 @@ impl Default for Config {
             priority_range: Priority::D,
             upcoming_days: 7,
             hidden_tasks: vec![Hidden::Later, Hidden::Archive, Hidden::Done],
+            sort: SortField::File,
             show_sidebar: true,
             sidebar_min_width: 80,
             show_detail: true,

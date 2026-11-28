@@ -1,7 +1,7 @@
 //! The scalar options: how each one reads a TOML value.
 
 use super::{Config, DetailPosition, Hidden, LineNumbers, Value, quote};
-use crate::{dates, todotxt::Priority};
+use crate::{dates, sortfield::SortField, todotxt::Priority};
 
 /// Why a value was not taken: one reason per problem.
 type Problems = Vec<String>;
@@ -26,6 +26,7 @@ fn setter(name: &str) -> Option<Setter> {
         "priority_range" => |c, v| letter(v).map(|l| c.priority_range = l),
         "upcoming_days" => |c, v| number(v, 1).map(|n| c.upcoming_days = n),
         "hidden_tasks" => hidden_tasks,
+        "sort" => |c, v| sort(v).map(|f| c.sort = f),
         "show_sidebar" => |c, v| flag(v).map(|b| c.show_sidebar = b),
         "sidebar_min_width" => {
             |c, v| number(v, 0).map(|n| c.sidebar_min_width = n)
@@ -133,14 +134,13 @@ fn choice<T: Copy, const N: usize>(
     name: fn(T) -> &'static str,
 ) -> Result<T, Problems> {
     let s = text(value)?;
-    let Some(found) = all.into_iter().find(|&c| name(c) == s) else {
-        return problem(format!(
-            "{} is not one of {}",
-            quote(s),
-            all.map(name).join(", ")
-        ));
-    };
-    Ok(found)
+    all.into_iter()
+        .find(|&c| name(c) == s)
+        .map_or_else(|| not_one_of(s, &all.map(name)), Ok)
+}
+
+fn not_one_of<T>(s: &str, names: &[&str]) -> Result<T, Problems> {
+    problem(format!("{} is not one of {}", quote(s), names.join(", ")))
 }
 
 /// One ASCII letter, uppercased.
@@ -150,6 +150,11 @@ fn letter(value: &Value) -> Result<Priority, Problems> {
         || problem(format!("{} must be one letter A-Z", quote(s))),
         Ok,
     )
+}
+
+fn sort(value: &Value) -> Result<SortField, Problems> {
+    let s = text(value)?;
+    SortField::parse(s).map_or_else(|| not_one_of(s, &SortField::NAMES), Ok)
 }
 
 fn default_priority(cfg: &mut Config, value: &Value) -> Result<(), Problems> {
