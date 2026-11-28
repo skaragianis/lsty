@@ -125,6 +125,7 @@ impl Model {
             return Err(usage(":set needs an option"));
         }
         let forms: Vec<Form> = words.iter().map(|w| form::parse(w)).collect();
+        self.deps.config.sort = self.sort;
         let mut cfg = self.deps.config.clone();
         let mut shown = Vec::new();
         for f in &forms {
@@ -181,6 +182,10 @@ impl Model {
         if hidden {
             self.shows = Shows::new(now);
         }
+        let ordered = now.sort != was.sort;
+        if ordered {
+            self.sort = now.sort;
+        }
         let derive = now.claim_stale_after != was.claim_stale_after;
         let days = now.upcoming_days != was.upcoming_days;
         let names = now.show_ids != was.show_ids;
@@ -188,7 +193,7 @@ impl Model {
             self.derive_again();
         } else if hidden {
             self.refresh();
-        } else if days {
+        } else if days || ordered {
             self.reshow();
         } else if names {
             self.rebuild_rows();
