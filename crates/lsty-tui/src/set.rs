@@ -1,8 +1,10 @@
 //! `:set`: changes the session's copy of the options.
 
+use std::{collections::BTreeMap, path::PathBuf};
+
 use lsty_core::{
     config::{self, Config, Value},
-    errs::{Error, Result},
+    errs::{Error, Result, lossy_path},
 };
 
 use crate::{
@@ -11,7 +13,8 @@ use crate::{
     model::Model,
     rows::Shows,
     setform::{self as form, Form, Kind, Op},
-    setshow::{number_flags, number_mode, value_text},
+    setshow::{number_flags, number_mode, saved, value_text},
+    themes::Edit,
 };
 
 /// The refusal of a change, naming its first problem.
@@ -119,8 +122,13 @@ fn change_list(cfg: &Config, f: &Form) -> Changed {
 
 impl Model {
     /// `:set WORD…`: every word changes the options or asks about one.
-    /// Nothing changes when a word is refused.
-    pub(crate) fn set_line(&mut self, words: &[String]) -> Result<()> {
+    /// Nothing changes when a word is refused. `:set!` also writes the
+    /// options it changed to the config file.
+    pub(crate) fn set_line(
+        &mut self,
+        words: &[String],
+        write: bool,
+    ) -> Result<()> {
         if words.is_empty() {
             return Err(usage(":set needs an option"));
         }
@@ -137,7 +145,56 @@ impl Model {
         self.adopt_config(cfg);
         self.message
             .put(Some(shown.join("; ")).filter(|m| !m.is_empty()));
+        if write {
+            self.write_set(words, &forms);
+        }
         Ok(())
+    }
+
+    /// Writes the options the words of `:set!` changed, each to the file
+    /// that set it, else the home config. Every file is tried; the status
+    /// says what was saved and what was not.
+    fn write_set(&mut self, words: &[String], forms: &[Form]) {
+        let cfg = &self.deps.config;
+        let mut groups: BTreeMap<Option<&PathBuf>, Vec<Edit<'_>>> =
+            BTreeMap::new();
+        for f in forms.iter().filter(|f| f.op != Op::Query) {
+            let Some(kind) = form::kind_of(&f.name) else {
+                continue;
+            };
+            let edit = saved(cfg, &f.name, kind);
+            let group =
+                groups.entry(cfg.project_files.get(edit.0)).or_default();
+            if !group.iter().any(|e| e.0 == edit.0) {
+                group.push(edit);
+            }
+        }
+        let (mut done, mut failed) = (Vec::new(), Vec::new());
+        for (at, edits) in &groups {
+            let keys: Vec<_> = edits.iter().map(|e| e.0).collect();
+            let keys = keys.join(",");
+            match self.save_config(edits, *at) {
+                None => {}
+                Some(Ok(path)) => {
+                    done.push(format!(
+                        "saved {keys} to {}",
+                        lossy_path(&path)
+                    ));
+                }
+                Some(Err(why)) => {
+                    failed.push(format!("can't save {keys}: {why}"));
+                }
+            }
+        }
+        let words = words.join(" ");
+        if !failed.is_empty() {
+            done.extend(failed);
+            self.alert(done.join("; "));
+        } else if !done.is_empty() {
+            self.message.say(format!("{words} saved"));
+        } else if !groups.is_empty() {
+            self.message.say(format!("{words} for this session"));
+        }
     }
 
     /// Makes the options held say what the screen shows for an option a

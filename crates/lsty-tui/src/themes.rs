@@ -49,7 +49,7 @@ const MIN_INNER: usize = 24;
 /// The key of the theme in the config file.
 const KEY: &str = "theme";
 /// A key of the config file and the TOML text of its new value.
-pub(crate) type Edit<'a> = (&'a str, &'a str);
+pub(crate) type Edit<'a> = (&'a str, String);
 
 /// The themes to choose from, the filter on them and the theme to go
 /// back to.
@@ -356,10 +356,10 @@ impl Model {
         self.choosing = None;
         self.previewed = None;
         self.deps.config.theme.clone_from(&name);
-        let project = self.deps.config.theme_file.clone();
-        match self.save_config(&[(KEY, &quoted(&name))], project.as_ref()) {
+        let project = self.deps.config.project_files.get(KEY).cloned();
+        match self.save_config(&[(KEY, quoted(&name))], project.as_ref()) {
             None => self.message.say(format!("theme {name} for this session")),
-            Some(Ok(())) => self.message.say(format!("theme {name} saved")),
+            Some(Ok(_)) => self.message.say(format!("theme {name} saved")),
             Some(Err(why)) => {
                 self.alert(format!("can't save the theme: {why}"));
             }
@@ -367,23 +367,24 @@ impl Model {
     }
 
     /// Writes `edits` to the config file that `project` names, else the
-    /// home one. `None` when there is no file to write: `--no-config`
-    /// leaves the user's files alone.
+    /// home one, and gives its path. `None` when there is no file to
+    /// write: `--no-config` leaves the user's files alone.
     pub(crate) fn save_config(
         &self,
         edits: &[Edit<'_>],
         project: Option<&PathBuf>,
-    ) -> Option<Result<(), String>> {
+    ) -> Option<Result<PathBuf, String>> {
         let deps = &self.deps;
         let file = project
             .or(deps.config_file.as_ref())
             .filter(|_| !deps.config.no_config)?;
         let path = deps.cwd.join(file);
-        Some(if project.is_some() {
+        let done = if project.is_some() {
             write_project(&path, edits)
         } else {
             write_options(&path, edits)
-        })
+        };
+        Some(done.map(|()| path))
     }
 
     /// The popup, centred over the list.
@@ -476,7 +477,7 @@ fn edited(
     let shown = lossy_path(path);
     let text =
         String::from_utf8(data).map_err(|_| format!("{shown}: not UTF-8"))?;
-    edits.iter().try_fold(text, |text, &(key, value)| {
+    edits.iter().try_fold(text, |text, (key, value)| {
         with_option(&text, key, value).map_err(|why| match why {
             Unset::NotToml => format!("{shown}: not valid TOML"),
             Unset::Table => {

@@ -80,7 +80,7 @@ fn defaults() {
         default_file: None,
         hints: BTreeMap::new(),
         filters: Vec::new(),
-        theme_file: None,
+        project_files: BTreeMap::new(),
         no_config: false,
     };
     assert_eq!(Config::default(), want);
@@ -915,7 +915,7 @@ fn a_project_file_layers_over_the_home_one() {
                 [filters]\nwork = \"+w\"\nhome = \"@h\"\n\
                 [hints]\nnormal = [\"a\"]\nvisual = [\"v\"]\n";
     let (mut cfg, _) = load_text(home);
-    assert_eq!(cfg.theme_file, None);
+    assert!(cfg.project_files.is_empty());
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("project.toml");
     let text = "show_ids = true\ntheme = \"dracula\"\ncopy_command = \"c\"\n\
@@ -935,9 +935,14 @@ fn a_project_file_layers_over_the_home_one() {
             refused("paste_command")
         ]
     );
+    assert_eq!((cfg.show_ids, cfg.theme.as_str()), (true, "dracula"));
+    let files: Vec<_> = cfg.project_files.iter().collect();
     assert_eq!(
-        (cfg.show_ids, cfg.theme.as_str(), cfg.theme_file.as_ref()),
-        (true, "dracula", Some(&file))
+        files,
+        [
+            (&"show_ids".to_owned(), &file),
+            (&"theme".to_owned(), &file)
+        ]
     );
     assert_eq!(cfg.paste_command.as_deref(), Some("p"));
     assert_eq!((&cfg.copy_command, &cfg.default_file), (&None, &None));
@@ -954,7 +959,7 @@ fn a_project_file_without_a_theme_or_with_a_syntax_error() {
     let (mut cfg, _) = load_text(home);
     fs::write(&file, "show_ids = true\n").unwrap();
     assert_eq!(layer_project(&mut cfg, &file, Path::new("/")), []);
-    assert_eq!((cfg.show_ids, cfg.theme_file.as_ref()), (true, None));
+    assert!(cfg.show_ids && !cfg.project_files.contains_key("theme"));
     fs::write(&file, "show_ids = [\n").unwrap();
     let warnings = layer_project(&mut cfg, &file, Path::new("/"));
     assert_eq!(messages(&warnings).len(), 1);
@@ -968,7 +973,7 @@ fn a_project_file_without_a_theme_or_with_a_syntax_error() {
 macro_rules! scalar_options {
     ($($name:ident),* $(,)?) => {{
         let Config {
-            $($name: _,)* hints: _, filters: _, theme_file: _, no_config: _,
+            $($name: _,)* hints: _, filters: _, project_files: _, no_config: _,
         } = Config::default();
         [$(stringify!($name)),*]
     }};

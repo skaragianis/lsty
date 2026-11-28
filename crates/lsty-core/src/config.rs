@@ -188,9 +188,9 @@ pub struct Config {
     pub hints: BTreeMap<String, Vec<String>>,
     /// `[filters]`, in the order the file lists them.
     pub filters: Vec<Filter>,
-    /// The project file that set `theme`; `None` when the home config
-    /// (or nothing) did.
-    pub theme_file: Option<PathBuf>,
+    /// For each option a project file set, the file; an option the home
+    /// config (or nothing) set has no entry.
+    pub project_files: BTreeMap<String, PathBuf>,
     /// Set when `--no-config` left the user's files unread.
     pub no_config: bool,
 }
@@ -199,7 +199,7 @@ impl Config {
     /// The `warnings` of loading the theme, with the one about its name
     /// put against the project file that set it.
     pub fn theme_warnings(&self, mut warnings: Vec<Warning>) -> Vec<Warning> {
-        if let Some(file) = &self.theme_file {
+        if let Some(file) = self.project_files.get("theme") {
             for w in warnings.iter_mut().filter(|w| w.source == SOURCE) {
                 w.source = crate::errs::lossy_path(file);
             }
@@ -242,7 +242,7 @@ impl Default for Config {
             default_file: None,
             hints: BTreeMap::new(),
             filters: Vec::new(),
-            theme_file: None,
+            project_files: BTreeMap::new(),
             no_config: false,
         }
     }

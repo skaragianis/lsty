@@ -33,7 +33,7 @@ enum Own {
 }
 
 /// The commands of the screen itself; the others run through the
-/// command line parser. The quit names also take a `!`.
+/// command line parser. The quit names and `set` also take a `!`.
 const OWN: [(&str, Own); 20] = [
     ("q", Own::Quit),
     ("quit", Own::Quit),
@@ -73,7 +73,7 @@ pub(crate) const OWN_HELP: [(&str, &str); 10] = [
     (":theme [NAME]", "Switch to the theme NAME, or pick one"),
     (
         ":set WORD…",
-        "Change options for this session: NAME, noNAME, NAME=VALUE, +=, -=, NAME?",
+        "Change options for this session: NAME, noNAME, NAME=VALUE, +=, -=, NAME?; :set! also writes them to config.toml",
     ),
     (":undo, :redo", "Undo or redo a change"),
     (":help [TEXT]", "Show this help, filtered by TEXT"),
@@ -102,7 +102,9 @@ impl Own {
         OWN.iter()
             .find(|(n, _)| *n == bare.unwrap_or(name))
             .map(|(_, own)| *own)
-            .filter(|own| bare.is_none() || *own == Self::Quit)
+            .filter(|own| {
+                bare.is_none() || matches!(own, Self::Quit | Self::Set)
+            })
     }
 }
 
@@ -178,7 +180,8 @@ impl Model {
             }
         };
         if let Some(own) = Own::of(&lower(&first)) {
-            return self.run_own(own, words.get(1..).unwrap_or(&[]), text);
+            let args = words.get(1..).unwrap_or(&[]);
+            return self.run_own(own, (args, first.ends_with('!')), text);
         }
         let mut words = words;
         words[0] = first;
@@ -187,7 +190,12 @@ impl Model {
     }
 
     /// Runs a command of the screen itself.
-    fn run_own(&mut self, own: Own, args: &[String], text: &str) -> Vec<Cmd> {
+    fn run_own(
+        &mut self,
+        own: Own,
+        (args, bang): (&[String], bool),
+        text: &str,
+    ) -> Vec<Cmd> {
         if let (Some(name), false) = (own.alone(), args.is_empty()) {
             self.end_line(Err(usage(&format!(":{name} takes no arguments"))));
             return Vec::new();
@@ -200,7 +208,7 @@ impl Model {
             Own::Keep => Ok(()),
             Own::Sort => self.sort_line(args),
             Own::Theme => self.theme_line(args),
-            Own::Set => self.set_line(args),
+            Own::Set => self.set_line(args, bang),
             Own::Help => {
                 self.close_input();
                 self.open_help(&args.join(" "));

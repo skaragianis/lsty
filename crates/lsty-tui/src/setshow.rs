@@ -4,7 +4,10 @@ use std::time::Duration;
 
 use lsty_core::config::{Config, LineNumbers};
 
-use crate::setform::NO;
+use crate::{
+    setform::{Kind, NO},
+    store::quoted,
+};
 
 /// Whether `nu` and `rnu` are on for the line numbers `mode`.
 pub(crate) const fn number_flags(mode: LineNumbers) -> (bool, bool) {
@@ -74,7 +77,35 @@ pub(crate) fn value_text(cfg: &Config, name: &str) -> String {
     format!("{name}={value}")
 }
 
-/// A duration as a short text: `2s`, `1m30s`, `4h`.
+/// The key of `config.toml` that `:set!` writes for the option `name`, of
+/// `kind`, and its value as TOML text.
+pub(crate) fn saved<'a>(
+    cfg: &Config,
+    name: &'a str,
+    kind: Kind,
+) -> (&'a str, String) {
+    let text = value_text(cfg, name);
+    let value = text.split_once('=').map_or("", |(_, v)| v);
+    match kind {
+        _ if name == "nu" || name == "rnu" => {
+            ("line_numbers", quoted(cfg.line_numbers.as_str()))
+        }
+        Kind::Flag => (name, (text == name).to_string()),
+        Kind::Number => (name, value.to_owned()),
+        Kind::Value => (name, quoted(value)),
+        Kind::List => {
+            let names: Vec<String> = value
+                .split(',')
+                .filter(|v| !v.is_empty())
+                .map(quoted)
+                .collect();
+            (name, format!("[{}]", names.join(", ")))
+        }
+    }
+}
+
+/// A duration as a short text that `:set` takes back: `2s`, `1m30s`, `4h`,
+/// `1500ms`.
 pub(crate) fn duration_text(d: Duration) -> String {
     let mut text = precise(d);
     if text.ends_with("m0s") {
@@ -87,11 +118,12 @@ pub(crate) fn duration_text(d: Duration) -> String {
 }
 
 /// The text of `d` in hours, minutes and seconds, or in milliseconds
-/// when it is under a second. Options hold whole milliseconds.
+/// when it is under a second or not whole seconds. Options hold whole
+/// milliseconds.
 fn precise(d: Duration) -> String {
-    let (secs, millis) = (d.as_secs(), u64::from(d.subsec_millis()));
-    if secs == 0 {
-        return format!("{millis}ms");
+    let secs = d.as_secs();
+    if secs == 0 || d.subsec_millis() != 0 {
+        return format!("{}ms", d.as_millis());
     }
     let (hours, minutes, seconds) = (secs / 3600, secs / 60 % 60, secs % 60);
     let mut out = String::new();
@@ -103,16 +135,6 @@ fn precise(d: Duration) -> String {
         out += &minutes.to_string();
         out += "m";
     }
-    out += &with_fraction(seconds, millis);
-    out += "s";
-    out
-}
-
-/// `whole` and the three digits of `millis`, without trailing zeros.
-fn with_fraction(whole: u64, millis: u64) -> String {
-    if millis == 0 {
-        return whole.to_string();
-    }
-    let decimals = format!("{millis:03}");
-    format!("{whole}.{}", decimals.trim_end_matches('0'))
+    out += &seconds.to_string();
+    out + "s"
 }

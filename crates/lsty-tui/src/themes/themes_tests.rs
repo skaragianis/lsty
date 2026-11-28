@@ -23,7 +23,7 @@ fn with_theme(text: &str, name: &str) -> Result<String, Unset> {
 }
 
 fn write_theme(path: &Path, name: &str) -> Result<(), String> {
-    write_options(path, &[("theme", &quoted(name))])
+    write_options(path, &[("theme", quoted(name))])
 }
 
 /// A config file and what it reads once `theme` is set to `nord`.
@@ -158,7 +158,8 @@ fn a_project_theme_is_saved_to_its_file_unless_a_link_is_in_the_way() {
             fs::write(&elsewhere, OLD).unwrap_or_else(|e| panic!("{e}"));
         }
         let config = Config {
-            theme_file: Some(project.join("config.toml")),
+            project_files: [("theme".to_owned(), project.join("config.toml"))]
+                .into(),
             ..alone()
         };
         let mut model = started(deps(dir.path(), config));
