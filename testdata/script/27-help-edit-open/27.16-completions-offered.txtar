@@ -1,5 +1,6 @@
 # what Tab offers, run in the real shells; lsty comes from the path
 mkdir empty/.git
+exec sh -c 'printf "call +tabby\n" > "$(printf "tab\tf.txt")"'
 exec sh -c 'printf "export TODO_FILE=%s/other.txt\n" "$PWD" > cfg'
 
 [!exec:bash] skip 'needs bash'
@@ -30,19 +31,47 @@ call +alpha @home
 run +c$(touch${IFS}pwned)z @b +back\slash +x:y
 -- other.txt --
 call +beta @work
+-- bs\x.txt --
+call +delta
+-- --sort --
+call +sortfile
+-- --sort=dx --
+call +eqfile
+-- a=bc --
+call +eqname
 -- my tasks.txt --
 call +gamma
+-- home/h.txt --
+call +hometask
+-- home/b~/h.txt --
+call +tildedir
+-- home/todo.txt --
+call +homedir
+-- a~/h.txt --
+call +atilde
 -- probe.bash --
 eval "$(lsty completions bash)"
-check() {
-    COMP_WORDS=("$@")
-    COMP_CWORD=$(($# - 1))
-    COMPREPLY=()
-    _lsty
+check() {  # what readline hands the function: the line, and the word it replaces
+    local l="$*" cur
+    COMP_LINE=$l$after COMP_POINT=${#l} COMPREPLY=()
+    cur=${CUR-${l##*[[:space:]"$COMP_WORDBREAKS"]}}
+    [[ ${l%"$cur"} == *@ ]] && cur=@$cur
+    _lsty "$1" "$cur"
     echo "$* => ${COMPREPLY[*]}"
 }
 (cd empty && check lsty -d ../cfg add + && check lsty -d../cfg add + && check lsty command -d ../cfg add +)
+check ' lsty' ls --so
 check lsty ad
+check lsty ls
+check lsty '"l'
+check lsty "'ad"
+check lsty ''
+check lsty ls '--sort="d'
+check lsty add +'"al'
+check lsty add '\\+al'
+check lsty add '\"+al'
+check lsty add '"\"+al'
+check lsty --file my\\ tasks.txt add +
 check lsty command ad
 check lsty command command ad
 check lsty -dcf
@@ -54,16 +83,52 @@ check lsty -d cfg add --pr
 check lsty ls --sort d
 check lsty add +
 check lsty add @h
+after=' foo' check lsty add +al
+check lsty add @
+check lsty add +x:
+check lsty add +x:y
 check lsty --file other.txt add +
 check lsty command add --pr
 check lsty command --file other.txt add +
-check lsty --color =
+check lsty --color=
 check lsty command --fi
 check lsty --file other.txt command add +
 check lsty command --file other.txt command add +
 check lsty add --file other.txt +
-check lsty add --file = other.txt +
+check lsty --file '"bs\\x.txt"' add +
+check lsty --file '"bs\x.txt"' add +
+check lsty --file "'bs\\x.txt'" add +
+check lsty add -- --sort +
+check lsty add -- --pr
+check lsty add --expect -- --pr
+check lsty ls --filter --sort=d
+check lsty --file -- ls --so
+check lsty add -- -
+check lsty ls -- --sort=d
+check lsty --sort d
+check lsty --sort=d
+check lsty add --sort=d
+check lsty ls --pri A
+check lsty add --file=other.txt +
 check lsty --file "'other.txt'" add +
+check lsty ls --file --sort +s
+check lsty ls --file --sort=d
+check lsty ls --file a=b
+check lsty ls --file=a=b
+check lsty ls --file -- --co
+check lsty --file $'oth\\\ner.txt' add +
+check lsty --file $'"oth\\\ner.txt"' add +
+check lsty --file $'\'oth\\\ner.txt\'' add +
+check lsty --file $'\\\n' other.txt add +
+check lsty --file $'\\\n~/h.txt' add +
+check lsty --file $'~\\\n/h.txt' add +
+check lsty --file '~/h.txt' add +
+CUR='my ta' check lsty --file '"my ta'
+check lsty --file "'~/h.txt'" add +
+check lsty --file '~"/h.txt"' add +
+check lsty --file '~/b~/h.txt' add +
+check lsty --file '\~/h.txt' add +
+check lsty --file "''~/h.txt" add +
 check /usr/bin/lsty add @h
 check lsty add -done +
 # aliases are read from bash 4 on
@@ -72,13 +137,33 @@ if ((BASH_VERSINFO[0] > 3)); then
     BASH_ALIASES[r]='TODO_FILE=x lsty --file "other.txt"'
     BASH_ALIASES[q]='lsty --file "my list.txt"'
     BASH_ALIASES[k]='lsty add'
-    { check t add +; check r add +; check q add --pr; check k --pr; } > alias.got
+    BASH_ALIASES[w]='TODO_FILE="my tasks.txt" lsty'
+    BASH_ALIASES[v]='TODO_FILE=~/h.txt lsty'
+    BASH_ALIASES[s]='TODO_FILE=a~/h.txt lsty'
+    BASH_ALIASES[o]='TODO_FILE= TODO_DIR=~ lsty'
+    BASH_ALIASES[p]='TODO_FILE=\~/h.txt lsty'
+    BASH_ALIASES[u]='TODO_FILE="~/h.txt" lsty'
+    BASH_ALIASES[n]='""TODO_FILE=~/h.txt lsty'
+    BASH_ALIASES[l]='command lsty'
+    BASH_ALIASES[m]='\TODO_FILE=~/h.txt lsty'
+    { check v add +; check u add +; check s add +; (cd empty && check o add +); check p add +; check n add +; check m add +; check l ls --so; check w add +; check t add +; check r add +; check q add --pr; check k --pr; } > alias.got
 fi
 -- bash.want --
 lsty -d ../cfg add + => +beta
 lsty -d../cfg add + => +beta
 lsty command -d ../cfg add + => +beta
+ lsty ls --so => --sort
 lsty ad => add addm
+lsty ls => ls lsa lsp lsc lsprj
+lsty "l => ls list lsa listall lsp listpri lsc listcon lsprj listproj listaddons
+lsty 'ad => add addm
+lsty  => add a addm append app prepend prep replace del rm do done wontdo pri p depri dp ls list lsa listall lsp listpri lsc listcon lsprj listproj archive report deduplicate help completions shorthelp command listaddons reopen id due tag untag up down reorder restore edit open show dep undep start stop next wait tui
+lsty ls --sort="d => due done
+lsty add +"al => alpha
+lsty add \\+al => 
+lsty add \"+al => 
+lsty add "\"+al => 
+lsty --file my\ tasks.txt add + => +gamma
 lsty command ad => add addm
 lsty command command ad => add addm
 lsty -dcf => -dcfg
@@ -90,19 +175,70 @@ lsty -d cfg add --pr => --pri --print-id
 lsty ls --sort d => due done
 lsty add + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
 lsty add @h => @home
+lsty add +al => +alpha
+lsty add @ => @b @home
+lsty add +x: => y
+lsty add +x:y => y
 lsty --file other.txt add + => +beta
 lsty command add --pr => --pri --print-id
 lsty command --file other.txt add + => +beta
-lsty --color = => auto always never
+lsty --color= => auto always never
 lsty command --fi => --file
 lsty --file other.txt command add + => +beta
 lsty command --file other.txt command add + => +beta
 lsty add --file other.txt + => +beta
-lsty add --file = other.txt + => +beta
+lsty --file "bs\\x.txt" add + => +delta
+lsty --file "bs\x.txt" add + => +delta
+lsty --file 'bs\x.txt' add + => +delta
+lsty add -- --sort + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
+lsty add -- --pr => 
+lsty add --expect -- --pr => --pri --print-id
+lsty ls --filter --sort=d => 
+lsty --file -- ls --so => --sort
+lsty add -- - => 
+lsty ls -- --sort=d => 
+lsty --sort d => due done
+lsty --sort=d => due done
+lsty add --sort=d => 
+lsty ls --pri A => 
+lsty add --file=other.txt + => +beta
 lsty --file 'other.txt' add + => +beta
+lsty ls --file --sort +s => +sortfile
+lsty ls --file --sort=d => dx
+lsty ls --file a=b => bc
+lsty ls --file=a=b => bc
+lsty ls --file -- --co => --color
+lsty --file oth\
+er.txt add + => +beta
+lsty --file "oth\
+er.txt" add + => +beta
+lsty --file 'oth\
+er.txt' add + => 
+lsty --file \
+ other.txt add + => +beta
+lsty --file \
+~/h.txt add + => +hometask
+lsty --file ~\
+/h.txt add + => +hometask
+lsty --file ~/h.txt add + => +hometask
+lsty --file "my ta => my tasks.txt
+lsty --file '~/h.txt' add + => 
+lsty --file ~"/h.txt" add + => 
+lsty --file ~/b~/h.txt add + => +tildedir
+lsty --file \~/h.txt add + => 
+lsty --file ''~/h.txt add + => 
 /usr/bin/lsty add @h => @home
 lsty add -done + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
 -- alias.want --
+v add + => +hometask
+u add + => 
+s add + => +atilde
+o add + => +homedir
+p add + => 
+n add + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
+m add + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
+l ls --so => --sort
+w add + => +gamma
 t add + => +beta
 r add + => +beta
 q add --pr => --pri --print-id
@@ -115,7 +251,7 @@ wait_for() {  # until the file has something, draining the shell meanwhile
     local junk
     repeat 500 { [[ -s $1 ]] && return; zpty -r -t z junk; zselect -t 1 }
 }
-zpty -w z 'PS1="> "; autoload -Uz compinit; compinit -u -D; source <(lsty completions zsh)'$'\n'
+zpty -w z 'PS1="> "; autoload -Uz compinit; compinit -u -D; zstyle ":completion:*" matcher-list "m:{a-zA-Z}={A-Za-z}"; source <(lsty completions zsh)'$'\n'
 zpty -w z "R=$PWD; alias t='lsty --file other.txt'"$'\n'
 zpty -w z 'offer() { got=(); compadd() { local -a m; builtin compadd -O m "$@"; got+=($m) }; _main_complete; unfunction compadd; print -r -- "${(j: :)${(@ou)got}}" > $R/offered }'$'\n'
 zpty -w z 'zle -C offer complete-word offer; bindkey "^I" offer; print > ready'$'\n'
@@ -130,11 +266,15 @@ rows() {
         zpty -w z $'\x15'
     done
 }
-rows 'lsty ad' 'lsty --file my\ tasks.txt add +' 'lsty -d cfg add --pr' 'lsty ls --sort d' 'lsty ls --sort=d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' "lsty --file 'other.txt' add +" '/usr/bin/lsty add @h' 'lsty add -done +' 't add +' 'lsty --file=ot' 'lsty -dcf'
+rows 'lsty ad' 'lsty ls' 'lsty --file my\ tasks.txt add +' 'lsty --file ~/h.txt add +' 'lsty --file $'\''my tasks.txt'\'' add +' 'lsty LS' 'lsty -d cfg add --pr' 'lsty ls --sort d' 'lsty ls --sort=d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' "lsty --file 'other.txt' add +" '/usr/bin/lsty add @h' 'lsty add -done +' 't add +' 'lsty --file=ot' 'lsty -dcf' 'lsty add --expect -- --pr' 'lsty --file -- ls --so' 'lsty ls --file --sort=d' 'lsty add "+al' "lsty --file '~/h.txt' add +" 'lsty --file $'\''tab\tf.txt'\'' add +'
 zpty -d z
 -- zsh.want --
 lsty ad => add addm
+lsty ls => ls lsa lsc lsp lsprj
 lsty --file my\ tasks.txt add + => +gamma
+lsty --file ~/h.txt add + => +hometask
+lsty --file $'my tasks.txt' add + => +gamma
+lsty LS => ls lsa lsc lsp lsprj
 lsty -d cfg add --pr => --pri --print-id
 lsty ls --sort d => done due
 lsty ls --sort=d => done due
@@ -147,17 +287,26 @@ lsty add -done + => +alpha +back\slash +c$(touch${IFS}pwned)z +x:y
 t add + => +beta
 lsty --file=ot => other.orig other.txt
 lsty -dcf => cfg
+lsty add --expect -- --pr => --pri --print-id
+lsty --file -- ls --so => --sort
+lsty ls --file --sort=d => --sort=dx
+lsty add "+al => +alpha
+lsty --file '~/h.txt' add + => 
+lsty --file $'tab\tf.txt' add + => +tabby
 -- probe.fish --
 lsty completions fish | source
 alias t='lsty --file other.txt'
 function row
     echo "$argv =>" (complete -C "$argv" | string replace -r '\t.*' '' | sort | string join ' ')
 end
-for line in 'lsty ad' 'lsty ls --sort d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' 'lsty add -done +' 't add +' 'lsty --conf' 'lsty -fd cf'
+for line in 'lsty ad' 'lsty ls' 'lsty --file my\ tasks.txt add +' 'lsty --file ~/h.txt add +' 'lsty ls --sort d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' 'lsty add -done +' 't add +' 'lsty --conf' 'lsty -fd cf' 'lsty add --expect -- --pr' 'lsty --file -- ls --so' 'lsty ls --file --sort=d' 'lsty ls --file a=b' 'lsty add "+al'
     row $line
 end
 -- fish.want --
 lsty ad => add addm
+lsty ls => ls lsa lsc lsp lsprj
+lsty --file my\ tasks.txt add + => +gamma
+lsty --file ~/h.txt add + => +hometask
 lsty ls --sort d => done due
 lsty add + => +alpha +back\slash +c$(touch${IFS}pwned)z +x:y
 lsty command --file other.txt add + => +beta
@@ -166,3 +315,8 @@ lsty add -done + => +alpha +back\slash +c$(touch${IFS}pwned)z +x:y
 t add + => +beta
 lsty --conf => --no-config
 lsty -fd cf => cfg
+lsty add --expect -- --pr => --pri --print-id
+lsty --file -- ls --so => --sort
+lsty ls --file --sort=d => --sort=dx
+lsty ls --file a=b => a=bc
+lsty add "+al => +alpha
