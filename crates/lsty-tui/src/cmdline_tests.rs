@@ -1,7 +1,11 @@
-use std::{fs, time::Duration};
+use std::{fs, path::PathBuf, time::Duration};
 
 use lsty_core::{
-    config::{Config, DetailPosition, Hidden, LineNumbers, is_option},
+    config::{
+        self, Config, DetailPosition, Hidden, LineNumbers, find_paths,
+        is_option,
+    },
+    errs::lossy_path,
     list::SortField,
     todotxt::Priority,
 };
@@ -93,7 +97,7 @@ const DURATIONS: &[(Duration, &str)] = &[
     (Duration::from_mins(90), "1h30m"),
     (Duration::from_secs(90), "1m30s"),
     (Duration::from_millis(50), "50ms"),
-    (Duration::from_millis(1500), "1.5s"),
+    (Duration::from_millis(1500), "1500ms"),
     (Duration::from_secs(120), "2m"),
 ];
 
@@ -127,6 +131,8 @@ fn only_the_quit_names_take_a_bang() {
     let (_dir, mut model) = workdir_model(SAMPLE, alone());
     assert_eq!(line(&mut model, "w!"), Vec::<Cmd>::new());
     assert!(model.line.is_some(), "w! is not a command");
+    line(&mut model, "sort! due");
+    assert!(model.line.is_some(), "sort! is not a command");
 }
 
 #[test]
@@ -198,6 +204,110 @@ fn set_lasts_in_the_session_copy_of_the_options() {
     assert_eq!(model.sort, SortField::Due);
     line(&mut model, "set sort=size");
     assert!(above(&model).contains("sort: \"size\" is not one of"));
+}
+
+/// `:set!` writes what it set: every option, as the value `:set NAME?`
+/// shows, reads back from the file it made.
+#[test]
+fn set_bang_writes_every_option_so_that_it_reads_back() {
+    let (dir, mut model) = workdir_model(SAMPLE, alone());
+    let words: Vec<_> = SHOWN.iter().map(|(_, word)| *word).collect();
+    line(&mut model, &format!("set! {}", words.join(" ")));
+    assert_eq!(model.message.tone, Tone::Notice);
+    let file = dir.path().join("config.toml");
+    let paths = find_paths(&|_| Some(file.clone().into()), None);
+    let (cfg, warnings) = config::load(&paths, dir.path(), false);
+    assert_eq!(warnings, Vec::new());
+    for (name, word) in SHOWN {
+        assert_eq!(value_text(&cfg, name), *word);
+    }
+}
+
+/// A model whose home config holds `mouse` and whose project config
+/// holds `sort`: the two files, and what `:set!` names goes to each.
+fn two_files() -> (tempfile::TempDir, Model, PathBuf, PathBuf) {
+    let dir = workdir(SAMPLE);
+    let home = dir.path().join("config.toml");
+    let project = dir.path().join(".lsty");
+    let at = project.join("config.toml");
+    fs::create_dir(&project).unwrap();
+    fs::write(&home, "# mine\nmouse = true\n").unwrap();
+    fs::write(&at, "sort = \"alpha\"\n").unwrap();
+    let config = Config {
+        project_files: [("sort".to_owned(), at.clone())].into(),
+        ..alone()
+    };
+    let model = started(deps(dir.path(), config));
+    (dir, model, home, at)
+}
+
+/// `:set!` leaves the rest of a file as it was and writes an option to
+/// the file that set it, else the home one; it writes nothing for a query
+/// or a refused word.
+#[test]
+fn set_bang_keeps_the_files_and_says_what_it_did() {
+    let (_dir, mut model, home, at) = two_files();
+    line(&mut model, "set! nomouse sort=due");
+    assert_eq!(model.message.text(), Some("nomouse sort=due saved"));
+    let want = ("# mine\nmouse = false\n", "sort = \"due\"\n");
+    let read = || {
+        (
+            fs::read_to_string(&home).unwrap(),
+            fs::read_to_string(&at).unwrap(),
+        )
+    };
+    assert_eq!(read(), (want.0.into(), want.1.into()));
+    for word in ["list_rows?", "list_rows=0 mouse", "frob"] {
+        line(&mut model, &format!("set! {word}"));
+        assert_eq!(read(), (want.0.into(), want.1.into()), "{word}");
+        keys(&mut model, "<Esc>");
+    }
+}
+
+/// Every file is tried: the status says what was saved and what was not,
+/// and the session has the change all the same.
+#[test]
+fn set_bang_tries_every_file_and_says_which_failed() {
+    let (_dir, mut model, home, at) = two_files();
+    let (h, p) = (lossy_path(&home), lossy_path(&at));
+    fs::write(&at, "[a\n").unwrap();
+    line(&mut model, "set! nomouse sort=due");
+    let said =
+        format!("saved mouse to {h}; can't save sort: {p}: not valid TOML");
+    assert_eq!(model.message.text(), Some(said.as_str()));
+    assert_eq!(model.message.tone, Tone::Alert);
+    assert_eq!(
+        fs::read_to_string(&home).unwrap(),
+        "# mine\nmouse = false\n"
+    );
+    assert_eq!(fs::read_to_string(&at).unwrap(), "[a\n");
+    assert_eq!(model.sort, SortField::Due);
+    keys(&mut model, "<Esc>");
+    fs::write(&at, "sort = \"x\"\n").unwrap();
+    fs::write(&home, "[b\n").unwrap();
+    line(&mut model, "set! mouse sort=alpha");
+    let said =
+        format!("saved sort to {p}; can't save mouse: {h}: not valid TOML");
+    assert_eq!(model.message.text(), Some(said.as_str()));
+    assert_eq!(fs::read_to_string(&at).unwrap(), "sort = \"alpha\"\n");
+    assert!(model.deps.config.mouse);
+    keys(&mut model, "<Esc>");
+    line(&mut model, "set! nu mouse rnu");
+    let said = format!("can't save line_numbers,mouse: {h}: not valid TOML");
+    assert_eq!(model.message.text(), Some(said.as_str()));
+}
+
+#[test]
+fn set_bang_without_a_config_lasts_for_the_session() {
+    let off = Config {
+        no_config: true,
+        ..alone()
+    };
+    let (dir, mut model) = workdir_model(SAMPLE, off);
+    line(&mut model, "set! nomouse");
+    assert_eq!(model.message.text(), Some("nomouse for this session"));
+    assert!(!model.deps.config.mouse);
+    assert!(!dir.path().join("config.toml").exists());
 }
 
 #[test]
@@ -391,7 +501,7 @@ const SHOWN: &[Shown] = &[
     ("detail_position", "detail_position=bottom"),
     ("sort", "sort=due"),
     ("claim_stale_after", "claim_stale_after=1h30m"),
-    ("lock_timeout", "lock_timeout=1.5s"),
+    ("lock_timeout", "lock_timeout=1500ms"),
     ("sidebar_min_width", "sidebar_min_width=60"),
     ("detail_min_width", "detail_min_width=90"),
     ("list_rows", "list_rows=4"),

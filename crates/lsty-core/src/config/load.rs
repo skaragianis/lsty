@@ -278,8 +278,8 @@ fn error_line(data: &[u8], offset: usize) -> usize {
 }
 
 /// Reads the entries in file order. `from` is the source of the warnings;
-/// a `project` file also keeps the home-only options out and says where
-/// its `theme` came from.
+/// a `project` file also keeps the home-only options out and is noted as
+/// the file of each option it sets.
 fn apply(
     cfg: &mut Config,
     entries: Vec<Entry>,
@@ -298,8 +298,8 @@ fn apply(
             }
             What::Option(name, value) => {
                 let problems = add_option(cfg, &name, &value);
-                if name == "theme" && problems.is_empty() {
-                    cfg.theme_file = project.map(Path::to_path_buf);
+                if problems.is_empty() {
+                    note_file(cfg, name, project);
                 }
                 problems.into_iter().for_each(&mut warn);
             }
@@ -315,6 +315,15 @@ fn apply(
         }
     }
     warnings
+}
+
+/// Notes that the option `name` was set by the project file `project`, or
+/// by the home config when there is none.
+fn note_file(cfg: &mut Config, name: String, project: Option<&Path>) {
+    match project {
+        Some(file) => cfg.project_files.insert(name, file.to_path_buf()),
+        None => cfg.project_files.remove(&name),
+    };
 }
 
 /// Reads one option; the problems come back as messages.
