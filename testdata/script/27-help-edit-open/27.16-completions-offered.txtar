@@ -9,6 +9,16 @@ cmp stdout bash.want
 [linux] cmp alias.got alias.want
 ! exists pwned
 
+# where zsh is missing the block does not run, and fish still does
+[exec:zsh] cp todo.txt todo.orig
+[exec:zsh] cp other.txt other.orig
+[exec:zsh] exec zsh probe.zsh
+[exec:zsh] ! stderr .
+[exec:zsh] cmp stdout zsh.want
+[exec:zsh] cmp todo.txt todo.orig
+[exec:zsh] cmp other.txt other.orig
+! exists pwned
+
 [!exec:fish] skip 'needs fish'
 exec fish --no-config probe.fish
 ! stderr .
@@ -17,9 +27,11 @@ cmp stdout fish.want
 
 -- todo.txt --
 call +alpha @home
-run +c$(touch${IFS}pwned)z @b
+run +c$(touch${IFS}pwned)z @b +back\slash +x:y
 -- other.txt --
 call +beta @work
+-- my tasks.txt --
+call +gamma
 -- probe.bash --
 eval "$(lsty completions bash)"
 check() {
@@ -29,9 +41,13 @@ check() {
     _lsty
     echo "$* => ${COMPREPLY[*]}"
 }
-(cd empty && check lsty -d ../cfg add + && check lsty -d../cfg add +)
+(cd empty && check lsty -d ../cfg add + && check lsty -d../cfg add + && check lsty command -d ../cfg add +)
 check lsty ad
 check lsty command ad
+check lsty command command ad
+check lsty -dcf
+check lsty -fd cf
+check lsty -dem
 check lsty add do --ta
 check lsty -d cfg ad
 check lsty -d cfg add --pr
@@ -40,8 +56,13 @@ check lsty add +
 check lsty add @h
 check lsty --file other.txt add +
 check lsty command add --pr
+check lsty command --file other.txt add +
+check lsty --color =
+check lsty command --fi
+check lsty --file other.txt command add +
+check lsty command --file other.txt command add +
 check lsty add --file other.txt +
-check lsty add --file=other.txt +
+check lsty add --file = other.txt +
 check lsty --file "'other.txt'" add +
 check /usr/bin/lsty add @h
 check lsty add -done +
@@ -56,55 +77,92 @@ fi
 -- bash.want --
 lsty -d ../cfg add + => +beta
 lsty -d../cfg add + => +beta
+lsty command -d ../cfg add + => +beta
 lsty ad => add addm
 lsty command ad => add addm
+lsty command command ad => add addm
+lsty -dcf => -dcfg
+lsty -fd cf => cfg
+lsty -dem => -dempty/
 lsty add do --ta => 
 lsty -d cfg ad => add addm
 lsty -d cfg add --pr => --pri --print-id
 lsty ls --sort d => due done
-lsty add + => +alpha +c\$\(touch\$\{IFS\}pwned\)z
+lsty add + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
 lsty add @h => @home
 lsty --file other.txt add + => +beta
 lsty command add --pr => --pri --print-id
+lsty command --file other.txt add + => +beta
+lsty --color = => auto always never
+lsty command --fi => --file
+lsty --file other.txt command add + => +beta
+lsty command --file other.txt command add + => +beta
 lsty add --file other.txt + => +beta
-lsty add --file=other.txt + => +beta
+lsty add --file = other.txt + => +beta
 lsty --file 'other.txt' add + => +beta
 /usr/bin/lsty add @h => @home
-lsty add -done + => +alpha +c\$\(touch\$\{IFS\}pwned\)z
+lsty add -done + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
 -- alias.want --
 t add + => +beta
 r add + => +beta
 q add --pr => --pri --print-id
 k --pr => --pri --print-id
+-- probe.zsh --
+# a real zsh, its Tab key bound to a widget that writes what the script offers
+zmodload zsh/zpty zsh/zselect
+zpty z 'zsh -f -i'
+wait_for() {  # until the file has something, draining the shell meanwhile
+    local junk
+    repeat 500 { [[ -s $1 ]] && return; zpty -r -t z junk; zselect -t 1 }
+}
+zpty -w z 'PS1="> "; autoload -Uz compinit; compinit -u -D; source <(lsty completions zsh)'$'\n'
+zpty -w z "R=$PWD; alias t='lsty --file other.txt'"$'\n'
+zpty -w z 'offer() { got=(); compadd() { local -a m; builtin compadd -O m "$@"; got+=($m) }; _main_complete; unfunction compadd; print -r -- "${(j: :)${(@ou)got}}" > $R/offered }'$'\n'
+zpty -w z 'zle -C offer complete-word offer; bindkey "^I" offer; print > ready'$'\n'
+wait_for ready
+rows() {
+    local line
+    for line; do
+        : > offered
+        zpty -w -n z "$line"$'\t'
+        wait_for offered
+        print -r -- "$line => $(<offered)"
+        zpty -w z $'\x15'
+    done
+}
+rows 'lsty ad' 'lsty --file my\ tasks.txt add +' 'lsty -d cfg add --pr' 'lsty ls --sort d' 'lsty ls --sort=d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' "lsty --file 'other.txt' add +" '/usr/bin/lsty add @h' 'lsty add -done +' 't add +' 'lsty --file=ot' 'lsty -dcf'
+zpty -d z
+-- zsh.want --
+lsty ad => add addm
+lsty --file my\ tasks.txt add + => +gamma
+lsty -d cfg add --pr => --pri --print-id
+lsty ls --sort d => done due
+lsty ls --sort=d => done due
+lsty add + => +alpha +back\slash +c$(touch${IFS}pwned)z +x:y
+lsty command --file other.txt add + => +beta
+lsty add --file=other.txt + => +beta
+lsty --file 'other.txt' add + => +beta
+/usr/bin/lsty add @h => @home
+lsty add -done + => +alpha +back\slash +c$(touch${IFS}pwned)z +x:y
+t add + => +beta
+lsty --file=ot => other.orig other.txt
+lsty -dcf => cfg
 -- probe.fish --
 lsty completions fish | source
 alias t='lsty --file other.txt'
 function row
     echo "$argv =>" (complete -C "$argv" | string replace -r '\t.*' '' | sort | string join ' ')
 end
-begin
-    cd empty
-    row 'lsty -d ../cfg add +'
-    row 'lsty -d../cfg add +'
-    cd ..
-end
-for line in 'lsty ad' 'lsty command ad' 'lsty add do --ta' 'lsty -d cfg ad' 'lsty -d cfg add --pr' 'lsty ls --sort d' 'lsty add +' 'lsty add @h' 'lsty --file other.txt add +' 'lsty command add --pr' 'lsty add --file other.txt +' 'lsty add --file=other.txt +' 'lsty add -done +' 't add +'
+for line in 'lsty ad' 'lsty ls --sort d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' 'lsty add -done +' 't add +' 'lsty --conf' 'lsty -fd cf'
     row $line
 end
 -- fish.want --
-lsty -d ../cfg add + => +beta
-lsty -d../cfg add + => +beta
 lsty ad => add addm
-lsty command ad => add addm
-lsty add do --ta =>
-lsty -d cfg ad => add addm
-lsty -d cfg add --pr => --pri --print-id
 lsty ls --sort d => done due
-lsty add + => +alpha +c$(touch${IFS}pwned)z
-lsty add @h => @home
-lsty --file other.txt add + => +beta
-lsty command add --pr => --pri --print-id
-lsty add --file other.txt + => +beta
+lsty add + => +alpha +back\slash +c$(touch${IFS}pwned)z +x:y
+lsty command --file other.txt add + => +beta
 lsty add --file=other.txt + => +beta
-lsty add -done + => +alpha +c$(touch${IFS}pwned)z
+lsty add -done + => +alpha +back\slash +c$(touch${IFS}pwned)z +x:y
 t add + => +beta
+lsty --conf => --no-config
+lsty -fd cf => cfg
