@@ -23,6 +23,8 @@ use crate::{
 const MARKER_DONE: &str = "✓";
 const MARKER_WONTDO: &str = "✗";
 const MARKER_BLOCKED: &str = "⧗";
+/// The marker of a task with a valid `rec:`, where none else shows.
+const MARKER_RECURRING: &str = "↻";
 /// The marker of a task an agent claimed, and the sign of the doing filter.
 pub(crate) const MARKER_DOING: &str = "▶";
 /// The marker of a task the human claimed.
@@ -311,6 +313,8 @@ pub(crate) fn marker(
             MARKER_DOING
         };
         Span::new(marker, Some(Slot::Doing))
+    } else if snap.line(task).tags().rec.is_some() {
+        Span::new(MARKER_RECURRING, plain)
     } else {
         Span::new(" ", None)
     }

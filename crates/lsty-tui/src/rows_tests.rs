@@ -115,7 +115,7 @@ fn a_row_counts_the_blanks_between_its_words_in_its_width() {
 }
 
 #[test]
-fn the_marker_tells_a_human_claim_from_an_agent_claim() {
+fn the_marker_tells_the_state_the_claim_and_a_recurrence() {
     let todo = "Free\n\
         Human started:2026-09-29T0700Z\n\
         Agent started:2026-09-29T0700Z owner:agent1\n\
@@ -123,7 +123,12 @@ fn the_marker_tells_a_human_claim_from_an_agent_claim() {
         Open id:a\n\
         Blocked dep:a\n\
         x 2026-09-29 Decided wontdo:true\n\
-        Tagged wontdo:true\n";
+        Tagged wontdo:true\n\
+        Repeats rec:1w\n\
+        Bad rec:soon\n\
+        x 2026-09-29 Ended rec:1w\n\
+        Busy rec:1w started:2026-09-29T0700Z owner:agent1\n\
+        Waits rec:1w dep:a\n";
     let snap = snapshot(todo, "", "2026-09-29T0900Z");
     let got: Vec<_> = snap
         .tasks()
@@ -142,6 +147,11 @@ fn the_marker_tells_a_human_claim_from_an_agent_claim() {
         ("⧗", Some(Slot::Blocked)),
         ("✗", Some(Slot::Text)),
         (" ", None),
+        ("↻", Some(Slot::Text)),
+        (" ", None),
+        ("✓", Some(Slot::Text)),
+        ("▶", Some(Slot::Doing)),
+        ("⧗", Some(Slot::Blocked)),
     ]
     .map(|(text, slot)| (text.to_owned(), slot));
     assert_eq!(got, want);

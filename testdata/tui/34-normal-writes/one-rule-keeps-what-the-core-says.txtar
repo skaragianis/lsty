@@ -34,12 +34,12 @@ Mine started:2026-09-29T0800Z
 -- rec-and-done --
 ┌[1]─"~/todo.txt"────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │  3 ✓ Daily rec:1d                                                                                                              │
-│  2   Daily rec:1d                                                                                           tomorrow  t001     │
+│  2 ↻ Daily rec:1d                                                                                           tomorrow  t001     │
 │  1 ✓ Done one                                                                                               28d ago            │
 │  4   Spare                                                                                                                     │
 │  1 ✓ Done two                                                                                               27d ago            │
 │  2 ▶ Theirs                                                                                                                 2h │
-│  3   Yearly rec:1y                                                                                                             │
+│  3 ↻ Yearly rec:1y                                                                                                             │
 │  4 ✓ Done three                                                                                             26d ago            │
 │  5   Fresh                                                                                                                     │
 │  6 ▶ Held                                                                                                                   2h │
@@ -62,12 +62,12 @@ Held started:2026-09-29T0700Z owner:agent3
 Mine started:2026-09-29T0800Z
 -- agents-and-done --
 ┌[1]─"~/todo.txt"────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│  5   Daily rec:1d                                                                                                              │
+│  5 ↻ Daily rec:1d                                                                                                              │
 │  4 ✓ Done one                                                                                                      28d ago     │
 │  3   Spare                                                                                                                     │
 │  2 ✓ Done two                                                                                                      27d ago     │
 │  1 ✓ Theirs                                                                                                                 2h │
-│  6   Yearly rec:1y                                                                                                             │
+│  6 ↻ Yearly rec:1y                                                                                                             │
 │  1 ✓ Done three                                                                                                    26d ago     │
 │  2   Fresh                                                                                                                     │
 │  3 ▶ Held                                                                                                                   2h │
