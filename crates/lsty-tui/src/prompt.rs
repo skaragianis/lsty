@@ -299,7 +299,7 @@ impl Model {
         text: String,
     ) {
         let rows = self.picked_rows(count);
-        let s = Summary::of(&self.snap, self.cursor, rows);
+        let s = Summary::of(&self.snap, self.clock.today(), self.cursor, rows);
         let answer = decide(kind.action(), self, &s);
         let chosen = self.chosen(&ids_of(rows));
         if let Answer::Refused(why) = answer {

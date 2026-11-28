@@ -51,7 +51,10 @@ cycle_priority = [\"gp\", \"+\"]\ncycle_priority_back = [\"gP\", \"-\"]\n\
 [visual]\nstop = [\"<F9>\"]\n\
 cycle_priority = [\"gp\", \"+\"]\ncycle_priority_back = [\"gP\", \"-\"]\n";
 
-/// The keys pressed: a key, and what is typed after it.
+/// The keys pressed: a key, and what is typed after it. A step byte picks
+/// one by its remainder of the length, so the length is part of the seeds:
+/// a key added here changes what they press. Another key takes a byte of
+/// its own, as `DUE` does.
 const KEYS: [(&str, &str); 38] = [
     ("x", ""),
     ("t", ""),
@@ -98,6 +101,9 @@ const STALE: [&str; 8] = ["x", "t", "T", "<Del>", "-", "+", "<F9>", "."];
 
 /// A step byte at or above this changes the file behind the list's back.
 const REWRITE: u8 = 0xF0;
+
+/// The step byte that presses `gD`.
+const DUE: u8 = 0xEE;
 
 /// A step byte in this range is a `:` command on one task, its low bits
 /// picking the command (see `colon`). The range is none of the bytes the
@@ -967,7 +973,11 @@ pub fn hints_property(data: &[u8]) {
             trail.push(format!("rewrite {op} {arg} {count}{key}"));
             behind(&mut side, (op, arg, count, key), &trail);
         } else {
-            let (key, then) = KEYS[usize::from(op) % KEYS.len()];
+            let (key, then) = if op == DUE {
+                ("gD", "")
+            } else {
+                KEYS[usize::from(op) % KEYS.len()]
+            };
             trail.push(format!("{key}{then}"));
             let opens = side.seen(key);
             side.checked(key, &trail);

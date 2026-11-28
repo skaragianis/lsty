@@ -84,6 +84,14 @@ fn named(model: &Model, command: Command, tasks: &[Chosen]) -> Ran {
         Command::Wontdo => ops::finish(env, &targets, wontdo),
         Command::Start => ops::start(env, &targets, StartOpts::default()),
         Command::Stop => ops::stop(env, &targets, claim),
+        Command::Due => {
+            let aimed: Vec<_> = tasks
+                .iter()
+                .filter(|t| t.changed_by(command))
+                .map(Chosen::target)
+                .collect();
+            ops::due(env, &aimed, &model.clock.today().to_string())
+        }
         Command::Reopen
             if matches!(targets[0].line(), Some((Source::Done, _))) =>
         {
@@ -230,7 +238,10 @@ impl Pressed<'_> {
             let tail = format!("; {} {already}", ops::counted(there, "task"));
             let said = self.model.message.text().unwrap_or_default();
             assert!(said.ends_with(&tail), "{}: {said}", self.name);
-            assert!(!said.contains(" is "), "{}: {said}", self.name);
+            // Only `gD` names the claim of an agent's task it changed.
+            let claim =
+                command == Command::Due && said.contains(" is claimed by");
+            assert!(claim || !said.contains(" is "), "{}: {said}", self.name);
         }
         press(&mut self.model, "u");
         assert_eq!(files(self.dir.path()), self.before, "{}", self.name);
@@ -334,6 +345,11 @@ fn delete_does_what_the_rule_says() {
 fn a_priority_step_does_what_the_rule_says() {
     every_press((Action::CyclePriority, "gp", "gp"));
     every_press((Action::CyclePriorityBack, "gP", "gP"));
+}
+
+#[test]
+fn due_today_does_what_the_rule_says() {
+    every_press((Action::DueToday, "gD", "gD"));
 }
 
 /// `stop` has no key by default and is asked of `act`.
@@ -508,13 +524,14 @@ fn the_keys_that_write_no_task_do_what_their_hint_says() {
         (THREE, "", "vj", true),
         (TODO, OLD, "vj", true),
     ];
-    let rows: [KeyCases; 27] = [
+    let rows: [KeyCases; 28] = [
         (Action::ToggleComplete, "x", NEEDS_A_TASK),
         (Action::ToggleStart, "t", NEEDS_A_TASK),
         (Action::Wontdo, "T", NEEDS_A_TASK),
         (Action::Delete, "dd", NEEDS_A_TASK),
         (Action::CyclePriority, "gp", NEEDS_A_TASK),
         (Action::SetDue, "gd", NEEDS_A_TASK),
+        (Action::DueToday, "gD", NEEDS_A_TASK),
         (Action::AddTag, "gt", NEEDS_A_TASK),
         (Action::RemoveTag, "gT", NEEDS_A_TASK),
         (Action::InsertBelow, "o", OPENS_ANYWAY),
@@ -803,6 +820,7 @@ fn a_refused_key_says_what_it_always_said() {
     const NO_ID: &str = "Old is archived and has no id — x reopens it first";
     const SOME: &str = "some are archived — nothing changed";
     const THREE: &str = "A\nB\nC\n";
+    const ALREADY: &str = "already due today or done";
     const BLOCKED: &str = "task 2 is blocked by 1 (A)";
     const SORTED: &str = "sorted by priority — press s for manual order";
     let rows = [
@@ -819,6 +837,15 @@ fn a_refused_key_says_what_it_always_said() {
         (TODO, OLD, "vj", "K", SOME, true),
         (TODO, OLD, "vj", "d", SOME, true),
         (TODO, OLD, "vj", "gd", SOME, true),
+        (TODO, OLD, "vj", "gD", SOME, true),
+        (
+            "A due:2026-09-29\nx 2026-09-01 B\n",
+            "",
+            "Vj",
+            "gD",
+            ALREADY,
+            true,
+        ),
         (TODO, OLD, "", "2dd", SOME, true),
         (TODO, OLD, "gP", "2.", SOME, true),
         (TODO, OLD, "gtk:v<CR>", "2.", SOME, true),
@@ -1007,7 +1034,7 @@ fn a_message_names_tasks_by_their_place() {
 fn a_key_with_nothing_to_work_on_says_nothing() {
     for key in [
         "yy", "J", "K", "gx", ".", "x", "t", "T", "dd", "a", "i", "I", "cc",
-        "gp", "gP", "gd", "gt", "gT",
+        "gp", "gP", "gd", "gD", "gt", "gT",
     ] {
         let (_dir, mut model, _opened) = watched(("", ""), &Board::default());
         keys(&mut model, key);
@@ -1027,11 +1054,11 @@ type Rule = (Action, &'static [usize], Answer);
 #[test]
 fn the_rule() {
     use Action::{
-        CyclePriority as Step, Delete, SetDue, Stop, ToggleComplete as X,
-        ToggleStart as Toggle, Wontdo, Yank,
+        CyclePriority as Step, Delete, DueToday, SetDue, Stop,
+        ToggleComplete as X, ToggleStart as Toggle, Wontdo, Yank,
     };
     const STEP: Command = Command::Step { forward: true };
-    let rows: [Rule; 41] = [
+    let rows: [Rule; 44] = [
         (X, &[1], Answer::Resolved(Command::Do)),
         (X, &[1, 7], Answer::Resolved(Command::Do)),
         (X, &[1, 3], Answer::Resolved(Command::Do)),
@@ -1072,6 +1099,9 @@ fn the_rule() {
         (SetDue, &[1, 7], Answer::Applies),
         (SetDue, &[9], Answer::Refused(Refusal::Closed)),
         (SetDue, &[1, 9], Answer::Refused(Refusal::Archived)),
+        (DueToday, &[1, 7], Answer::Resolved(Command::Due)),
+        (DueToday, &[7, 8], Answer::Refused(Refusal::DueToday)),
+        (DueToday, &[9], Answer::Refused(Refusal::Closed)),
         (Yank, &[9], Answer::Applies),
     ];
     for (action, kinds, want) in rows {
@@ -1088,7 +1118,7 @@ type Fact = (usize, Command, Option<Code>, &'static str);
 #[test]
 fn what_the_commands_do() {
     const OK: Option<Code> = None;
-    let rows: [Fact; 12] = [
+    let rows: [Fact; 13] = [
         (7, Command::Do, OK, "2 is already done"),
         (2, Command::Do, Some(Code::Blocked), ""),
         (8, Command::Wontdo, OK, "2 is already won't do"),
@@ -1105,6 +1135,7 @@ fn what_the_commands_do() {
         (1, Command::Stop, OK, "2 is not underway"),
         (7, Command::Stop, OK, "2 is not underway"),
         (1, Command::Reopen, OK, "2 is already open"),
+        (1, Command::Due, OK, "2 due 2026-09-29"),
         (
             7,
             Command::Step { forward: true },

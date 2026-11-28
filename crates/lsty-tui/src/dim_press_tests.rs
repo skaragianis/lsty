@@ -59,10 +59,16 @@ const CLAIMS: Files = (
     "New\nA\nB\n",
 );
 
+const DATED: Files = (
+    "A due:2026-09-29\nB due:2026-09-29\n",
+    "A\nB due:2026-09-29\n",
+    "New\nA due:2026-09-29\nB due:2026-09-29\n",
+);
+
 /// A dim key with the keys before it, whichever way it is refused.
 type Key = (Action, &'static str, &'static str, Files);
 
-const KEYS: [Key; 7] = [
+const KEYS: [Key; 8] = [
     (Action::ToggleComplete, "x", "j", BLOCKS),
     (Action::ToggleStart, "t", "j", BLOCKS),
     (Action::ToggleStart, "t", "gg", CLOSES),
@@ -70,10 +76,11 @@ const KEYS: [Key; 7] = [
     (Action::CyclePriority, "gp", "gg", CLOSES),
     (Action::CyclePriorityBack, "gP", "gg", CLOSES),
     (Action::Stop, "<F9>", "gg", CLAIMS),
+    (Action::DueToday, "gD", "gg", DATED),
 ];
 
 /// The keys of a selection, over an archived task, that no other row presses.
-const OVER_ARCHIVED: [&str; 5] = ["J", "K", "gd", "gt", "gT"];
+const OVER_ARCHIVED: [&str; 6] = ["J", "K", "gd", "gD", "gt", "gT"];
 
 /// A folder with `todo` and the key bindings `toml`.
 fn bound(todo: &str, toml: &str) -> TempDir {

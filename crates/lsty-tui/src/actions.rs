@@ -20,7 +20,7 @@ use crate::{
     history::{Again, pairs_of},
     messages::{self, Tone},
     model::Model,
-    press::{Answer, Command, Refusal},
+    press::{Answer, Command, Refusal, changes_due},
     track::{Place, Touched, Wrote, place_of},
 };
 
@@ -32,6 +32,8 @@ pub(crate) struct Chosen {
     claim: Claim,
     name: String,
     priority: Option<Priority>,
+    /// Whether `gD` changes it.
+    undue: bool,
 }
 
 impl Chosen {
@@ -43,7 +45,7 @@ impl Chosen {
 
     /// Whether `command` changes this task, rather than say it is already
     /// there.
-    const fn changed_by(&self, command: Command) -> bool {
+    pub(crate) const fn changed_by(&self, command: Command) -> bool {
         match command {
             Command::Do | Command::Wontdo => {
                 !matches!(self.state, State::Done)
@@ -53,6 +55,7 @@ impl Chosen {
                     || matches!(self.claim, Claim::Agent)
             }
             Command::Stop => matches!(self.state, State::Doing),
+            Command::Due => self.undue,
             Command::Reopen | Command::Delete | Command::Step { .. } => true,
         }
     }
@@ -160,6 +163,7 @@ impl Model {
     }
 
     pub(crate) fn chosen(&self, ids: &[TaskId]) -> Vec<Chosen> {
+        let today = self.clock.today();
         ids.iter()
             .filter_map(|id| {
                 let task = self.snap.task(*id)?;
@@ -171,6 +175,7 @@ impl Model {
                     claim: task.claim(),
                     name: messages::name_of(line),
                     priority: line.effective_priority(),
+                    undue: changes_due(task, &self.snap, today),
                 })
             })
             .collect()
@@ -221,6 +226,9 @@ impl Model {
             }
             Command::Start => ops::start(env, &targets, StartOpts::default()),
             Command::Stop => ops::stop(env, &targets, claim),
+            Command::Due => {
+                ops::due(env, &targets, &env.clock.today().to_string())
+            }
             Command::Reopen if tasks[0].source == Source::Done => {
                 ops::restore(env, &targets, claim)
             }
@@ -400,6 +408,7 @@ impl Model {
             Refusal::AllDone => {
                 named(tasks, messages::closed_task, messages::CLOSED_TASKS)
             }
+            Refusal::DueToday => messages::ALREADY_DUE_TODAY.to_owned(),
             Refusal::SomeDone => messages::SOME_DONE.to_owned(),
             Refusal::Changed => ops::LIST_CHANGED.to_owned(),
         };

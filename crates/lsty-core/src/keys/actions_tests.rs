@@ -85,6 +85,7 @@ const TASK: &[Action] = &[
     Action::CyclePriority,
     Action::CyclePriorityBack,
     Action::SetDue,
+    Action::DueToday,
     Action::AddTag,
     Action::RemoveTag,
 ];

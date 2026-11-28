@@ -77,7 +77,7 @@ impl Model {
             Again::Task { action, count }
         };
         let rows = self.rows_between(lo, hi);
-        let s = Summary::of(&self.snap, lo, rows);
+        let s = Summary::of(&self.snap, self.clock.today(), lo, rows);
         let answer = decide(again.action(), self, &s);
         let tasks = self.chosen(&ids_of(rows));
         if let Answer::Refused(why) = answer {
