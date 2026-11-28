@@ -2,6 +2,7 @@ use std::{fs, time::Duration};
 
 use lsty_core::{
     config::{Config, DetailPosition, Hidden, LineNumbers, is_option},
+    list::SortField,
     todotxt::Priority,
 };
 
@@ -188,6 +189,15 @@ fn set_lasts_in_the_session_copy_of_the_options() {
     assert_eq!(model.deps.config.lock_timeout, Duration::from_secs(3));
     line(&mut model, "set lock_timeout?");
     assert!(status(&model).contains("lock_timeout=3s"));
+    line(&mut model, "set sort=due");
+    assert_eq!(model.sort, SortField::Due);
+    line(&mut model, "sort alpha");
+    line(&mut model, "set sort?");
+    assert!(status(&model).contains("sort=alpha"), "{}", status(&model));
+    line(&mut model, "set sort=due");
+    assert_eq!(model.sort, SortField::Due);
+    line(&mut model, "set sort=size");
+    assert!(above(&model).contains("sort: \"size\" is not one of"));
 }
 
 #[test]
@@ -379,6 +389,7 @@ const SHOWN: &[Shown] = &[
     ("upcoming_days", "upcoming_days=3"),
     ("line_numbers", "line_numbers=off"),
     ("detail_position", "detail_position=bottom"),
+    ("sort", "sort=due"),
     ("claim_stale_after", "claim_stale_after=1h30m"),
     ("lock_timeout", "lock_timeout=1.5s"),
     ("sidebar_min_width", "sidebar_min_width=60"),
@@ -406,6 +417,7 @@ fn set_shows_the_value_of_every_option() {
         upcoming_days: 3,
         line_numbers: LineNumbers::Off,
         detail_position: DetailPosition::Bottom,
+        sort: SortField::Due,
         claim_stale_after: Duration::from_mins(90),
         lock_timeout: Duration::from_millis(1500),
         sidebar_min_width: 60,

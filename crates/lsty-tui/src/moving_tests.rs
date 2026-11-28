@@ -215,6 +215,14 @@ fn s_cycles_the_orders_without_writing() {
         assert_eq!(model.sort.name(), name);
     }
     assert_eq!(modified(dir.path()), before);
+    let due = Config {
+        sort: SortField::Due,
+        ..alone()
+    };
+    let mut model = model_of(dir.path(), due);
+    assert_eq!(model.sort, SortField::Due);
+    press(&mut model, "s");
+    assert_eq!(model.sort, SortField::Created);
 }
 
 // 34a.14: the cursor stays on its task.

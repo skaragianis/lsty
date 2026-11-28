@@ -15,7 +15,7 @@ pub(crate) enum Kind {
 }
 
 /// The options `:set` knows, with their kinds.
-pub(crate) const OPTIONS: [(&str, Kind); 23] = [
+pub(crate) const OPTIONS: [(&str, Kind); 24] = [
     ("nu", Kind::Flag),
     ("rnu", Kind::Flag),
     ("show_sidebar", Kind::Flag),
@@ -33,6 +33,7 @@ pub(crate) const OPTIONS: [(&str, Kind); 23] = [
     ("upcoming_days", Kind::Number),
     ("line_numbers", Kind::Value),
     ("detail_position", Kind::Value),
+    ("sort", Kind::Value),
     ("claim_stale_after", Kind::Value),
     ("lock_timeout", Kind::Value),
     ("sidebar_min_width", Kind::Number),

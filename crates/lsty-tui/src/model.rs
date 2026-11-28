@@ -175,6 +175,7 @@ impl Model {
         let warnings = [start.warnings, hints, more].concat();
         let mut model = Self {
             sidebar_on: deps.config.show_sidebar,
+            sort: deps.config.sort,
             detail: shown_detail(&deps.config),
             overlay: false,
             focus: Focus::List,
@@ -206,7 +207,6 @@ impl Model {
             clip: None,
             styles,
             rows: Vec::new(),
-            sort: SortField::File,
             sticky: Sticky::default(),
             natural: Natural::default(),
             cursor: 0,
