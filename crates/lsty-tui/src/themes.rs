@@ -8,7 +8,7 @@ use std::{
     fs::File,
     io::Read,
     os::fd::{AsFd, OwnedFd},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use lsty_core::{
@@ -48,6 +48,8 @@ const ROWS: usize = 5;
 const MIN_INNER: usize = 24;
 /// The key of the theme in the config file.
 const KEY: &str = "theme";
+/// A key of the config file and the TOML text of its new value.
+pub(crate) type Edit<'a> = (&'a str, &'a str);
 
 /// The themes to choose from, the filter on them and the theme to go
 /// back to.
@@ -354,25 +356,34 @@ impl Model {
         self.choosing = None;
         self.previewed = None;
         self.deps.config.theme.clone_from(&name);
-        let deps = &self.deps;
-        let file = (deps.config.theme_file.as_ref())
-            .or(deps.config_file.as_ref())
-            .filter(|_| !deps.config.no_config);
-        let Some(file) = file else {
-            self.message.say(format!("theme {name} for this session"));
-            return;
-        };
-        let path = self.deps.cwd.join(file);
-        let project = self.deps.config.theme_file.is_some();
-        let saved = if project {
-            write_project_theme(&path, &name)
-        } else {
-            write_theme(&path, &name)
-        };
-        match saved {
-            Ok(()) => self.message.say(format!("theme {name} saved")),
-            Err(why) => self.alert(format!("can't save the theme: {why}")),
+        let project = self.deps.config.theme_file.clone();
+        match self.save_config(&[(KEY, &quoted(&name))], project.as_ref()) {
+            None => self.message.say(format!("theme {name} for this session")),
+            Some(Ok(())) => self.message.say(format!("theme {name} saved")),
+            Some(Err(why)) => {
+                self.alert(format!("can't save the theme: {why}"));
+            }
         }
+    }
+
+    /// Writes `edits` to the config file that `project` names, else the
+    /// home one. `None` when there is no file to write: `--no-config`
+    /// leaves the user's files alone.
+    pub(crate) fn save_config(
+        &self,
+        edits: &[Edit<'_>],
+        project: Option<&PathBuf>,
+    ) -> Option<Result<(), String>> {
+        let deps = &self.deps;
+        let file = project
+            .or(deps.config_file.as_ref())
+            .filter(|_| !deps.config.no_config)?;
+        let path = deps.cwd.join(file);
+        Some(if project.is_some() {
+            write_project(&path, edits)
+        } else {
+            write_options(&path, edits)
+        })
     }
 
     /// The popup, centred over the list.
@@ -448,22 +459,30 @@ impl Model {
     }
 }
 
-/// Sets the theme in the config file at `path`, which is made when it
+/// Sets `edits` in the config file at `path`, which is made when it
 /// is missing; a link at the file is followed.
-fn write_theme(path: &Path, name: &str) -> Result<(), String> {
+fn write_options(path: &Path, edits: &[Edit<'_>]) -> Result<(), String> {
     let (data, mode) = fsio::read(path).map_err(|e| saved_err(path, &e))?;
-    save(path, mode, themed(data, path, name)?.as_bytes())
+    save(path, mode, edited(data, path, edits)?.as_bytes())
 }
 
-/// The text of the config file at `path`, which holds `data`, with its
-/// theme set to `name`.
-fn themed(data: Vec<u8>, path: &Path, name: &str) -> Result<String, String> {
+/// The text of the config file at `path`, which holds `data`, with
+/// `edits` set.
+fn edited(
+    data: Vec<u8>,
+    path: &Path,
+    edits: &[Edit<'_>],
+) -> Result<String, String> {
     let shown = lossy_path(path);
     let text =
         String::from_utf8(data).map_err(|_| format!("{shown}: not UTF-8"))?;
-    with_theme(&text, name).map_err(|why| match why {
-        Unset::NotToml => format!("{shown}: not valid TOML"),
-        Unset::Table => format!("{shown}: theme is a table, not a name"),
+    edits.iter().try_fold(text, |text, &(key, value)| {
+        with_option(&text, key, value).map_err(|why| match why {
+            Unset::NotToml => format!("{shown}: not valid TOML"),
+            Unset::Table => {
+                format!("{shown}: {key} is a table, not a value")
+            }
+        })
     })
 }
 
@@ -485,12 +504,12 @@ fn open_in(
     }
 }
 
-/// Sets the theme in the project config `<project>/.lsty/config.toml`,
+/// Sets `edits` in the project config `<project>/.lsty/config.toml`,
 /// which is made when it is missing. The project folder is opened once,
 /// links followed, so a linked project saves; `.lsty` and the file are
 /// opened and the new file made and renamed in the folder handles, never
 /// by a path, so a link put there since is not followed.
-fn write_project_theme(path: &Path, name: &str) -> Result<(), String> {
+fn write_project(path: &Path, edits: &[Edit<'_>]) -> Result<(), String> {
     let (Some(folder), Some(project), Some(file)) =
         (path.parent(), path.ancestors().nth(2), path.file_name())
     else {
@@ -520,29 +539,28 @@ fn write_project_theme(path: &Path, name: &str) -> Result<(), String> {
         old.read_to_end(&mut data).map_err(|e| reason(path, &e))?;
         mode = Some(Perm::from_bits_truncate(stat.st_mode & 0o777));
     }
-    let next = themed(data, path, name)?;
+    let next = edited(data, path, edits)?;
     fsio::write_in((lsty.as_fd(), path, mode), next.as_bytes(), &OsHooks)
         .map_err(|e| saved_err(path, &e))
 }
 
-/// Why the theme of a config file could not be set.
+/// Why an option of a config file could not be set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unset {
     /// The file is not TOML.
     NotToml,
-    /// `theme` is a table or an array of tables, which a name cannot
+    /// The key is a table or an array of tables, which a value cannot
     /// replace.
     Table,
 }
 
-/// `text`, a config file, with its `theme` set to `name` and everything
-/// else as it was.
-fn with_theme(text: &str, name: &str) -> Result<String, Unset> {
+/// `text`, a config file, with `key` set to `value`, TOML text, and
+/// everything else as it was.
+fn with_option(text: &str, key: &str, value: &str) -> Result<String, Unset> {
     let table = DeTable::parse(text).map_err(|_| Unset::NotToml)?;
     let root = table.get_ref();
-    let value = quoted(name);
-    let theme = root.iter().find(|(k, _)| k.get_ref().as_ref() == KEY);
-    if let Some((_, old)) = theme {
+    let old = root.iter().find(|(k, _)| k.get_ref().as_ref() == key);
+    if let Some((_, old)) = old {
         if tables(old.get_ref()) {
             return Err(Unset::Table);
         }
@@ -551,13 +569,13 @@ fn with_theme(text: &str, name: &str) -> Result<String, Unset> {
         let (Some(head), Some(tail)) = (head, tail) else {
             return Err(Unset::NotToml);
         };
-        return checked(format!("{head}{value}{tail}"), name);
+        return checked(format!("{head}{value}{tail}"), key, value);
     }
-    let line = format!("{KEY} = {value}\n");
+    let line = format!("{key} = {value}\n");
     let (bom, rest) = text
         .strip_prefix(BOM)
         .map_or(("", text), |r| (&text[..BOM.len_utf8()], r));
-    checked(format!("{bom}{line}{rest}"), name)
+    checked(format!("{bom}{line}{rest}"), key, value)
 }
 
 /// The byte order mark a file may start with.
@@ -572,15 +590,15 @@ fn tables(value: &DeValue<'_>) -> bool {
         })
 }
 
-/// `out`, when it reads back with `theme` set to `name`.
-fn checked(out: String, name: &str) -> Result<String, Unset> {
+/// `out`, when `key` reads back as `value`.
+fn checked(out: String, key: &str, value: &str) -> Result<String, Unset> {
     let check = DeTable::parse(&out).map_err(|_| Unset::NotToml)?;
     let saved = check
         .get_ref()
         .iter()
-        .find(|(k, _)| k.get_ref().as_ref() == KEY)
-        .and_then(|(_, v)| v.get_ref().as_str());
-    (saved == Some(name)).then_some(out).ok_or(Unset::NotToml)
+        .find(|(k, _)| k.get_ref().as_ref() == key)
+        .and_then(|(_, v)| out.get(v.span()));
+    (saved == Some(value)).then_some(out).ok_or(Unset::NotToml)
 }
 
 #[cfg(test)]

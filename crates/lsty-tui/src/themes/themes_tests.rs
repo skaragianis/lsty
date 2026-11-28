@@ -6,16 +6,25 @@ use lsty_core::{
 };
 use ratatui::{buffer::Buffer, layout::Rect};
 
-use super::{Unset, with_theme, write_theme};
+use super::{Unset, with_option, write_options};
 use crate::{
     deps::Deps,
     model::Model,
     msg::Msg,
+    store::quoted,
     test_util::{
         SAMPLE, alone, deps, keys, press, screen, started, workdir,
         workdir_model,
     },
 };
+
+fn with_theme(text: &str, name: &str) -> Result<String, Unset> {
+    with_option(text, "theme", &quoted(name))
+}
+
+fn write_theme(path: &Path, name: &str) -> Result<(), String> {
+    write_options(path, &[("theme", &quoted(name))])
+}
 
 /// A config file and what it reads once `theme` is set to `nord`.
 type Edit = (&'static str, &'static str);
