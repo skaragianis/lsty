@@ -43,6 +43,9 @@ pub(crate) fn busy(name: &str) -> String {
     )
 }
 
+/// The refusal of `gD` over tasks that are all due today or done.
+pub(crate) const ALREADY_DUE_TODAY: &str = "already due today or done";
+
 /// The refusal of `t` over todo and done tasks.
 pub(crate) const SOME_DONE: &str = "some are done — nothing changed";
 

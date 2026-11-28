@@ -28,6 +28,7 @@ pub(crate) fn defaults(mode: Mode) -> &'static [Action] {
             Action::Undo,
             Action::Search,
             Action::Help,
+            Action::DueToday,
         ],
         Mode::Visual => &[
             Action::ToggleComplete,
@@ -36,6 +37,7 @@ pub(crate) fn defaults(mode: Mode) -> &'static [Action] {
             Action::Wontdo,
             Action::Delete,
             Action::Yank,
+            Action::DueToday,
         ],
         Mode::Insert => &[
             Action::Commit,

@@ -529,6 +529,7 @@ impl Model {
             | Action::Stop
             | Action::Wontdo
             | Action::ToggleComplete
+            | Action::DueToday
             | Action::CyclePriority
             | Action::CyclePriorityBack => {
                 self.act(action, count);

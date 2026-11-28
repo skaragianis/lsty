@@ -349,6 +349,11 @@ actions! {
         "lower", TaskAction
     );
     SetDue => ("set_due", Tasks, "Set the due date", "due", TaskAction);
+    DueToday => (
+        "due_today", Tasks,
+        "Set the due date to today",
+        "today", TaskAction
+    );
     AddTag => ("add_tag", Tasks, "Add a tag", "tag", TaskAction);
     RemoveTag => ("remove_tag", Tasks, "Remove a tag", "untag", TaskAction);
     OpenLink => ("open_link", Tasks, "Open a link of the task", "link", Own);

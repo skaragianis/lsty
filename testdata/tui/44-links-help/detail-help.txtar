@@ -54,6 +54,7 @@ a
 │ │    gp , <Right> , l  Raise the priority                                                                                    │ │
 │ │    gP , <Left> , h  Lower the priority                                                                                     │ │
 │ │    gd  Set the due date                                                                                                    │ │
+│ │    gD  Set the due date to today                                                                                           │ │
 │ │    gt  Add a tag                                                                                                           │ │
 │ │    gT  Remove a tag                                                                                                        │ │
 │ │    <CR> , gx  Open a link of the task                                                                                      │ │
@@ -64,8 +65,7 @@ a
 │ │  View                                                                                                                      │ │
 │ │    /  Search the list                                                                                                      │ │
 │ │    <C-l>  Clear the search                                                                                                 │ │
-│ │    gc  Clear the filters                                                                                                   │ │
-│ └ 201-253 of 376 ────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+│ └ 203-255 of 379 ────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
 │                                                                                         ││                                     │
 └─────────────────────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                                                                     9.9.9

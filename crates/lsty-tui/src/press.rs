@@ -6,9 +6,10 @@
 use std::collections::HashSet;
 
 use lsty_core::{
+    dates::Date,
     errs::Source,
     keys::{Action, Category, Matcher, Mode},
-    list::{Snapshot, State},
+    list::{Snapshot, State, Task},
 };
 
 use crate::{
@@ -31,6 +32,8 @@ pub(crate) enum Command {
     Stop,
     Reopen,
     Delete,
+    /// `due`, to today.
+    Due,
     /// `cycle_priority` and its way back: `pri`, each task from its own.
     Step {
         forward: bool,
@@ -46,6 +49,7 @@ impl Command {
             Self::Wontdo => Some(("won't do", "already done")),
             Self::Start => Some(("started", "already underway")),
             Self::Stop => Some(("stopped", "not underway")),
+            Self::Due => Some(("due today", messages::ALREADY_DUE_TODAY)),
             Self::Reopen | Self::Delete | Self::Step { .. } => None,
         }
     }
@@ -70,6 +74,8 @@ pub(crate) enum Refusal {
     NoId,
     /// The key has nothing to work on, and says this.
     Says(&'static str),
+    /// `gD` on tasks that are all due today or done.
+    DueToday,
     /// `t` in the window after it stopped tasks whose lines changed since.
     Changed,
 }
@@ -113,6 +119,8 @@ pub(crate) struct Summary {
     total: usize,
     archived: usize,
     todo: usize,
+    /// Tasks `gD` would change: not done, and not due today.
+    undue: usize,
     doing: usize,
     done: usize,
     blocked_todo: usize,
@@ -125,7 +133,12 @@ pub(crate) struct Summary {
 impl Summary {
     /// One pass over the tasks of `rows`, the first at row `lo`, reading
     /// fields only.
-    pub(crate) fn of(snap: &Snapshot, lo: usize, rows: &[Row]) -> Self {
+    pub(crate) fn of(
+        snap: &Snapshot,
+        today: Date,
+        lo: usize,
+        rows: &[Row],
+    ) -> Self {
         let mut s = Self {
             lo,
             ..Self::default()
@@ -137,6 +150,7 @@ impl Summary {
                 || task.blockers().iter().any(|b| !chosen.contains(b));
             s.waiting += usize::from(waits);
             let blocked = usize::from(task.blocked());
+            s.undue += usize::from(changes_due(task, snap, today));
             match task.state() {
                 _ if task.source() == Source::Done => s.archived += 1,
                 State::Todo => {
@@ -171,9 +185,14 @@ impl Model {
     /// What a press with `count` reads.
     pub(crate) fn summary(&self, count: usize) -> Summary {
         let snap = &self.snap;
+        let today = self.clock.today();
         let s = match self.selected_rows() {
-            Some((lo, hi)) => Summary::of(snap, lo, self.rows_between(lo, hi)),
-            None => Summary::of(snap, self.cursor, self.picked_rows(count)),
+            Some((lo, hi)) => {
+                Summary::of(snap, today, lo, self.rows_between(lo, hi))
+            }
+            None => {
+                Summary::of(snap, today, self.cursor, self.picked_rows(count))
+            }
         };
         Summary { count, ..s }
     }
@@ -299,6 +318,21 @@ const fn wontdo(s: &Summary) -> Answer {
     } else {
         Answer::Refused(Refusal::AllDone)
     }
+}
+
+/// `gD`: any task not done and not due today.
+const fn due_today(s: &Summary) -> Answer {
+    if s.undue == 0 {
+        Answer::Refused(Refusal::DueToday)
+    } else {
+        Answer::Resolved(Command::Due)
+    }
+}
+
+/// Whether `gD` changes `task`: it is not done, and not due today already.
+pub(crate) fn changes_due(task: &Task, snap: &Snapshot, today: Date) -> bool {
+    let due = snap.line(task).tags().due.and_then(Date::parse);
+    task.state() != State::Done && due != Some(today)
 }
 
 /// `+` and `-`: a step is never already there, and `lsty pri` refuses a
@@ -447,6 +481,7 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         Action::Delete => |_| Answer::Resolved(Command::Delete),
         Action::CyclePriority => |s| step(s, true),
         Action::CyclePriorityBack => |s| step(s, false),
+        Action::DueToday => due_today,
         Action::SetDue
         | Action::AddTag
         | Action::RemoveTag

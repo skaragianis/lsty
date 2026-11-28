@@ -63,12 +63,16 @@ fn repeat_runs_the_last_change_on_the_task_under_the_cursor() {
 fn repeat_keeps_the_count_of_the_change() {
     let due = " due:2026-10-02";
     let dated = format!("A{due}\nB{due}\nC{due}\nD{due}\nE\n");
+    let today = ["A", "B", "C", "D", "E"]
+        .map(|t| format!("{t} due:2026-09-29\n"))
+        .concat();
     let rows = [
         ("2ddj.", "\n\nC\n\n\n"),
         ("gPj2.jj.", "(A) A\n(A) B\n(A) C\n(A) D\n(A) E\n"),
         ("J2.gg.", "C\nD\nB\nA\nE\n"),
         ("VjJ<Esc>gg3.gg.", "B\nD\nC\nA\nE\n"),
         ("gd2026-10-02<CR>j2.j.", &dated),
+        ("gDj2.jj.", &today),
     ];
     for (typed, want) in rows {
         let dir = workdir(LIST);
