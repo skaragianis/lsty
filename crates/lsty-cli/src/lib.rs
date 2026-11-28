@@ -14,6 +14,7 @@
 mod add;
 mod agent_guide;
 mod commands;
+mod completions;
 mod deps;
 mod dispatch;
 mod edit;

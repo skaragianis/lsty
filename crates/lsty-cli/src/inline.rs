@@ -48,14 +48,8 @@ pub enum Inline {
 
 /// The commands that run inline, each with its aliases.
 pub fn inline_names() -> Vec<&'static str> {
-    let mut names = Vec::new();
-    for command in &commands::COMMANDS {
-        if command.inline() {
-            names.push(command.name);
-            names.extend(command.aliases.iter().copied());
-        }
-    }
-    names
+    let inline = commands::COMMANDS.iter().filter(|c| c.inline());
+    inline.flat_map(commands::Command::names).collect()
 }
 
 /// The name of the command that runs inline and that `name`, or one of

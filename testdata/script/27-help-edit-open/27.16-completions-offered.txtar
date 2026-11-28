@@ -1,0 +1,110 @@
+# what Tab offers, run in the real shells; lsty comes from the path
+mkdir empty/.git
+exec sh -c 'printf "export TODO_FILE=%s/other.txt\n" "$PWD" > cfg'
+
+[!exec:bash] skip 'needs bash'
+exec bash probe.bash
+! stderr .
+cmp stdout bash.want
+[linux] cmp alias.got alias.want
+! exists pwned
+
+[!exec:fish] skip 'needs fish'
+exec fish --no-config probe.fish
+! stderr .
+cmp stdout fish.want
+! exists pwned
+
+-- todo.txt --
+call +alpha @home
+run +c$(touch${IFS}pwned)z @b
+-- other.txt --
+call +beta @work
+-- probe.bash --
+eval "$(lsty completions bash)"
+check() {
+    COMP_WORDS=("$@")
+    COMP_CWORD=$(($# - 1))
+    COMPREPLY=()
+    _lsty
+    echo "$* => ${COMPREPLY[*]}"
+}
+(cd empty && check lsty -d ../cfg add + && check lsty -d../cfg add +)
+check lsty ad
+check lsty command ad
+check lsty add do --ta
+check lsty -d cfg ad
+check lsty -d cfg add --pr
+check lsty ls --sort d
+check lsty add +
+check lsty add @h
+check lsty --file other.txt add +
+check lsty command add --pr
+check lsty add --file other.txt +
+check lsty add --file=other.txt +
+check lsty --file "'other.txt'" add +
+check /usr/bin/lsty add @h
+check lsty add -done +
+# aliases are read from bash 4 on
+if ((BASH_VERSINFO[0] > 3)); then
+    BASH_ALIASES[t]='lsty --file other.txt'
+    BASH_ALIASES[r]='TODO_FILE=x lsty --file "other.txt"'
+    BASH_ALIASES[q]='lsty --file "my list.txt"'
+    BASH_ALIASES[k]='lsty add'
+    { check t add +; check r add +; check q add --pr; check k --pr; } > alias.got
+fi
+-- bash.want --
+lsty -d ../cfg add + => +beta
+lsty -d../cfg add + => +beta
+lsty ad => add addm
+lsty command ad => add addm
+lsty add do --ta => 
+lsty -d cfg ad => add addm
+lsty -d cfg add --pr => --pri --print-id
+lsty ls --sort d => due done
+lsty add + => +alpha +c\$\(touch\$\{IFS\}pwned\)z
+lsty add @h => @home
+lsty --file other.txt add + => +beta
+lsty command add --pr => --pri --print-id
+lsty add --file other.txt + => +beta
+lsty add --file=other.txt + => +beta
+lsty --file 'other.txt' add + => +beta
+/usr/bin/lsty add @h => @home
+lsty add -done + => +alpha +c\$\(touch\$\{IFS\}pwned\)z
+-- alias.want --
+t add + => +beta
+r add + => +beta
+q add --pr => --pri --print-id
+k --pr => --pri --print-id
+-- probe.fish --
+lsty completions fish | source
+alias t='lsty --file other.txt'
+function row
+    echo "$argv =>" (complete -C "$argv" | string replace -r '\t.*' '' | sort | string join ' ')
+end
+begin
+    cd empty
+    row 'lsty -d ../cfg add +'
+    row 'lsty -d../cfg add +'
+    cd ..
+end
+for line in 'lsty ad' 'lsty command ad' 'lsty add do --ta' 'lsty -d cfg ad' 'lsty -d cfg add --pr' 'lsty ls --sort d' 'lsty add +' 'lsty add @h' 'lsty --file other.txt add +' 'lsty command add --pr' 'lsty add --file other.txt +' 'lsty add --file=other.txt +' 'lsty add -done +' 't add +'
+    row $line
+end
+-- fish.want --
+lsty -d ../cfg add + => +beta
+lsty -d../cfg add + => +beta
+lsty ad => add addm
+lsty command ad => add addm
+lsty add do --ta =>
+lsty -d cfg ad => add addm
+lsty -d cfg add --pr => --pri --print-id
+lsty ls --sort d => done due
+lsty add + => +alpha +c$(touch${IFS}pwned)z
+lsty add @h => @home
+lsty --file other.txt add + => +beta
+lsty command add --pr => --pri --print-id
+lsty add --file other.txt + => +beta
+lsty add --file=other.txt + => +beta
+lsty add -done + => +alpha +c$(touch${IFS}pwned)z
+t add + => +beta

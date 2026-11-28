@@ -14,7 +14,7 @@ use crate::{
 
 /// How an option takes its value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Takes {
+pub(crate) enum Takes {
     /// No value.
     Nothing,
     /// The next token, whatever it starts with, or `=value`.
@@ -89,7 +89,8 @@ macro_rules! options {
                 }
             }
 
-            const fn takes(self) -> Takes {
+            /// How the option takes its value.
+            pub(crate) const fn takes(self) -> Takes {
                 match self {
                     $(Self::$variant => Takes::$takes,)*
                 }
@@ -137,6 +138,9 @@ impl Opt {
         Self::ALL.iter().copied().find(|o| o.name() == name)
     }
 }
+
+/// The short option that takes the next word: the config file of todo.sh.
+pub(crate) const CONFIG_SHORT: char = 'd';
 
 /// Why `-n`, and `TODOTXT_PRESERVE_LINE_NUMBERS=0`, are refused.
 pub(crate) const NO_N: &str =
@@ -367,7 +371,9 @@ impl Scanner {
                     self.fail(NO_N.to_owned());
                     return 0;
                 }
-                'd' => return self.config_file(&letters[at + 1..], next),
+                CONFIG_SHORT => {
+                    return self.config_file(&letters[at + 1..], next);
+                }
                 'h' => self.add(Opt::Help, String::new()),
                 'V' => self.add(Opt::Version, String::new()),
                 _ => {
