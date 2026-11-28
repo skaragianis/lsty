@@ -157,6 +157,11 @@ pub(crate) struct Command {
 }
 
 impl Command {
+    /// The name and the aliases.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &'static str> {
+        [self.name].into_iter().chain(self.aliases.iter().copied())
+    }
+
     /// Whether a caller that is not the process can run it: it needs no
     /// editor, opener, pager or terminal of its own.
     pub(crate) const fn inline(&self) -> bool {
@@ -217,7 +222,7 @@ const UNGUARDED: bool = false;
 pub(crate) const COMMAND: &str = "command";
 
 /// Every command, in the order `lsty help` lists them.
-pub(crate) static COMMANDS: [Command; 41] = [
+pub(crate) static COMMANDS: [Command; 42] = [
     Command {
         name: "add",
         aliases: &["a"],
@@ -388,6 +393,15 @@ pub(crate) static COMMANDS: [Command; 41] = [
         about: "Describes the commands, or a topic: keys, themes.",
         opts: &[Opt::Agent],
         handler: Handler::Bare(crate::help::help),
+    },
+    Command {
+        name: "completions",
+        aliases: &[],
+        writes: UNGUARDED,
+        synopsis: "completions SHELL",
+        about: "Prints the completion script of bash, zsh or fish.",
+        opts: &[],
+        handler: Handler::Bare(crate::completions::completions),
     },
     Command {
         name: "shorthelp",
