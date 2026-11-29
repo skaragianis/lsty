@@ -14,11 +14,11 @@ Write docs
 k3f9 due 2026-09-26
 -- want1 --
 Call client +work due:2026-10-05
-Add CLI ls +spec02 id:k3f9 due:2026-09-26
+Add CLI ls +spec02 due:2026-09-26 id:k3f9
 Write docs
 -- out2 --
 1 due date cleared
 -- want2 --
 Call client +work
-Add CLI ls +spec02 id:k3f9 due:2026-09-26
+Add CLI ls +spec02 due:2026-09-26 id:k3f9
 Write docs

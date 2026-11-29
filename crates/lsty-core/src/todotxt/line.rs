@@ -230,7 +230,7 @@ impl Line {
         let id = self.tokens().last().filter(|t| t.is_tag(b"id"));
         let Some(t) = id else { return self.raw.len() };
         let head = self.raw.get(..t.start).unwrap_or_default();
-        head.trim_ascii_end().len()
+        head.iter().rposition(|b| !is_gap(*b)).map_or(0, |i| i + 1)
     }
 
     /// Whether the line carries the tag `wontdo:true`, which means won't
@@ -339,11 +339,42 @@ impl Line {
         self.checked(self.rebuilt(raw))
     }
 
+    /// The raw line with `text` spliced in at its end, or before the
+    /// spaces and `id:` that end it when `before_id` (the id then stays
+    /// last and keeps the gap the line has before it), after one space
+    /// when `spaced` and something precedes it. A line that is only an
+    /// id keeps what stands before it.
+    pub(crate) fn splice(
+        &self,
+        text: &[u8],
+        spaced: bool,
+        before_id: bool,
+    ) -> Vec<u8> {
+        let first = self.tokens.get(0).map_or(0, |t| t.start);
+        let at = if before_id {
+            self.text_end().max(first)
+        } else {
+            self.raw.len()
+        };
+        let (head, tail) = self.raw.split_at(at);
+        let mut raw = head.to_vec();
+        if spaced && at > first {
+            raw.push(b' ');
+        }
+        raw.extend_from_slice(text);
+        if tail.first().is_some_and(|b| !is_gap(*b)) {
+            raw.push(b' ');
+        }
+        raw.extend_from_slice(tail);
+        raw
+    }
+
     /// Appends `token` after one space, or without the space when the
-    /// description has no tokens. When `token` is a single token,
-    /// [`Line::remove_token`] of the new last token restores the line; a
-    /// word that splits into names adds more than one. An empty `token`
-    /// changes nothing.
+    /// description has no tokens; before an `id:` that ends the line,
+    /// which then stays last, unless `token` is an `id:` itself. When
+    /// `token` is a single token, [`Line::remove_token`] of the new token
+    /// restores the line; a word that splits into names adds more than
+    /// one. An empty `token` changes nothing.
     ///
     /// # Errors
     ///
@@ -356,11 +387,8 @@ impl Line {
         if token.is_empty() {
             return Ok(self.clone());
         }
-        let mut raw = self.raw.to_vec();
-        if !self.tokens.is_empty() {
-            raw.push(b' ');
-        }
-        raw.extend_from_slice(token);
+        let before_id = !token.starts_with(b"id:");
+        let raw = self.splice(token, !self.tokens.is_empty(), before_id);
         self.checked(self.rebuilt(raw))
     }
 

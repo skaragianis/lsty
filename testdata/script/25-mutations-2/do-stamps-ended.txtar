@@ -21,18 +21,18 @@ Call id:a
 Pay id:b
 Mail id:c
 -- done --
-x 2026-09-29 Call id:a started:2026-09-29T0900Z owner:agent1 ended:2026-09-29T0900Z
+x 2026-09-29 Call started:2026-09-29T0900Z owner:agent1 ended:2026-09-29T0900Z id:a
 Pay id:b
 Mail id:c
 -- reopened --
-Call id:a started:2026-09-29T0900Z owner:agent1
+Call started:2026-09-29T0900Z owner:agent1 id:a
 Pay id:b
 Mail id:c
 -- humans --
-x 2026-09-29 Call id:a started:2026-09-29T0900Z owner:agent1 ended:2026-09-29T0900Z
+x 2026-09-29 Call started:2026-09-29T0900Z owner:agent1 ended:2026-09-29T0900Z id:a
 x 2026-09-29 Pay id:b
 Mail id:c
 -- tagged --
-x 2026-09-29 Call id:a started:2026-09-29T0900Z owner:agent1 ended:2026-09-29T0900Z
+x 2026-09-29 Call started:2026-09-29T0900Z owner:agent1 ended:2026-09-29T0900Z id:a
 x 2026-09-29 Pay id:b
-Mail id:c ended:2026-09-29T0900Z
+Mail ended:2026-09-29T0900Z id:c

@@ -148,6 +148,7 @@ fn claims(todo: &str) -> BTreeMap<String, usize> {
     let mut owners = BTreeMap::new();
     for line in todo.lines() {
         if let Some((_, owner)) = line.split_once(" owner:") {
+            let owner = owner.split_once(' ').map_or(owner, |(o, _)| o);
             *owners.entry(owner.to_owned()).or_insert(0) += 1;
         }
     }

@@ -183,27 +183,27 @@ const AGENT_ROWS: &[Case] = &[
             REF,
             Op::Start(PLAIN),
             Want::Done(
-                "A id:a started:2026-09-29T0900Z owner:agent1\n",
+                "A started:2026-09-29T0900Z owner:agent1 id:a\n",
                 &["a started by agent1"],
             ),
         )],
     },
     Case {
         name: "18.2 agent starts its own",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent1\n",
+        todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[step(
             "agent1",
             REF,
             Op::Start(PLAIN),
             Want::NoOp(
-                "A id:a started:2026-09-29T0800Z owner:agent1\n",
+                "A started:2026-09-29T0800Z owner:agent1 id:a\n",
                 &["a is already underway"],
             ),
         )],
     },
     Case {
         name: "18.3 agent starts another's",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent2\n",
+        todo: "A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[step(
             "agent1",
             REF,
@@ -213,20 +213,20 @@ const AGENT_ROWS: &[Case] = &[
     },
     Case {
         name: "18.4 agent takes over a start",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent2\n",
+        todo: "A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[step(
             "agent1",
             REF,
             Op::Start(TAKEOVER),
             Want::Done(
-                "A id:a started:2026-09-29T0900Z owner:agent1\n",
+                "A started:2026-09-29T0900Z owner:agent1 id:a\n",
                 &["a taken over from agent2"],
             ),
         )],
     },
     Case {
         name: "18.5 agent starts the human's",
-        todo: "A id:a started:2026-09-29T0800Z\n",
+        todo: "A started:2026-09-29T0800Z id:a\n",
         steps: &[
             step(
                 "agent1",
@@ -239,7 +239,7 @@ const AGENT_ROWS: &[Case] = &[
                 REF,
                 Op::Start(TAKEOVER),
                 Want::Done(
-                    "A id:a started:2026-09-29T0900Z owner:agent1\n",
+                    "A started:2026-09-29T0900Z owner:agent1 id:a\n",
                     &["a taken over from the human"],
                 ),
             ),
@@ -267,21 +267,21 @@ const AGENT_ROWS: &[Case] = &[
     },
     Case {
         name: "18.8 agent does its own",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent1\n",
+        todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[step(
             "agent1",
             REF,
             Op::Do(PLAIN),
             Want::Done(
-                "x 2026-09-29 A id:a started:2026-09-29T0800Z owner:agent1 \
-                 ended:2026-09-29T0900Z\n",
+                "x 2026-09-29 A started:2026-09-29T0800Z owner:agent1 \
+                 ended:2026-09-29T0900Z id:a\n",
                 &["a done: A"],
             ),
         )],
     },
     Case {
         name: "18.9 agent does another's",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent2\n",
+        todo: "A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[
             step(
                 "agent1",
@@ -294,8 +294,8 @@ const AGENT_ROWS: &[Case] = &[
                 REF,
                 Op::Do(TAKEOVER),
                 Want::Done(
-                    "x 2026-09-29 A id:a started:2026-09-29T0800Z \
-                     owner:agent1 ended:2026-09-29T0900Z\n",
+                    "x 2026-09-29 A started:2026-09-29T0800Z \
+                     owner:agent1 ended:2026-09-29T0900Z id:a\n",
                     &["a done: A", "a taken over from agent2"],
                 ),
             ),
@@ -303,34 +303,34 @@ const AGENT_ROWS: &[Case] = &[
     },
     Case {
         name: "18.10 agent does the human's with takeover",
-        todo: "A id:a started:2026-09-29T0800Z\n",
+        todo: "A started:2026-09-29T0800Z id:a\n",
         steps: &[step(
             "agent1",
             REF,
             Op::Do(TAKEOVER),
             Want::Done(
-                "x 2026-09-29 A id:a started:2026-09-29T0800Z owner:agent1 \
-                 ended:2026-09-29T0900Z\n",
+                "x 2026-09-29 A started:2026-09-29T0800Z owner:agent1 \
+                 ended:2026-09-29T0900Z id:a\n",
                 &["a done: A", "a taken over from the human"],
             ),
         )],
     },
     Case {
         name: "18.11 agent does a done",
-        todo: "x 2026-09-28 A id:a started:2026-09-29T0800Z owner:agent2\n",
+        todo: "x 2026-09-28 A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[step(
             "agent1",
             REF,
             Op::Do(PLAIN),
             Want::NoOp(
-                "x 2026-09-28 A id:a started:2026-09-29T0800Z owner:agent2\n",
+                "x 2026-09-28 A started:2026-09-29T0800Z owner:agent2 id:a\n",
                 &["a is already done"],
             ),
         )],
     },
 ];
 
-const HELD2: &str = "A id:a started:2026-09-29T0800Z owner:agent2\n";
+const HELD2: &str = "A started:2026-09-29T0800Z owner:agent2 id:a\n";
 const CLAIM2: &str = "a is claimed by agent2";
 const HELD2_AT: &str = "2026-09-29T08:00:00Z";
 
@@ -420,7 +420,7 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::Pri(Some(Priority::A)),
                 Want::Done(
-                    "(A) A id:a started:2026-09-29T0800Z owner:agent2\n",
+                    "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
                     &["a prioritized (A)", CLAIM2],
                 ),
             ),
@@ -429,8 +429,8 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::Due("fri"),
                 Want::Done(
-                    "(A) A id:a started:2026-09-29T0800Z owner:agent2 \
-                     due:2026-10-02\n",
+                    "(A) A started:2026-09-29T0800Z owner:agent2 \
+                     due:2026-10-02 id:a\n",
                     &["a due 2026-10-02", CLAIM2],
                 ),
             ),
@@ -439,8 +439,8 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::Tag("+x"),
                 Want::Done(
-                    "(A) A id:a started:2026-09-29T0800Z owner:agent2 \
-                     due:2026-10-02 +x\n",
+                    "(A) A started:2026-09-29T0800Z owner:agent2 \
+                     due:2026-10-02 +x id:a\n",
                     &["a tagged +x", CLAIM2],
                 ),
             ),
@@ -449,11 +449,11 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::Append("y"),
                 Want::Done(
-                    "(A) A id:a started:2026-09-29T0800Z owner:agent2 \
-                     due:2026-10-02 +x y\n",
+                    "(A) A started:2026-09-29T0800Z owner:agent2 \
+                     due:2026-10-02 +x y id:a\n",
                     &[
-                        "a (A) A id:a started:2026-09-29T0800Z \
-                         owner:agent2 due:2026-10-02 +x y",
+                        "a (A) A started:2026-09-29T0800Z \
+                         owner:agent2 due:2026-10-02 +x y id:a",
                         CLAIM2,
                     ],
                 ),
@@ -462,14 +462,14 @@ const AGENT_GUARDS: &[Case] = &[
     },
     Case {
         name: "18.15 agent depri, del term and id on another's",
-        todo: "(A) A id:a started:2026-09-29T0800Z owner:agent2\n",
+        todo: "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[
             step(
                 "agent1",
                 REF,
                 Op::Id,
                 Want::NoOp(
-                    "(A) A id:a started:2026-09-29T0800Z owner:agent2\n",
+                    "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
                     &["a is id:a (unchanged)", CLAIM2],
                 ),
             ),
@@ -478,7 +478,7 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::Depri,
                 Want::Done(
-                    "A id:a started:2026-09-29T0800Z owner:agent2\n",
+                    "A started:2026-09-29T0800Z owner:agent2 id:a\n",
                     &["a deprioritized", CLAIM2],
                 ),
             ),
@@ -487,49 +487,49 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::DelTerm("A "),
                 Want::Done(
-                    "id:a started:2026-09-29T0800Z owner:agent2\n",
-                    &["a id:a started:2026-09-29T0800Z owner:agent2", CLAIM2],
+                    "started:2026-09-29T0800Z owner:agent2 id:a\n",
+                    &["a started:2026-09-29T0800Z owner:agent2 id:a", CLAIM2],
                 ),
             ),
         ],
     },
     Case {
         name: "18.16 agent edits the human's",
-        todo: "A id:a started:2026-09-29T0800Z\n",
+        todo: "A started:2026-09-29T0800Z id:a\n",
         steps: &[step(
             "agent1",
             REF,
             Op::Tag("+x"),
             Want::Done(
-                "A id:a started:2026-09-29T0800Z +x\n",
+                "A started:2026-09-29T0800Z +x id:a\n",
                 &["a tagged +x", "a is claimed by the human"],
             ),
         )],
     },
     Case {
         name: "18.17 agent edits its own",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent1\n",
+        todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[step(
             "agent1",
             REF,
             Op::Tag("+x"),
             Want::Done(
-                "A id:a started:2026-09-29T0800Z owner:agent1 +x\n",
+                "A started:2026-09-29T0800Z owner:agent1 +x id:a\n",
                 &["a tagged +x"],
             ),
         )],
     },
     Case {
         name: "18.18 agent does several with a claimed one",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent2\nB id:b\n",
+        todo: "A started:2026-09-29T0800Z owner:agent2 id:a\nB id:b\n",
         steps: &[
             step(
                 "agent1",
                 "id:b",
                 Op::Start(PLAIN),
                 Want::Done(
-                    "A id:a started:2026-09-29T0800Z owner:agent2\n\
-                     B id:b started:2026-09-29T0900Z owner:agent1\n",
+                    "A started:2026-09-29T0800Z owner:agent2 id:a\n\
+                     B started:2026-09-29T0900Z owner:agent1 id:b\n",
                     &["b started by agent1"],
                 ),
             ),
@@ -569,14 +569,14 @@ const HUMAN_ROWS: &[Case] = &[
     },
     Case {
         name: "18.21 agent does after a human takeover",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent1\n",
+        todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[
             step(
                 "",
                 REF,
                 Op::Start(PLAIN),
                 Want::Done(
-                    "A id:a started:2026-09-29T0900Z\n",
+                    "A started:2026-09-29T0900Z id:a\n",
                     &["a was claimed by agent1; now yours"],
                 ),
             ),
@@ -687,7 +687,7 @@ const HUMAN_ROWS: &[Case] = &[
 ];
 
 const GONE1: &str =
-    "x 2026-09-29 A id:a started:2026-09-29T0800Z owner:agent1\n";
+    "x 2026-09-29 A started:2026-09-29T0800Z owner:agent1 id:a\n";
 
 const REOPEN_ROWS: &[Case] = &[
     Case {
@@ -698,7 +698,7 @@ const REOPEN_ROWS: &[Case] = &[
             REF,
             Op::Reopen(PLAIN),
             Want::Done(
-                "A id:a started:2026-09-29T0800Z owner:agent1\n",
+                "A started:2026-09-29T0800Z owner:agent1 id:a\n",
                 &["a reopened; back to agent1"],
             ),
         )],
@@ -711,7 +711,7 @@ const REOPEN_ROWS: &[Case] = &[
             REF,
             Op::Reopen(TAKEOVER),
             Want::Done(
-                "A id:a started:2026-09-29T0900Z owner:agent2\n",
+                "A started:2026-09-29T0900Z owner:agent2 id:a\n",
                 &["a reopened; now yours"],
             ),
         )],
@@ -732,13 +732,13 @@ const REOPEN_ROWS: &[Case] = &[
     },
     Case {
         name: "18.29 agent reopens the human's",
-        todo: "x 2026-09-29 A id:a started:2026-09-29T0800Z\n",
+        todo: "x 2026-09-29 A started:2026-09-29T0800Z id:a\n",
         steps: &[step(
             "agent1",
             REF,
             Op::Reopen(PLAIN),
             Want::Done(
-                "A id:a started:2026-09-29T0800Z\n",
+                "A started:2026-09-29T0800Z id:a\n",
                 &["a reopened; back to the human"],
             ),
         )],
@@ -774,14 +774,14 @@ const REOPEN_ROWS: &[Case] = &[
             REF,
             Op::Reopen(TAKEOVER),
             Want::Done(
-                "A id:a started:2026-09-29T0900Z owner:agent1\n",
+                "A started:2026-09-29T0900Z owner:agent1 id:a\n",
                 &["a reopened; now yours"],
             ),
         )],
     },
     Case {
         name: "18.32 agent starts a stale claim",
-        todo: "A id:a started:2026-09-28T0000Z owner:agent2\n",
+        todo: "A started:2026-09-28T0000Z owner:agent2 id:a\n",
         steps: &[step(
             "agent1",
             REF,
@@ -791,7 +791,7 @@ const REOPEN_ROWS: &[Case] = &[
     },
     Case {
         name: "18.34 names are exact",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent1\n",
+        todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[step(
             "Agent1",
             REF,
@@ -841,17 +841,17 @@ fn an_agent_keeps_its_name() {
 fn the_claimed_message_names_the_holder_and_the_time() {
     let rows = [
         (
-            "A id:a started:2026-09-28T1305Z owner:agent2\n",
+            "A started:2026-09-28T1305Z owner:agent2 id:a\n",
             "a is claimed by agent2 since 2026-09-28T13:05Z",
             Some("2026-09-28T13:05:00Z"),
         ),
         (
-            "A id:a started:2026-09-28T1305Z\n",
+            "A started:2026-09-28T1305Z id:a\n",
             "a is claimed by the human since 2026-09-28T13:05Z",
             Some("2026-09-28T13:05:00Z"),
         ),
         (
-            "A id:a started:soon owner:agent2\n",
+            "A started:soon owner:agent2 id:a\n",
             "a is claimed by agent2",
             None,
         ),
@@ -878,7 +878,7 @@ fn the_claimed_message_names_the_holder_and_the_time() {
 #[test]
 fn a_holder_with_invalid_bytes_gets_one_replacement_per_byte() {
     let dir =
-        folder(b"A id:a started:2026-09-28T1305Z owner:ag\xe2\x80\n", None);
+        folder(b"A started:2026-09-28T1305Z owner:ag\xe2\x80 id:a\n", None);
     let mut env = dir.env();
     env.actor = Actor::named("agent1").expect("actor");
     let err = call(&env, REF, Op::Start(PLAIN)).expect_err("claimed");
@@ -930,7 +930,7 @@ fn a_human_finish_drops_the_owner_of_a_todo_line() {
 #[test]
 fn holders_are_told_apart_by_state() {
     let dir = folder(
-        "A id:a owner:agent2\nx 2026-09-28 B id:b owner:agent2\n",
+        "A owner:agent2 id:a\nx 2026-09-28 B owner:agent2 id:b\n",
         None,
     );
     let mut env = dir.env();

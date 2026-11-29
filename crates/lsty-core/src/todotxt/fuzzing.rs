@@ -29,7 +29,8 @@ fn stamps(l: &Line) -> Stamps<'_> {
 /// The input is a line, a NUL byte and a token; an input whose token is
 /// empty, has a gap byte or parses as more than one token is skipped. A
 /// removal or an append is refused exactly when it changes a stamp, and an
-/// append is undone by removing the last token.
+/// append is undone by removing the new token: the last, or the one
+/// before an `id:` that ends the line (unless the new token is an `id:`).
 ///
 /// # Panics
 ///
@@ -66,6 +67,8 @@ pub fn append_remove_property(data: &[u8]) {
         Err(EditError::NoToken) => panic!("append found no token"),
     };
     assert_eq!(appended.tokens().len(), line.tokens().len() + 1, "{raw:?}");
-    let last = appended.tokens().len() - 1;
-    assert_eq!(appended.remove_token(last).ok().as_ref(), Some(&line));
+    let before_id = !token.starts_with(b"id:")
+        && line.tokens().last().is_some_and(|t| t.is_tag(b"id"));
+    let new = appended.tokens().len() - 1 - usize::from(before_id);
+    assert_eq!(appended.remove_token(new).ok().as_ref(), Some(&line));
 }

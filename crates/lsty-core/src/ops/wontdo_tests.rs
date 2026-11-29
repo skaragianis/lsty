@@ -159,7 +159,7 @@ const DECIDING: &[Case] = &[
     Case {
         name: "nothing is said about the dependents it unblocks",
         todo: "A id:a\nB dep:a\n",
-        want: "x 2026-09-29 A id:a wontdo:true\nB dep:a\n",
+        want: "x 2026-09-29 A wontdo:true id:a\nB dep:a\n",
         msgs: &["1 won't do: A"],
         ..BASE
     },
@@ -447,8 +447,8 @@ const fn agent_row(
 
 const TAGGED: &str = "x 2026-09-28 A b wontdo:true id:a\n";
 const UNTAGGED: &str = "A id:a\n";
-const DECIDED: &str = "x 2026-09-29 A id:a owner:agent1 wontdo:true\n";
-const OTHERS: &str = "A id:a started:2026-09-29T0800Z owner:agent2\n";
+const DECIDED: &str = "x 2026-09-29 A owner:agent1 wontdo:true id:a\n";
+const OTHERS: &str = "A started:2026-09-29T0800Z owner:agent2 id:a\n";
 
 const AGENTS: &[Case] = &[
     Case {
@@ -456,7 +456,7 @@ const AGENTS: &[Case] = &[
         actor: AGENT,
         todo: UNTAGGED,
         refs: "id:a",
-        want: "x 2026-09-29 A id:a owner:agent1 wontdo:true\n",
+        want: "x 2026-09-29 A owner:agent1 wontdo:true id:a\n",
         msgs: &["a won't do: A"],
         ..BASE
     },
@@ -472,10 +472,10 @@ const AGENTS: &[Case] = &[
     Case {
         name: "an agent decides a task it holds",
         actor: AGENT,
-        todo: "A id:a started:2026-09-29T0800Z owner:agent1\n",
+        todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         refs: "id:a",
-        want: "x 2026-09-29 A id:a started:2026-09-29T0800Z owner:agent1 \
-               wontdo:true ended:2026-09-29T0900Z\n",
+        want: "x 2026-09-29 A started:2026-09-29T0800Z owner:agent1 \
+               wontdo:true ended:2026-09-29T0900Z id:a\n",
         msgs: &["a won't do: A"],
         ..BASE
     },
@@ -485,8 +485,8 @@ const AGENTS: &[Case] = &[
         op: Op::WontdoTakeover,
         todo: OTHERS,
         refs: "id:a",
-        want: "x 2026-09-29 A id:a started:2026-09-29T0800Z owner:agent1 \
-               wontdo:true ended:2026-09-29T0900Z\n",
+        want: "x 2026-09-29 A started:2026-09-29T0800Z owner:agent1 \
+               wontdo:true ended:2026-09-29T0900Z id:a\n",
         msgs: &["a won't do: A", "a taken over from agent2"],
         ..BASE
     },
@@ -503,7 +503,7 @@ const AGENTS: &[Case] = &[
         "tag adds it",
         Op::Tag,
         UNTAGGED,
-        "A id:a wontdo:true\n",
+        "A wontdo:true id:a\n",
         &["a tagged wontdo:true"],
     ),
     agent_row(
@@ -550,10 +550,10 @@ const AGENTS: &[Case] = &[
     ),
     agent_row(
         "edit adds it",
-        Op::Edit("A id:a wontdo:true"),
+        Op::Edit("A wontdo:true id:a"),
         UNTAGGED,
-        "A id:a wontdo:true\n",
-        &["a A id:a wontdo:true"],
+        "A wontdo:true id:a\n",
+        &["a A wontdo:true id:a"],
     ),
     Case {
         name: "the tag in backticks is only text",
@@ -624,16 +624,16 @@ const AGENTS: &[Case] = &[
     agent_row(
         "reopen keeps the claim of a started task",
         Op::Reopen,
-        "x 2026-09-29 A id:a started:2026-09-29T0800Z owner:agent1 \
-         wontdo:true ended:2026-09-29T0900Z\n",
-        "A id:a started:2026-09-29T0800Z owner:agent1\n",
+        "x 2026-09-29 A started:2026-09-29T0800Z owner:agent1 \
+         wontdo:true ended:2026-09-29T0900Z id:a\n",
+        "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         &["a reopened; back to agent1"],
     ),
     agent_row(
         "reopen of a plain done task keeps its owner",
         Op::Reopen,
-        "x 2026-09-29 A id:a owner:bob\n",
-        "A id:a owner:bob\n",
+        "x 2026-09-29 A owner:bob id:a\n",
+        "A owner:bob id:a\n",
         &["a reopened"],
     ),
     Case {

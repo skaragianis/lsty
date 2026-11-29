@@ -38,7 +38,7 @@ stdout '^5 added as id:[0-9a-z]{4}: Ship$'
 
 # a chain built from the ids lsty prints: A waits for B, B for C
 [!exec:sh] skip 'needs sh'
-exec sh -c 'a=$(lsty add A --print-id --no-config) && b=$(lsty add B --blocks id:$a --print-id --no-config) && c=$(lsty add C --blocks id:$b --print-id --no-config) && grep -x "[-0-9]* A id:$a dep:$b" todo.txt && grep -x "[-0-9]* B id:$b dep:$c" todo.txt && grep -x "[-0-9]* C id:$c" todo.txt'
+exec sh -c 'a=$(lsty add A --print-id --no-config) && b=$(lsty add B --blocks id:$a --print-id --no-config) && c=$(lsty add C --blocks id:$b --print-id --no-config) && grep -x "[-0-9]* A dep:$b id:$a" todo.txt && grep -x "[-0-9]* B dep:$c id:$b" todo.txt && grep -x "[-0-9]* C id:$c" todo.txt'
 
 -- todo.txt --
 Call client +work
