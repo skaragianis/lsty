@@ -95,7 +95,7 @@ const READS: &[Case] = &[
     Case {
         name: "a human claim is someone else's",
         todo: "(B) Write docs +spec02\n\
-               (A) Write parser id:p started:2026-09-29T0800Z\n",
+               (A) Write parser started:2026-09-29T0800Z id:p\n",
         nr: Some(1),
         messages: &[],
         stale: &[],
@@ -132,7 +132,7 @@ const READS: &[Case] = &[
     },
     Case {
         name: "an own claim that no longer matches",
-        todo: "A +x id:a1 started:2026-09-29T0800Z owner:agent1\nB +y\n",
+        todo: "A +x started:2026-09-29T0800Z owner:agent1 id:a1\nB +y\n",
         owner: "agent1",
         filter: "+y",
         nr: Some(1),
@@ -365,8 +365,8 @@ fn start_claims_and_gives_an_id() {
     let outcome = started.outcome;
     let todo = dir.todo();
     assert!(todo.contains(
-        "(B) Write docs +spec02 id:k3f9 started:2026-09-29T0900Z \
-         owner:agent1\n"
+        "(B) Write docs +spec02 started:2026-09-29T0900Z \
+         owner:agent1 id:k3f9\n"
     ));
     assert_eq!(
         outcome.messages(),
@@ -437,7 +437,7 @@ fn start_with_nothing_ready_writes_nothing() {
 
 #[test]
 fn start_says_how_many_are_blocked() {
-    let todo = "Waits dep:b\nOther id:b started:2026-09-29T0800Z\n";
+    let todo = "Waits dep:b\nOther started:2026-09-29T0800Z id:b\n";
     let dir = folder(todo, None);
     let mut env = dir.env();
     env.actor = Actor::named("agent1").expect("actor");
@@ -454,7 +454,7 @@ fn start_says_how_many_are_blocked() {
 #[test]
 fn start_skips_a_human_claim() {
     let todo =
-        "(B) Write docs\n(A) Write parser id:p started:2026-09-29T0800Z\n";
+        "(B) Write docs\n(A) Write parser started:2026-09-29T0800Z id:p\n";
     let dir = folder(todo, None);
     let ids = Sequence::list(["k3f9"]);
     let mut env = dir.env();

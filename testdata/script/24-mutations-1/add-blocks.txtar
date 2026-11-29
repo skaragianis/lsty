@@ -25,5 +25,5 @@ Two dep:docs
 One dep:<id1>
 2026-09-29 Review id:<id1>
 Two dep:docs
-2026-09-29 Write docs id:docs dep:docs2
+2026-09-29 Write docs dep:docs2 id:docs
 2026-09-29 Again id:docs2

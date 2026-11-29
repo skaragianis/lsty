@@ -15,11 +15,11 @@ Add CLI ls +spec02 id:k3f9
 Write docs
 -- want1 --
 Call client +work
-Add CLI ls +spec02 id:k3f9 due:2026-10-02
+Add CLI ls +spec02 due:2026-10-02 id:k3f9
 Write docs
 -- want2 --
 Call client +work
-Add CLI ls +spec02 id:k3f9 due:2026-10-09
+Add CLI ls +spec02 due:2026-10-09 id:k3f9
 Write docs
 -- out2 --
 k3f9 due 2026-10-09

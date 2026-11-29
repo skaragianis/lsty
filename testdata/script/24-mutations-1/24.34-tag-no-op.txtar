@@ -8,6 +8,8 @@ cmp stdout out2
 cp todo.txt after2
 cmp after1 want1
 cmp after2 want2
+exec lsty append id:k3f9 more --no-config
+cmp todo.txt want3
 
 -- todo.txt --
 Call client +work
@@ -15,11 +17,15 @@ Add CLI ls +spec02 id:k3f9
 Write docs
 -- want1 --
 Call client +work
-Add CLI ls +spec02 id:k3f9 +work due:2026-10-02
+Add CLI ls +spec02 +work due:2026-10-02 id:k3f9
 Write docs
 -- want2 --
 Call client +work
-Add CLI ls +spec02 id:k3f9 +work due:2026-10-02
+Add CLI ls +spec02 +work due:2026-10-02 id:k3f9
+Write docs
+-- want3 --
+Call client +work
+Add CLI ls +spec02 +work due:2026-10-02 more id:k3f9
 Write docs
 -- out1 --
 k3f9 tagged +work

@@ -287,15 +287,15 @@ const DO_ROWS: &[Case] = &[
     },
     Case {
         name: "21.12 by id again",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent1\n",
+        todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         auto: true,
         agent: "agent1",
         refs: "id:a",
         times: 2,
         want_todo: "\n",
         want_done: Some(
-            "x 2026-09-29 A id:a started:2026-09-29T0800Z owner:agent1 \
-             ended:2026-09-29T0900Z\n",
+            "x 2026-09-29 A started:2026-09-29T0800Z owner:agent1 \
+             ended:2026-09-29T0900Z id:a\n",
         ),
         msgs: &["a is already done"],
         no_op: true,
@@ -417,11 +417,11 @@ const RESTORE_ROWS: &[Case] = &[
     Case {
         name: "21.19 back to the finisher",
         done: Some(
-            "x 2026-09-28 Fix id:k started:2026-09-29T0800Z owner:agent1\n",
+            "x 2026-09-28 Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
         ),
         agent: "agent2",
         refs: "id:k",
-        want_todo: "Fix id:k started:2026-09-29T0800Z owner:agent1\n",
+        want_todo: "Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
         want_done: Some("\n"),
         msgs: &["k reopened as 1; back to agent1"],
         op: Op::Restore(false),
@@ -430,11 +430,11 @@ const RESTORE_ROWS: &[Case] = &[
     Case {
         name: "21.19 takeover",
         done: Some(
-            "x 2026-09-28 Fix id:k started:2026-09-29T0800Z owner:agent1\n",
+            "x 2026-09-28 Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
         ),
         agent: "agent2",
         refs: "id:k",
-        want_todo: "Fix id:k started:2026-09-29T0900Z owner:agent2\n",
+        want_todo: "Fix started:2026-09-29T0900Z owner:agent2 id:k\n",
         want_done: Some("\n"),
         msgs: &["k reopened as 1; now yours"],
         op: Op::Restore(true),
@@ -735,9 +735,9 @@ struct CrashRow {
     no_op: bool,
 }
 
-const AGENT_A: &str = "A id:a started:2026-09-29T0800Z owner:agent1\n";
-const DONE_A: &str = "x 2026-09-29 A id:a started:2026-09-29T0800Z owner:agent1 \
-     ended:2026-09-29T0900Z\n";
+const AGENT_A: &str = "A started:2026-09-29T0800Z owner:agent1 id:a\n";
+const DONE_A: &str = "x 2026-09-29 A started:2026-09-29T0800Z owner:agent1 \
+     ended:2026-09-29T0900Z id:a\n";
 const ARCH_IN: &str = "x 2026-09-28 B id:k\nx 2026-09-27 C\n";
 const FIX_DONE: &str = "x 2026-09-28 Fix id:k\n";
 
