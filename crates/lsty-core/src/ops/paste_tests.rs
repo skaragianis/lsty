@@ -83,9 +83,9 @@ const CASES: [Case; 15] = [
     Case {
         name: "43.12 a move keeps its line exactly",
         todo: "\nB\n",
-        lines: &[("A", true)],
+        lines: &[("A due:2026-09-30 due:2026-10-01", true)],
         below: Some("2"),
-        file: "\nB\nA\n",
+        file: "\nB\nA due:2026-09-30 due:2026-10-01\n",
         said: &["moved 1 task"],
     },
     Case {
@@ -150,10 +150,14 @@ const CASES: [Case; 15] = [
     Case {
         name: "43.20 a bad date is kept with a warning",
         todo: "A\n",
-        lines: &[("Call due:soon", false)],
+        lines: &[("Call due:soon due:fri", false)],
         below: None,
-        file: "A\n2026-09-29 Call due:soon\n",
-        said: &["pasted 1 task", "due:soon is not a date"],
+        file: "A\n2026-09-29 Call due:soon due:2026-10-02\n",
+        said: &[
+            "pasted 1 task",
+            "due:soon is not a date",
+            "2 already has due:soon; the first one counts",
+        ],
     },
     Case {
         name: "43.33 an empty file is filled",

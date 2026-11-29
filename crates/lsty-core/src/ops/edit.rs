@@ -151,14 +151,14 @@ fn edit_task(
     id: TaskId,
     raw: Vec<u8>,
 ) -> Result<()> {
-    let old = tx.line_of(id)?;
-    let unchanged = raw == old.raw();
+    let old = tx.line_of(id)?.clone();
     let name = tx.name(id);
-    if unchanged {
+    if raw == old.raw() {
         tx.say(name.then(" unchanged"));
         return Ok(());
     }
     let raw = tx.set_edited_on(&env.actor, id, raw, Path::Typed)?;
-    tx.did(name.then(" ").then(raw));
+    tx.did(name.clone().then(" ").then(&raw));
+    tx.say_repeats(&name, &old, &raw);
     Ok(())
 }

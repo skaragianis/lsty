@@ -151,6 +151,9 @@ exec lsty --human stop 3
 stdout '^3 is not underway$'
 exec lsty --human deduplicate
 stdout '^no duplicates$'
+cp seed.txt todo.txt
+exec lsty --human add --if-absent one
+stdout '^1 already there: one$'
 cp empty.txt todo.txt
 exec lsty --human next
 stdout '^nothing ready$'

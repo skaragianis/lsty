@@ -240,6 +240,22 @@ const APPEND: &[Case] = &[
         )],
     ),
     (
+        "second due prepended",
+        "Call due:2026-10-02\n",
+        "",
+        &[(
+            "1",
+            Op::Prepend("due:2026-10-03"),
+            Want::Done(
+                "due:2026-10-03 Call due:2026-10-02\n",
+                &[
+                    "1 due:2026-10-03 Call due:2026-10-02",
+                    "1 already has due:2026-10-03; the first one counts",
+                ],
+            ),
+        )],
+    ),
+    (
         "16.6",
         "Call\n",
         "",
@@ -423,6 +439,22 @@ const REPLACE: &[Case] = &[
             Want::Done(
                 "(A) 2026-09-20 Ring client +sales\n",
                 &["1 (A) 2026-09-20 Ring client +sales"],
+            ),
+        )],
+    ),
+    (
+        "second due",
+        "Call due:2026-10-02\n",
+        "",
+        &[(
+            "1",
+            Op::Replace("Ring due:2026-10-03 due:2026-10-04"),
+            Want::Done(
+                "Ring due:2026-10-03 due:2026-10-04\n",
+                &[
+                    "1 Ring due:2026-10-03 due:2026-10-04",
+                    "1 already has due:2026-10-03; the first one counts",
+                ],
             ),
         )],
     ),

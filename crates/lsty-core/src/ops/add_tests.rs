@@ -330,7 +330,10 @@ const ADDED: &[Row] = &[
         NONE,
         texts(&["B due:fri due:soon"]),
         "2026-09-29 B due:2026-10-02 due:soon id:aaaa\n",
-        ["1 added as id:aaaa: B"],
+        [
+            "1 added as id:aaaa: B",
+            "1 already has due:2026-10-02; the first one counts"
+        ],
         false
     ), // single-valued key twice
     row!(
@@ -338,7 +341,10 @@ const ADDED: &[Row] = &[
         NONE,
         texts(&["B rec:1w rec:1x"]),
         "2026-09-29 B rec:1w rec:1x id:aaaa\n",
-        ["1 added as id:aaaa: B"],
+        [
+            "1 added as id:aaaa: B",
+            "1 already has rec:1w; the first one counts"
+        ],
         false
     ), // later rec as typed
     row!(

@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     dates::{self, Date},
-    errs::{Code, Error, Field, Msg, Result, Source, lossy},
+    errs::{Code, Error, Field, Msg, Name, Result, Source, lossy},
     list::{Snapshot, Task, TaskId},
     todotxt::{Kind, Line, Rec, TokenView, trim},
 };
@@ -117,20 +117,6 @@ pub(super) fn check_rec(line: &Line) -> Result<()> {
     )
 }
 
-/// The warnings for a typed text that repeats a key `old` already has,
-/// each after the name of the task.
-pub(super) fn repeat_warnings(old: &Line, typed: &[u8]) -> Vec<Vec<u8>> {
-    let typed = Line::parse(typed);
-    SETTABLE_KEYS
-        .iter()
-        .filter(|key| typed.tokens().any(|t| t.is_tag(key)))
-        .filter_map(|key| old.tokens().find(|t| t.is_tag(key)))
-        .map(|held| {
-            [b" already has ", held.text, b"; the first one counts"].concat()
-        })
-        .collect()
-}
-
 /// The `blocked` error for `task`, as it is in `after`.
 pub(super) fn blocked_error(
     after: &Snapshot,
@@ -149,7 +135,31 @@ pub(super) fn blocked_error(
         .with_field("blockers", Field::Refs(blockers))
 }
 
+/// A warning for each single-valued key that `new` has more often than
+/// `old`, and more than once: the first one counts.
+pub(super) fn repeated_keys(old: &Line, new: &[u8]) -> Vec<Vec<u8>> {
+    let new = Line::parse(new);
+    let count = |line: &Line, key: &[u8]| {
+        line.tokens().filter(|t| t.is_tag(key)).count()
+    };
+    SETTABLE_KEYS
+        .iter()
+        .filter(|key| count(&new, key) > count(old, key).max(1))
+        .filter_map(|key| new.tokens().find(|t| t.is_tag(key)))
+        .map(|first| {
+            [b" already has ", first.text, b"; the first one counts"].concat()
+        })
+        .collect()
+}
+
 impl Tx {
+    /// Says each warning of [`repeated_keys`] after `name`.
+    pub(super) fn say_repeats(&mut self, name: &Name, old: &Line, new: &[u8]) {
+        for tail in repeated_keys(old, new) {
+            self.say(name.clone().then(tail));
+        }
+    }
+
     /// Stages `raw` as the new text of a task on the text path. A human
     /// who ends the work also drops the owners; an edit that empties the
     /// task, or brings an agent's own id, is refused. Returns the line as

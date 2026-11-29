@@ -20,7 +20,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Field, Msg, Result, Source, lossy},
+    errs::{Code, Error, Field, Msg, Name, Result, Source, lossy},
     list::{Snapshot, Task},
     todotxt::{Id, Line, Parts, Priority, build},
 };
@@ -404,16 +404,28 @@ fn announce(tx: &mut Tx, env: &Env<'_>, placed: &[Placed]) -> Result<()> {
         {
             return Err(blocked_start(&after, task));
         }
-        tx.did(message(one.how, &after, (task, one.line)));
+        let name = named(&after, (task, one.line));
+        let said = message(one.how, &after, task, &name);
+        if one.how == How::Found {
+            tx.say(said);
+        } else {
+            tx.did(said);
+        }
+        if one.how == How::Added {
+            tx.say_repeats(&name, &Line::parse([]), after.line(task).raw());
+        }
     }
     Ok(())
 }
 
-fn message(how: How, after: &Snapshot, (task, at): (&Task, LineRef)) -> Msg {
+fn named(after: &Snapshot, (task, at): (&Task, LineRef)) -> Name {
     let nr = task.nr();
-    let name = after
+    after
         .name(task, nr.to_string())
-        .written(nr, (at.source, at.index));
+        .written(nr, (at.source, at.index))
+}
+
+fn message(how: How, after: &Snapshot, task: &Task, name: &Name) -> Msg {
     let id = after.id_of(task);
     let head = match (how, id) {
         (How::Added, None) => " added",
@@ -422,7 +434,8 @@ fn message(how: How, after: &Snapshot, (task, at): (&Task, LineRef)) -> Msg {
         (How::Found, Some(_)) => " already there as id:",
         (How::Named, _) => " already there, now id:",
     };
-    name.then(head)
+    name.clone()
+        .then(head)
         .then(id.unwrap_or_default())
         .then(": ")
         .then(after.line(task).text())
