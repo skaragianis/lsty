@@ -6,7 +6,7 @@ use std::{
 };
 
 pub use lsty_core::watch::{Notice, Sink, Watch, Watcher};
-use lsty_core::{discover::Found, errs};
+use lsty_core::{conflicts::is_copy_of, discover::Found, errs};
 use notify::{
     Config, Error, ErrorKind, Event, RecommendedWatcher, RecursiveMode,
     Watcher as _,
@@ -43,7 +43,8 @@ impl Targets {
         Self { files, dirs }
     }
 
-    /// Whether the event concerns one of the files, or the loss of one of
+    /// Whether the event concerns one of the files or a conflict copy of
+    /// one, or the loss of one of
     /// the folders. Every kind of change counts; looking at a file does
     /// not.
     pub(crate) fn passes(&self, event: &Event) -> bool {
@@ -55,7 +56,9 @@ impl Targets {
             EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
         );
         event.paths.iter().any(|path| {
-            self.files.contains(path) || gone && self.dirs.contains(path)
+            self.files.contains(path)
+                || gone && self.dirs.contains(path)
+                || self.files.iter().any(|f| is_copy_of(f, path))
         })
     }
 }

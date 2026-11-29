@@ -208,7 +208,15 @@ fn only_changes_to_the_files_and_the_loss_of_their_folder_pass() {
     let folder = targets.dirs[0].clone();
     let other = folder.join("notes.txt");
     let rename = ModifyKind::Name(RenameMode::To);
-    let rows: [(EventKind, &Path, bool); 11] = [
+    let copy = folder.join("todo.sync-conflict-20241231-235959-ABCDEFG.txt");
+    let done_copy =
+        folder.join("done (conflicted copy 2024-12-31 235959).txt");
+    let alike = folder.join("todo-work.txt");
+    let rows: [(EventKind, &Path, bool); 15] = [
+        (EventKind::Create(CreateKind::File), &copy, true),
+        (EventKind::Remove(RemoveKind::File), &copy, true),
+        (EventKind::Create(CreateKind::File), &done_copy, true),
+        (EventKind::Create(CreateKind::File), &alike, false),
         (EventKind::Create(CreateKind::File), &found.todo, true),
         (EventKind::Modify(ModifyKind::Any), &found.todo, true),
         (EventKind::Modify(rename), &found.todo, true),

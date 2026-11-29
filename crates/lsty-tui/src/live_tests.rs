@@ -69,6 +69,59 @@ fn debounce() -> Vec<Cmd> {
     }]
 }
 
+#[test]
+fn a_sync_conflict_copy_is_said_while_it_is_there() {
+    let dir = workdir(LIST);
+    let copy = dir
+        .path()
+        .join("todo.sync-conflict-20241231-235959-ABCDEFG.txt");
+    let done = dir
+        .path()
+        .join("done (conflicted copy 2024-12-31 235959).txt");
+    // the status line at 80 columns, with the room the rest keeps
+    let status = |m: &Model| screen(m, 80, 24).pop().unwrap_or_default();
+    let (mut model, _) = watched(dir.path(), alone());
+    assert!(!status(&model).contains("conflict"), "{}", status(&model));
+    // it appears while the list is shown, and stays through the keys
+    fs::write(&copy, "(A) elsewhere\n").unwrap_or_else(|e| panic!("{e}"));
+    changed(&mut model);
+    reload(&mut model);
+    press(&mut model, "j");
+    let one = status(&model);
+    assert!(one.contains(" sync conflict copy  sort(manual)"), "{one}");
+    // a second copy appears with a `:` line open
+    keys(&mut model, ":");
+    fs::write(&done, "").unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    keys(&mut model, "<Esc>");
+    let two = status(&model);
+    assert!(
+        two.contains(" 2 sync conflict copies  sort(manual)"),
+        "{two}"
+    );
+    // an INSERT shows it too
+    keys(&mut model, "oa");
+    assert!(
+        status(&model).contains("2 sync conflict copies"),
+        "{}",
+        status(&model)
+    );
+    keys(&mut model, "<Esc>");
+    // they go with the files
+    fs::remove_file(&copy).unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_file(&done).unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    assert!(!status(&model).contains("conflict"), "{}", status(&model));
+    // one already there at launch is said at launch
+    fs::write(&copy, "").unwrap_or_else(|e| panic!("{e}"));
+    let (model, _) = watched(dir.path(), alone());
+    assert!(
+        status(&model).contains(" sync conflict copy "),
+        "{}",
+        status(&model)
+    );
+}
+
 // 33.6
 #[test]
 fn three_events_within_the_debounce_start_one_reload() {
