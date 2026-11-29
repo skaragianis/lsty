@@ -24,7 +24,9 @@ use crate::{
     track::Place,
 };
 
-/// The lines of a todo file; one may come more than once, as twins.
+/// The lines of a todo file; one may come more than once, as twins. A byte
+/// picks one by its remainder of the length, which the type fixes: the
+/// saved seeds depend on it, so an entry is never added or moved here.
 const LINES: [&str; 12] = [
     "A",
     "(A) B +p @c",
@@ -52,9 +54,9 @@ cycle_priority = [\"gp\", \"+\"]\ncycle_priority_back = [\"gP\", \"-\"]\n\
 cycle_priority = [\"gp\", \"+\"]\ncycle_priority_back = [\"gP\", \"-\"]\n";
 
 /// The keys pressed: a key, and what is typed after it. A step byte picks
-/// one by its remainder of the length, so the length is part of the seeds:
-/// a key added here changes what they press. Another key takes a byte of
-/// its own, as `DUE` does.
+/// one by its remainder of the length, which the type fixes: the saved
+/// seeds depend on it, so an entry is never added or moved here. Another key
+/// takes a byte of its own, as `DUE` does.
 const KEYS: [(&str, &str); 38] = [
     ("x", ""),
     ("t", ""),
@@ -96,7 +98,8 @@ const KEYS: [(&str, &str); 38] = [
     ("a", "Z<CR>"),
 ];
 
-/// The keys pressed on a list whose file changed behind its back.
+/// The keys pressed on a list whose file changed behind its back; fixed
+/// like `KEYS`.
 const STALE: [&str; 8] = ["x", "t", "T", "<Del>", "-", "+", "<F9>", "."];
 
 /// A step byte at or above this changes the file behind the list's back.
