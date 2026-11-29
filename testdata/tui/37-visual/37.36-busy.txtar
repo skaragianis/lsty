@@ -26,7 +26,7 @@ E
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  todo.txt is busy (locked by another writer) — nothing changed, try again  2 selected
+ V  todo.txt is busy (locked by another writer) — nothing changed, try again  sort(manual)   2|5│2
 -- a-file --
 A
 B

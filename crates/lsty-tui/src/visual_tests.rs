@@ -90,10 +90,8 @@ fn the_status_line_counts_the_selection() {
     press(&mut model, "jvj");
     let lines = screen(&model, 80, 24);
     let status = lines.last().map_or("", String::as_str);
-    assert!(
-        status.starts_with(" V  2 selected  sort(manual)"),
-        "{status}"
-    );
+    assert!(status.starts_with(" V  sort(manual)"), "{status}");
+    assert!(status.contains(" 3|5\u{2502}2 "), "{status}");
 }
 
 #[test]

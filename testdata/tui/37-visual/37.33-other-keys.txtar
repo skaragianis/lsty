@@ -29,7 +29,7 @@ E
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  1 selected  sort(manual)  x done  <Esc> exit  t start  T wont  d delete  y yank      1|5  9.9.9
+ V  sort(manual)  x done  <Esc> exit  t start  T wont  d delete  y yank  gD today      1|5│1  9.9.9
 -- a-file --
 A
 B

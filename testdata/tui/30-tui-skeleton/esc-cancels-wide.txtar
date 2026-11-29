@@ -47,16 +47,16 @@ NNNNN.mmmmmmmmmmmm..kkkkk.yyyyyy..k.yyyy..k.yyyyy..k.yyyy..k.yyy....NNNNN.mmmmm.
 │  1   A                                                                       │
 │  2   Also A                                                                  │
 └──────────────────────────────────────────────────────────────────────────────┘
- V 3  2 selected  sort(manual)  <Esc> cancel  x done  t start        2|2  9.9.9
+ V 3  sort(manual)  <Esc> cancel  x done  t start  T wont          2|2│2  9.9.9
 -- visual-colours --
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
 E.mm...t.......................................................................E
 E.tt...tttttt..................................................................E
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-VVVVV.tttttttttt..mmmmmmmmmmmm..kkkkk.yyyyyy..k.yyyy..k.yyyyy.......VVVVV.mmmmm.
+VVVVV.mmmmmmmmmmmm..kkkkk.yyyyyy..k.yyyy..k.yyyyy..k.yyyy.........VVVVVVV.mmmmm.
 -- visual-pending --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
 │  1   A                                                                       │
 │  2   Also A                                                                  │
 └──────────────────────────────────────────────────────────────────────────────┘
- V  2 selected  sort(manual)  x done  <Esc> cancel  t start          2|2  9.9.9
+ V  sort(manual)  x done  <Esc> cancel  t start  T wont            2|2│2  9.9.9

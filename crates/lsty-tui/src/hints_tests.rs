@@ -709,8 +709,8 @@ fn a_count_shows_until_a_key_ends_it() {
         ("0", " N  sort(manual)"),
         ("j99999", " N 9999  sort(manual)"),
         ("<Esc>", " N  sort(manual)"),
-        ("ggvj3", " V 3  2 selected"),
-        ("<Esc>", " V  2 selected"),
+        ("ggvj3", " V 3  sort(manual)"),
+        ("<Esc>", " V  sort(manual)"),
         ("<Esc><C-w>24", " N 4  sort(manual)"),
         ("<Esc><C-w>32", " N 2  sort(manual)"),
     ] {
