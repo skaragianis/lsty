@@ -376,6 +376,21 @@ const fn quiet(lit: bool) -> Answer {
     lit_if(lit, Refusal::Quiet)
 }
 
+/// `gc`: lit while a search or a panel filter is there to clear.
+fn clear_filters(m: &Model) -> Answer {
+    let lit =
+        !m.search.is_empty() || m.panels.iter().any(|p| !p.active.is_empty());
+    lit_if(lit, Refusal::Says("no filters to clear"))
+}
+
+/// A dependent needs an id, which an archived task without one lacks.
+fn insert_dependent(m: &Model) -> Answer {
+    let no_id = m.cursor_task().is_some_and(|task| {
+        task.source() == Source::Done && m.snap.id_of(task).is_none()
+    });
+    lit_if(!no_id, Refusal::NoId)
+}
+
 /// `.`: as the key it repeats over the tasks it stored or the count typed over
 /// them, whose word it does not take. `J` and `K` take a distance, not tasks.
 /// Nothing to repeat says nothing. `typed` is the count typed.
@@ -458,10 +473,7 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         Action::MoreRows => return quiet(m.can_add_row()),
         Action::FewerRows => return quiet(m.rows_shown() > 1),
         Action::DefaultRows => return quiet(m.can_default_rows()),
-        Action::ClearFilters => {
-            let lit = m.panels.iter().any(|p| !p.active.is_empty());
-            return lit_if(lit, Refusal::Says("no filters to clear"));
-        }
+        Action::ClearFilters => return clear_filters(m),
         Action::FocusLeft
         | Action::FocusDown
         | Action::FocusUp
@@ -490,13 +502,7 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::EditLineStart
         | Action::ChangeDescription
         | Action::InsertPrerequisite => |_| Answer::Applies,
-        Action::InsertDependent => {
-            let task = m.cursor_task();
-            let no_id = task.is_some_and(|task| {
-                task.source() == Source::Done && m.snap.id_of(task).is_none()
-            });
-            return lit_if(!no_id, Refusal::NoId);
-        }
+        Action::InsertDependent => return insert_dependent(m),
         Action::Yank => return quiet(s.total > 0),
         Action::MoveTaskDown => return moving(m, s, Some(s.lo + s.total)),
         Action::MoveTaskUp => return moving(m, s, s.lo.checked_sub(1)),
