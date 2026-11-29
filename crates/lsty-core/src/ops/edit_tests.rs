@@ -112,6 +112,17 @@ const ROWS: &[Row] = &[
         Ok(("Call due:2026-10-02\n", "1 unchanged")),
     ),
     (
+        "a second due",
+        "Call\n",
+        "Call\n",
+        "Call due:2026-10-02 due:2026-10-03",
+        Ok((
+            "Call due:2026-10-02 due:2026-10-03\n",
+            "1 Call due:2026-10-02 due:2026-10-03\n\
+             1 already has due:2026-10-02; the first one counts",
+        )),
+    ),
+    (
         "a line cleared meanwhile",
         "Call client\nBuy\n",
         "\nBuy\n",
@@ -149,7 +160,8 @@ fn follows_the_task_through_the_editor_session() {
         match (got, want) {
             (Ok(outcome), Ok((file, message))) => {
                 assert_eq!(dir.todo(), *file, "{name}");
-                assert_eq!(outcome.messages(), said(&[message]), "{name}");
+                let said = said(&message.split('\n').collect::<Vec<_>>());
+                assert_eq!(outcome.messages(), said, "{name}");
             }
             (Err(err), Err(code)) => {
                 assert_eq!(err.code(), *code, "{name}: {}", err.message());

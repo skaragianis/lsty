@@ -13,7 +13,6 @@ use super::{
     newline::invalid_text,
     refs::Target,
     result::Outcome,
-    rules::SETTABLE_KEYS,
     run::{Rules, run_with},
     staged::Path,
     tx::{Tx, gone, wrong_state},
@@ -67,30 +66,27 @@ fn stage_typed(
     draft: &[u8],
 ) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
-    let old = tx.snapshot().line(task);
+    let old = tx.snapshot().line(task).clone();
     let name = tx.name(id);
     if !Line::parse(draft).has_text() {
         return Err(empty_task(tx.snapshot(), task));
     }
     let typed = trim_end(draft);
-    let (text, warns) = soft_tags(typed, old, env.clock.today());
-    let text = tx.without_claim(&env.actor, id, old, text)?;
+    let (text, warns) = soft_tags(typed, &old, env.clock.today());
+    let text = tx.without_claim(&env.actor, id, &old, text)?;
     if !Line::parse(&text).has_text() {
         return Err(empty_task(tx.snapshot(), task));
     }
-    let repeats = repeated_keys(old, &text);
     if text == old.raw() {
         tx.say(name.then(" unchanged"));
         return Ok(());
     }
     tx.set(id, &text, Path::Typed);
-    tx.say(name.clone().then(" ").then(text));
+    tx.say(name.clone().then(" ").then(&text));
     for warning in warns {
         tx.say(warning);
     }
-    for tail in repeats {
-        tx.say(name.clone().then(tail));
-    }
+    tx.say_repeats(&name, &old, &text);
     Ok(())
 }
 
@@ -173,31 +169,6 @@ pub(super) fn soft_tags(
     }
     out.extend_from_slice(text.get(last..).unwrap_or_default());
     (out, warns)
-}
-
-/// How many tags with `key` the line has.
-fn count_key(line: &Line, key: &[u8]) -> usize {
-    line.tokens().filter(|t| t.is_tag(key)).count()
-}
-
-/// A warning for each single-valued key that `typed` has more often
-/// than `old`, and more than once, each after the name of the task.
-fn repeated_keys(old: &Line, typed: &[u8]) -> Warnings {
-    let typed = Line::parse(typed);
-    SETTABLE_KEYS
-        .iter()
-        .filter_map(|key| {
-            let n = count_key(&typed, key);
-            if n < 2 || n <= count_key(old, key) {
-                return None;
-            }
-            let first = typed.tokens().find(|t| t.is_tag(key))?;
-            Some(
-                [b" already has ", first.text, b"; the first one counts"]
-                    .concat(),
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]

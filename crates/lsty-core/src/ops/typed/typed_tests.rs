@@ -421,7 +421,7 @@ fn a_key_typed_twice_is_warned_about_once_for_the_first_value() {
     ];
     for (typed, old, want) in rows {
         let old = crate::todotxt::Line::parse(old);
-        let got = super::repeated_keys(&old, typed.as_bytes());
+        let got = crate::ops::rules::repeated_keys(&old, typed.as_bytes());
         let got: Vec<String> = got
             .iter()
             .map(|w| String::from_utf8_lossy(w).into_owned())

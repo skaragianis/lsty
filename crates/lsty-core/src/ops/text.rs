@@ -10,7 +10,7 @@ use super::{
     pri::reopen_first,
     refs::Target,
     result::Outcome,
-    rules::{edit_text, repeat_warnings},
+    rules::edit_text,
     run::run,
     staged::Path,
     tokens::first_of_key,
@@ -86,10 +86,8 @@ fn type_into(
     let name = tx.name(id);
     let raw =
         tx.set_edited_on(&env.actor, id, build(&old, typed), Path::Typed)?;
-    tx.did(name.clone().then(" ").then(raw));
-    for tail in repeat_warnings(&old, typed) {
-        tx.say(name.clone().then(tail));
-    }
+    tx.did(name.clone().then(" ").then(&raw));
+    tx.say_repeats(&name, &old, &raw);
     Ok(())
 }
 
@@ -150,7 +148,8 @@ fn replace_task(
         return Ok(());
     }
     let raw = tx.set_edited_on(&env.actor, id, raw, Path::Typed)?;
-    tx.did(name.then(" ").then(raw));
+    tx.did(name.clone().then(" ").then(&raw));
+    tx.say_repeats(&name, &old, &raw);
     Ok(())
 }
 

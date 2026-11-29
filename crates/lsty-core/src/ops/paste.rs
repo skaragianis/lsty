@@ -141,6 +141,7 @@ fn stage(
         joined: 0,
         warns: Vec::new(),
     };
+    let mut typed = Vec::new();
     for line in lines {
         let (raw, path) = p.prepare(tx, line)?;
         let raw = if path == Path::Text {
@@ -148,12 +149,18 @@ fn stage(
         } else {
             raw
         };
-        let line = tx.insert(Source::Todo, p.after, raw, path);
-        tx.primary.push(line);
+        let at = tx.insert(Source::Todo, p.after, raw.clone(), path);
+        tx.primary.push(at);
+        if matches!(line, PasteLine::Foreign(_)) {
+            typed.push((at, raw));
+        }
     }
     tx.say(p.summary(lines.len()));
     for warning in p.warns {
         tx.say(warning);
+    }
+    for (at, raw) in typed {
+        tx.say_repeats(&tx.row_name(at), &Line::parse([]), &raw);
     }
     relink(tx, &p.moved);
     Ok(())
