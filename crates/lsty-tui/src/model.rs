@@ -237,6 +237,7 @@ impl Model {
         mut warnings: Vec<Warning>,
     ) {
         warnings.extend(self.start_filter());
+        self.look_for_copies();
         self.warnings = warnings;
         self.start_folds();
         self.rebuild();

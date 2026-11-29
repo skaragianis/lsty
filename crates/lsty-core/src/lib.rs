@@ -40,6 +40,8 @@ mod sortfield;
 
 pub mod config;
 
+pub mod conflicts;
+
 pub mod list;
 
 pub mod query;

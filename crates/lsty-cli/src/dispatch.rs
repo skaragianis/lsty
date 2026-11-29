@@ -10,6 +10,7 @@ use std::{
 
 use lsty_core::{
     config::{self, Config, Paths, Warning},
+    conflicts,
     dates::Clock,
     discover::{self, FileState, Found, FoundBy},
     errs::{self, Code, Error, Result},
@@ -306,11 +307,14 @@ impl<'a> Session<'a> {
         discover::project_config(input, chosen)
     }
 
-    /// The config, with its warnings and the theme's printed, and the
-    /// todo file.
+    /// The config, with its warnings, the theme's and the sync conflict
+    /// copies' printed, and the todo file.
     fn load_config(&mut self, explicit: Option<&str>) -> Result<Loaded> {
         let (loaded, mut warnings) = self.read_settings(explicit)?;
         warnings.extend(self.set_theme(&loaded.0));
+        if let Ok(found) = &loaded.1 {
+            warnings.extend(conflicts::warnings(found));
+        }
         self.print_warnings(&warnings)?;
         Ok(loaded)
     }

@@ -6,6 +6,18 @@ stderr '^lsty: warning: config.toml: auto_archive: expected bool$'
 ! stderr 'lsty: ls'
 cmpjson stdout want.json
 
+# a sync conflict copy of the todo or done file is named, never read or written
+stderr '^lsty: warning: todo.txt: sync conflict copy todo.sync-conflict-20241231-235959-ABCDEFG.txt$'
+stderr '^lsty: warning: done.txt: sync conflict copy done \(conflicted copy 2024-12-31 235959\).txt$'
+exec lsty --no-config --human add x
+stderr -count=2 'sync conflict copy'
+cmp todo.sync-conflict-20241231-235959-ABCDEFG.txt copy.want
+cmp 'done (conflicted copy 2024-12-31 235959).txt' done.want
+rm todo.sync-conflict-20241231-235959-ABCDEFG.txt
+rm 'done (conflicted copy 2024-12-31 235959).txt'
+exec lsty --no-config ls
+! stderr .
+
 exec lsty -V
 ! stderr .
 
@@ -24,3 +36,11 @@ auto_archive = "yes"
   "messages": []
 }
 -- todo.txt --
+-- todo.sync-conflict-20241231-235959-ABCDEFG.txt --
+(A) other machine
+-- copy.want --
+(A) other machine
+-- done (conflicted copy 2024-12-31 235959).txt --
+x done elsewhere
+-- done.want --
+x done elsewhere

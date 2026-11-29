@@ -7,6 +7,7 @@ use jiff::tz::TimeZone;
 use lsty_core::{
     Vars,
     config::Config,
+    conflicts,
     dates::Clock,
     discover::{self, FileState, Found},
     errs::{self, Code},
@@ -146,6 +147,8 @@ pub(crate) struct Live {
     /// tasks they name keep their places until the rows kept in sight go.
     pub(crate) no_op: Option<(Vec<errs::Msg>, String)>,
     shown: Shown,
+    /// How many sync conflict copies there were at the last look.
+    copies: usize,
     /// Counts what changes the state shown. A reading that started under
     /// an older number is out of date and dropped.
     serial: u64,
@@ -255,6 +258,7 @@ impl Model {
             }
         };
         self.live.phase = Phase::Loading { dirty: false };
+        self.look_for_copies();
         if let Some(watcher) = self.live.watcher.as_mut() {
             // A folder that cannot be watched is told by the next event.
             drop(watcher.rewatch());
@@ -479,6 +483,12 @@ impl Model {
         ours.then(|| w.beside(&acts.acted, self.cursor))?
     }
 
+    /// Counts the sync conflict copies beside the files; the status line
+    /// says so for as long as there are any.
+    pub(crate) fn look_for_copies(&mut self) {
+        self.live.copies = conflicts::warnings(self.snap.found()).len();
+    }
+
     /// What the status line says about the files.
     pub(crate) fn notices(&self) -> Vec<String> {
         let name = self.base_name();
@@ -488,6 +498,11 @@ impl Model {
         }
         if self.live.shown.busy {
             out.push(format!("{name} is busy; showing the last state read"));
+        }
+        match self.live.copies {
+            0 => {}
+            1 => out.push("sync conflict copy".to_owned()),
+            n => out.push(format!("{n} sync conflict copies")),
         }
         out
     }
