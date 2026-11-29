@@ -22,7 +22,7 @@ impl Tx {
     /// cascade unblocks dependents, the message tells which.
     pub(super) fn say_lost(&mut self, id: &[u8], message: impl Into<Msg>) {
         self.lost.push((self.messages.len(), id.to_vec()));
-        self.say(message);
+        self.did(message);
     }
 
     /// The ids a line carried when read and no line will carry.

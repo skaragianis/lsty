@@ -90,7 +90,7 @@ fn finish_task(
     } else {
         " done: "
     };
-    tx.say(name.then(said).then(line.text()));
+    tx.did(name.then(said).then(line.text()));
     if archive && source == Source::Todo {
         archive_done(tx, id, done.shared())?;
     } else {
@@ -180,7 +180,7 @@ fn archive_done(tx: &mut Tx, id: TaskId, done: Arc<[u8]>) -> Result<()> {
     let (line, over) = tx.send_to(Source::Done, id, done)?;
     let file = tx.file_name(Source::Done);
     let at = tx.written_name(line)?.moved_from(&tx.name(id));
-    tx.say(
+    tx.did(
         Msg::from(format!("archived to {file}"))
             .then(" as ")
             .and(at),

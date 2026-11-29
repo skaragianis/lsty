@@ -30,12 +30,12 @@ pub(super) fn plan(tx: &mut Tx) -> Result<()> {
     tx.todo.compact();
     if moved > 0 {
         let name = tx.file_name(Source::Done);
-        tx.say(format!("archived {} to {name}", counted(moved, "task")));
+        tx.did(format!("archived {} to {name}", counted(moved, "task")));
     } else if blanks == 0 {
         tx.say("nothing to archive");
     }
     if blanks > 0 {
-        tx.say(format!("removed {}", counted(blanks, "blank line")));
+        tx.did(format!("removed {}", counted(blanks, "blank line")));
     }
     for id in finished {
         tx.say_interrupted(&id);

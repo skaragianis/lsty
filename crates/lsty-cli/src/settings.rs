@@ -37,6 +37,14 @@ impl Setting {
         })
     }
 
+    /// The warning that `name` is not `wanted`.
+    fn warning(&self, name: &str, wanted: &str) -> Warning {
+        let line = self.line.map_or_default(|n| format!("line {n}: "));
+        let message =
+            format!("{line}{name}: expected {wanted}, not \"{}\"", self.value);
+        Warning::new(&self.source, message)
+    }
+
     fn place(&self) -> String {
         match self.line {
             Some(line) => format!("line {line} of {}", self.source),
@@ -45,10 +53,19 @@ impl Setting {
     }
 }
 
+/// What the variables of todo.sh ask of the output.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Printing {
+    /// `TODOTXT_PLAIN=1`: colour is off unless asked for.
+    pub plain: bool,
+    /// `TODOTXT_VERBOSE` not above 0: only what was asked for is printed.
+    pub quiet: bool,
+}
+
 /// Puts `TODOTXT_AUTO_ARCHIVE` and `TODOTXT_DATE_ON_ADD` in `config`. A
-/// flag that is neither `0` nor `1` is a warning. The result is those
-/// warnings and whether `TODOTXT_PLAIN` is `1`: colour is off unless asked
-/// for.
+/// flag that is neither `0` nor `1`, or a `TODOTXT_VERBOSE` that is not an
+/// integer, is a warning. The result is those warnings and what the
+/// variables ask of the output.
 ///
 /// # Errors
 ///
@@ -57,18 +74,15 @@ pub(crate) fn apply(
     config: &mut Config,
     todosh: &Todosh,
     vars: &Vars<'_>,
-) -> Result<(Vec<Warning>, bool)> {
+) -> Result<(Vec<Warning>, Printing)> {
     let mut warnings = Vec::new();
     let mut flag = |name: &str| {
         let set = Setting::of(todosh, vars, name)?;
         match set.value.as_str() {
             "1" => Some((true, set)),
             "0" => Some((false, set)),
-            other => {
-                let line = set.line.map_or_default(|n| format!("line {n}: "));
-                let message =
-                    format!("{line}{name}: expected 0 or 1, not \"{other}\"");
-                warnings.push(Warning::new(&set.source, message));
+            _ => {
+                warnings.push(set.warning(name, "0 or 1"));
                 None
             }
         }
@@ -87,5 +101,14 @@ pub(crate) fn apply(
         );
         return Err(parse::usage(message));
     }
-    Ok((warnings, plain))
+    // As todo.sh's `-gt 0`: set and not above zero is quiet.
+    let quiet =
+        Setting::of(todosh, vars, "TODOTXT_VERBOSE").is_some_and(|set| {
+            let level = set.value.parse::<i64>().ok();
+            if level.is_none() {
+                warnings.push(set.warning("TODOTXT_VERBOSE", "an integer"));
+            }
+            level.is_none_or(|level| level <= 0)
+        });
+    Ok((warnings, Printing { plain, quiet }))
 }

@@ -87,7 +87,10 @@ fn plain_is_only_one() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = file(dir.path(), "TODOTXT_PLAIN=1\n");
     let plain = |todosh: &Todosh, vars: &[(&str, &str)]| {
-        apply(&mut Config::default(), todosh, &env(vars)).unwrap().1
+        apply(&mut Config::default(), todosh, &env(vars))
+            .unwrap()
+            .1
+            .plain
     };
     assert!(plain(&cfg, &[]));
     assert!(!plain(&cfg, &[("TODOTXT_PLAIN", "0")]));

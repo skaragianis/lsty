@@ -55,7 +55,7 @@ impl Tx {
     /// Says that a retry has finished what a crash left half done.
     pub(super) fn say_interrupted(&mut self, id: &[u8]) {
         let id = lossy(id);
-        self.say(format!("finished an interrupted move of id:{id}"));
+        self.did(format!("finished an interrupted move of id:{id}"));
     }
 
     /// Stages `raw` as the line of the task `id` in `dest`: over the copy

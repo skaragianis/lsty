@@ -110,6 +110,7 @@ pub(super) fn give_id(
 ) -> Result<()> {
     tx.guarded(Guard::edit(&env.actor), pre, |tx| {
         put_id(tx, pre, id)?;
+        tx.did_last();
         let line_ref = tx.line_ref(pre)?;
         tx.side.push(line_ref);
         Ok(())
@@ -127,7 +128,7 @@ fn add_deps(
         let (name, prereq) = (tx.name(task), tx.name(pre));
         if let Some(waiting) = with_dep(tx, task, &line, id)? {
             line = waiting;
-            tx.say(name.then(" now waits for ").and(prereq));
+            tx.did(name.then(" now waits for ").and(prereq));
         } else {
             tx.say(name.then(" already waits for ").and(prereq));
         }
@@ -200,7 +201,7 @@ fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
         if removed == 0 {
             tx.say(name.then(" does not wait for ").and(prereq));
         } else {
-            tx.say(name.then(" no longer waits for ").and(prereq));
+            tx.did(name.then(" no longer waits for ").and(prereq));
         }
     }
     tx.set(task, line.raw(), Path::Action);

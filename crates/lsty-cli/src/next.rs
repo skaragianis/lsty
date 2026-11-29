@@ -84,7 +84,11 @@ fn start(call: &Call<'_>, params: &NextParams) -> Result<Output> {
                 task_lines(call, after, started.outcome.tasks_after());
             lines.extend(text_lines(
                 &call.paint,
-                started.outcome.messages().iter(),
+                call.said(
+                    started.outcome.messages(),
+                    started.outcome.reports(),
+                )
+                .iter(),
             ));
             lines
         },

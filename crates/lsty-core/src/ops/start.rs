@@ -69,7 +69,7 @@ fn start_task(
         "" => String::new(),
         name => format!(" by {name}"),
     };
-    tx.say(name.then(format!(" started{by}")));
+    tx.did(name.then(format!(" started{by}")));
     if opts.ignore_blocked {
         say_was_blocked(tx, id);
     }
@@ -101,6 +101,6 @@ fn restart_task(
     if env.actor.is_human() {
         said = said.then("; now yours");
     }
-    tx.say(said);
+    tx.did(said);
     Ok(())
 }

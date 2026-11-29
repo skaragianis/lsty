@@ -86,7 +86,7 @@ fn type_into(
     let name = tx.name(id);
     let raw =
         tx.set_edited_on(&env.actor, id, build(&old, typed), Path::Typed)?;
-    tx.say(name.clone().then(" ").then(raw));
+    tx.did(name.clone().then(" ").then(raw));
     for tail in repeat_warnings(&old, typed) {
         tx.say(name.clone().then(tail));
     }
@@ -160,7 +160,7 @@ fn replace_task(
         return Ok(());
     }
     let raw = tx.set_edited_on(&env.actor, id, raw, Path::Typed)?;
-    tx.say(name.then(" ").then(raw));
+    tx.did(name.then(" ").then(raw));
     Ok(())
 }
 
@@ -287,7 +287,7 @@ fn delete_term(
         return Err(tx.stamp_word_refusal(id));
     }
     let raw = tx.set_edited(&env.actor, id, raw)?;
-    tx.say(name.then(" ").then(raw));
+    tx.did(name.then(" ").then(raw));
     Ok(())
 }
 

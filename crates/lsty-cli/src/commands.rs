@@ -45,6 +45,8 @@ pub(crate) struct Call<'a> {
     /// The places of the tasks of the list a caller shows, which numbers
     /// stand for; none for the command line, whose numbers are file lines.
     pub places: Option<&'a Places>,
+    /// Whether `TODOTXT_VERBOSE` not above 0 leaves out confirmations.
+    pub quiet: bool,
 }
 
 impl Call<'_> {

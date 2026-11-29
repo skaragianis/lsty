@@ -19,7 +19,7 @@ use crate::{
 
 /// The variables lsty reads. A line that mentions one of these and cannot
 /// be worked out is warned about; any other line that cannot is skipped.
-const READ: [&str; 8] = [
+const READ: [&str; 9] = [
     "TODO_DIR",
     "TODO_FILE",
     "DONE_FILE",
@@ -28,6 +28,7 @@ const READ: [&str; 8] = [
     "TODOTXT_DATE_ON_ADD",
     "TODOTXT_PLAIN",
     "TODOTXT_PRESERVE_LINE_NUMBERS",
+    "TODOTXT_VERBOSE",
 ];
 
 /// What the config file of todo.sh sets. The default sets nothing.

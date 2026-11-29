@@ -138,9 +138,14 @@ fn put_priority(
             " deprioritized".to_owned(),
         ),
     };
+    let changed = text.is_some();
     if let Some(text) = text {
         tx.set(id, text, Path::Action);
     }
-    tx.say(name.then(said));
+    if changed {
+        tx.did(name.then(said));
+    } else {
+        tx.say(name.then(said));
+    }
     Ok(())
 }

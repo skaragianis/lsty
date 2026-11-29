@@ -66,6 +66,8 @@ struct Session<'a> {
     err_painter: Option<Painter>,
     /// What todo.sh's config file sets; nothing until a command reads it.
     todosh: Todosh,
+    /// `TODOTXT_VERBOSE` not above 0: no confirmations, no footer.
+    quiet: bool,
 }
 
 impl<'a> Session<'a> {
@@ -81,6 +83,7 @@ impl<'a> Session<'a> {
             out_painter: None,
             err_painter: None,
             todosh: Todosh::default(),
+            quiet: false,
         }
     }
 
@@ -193,6 +196,7 @@ impl<'a> Session<'a> {
             parsed: &self.parsed,
             ops,
             places: None,
+            quiet: self.quiet,
         };
         handler(&call, &self.env)
     }
@@ -282,12 +286,13 @@ impl<'a> Session<'a> {
                 &self.env.cwd,
             ));
         }
-        let (applied, plain) =
+        let (applied, printing) =
             settings::apply(&mut config, todosh, self.env.vars)?;
         warnings.extend(applied);
-        if plain {
+        if printing.plain {
             self.terminals.plain();
         }
+        self.quiet = printing.quiet;
         Ok(((config, found), warnings))
     }
 

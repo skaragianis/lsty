@@ -211,6 +211,7 @@ fn list_tasks(
     let sel = select(call, &snap, &query, all, set);
     let messages = messages(&query, &snap, &sel);
     let raw = call.has(Opt::Raw);
+    let quiet = call.quiet;
     let json = call.json();
     let ids: Vec<_> = sel.shown.iter().map(|t| t.task_id()).collect();
     let home = call.home.map(Path::to_path_buf);
@@ -239,7 +240,7 @@ fn list_tasks(
                 let body = tasks.map(|t| {
                     shown_line(&paint, &snap, t, how, numbers.as_ref())
                 });
-                let tail = (!raw)
+                let tail = (!raw && !quiet)
                     .then(|| paint.paint(Slot::Muted, footer.as_bytes()));
                 let notes =
                     text_lines(&paint, messages.iter().filter(|_| !raw));
