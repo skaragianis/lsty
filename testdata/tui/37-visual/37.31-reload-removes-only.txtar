@@ -30,4 +30,4 @@ E
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  1 selected  sort(manual)  x done  <Esc> exit  t start  T wont  d delete  y yank      2|4  9.9.9
+ V  sort(manual)  x done  <Esc> exit  t start  T wont  d delete  y yank  gD today      2|4│1  9.9.9

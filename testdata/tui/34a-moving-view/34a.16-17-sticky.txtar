@@ -57,7 +57,7 @@ NNN.mmmmmmmmmmmm..wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  2 selected  sort(manual)  x done  <Esc> exit  t start  T wont  d delete  y yank      1|2  9.9.9
+ V  sort(manual)  x done  <Esc> exit  t start  T wont  d delete  y yank  gD today      1|2│2  9.9.9
 -- d-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ✓ C                                                                                  filtered │
@@ -66,4 +66,4 @@ NNN.mmmmmmmmmmmm..wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  1 selected  sort(manual)  2 moved to 1  x reopen  <Esc> exit  d delete  y yank       1|2  9.9.9
+ V  sort(manual)  2 moved to 1  x reopen  <Esc> exit  d delete  y yank  gD today       1|2│1  9.9.9

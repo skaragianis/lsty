@@ -39,10 +39,10 @@ Also A
 │  1   A                               │
 │  2   Also A                          │
 └──────────────────────────────────────┘
- V 3  2 selected  sort(manual)     2|2
+ V 3  sort(manual)         2|2│2  9.9.9
 -- visual-pending --
 ┌[1]─"~/todo.txt"──────────────────────┐
 │  1   A                               │
 │  2   Also A                          │
 └──────────────────────────────────────┘
- V  2 selected  sort(manual)       2|2
+ V  sort(manual)  x done   2|2│2  9.9.9

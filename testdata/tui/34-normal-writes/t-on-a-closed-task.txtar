@@ -66,7 +66,7 @@ x 2026-09-01 Decided wontdo:true
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  all are done — x reopens them  2 selected  sort(manual)  x reopen  <Esc> exit        3|3  9.9.9
+ V  all are done — x reopens them  sort(manual)  x reopen  <Esc> exit  d delete        3|3│2  9.9.9
 -- mixed-refused --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   Open                                                                                        │
@@ -77,7 +77,7 @@ x 2026-09-01 Decided wontdo:true
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  some are done — nothing changed  2 selected  sort(manual)  x done  <Esc> exit        2|3  9.9.9
+ V  some are done — nothing changed  sort(manual)  x done  <Esc> exit  t start         2|3│2  9.9.9
 -- untouched-file --
 Open
 x 2026-09-01 Plain

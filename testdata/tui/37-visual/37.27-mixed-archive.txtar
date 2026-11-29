@@ -30,7 +30,7 @@ x 2026-09-02 Old two
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  some are archived — nothing changed  2 selected  sort(manual)  x done  <Esc> exit    3|4  9.9.9
+ V  some are archived — nothing changed  sort(manual)  x done  <Esc> exit  t start     3|4│2  9.9.9
 -- b-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  2   A                                                                                           │
@@ -43,7 +43,7 @@ x 2026-09-02 Old two
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  some are archived — nothing changed  2 selected  sort(manual)  x done  <Esc> exit    3|4  9.9.9
+ V  some are archived — nothing changed  sort(manual)  x done  <Esc> exit  t start     3|4│2  9.9.9
 -- a-file --
 A
 B

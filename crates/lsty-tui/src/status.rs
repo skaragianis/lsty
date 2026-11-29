@@ -115,14 +115,18 @@ impl Model {
         ) {
             let of = self.rows.len() + usize::from(self.new_field());
             let at = (self.field_at() + 1).min(of);
-            let field = self.edit.as_ref().map_or(String::new(), |e| {
-                format!(
-                    "\u{2502}{}|{}",
-                    e.field.cursor + 1,
-                    e.field.text.len()
-                )
-            });
-            let label = format!(" {at}|{of}{field} ");
+            let tail = match (&self.edit, self.selected_rows()) {
+                (Some(e), _) => {
+                    format!(
+                        "\u{2502}{}|{}",
+                        e.field.cursor + 1,
+                        e.field.text.len()
+                    )
+                }
+                (None, Some((lo, hi))) => format!("\u{2502}{}", hi - lo + 1),
+                (None, None) => String::new(),
+            };
+            let label = format!(" {at}|{of}{tail} ");
             out.push(Span::new(label, Some(mode_slot(self.mode()))));
             out.push(Span::new(" ", None));
         }
@@ -196,10 +200,6 @@ impl Model {
             return vec![spans];
         }
         let mut parts = Vec::new();
-        if let Some((lo, hi)) = self.selected_rows() {
-            let text = format!("{} selected", hi - lo + 1);
-            parts.push(vec![Span::new(text, Some(Slot::Text))]);
-        }
         let sort = format!("sort({})", self.sort.name());
         parts.push(vec![Span::new(sort, Some(Slot::Muted))]);
         if let Some(blocking) = self.blocking() {

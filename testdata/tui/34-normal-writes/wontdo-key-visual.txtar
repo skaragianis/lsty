@@ -44,4 +44,4 @@ x 2026-09-01 F wontdo:true
 │  4 ✗ F wontdo:true                                                                   28d ago     │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  all are done — x reopens them  2 selected  sort(manual)  ▶ 1 in doing  x reopen      2|6  9.9.9
+ V  all are done — x reopens them  sort(manual)  ▶ 1 in doing  x reopen  <Esc> exit    2|6│2  9.9.9
