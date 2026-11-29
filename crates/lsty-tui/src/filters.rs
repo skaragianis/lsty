@@ -91,14 +91,26 @@ impl Model {
     /// A name that no filter has is a warning.
     pub(crate) fn start_filter(&mut self) -> Option<Warning> {
         let name = self.deps.config.start_filter.clone()?;
-        if !self.catalog.iter().any(|e| e.name == name) {
-            return Some(Warning::config(format!(
-                "start_filter: no filter {}",
-                quote(&name)
-            )));
+        if let Some(why) = self.filter_missing(&name) {
+            return Some(Warning::config(why));
         }
         self.panels[FILTERS].active = vec![Term::and(name)];
         None
+    }
+
+    /// Why no filter is called `name`, when none is.
+    pub(crate) fn filter_missing(&self, name: &str) -> Option<String> {
+        let missing = !self.catalog.iter().any(|e| e.name == name);
+        missing.then(|| format!("start_filter: no filter {}", quote(name)))
+    }
+
+    /// `:set start_filter`: the filter it names is the active one at once,
+    /// or none when it is unset.
+    pub(crate) fn show_start_filter(&mut self) {
+        let name = self.deps.config.start_filter.clone();
+        self.panels[FILTERS].active =
+            name.into_iter().map(Term::and).collect();
+        self.refresh();
     }
 
     /// Acts on the entry under the cursor of the focused panel: a

@@ -15,7 +15,7 @@ pub(crate) enum Kind {
 }
 
 /// The options `:set` knows, with their kinds.
-pub(crate) const OPTIONS: [(&str, Kind); 24] = [
+pub(crate) const OPTIONS: [(&str, Kind); 25] = [
     ("nu", Kind::Flag),
     ("rnu", Kind::Flag),
     ("show_sidebar", Kind::Flag),
@@ -34,6 +34,7 @@ pub(crate) const OPTIONS: [(&str, Kind); 24] = [
     ("line_numbers", Kind::Value),
     ("detail_position", Kind::Value),
     ("sort", Kind::Value),
+    ("start_filter", Kind::Value),
     ("claim_stale_after", Kind::Value),
     ("lock_timeout", Kind::Value),
     ("sidebar_min_width", Kind::Number),
@@ -87,6 +88,9 @@ pub(crate) fn kind_of(name: &str) -> Option<Kind> {
 
 /// Takes `word` apart.
 pub(crate) fn parse(word: &str) -> Form {
+    if word == "nostart_filter" {
+        return Form::bare("start_filter", Op::Assign);
+    }
     if let Some(name) = word.strip_suffix('?') {
         return Form::bare(name, Op::Query);
     }
