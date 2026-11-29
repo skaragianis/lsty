@@ -30,6 +30,7 @@ for safe concurrent use by humans, scripts, and LLM agents.
   losing changes
 - Agents and humans share one queue. Agents claim tasks and ask the human with
   `@human` tasks, while you watch and steer from the TUI
+- Fuzzed, stress tested, performance, compatibility, and mutation tested
 - One binary, nothing running in the background
 
 ## Problems solved
@@ -54,6 +55,13 @@ for safe concurrent use by humans, scripts, and LLM agents.
 - JSON output for scripts and agents. Retry-safe commands
 - Task claiming (start and stop) for coordinating work. Stale indicator
 - Clipboard support (OSC 52 for SSH), and optional mouse support
+
+## Limitation
+
+lsty is suited to engineers running local agentic loops, and those who want to
+manage todos in the terminal. Todo files should not be accessed between
+computers or from non-local file systems. This is an intentional constraint so
+that lsty can be _just text files™_. See [Syncing](#syncing) for more.
 
 ## Installation
 
@@ -97,6 +105,19 @@ lsty --version
 The repository pins Rust 1.100.0 in `rust-toolchain.toml`. With rustup installed
 Cargo uses that toolchain automatically. `just install` puts `lsty` in
 `~/.cargo/bin`, which rustup adds to your `PATH`.
+
+### Shell completions
+
+`lsty completions SHELL` prints a completion script for bash, zsh or fish. It
+completes commands, options, the values of `--sort`, `--pri` and `--color`, and
+projects and contexts for words starting with `+` or `@`. Add one line to your
+shell's startup file:
+
+```sh
+eval "$(lsty completions bash)"            # ~/.bashrc
+source <(lsty completions zsh)             # ~/.zshrc, after compinit
+lsty completions fish | source             # ~/.config/fish/config.fish
+```
 
 ## Quick start
 
@@ -163,7 +184,7 @@ Text between backticks is literal and not interpreted as a project, context,
 tag, or link.
 
 A task you decide not to do is marked done with the tag `wontdo:true`, and the
-TUI shows it with `✗`.
+TUI shows it with `✗`. A recurring task is marked with `↻`.
 
 Task changes are written as you make them. After quitting, try the CLI against
 the same list:
@@ -189,7 +210,7 @@ todo.txt apps can read the same file:
 
 ```text
 (A) 2026-10-07 Publish the release +lsty @agent dep:r7kx id:w9tc
-(B) 2026-10-07 Check the install steps +lsty @agent id:r7kx started:2026-10-07T0912Z owner:agent-3f2a
+(B) 2026-10-07 Check the install steps +lsty @agent started:2026-10-07T0912Z owner:agent-3f2a id:r7kx
 2026-10-07 Water the plants +personal @home due:2026-10-09 rec:1w id:p2mt
 ```
 
@@ -252,8 +273,8 @@ Filters panel `x` flips a switch or selects one filter at a time. `Enter` moves
 to the list without changing the filter.
 
 `/` opens the search with the selected projects and contexts eg.
-(`+lsty|+home -@waiting`). `Esc` and `Ctrl-l` clear the last search, and
-`Ctrl-u` empties the prompt for a fresh search.
+(`+lsty|+home -@waiting`). `Esc`, `Ctrl-l`, and `Ctrl-c` clear the last search,
+and `gc` clears the search and filters.
 
 ### Configuration
 
@@ -301,6 +322,7 @@ auto_archive = false
 | `inherit_project`   | `true`                         | `true`, `false`                              | A new task starts with the projects of the task beside it               |
 | `inherit_context`   | `false`                        | `true`, `false`                              | A new task starts with the contexts of the task beside it               |
 | `hidden_tasks`      | `["later", "archive", "done"]` | any of `later`, `blocked`, `done`, `archive` | What the list hides at launch                                           |
+| `sort`              | `"manual"`                     | a `--sort` field like `due` or `alpha`       | The order the list starts in (not used by the CLI)                      |
 | `start_filter`      | unset                          | a filter name, built-in or from `[filters]`  | The filter active at launch                                             |
 | `upcoming_days`     | `7`                            | 1 or more                                    | How far ahead `Upcoming` and due-date colours look                      |
 | `show_sidebar`      | `true`                         | `true`, `false`                              | Show the projects, contexts and filters panel                           |
@@ -312,6 +334,10 @@ auto_archive = false
 | `list_rows`         | `3`                            | 1 or more                                    | The most rows a task takes in the list (`+`, `-`, `0` change it)        |
 | `paste_command`     | unset                          | a command line                               | What reads the clipboard; unset tries `wl-paste`, `xclip` and `pbpaste` |
 | `copy_command`      | unset                          | a command line                               | What writes the clipboard; unset tries `pbcopy`, `wl-copy` and `xclip`  |
+
+In the TUI, `:set` changes most of the options for a session, for example
+`:set sort=due`, `:set nomouse` or `:set list_rows?` to show one. `:set!`
+also writes the change to the closest `config.toml`.
 
 With `paste_command` or `copy_command` unset, the programs found are tried in
 order until one succeeds.
@@ -338,9 +364,27 @@ Use `--json` for structured CLI output.
 
 ### Concurrency
 
-lsty coordinates reads and writes through advisory locks and atomic writes.
-Other editors and tools might not honour these locks, so simultaneous writes by
-those tools might conflict. Locking is not a cross-machine solution.
+lsty coordinates same-machine reads and writes through advisory locks and
+atomic writes. Other editors and tools might not honour these locks, so
+simultaneous writes could conflict. Use lsty for mutations.
+
+### Syncing
+
+lsty is designed as a same-machine solution but it does detect the conflict
+copies made by Syncthing, Dropbox and Nextcloud. The CLI prints a warning to
+stderr, and the TUI to its status line. You will need to resolve conflicts
+manually.
+
+lsty cannot detect the conflict copies made by OneDrive, iCloud and Google
+Drive, so be wary if considering concurrent writers. For a personal todo edited
+in one place at a time, it is _probably_ fine.
+
+If your sync tool can ignore files, have it ignore these:
+
+```text
+.*.txt.lock
+.*.txt.lsty-*.tmp
+```
 
 ### Compatibility and help
 
@@ -349,14 +393,15 @@ has been benchmarked against todo.sh for performance and compatibility, but lsty
 intentionally diverges around todo.sh quirks.
 
 ```sh
-lsty help          # command overview, options, and environment variables
-lsty help add      # help for one command
-lsty help --agent  # coordination guidance for agents
-lsty shorthelp     # the usage, as lsty -h
-lsty command ls    # run a built-in, as todo.sh does to skip an add-on
-lsty listaddons    # prints nothing: lsty has no add-ons
-lsty report        # archive, then log the task counts to report.txt
-lsty -pP ls        # todo.sh's short options go before the command and combine
+lsty help                  # command overview, options, and environment variables
+lsty help add              # help for one command
+lsty help --agent          # coordination guidance for agents
+lsty shorthelp             # the usage, as lsty -h
+lsty command ls            # run a built-in, as todo.sh does to skip an add-on
+lsty listaddons            # prints nothing: lsty has no add-ons
+lsty report                # archive, then log the task counts to report.txt
+lsty -pP ls                # todo.sh's short options go before the command
+TODOTXT_VERBOSE=0 lsty ls  # no confirmations or footer
 ```
 
 ## Development
