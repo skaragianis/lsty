@@ -42,18 +42,10 @@ impl Model {
         let hidden = self.hidden_hints();
         let keys = &self.deps.keys;
         let table = self.key_mode();
-        let accept = if table == Mode::Command {
-            self.line
-                .as_ref()
-                .map_or(Action::Execute.hint(), |l| l.kind.enter())
-        } else if self.choosing.is_some() {
-            "save"
-        } else {
-            "open"
-        };
+        let accept = self.accept_word(table);
         let answer = self.answers();
         let mut used = width(&line);
-        let tail = self.right_end(used, w);
+        let (tail, whole) = self.right_end(used, w);
         let taken = if tail.is_empty() { 0 } else { width(&tail) + 2 };
         let room = w - taken;
         let label = |action| {
@@ -70,7 +62,7 @@ impl Model {
         }
         for hint in shown {
             let cells = 2 + width(&hint);
-            if used + cells > room {
+            if !whole || used + cells > room {
                 break;
             }
             used += cells;
@@ -84,6 +76,19 @@ impl Model {
         let area = Rect::new(0, y, width_cells, 1);
         buf.set_style(area, self.styles.fill(Slot::StatusBg));
         put(buf, (0, y), w, &line, &self.styles);
+    }
+
+    /// The word for the key that accepts, in the key table `table`.
+    fn accept_word(&self, table: Mode) -> &'static str {
+        if table == Mode::Command {
+            self.line
+                .as_ref()
+                .map_or(Action::Execute.hint(), |l| l.kind.enter())
+        } else if self.choosing.is_some() {
+            "save"
+        } else {
+            "open"
+        }
     }
 
     /// The actions that have no hint now, whatever the mode lists.
@@ -105,8 +110,9 @@ impl Model {
     /// left part is `base` cells, after a gap of two: the position, then
     /// the version, each with a space after it. The version gives way
     /// first, then the position. The position shows with the list or its
-    /// field focused, and both go while a prompt line is open.
-    fn right_end(&self, base: usize, w: usize) -> Vec<Span<'_>> {
+    /// field focused, and both go while a prompt line is open. Also whether
+    /// all of it fits: the hints give way before it, so they show only then.
+    fn right_end(&self, base: usize, w: usize) -> (Vec<Span<'_>>, bool) {
         let mode = self.key_mode();
         let mut out = Vec::new();
         if matches!(
@@ -115,18 +121,7 @@ impl Model {
         ) {
             let of = self.rows.len() + usize::from(self.new_field());
             let at = (self.field_at() + 1).min(of);
-            let tail = match (&self.edit, self.selected_rows()) {
-                (Some(e), _) => {
-                    format!(
-                        "\u{2502}{}|{}",
-                        e.field.cursor + 1,
-                        e.field.text.len()
-                    )
-                }
-                (None, Some((lo, hi))) => format!("\u{2502}{}", hi - lo + 1),
-                (None, None) => String::new(),
-            };
-            let label = format!(" {at}|{of}{tail} ");
+            let label = format!(" {at}|{of}{} ", self.position_tail());
             out.push(Span::new(label, Some(mode_slot(self.mode()))));
             out.push(Span::new(" ", None));
         }
@@ -134,10 +129,28 @@ impl Model {
             out.push(Span::new(self.deps.version, Some(Slot::Muted)));
             out.push(Span::new(" ", None));
         }
+        let wanted = out.len();
         while !out.is_empty() && base + 2 + width(&out) > w {
             out.truncate(out.len() - 2);
         }
-        out
+        let whole = out.len() == wanted;
+        (out, whole)
+    }
+
+    /// What follows the position: the cursor in a field, or the count of
+    /// the rows selected.
+    fn position_tail(&self) -> String {
+        match (&self.edit, self.selected_rows()) {
+            (Some(e), _) => {
+                format!(
+                    "\u{2502}{}|{}",
+                    e.field.cursor + 1,
+                    e.field.text.len()
+                )
+            }
+            (None, Some((lo, hi))) => format!("\u{2502}{}", hi - lo + 1),
+            (None, None) => String::new(),
+        }
     }
 
     /// Whether a warning or an error is up: the status line then puts it

@@ -37,7 +37,7 @@ Task 020 +p
 │    xxxxxxxxxxxxxxxxxxxxxxx │
 │     +p                     │
 └────────────────────────────┘
- I  sort(manual)  <CR> commit
+ I  sort(manual)
 -- large --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────┐
 │  6   Task 015 +p                                         │
