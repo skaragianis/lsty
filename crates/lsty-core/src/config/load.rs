@@ -41,7 +41,8 @@ pub fn load(
     (cfg, warnings)
 }
 
-/// Layers the project file `file` over `cfg`: it sets only what it names,
+/// Layers the project file `file` over `cfg` and keeps it as the file
+/// to save to: it sets only what it names,
 /// a filter or hint replaces the one of the same name, and the options
 /// only the home config sets are refused. Warnings name `file`, opened
 /// from `cwd` when relative.
@@ -50,6 +51,7 @@ pub fn layer_project(
     file: &Path,
     cwd: &Path,
 ) -> Vec<Warning> {
+    cfg.project_file = Some(file.to_path_buf());
     match fsio::read_in(cwd, file) {
         Ok(Some(data)) => apply_file(cfg, &data, Some(file)),
         Ok(None) => Vec::new(),

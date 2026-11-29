@@ -8,7 +8,7 @@ use std::{
     fs::File,
     io::Read,
     os::fd::{AsFd, OwnedFd},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use lsty_core::{
@@ -26,6 +26,7 @@ use rustix::{
 use toml::de::{DeTable, DeValue};
 
 use crate::{
+    chips::title_path,
     cmdline::full_name,
     field::{Field, filter_keys},
     layout::{BORDER, cells},
@@ -342,8 +343,8 @@ impl Model {
         self.end_preview();
     }
 
-    /// Keeps the selected theme and saves it to the config file that set
-    /// the theme: the project's, else the home one.
+    /// Keeps the selected theme and saves it to the project config of the
+    /// todo file, else the home one.
     fn choose_theme(&mut self) {
         let Some(name) = self
             .choosing
@@ -356,25 +357,26 @@ impl Model {
         self.choosing = None;
         self.previewed = None;
         self.deps.config.theme.clone_from(&name);
-        let project = self.deps.config.project_files.get(KEY).cloned();
-        match self.save_config(&[(KEY, quoted(&name))], project.as_ref()) {
+        match self.save_config(&[(KEY, quoted(&name))]) {
             None => self.message.say(format!("theme {name} for this session")),
-            Some(Ok(_)) => self.message.say(format!("theme {name} saved")),
+            Some(Ok(path)) => {
+                self.message.say(format!("theme {name} saved to {path}"));
+            }
             Some(Err(why)) => {
                 self.alert(format!("can't save the theme: {why}"));
             }
         }
     }
 
-    /// Writes `edits` to the config file that `project` names, else the
-    /// home one, and gives its path. `None` when there is no file to
-    /// write: `--no-config` leaves the user's files alone.
+    /// Writes `edits` to the project config of the todo file when one
+    /// applies, else the home one, and gives its path. `None` when there
+    /// is no file to write: `--no-config` leaves the user's files alone.
     pub(crate) fn save_config(
         &self,
         edits: &[Edit<'_>],
-        project: Option<&PathBuf>,
-    ) -> Option<Result<PathBuf, String>> {
+    ) -> Option<Result<String, String>> {
         let deps = &self.deps;
+        let project = deps.config.project_file.as_ref();
         let file = project
             .or(deps.config_file.as_ref())
             .filter(|_| !deps.config.no_config)?;
@@ -384,7 +386,8 @@ impl Model {
         } else {
             write_options(&path, edits)
         };
-        Some(done.map(|()| path))
+        let shown = title_path(&path, deps.home.as_deref());
+        Some(done.map(|()| shown))
     }
 
     /// The popup, centred over the list.
