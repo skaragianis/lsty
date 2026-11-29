@@ -119,7 +119,7 @@ fn the_insert_row() {
 
 /// The position and the version at the right end: " N  sort(manual)" is 16
 /// cells; the position takes 2 + 6, the version 6 more, and
-/// the version gives way first.
+/// the version gives way first, and the hints before both.
 #[test]
 fn the_right_end_needs_the_whole_left_part_and_a_gap() {
     let rows = [
@@ -127,6 +127,10 @@ fn the_right_end_needs_the_whole_left_part_and_a_gap() {
         ("version gives way", "A\n", "", 29, "     1|1"),
         ("position alone", "A\n", "", 24, "manual)   1|1"),
         ("neither", "A\n", "", 23, "manual)"),
+        // A hint that would fit does not take the room the position was
+        // refused.
+        ("visual, no hint", "A\n", "v", 24, "manual)"),
+        ("insert, no hint", "xxxxxxxxxx\n", "A", 29, "manual)"),
         ("empty list", "", "", 30, "manual)   0|0  9.9.9"),
         (
             "insert, chars",
