@@ -80,6 +80,7 @@ fn defaults() {
         default_file: None,
         hints: BTreeMap::new(),
         filters: Vec::new(),
+        project_file: None,
         project_files: BTreeMap::new(),
         no_config: false,
     };
@@ -936,6 +937,7 @@ fn a_project_file_layers_over_the_home_one() {
         ]
     );
     assert_eq!((cfg.show_ids, cfg.theme.as_str()), (true, "dracula"));
+    assert_eq!(cfg.project_file.as_ref(), Some(&file));
     let files: Vec<_> = cfg.project_files.iter().collect();
     assert_eq!(
         files,
@@ -960,6 +962,9 @@ fn a_project_file_without_a_theme_or_with_a_syntax_error() {
     fs::write(&file, "show_ids = true\n").unwrap();
     assert_eq!(layer_project(&mut cfg, &file, Path::new("/")), []);
     assert!(cfg.show_ids && !cfg.project_files.contains_key("theme"));
+    fs::write(&file, "").unwrap();
+    layer_project(&mut cfg, &file, Path::new("/"));
+    assert_eq!(cfg.project_file.as_ref(), Some(&file));
     fs::write(&file, "show_ids = [\n").unwrap();
     let warnings = layer_project(&mut cfg, &file, Path::new("/"));
     assert_eq!(messages(&warnings).len(), 1);
@@ -973,7 +978,8 @@ fn a_project_file_without_a_theme_or_with_a_syntax_error() {
 macro_rules! scalar_options {
     ($($name:ident),* $(,)?) => {{
         let Config {
-            $($name: _,)* hints: _, filters: _, project_files: _, no_config: _,
+            $($name: _,)* hints: _, filters: _, project_file: _,
+            project_files: _, no_config: _,
         } = Config::default();
         [$(stringify!($name)),*]
     }};

@@ -188,6 +188,8 @@ pub struct Config {
     pub hints: BTreeMap<String, Vec<String>>,
     /// `[filters]`, in the order the file lists them.
     pub filters: Vec<Filter>,
+    /// The project config layered over the home one, when one applies.
+    pub project_file: Option<PathBuf>,
     /// For each option a project file set, the file; an option the home
     /// config (or nothing) set has no entry.
     pub project_files: BTreeMap<String, PathBuf>,
@@ -242,6 +244,7 @@ impl Default for Config {
             default_file: None,
             hints: BTreeMap::new(),
             filters: Vec::new(),
+            project_file: None,
             project_files: BTreeMap::new(),
             no_config: false,
         }

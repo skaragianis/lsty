@@ -21,6 +21,6 @@ Call +work @desk
 │ state  todo                                              │
 │ nr     1                                                 │
 └──────────────────────────────────────────────────────────┘
- N  sort(manual)  theme ansi saved  x done       1|1  9.9.9
+ N  sort(manual)  theme ansi saved to ~/config.toml    1|1
 -- config-after --
 theme = "ansi"

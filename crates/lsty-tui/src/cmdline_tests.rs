@@ -230,7 +230,7 @@ fn set_bang_writes_every_option_so_that_it_reads_back() {
 }
 
 /// A model whose home config holds `mouse` and whose project config
-/// holds `sort`: the two files, and what `:set!` names goes to each.
+/// holds `sort`: `:set!` writes the project one, whatever set the option.
 fn two_files() -> (tempfile::TempDir, Model, PathBuf, PathBuf) {
     let dir = workdir(SAMPLE);
     let home = dir.path().join("config.toml");
@@ -240,22 +240,25 @@ fn two_files() -> (tempfile::TempDir, Model, PathBuf, PathBuf) {
     fs::write(&home, "# mine\nmouse = true\n").unwrap();
     fs::write(&at, "sort = \"alpha\"\n").unwrap();
     let config = Config {
-        project_files: [("sort".to_owned(), at.clone())].into(),
+        project_file: Some(at.clone()),
         ..alone()
     };
     let model = started(deps(dir.path(), config));
     (dir, model, home, at)
 }
 
-/// `:set!` leaves the rest of a file as it was and writes an option to
-/// the file that set it, else the home one; it writes nothing for a query
-/// or a refused word.
+/// `:set!` leaves the rest of a file as it was and writes every option to
+/// the project config, also one only the home file set, and says where;
+/// it writes nothing for a query or a refused word.
 #[test]
-fn set_bang_keeps_the_files_and_says_what_it_did() {
+fn set_bang_writes_the_project_file_and_says_where() {
     let (_dir, mut model, home, at) = two_files();
     line(&mut model, "set! nomouse sort=due");
-    assert_eq!(model.message.text(), Some("nomouse sort=due saved"));
-    let want = ("# mine\nmouse = false\n", "sort = \"due\"\n");
+    assert_eq!(
+        model.message.text(),
+        Some("nomouse sort=due saved to ~/.lsty/config.toml")
+    );
+    let want = ("# mine\nmouse = true\n", "mouse = false\nsort = \"due\"\n");
     let read = || {
         (
             fs::read_to_string(&home).unwrap(),
@@ -272,44 +275,46 @@ fn set_bang_keeps_the_files_and_says_what_it_did() {
         [("start_filter=Today", "Today"), ("nostart_filter", "")]
     {
         line(&mut model, &format!("set! {word}"));
-        let text = fs::read_to_string(&home).unwrap();
+        let text = fs::read_to_string(&at).unwrap();
         assert!(
             text.contains(&format!("start_filter = \"{saved}\"")),
             "{text}"
         );
     }
+    assert_eq!(fs::read_to_string(&home).unwrap(), want.0);
 }
 
-/// Every file is tried: the status says what was saved and what was not,
-/// and the session has the change all the same.
+/// An empty project config still takes the options; without one the home
+/// config does, and a file that cannot be written is named, the session
+/// keeping the change all the same.
 #[test]
-fn set_bang_tries_every_file_and_says_which_failed() {
+fn set_bang_falls_back_to_home_and_names_the_file_that_failed() {
     let (_dir, mut model, home, at) = two_files();
     let (h, p) = (lossy_path(&home), lossy_path(&at));
+    fs::write(&at, "").unwrap();
+    line(&mut model, "set! nomouse");
+    assert_eq!(fs::read_to_string(&at).unwrap(), "mouse = false\n");
+    assert_eq!(fs::read_to_string(&home).unwrap(), "# mine\nmouse = true\n");
+    keys(&mut model, "<Esc>");
     fs::write(&at, "[a\n").unwrap();
-    line(&mut model, "set! nomouse sort=due");
-    let said =
-        format!("saved mouse to {h}; can't save sort: {p}: not valid TOML");
+    line(&mut model, "set! mouse sort=due");
+    let said = format!("can't save mouse,sort: {p}: not valid TOML");
     assert_eq!(model.message.text(), Some(said.as_str()));
     assert_eq!(model.message.tone, Tone::Alert);
+    assert_eq!(fs::read_to_string(&at).unwrap(), "[a\n");
+    assert_eq!(model.sort, SortField::Due);
+    keys(&mut model, "<Esc>");
+    model.deps.config.project_file = None;
+    line(&mut model, "set! nomouse");
+    assert_eq!(model.message.text(), Some("nomouse saved to ~/config.toml"));
     assert_eq!(
         fs::read_to_string(&home).unwrap(),
         "# mine\nmouse = false\n"
     );
-    assert_eq!(fs::read_to_string(&at).unwrap(), "[a\n");
-    assert_eq!(model.sort, SortField::Due);
     keys(&mut model, "<Esc>");
-    fs::write(&at, "sort = \"x\"\n").unwrap();
     fs::write(&home, "[b\n").unwrap();
-    line(&mut model, "set! mouse sort=alpha");
-    let said =
-        format!("saved sort to {p}; can't save mouse: {h}: not valid TOML");
-    assert_eq!(model.message.text(), Some(said.as_str()));
-    assert_eq!(fs::read_to_string(&at).unwrap(), "sort = \"alpha\"\n");
-    assert!(model.deps.config.mouse);
-    keys(&mut model, "<Esc>");
-    line(&mut model, "set! nu mouse rnu");
-    let said = format!("can't save line_numbers,mouse: {h}: not valid TOML");
+    line(&mut model, "set! mouse");
+    let said = format!("can't save mouse: {h}: not valid TOML");
     assert_eq!(model.message.text(), Some(said.as_str()));
 }
 

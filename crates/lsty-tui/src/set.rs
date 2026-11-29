@@ -1,10 +1,8 @@
 //! `:set`: changes the session's copy of the options.
 
-use std::{collections::BTreeMap, path::PathBuf};
-
 use lsty_core::{
     config::{self, Config, Value},
-    errs::{Error, Result, lossy_path},
+    errs::{Error, Result},
 };
 
 use crate::{
@@ -165,49 +163,34 @@ impl Model {
         Ok(())
     }
 
-    /// Writes the options the words of `:set!` changed, each to the file
-    /// that set it, else the home config. Every file is tried; the status
-    /// says what was saved and what was not.
+    /// Writes the options the words of `:set!` changed to the project
+    /// config of the todo file when one applies, else the home config; the
+    /// status says where, or what could not be saved.
     fn write_set(&mut self, words: &[String], forms: &[Form]) {
         let cfg = &self.deps.config;
-        let mut groups: BTreeMap<Option<&PathBuf>, Vec<Edit<'_>>> =
-            BTreeMap::new();
+        let mut edits: Vec<Edit<'_>> = Vec::new();
         for f in forms.iter().filter(|f| f.op != Op::Query) {
             let Some(kind) = form::kind_of(&f.name) else {
                 continue;
             };
             let edit = saved(cfg, &f.name, kind);
-            let group =
-                groups.entry(cfg.project_files.get(edit.0)).or_default();
-            if !group.iter().any(|e| e.0 == edit.0) {
-                group.push(edit);
+            if !edits.iter().any(|e| e.0 == edit.0) {
+                edits.push(edit);
             }
         }
-        let (mut done, mut failed) = (Vec::new(), Vec::new());
-        for (at, edits) in &groups {
-            let keys: Vec<_> = edits.iter().map(|e| e.0).collect();
-            let keys = keys.join(",");
-            match self.save_config(edits, *at) {
-                None => {}
-                Some(Ok(path)) => {
-                    done.push(format!(
-                        "saved {keys} to {}",
-                        lossy_path(&path)
-                    ));
-                }
-                Some(Err(why)) => {
-                    failed.push(format!("can't save {keys}: {why}"));
-                }
-            }
+        if edits.is_empty() {
+            return;
         }
         let words = words.join(" ");
-        if !failed.is_empty() {
-            done.extend(failed);
-            self.alert(done.join("; "));
-        } else if !done.is_empty() {
-            self.message.say(format!("{words} saved"));
-        } else if !groups.is_empty() {
-            self.message.say(format!("{words} for this session"));
+        match self.save_config(&edits) {
+            None => self.message.say(format!("{words} for this session")),
+            Some(Ok(path)) => {
+                self.message.say(format!("{words} saved to {path}"));
+            }
+            Some(Err(why)) => {
+                let keys: Vec<_> = edits.iter().map(|e| e.0).collect();
+                self.alert(format!("can't save {}: {why}", keys.join(",")));
+            }
         }
     }
 
@@ -249,26 +232,33 @@ impl Model {
             self.sidebar_on = now.show_sidebar;
             self.overlay = false;
         }
-        let hidden = now.hidden_tasks != was.hidden_tasks;
-        if hidden {
+        if now.hidden_tasks != was.hidden_tasks {
             self.shows = Shows::new(now);
         }
-        let ordered = now.sort != was.sort;
-        if ordered {
+        if now.sort != was.sort {
             self.sort = now.sort;
         }
+        self.redo_rows(&was);
+        self.relayout();
+    }
+
+    /// Derives or draws the rows again as far as what changed from `was`
+    /// asks.
+    fn redo_rows(&mut self, was: &Config) {
+        let now = &self.deps.config;
         let derive = now.claim_stale_after != was.claim_stale_after;
-        let days = now.upcoming_days != was.upcoming_days;
+        let hidden = now.hidden_tasks != was.hidden_tasks;
+        let reshow =
+            now.upcoming_days != was.upcoming_days || now.sort != was.sort;
         let names = now.show_ids != was.show_ids;
         if derive {
             self.derive_again();
         } else if hidden {
             self.refresh();
-        } else if days || ordered {
+        } else if reshow {
             self.reshow();
         } else if names {
             self.rebuild_rows();
         }
-        self.relayout();
     }
 }

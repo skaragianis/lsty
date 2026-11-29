@@ -158,8 +158,7 @@ fn a_project_theme_is_saved_to_its_file_unless_a_link_is_in_the_way() {
             fs::write(&elsewhere, OLD).unwrap_or_else(|e| panic!("{e}"));
         }
         let config = Config {
-            project_files: [("theme".to_owned(), project.join("config.toml"))]
-                .into(),
+            project_file: Some(project.join("config.toml")),
             ..alone()
         };
         let mut model = started(deps(dir.path(), config));
@@ -176,6 +175,10 @@ fn a_project_theme_is_saved_to_its_file_unless_a_link_is_in_the_way() {
         };
         assert_eq!(fs::read_to_string(&file).ok(), want, "{case}");
         assert!(text.ends_with(status), "{case}: {text}");
+        let said = format!("theme {name} saved to ");
+        let at = text.strip_prefix(&said);
+        let kept = at.is_some_and(|at| at.ends_with(".lsty/config.toml"));
+        assert_eq!(status.is_empty(), kept, "{case}: {text}");
         assert!(
             status.is_empty() || text.starts_with("can't save"),
             "{text}"
