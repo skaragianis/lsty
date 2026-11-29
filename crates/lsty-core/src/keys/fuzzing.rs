@@ -63,7 +63,6 @@ pub fn keys_property(data: &[u8]) {
         },
         |table| rebinds(table.get_ref(), &warnings),
     );
-    let pool = pool(&map);
     for mode in Mode::ALL {
         let table = map.table(mode);
         let ours: Vec<&Rebind> =
@@ -81,13 +80,13 @@ pub fn keys_property(data: &[u8]) {
         for b in table {
             reaches(&mut m, &b.strokes, b.action);
         }
-        feed_any(&mut m, data, &pool);
+        feed_any(&mut m, data);
     }
     let mut layered = map.layered(Mode::Completion, Mode::Insert);
     for c in map.table(Mode::Completion) {
         reaches(&mut layered, &c.strokes, c.action);
     }
-    feed_any(&mut layered, data, &pool);
+    feed_any(&mut layered, data);
 }
 
 /// The entries of the file that rebind an action, the last for each: a list
@@ -325,29 +324,54 @@ fn reaches(m: &mut Matcher, strokes: &[Stroke], action: Action) {
     );
 }
 
-/// The strokes of every binding, `<Esc>` and `<C-c>`.
-fn pool(map: &Keymap) -> Vec<Stroke> {
-    let mut pool = vec![
-        Stroke::named(Named::Esc),
-        Stroke::char('c').with_mods(Mods::CTRL),
+/// The stroke a byte stands for, as a terminal sends it, fixed so that a
+/// saved seed keeps its keys whatever the default keys are: a printable
+/// byte is its character, `0x01..=0x1a` is `<C-a>` to `<C-z>` but for tab,
+/// enter and backspace, `0x1b` is escape, `0x7f` delete, `0x80..=0x8c` the
+/// named keys in turn, `0x8d..=0x98` `<F1>` to `<F12>`; `0xa0..=0xdf` is
+/// the stroke 0x40 below with Alt, `0xe0..=0xef` the one 0x60 below with
+/// Shift, `0xf0..=0xff` the one 0x70 below with Ctrl; the rest escape.
+fn stroke(byte: u8) -> Stroke {
+    const NAMED: [Named; 13] = [
+        Named::Cr,
+        Named::Esc,
+        Named::Tab,
+        Named::Bs,
+        Named::Del,
+        Named::Up,
+        Named::Down,
+        Named::Left,
+        Named::Right,
+        Named::Home,
+        Named::End,
+        Named::PageUp,
+        Named::PageDown,
     ];
-    for mode in Mode::ALL {
-        for b in map.table(mode) {
-            pool.extend(&b.strokes);
+    let named = |n| Stroke::named(n);
+    match byte {
+        b'!'..=b'~' | b' ' => Stroke::char(char::from(byte)),
+        0x09 => named(Named::Tab),
+        0x0d => named(Named::Cr),
+        0x08 => named(Named::Bs),
+        0x7f => named(Named::Del),
+        0x01..=0x1a => {
+            Stroke::char(char::from(byte - 1 + b'a')).with_mods(Mods::CTRL)
         }
+        0x80..=0x8c => named(NAMED[usize::from(byte - 0x80)]),
+        0x8d..=0x98 => {
+            named(Named::function(byte - 0x8c).unwrap_or(Named::Esc))
+        }
+        0xa0..=0xdf => stroke(byte - 0x40).with_mods(Mods::ALT),
+        0xe0..=0xef => stroke(byte - 0x60).with_mods(Mods::SHIFT),
+        0xf0..=0xff => stroke(byte - 0x70).with_mods(Mods::CTRL),
+        _ => named(Named::Esc),
     }
-    pool
 }
 
-/// Feeds `m` a stroke for each byte of `data`: a printable one is its
-/// character, as typed; any other picks one of `pool`.
-fn feed_any(m: &mut Matcher, data: &[u8], pool: &[Stroke]) {
+/// Feeds `m` the stroke of each byte of `data`.
+fn feed_any(m: &mut Matcher, data: &[u8]) {
     m.reset();
     for &byte in data {
-        m.feed(if byte.is_ascii_graphic() {
-            Stroke::char(char::from(byte))
-        } else {
-            pool[usize::from(byte) % pool.len()]
-        });
+        m.feed(stroke(byte));
     }
 }
