@@ -141,8 +141,22 @@ impl Model {
             cfg = next;
             shown.extend(text);
         }
+        let picks = forms
+            .iter()
+            .any(|f| f.name == "start_filter" && f.op != Op::Query);
+        let missing = cfg
+            .start_filter
+            .as_deref()
+            .filter(|_| picks)
+            .and_then(|name| self.filter_missing(name));
+        if let Some(why) = missing {
+            return Err(invalid("set", &why));
+        }
         self.sync_shown(&forms);
         self.adopt_config(cfg);
+        if picks {
+            self.show_start_filter();
+        }
         self.message
             .put(Some(shown.join("; ")).filter(|m| !m.is_empty()));
         if write {

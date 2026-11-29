@@ -18,6 +18,7 @@ use crate::{
     output::Output,
     setform::{Form, OPTIONS, Op, parse},
     setshow::{duration_text, value_text},
+    sidebar::FILTERS,
     test_util::{
         SAMPLE, alone, deps, keys, press, screen, started, todo_of, workdir,
         workdir_model,
@@ -72,6 +73,7 @@ const FORMS: &[Reading] = &[
     ("priority_range?", "priority_range", Op::Query, ""),
     ("nofrob", "nofrob", Op::On, ""),
     ("default_priority=", "default_priority", Op::Assign, ""),
+    ("nostart_filter", "start_filter", Op::Assign, ""),
     ("lock_timeout=1s=2", "lock_timeout", Op::Assign, "1s=2"),
     ("=5", "=5", Op::On, ""),
 ];
@@ -181,6 +183,10 @@ fn a_set_word_that_is_refused_changes_nothing() {
         "{}",
         status(&model)
     );
+    keys(&mut model, "<Esc>");
+    line(&mut model, "set start_filter=Nope");
+    assert!(above(&model).contains("start_filter: no filter \"Nope\""));
+    assert_eq!(model.panels[FILTERS].active.len(), 0);
 }
 
 #[test]
@@ -261,6 +267,16 @@ fn set_bang_keeps_the_files_and_says_what_it_did() {
         line(&mut model, &format!("set! {word}"));
         assert_eq!(read(), (want.0.into(), want.1.into()), "{word}");
         keys(&mut model, "<Esc>");
+    }
+    for (word, saved) in
+        [("start_filter=Today", "Today"), ("nostart_filter", "")]
+    {
+        line(&mut model, &format!("set! {word}"));
+        let text = fs::read_to_string(&home).unwrap();
+        assert!(
+            text.contains(&format!("start_filter = \"{saved}\"")),
+            "{text}"
+        );
     }
 }
 
@@ -343,6 +359,12 @@ fn set_rebuilds_the_list_for_the_options_that_change_it() {
     assert!(!status(&model).contains("stale"), "{}", status(&model));
     line(&mut model, "set claim_stale_after=1h");
     assert!(status(&model).contains("(1 stale)"), "{}", status(&model));
+    line(&mut model, "set start_filter=Doing");
+    assert_eq!(model.rows.len(), 1);
+    assert_eq!(model.panels[FILTERS].active.len(), 1);
+    line(&mut model, "set nostart_filter");
+    assert_eq!(model.rows.len(), 3);
+    assert_eq!(model.panels[FILTERS].active.len(), 0);
 }
 
 #[test]
@@ -500,6 +522,7 @@ const SHOWN: &[Shown] = &[
     ("line_numbers", "line_numbers=off"),
     ("detail_position", "detail_position=bottom"),
     ("sort", "sort=due"),
+    ("start_filter", "start_filter=Today"),
     ("claim_stale_after", "claim_stale_after=1h30m"),
     ("lock_timeout", "lock_timeout=1500ms"),
     ("sidebar_min_width", "sidebar_min_width=60"),
@@ -528,6 +551,7 @@ fn set_shows_the_value_of_every_option() {
         line_numbers: LineNumbers::Off,
         detail_position: DetailPosition::Bottom,
         sort: SortField::Due,
+        start_filter: Some("Today".to_owned()),
         claim_stale_after: Duration::from_mins(90),
         lock_timeout: Duration::from_millis(1500),
         sidebar_min_width: 60,
@@ -546,6 +570,7 @@ fn set_shows_the_value_of_every_option() {
     };
     assert_eq!(value_text(&none, "default_priority"), "default_priority=");
     assert_eq!(value_text(&none, "hidden_tasks"), "hidden_tasks=");
+    assert_eq!(value_text(&none, "start_filter"), "start_filter=");
 }
 
 #[test]
