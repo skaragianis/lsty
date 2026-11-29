@@ -138,12 +138,13 @@ impl Model {
     }
 
     /// `clear_filters`: deselects every selected project and context and
-    /// the selected filter; the search and the switches stay.
+    /// the selected filter and drops the kept search; the switches stay.
     pub(crate) fn clear_filters(&mut self) {
         if self.refused(Action::ClearFilters, 1) {
             return;
         }
         self.taken = Default::default();
+        self.search.clear();
         for panel in &mut self.panels {
             panel.active.clear();
         }
