@@ -94,7 +94,7 @@ pub(super) fn spawn_next(
         line: at,
         next,
     });
-    tx.say(Msg::default());
+    tx.did(Msg::default());
     Ok(())
 }
 

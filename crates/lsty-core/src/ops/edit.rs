@@ -159,6 +159,6 @@ fn edit_task(
         return Ok(());
     }
     let raw = tx.set_edited_on(&env.actor, id, raw, Path::Typed)?;
-    tx.say(name.then(" ").then(raw));
+    tx.did(name.then(" ").then(raw));
     Ok(())
 }

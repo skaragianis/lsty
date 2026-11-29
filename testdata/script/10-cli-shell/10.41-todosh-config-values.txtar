@@ -63,9 +63,186 @@ exec lsty -d $WORK/lines.cfg ls
 env TODOTXT_PRESERVE_LINE_NUMBERS=
 exec lsty -d $WORK/lines.cfg --no-config ls
 
+# TODOTXT_VERBOSE=0 leaves out the footer and every confirmation, and keeps
+# what was asked for; 2 and the like are as today; the environment wins
+cp todo.txt.in todo.txt
+exec lsty --human ls
+stdout '^-- 2 of 2 shown$'
+env TODOTXT_VERBOSE=2
+exec lsty --human ls
+stdout '^-- 2 of 2 shown$'
+! stderr .
+env TODOTXT_VERBOSE=0
+exec lsty --human ls
+cmp stdout want-ls
+exec lsty --human add three
+! stdout .
+! stderr .
+exec lsty --human do 1
+! stdout .
+exec lsty --human archive
+! stdout .
+exec lsty --human --print-id add four
+stdout '^[0-9a-z]{4}$'
+! stderr .
+exec lsty --human show 1
+stdout 'text: two'
+env LSTY_OWNER=rev
+exec lsty next --start
+stdout '^1 two'
+! stdout 'started by'
+exec lsty --human id 1
+stdout ' is id:'
+stdout ' is claimed by rev$'
+exec lsty next
+stdout '^1 two'
+stdout ' resumed: two$'
+env LSTY_OWNER=
+env REPORT_FILE=$WORK/log/quiet.txt
+exec lsty --human report
+stdout '^[0-9T:-]+ 3 1$'
+stdout '^nothing to archive$'
+! stdout 'Report'
+exec lsty --human report
+stdout '^[0-9T:-]+ 3 1$'
+env REPORT_FILE=
+exec lsty ls --json
+stdout '"messages":\[\]'
+exec lsty --human do 2 --json
+stdout '"messages":\["'
+! stdout '^-- '
+exec lsty --human ls
+! stdout 'shown'
+# a warning about the file stays; the confirmation goes
+cp dup.txt todo.txt
+exec lsty --human pri 1 A
+stdout '^id:k is on 2 lines of todo.txt$'
+! stdout 'prioritized'
+exec lsty --human append 1 due:2026-03-03
+stdout '^1 already has due:2026-01-01; the first one counts$'
+! stdout '^1 a id:k'
+exec lsty next
+stdout '^id:k is on 2 lines of todo.txt$'
+env LSTY_OWNER=rev
+exec lsty next --start
+stdout '^id:k is on 2 lines of todo.txt$'
+! stdout 'started by'
+env LSTY_OWNER=
+# every line that is not the report of a change stays
+exec lsty --human del 2 zz
+stdout '^2 has no "zz"$'
+exec lsty --human depri 2
+stdout '^2 has no priority$'
+exec lsty --human untag 2 +zz
+stdout '^2 has no \+zz$'
+exec lsty --human due 2 ''
+stdout '^2 has no due date$'
+exec lsty --human undep 2 on 1
+stdout '^2 does not wait for 1$'
+exec lsty --human id 3 cccc
+stdout '^3 is id:cccc$'
+exec lsty --human do 2
+! stdout 'done:'
+exec lsty --human do 2
+stdout '^2 is already done$'
+exec lsty --human wontdo 2
+stdout '^2 is already done; use lsty reopen 2 first$'
+exec lsty --human stop 3
+stdout '^3 is not underway$'
+exec lsty --human deduplicate
+stdout '^no duplicates$'
+cp empty.txt todo.txt
+exec lsty --human next
+stdout '^nothing ready$'
+# and a write that reports a change prints nothing
+cp seed.txt todo.txt
+exec lsty --human tag 1 +q
+! stdout .
+exec lsty --human untag 1 +q
+! stdout .
+exec lsty --human dep 2 on 3
+! stdout .
+exec lsty --human undep 2 on 3
+! stdout .
+exec lsty --human due 1 2026-10-05
+! stdout .
+exec lsty --human due 1 ''
+! stdout .
+exec lsty --human start 1
+! stdout .
+exec lsty --human stop 1
+! stdout .
+exec lsty --human id 2 bbbb
+env LSTY_OWNER=rev
+exec lsty start id:bbbb
+env LSTY_OWNER=bob
+exec lsty start id:bbbb --takeover
+! stdout .
+exec lsty stop id:bbbb
+env LSTY_OWNER=
+exec lsty --human up 2
+! stdout .
+exec lsty --human down 2
+! stdout .
+exec lsty --human reorder 3 --after 1
+! stdout .
+exec lsty --human wontdo 4
+! stdout .
+exec lsty --human reopen 4
+! stdout .
+exec lsty --human do 5
+! stdout .
+exec lsty --human do 4 --archive
+! stdout .
+exec lsty --human restore done:1
+! stdout .
+exec lsty --human del 6
+! stdout .
+exec lsty --human deduplicate
+! stdout .
+exec lsty --human archive
+! stdout .
+
+# the file sets it, the environment beats the file, and a value that is not
+# above 0 is quiet, as in todo.sh, a word with a warning
+env TODOTXT_VERBOSE=
+cp todo.txt.in todo.txt
+exec lsty -d $WORK/quiet.cfg --human add five
+! stdout .
+exec lsty -d $WORK/quiet.cfg --human ls
+! stdout 'shown'
+env TODOTXT_VERBOSE=1
+exec lsty -d $WORK/quiet.cfg --human ls
+stdout '^-- 3 of 3 shown$'
+env TODOTXT_VERBOSE=
+exec lsty -d $WORK/loud.cfg --human ls
+! stdout 'shown'
+stderr '^lsty: warning: '$WORK'/loud.cfg: line 2: TODOTXT_VERBOSE: expected an integer, not "loud"$'
+env TODOTXT_VERBOSE=-1
+exec lsty --human ls
+! stdout 'shown'
+! stderr .
+env TODOTXT_VERBOSE=often
+exec lsty --human ls
+! stdout 'shown'
+stderr '^lsty: warning: the environment: TODOTXT_VERBOSE: expected an integer, not "often"$'
+env TODOTXT_VERBOSE=
+
 -- config.toml --
 include_creation = false
 auto_archive = false
+-- dup.txt --
+a id:k due:2026-01-01
+b id:k
+c
+-- quiet.cfg --
+export TODOTXT_VERBOSE=0
+-- loud.cfg --
+# one more
+export TODOTXT_VERBOSE=loud
+-- want-ls --
+1 one
+2 two
 -- on.cfg --
 export TODOTXT_DATE_ON_ADD=1
 -- off.cfg --
@@ -95,4 +272,12 @@ file-off id:<id6>
 -- want-done --
 x 2026-09-29 one
 -- log/placeholder --
+-- seed.txt --
+one
+two
+three
+four
+five rec:1w due:2026-09-29
+six
+six
 -- empty.txt --

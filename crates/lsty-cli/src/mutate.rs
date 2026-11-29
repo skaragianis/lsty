@@ -27,15 +27,26 @@ impl Call<'_> {
         let output = Output::either(
             self.json(),
             || self.mutation_fields(&outcome, &[], &[]),
-            || {
-                outcome
-                    .messages()
-                    .iter()
-                    .map(|m| visible_bytes(m).into_owned())
-                    .collect()
-            },
+            || self.said(outcome.messages(), outcome.reports()),
         );
         Ok(Written { output, outcome })
+    }
+
+    /// The lines of `messages`. With `TODOTXT_VERBOSE` not above 0 those
+    /// at the indices `reports`, which report a change, are left out.
+    pub(crate) fn said(
+        &self,
+        messages: Vec<Vec<u8>>,
+        reports: &[usize],
+    ) -> Vec<Vec<u8>> {
+        messages
+            .into_iter()
+            .enumerate()
+            .filter(|(at, _)| {
+                !(self.quiet && reports.binary_search(at).is_ok())
+            })
+            .map(|(_, m)| visible_bytes(&m).into_owned())
+            .collect()
     }
 
     /// The JSON fields of a finished operation, with extra fields after

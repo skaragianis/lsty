@@ -62,7 +62,7 @@ fn edit(fake: &Fake, args: &[&str]) -> Ran {
 type Change = (&'static str, &'static str, &'static str);
 
 /// Name, what the editor writes, and the change.
-const CHANGES: [(&str, &str, Change); 8] = [
+const CHANGES: [(&str, &str, Change); 9] = [
     (
         "27.13 changed",
         "Ring client +work\n",
@@ -90,6 +90,15 @@ const CHANGES: [(&str, &str, Change); 8] = [
             FIXTURE,
             "Call client due:2026-10-02\nBuy milk\n",
             "1 Call client due:2026-10-02\n",
+        ),
+    ),
+    (
+        "an id on two lines",
+        "Ring client id:k\n",
+        (
+            "Call client id:k\nBuy milk id:k\n",
+            "Ring client id:k\nBuy milk id:k\n",
+            "1 Ring client id:k\nid:k is on 2 lines of todo.txt\n",
         ),
     ),
     (
@@ -126,12 +135,18 @@ const DATED: &str = "(A) 2026-09-20 Call client +work\nBuy milk\n";
 #[test]
 fn the_task_takes_what_the_editor_leaves() {
     for (name, typed, (start, want, message)) in CHANGES {
-        let fake = typing(fake(start), typed);
-        let ran = edit(&fake, &["1"]);
+        let loud = typing(fake(start), typed);
+        let ran = edit(&loud, &["1"]);
         assert_eq!(ran.code, 0, "{name}: {}", ran.err);
-        assert_eq!(todo(&fake), want, "{name}");
+        assert_eq!(todo(&loud), want, "{name}");
         assert_eq!(ran.out, message, "{name}");
-        assert_eq!(temp_files(&fake), Vec::<PathBuf>::new(), "{name}");
+        assert_eq!(temp_files(&loud), Vec::<PathBuf>::new(), "{name}");
+        // With `TODOTXT_VERBOSE=0` the first line, which reports the change,
+        // goes; the note that nothing changed and the warnings stay.
+        let fake = typing(fake(start).var("TODOTXT_VERBOSE", "0"), typed);
+        let skip = usize::from(!message.ends_with(" unchanged\n"));
+        let quiet: String = message.split_inclusive('\n').skip(skip).collect();
+        assert_eq!(edit(&fake, &["1"]).out, quiet, "{name}");
     }
 }
 

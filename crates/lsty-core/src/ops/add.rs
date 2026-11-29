@@ -404,7 +404,7 @@ fn announce(tx: &mut Tx, env: &Env<'_>, placed: &[Placed]) -> Result<()> {
         {
             return Err(blocked_start(&after, task));
         }
-        tx.say(message(one.how, &after, (task, one.line)));
+        tx.did(message(one.how, &after, (task, one.line)));
     }
     Ok(())
 }

@@ -30,7 +30,7 @@ const EXIT_MEANINGS: [(u8, &str); 6] = [
 ];
 
 /// The environment variables lsty reads, and what each is for.
-const ENVIRONMENT: [(&str, &str); 17] = [
+const ENVIRONMENT: [(&str, &str); 18] = [
     ("TODO_FILE, TODO_DIR", "the todo file, or its folder"),
     (
         "DONE_FILE, REPORT_FILE",
@@ -47,6 +47,10 @@ const ENVIRONMENT: [(&str, &str); 17] = [
     (
         "TODOTXT_PLAIN",
         "1 turns colour off unless asked for, as -p",
+    ),
+    (
+        "TODOTXT_VERBOSE",
+        "0 prints only what was asked for: no confirmations, no footer",
     ),
     (
         "TODOTXT_PRESERVE_LINE_NUMBERS",

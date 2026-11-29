@@ -100,6 +100,6 @@ fn move_back(
     let (line, suffix) = unfinished(tx, &env.actor, (id, &line), stamp, opts)?;
     let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
     let at = tx.written_name(line_ref)?;
-    tx.say(tx.name(id).then(" reopened as ").and(at).then(suffix));
+    tx.did(tx.name(id).then(" reopened as ").and(at).then(suffix));
     Ok(())
 }

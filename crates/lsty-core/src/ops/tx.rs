@@ -51,6 +51,9 @@ pub(super) struct Tx {
     /// Lines the operation created as a by-product.
     pub(super) spawned: Vec<LineRef>,
     pub(super) messages: Vec<Msg>,
+    /// The indices of the messages that report a change made, which
+    /// `TODOTXT_VERBOSE` not above 0 leaves out, in ascending order.
+    pub(super) reports: Vec<usize>,
     /// Messages about an id the operation may remove: the message's
     /// index and the id.
     pub(super) lost: Vec<(usize, Vec<u8>)>,
@@ -119,6 +122,7 @@ impl Tx {
             side: Vec::new(),
             spawned: Vec::new(),
             messages: Vec::new(),
+            reports: Vec::new(),
             lost: Vec::new(),
             paired: HashSet::new(),
             log: None,
@@ -410,6 +414,17 @@ impl Tx {
     /// Adds a message to the result.
     pub(super) fn say(&mut self, message: impl Into<Msg>) {
         self.messages.push(message.into());
+    }
+
+    /// Adds a message that reports a change made.
+    pub(super) fn did(&mut self, message: impl Into<Msg>) {
+        self.say(message);
+        self.did_last();
+    }
+
+    /// Takes the last message as a report of a change made.
+    pub(super) fn did_last(&mut self) {
+        self.reports.push(self.messages.len() - 1);
     }
 
     /// The error for an edit that would turn a word into a stamp.

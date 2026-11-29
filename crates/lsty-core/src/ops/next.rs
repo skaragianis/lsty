@@ -193,12 +193,12 @@ fn claim(
     if let Some(fresh) = fresh {
         line = tx.append_tok(id, &line, format!("id:{fresh}").as_bytes())?;
         let id = Some(fresh.to_string());
-        tx.say(Name { id, ..name.clone() }.then(format!(" is id:{fresh}")));
+        tx.did(Name { id, ..name.clone() }.then(format!(" is id:{fresh}")));
     }
     if !chosen.seen.resumed {
         line = with_claim(tx, id, &line, &env.actor, &env.clock.stamp())?;
         let said = format!(" started by {}: ", env.actor.name());
-        tx.say(name.typed(handle).then(said).then(text));
+        tx.did(name.typed(handle).then(said).then(text));
     }
     tx.set(id, line.raw(), Path::Action);
     for note in notes {

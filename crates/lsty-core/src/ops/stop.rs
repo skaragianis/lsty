@@ -51,6 +51,6 @@ fn stop_task(tx: &mut Tx, id: TaskId) -> Result<()> {
         return Err(emptied(tx, id));
     }
     tx.set(id, stopped.raw(), Path::Action);
-    tx.say(name.then(" stopped"));
+    tx.did(name.then(" stopped"));
     Ok(())
 }

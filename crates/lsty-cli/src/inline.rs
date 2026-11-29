@@ -116,6 +116,7 @@ pub fn run_inline(
         },
         paint: Painter::off(),
         places: Some(places),
+        quiet: false,
     };
     let result = match command.handler {
         Handler::Read(handler) => {

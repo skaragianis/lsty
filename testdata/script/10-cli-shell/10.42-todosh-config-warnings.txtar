@@ -62,7 +62,7 @@ TODOTXT_PLAIN="1
 -- ignored.cfg --
 export TODOTXT_SORT_COMMAND=$(echo hi)
 export PRI_A=$GREEN
-export TODOTXT_VERBOSE=1
+export TODOTXT_FORCE=1
 -- template.cfg --
 export TODO_DIR=$(dirname "$0")
 export TODO_FILE="$TODO_DIR/todo.txt"

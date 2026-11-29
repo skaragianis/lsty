@@ -28,6 +28,7 @@ pub struct Outcome {
     changed: Vec<TaskId>,
     renumbered: bool,
     messages: Vec<Msg>,
+    reports: Vec<usize>,
     no_op: bool,
     undo: Option<UndoRecord>,
     read: Snapshot,
@@ -69,6 +70,12 @@ impl Outcome {
     /// as the command line prints it.
     pub fn messages(&self) -> Vec<Vec<u8>> {
         self.messages.iter().map(Msg::cli).collect()
+    }
+
+    /// The indices in [`Outcome::messages`], in ascending order, of the
+    /// lines that report a change the operation made.
+    pub fn reports(&self) -> &[usize] {
+        &self.reports
     }
 
     /// What the operation said as data: each message names the tasks it
@@ -158,6 +165,7 @@ impl Sealed {
             spawned,
             changed,
             messages,
+            reports: tx.reports,
             no_op,
             undo,
             read: tx.snap,
