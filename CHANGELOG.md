@@ -4,6 +4,30 @@ Changes a lsty user can see, newest first.
 
 <!-- markdownlint-configure-file { "MD013": false, "MD024": { "siblings_only": true } } -->
 
+## 0.11.0 (2026-11-30)
+
+### Added
+
+- **cli:** Shell completions for bash, zsh and fish. `lsty completions SHELL` prints a short script, and lsty answers each Tab from its own command line parser.
+- **tui:** A task with a `rec:` recurring tag shows `↻` in the marker column.
+- **tui:** `gD` sets the due date to today for the current selection.
+- **config:** A `sort` option in config.toml: the TUI starts in that sort, and `:set sort=FIELD` changes it.
+- **tui:** `:set start_filter=NAME` switches to that filter.
+- **tui:** `:set!` writes the option to the closest config.toml, and so does the theme picker.
+- **cli, tui:** Warn when a Syncthing, Dropbox or Nextcloud conflict copy appears.
+- **tui:** In VISUAL mode the position shows the number of selected rows (`3|40│3`).
+
+### Changed
+
+- **tui:** `gc` clears the search too, not only the selected projects, contexts and filter.
+
+### Fixed
+
+- **cli:** Listings leave out the `-- N of M shown` footer when `TODOTXT_VERBOSE=0`, as todo.sh does.
+- **core:** `lsty tag` puts its tags before an `id:` so the id always ends the line.
+- **core:** `edit`, `replace` and `add` warn about a repeated single-value key (a second `due:`), as `append`, `prepend` and the TUI already did.
+- **tui:** Below 30 columns the status line keeps the position before the key hints.
+
 ## 0.10.1 (2026-11-26)
 
 ### Changed
@@ -38,13 +62,13 @@ Changes a lsty user can see, newest first.
 
 ### Added
 
-- **tui:** Show the cursor position on the status line, left of the version: the task's place over the rows in the list (` 3|40 `), and in INSERT the column over the line's length as well (` 3|40│12|58 `).
+- **tui:** Show the cursor position on the status line, left of the version: the task's place over the rows in the list (`3|40`), and in INSERT the column over the line's length as well (`3|40│12|58`).
 - **tui:** Name the id of the task shown in the detail panel title, `[2]─Detail "id:65f9"`.
 
 ### Changed
 
 - **tui:** Name tasks by their place in the list in every message, as the numbers on screen show them: `3 moved to 1`, `1 done: A; archived to done.txt`, `undid: 3 moved back from 1`. The detail panel's `blocked by` row, the `:ls` and `:show` popups and the `dep:` completion name places too. A hint's command to copy keeps the todo.sh form.
-- **tui:** Lean the status line: a one-letter mode (` N `, ` V `, ` I `, ` C `), the sort as `sort(manual)`, and no file name. A missing file shows `[New]` in the list title instead.
+- **tui:** Lean the status line: a one-letter mode (`N`, `V`, `I`, `C`), the sort as `sort(manual)`, and no file name. A missing file shows `[New]` in the list title instead.
 - **tui:** Quote the path in the list title, `[1]─"~/todo.txt"`, with no padding spaces, like every other box title.
 - **tui:** Say `task` or `tasks` after every count in a message (`2 tasks done; 1 task already done`), and say `moved 3 tasks` when a paste of cut tasks moved them all.
 - **cli:** Say `task` or `tasks` after the counts of `lsty archive` and `lsty next` too: `archived 2 tasks to done.txt`, `nothing ready (2 tasks blocked, 1 task later)`.
