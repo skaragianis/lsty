@@ -6,10 +6,12 @@ keys jV<Left>
 file todo.txt left
 keys Vk<Right>
 file todo.txt visual
+keys <C-a>
+file todo.txt raised
+keys j<C-x>
+file todo.txt lowered
 keys l
-file todo.txt l
-keys jh
-file todo.txt h
+file todo.txt l-alone
 -- config.toml --
 show_sidebar = false
 show_detail = false
@@ -25,9 +27,12 @@ Sell
 -- visual --
 (C) Buy
 Sell
--- l --
+-- raised --
 (B) Buy
 Sell
--- h --
+-- lowered --
+(B) Buy
+(A) Sell
+-- l-alone --
 (B) Buy
 (A) Sell

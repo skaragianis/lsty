@@ -316,10 +316,10 @@ fn resolve_conflicts(
 }
 
 /// Whether `text` came to `action` later than users could bind it (the
-/// arrows and `h`/`l` of the priority): losing it is no news.
+/// arrows and `<C-a>`/`<C-x>` of the priority): losing it is no news.
 fn late(action: Action, text: &str) -> bool {
     matches!(action, Action::CyclePriority | Action::CyclePriorityBack)
-        && matches!(text, "<Left>" | "<Right>" | "h" | "l")
+        && matches!(text, "<Left>" | "<Right>" | "<C-a>" | "<C-x>")
 }
 
 fn take_key(

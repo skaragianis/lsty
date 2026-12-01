@@ -231,24 +231,24 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "an arrow or h taken from the priority is no conflict",
-        text: "[normal]\nyank = [\"<Left>\", \"h\"]",
+        case: "an arrow or <C-x> taken from the priority is no conflict",
+        text: "[normal]\nyank = [\"<Left>\", \"<C-x>\"]",
         action: Action::CyclePriorityBack,
         want: &["gP"],
         ..BASE
     },
     Row {
-        case: "a sequence starting with h hides no priority key with a warning",
-        text: "[normal]\nyank = [\"hy\"]",
+        case: "a sequence starting with <C-x> hides no priority key with a warning",
+        text: "[normal]\nyank = [\"<C-x>y\"]",
         action: Action::CyclePriorityBack,
         want: &["gP", "<Left>"],
         ..BASE
     },
     Row {
-        case: "an arrow or h taken from the priority goes to the user",
-        text: "[normal]\nyank = [\"<Left>\", \"h\"]",
+        case: "an arrow or <C-x> taken from the priority goes to the user",
+        text: "[normal]\nyank = [\"<Left>\", \"<C-x>\"]",
         action: Action::Yank,
-        want: &["<Left>", "h"],
+        want: &["<Left>", "<C-x>"],
         ..BASE
     },
     Row {
@@ -262,43 +262,43 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "the arrows, h and l raise and lower the priority in the list",
+        case: "the arrows and <C-a> raise the priority in the list",
         action: Action::CyclePriority,
-        want: &["gp", "<Right>", "l"],
+        want: &["gp", "<Right>", "<C-a>"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l lower the priority in the list",
+        case: "the arrows and <C-x> lower the priority in the list",
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>", "h"],
+        want: &["gP", "<Left>", "<C-x>"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l raise the priority in a selection",
+        case: "the arrows and <C-a> raise the priority in a selection",
         mode: Mode::Visual,
         action: Action::CyclePriority,
-        want: &["gp", "<Right>", "l"],
+        want: &["gp", "<Right>", "<C-a>"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l lower the priority in a selection",
+        case: "the arrows and <C-x> lower the priority in a selection",
         mode: Mode::Visual,
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>", "h"],
+        want: &["gP", "<Left>", "<C-x>"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l raise the priority in the detail panel",
+        case: "the arrows and <C-a> raise the priority in the detail panel",
         mode: Mode::Detail,
         action: Action::CyclePriority,
-        want: &["gp", "<Right>", "l"],
+        want: &["gp", "<Right>", "<C-a>"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l lower the priority in the detail panel",
+        case: "the arrows and <C-x> lower the priority in the detail panel",
         mode: Mode::Detail,
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>", "h"],
+        want: &["gP", "<Left>", "<C-x>"],
         ..BASE
     },
     Row {
@@ -324,9 +324,9 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "28.14 a key of the user is not late",
-        text: "[normal]\ncycle_priority = [\"l\"]\nyank = [\"ly\"]",
+        text: "[normal]\ncycle_priority = [\"<C-a>\"]\nyank = [\"<C-a>y\"]",
         action: Action::CyclePriority,
-        warnings: &[r#"[normal] "l" is hidden by "ly""#],
+        warnings: &[r#"[normal] "<C-a>" is hidden by "<C-a>y""#],
         ..BASE
     },
     Row {

@@ -44,8 +44,8 @@ Done task
 │  1   (A) Call client +work                                                   │
 │ ┌ Help ────────────────────────────────────────────────────────────────────┐ │
 │ │    K , <A-Up>  Move the task up                                          │ │
-│ │    gp , <Right> , l  Raise the priority                                  │ │
-│ │    gP , <Left> , h  Lower the priority                                   │ │
+│ │    gp , <Right> , <C-a>  Raise the priority                              │ │
+│ │    gP , <Left> , <C-x>  Lower the priority                               │ │
 │ │    gd  Set the due date                                                  │ │
 │ │    gD  Set the due date to today                                         │ │
 │ │    gt  Add a tag                                                         │ │
