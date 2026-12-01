@@ -174,7 +174,7 @@ fn an_outside_write_within_the_debounce_of_the_models_own_is_shown() {
     let dir = workdir(LIST);
     let (mut model, _) = watched(dir.path(), alone());
     let path = dir.path().join("todo.txt");
-    press(&mut model, "gp");
+    keys(&mut model, "<C-a>");
     changed(&mut model);
     let load = load_of(model.update(Msg::Reload));
     let outside = "A +p\nOUTSIDE +p\n";
@@ -201,7 +201,7 @@ fn a_reload_that_finds_the_same_content_changes_nothing() {
 fn an_own_write_read_back_builds_nothing() {
     let dir = workdir(LIST);
     let (mut model, _) = watched(dir.path(), alone());
-    press(&mut model, "gp");
+    keys(&mut model, "<C-a>");
     let wrote = model.snap.todo().to_bytes();
     assert_ne!(wrote, LIST.as_bytes(), "the key wrote");
     let before = first_task(&model);

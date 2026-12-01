@@ -1,8 +1,8 @@
 size 70 8
 start
-keys g p
-keys g p
-keys g p
+keys <C-a>
+keys <C-a>
+keys <C-a>
 frame three
 file todo.txt three-todo
 keys u

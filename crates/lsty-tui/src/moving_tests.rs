@@ -383,7 +383,7 @@ fn a_held_row_has_no_duration() {
     };
     let mut model = model_of(dir.path(), config);
     assert_ne!(model.rows[0].duration.text, "");
-    press(&mut model, "gp");
+    keys(&mut model, "<C-a>");
     let row = &model.rows[0];
     assert!(row.sticky);
     assert_eq!(row.date.text, "filtered");
@@ -464,16 +464,16 @@ fn a_priority_that_leaves_the_filter_stays() {
         ..alone()
     };
     let mut model = model_of(dir.path(), config);
-    press(&mut model, "gP");
+    keys(&mut model, "<C-x>");
     assert_eq!(rows_of(&model), ["(B) X*"]);
     // Changed outside, it stays through a press that says to look again,
     // and the next press is on it.
     fs::write(dir.path().join("todo.txt"), "(B) X +r\nY\n").unwrap();
-    press(&mut model, "gp");
+    keys(&mut model, "<C-a>");
     assert_eq!(model.message.text(), Some(LIST_CHANGED));
     reload(&mut model);
     assert_eq!(rows_of(&model), ["(B) X +r*"]);
-    press(&mut model, "gP");
+    keys(&mut model, "<C-x>");
     assert_eq!(todo_of(dir.path()), "(C) X +r\nY\n");
 }
 

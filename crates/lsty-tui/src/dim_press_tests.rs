@@ -73,8 +73,8 @@ const KEYS: [Key; 8] = [
     (Action::ToggleStart, "t", "j", BLOCKS),
     (Action::ToggleStart, "t", "gg", CLOSES),
     (Action::Wontdo, "T", "gg", CLOSES),
-    (Action::CyclePriority, "gp", "gg", CLOSES),
-    (Action::CyclePriorityBack, "gP", "gg", CLOSES),
+    (Action::CyclePriority, "<C-a>", "gg", CLOSES),
+    (Action::CyclePriorityBack, "<C-x>", "gg", CLOSES),
     (Action::Stop, "<F9>", "gg", CLAIMS),
     (Action::DueToday, "gD", "gg", DATED),
 ];
@@ -153,17 +153,17 @@ fn a_dim_press_leaves_the_selection_and_the_repeat_alone() {
     for (_, key, first, (shown, ..)) in KEYS {
         let selection = format!("gg{first}Vj");
         let list = format!("{shown}Mine\n");
-        check(&list, "GkgP", (&selection, key), "<Esc>Gk.");
+        check(&list, "Gk<C-x>", (&selection, key), "<Esc>Gk.");
     }
     for key in OVER_ARCHIVED {
-        check("A\nMine\n", "gggP", ("jVj", key), "<Esc>gg.");
+        check("A\nMine\n", "gg<C-x>", ("jVj", key), "<Esc>gg.");
     }
-    for real in ["gggP", "ggVjJ<Esc>", "gggd2030-01-01<CR>"] {
+    for real in ["gg<C-x>", "ggVjJ<Esc>", "gggd2030-01-01<CR>"] {
         check("A\nB\nC\nD\n", real, ("G", "3."), "ggj.");
     }
     check("A\nB\nC\nD\n", "gg2gd2030-01-01<CR>", ("gg", "1."), "jj.");
     // A prompt's <CR> that changes nothing, over a count or a selection.
-    let real = "gg3gt+x<CR>gg3gd2030-01-01<CR>GkgP";
+    let real = "gg3gt+x<CR>gg3gd2030-01-01<CR>Gk<C-x>";
     for way in [
         ("gg", "3gd2030-01-01<CR>"),
         ("ggVjj", "gt+x<CR>"),
@@ -328,8 +328,8 @@ fn a_refused_press_does_not_wait_for_a_held_lock() {
         (BLOCKED, "jVj", NO_BLOCKER, "x", blocked),
         (BLOCKED, "j", FREED, "t", blocked),
         (REOPENED, "ggVj", CLAIMS.1, "<F9>", Some(NOT_UNDERWAY)),
-        (CLOSED, "gg", REOPENED, "gp", reopen),
-        (CLOSED, "gg", REOPENED, "gP", reopen),
+        (CLOSED, "gg", REOPENED, "<C-a>", reopen),
+        (CLOSED, "gg", REOPENED, "<C-x>", reopen),
     ] {
         let dir = bound(shown, STOP_BOUND);
         let config = Config {

@@ -1,17 +1,20 @@
 size 100 8
 start
-keys g p
+keys <C-a>
 frame a-frame
 file todo.txt a-file
-keys g p
+keys <C-a>
 frame b-frame
 file todo.txt b-file
-keys g p
+keys <C-a>
 frame c-frame
 file todo.txt c-file
-keys g p
+keys <C-a>
 frame d-frame
 file todo.txt d-file
+keys g p
+frame e-frame
+file todo.txt e-file
 -- config.toml --
 show_sidebar = false
 show_detail = false
@@ -61,4 +64,15 @@ Buy
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  1 deprioritized  x done  t start  T wont  o new  a append  dd delete   1|1  9.9.9
 -- d-file --
+Buy
+-- e-frame --
+┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
+│  1   Buy                                                                                         │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo            1|1  9.9.9
+-- e-file --
 Buy

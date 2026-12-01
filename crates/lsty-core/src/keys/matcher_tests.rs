@@ -395,8 +395,8 @@ const ROWS: &[Row] = &[
         case: "28.14 g stays a start",
         mode: Mode::Normal,
         file: "[normal]\nhelp = [\"g\"]",
-        keys: &["g", "p"],
-        want: &[PENDING, matched(Action::CyclePriority, 0)],
+        keys: &["g", "d"],
+        want: &[PENDING, matched(Action::SetDue, 0)],
     },
     Row {
         case: "count capped at 9999",

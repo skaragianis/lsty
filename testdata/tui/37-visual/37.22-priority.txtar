@@ -1,6 +1,6 @@
 size 100 12
 start
-keys v j j g p
+keys v j j <C-a>
 frame a-frame
 file todo.txt a-file
 -- config.toml --

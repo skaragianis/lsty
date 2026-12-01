@@ -164,8 +164,8 @@ fn send(
         return;
     }
     match way {
-        Way::Selection => press(model, visual),
-        Way::Count => press(model, normal),
+        Way::Selection => keys(model, visual),
+        Way::Count => keys(model, normal),
     };
 }
 
@@ -343,8 +343,8 @@ fn delete_does_what_the_rule_says() {
 
 #[test]
 fn a_priority_step_does_what_the_rule_says() {
-    every_press((Action::CyclePriority, "gp", "gp"));
-    every_press((Action::CyclePriorityBack, "gP", "gP"));
+    every_press((Action::CyclePriority, "<C-a>", "<C-a>"));
+    every_press((Action::CyclePriorityBack, "<C-x>", "<C-x>"));
 }
 
 #[test]
@@ -529,7 +529,7 @@ fn the_keys_that_write_no_task_do_what_their_hint_says() {
         (Action::ToggleStart, "t", NEEDS_A_TASK),
         (Action::Wontdo, "T", NEEDS_A_TASK),
         (Action::Delete, "dd", NEEDS_A_TASK),
-        (Action::CyclePriority, "gp", NEEDS_A_TASK),
+        (Action::CyclePriority, "<C-a>", NEEDS_A_TASK),
         (Action::SetDue, "gd", NEEDS_A_TASK),
         (Action::DueToday, "gD", NEEDS_A_TASK),
         (Action::AddTag, "gt", NEEDS_A_TASK),
@@ -604,7 +604,7 @@ fn the_keys_that_write_no_task_do_what_their_hint_says() {
                 (TODO, "", "x/zzz<CR>2", true),
                 (TODO, "", "t/zzz<CR>", true),
                 (TODO, "", "T/zzz<CR>", true),
-                (TODO, "", "gp/zzz<CR>", true),
+                (TODO, "", "<C-a>/zzz<CR>", true),
                 (TODO, "", "gtk:v<CR>/zzz<CR>", true),
                 (TODO, "", "gd2030-01-01<CR>/zzz<CR>", true),
                 (TODO, "", "aZ<CR>/zzz<CR>", true),
@@ -847,7 +847,7 @@ fn a_refused_key_says_what_it_always_said() {
             true,
         ),
         (TODO, OLD, "", "2dd", SOME, true),
-        (TODO, OLD, "gP", "2.", SOME, true),
+        (TODO, OLD, "<C-x>", "2.", SOME, true),
         (TODO, OLD, "gtk:v<CR>", "2.", SOME, true),
         (THREE, OLD, "vjJ<Esc>gg", "4.", SOME, true),
         (TWO, "", "s", "J", SORTED, false),
@@ -955,7 +955,7 @@ fn a_message_names_tasks_by_their_place() {
         (
             "(D) A\n(D) B\n(D) C\n",
             "",
-            "sjjgp",
+            "sjj<C-a>",
             "1 re-prioritized from (D) to (C)",
         ),
         // a new task refused for a taken id, below the field that is open
@@ -980,13 +980,13 @@ fn a_message_names_tasks_by_their_place() {
         (
             "(D) A\n(D) B\n(D) C\n",
             "",
-            "sjjgpu",
+            "sjj<C-a>u",
             "undid: 3 re-prioritized from (D) to (C)",
         ),
         (
             "(D) A\n(D) B\n(D) C\n",
             "",
-            "sjjgpu<C-r>",
+            "sjj<C-a>u<C-r>",
             "redid: 1 re-prioritized from (D) to (C)",
         ),
         // after `|` an outside edit moves the lines down: the keys before
@@ -1034,7 +1034,7 @@ fn a_message_names_tasks_by_their_place() {
 fn a_key_with_nothing_to_work_on_says_nothing() {
     for key in [
         "yy", "J", "K", "gx", ".", "x", "t", "T", "dd", "a", "i", "I", "cc",
-        "gp", "gP", "gd", "gD", "gt", "gT",
+        "<C-a>", "<C-x>", "gd", "gD", "gt", "gT",
     ] {
         let (_dir, mut model, _opened) = watched(("", ""), &Board::default());
         keys(&mut model, key);

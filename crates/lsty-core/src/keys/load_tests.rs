@@ -234,14 +234,13 @@ const ROWS: &[Row] = &[
         case: "an arrow or <C-x> taken from the priority is no conflict",
         text: "[normal]\nyank = [\"<Left>\", \"<C-x>\"]",
         action: Action::CyclePriorityBack,
-        want: &["gP"],
         ..BASE
     },
     Row {
         case: "a sequence starting with <C-x> hides no priority key with a warning",
         text: "[normal]\nyank = [\"<C-x>y\"]",
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>"],
+        want: &["<Left>"],
         ..BASE
     },
     Row {
@@ -262,43 +261,43 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "the arrows and <C-a> raise the priority in the list",
+        case: "<C-a> and the arrow raise the priority in the list",
         action: Action::CyclePriority,
-        want: &["gp", "<Right>", "<C-a>"],
+        want: &["<C-a>", "<Right>"],
         ..BASE
     },
     Row {
-        case: "the arrows and <C-x> lower the priority in the list",
+        case: "<C-x> and the arrow lower the priority in the list",
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>", "<C-x>"],
+        want: &["<C-x>", "<Left>"],
         ..BASE
     },
     Row {
-        case: "the arrows and <C-a> raise the priority in a selection",
+        case: "<C-a> and the arrow raise the priority in a selection",
         mode: Mode::Visual,
         action: Action::CyclePriority,
-        want: &["gp", "<Right>", "<C-a>"],
+        want: &["<C-a>", "<Right>"],
         ..BASE
     },
     Row {
-        case: "the arrows and <C-x> lower the priority in a selection",
+        case: "<C-x> and the arrow lower the priority in a selection",
         mode: Mode::Visual,
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>", "<C-x>"],
+        want: &["<C-x>", "<Left>"],
         ..BASE
     },
     Row {
-        case: "the arrows and <C-a> raise the priority in the detail panel",
+        case: "<C-a> and the arrow raise the priority in the detail panel",
         mode: Mode::Detail,
         action: Action::CyclePriority,
-        want: &["gp", "<Right>", "<C-a>"],
+        want: &["<C-a>", "<Right>"],
         ..BASE
     },
     Row {
-        case: "the arrows and <C-x> lower the priority in the detail panel",
+        case: "<C-x> and the arrow lower the priority in the detail panel",
         mode: Mode::Detail,
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>", "<C-x>"],
+        want: &["<C-x>", "<Left>"],
         ..BASE
     },
     Row {
