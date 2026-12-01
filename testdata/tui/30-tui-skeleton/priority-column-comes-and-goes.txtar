@@ -1,7 +1,7 @@
 size 80 14
 start
 frame none
-keys gp
+keys <C-a>
 frame one
 fg one-fg
 keys <C-w>3jx<C-w>1

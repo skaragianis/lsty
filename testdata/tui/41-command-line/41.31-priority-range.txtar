@@ -3,7 +3,7 @@ start
 keys :
 type set priority_range=F
 keys <CR>
-keys g P
+keys <C-x>
 frame a-frame
 file todo.txt a-file
 -- config.toml --

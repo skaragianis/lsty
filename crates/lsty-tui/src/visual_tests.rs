@@ -120,14 +120,14 @@ fn a_refused_action_keeps_the_selection() {
 #[test]
 fn a_delete_or_a_priority_takes_tasks_of_any_state() {
     const DOING: &str = "B started:2026-09-28T0700Z owner:me";
-    for (keys, want) in [
+    for (strokes, want) in [
         ("vjd", "\n\nC\n".to_owned()),
-        ("vjgP", format!("(A) A\n(A) {DOING}\nC\n")),
+        ("vj<C-x>", format!("(A) A\n(A) {DOING}\nC\n")),
     ] {
         let dir = workdir(format!("A\n{DOING}\nC\n"));
         let mut model = model_of(dir.path());
-        press(&mut model, keys);
-        assert_eq!(todo_of(dir.path()), want, "{keys}");
+        keys(&mut model, strokes);
+        assert_eq!(todo_of(dir.path()), want, "{strokes}");
     }
 }
 
@@ -335,8 +335,8 @@ const UNDER_WAY: &[Under] = &[
     (ABC, "j", "g", "A\nB +k\nC\n", "g", "A\nB +k\nC\n", None),
     (ABC, "j", "2", "A\nB +k\nC\n", "j", "A\nB +k\nC\n", None),
     (ABC, "j", "2", "A\nB +k\nC\n", "J", "A\nB +k\nC\n", LOOK),
-    (CLOSED, "gg", "2", CLOSED_K, "gP", CLOSED_K, None),
-    (CLOSED, "gg", "vj", CLOSED_K, "gP", CLOSED_K, None),
+    (CLOSED, "gg", "2", CLOSED_K, "<C-x>", CLOSED_K, None),
+    (CLOSED, "gg", "vj", CLOSED_K, "<C-x>", CLOSED_K, None),
     (
         "A due:2030-01-01\nB\nC\n",
         "Ggd2030-01-01<CR>|gg",
@@ -349,7 +349,7 @@ const UNDER_WAY: &[Under] = &[
     (ABC, "j", "g", "A\nB +k\nC\n", "o", "A\nB +k\nC\n", LOOK),
     (
         ABC,
-        "gpj",
+        "<C-a>j",
         "2",
         "(A) A\nB +k\nC\n",
         ".",

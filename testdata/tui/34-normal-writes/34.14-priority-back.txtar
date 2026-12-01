@@ -1,10 +1,10 @@
 size 100 8
 start
-keys g P
+keys <C-x>
 frame a-frame
 file todo.txt a-file
 keys j
-keys g P
+keys <C-x>
 frame b-frame
 file todo.txt b-file
 -- config.toml --

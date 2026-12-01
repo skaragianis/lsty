@@ -7,7 +7,7 @@ file todo.txt a-file
 keys t
 frame b-frame
 file todo.txt b-file
-keys g p
+keys <C-a>
 frame c-frame
 file todo.txt c-file
 file done.txt c-done
