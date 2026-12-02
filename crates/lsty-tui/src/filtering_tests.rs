@@ -362,7 +362,7 @@ fn a_panel_pick_after_a_search_is_its_own_undo_step() {
 }
 
 #[test]
-fn clearing_after_gc_takes_nothing_back() {
+fn undo_after_gc_brings_the_filter_back() {
     let (_dir, mut model) = home_and_phone();
     keys(&mut model, "/<C-u>+work milk<CR>gc");
     assert_eq!(model.search, "");
@@ -419,7 +419,7 @@ fn a_search_from_a_panel_returns_to_that_panel() {
 }
 
 #[test]
-fn escape_drops_a_count_or_prefix_before_it_clears_the_search() {
+fn escape_drops_a_count_or_prefix_before_it_undoes_the_filter() {
     let (_dir, mut model) = workdir_model(LIST, alone());
     keys(&mut model, "/call<CR>");
     assert_eq!(nrs(&model), [1]);

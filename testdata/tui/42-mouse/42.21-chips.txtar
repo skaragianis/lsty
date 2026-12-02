@@ -8,7 +8,7 @@ clickon "+work"
 frame no-project
 clickon "@phone"
 frame no-context
-clickon "Today"
+clickon "due:today|completed:today"
 frame no-filter
 clickon "inv"
 frame frame
