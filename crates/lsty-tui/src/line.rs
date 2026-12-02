@@ -1,5 +1,7 @@
 //! The text line of the status line, whichever kind is open.
 
+use lsty_core::errs::Error;
+
 use crate::{
     field::Field,
     filter::Filter,
@@ -25,8 +27,9 @@ pub(crate) struct Line {
 #[derive(Debug)]
 pub(crate) enum LineKind {
     /// The search; the list follows its text, or the last text that
-    /// parsed, which it holds, already parsed.
-    Search(Filter),
+    /// parsed, which it holds, already parsed, beside the error of the
+    /// text now, when it does not parse.
+    Search(Filter, Option<Error>),
     /// The `:` line, whose commands write through themselves.
     Command,
     /// A prompt that writes to tasks fixed when it opened.

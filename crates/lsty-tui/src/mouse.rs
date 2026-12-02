@@ -172,7 +172,7 @@ impl Model {
             Kind::Row => self.click_row(press),
             Kind::Entry | Kind::Toggle => self.click_entry(t.panel, t.at),
             Kind::Fold => self.click_fold(t.panel, t.at),
-            Kind::Chip => self.clear_search_term(t.at),
+            Kind::Chip => self.drop_filter_term(t.at),
             Kind::Doing => self.pick_filter_entry(DOING.as_bytes()),
             Kind::Link => return self.click_link(t),
             Kind::None | Kind::Field | Kind::Popup => {}

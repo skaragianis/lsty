@@ -10,7 +10,6 @@ use lsty_core::{
     keys::Action,
     list::{Snapshot, Task, TaskId},
     ops::{self, Env, Landing, Outcome, Target},
-    query::Query,
     theme::{Parts, Slot},
     todotxt::{Kind as TokenKind, SEPARATORS},
 };
@@ -175,7 +174,7 @@ impl LineKind {
     /// What the status line shows before the text of the line.
     pub(crate) const fn label(&self) -> &'static str {
         match self {
-            Self::Search(_) => "/",
+            Self::Search(..) => "/",
             Self::Command => ":",
             Self::Tasks(prompt) => prompt.kind.label(),
         }
@@ -184,7 +183,7 @@ impl LineKind {
     /// What `<CR>` does on the line, for its hint.
     pub(crate) const fn enter(&self) -> &'static str {
         match self {
-            Self::Search(_) => "keep",
+            Self::Search(..) => "keep",
             Self::Command => Action::Execute.hint(),
             Self::Tasks(prompt) => prompt.kind.enter(),
         }
@@ -407,7 +406,7 @@ impl Model {
         let line = self.line.as_ref()?;
         let field = &line.field;
         let terms = match &line.kind {
-            LineKind::Search(_) => Some(field.word_span()),
+            LineKind::Search(..) => Some(field.word_span()),
             LineKind::Command => filter_span(field),
             LineKind::Tasks(_) => None,
         };
@@ -422,7 +421,7 @@ impl Model {
                 let quoted = field.slice(start, from);
                 self.search_pool(&typed, &quoted)
             }
-            (LineKind::Search(_), _) => self.search_pool(&typed, &before),
+            (LineKind::Search(..), _) => self.search_pool(&typed, &before),
             (LineKind::Tasks(prompt), _) => {
                 let kind = prompt.kind;
                 self.pool(kind, &typed)
@@ -491,9 +490,8 @@ impl Model {
         if let Some(comp) = &line.comp {
             return Some(comp.spans(usize::from(self.width)));
         }
-        if matches!(line.kind, LineKind::Search(_)) {
-            let error = Query::parse(&line.field.text()).err()?;
-            let message = messages::hinted(&error);
+        if let LineKind::Search(_, Some(error)) = &line.kind {
+            let message = messages::hinted(error);
             return Some(vec![Span::new(message, Some(Slot::Error))]);
         }
         let message = self.message.text()?;

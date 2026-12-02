@@ -7,7 +7,6 @@ use ratatui::{buffer::Buffer, layout::Rect};
 
 use crate::{
     connective,
-    filter::Filter,
     filters::drop_stale_in_text,
     focus::Focus,
     layout::{BORDER, cells},
@@ -146,7 +145,11 @@ fn panel_rows_in(h: usize, entries: [usize; PANELS]) -> [usize; PANELS] {
 
 impl Model {
     pub(crate) fn new_panels() -> [Panel; PANELS] {
-        [Panel::tree("+"), Panel::tree("@"), Panel::list()]
+        [
+            Panel::tree(Kind::Project),
+            Panel::tree(Kind::Context),
+            Panel::list(),
+        ]
     }
 
     /// Lists the projects, contexts and filters again after the tasks
@@ -157,10 +160,20 @@ impl Model {
         let before: Vec<_> = (self.panels.iter_mut().zip(rows))
             .map(|(p, rows)| (p.seen(rows), std::mem::take(&mut p.entries)))
             .collect();
-        self.panels[PROJECTS].active = self.derived_active(PROJECTS);
-        self.panels[CONTEXTS].active = self.derived_active(CONTEXTS);
-        self.panels[PROJECTS].set_nodes(&self.snap, self.shows, Kind::Project);
-        self.panels[CONTEXTS].set_nodes(&self.snap, self.shows, Kind::Context);
+        let counts = self.panels[PROJECTS].fresh_counts(
+            &self.snap,
+            self.shows,
+            Kind::Project,
+        );
+        let active = self.derived_active(PROJECTS, &counts);
+        self.panels[PROJECTS].set_nodes(counts, active);
+        let counts = self.panels[CONTEXTS].fresh_counts(
+            &self.snap,
+            self.shows,
+            Kind::Context,
+        );
+        let active = self.derived_active(CONTEXTS, &counts);
+        self.panels[CONTEXTS].set_nodes(counts, active);
         let entries = self.filter_entries();
         self.panels[FILTERS].set_entries(entries);
         let rows = self.panel_rows();
@@ -202,17 +215,12 @@ impl Model {
         if changed {
             let text = drop_stale_in_text(
                 &self.search,
-                "+",
-                Kind::Project,
-                &stale_projects,
+                &[
+                    (Kind::Project, stale_projects.as_slice()),
+                    (Kind::Context, stale_contexts.as_slice()),
+                ],
             );
-            let text = drop_stale_in_text(
-                &Filter::parse(&text).unwrap_or_default(),
-                "@",
-                Kind::Context,
-                &stale_contexts,
-            );
-            self.set_filter(&text);
+            self.try_set_filter(&text);
         }
         changed
     }

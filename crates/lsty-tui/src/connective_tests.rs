@@ -1,3 +1,5 @@
+use lsty_core::todotxt::Kind;
+
 use crate::connective::{
     Conn::{self, And, Not, Or},
     Term, cycle, mark, step, terms,
@@ -24,8 +26,10 @@ fn of(terms: &[(&str, Conn)]) -> Vec<Term> {
 }
 
 fn text(active: &[Term]) -> String {
-    let all: Vec<String> =
-        terms("@", active).into_iter().map(|(_, t)| t).collect();
+    let all: Vec<String> = terms(Kind::Context, active)
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect();
     all.join(" ")
 }
 
@@ -87,14 +91,15 @@ fn an_alternative_after_a_not_widens_what_is_excluded() {
 #[test]
 fn a_chip_starts_where_its_first_name_is() {
     let active = of(&[("a", And), ("b", Or), ("c", And), ("d", Not)]);
-    let at: Vec<usize> = terms("@", &active).iter().map(|t| t.0).collect();
+    let at: Vec<usize> =
+        terms(Kind::Context, &active).iter().map(|t| t.0).collect();
     assert_eq!(at, [0, 2, 3]);
 }
 
 #[test]
 fn the_sigil_stands_before_every_name() {
     let active = of(&[("a", And), ("b.c", Or)]);
-    let all = terms("+", &active);
+    let all = terms(Kind::Project, &active);
     assert_eq!(all, [(0, "+a|+b.c".to_owned())]);
 }
 

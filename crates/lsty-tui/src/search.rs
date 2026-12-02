@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use lsty_core::{
     case::lower,
     keys::{Action, Fed, Outcome},
-    query::{Query, state_words},
+    query::state_words,
 };
 
 use crate::{
@@ -28,7 +28,7 @@ impl Model {
     /// so that the next word typed is a term of its own.
     pub(crate) fn open_search(&mut self) {
         let text = self.search_fill();
-        let kind = LineKind::Search(Filter::parse(&text).unwrap_or_default());
+        let kind = LineKind::Search(self.search.clone(), None);
         self.line = Some(Line::new(kind, &text));
         self.session.prefill(!text.is_empty());
     }
@@ -48,7 +48,7 @@ impl Model {
     pub(crate) fn effective_filter(&self) -> &Filter {
         match &self.line {
             Some(Line {
-                kind: LineKind::Search(parsed),
+                kind: LineKind::Search(parsed, _),
                 ..
             }) => parsed,
             _ => &self.search,
@@ -57,15 +57,11 @@ impl Model {
 
     /// Replaces the filter text, remembering the old one so `undo_filter`
     /// can bring it back, and keeping the new one in the `/` history.
-    /// Does nothing when `text` is no different or does not parse.
-    pub(crate) fn set_filter(&mut self, text: &str) {
-        let text = text.trim();
-        if text == self.search.text() {
+    /// Does nothing when `filter` is no different.
+    pub(crate) fn set_filter(&mut self, filter: Filter) {
+        if filter.text() == self.search.text() {
             return;
         }
-        let Some(filter) = Filter::parse(text) else {
-            return;
-        };
         self.filter_undo
             .push(std::mem::replace(&mut self.search, filter));
         if self.filter_undo.len() > FILTER_UNDO_LIMIT {
@@ -97,7 +93,7 @@ impl Model {
     }
 
     /// Drops term `at` of the filter text, which a chip click comes to.
-    pub(crate) fn clear_search_term(&mut self, at: usize) {
+    pub(crate) fn drop_filter_term(&mut self, at: usize) {
         let terms = self.search.terms();
         if at >= terms.len() {
             return;
@@ -109,7 +105,7 @@ impl Model {
             .map(|(_, (w, _))| w.as_str())
             .collect();
         let text = kept.join(" ");
-        self.set_filter(&text);
+        self.try_set_filter(&text);
         self.refresh();
     }
 
@@ -117,10 +113,10 @@ impl Model {
     /// Text that does not parse leaves the prompt open.
     fn keep_search(&mut self) {
         let typed = self.line.as_ref().map_or_default(|l| l.field.text());
-        if Query::parse(&typed).is_err() {
+        let Ok(filter) = Filter::parse(&typed) else {
             return;
-        }
-        self.set_filter(&typed);
+        };
+        self.set_filter(filter);
         self.close_input();
         self.rebuild_panels();
         self.scroll_panels();
@@ -133,7 +129,7 @@ impl Model {
         let searching = self
             .line
             .as_ref()
-            .is_some_and(|l| matches!(l.kind, LineKind::Search(_)));
+            .is_some_and(|l| matches!(l.kind, LineKind::Search(..)));
         let action = self.prompt_action_of(fed.outcome);
         let completing = matches!(
             action,
@@ -156,14 +152,17 @@ impl Model {
             cmds = self.prompt_action(action);
         }
         if let Some(Line {
-            kind: LineKind::Search(parsed),
+            kind: LineKind::Search(parsed, error),
             field,
             ..
         }) = &mut self.line
         {
-            let text = field.text();
-            if let Some(filter) = Filter::parse(&text) {
-                *parsed = filter;
+            match Filter::parse(&field.text()) {
+                Ok(filter) => {
+                    *parsed = filter;
+                    *error = None;
+                }
+                Err(e) => *error = Some(e),
             }
         }
         if searching {
