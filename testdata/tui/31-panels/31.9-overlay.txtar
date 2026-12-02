@@ -1,8 +1,8 @@
 size 70 24
 start
-keys g s
+keys z s
 frame shown
-keys g s
+keys z s
 frame hidden
 -- todo.txt --
 (B) 2026-09-20 Send invoice +work @phone due:2026-09-28 started:2026-09-29T0700Z

@@ -375,9 +375,9 @@ impl Soak<'_> {
 
     /// Keys that write nothing; the next burst checks their effect.
     fn press(&mut self, screen: &mut Screen) -> Check {
-        let keys: [&[u8]; 6] = [b"jj", b"k", b"G", b"gg", b"/T1\r\x1b", b"gs"];
+        let keys: [&[u8]; 6] = [b"jj", b"k", b"G", b"gg", b"/T1\r\x1b", b"zs"];
         let keys = keys[self.rng.below(keys.len())];
-        self.sidebar ^= keys == b"gs";
+        self.sidebar ^= keys == b"zs";
         screen.type_keys(keys)?;
         screen.pull();
         Ok(())

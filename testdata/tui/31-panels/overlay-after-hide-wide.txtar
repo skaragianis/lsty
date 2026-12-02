@@ -1,12 +1,12 @@
 size 130 12
 start
-keys g s
+keys z s
 frame hidden
 keys <Tab>
 frame focused
 keys <S-Tab>
 frame closed
-keys g s
+keys z s
 frame redocked
 -- todo.txt --
 Buy milk +home
