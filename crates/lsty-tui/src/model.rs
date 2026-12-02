@@ -23,7 +23,7 @@ use crate::{
     filter::Filter,
     filters,
     filters::Refilter,
-    focus::{Focus, Keys},
+    focus::{Focus, Keys, WindowOnly},
     hints,
     history::{Again, History},
     insert::Draft,
@@ -54,6 +54,16 @@ const NANOS_PER_MINUTE: i128 = 60_000_000_000;
 
 /// How long a message stays in the status line.
 pub(crate) const MESSAGE_LIFE: Duration = Duration::from_secs(2);
+
+/// What the window keys go back to.
+#[derive(Default)]
+pub(crate) struct Windows {
+    /// The box focused before this one, by any means, for `<C-w>p`; `None`
+    /// at the start. A box hidden since counts as none, read at `<C-w>p`.
+    pub(crate) previous: Option<Focus>,
+    /// What `<C-w>o` hid, to bring back on its second press.
+    pub(crate) only: Option<WindowOnly>,
+}
 
 /// The screen of the list, and what it holds between key presses.
 #[expect(
@@ -108,6 +118,8 @@ pub(crate) struct Model {
     /// The terminal reported that it lost focus.
     pub(crate) unfocused: bool,
     pub(crate) last: Focus,
+    /// What the window keys go back to.
+    pub(crate) windows: Windows,
     pub(crate) panels: [Panel; 3],
     pub(crate) catalog: Vec<filters::Entry>,
     /// The search that was kept.
@@ -162,6 +174,7 @@ impl Model {
     ///
     /// The clock that is out of range, a lock that is not free in time or
     /// a file that cannot be read.
+    #[expect(clippy::too_many_lines, reason = "every field is listed")]
     pub(crate) fn with_sink(
         start: Start,
         deps: Deps,
@@ -182,6 +195,7 @@ impl Model {
             focus: Focus::List,
             unfocused: false,
             last: Focus::Projects,
+            windows: Windows::default(),
             panels: Self::new_panels(),
             catalog,
             search: Filter::default(),

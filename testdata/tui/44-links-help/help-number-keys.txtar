@@ -19,24 +19,24 @@ A +work
 │ │    <C-w>j , <C-w><Down>  Focus the box below                             │ │
 │ │    <C-w>k , <C-w><Up>  Focus the box above                               │ │
 │ │    <C-w>l , <C-w><Right>  Focus the box to the right                     │ │
-│ │    <Tab>  Focus the next box                                             │ │
-│ │    <S-Tab>  Focus the previous box                                       │ │
+│ │    <Tab> , <C-w>w  Focus the next box                                    │ │
+│ │    <S-Tab> , <C-w>W  Focus the previous box                              │ │
 │ │    <C-w>1  Focus the list                                                │ │
 │ │    <C-w>2  Focus the Detail panel                                        │ │
 │ │    <C-w>3  Focus the Projects panel                                      │ │
 │ │    <C-w>4  Focus the Contexts panel                                      │ │
 │ │    <C-w>5  Focus the Filters panel                                       │ │
+│ │    <C-w>p  Focus the box last focused                                    │ │
 │ │panel                                                                     │ │
 │ │  Boxes                                                                   │ │
 │ │    <C-w>h , <C-w><Left>  Focus the box to the left                       │ │
 │ │    <C-w>j , <C-w><Down>  Focus the box below                             │ │
 │ │    <C-w>k , <C-w><Up>  Focus the box above                               │ │
 │ │    <C-w>l , <C-w><Right>  Focus the box to the right                     │ │
-│ │    <Tab>  Focus the next box                                             │ │
-│ │    <S-Tab>  Focus the previous box                                       │ │
+│ │    <Tab> , <C-w>w  Focus the next box                                    │ │
+│ │    <S-Tab> , <C-w>W  Focus the previous box                              │ │
 │ │    <C-w>1 , <Esc> , <C-c>  Focus the list                                │ │
-│ │    <C-w>2  Focus the Detail panel                                        │ │
-│ └ /focus  1-23 of 36 ──────────────────────────────────────────────────────┘ │
+│ └ /focus  1-23 of 41 ──────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  <CR> run  <Esc> cancel                                  9.9.9
