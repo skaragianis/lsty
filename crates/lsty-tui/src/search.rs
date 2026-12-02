@@ -18,6 +18,10 @@ use crate::{
     text::{width, width_of},
 };
 
+/// The most steps `undo_filter` takes back: enough for any one session,
+/// without growing without bound.
+const FILTER_UNDO_LIMIT: usize = 100;
+
 impl Model {
     /// `search`: opens the prompt with the filter text, a space after it
     /// so that the next word typed is a term of its own.
@@ -60,6 +64,9 @@ impl Model {
         }
         self.filter_undo
             .push(std::mem::replace(&mut self.search, text));
+        if self.filter_undo.len() > FILTER_UNDO_LIMIT {
+            self.filter_undo.remove(0);
+        }
         self.remember_search(&self.search.clone());
     }
 
