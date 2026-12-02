@@ -2,6 +2,7 @@
 
 use crate::{
     field::Field,
+    filter::Filter,
     prompt::{Completion, Prompt},
 };
 
@@ -24,8 +25,8 @@ pub(crate) struct Line {
 #[derive(Debug)]
 pub(crate) enum LineKind {
     /// The search; the list follows its text, or the last text that
-    /// parsed, which it holds.
-    Search(String),
+    /// parsed, which it holds, already parsed.
+    Search(Filter),
     /// The `:` line, whose commands write through themselves.
     Command,
     /// A prompt that writes to tasks fixed when it opened.

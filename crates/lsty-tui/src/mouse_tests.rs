@@ -15,6 +15,7 @@ use tempfile::TempDir;
 
 use crate::{
     detail::detail_rows,
+    filter::Filter,
     hit::{Kind, Pane, Target},
     model::Model,
     msg::{Button, Gesture, Mouse, Msg},
@@ -378,17 +379,17 @@ fn a_drag_to_the_first_row_of_the_pane_does_not_scroll() {
 #[test]
 fn a_cut_wide_chip_has_no_hit_on_the_blank_after_its_ellipsis() {
     let (_dir, mut model) = workdir_model(SAMPLE, Config::default());
-    model.search = "日本語".to_owned();
+    model.search = Filter::parse("日本語").unwrap();
     // "[1]─" and "日" and "…" leave two blank cells of the nine.
     assert_eq!(model.chip_cells(7), vec![(5, 1)]);
     assert_eq!(model.chip_cells(11), vec![(5, 5)]);
     assert_eq!(model.chip_cells(30), vec![(5, 6)]);
     // A cut that falls in the gap before the next chip ends on the chip,
     // and a click on the ellipsis is a click on that chip.
-    model.search = "日本語 abc".to_owned();
+    model.search = Filter::parse("日本語 abc").unwrap();
     assert_eq!(model.chip_cells(15), vec![(5, 7)]);
     // A chip that fills the title, with another after it, gives way too.
-    model.search = "日本語 abc x".to_owned();
+    model.search = Filter::parse("日本語 abc x").unwrap();
     assert_eq!(model.chip_cells(17), vec![(5, 7)]);
 }
 
@@ -950,7 +951,7 @@ fn a_cell_hits_the_link_it_shows() {
 #[test]
 fn a_cell_of_the_top_row_hits_the_chip_it_shows() {
     let (_dir, mut model) = full_screen(16);
-    model.search = "Call".to_owned();
+    model.search = Filter::parse("Call").unwrap();
     model.rebuild();
     let chip = target(Kind::Chip, Pane::List, 0, 0);
     assert_eq!(model.hit(Position::new(22, 0)), chip);
@@ -963,7 +964,8 @@ fn a_cell_of_the_top_row_hits_the_chip_it_shows() {
 fn each_chip_of_the_top_row_is_hit_by_its_place_in_the_line() {
     let (_dir, mut model) = full_screen(16);
     keys(&mut model, "<C-w>3x");
-    model.search = format!("{} Call", model.search);
+    model.search =
+        Filter::parse(&format!("{} Call", model.search.text())).unwrap();
     model.rebuild();
     let border =
         "ssssssssssssssslllllCCCCCllCCCCllllllllldddddddddddddddddddd";
@@ -977,12 +979,12 @@ fn each_chip_of_the_top_row_is_hit_by_its_place_in_the_line() {
 #[test]
 fn a_click_on_a_chip_of_the_search_drops_only_its_term() {
     let (_dir, mut model) = full_screen(16);
-    model.search = "Call -milk".to_owned();
+    model.search = Filter::parse("Call -milk").unwrap();
     model.rebuild();
     click(&mut model, 28, 0);
-    assert_eq!(model.search, "Call");
+    assert_eq!(model.search.text(), "Call");
     click(&mut model, 21, 0);
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "");
 }
 
 #[test]

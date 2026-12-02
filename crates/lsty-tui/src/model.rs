@@ -20,6 +20,7 @@ use crate::{
     chips::title_path,
     columns::Natural,
     deps::{Deps, Start},
+    filter::Filter,
     filters,
     filters::Refilter,
     focus::{Focus, Keys},
@@ -110,12 +111,12 @@ pub(crate) struct Model {
     pub(crate) panels: [Panel; 3],
     pub(crate) catalog: Vec<filters::Entry>,
     /// The search that was kept.
-    pub(crate) search: String,
+    pub(crate) search: Filter,
     /// The `list_rows` the config gave, which `0` goes back to.
     pub(crate) configured_rows: u64,
     /// The filter texts before each change to `search`, oldest first, for
     /// `undo_filter` to bring back one at a time.
-    pub(crate) filter_undo: Vec<String>,
+    pub(crate) filter_undo: Vec<Filter>,
     /// The text line of the status line while it is open.
     pub(crate) line: Option<Line>,
     /// What a command of the `:` line showed, over the list.
@@ -183,7 +184,7 @@ impl Model {
             last: Focus::Projects,
             panels: Self::new_panels(),
             catalog,
-            search: String::new(),
+            search: Filter::default(),
             configured_rows: deps.config.list_rows,
             filter_undo: Vec::new(),
             line: None,

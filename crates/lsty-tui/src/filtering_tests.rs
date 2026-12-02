@@ -1,7 +1,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use lsty_core::{
-    config::{Config, Filter, Hidden},
+    config::{Config, Filter as ConfigFilter, Hidden},
     keys::{Action, Mods, Named, Stroke},
 };
 use ratatui::layout::Position;
@@ -10,6 +10,7 @@ use tempfile::TempDir;
 use crate::{
     connective::{self, Conn, Term},
     field::Field,
+    filter::Filter,
     filters::catalog,
     hit::Kind,
     model::Model,
@@ -110,7 +111,7 @@ fn a_filter_that_asks_for_a_category_shows_it_without_the_switch() {
     let todo = "a t:2026-10-05\nb\n";
     let config = Config {
         start_filter: Some("Snoozed".to_owned()),
-        filters: vec![Filter {
+        filters: vec![ConfigFilter {
             name: "Snoozed".to_owned(),
             query: "is:later".to_owned(),
         }],
@@ -125,7 +126,7 @@ fn a_filter_that_asks_for_a_category_shows_it_without_the_switch() {
 fn a_saved_filter_with_a_built_in_name_takes_its_place() {
     let config = Config {
         start_filter: Some("Today".to_owned()),
-        filters: vec![Filter {
+        filters: vec![ConfigFilter {
             name: "Today".to_owned(),
             query: "pri:B".to_owned(),
         }],
@@ -172,10 +173,10 @@ fn escape_goes_back_to_the_search_that_was_kept() {
     keys(&mut model, "/inv<CR>/zzz");
     assert_eq!(nrs(&model), [] as [u32; 0]);
     keys(&mut model, "<Esc>");
-    assert_eq!(model.search, "inv");
+    assert_eq!(model.search.text(), "inv");
     assert_eq!(nrs(&model), [2]);
     keys(&mut model, "/<C-u><CR>");
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "");
     assert_eq!(nrs(&model), [1, 2, 4]);
 }
 
@@ -201,7 +202,7 @@ fn enter_keeps_the_typed_filter_text_verbatim() {
     assert_eq!(chip_texts(&model), ["+work", "@phone"]);
     keys(&mut model, "<CR>");
     assert_eq!(nrs(&model), [1]);
-    assert_eq!(model.search, "+work @phone");
+    assert_eq!(model.search.text(), "+work @phone");
 }
 
 #[test]
@@ -224,7 +225,7 @@ fn every_term_stays_in_the_filter_text_and_the_panels_mark_what_it_holds() {
     // a mixed-kind term (`+work|@phone`) names no panel at all, and
     // `gone` has no entry in the Projects panel to mark.
     assert_eq!(model.panels[PROJECTS].active, []);
-    assert_eq!(model.search, typed);
+    assert_eq!(model.search.text(), typed);
     assert_eq!(
         chip_texts(&model),
         ["-@phone|@email", "-+gone", "+work|@phone", "bug"]
@@ -244,7 +245,7 @@ fn a_name_repeated_in_the_text_marks_more_than_once() {
     assert_eq!(connective::mark(active, b"work"), Some("="));
     assert_eq!(connective::mark(active, b"home"), Some("|"));
     assert_eq!(connective::mark(active, b"work.acme"), Some("&"));
-    assert_eq!(model.search, "+work|+home +work +work.acme");
+    assert_eq!(model.search.text(), "+work|+home +work +work.acme");
 }
 
 // A name the filter language cannot spell on its own (a `|`, a `"`, or a
@@ -261,7 +262,7 @@ fn a_name_the_filter_language_cannot_spell_filters_as_it_is() {
         let dir = workdir(raw);
         let mut model = started(deps(dir.path(), alone()));
         keys(&mut model, "<C-w>3<Space>");
-        assert_eq!(model.search, want, "{want}");
+        assert_eq!(model.search.text(), want, "{want}");
         assert_eq!(nrs(&model), [1], "{want}");
     }
 }
@@ -279,18 +280,18 @@ fn enter_on_a_search_that_does_not_parse_does_nothing() {
     );
     keys(&mut model, "<CR>");
     assert_eq!(model.mode().as_str(), "command");
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "");
     keys(&mut model, "x<BS><BS><CR>");
-    assert_eq!(model.search, "inv");
+    assert_eq!(model.search.text(), "inv");
 }
 
 #[test]
 fn a_recalled_filter_text_is_committed_again() {
     let (_dir, mut model) = workdir_model(LIST, alone());
     keys(&mut model, "/+work bug<CR>");
-    assert_eq!(model.search, "+work bug");
+    assert_eq!(model.search.text(), "+work bug");
     keys(&mut model, "<C-l>");
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "");
     assert_eq!(model.panels[PROJECTS].active, []);
     keys(&mut model, "/<Up>");
     keys(&mut model, "<CR>");
@@ -301,14 +302,14 @@ fn a_recalled_filter_text_is_committed_again() {
             conn: Conn::And
         }]
     );
-    assert_eq!(model.search, "+work bug");
+    assert_eq!(model.search.text(), "+work bug");
     assert_eq!(nrs(&model), [4]);
 }
 
 /// A list filtered by `+home @phone`, with nothing yet to undo.
 fn home_and_phone() -> (TempDir, Model) {
     let (dir, mut model) = workdir_model(LIST, alone());
-    model.search = "+home @phone".to_owned();
+    model.search = Filter::parse("+home @phone").unwrap();
     model.refresh();
     (dir, model)
 }
@@ -326,14 +327,14 @@ fn the_filter_text_stays_as_typed_and_undo_takes_it_all_back() {
     for typed in SHAPES {
         let (_dir, mut model) = workdir_model(LIST, alone());
         keys(&mut model, &format!("/{typed}<CR>"));
-        assert_eq!(model.search, typed, "{typed}");
+        assert_eq!(model.search.text(), typed, "{typed}");
         keys(&mut model, "/");
         let line = model.line.as_ref().map(|l| l.field.text());
         assert_eq!(line.as_deref(), Some(&*format!("{typed} ")), "{typed}");
         keys(&mut model, "<CR>");
-        assert_eq!(model.search, typed, "{typed}");
+        assert_eq!(model.search.text(), typed, "{typed}");
         keys(&mut model, "<Esc>");
-        assert_eq!(model.search, "", "{typed}");
+        assert_eq!(model.search.text(), "", "{typed}");
     }
 }
 
@@ -342,9 +343,13 @@ fn escape_takes_back_the_last_committed_filter_text() {
     for rest in ["milk", ""] {
         let (_dir, mut model) = home_and_phone();
         keys(&mut model, &format!("/<C-u>+work {rest}<CR>"));
-        assert_eq!(model.search, format!("+work {rest}").trim(), "{rest}");
+        assert_eq!(
+            model.search.text(),
+            format!("+work {rest}").trim(),
+            "{rest}"
+        );
         keys(&mut model, "<Esc>");
-        assert_eq!(model.search, "+home @phone", "{rest}");
+        assert_eq!(model.search.text(), "+home @phone", "{rest}");
     }
 }
 
@@ -352,39 +357,39 @@ fn escape_takes_back_the_last_committed_filter_text() {
 fn a_panel_pick_after_a_search_is_its_own_undo_step() {
     let (_dir, mut model) = home_and_phone();
     keys(&mut model, "/<C-u>+work milk<CR>");
-    assert_eq!(model.search, "+work milk");
+    assert_eq!(model.search.text(), "+work milk");
     keys(&mut model, "<C-w>3<Space>");
-    assert_ne!(model.search, "+work milk");
+    assert_ne!(model.search.text(), "+work milk");
     keys(&mut model, "<C-l>");
-    assert_eq!(model.search, "+work milk");
+    assert_eq!(model.search.text(), "+work milk");
     keys(&mut model, "<C-l>");
-    assert_eq!(model.search, "+home @phone");
+    assert_eq!(model.search.text(), "+home @phone");
 }
 
 #[test]
 fn undo_after_gc_brings_the_filter_back() {
     let (_dir, mut model) = home_and_phone();
     keys(&mut model, "/<C-u>+work milk<CR>gc");
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "");
     keys(&mut model, "<Esc>");
-    assert_eq!(model.search, "+work milk");
+    assert_eq!(model.search.text(), "+work milk");
 
     // With no filter on, `gc` only says so.
     let (_dir, mut model) = workdir_model(LIST, alone());
     keys(&mut model, "gc");
     assert_eq!(model.message.text(), Some("no filters to clear"));
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "");
 }
 
 #[test]
 fn undo_steps_back_through_each_filter_change_in_turn() {
     let (_dir, mut model) = home_and_phone();
     keys(&mut model, "/<C-u>+work<CR>/@email<CR>");
-    assert_eq!(model.search, "+work @email");
+    assert_eq!(model.search.text(), "+work @email");
     keys(&mut model, "<Esc>");
-    assert_eq!(model.search, "+work");
+    assert_eq!(model.search.text(), "+work");
     keys(&mut model, "<Esc>");
-    assert_eq!(model.search, "+home @phone");
+    assert_eq!(model.search.text(), "+home @phone");
 }
 
 #[test]
@@ -394,7 +399,7 @@ fn undo_forgets_steps_past_its_limit() {
         model.set_filter(&n.to_string());
     }
     assert_eq!(model.filter_undo.len(), 100);
-    assert_eq!(model.filter_undo.first(), Some(&"49".to_owned()));
+    assert_eq!(model.filter_undo.first().map(Filter::text), Some("49"));
 }
 
 #[test]
@@ -440,7 +445,7 @@ fn the_cursor_stays_on_its_task_or_moves_to_the_next_row() {
     let todo = "a +x\nb +y\nc +x\nd +y\n";
     let (_dir, mut model) = workdir_model(todo, alone());
     keys(&mut model, "j");
-    model.search = "+x".to_owned();
+    model.search = Filter::parse("+x").unwrap();
     model.rebuild();
     assert_eq!(nrs(&model), [1, 3]);
     assert_eq!(
@@ -448,11 +453,11 @@ fn the_cursor_stays_on_its_task_or_moves_to_the_next_row() {
         3,
         "next row after line 2"
     );
-    model.search = "+y".to_owned();
+    model.search = Filter::parse("+y").unwrap();
     model.rebuild();
     assert_eq!(model.rows[model.cursor].nr.get(), 4);
     keys(&mut model, "G");
-    model.search = "+x".to_owned();
+    model.search = Filter::parse("+x").unwrap();
     model.rebuild();
     assert_eq!(
         model.rows[model.cursor].nr.get(),
@@ -468,7 +473,7 @@ fn an_active_name_that_leaves_the_file_leaves_the_panel_with_its_filter() {
         (CONTEXTS, "@", "bug", "@bug", "a @w\nb @bug\n", "a @w\nb\n"),
     ] {
         let (dir, mut model) = workdir_model(before, plain());
-        model.search = format!("{sigil}{name}");
+        model.search = Filter::parse(&format!("{sigil}{name}")).unwrap();
         model.rebuild();
         assert_eq!(model.rows.len(), 1);
         std::fs::write(dir.path().join("todo.txt"), after)
@@ -559,7 +564,7 @@ fn a_filter_moves_the_view_by_the_least_step() {
     keys(&mut model, "60j20k");
     assert_eq!(model.rows[model.cursor].nr.get(), 41);
     let top = model.top;
-    model.search = "+a".to_owned();
+    model.search = Filter::parse("+a").unwrap();
     model.refresh();
     assert_eq!(model.rows[model.cursor].nr.get(), 41);
     assert_eq!(model.cursor, 20);
@@ -602,7 +607,7 @@ fn a_filter_that_asks_for_archived_tasks_lists_them() {
         .unwrap_or_else(|e| panic!("{e}"));
     let config = Config {
         start_filter: Some("Arch".to_owned()),
-        filters: vec![Filter {
+        filters: vec![ConfigFilter {
             name: "Arch".to_owned(),
             query: "is:archived +nothing".to_owned(),
         }],
@@ -678,7 +683,7 @@ fn the_list_holds_what_the_connectives_say() {
             .into_iter()
             .map(|(_, t)| t)
             .collect();
-        model.search = words.join(" ");
+        model.search = Filter::parse(&words.join(" ")).unwrap();
         model.reshow();
         assert_eq!(nrs(&model), rows);
     }
@@ -896,7 +901,7 @@ fn a_bar_with_a_space_beside_it_says_how_to_write_it() {
     let want = format!("filter: \"|b\" has an empty alternative — {hint}");
     assert!(above.starts_with(&want), "{above}");
     let config = Config {
-        filters: vec![Filter {
+        filters: vec![ConfigFilter {
             name: "Either".to_owned(),
             query: "a| b".to_owned(),
         }],

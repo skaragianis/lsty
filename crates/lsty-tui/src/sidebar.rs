@@ -7,6 +7,7 @@ use ratatui::{buffer::Buffer, layout::Rect};
 
 use crate::{
     connective,
+    filter::Filter,
     filters::drop_stale_in_text,
     focus::Focus,
     layout::{BORDER, cells},
@@ -180,7 +181,7 @@ impl Model {
             return false;
         }
         let names = |kind| {
-            connective::written(&self.search, kind)
+            connective::written(self.search.terms(), kind)
                 .into_iter()
                 .map(|(_, term)| term)
                 .collect::<Vec<_>>()
@@ -205,8 +206,12 @@ impl Model {
                 Kind::Project,
                 &stale_projects,
             );
-            let text =
-                drop_stale_in_text(&text, "@", Kind::Context, &stale_contexts);
+            let text = drop_stale_in_text(
+                &Filter::parse(&text).unwrap_or_default(),
+                "@",
+                Kind::Context,
+                &stale_contexts,
+            );
             self.set_filter(&text);
         }
         changed
