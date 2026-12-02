@@ -818,14 +818,18 @@ fn a_name_with_no_use_left_leaves_its_panel() {
     }
 }
 
-// Another program rewriting the file.
+// Another program rewriting the file. The gone name leaves the filter
+// text, and the rest of the text stays in the order it was typed.
 #[test]
 fn a_rewrite_that_drops_the_last_use_drops_the_name() {
-    let (dir, mut m) = model(plain(), (130, 30), "A +solo @solo\n");
-    fs::write(dir.path().join("todo.txt"), "B keep\n")
+    let (dir, mut m) = model(plain(), (130, 30), "A +solo @solo\nB +a @b\n");
+    keys(&mut m, "/@b due:today +a|+solo<CR>");
+    fs::write(dir.path().join("todo.txt"), "B +a @b\n")
         .unwrap_or_else(|e| panic!("{e}"));
     reload(&mut m);
-    assert!(shown(&m, 0).is_empty() && shown(&m, 1).is_empty());
+    assert_eq!(shown(&m, 0), ["=+a 1/1"]);
+    assert_eq!(shown(&m, 1), ["=@b 1/1"]);
+    assert_eq!(m.search.text(), "@b due:today +a");
 }
 
 /// Clicks the show switch whose row of the screen holds `word`.

@@ -388,9 +388,11 @@ impl Panel {
         &mut self,
         snap: &Snapshot,
         shows: Shows,
-        kind: Kind,
         active: &[Term],
     ) -> Vec<Vec<u8>> {
+        let Some(kind) = self.kind else {
+            return Vec::new();
+        };
         let counts = counted(&mut self.counted, snap, shows, kind);
         active
             .iter()
