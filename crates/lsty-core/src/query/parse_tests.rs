@@ -132,6 +132,10 @@ fn arguments_are_one_term_each() {
         (&["-two words"], "two words", false),
         (&["a \"b\" | c"], "a \"b\" | c", true),
         (&["it\"s a test"], "it\"s a test", true),
+        (&["x=\"a b\""], "x=\"a b\"", true),
+        (&["a\"b c\""], "a\"b c\"", true),
+        (&["title:\"two words\""], "title:\"two words\"", true),
+        (&["\"a b\"c"], "\"a b\"c", true),
         (&[], "X", true),
     ];
     for &(args, line, want) in rows {
