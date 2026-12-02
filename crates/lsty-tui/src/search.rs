@@ -94,18 +94,10 @@ impl Model {
 
     /// Drops term `at` of the filter text, which a chip click comes to.
     pub(crate) fn drop_filter_term(&mut self, at: usize) {
-        let terms = self.search.terms();
-        if at >= terms.len() {
+        if at >= self.search.terms().len() {
             return;
         }
-        let kept: Vec<&str> = terms
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| i != at)
-            .map(|(_, (w, _))| w.as_str())
-            .collect();
-        let text = kept.join(" ");
-        self.try_set_filter(&text);
+        self.set_filter(self.search.splice(&[at], Vec::new()));
         self.refresh();
     }
 

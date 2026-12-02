@@ -1,4 +1,4 @@
-use lsty_core::todotxt::Kind;
+use lsty_core::{query::Query, todotxt::Kind};
 
 use crate::connective::{
     Conn::{self, And, Not, Or},
@@ -25,12 +25,21 @@ fn of(terms: &[(&str, Conn)]) -> Vec<Term> {
         .collect()
 }
 
-fn text(active: &[Term]) -> String {
-    let all: Vec<String> = terms(Kind::Context, active)
+/// The filter text `active` reads as, each term's query checked to be
+/// what its text parses to.
+fn text_of(kind: Kind, active: &[Term]) -> String {
+    let all: Vec<String> = terms(kind, active)
         .into_iter()
-        .map(|(_, t)| t)
+        .map(|(t, q)| {
+            assert_eq!(Query::parse(&t).ok(), Some(q), "{t}");
+            t
+        })
         .collect();
     all.join(" ")
+}
+
+fn text(active: &[Term]) -> String {
+    text_of(Kind::Context, active)
 }
 
 #[test]
@@ -89,18 +98,9 @@ fn an_alternative_after_a_not_widens_what_is_excluded() {
 }
 
 #[test]
-fn a_chip_starts_where_its_first_name_is() {
-    let active = of(&[("a", And), ("b", Or), ("c", And), ("d", Not)]);
-    let at: Vec<usize> =
-        terms(Kind::Context, &active).iter().map(|t| t.0).collect();
-    assert_eq!(at, [0, 2, 3]);
-}
-
-#[test]
 fn the_sigil_stands_before_every_name() {
     let active = of(&[("a", And), ("b.c", Or)]);
-    let all = terms(Kind::Project, &active);
-    assert_eq!(all, [(0, "+a|+b.c".to_owned())]);
+    assert_eq!(text_of(Kind::Project, &active), "+a|+b.c");
 }
 
 #[test]

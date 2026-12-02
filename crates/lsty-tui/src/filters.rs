@@ -1,7 +1,7 @@
 //! The one filter text: the catalog of named filters the Filters panel
 //! lists, and what a panel pick writes into the text.
 
-use std::{cmp::Reverse, time::Duration};
+use std::time::Duration;
 
 use lsty_core::{
     config::{Config, Warning},
@@ -59,204 +59,141 @@ fn named<'a>(catalog: &'a [Entry], name: &[u8]) -> Option<&'a Entry> {
 
 /// The narrowing filters, then the saved ones that parse, in the order
 /// of the config. A saved filter that has the name of a narrowing filter
-/// takes its place. A saved filter that does not parse is left out, with
-/// a warning.
+/// takes its place. A filter that does not parse is left out, with a
+/// warning.
 pub(crate) fn catalog(config: &Config) -> (Vec<Entry>, Vec<Warning>) {
-    let mut saved: Vec<(&str, Filter)> = Vec::new();
+    let builtins = Query::builtins(config.upcoming_days);
+    let builtins = builtins.iter().map(|(n, t)| (*n, t.as_str()));
+    let saved = config.filters.iter();
+    let saved = saved.map(|f| (f.name.as_str(), f.query.as_str()));
+    let mut entries: Vec<Entry> = Vec::new();
     let mut warnings = Vec::new();
-    for filter in &config.filters {
-        match Filter::parse(&filter.query) {
-            Ok(parsed) => saved.push((filter.name.as_str(), parsed)),
-            Err(e) => warnings.push(Warning::config(format!(
-                "filters: {}: {}",
-                quote(&filter.name),
-                messages::hinted(&e)
-            ))),
+    for (name, text) in builtins.chain(saved) {
+        let filter = match Filter::parse(text) {
+            Ok(filter) => filter,
+            Err(e) => {
+                let why = messages::hinted(&e);
+                let why = format!("filters: {}: {why}", quote(name));
+                warnings.push(Warning::config(why));
+                continue;
+            }
+        };
+        let entry = Entry {
+            name: name.to_owned(),
+            filter,
+        };
+        match entries.iter_mut().find(|e| e.name == name) {
+            Some(own) => *own = entry,
+            None => entries.push(entry),
         }
     }
-    let builtins = Query::builtins(config.upcoming_days);
-    let mut entries: Vec<Entry> = builtins
-        .iter()
-        .map(|(name, text)| {
-            let own = saved.iter_mut().rev().find(|(n, _)| n == name);
-            let filter = own.map_or_else(
-                || Filter::parse(text).unwrap_or_default(),
-                |(_, f)| std::mem::take(f),
-            );
-            Entry {
-                name: (*name).to_owned(),
-                filter,
-            }
-        })
-        .collect();
-    let kept = saved
-        .into_iter()
-        .filter(|(n, _)| !builtins.iter().any(|(b, _)| b == n));
-    entries.extend(kept.map(|(name, filter)| Entry {
-        name: name.to_owned(),
-        filter,
-    }));
     (entries, warnings)
 }
 
-/// Replaces the terms of `filter` at `positions` with `with`, in the
-/// place of the first of them; appends `with` at the end when
-/// `positions` is empty.
-fn splice_words(
-    filter: &Filter,
-    positions: &[usize],
-    with: &[String],
-) -> String {
-    let words: Vec<&str> =
-        filter.terms().iter().map(|(w, _)| w.as_str()).collect();
-    let start = positions.iter().min().copied();
-    let mut out: Vec<String> = Vec::new();
-    for (i, word) in words.iter().enumerate() {
-        if Some(i) == start {
-            out.extend(with.iter().cloned());
-        }
-        if !positions.contains(&i) {
-            out.push((*word).to_owned());
-        }
-    }
-    if start.is_none() {
-        out.extend(with.iter().cloned());
-    }
-    out.join(" ")
-}
-
-/// Rewrites what `filter` holds of `kind`, as `change` leaves it after
-/// acting on the terms it holds now.
+/// `filter` with what it holds of `kind` rewritten, as `change` leaves
+/// it after acting on the terms it holds now.
 fn edit_in_text(
     filter: &Filter,
     kind: Kind,
     change: impl FnOnce(&mut Vec<Term>),
-) -> String {
+) -> Filter {
     let found = connective::written(filter.terms(), kind);
-    let mut active: Vec<Term> =
-        found.iter().map(|(_, term)| term.clone()).collect();
     let positions: Vec<usize> = found.iter().map(|&(i, _)| i).collect();
+    let mut active: Vec<Term> =
+        found.into_iter().map(|(_, term)| term).collect();
     change(&mut active);
-    let with: Vec<String> = connective::terms(kind, &active)
-        .into_iter()
-        .map(|(_, t)| t)
-        .collect();
-    splice_words(filter, &positions, &with)
-}
-
-/// What stepping the project or context `name` writes into `filter`'s
-/// text: the form `/` already writes it in, for each step of `x`.
-fn step_in_text(filter: &Filter, kind: Kind, name: &[u8]) -> String {
-    edit_in_text(filter, kind, |active| connective::step(active, name))
+    filter.splice(&positions, connective::terms(kind, &active))
 }
 
 /// The names stale for a kind, found in one pass over the filter text.
 pub(crate) type Stale<'a> = (Kind, &'a [Vec<u8>]);
 
-/// What `filter`'s text holds once the names `stale` lists, of each
-/// kind, are gone from it: one splice over the positions of both kinds,
-/// found in `filter` itself, never an intermediate re-parse.
+/// `filter` once the names `stale` lists, of each kind, are gone from
+/// it: one splice over the positions of both kinds.
 pub(crate) fn drop_stale_in_text(
     filter: &Filter,
     stale: &[Stale<'_>],
-) -> String {
+) -> Filter {
     let mut positions = Vec::new();
     let mut with = Vec::new();
     for &(kind, names) in stale {
         let found = connective::written(filter.terms(), kind);
-        let mut active: Vec<Term> =
-            found.iter().map(|(_, term)| term.clone()).collect();
         positions.extend(found.iter().map(|&(i, _)| i));
+        let mut active: Vec<Term> =
+            found.into_iter().map(|(_, term)| term).collect();
         for name in names {
             connective::drop_name(&mut active, name);
         }
-        with.extend(
-            connective::terms(kind, &active).into_iter().map(|(_, t)| t),
-        );
+        with.extend(connective::terms(kind, &active));
     }
-    splice_words(filter, &positions, &with)
+    filter.splice(&positions, with)
 }
 
-/// Where as many of `entry`'s own terms as still stand in `filter` are,
-/// each matched once, in the order `entry`'s text writes them: compared
+/// Where `entry`'s own terms stand in `filter`, each matched once, in
+/// the order `entry` writes them, when every one of them does: compared
 /// as parsed terms, never as written text, so a phrase or a tab in a
 /// saved filter still matches, and `is:open` never matches `due:<=+7d`.
-fn standing_terms(filter: &Filter, entry: &Entry) -> Vec<usize> {
-    let queries: Vec<&Query> = filter.terms().iter().map(|(_, q)| q).collect();
-    let mut used = vec![false; queries.len()];
-    entry
+/// `None` when one does not stand, or `entry` has no terms.
+fn standing_terms(filter: &Filter, entry: &Entry) -> Option<Vec<usize>> {
+    let terms = filter.terms();
+    let mut used = vec![false; terms.len()];
+    let at: Vec<usize> = entry
         .filter
         .terms()
         .iter()
-        .filter_map(|(_, term)| {
-            let at = queries
-                .iter()
-                .enumerate()
-                .position(|(i, q)| !used[i] && *q == term)?;
+        .map(|(_, term)| {
+            let at =
+                (0..terms.len()).find(|&i| !used[i] && terms[i].1 == *term)?;
             used[at] = true;
             Some(at)
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    (!at.is_empty()).then_some(at)
 }
 
-/// The catalog entry with the most terms, among those every one of whose
-/// terms stands in `filter`, wherever they are and in any order; a tie
-/// goes to the entry earliest in `catalog`. An entry some but not all of
-/// whose terms stand is not a match: `is:open` alone never marks
-/// Upcoming (`due:>=today due:<=+7d is:open`).
+/// The catalog entry every one of whose terms stands in `filter`,
+/// wherever they are and in any order, with where they stand; of
+/// several, the one with the most terms, a tie to the earliest in
+/// `catalog`. `is:open` alone never marks Upcoming (`due:>=today
+/// due:<=+7d is:open`).
 fn active_entry<'a>(
     filter: &Filter,
     catalog: &'a [Entry],
-) -> Option<&'a Entry> {
+) -> Option<(&'a Entry, Vec<usize>)> {
     catalog
         .iter()
-        .enumerate()
-        .filter(|(_, e)| {
-            standing_terms(filter, e).len() == e.filter.terms().len()
-                && !e.filter.terms().is_empty()
-        })
-        .max_by_key(|&(i, e)| (e.filter.terms().len(), Reverse(i)))
-        .map(|(_, e)| e)
+        .rev()
+        .filter_map(|e| Some((e, standing_terms(filter, e)?)))
+        .max_by_key(|(_, at)| at.len())
 }
 
-/// Replaces the terms the active catalog entry still has standing in
-/// `filter`, when one is active, with `with`, or takes them out when
-/// `with` is `None`; `with` goes at the end when no catalog entry is
-/// active.
+/// `filter` with the terms the active catalog entry has standing
+/// replaced by `with`'s, or taken out when `with` is `None`; `with`'s
+/// go at the end when no catalog entry is active.
 fn replace_entry(
     filter: &Filter,
     catalog: &[Entry],
-    with: Option<&str>,
-) -> String {
-    let at = active_entry(filter, catalog)
-        .map_or_else(Vec::new, |e| standing_terms(filter, e));
-    let with: Vec<String> = with.map(str::to_owned).into_iter().collect();
-    splice_words(filter, &at, &with)
+    with: Option<&Entry>,
+) -> Filter {
+    let at = active_entry(filter, catalog).map_or_default(|(_, at)| at);
+    filter.splice(&at, with.map_or_default(|e| e.filter.terms().to_vec()))
 }
 
-/// What picking `entry` writes into `filter`'s text: its own text in
-/// place of the terms the active catalog entry still has standing, or at
-/// the end when none is active; when `entry` is itself the active one,
-/// takes its standing terms out instead.
-fn pick_in_text(filter: &Filter, catalog: &[Entry], entry: &Entry) -> String {
+/// What picking `entry` makes of `filter`: its terms in place of those
+/// the active catalog entry has standing, or at the end when none is
+/// active; when `entry` is itself the active one, its terms taken out.
+fn pick_in_text(filter: &Filter, catalog: &[Entry], entry: &Entry) -> Filter {
     let active = active_entry(filter, catalog);
-    if active.is_some_and(|e| e.name == entry.name) {
-        replace_entry(filter, catalog, None)
+    let again = active.as_ref().is_some_and(|(e, _)| e.name == entry.name);
+    let with = if again {
+        Vec::new()
     } else {
-        replace_entry(filter, catalog, Some(entry.filter.text()))
-    }
+        entry.filter.terms().to_vec()
+    };
+    filter.splice(&active.map_or_default(|(_, at)| at), with)
 }
 
 impl Model {
-    /// Sets the filter text to `text`, when it parses; left as it is
-    /// otherwise, since every caller only ever writes text of its own
-    /// building, from terms already parsed.
-    pub(crate) fn try_set_filter(&mut self, text: &str) {
-        if let Ok(filter) = Filter::parse(text) {
-            self.set_filter(filter);
-        }
-    }
-
     /// Makes the filter that `start_filter` names the active one, as the
     /// filter text at launch, no change to take back.
     /// A name that no filter has is a warning.
@@ -281,12 +218,9 @@ impl Model {
     /// it is unset.
     pub(crate) fn show_start_filter(&mut self) {
         let name = self.deps.config.start_filter.clone();
-        let with = name.and_then(|n| {
-            named(&self.catalog, n.as_bytes())
-                .map(|e| e.filter.text().to_owned())
-        });
-        let text = replace_entry(&self.search, &self.catalog, with.as_deref());
-        self.try_set_filter(&text);
+        let with = name.and_then(|n| named(&self.catalog, n.as_bytes()));
+        let filter = replace_entry(&self.search, &self.catalog, with);
+        self.set_filter(filter);
         self.refresh();
     }
 
@@ -312,12 +246,15 @@ impl Model {
             self.shows.flip(what);
         } else if i == FILTERS {
             if let Some(picked) = named(&self.catalog, entry.name()) {
-                let text = pick_in_text(&self.search, &self.catalog, picked);
-                self.try_set_filter(&text);
+                let filter = pick_in_text(&self.search, &self.catalog, picked);
+                self.set_filter(filter);
             }
         } else if let Some(kind) = panel.kind {
-            let text = step_in_text(&self.search, kind, entry.name());
-            self.try_set_filter(&text);
+            let name = entry.name();
+            let filter = edit_in_text(&self.search, kind, |active| {
+                connective::step(active, name);
+            });
+            self.set_filter(filter);
         }
         self.rebuild_panels();
         self.scroll_panels();
@@ -367,12 +304,8 @@ impl Model {
         let Some(entry) = named(&self.catalog, name) else {
             return;
         };
-        let text = replace_entry(
-            &self.search,
-            &self.catalog,
-            Some(entry.filter.text()),
-        );
-        self.try_set_filter(&text);
+        let filter = replace_entry(&self.search, &self.catalog, Some(entry));
+        self.set_filter(filter);
         self.refresh();
     }
 
@@ -406,6 +339,6 @@ impl Model {
     /// is.
     pub(crate) fn derived_filter_entry(&self) -> Option<&[u8]> {
         active_entry(self.effective_filter(), &self.catalog)
-            .map(|e| e.name.as_bytes())
+            .map(|(e, _)| e.name.as_bytes())
     }
 }
