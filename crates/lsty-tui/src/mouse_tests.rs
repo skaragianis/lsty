@@ -501,7 +501,7 @@ fn a_click_on_a_name_steps_it_like_x() {
     let (_dir, mut m) = workdir_model(todo, config);
     m.update(Msg::Resize(100, 30));
     let chips = |m: &Model| -> Vec<String> {
-        m.chips().into_iter().map(|c| c.text).collect()
+        m.chips().into_iter().map(|c| c.text.to_owned()).collect()
     };
     click(&mut m, 3, 11);
     assert_eq!(chips(&m), ["@email"]);
@@ -641,7 +641,8 @@ fn a_reload_drops_a_press_on_a_name() {
         at,
         shift,
     }));
-    let chips: Vec<String> = m.chips().into_iter().map(|c| c.text).collect();
+    let chips: Vec<String> =
+        m.chips().into_iter().map(|c| c.text.to_owned()).collect();
     assert_eq!(chips, Vec::<String>::new());
 }
 
