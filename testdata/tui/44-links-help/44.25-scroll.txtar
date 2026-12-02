@@ -55,7 +55,7 @@ Done task
 │ │  Tasks                                                                   │ │
 │ │    t  Start or stop a task                                               │ │
 │ │    T  Mark a task won't do                                               │ │
-│ │    x , <Space>  Complete or reopen a task                                │ │
+│ │    x  Complete or reopen a task                                          │ │
 │ │    dd , <Del>  Delete a task                                             │ │
 │ │    yy  Copy a task                                                       │ │
 │ │    p  Paste below the cursor                                             │ │

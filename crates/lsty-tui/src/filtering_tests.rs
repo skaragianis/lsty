@@ -92,18 +92,13 @@ fn enter_in_a_panel_goes_to_the_list_and_changes_nothing() {
 }
 
 #[test]
-fn space_does_what_x_does_in_the_panels() {
+fn space_leaves_a_panel_entry_as_it_is() {
     for typed in ["<C-w>3", "<C-w>4", "<C-w>5"] {
         let (_dir, mut m) = workdir_model(LIST, plain());
         keys(&mut m, typed);
         let before = state(&m);
-        keys(&mut m, "x");
-        let by_x = state(&m);
-        assert_ne!(by_x, before, "{typed}");
-        let (_dir, mut m) = workdir_model(LIST, plain());
-        keys(&mut m, typed);
         keys(&mut m, "<Space>");
-        assert_eq!(state(&m), by_x, "{typed}");
+        assert_eq!(state(&m), before, "{typed}");
     }
 }
 
@@ -451,7 +446,7 @@ fn a_panel_pick_after_a_search_is_its_own_undo_step() {
     let (_dir, mut model) = home_and_phone();
     keys(&mut model, "/<C-u>+work milk<CR>");
     assert_eq!(model.search.text(), "+work milk");
-    keys(&mut model, "<C-w>3<Space>");
+    keys(&mut model, "<C-w>3x");
     assert_ne!(model.search.text(), "+work milk");
     keys(&mut model, "<C-l>");
     assert_eq!(model.search.text(), "+work milk");

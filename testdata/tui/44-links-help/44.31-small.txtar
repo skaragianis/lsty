@@ -20,7 +20,7 @@ Done task
 │ │    H  Go to the top row of the view                  │ │
 │ │    M  Go to the middle row of the view               │ │
 │ │    L  Go to the bottom row of the view               │ │
-│ │    x , <Space>  Select, exclude or deselect the entr…│ │
+│ │    x  Select, exclude or deselect the entry; turn a …│ │
 │ │    <CR>  Go to the list                              │ │
 │ │    h , <Left>  Collapse the tree node                │ │
 │ │    l , <Right>  Expand the tree node                 │ │

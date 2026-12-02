@@ -38,7 +38,7 @@ continues.";
 pub(super) const EXAMPLE: [&str; 9] = [
     "keys.toml:",
     "  [normal]",
-    "  toggle_complete = [\"x\", \"<Space>\", \"<leader>d\"]",
+    "  toggle_complete = [\"x\", \"<leader>d\"]",
     "  delete = [\"dd\", \"<Del>\"]",
     "  cycle_sort = []",
     "",

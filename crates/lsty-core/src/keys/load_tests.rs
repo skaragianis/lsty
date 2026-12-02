@@ -219,7 +219,7 @@ const ROWS: &[Row] = &[
         case: "28.12 default loses",
         text: "[normal]\ndelete = [\"x\"]",
         action: Action::ToggleComplete,
-        want: &["<Space>"],
+        want: &[],
         warnings: &[X_WARNING],
         ..BASE
     },
@@ -228,6 +228,13 @@ const ROWS: &[Row] = &[
         text: "[normal]\ndelete = [\"x\"]",
         want: &["x"],
         warnings: &[X_WARNING],
+        ..BASE
+    },
+    Row {
+        case: "a leader of <Space> hides no default",
+        text: "[normal]\ncycle_sort = [\"<leader>x\"]",
+        action: Action::CycleSort,
+        want: &["<leader>x"],
         ..BASE
     },
     Row {
@@ -473,9 +480,20 @@ const ROWS: &[Row] = &[
         text: "[panel]\ntoggle_entry = [\"3\"]",
         mode: Mode::Panel,
         action: Action::ToggleEntry,
-        want: &["x", "<Space>"],
+        want: &["x"],
         warnings: &[
             r#"[panel] toggle_entry: invalid key "3": starts with a digit"#,
+        ],
+        ..BASE
+    },
+    Row {
+        case: "28.12 panel leader conflicts with toggle_entry",
+        text: "[panel]\nfold = [\"<leader>\"]",
+        leader: "x",
+        mode: Mode::Panel,
+        action: Action::ToggleEntry,
+        warnings: &[
+            r#"[panel] "<leader>" is bound to toggle_entry and fold; fold wins"#,
         ],
         ..BASE
     },
@@ -529,17 +547,6 @@ fn merge_rows() {
             .collect();
         assert_eq!(warnings, want, "{}", row.case);
     }
-}
-
-#[test]
-fn panel_leader_conflicts_with_toggle_entry() {
-    let (keymap, warnings) =
-        load_text("[panel]\nfold = [\"<leader>\"]", false, "x");
-    let want = [keys_warning(
-        r#"[panel] "<leader>" is bound to toggle_entry and fold; fold wins"#,
-    )];
-    assert_eq!(warnings, want, "28.12");
-    assert_eq!(keymap.keys(Mode::Panel, Action::ToggleEntry), ["<Space>"]);
 }
 
 #[test]
@@ -741,10 +748,7 @@ fn the_detail_table_adds_to_the_normal_one() {
     assert_eq!(k.keys(Mode::Detail, Action::ToggleComplete), ["X"]);
     let k = done("[detail]\ntoggle_complete = [\"z\"]");
     assert_eq!(k.keys(Mode::Detail, Action::ToggleComplete), ["z"]);
-    assert_eq!(
-        k.keys(Mode::Normal, Action::ToggleComplete),
-        ["x", "<Space>"]
-    );
+    assert_eq!(k.keys(Mode::Normal, Action::ToggleComplete), ["x"]);
     let k = done("[detail]\ndelete = []");
     assert_eq!(k.keys(Mode::Detail, Action::Delete).len(), 0);
     assert_eq!(k.keys(Mode::Normal, Action::Delete), ["dd", "<Del>"]);

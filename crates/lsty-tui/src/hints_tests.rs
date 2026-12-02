@@ -172,7 +172,7 @@ fn undo_filter_shows_while_there_is_a_change_to_take_back() {
         // A panel pick after a search is one more step to undo.
         (
             "by hand",
-            "/+work<CR><C-w>3<Space><Esc>",
+            "/+work<CR><C-w>3x<Esc>",
             80,
             "<Esc> undo filter  x done",
         ),
