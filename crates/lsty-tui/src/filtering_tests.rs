@@ -138,6 +138,44 @@ fn a_saved_filter_with_a_built_in_name_takes_its_place() {
     let names: Vec<_> =
         model.catalog.iter().filter(|e| e.name == "Today").collect();
     assert_eq!(names.len(), 1);
+
+    // A saved filter holding a phrase matches by its parsed term, not by
+    // splitting the saved text on whitespace: the phrase has a space in
+    // it.
+    let config = Config {
+        filters: vec![ConfigFilter {
+            name: "Reach".to_owned(),
+            query: "\"call client\"".to_owned(),
+        }],
+        ..plain()
+    };
+    let (_dir, mut model) = workdir_model(LIST, config);
+    keys(&mut model, "/\"call client\"<CR>");
+    assert_eq!(model.derived_filter_entry(), Some(b"Reach".as_slice()));
+
+    // An overlapping built-in: `Upcoming` needs all three of its terms,
+    // so typing only one of them (`is:open`, which `Waiting` does not
+    // have either) marks no entry.
+    let (_dir, mut model) = workdir_model(LIST, plain());
+    keys(&mut model, "/is:open<CR>");
+    assert_eq!(model.derived_filter_entry(), None);
+
+    // A panel step that reshapes a picked entry's own terms unmarks it:
+    // `Urgent`'s `-@email` becomes `-@email|@phone`, which is no longer
+    // the term `Urgent` wrote.
+    let config = Config {
+        filters: vec![ConfigFilter {
+            name: "Urgent".to_owned(),
+            query: "pri:A|pri:B -@email".to_owned(),
+        }],
+        ..plain()
+    };
+    let (_dir, mut model) = workdir_model(LIST, config);
+    keys(&mut model, "<C-w>5Gx");
+    assert_eq!(model.derived_filter_entry(), Some(b"Urgent".as_slice()));
+    assert_eq!(model.search.text(), "pri:A|pri:B -@email");
+    keys(&mut model, "<C-w>4x");
+    assert_eq!(model.derived_filter_entry(), None);
 }
 
 #[test]
@@ -251,20 +289,29 @@ fn a_name_repeated_in_the_text_marks_more_than_once() {
 
 // A name the filter language cannot spell on its own (a `|`, a `"`, or a
 // byte that is not UTF-8) still filters by that exact name: a panel pick
-// writes it quoted, and picking it again takes it out again.
+// writes it quoted, and marking the picked entry again negates it, then
+// takes it out.
 #[test]
 fn a_name_the_filter_language_cannot_spell_filters_as_it_is() {
-    const CASES: [(&[u8], &str); 3] = [
-        (b"A +a|b\n", "+\"a|b\""),
-        (b"A +a\"b\n", "+\"a\\\"b\""),
-        (b"A +caf\xe9\n", "+\"caf\\xe9\""),
+    const FILE: &[u8] = b"X +a|b\nY +a\nZ +b\nW +a\"b\nV +caf\xe9\n";
+    // The project panel lists names in byte order: a, a"b, a|b, b, caf.
+    // `nav` steps the cursor down from the first entry to the one named.
+    const CASES: [(&str, &str, u32); 3] = [
+        ("jj", "+\"a|b\"", 1),
+        ("j", "+\"a\\\"b\"", 4),
+        ("jjjj", "+\"caf\\xe9\"", 5),
     ];
-    for (raw, want) in CASES {
-        let dir = workdir(raw);
+    for (nav, want, row) in CASES {
+        let dir = workdir(FILE);
         let mut model = started(deps(dir.path(), alone()));
-        keys(&mut model, "<C-w>3<Space>");
+        settled(&mut model, &format!("<C-w>3{nav}x"));
         assert_eq!(model.search.text(), want, "{want}");
-        assert_eq!(nrs(&model), [1], "{want}");
+        assert_eq!(nrs(&model), [row], "{want}");
+        settled(&mut model, "x");
+        assert_eq!(model.search.text(), format!("-{want}"), "{want}");
+        settled(&mut model, "x");
+        assert_eq!(model.search.text(), "", "{want}");
+        assert_eq!(nrs(&model), [1, 2, 3, 4, 5], "{want}");
     }
 }
 
@@ -317,13 +364,15 @@ fn home_and_phone() -> (TempDir, Model) {
 
 #[test]
 fn the_filter_text_stays_as_typed_and_undo_takes_it_all_back() {
-    const SHAPES: [&str; 6] = [
+    const SHAPES: [&str; 8] = [
         "+home",
         "-+work|+home",
         "-+home +work|+work.acme",
         "+work|+home -+work.acme",
         "-@phone +work|+home",
         "@phone|@email +work",
+        "-+\"a|b\"",
+        "+x|+\"a|b\"",
     ];
     for typed in SHAPES {
         let (_dir, mut model) = workdir_model(LIST, alone());
@@ -483,6 +532,9 @@ fn an_active_name_that_leaves_the_file_leaves_the_panel_with_its_filter() {
         assert_eq!(model.rows.len(), 2);
         let text = screen(&model, 80, 24).join("\n");
         assert!(!text.contains(drawn) && !text.contains("0/0"), "{text}");
+        assert_eq!(model.search.text(), "", "{name}");
+        keys(&mut model, "<Esc>");
+        assert_eq!(model.search.text(), format!("{sigil}{name}"), "{name}");
     }
 }
 
