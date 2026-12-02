@@ -483,15 +483,15 @@ fn undo_steps_back_through_each_filter_change_in_turn() {
     assert_eq!(model.search.text(), "+work");
     keys(&mut model, "<Esc>");
     assert_eq!(model.search.text(), "+home @phone");
-    // Undoing past the cap on how many steps it keeps stops at the oldest
-    // one still held, not at the state before any of them.
-    for n in 0..150 {
-        model.set_filter(Filter::parse(&format!("+f{n}")).unwrap());
-    }
-    for _ in 0..200 {
-        model.undo_filter();
-    }
-    assert_eq!(model.search.text(), "+f49");
+    // Undo keeps the last 100 steps: with 100 held, one more change drops
+    // the oldest, and undoing past the rest stops at the oldest still held.
+    model.filter_undo = (0..100)
+        .map(|n| Filter::parse(&format!("+f{n}")).unwrap())
+        .collect();
+    keys(&mut model, "/<C-u>+x<CR>");
+    keys(&mut model, &"<Esc>".repeat(101));
+    let top = screen(&model, 80, 24)[0].clone();
+    assert!(top.starts_with("┌[1]─+f1─"), "{top}");
 }
 
 #[test]
