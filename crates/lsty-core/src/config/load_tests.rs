@@ -647,6 +647,13 @@ const VALUES: &[ValueRow] = &[
         1,
     ),
     ("07.16 valid days", "upcoming_days = 14", upcoming, "14", 0),
+    (
+        "07.16 too many days",
+        "upcoming_days = 10000",
+        upcoming,
+        "7",
+        1,
+    ),
     ("negative width", "sidebar_min_width = -1", sidebar, "80", 1),
     ("float width", "detail_min_width = 1.5", detail, "120", 1),
     ("zero rows", "list_rows = 0", list_rows, "3", 1),
@@ -789,7 +796,7 @@ fn warning_formats_for_stderr() {
 fn value(text: &str) -> Value {
     match text {
         "true" => Value::Bool(true),
-        "0" => Value::Int(0),
+        _ if let Ok(n) = text.parse::<i64>() => Value::Int(n),
         _ if text.starts_with('[') => Value::List(
             text.trim_matches(|c| c == '[' || c == ']')
                 .split(", ")
@@ -823,6 +830,12 @@ const SETS: &[SetRow] = &[
         "upcoming_days",
         "0",
         &["upcoming_days: 0 must be 1 or more"],
+    ),
+    (
+        "too large",
+        "upcoming_days",
+        "10000",
+        &["upcoming_days: 10000 must be 1 to 9999"],
     ),
     (
         "choice",

@@ -3,10 +3,10 @@ use std::cmp::Ordering;
 use jiff::Timestamp;
 
 use super::model::{
-    Alt, Category, Context, Field, Op, Query, StateTest, Term, Test, When,
+    Alt, Category, Context, Field, Op, Query, StateTest, Term, Test,
 };
 use crate::{
-    dates::Date,
+    dates::{Date, Fuzzy},
     list::{Snapshot, State, Task},
     todotxt::{Kind, Line, is_single_valued, name_has_prefix},
 };
@@ -95,7 +95,7 @@ impl Alt {
             Test::Priority { lo, hi } => in_priority(line, *lo, *hi),
             Test::HasDate(field) => field_date(*field, subject).is_some(),
             Test::Date { field, op, when } => {
-                compare(*field, *op, when, subject)
+                compare(*field, *op, *when, subject)
             }
         }
     }
@@ -179,22 +179,16 @@ fn instant_date(at: Timestamp, subject: &Subject<'_>) -> Have {
 
 /// How `have` stands to the date `when` names today, or `None` when
 /// that date does not exist.
-fn order(have: Have, when: &When, today: Date) -> Option<Ordering> {
-    let want = match when {
-        When::DaysAhead(_) => today,
-        When::Fuzzy(fuzzy) => fuzzy.on(today)?,
-    };
-    Some(match (have, when) {
-        (Have::Before, _) => Ordering::Less,
-        (Have::After, _) => Ordering::Greater,
-        (Have::On(date), When::DaysAhead(n)) => {
-            i128::from(today.days_until(date)).cmp(&i128::from(*n))
-        }
-        (Have::On(date), When::Fuzzy(_)) => date.cmp(&want),
+fn order(have: Have, when: Fuzzy, today: Date) -> Option<Ordering> {
+    let want = when.on(today)?;
+    Some(match have {
+        Have::Before => Ordering::Less,
+        Have::After => Ordering::Greater,
+        Have::On(date) => date.cmp(&want),
     })
 }
 
-fn compare(field: Field, op: Op, when: &When, subject: &Subject<'_>) -> bool {
+fn compare(field: Field, op: Op, when: Fuzzy, subject: &Subject<'_>) -> bool {
     let Some(have) = field_date(field, subject) else {
         return false;
     };

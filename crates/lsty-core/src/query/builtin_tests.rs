@@ -33,26 +33,14 @@ const ROWS: &[(&str, &str, bool)] = &[
     ("Won't do", "X wontdo:true", false),
 ];
 
-/// The narrowing filter called `name`.
+/// The narrowing filter called `name`, parsed from its text.
 fn builtin(name: &str, days: u64) -> Query {
     let all = Query::builtins(days);
-    all.into_iter()
-        .find_map(|(n, _, q)| (n == name).then_some(q))
-        .expect(name)
-}
-
-#[test]
-fn a_builtins_text_parses_to_its_own_query() {
-    // Upcoming is built straight from `upcoming_days`, which has no
-    // digit limit, where its text's `+<days>d` offset does: its own test
-    // (`upcoming_takes_a_window_of_any_length`) covers it instead.
-    for (name, text, query) in Query::builtins(7) {
-        if name == "Upcoming" {
-            continue;
-        }
-        let parsed = Query::parse(&text).unwrap();
-        assert_eq!(format!("{parsed:?}"), format!("{query:?}"), "{name}");
-    }
+    let text = all
+        .into_iter()
+        .find_map(|(n, t)| (n == name).then_some(t))
+        .expect(name);
+    Query::parse(&text).expect(name)
 }
 
 #[test]
@@ -85,11 +73,9 @@ fn upcoming_follows_the_window() {
 }
 
 #[test]
-fn upcoming_takes_a_window_of_any_length() {
-    for days in [10_000, 99_999, u64::MAX] {
-        let q = builtin("Upcoming", days);
-        assert!(hits(&q, "X due:2026-10-01"), "{days}");
-        assert!(!hits(&q, "X"), "{days}");
-        assert!(!hits(&q, "X due:2026-09-28"), "{days}");
-    }
+fn upcoming_takes_a_window_up_to_the_filter_languages_limit() {
+    let q = builtin("Upcoming", 9999);
+    assert!(hits(&q, "X due:2026-10-01"));
+    assert!(!hits(&q, "X"));
+    assert!(!hits(&q, "X due:2026-09-28"));
 }

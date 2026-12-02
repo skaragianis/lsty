@@ -97,11 +97,11 @@ pub(super) enum Test {
     },
     /// The task has a valid date in the field.
     HasDate(Field),
-    /// The field's date compared with a date that is resolved late.
+    /// The field's date compared with a fuzzy date, resolved late.
     Date {
         field: Field,
         op: Op,
-        when: When,
+        when: Fuzzy,
     },
 }
 
@@ -145,13 +145,4 @@ pub(super) enum Op {
     Gt,
     Ge,
     Eq,
-}
-
-/// The date a comparison is made against.
-#[derive(Clone, Debug)]
-pub(super) enum When {
-    /// A fuzzy date, placed against today at evaluation.
-    Fuzzy(Fuzzy),
-    /// This many days after today, however far that is.
-    DaysAhead(u64),
 }

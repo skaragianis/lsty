@@ -69,7 +69,7 @@ pub(crate) fn catalog(config: &Config) -> (Vec<Entry>, Vec<Warning>) {
     let builtins = Query::builtins(config.upcoming_days);
     let mut entries: Vec<Entry> = builtins
         .iter()
-        .map(|(name, text, _)| {
+        .map(|(name, text)| {
             let own = saved.iter().rev().find(|(n, _)| n == name);
             Entry {
                 name: (*name).to_owned(),
@@ -79,7 +79,7 @@ pub(crate) fn catalog(config: &Config) -> (Vec<Entry>, Vec<Warning>) {
         .collect();
     let kept = saved
         .into_iter()
-        .filter(|(n, _)| !builtins.iter().any(|(b, ..)| b == n));
+        .filter(|(n, _)| !builtins.iter().any(|(b, _)| b == n));
     entries.extend(kept.map(|(name, text)| Entry {
         name: name.to_owned(),
         text: text.to_owned(),

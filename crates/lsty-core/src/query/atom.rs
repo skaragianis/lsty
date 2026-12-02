@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use super::{
-    model::{Alt, Category, Field, Op, StateTest, Test, When, Word},
+    model::{Alt, Category, Field, Op, StateTest, Test, Word},
     parse::invalid,
 };
 use crate::{
@@ -294,6 +294,6 @@ fn date(text: &str, field: Field, form: &str) -> Result<Alt, Error> {
     Ok(Alt::new(Test::Date {
         field,
         op,
-        when: When::Fuzzy(fuzzy),
+        when: fuzzy,
     }))
 }
