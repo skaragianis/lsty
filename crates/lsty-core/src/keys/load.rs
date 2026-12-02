@@ -315,11 +315,8 @@ fn resolve_conflicts(
     }
 }
 
-/// Whether `text` came to `action` later than users could bind it (the
-/// arrows and `<C-a>`/`<C-x>` of the priority, `<C-y>`/`<C-e>` of the
-/// popup, `<C-w>w`/`<C-w>W`/`<C-w>p`/`<C-w>o` of the window keys, `o`/`O`
-/// and `gv` of a selection, `?`/`<F1>` of the help newly in VISUAL): losing
-/// it is no news.
+/// Whether `text` came to `action` after users could bind it: losing it is
+/// no news.
 fn late(mode: Mode, action: Action, text: &str) -> bool {
     matches!(
         (action, text),
@@ -327,13 +324,14 @@ fn late(mode: Mode, action: Action, text: &str) -> bool {
             Action::CyclePriority | Action::CyclePriorityBack,
             "<Left>" | "<Right>" | "<C-a>" | "<C-x>"
         ) | (Action::Accept, "<C-y>")
-            | (Action::Close, "<C-e>")
+            | (Action::Close, "<C-e>" | "<C-g>")
             | (Action::FocusNext, "<C-w>w")
             | (Action::FocusPrev, "<C-w>W")
             | (Action::FocusLast, "<C-w>p")
             | (Action::ToggleWindowOnly, "<C-w>o")
             | (Action::SwapVisual, "o" | "O")
             | (Action::ReselectVisual, "gv")
+            | (Action::Cancel, "<C-g>")
     ) || (mode == Mode::Visual
         && action == Action::Help
         && matches!(text, "?" | "<F1>"))

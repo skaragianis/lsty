@@ -31,7 +31,7 @@ Three
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  sort(manual)  blocks Two  <CR> commit  <C-w> del word  <C-u> del to start        2|4│1|0  9.9.9
+ I  sort(manual)  blocks Two  <CR> commit  <C-g> cancel  <C-w> del word              2|4│1|0  9.9.9
 -- a-fg --
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
 E.mm...ttt....................................................................................iiii.E
@@ -42,7 +42,7 @@ E...............................................................................
 E..................................................................................................E
 E..................................................................................................E
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-III.mmmmmmmmmmmm..tttttttttt..kkkk.yyyyyy..DDDDD.DDDDDDDD..DDDDD.DDDDDDDDDDDD.......IIIIIIIII.mmmmm.
+III.mmmmmmmmmmmm..tttttttttt..kkkk.yyyyyy..kkkkk.yyyyyy..DDDDD.DDDDDDDD.............IIIIIIIII.mmmmm.
 -- a-cursor --
 │  2                                                                                               │
      ^

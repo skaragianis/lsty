@@ -10,7 +10,7 @@ use crate::{
     msg::Msg,
     test_util::{
         alone, deps, keys, press, reload, started, todo_of, workdir,
-        workdir_cancelling,
+        workdir_model,
     },
 };
 
@@ -61,7 +61,7 @@ fn a_field_whose_line_changed_refuses_then_drops_on_esc() {
             ("twin", LINE_TWIN, true, "<CR>", "<Esc>"),
             ("first Esc", LINE_CHANGED, true, "<Esc>", "<Esc>"),
             ("first C-c", LINE_CHANGED, true, "<C-c>", "<C-c>"),
-            ("cancel", LINE_CHANGED, true, "<C-x>", "<C-x>"),
+            ("cancel", LINE_CHANGED, true, "<C-g>", "<C-g>"),
             (
                 "popup",
                 LINE_CHANGED,
@@ -73,7 +73,7 @@ fn a_field_whose_line_changed_refuses_then_drops_on_esc() {
             ("not read Esc", LINE_CHANGED, false, "<Esc>", "<C-c>"),
         ] {
             let name = format!("{start} {name}");
-            let (dir, mut model) = workdir_cancelling(LIST, alone());
+            let (dir, mut model) = workdir_model(LIST, alone());
             keys(&mut model, start);
             if read {
                 outside(&mut model, dir.path(), disk);
@@ -114,15 +114,15 @@ fn a_draft_that_equals_the_base_writes_nothing() {
 // changed.
 #[test]
 fn a_cancelled_draft_comes_back_only_to_its_own_line() {
-    let (dir, mut model) = workdir_cancelling(LIST, alone());
-    keys(&mut model, "jA more<C-x>");
+    let (dir, mut model) = workdir_model(LIST, alone());
+    keys(&mut model, "jA more<C-g>");
     outside(&mut model, dir.path(), &format!("N\n{LIST}"));
     keys(&mut model, "u<CR>");
     let want = "N\nTop\n(A) 2026-09-20 Call client +work more id:c1\nEnd\n";
     assert_eq!(todo_of(dir.path()), want);
 
-    let (dir, mut model) = workdir_cancelling(LIST, alone());
-    keys(&mut model, "jA more<C-x>");
+    let (dir, mut model) = workdir_model(LIST, alone());
+    keys(&mut model, "jA more<C-g>");
     outside(&mut model, dir.path(), LINE_CHANGED);
     keys(&mut model, "u");
     assert!(model.edit.is_none());

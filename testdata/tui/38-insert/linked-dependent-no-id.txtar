@@ -30,7 +30,7 @@ Three
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  sort(manual)  <CR> commit  <C-w> del word  <C-u> del to start                    3|4│1|9  9.9.9
+ I  sort(manual)  <CR> commit  <C-g> cancel  <C-w> del word  <C-u> del to start      3|4│1|9  9.9.9
 -- a-cursor --
 │  3  dep:t001                                                                                     │
      ^

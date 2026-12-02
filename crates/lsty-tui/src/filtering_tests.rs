@@ -231,16 +231,18 @@ fn the_search_narrows_while_typing_and_enter_keeps_it() {
 }
 
 #[test]
-fn escape_goes_back_to_the_search_that_was_kept() {
-    let (_dir, mut model) = workdir_model(LIST, alone());
-    keys(&mut model, "/inv<CR>/zzz");
-    assert_eq!(nrs(&model), [] as [u32; 0]);
-    keys(&mut model, "<Esc>");
-    assert_eq!(model.search.text(), "inv");
-    assert_eq!(nrs(&model), [2]);
-    keys(&mut model, "/<C-u><CR>");
-    assert_eq!(model.search.text(), "");
-    assert_eq!(nrs(&model), [1, 2, 4]);
+fn escape_or_c_g_goes_back_to_the_search_that_was_kept() {
+    for cancel in ["<Esc>", "<C-g>"] {
+        let (_dir, mut model) = workdir_model(LIST, alone());
+        keys(&mut model, "/inv<CR>/zzz");
+        assert_eq!(nrs(&model), [] as [u32; 0], "{cancel}");
+        keys(&mut model, cancel);
+        assert_eq!(model.search.text(), "inv", "{cancel}");
+        assert_eq!(nrs(&model), [2], "{cancel}");
+        keys(&mut model, "/<C-u><CR>");
+        assert_eq!(model.search.text(), "", "{cancel}");
+        assert_eq!(nrs(&model), [1, 2, 4], "{cancel}");
+    }
 }
 
 #[test]

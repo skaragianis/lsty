@@ -38,7 +38,7 @@ C +work @phone
 │ [x] Done    ││                                                                                   │
 │ [ ] Later   ││                                                                                   │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- I  sort(manual)  <CR> commit  <C-w> del word  <C-u> del to start                    2|3│1|6  9.9.9
+ I  sort(manual)  <CR> commit  <C-g> cancel  <C-w> del word  <C-u> del to start      2|3│1|6  9.9.9
 -- b-cursor --
 │=+work    2/2││  2  +work                                                                         │
                     ^

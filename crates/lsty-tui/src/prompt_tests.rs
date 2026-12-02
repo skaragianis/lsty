@@ -108,13 +108,15 @@ fn the_cursor_sits_after_the_label_and_the_text() {
 }
 
 #[test]
-fn escape_closes_the_prompt_and_writes_nothing() {
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "gtx<Esc>");
-    assert!(model.line.is_none());
-    assert_eq!(model.mode().as_str(), "normal");
-    assert_eq!(todo_of(dir.path()), LIST);
+fn escape_or_c_g_closes_the_prompt_and_writes_nothing() {
+    for cancel in ["<Esc>", "<C-g>"] {
+        let dir = workdir(LIST);
+        let mut model = model_of(dir.path());
+        keys(&mut model, &format!("gtx{cancel}"));
+        assert!(model.line.is_none(), "{cancel}");
+        assert_eq!(model.mode().as_str(), "normal", "{cancel}");
+        assert_eq!(todo_of(dir.path()), LIST, "{cancel}");
+    }
 }
 
 #[test]

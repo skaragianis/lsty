@@ -240,9 +240,12 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "an arrow or <C-x> taken from the priority is no conflict",
+        case: "a late default the user takes is no conflict",
         text: "[normal]\nyank = [\"<Left>\", \"<C-x>\", \"<C-w>w\", \"<C-w>W\", \"<C-w>p\", \"<C-w>o\", \"gv\"]\n\
-               [visual]\nyank = [\"o\", \"O\", \"?\", \"<F1>\"]",
+               [visual]\nyank = [\"o\", \"O\", \"?\", \"<F1>\"]\n\
+               [insert]\ncommit = [\"<C-g>\"]\n\
+               [command]\nexecute = [\"<C-g>\"]\n\
+               [completion]\naccept = [\"<C-g>\"]",
         action: Action::CyclePriorityBack,
         ..BASE
     },

@@ -182,7 +182,7 @@ fn a_set_word_that_is_refused_changes_nothing() {
         "{}",
         status(&model)
     );
-    keys(&mut model, "<Esc>");
+    keys(&mut model, "<C-g>");
     line(&mut model, "set start_filter=Nope");
     assert!(above(&model).contains("start_filter: no filter \"Nope\""));
     assert!(model.derived_filter_entry().is_none());

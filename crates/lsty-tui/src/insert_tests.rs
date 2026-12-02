@@ -15,7 +15,7 @@ use crate::{
     msg::Msg,
     test_util::{
         alone, deps, held_lock, keys, press, reload, screen, settled, started,
-        todo_of, workdir, workdir_cancelling, workdir_model,
+        todo_of, workdir, workdir_model,
     },
 };
 
@@ -143,8 +143,8 @@ fn a_new_task_with_only_spaces_is_not_created() {
 // 38.34 and 38.35: the draft comes back with `u`, once.
 #[test]
 fn u_brings_a_discarded_draft_back_once() {
-    let (dir, mut model) = workdir_cancelling(LIST, alone());
-    keys(&mut model, "izzz<C-x>");
+    let (dir, mut model) = workdir_model(LIST, alone());
+    keys(&mut model, "izzz<C-g>");
     assert_eq!(model.message.text(), Some("edit discarded — u restores"));
     press(&mut model, "u");
     assert!(model.cursor_at().is_some());
@@ -159,8 +159,8 @@ fn u_brings_a_discarded_draft_back_once() {
 // 38.35: the task is gone when `u` brings the draft back.
 #[test]
 fn a_kept_draft_of_a_deleted_task_says_so() {
-    let (dir, mut model) = workdir_cancelling(LIST, alone());
-    keys(&mut model, "izzz<C-x>");
+    let (dir, mut model) = workdir_model(LIST, alone());
+    keys(&mut model, "izzz<C-g>");
     fs::write(dir.path().join("todo.txt"), "Call\n").unwrap();
     reload(&mut model);
     keys(&mut model, ":undo<CR>");

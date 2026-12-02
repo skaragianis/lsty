@@ -47,4 +47,4 @@ x 2026-09-03 Pitch +work.acme
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  sort(manual)  <CR> commit  <C-w> del word  <C-u> del to start                  5|5│17|16  9.9.9
+ I  sort(manual)  <CR> commit  <C-g> cancel  <C-w> del word  <C-u> del to start    5|5│17|16  9.9.9

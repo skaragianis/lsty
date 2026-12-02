@@ -150,21 +150,21 @@ const VISUAL: &[Entry] = moving![
 
 const INSERT: &[Entry] = editing![
     (Action::Commit, &["<CR>", "<Esc>", "<C-c>"]),
-    (Action::Cancel, &[]),
+    (Action::Cancel, &["<C-g>"]),
     (Action::CursorRowUp, &["<Up>"]),
     (Action::CursorRowDown, &["<Down>"]),
 ];
 
 const COMPLETION: &[Entry] = &[
     (Action::Accept, &["<Tab>", "<CR>", "<C-y>"]),
-    (Action::Close, &["<Esc>", "<C-c>", "<C-e>"]),
+    (Action::Close, &["<Esc>", "<C-c>", "<C-e>", "<C-g>"]),
     (Action::Next, &["<C-n>", "<Down>"]),
     (Action::Prev, &["<C-p>", "<Up>"]),
 ];
 
 const COMMAND: &[Entry] = editing![
     (Action::Execute, &["<CR>"]),
-    (Action::Cancel, &["<Esc>", "<C-c>"]),
+    (Action::Cancel, &["<Esc>", "<C-c>", "<C-g>"]),
     (Action::CompleteNext, &["<Tab>"]),
     (Action::CompletePrev, &["<S-Tab>"]),
     (Action::HistoryPrev, &["<Up>", "<C-p>"]),
