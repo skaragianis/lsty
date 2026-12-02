@@ -106,11 +106,10 @@ fn edit_in_text(
 /// term that holds it, in place: a term left with no name goes, and
 /// every other term stays where it was typed.
 pub(crate) fn drop_in_place(
-    filter: &Filter,
+    mut filter: Filter,
     kind: Kind,
     stale: &[Vec<u8>],
 ) -> Filter {
-    let mut filter = filter.clone();
     for i in (0..filter.terms().len()).rev() {
         let (_, mut names) = connective::written(&filter.terms()[i..=i], kind);
         let held = names.len();
