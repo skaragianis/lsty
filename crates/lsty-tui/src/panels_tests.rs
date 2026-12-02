@@ -177,10 +177,19 @@ fn an_overlay_opened_by_focus_closes_with_the_focus() {
     keys(&mut m, "<C-w>5<Tab>");
     assert_eq!(m.focus, Focus::List);
     assert!(!m.sidebar_shown());
-    keys(&mut m, "gs");
+    keys(&mut m, "zs");
     assert!(m.overlay);
     m.update(Msg::Resize(100, 24));
     assert!(!m.overlay && m.docked(), "docked once there is room");
+}
+
+#[test]
+fn gi_and_gs_leave_the_layout_as_it_is() {
+    let (_dir, mut m) = model(plain(), (130, 30), LIST);
+    let (place, sidebar) = (place_letter(&m), m.sidebar_shown());
+    keys(&mut m, "gigs");
+    assert_eq!(place_letter(&m), place);
+    assert_eq!(m.sidebar_shown(), sidebar);
 }
 
 #[test]
@@ -324,7 +333,7 @@ fn place_letter(m: &Model) -> char {
 }
 
 /// (what, `detail_position`, size, steps, the place at the start and
-/// after each step): a step is a `gi` (`None`) or a resize
+/// after each step): a step is a `zi` (`None`) or a resize
 type Place = (
     &'static str,
     DetailPosition,
@@ -332,36 +341,36 @@ type Place = (
     &'static [Option<(u16, u16)>],
     &'static str,
 );
-const GI: Option<(u16, u16)> = None;
+const ZI: Option<(u16, u16)> = None;
 const NARROW: Option<(u16, u16)> = Some((100, 30));
 const WIDE: Option<(u16, u16)> = Some((130, 30));
 const TINY: Option<(u16, u16)> = Some((60, 6));
 const PLACES: [Place; 11] = [
-    ("wide", Right, (130, 30), &[GI; 4], "RB-RB"),
+    ("wide", Right, (130, 30), &[ZI; 4], "RB-RB"),
     (
         "narrow: right is skipped",
         Right,
         (100, 30),
-        &[GI; 4],
+        &[ZI; 4],
         "B-B-B",
     ),
-    ("too short for any place", Right, (60, 6), &[GI; 4], "-----"),
+    ("too short for any place", Right, (60, 6), &[ZI; 4], "-----"),
     (
         "too short for below, right first",
         Right,
         (130, 6),
-        &[GI; 4],
+        &[ZI; 4],
         "R-R-R",
     ),
     (
         "too short for below, bottom first",
         Bottom,
         (130, 6),
-        &[GI; 4],
+        &[ZI; 4],
         "-R-R-",
     ),
-    ("bottom first, wide", Bottom, (130, 30), &[GI; 4], "BR-BR"),
-    ("bottom first, narrow", Bottom, (100, 30), &[GI; 4], "B-B-B"),
+    ("bottom first, wide", Bottom, (130, 30), &[ZI; 4], "BR-BR"),
+    ("bottom first, narrow", Bottom, (100, 30), &[ZI; 4], "B-B-B"),
     (
         "right falls to below and back",
         Right,
@@ -373,7 +382,7 @@ const PLACES: [Place; 11] = [
         "below stays below",
         Right,
         (130, 30),
-        &[GI, NARROW, WIDE, TINY],
+        &[ZI, NARROW, WIDE, TINY],
         "RBBB-",
     ),
     (
@@ -387,13 +396,13 @@ const PLACES: [Place; 11] = [
         "chosen right falls to below",
         Bottom,
         (130, 30),
-        &[GI, NARROW, WIDE, TINY],
+        &[ZI, NARROW, WIDE, TINY],
         "BRBR-",
     ),
 ];
 
 #[test]
-fn gi_cycles_the_detail_panel_and_a_resize_keeps_the_place_while_it_fits() {
+fn zi_cycles_the_detail_panel_and_a_resize_keeps_the_place_while_it_fits() {
     for (what, position, size, steps, want) in PLACES {
         let config = Config {
             detail_position: position,
@@ -405,7 +414,7 @@ fn gi_cycles_the_detail_panel_and_a_resize_keeps_the_place_while_it_fits() {
         for step in steps {
             match step {
                 None => {
-                    keys(&mut m, "gi");
+                    keys(&mut m, "zi");
                 }
                 Some((w, h)) => {
                     m.update(Msg::Resize(*w, *h));
@@ -425,7 +434,7 @@ fn gi_cycles_the_detail_panel_and_a_resize_keeps_the_place_while_it_fits() {
     fs::write(themes.join("mine.toml"), theme)
         .unwrap_or_else(|e| panic!("{e}"));
     m.show_theme("mine");
-    keys(&mut m, "<C-w>2gi");
+    keys(&mut m, "<C-w>2zi");
     assert_eq!(m.focus, Focus::Detail);
     let mut buf = Buffer::empty(Rect::new(0, 0, 130, 20));
     m.draw(&mut buf);

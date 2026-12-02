@@ -268,7 +268,7 @@ const REFUSED: &[Aimed] = &[
     ("Alpha\nB\n", "dd", ALPHA_TAGGED, "tagged"),
     (
         "Alpha\nB\n",
-        "gi<C-w>2x",
+        "zi<C-w>2x",
         ALPHA_TAGGED,
         "from the detail panel",
     ),
@@ -310,7 +310,7 @@ const WRITTEN: &[Aimed] = &[
     ("Alpha\n", "x", "New\nAlpha\n", "New\n{D}Alpha\n"),
     ("Alpha\n", "x", "Alpha\r\n", "{D}Alpha\r\n"),
     ("Alpha\n", ":do 1<CR>", "New\nAlpha\n", "New\n{D}Alpha\n"),
-    ("Alpha\n", "gi<C-w>2x", "New\nAlpha\n", "New\n{D}Alpha\n"),
+    ("Alpha\n", "zi<C-w>2x", "New\nAlpha\n", "New\n{D}Alpha\n"),
     ("Z\nA\nB\n", "jx", "A\nB\n", "{D}A\nB\n"),
     (
         "caf\u{e9} A\n",

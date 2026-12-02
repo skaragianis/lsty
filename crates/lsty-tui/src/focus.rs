@@ -224,7 +224,7 @@ impl Model {
         self.relayout();
     }
 
-    /// `gs`: hides the sidebar, or shows it beside the list, or over it
+    /// `zs`: hides the sidebar, or shows it beside the list, or over it
     /// where it does not fit.
     pub(crate) fn toggle_sidebar(&mut self) {
         if self.sidebar_shown() {
@@ -238,7 +238,7 @@ impl Model {
         self.relayout();
     }
 
-    /// `gi`: moves the detail panel from the place it is drawn at to the
+    /// `zi`: moves the detail panel from the place it is drawn at to the
     /// next one that has room, starting at `detail_position` and ending
     /// hidden.
     pub(crate) fn toggle_detail(&mut self) {
