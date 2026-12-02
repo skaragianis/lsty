@@ -12,8 +12,8 @@ use lsty_core::{
     case::lower,
     errs::{self, Nr, Source},
     list::{Snapshot, Task, TaskId},
-    query::{is_upper, sigil, split_sigil, write_name},
-    todotxt::{FileLink, Kind, Line},
+    query::{is_upper, split_sigil, write_name},
+    todotxt::{FileLink, Kind, Line, sigil},
 };
 
 use crate::{

@@ -1,5 +1,24 @@
+use super::{Kind, Line};
+
 /// What separates the parts of a name.
 pub const SEPARATORS: [char; 2] = ['.', '/'];
+
+/// What a project or context of `kind` opens with.
+pub const fn sigil(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Context => "@",
+        Kind::Project | Kind::Word | Kind::Tag => "+",
+    }
+}
+
+/// Whether a task can hold `name` as a project or context of `kind`: the
+/// word that writes it, alone on a line, reads back as that one name.
+pub fn holds_name(kind: Kind, name: &[u8]) -> bool {
+    let line = Line::parse([sigil(kind).as_bytes(), name].concat());
+    !name.contains(&b'\n')
+        && matches!(&line.tokens().collect::<Vec<_>>()[..],
+            [t] if t.kind == kind && t.value == name)
+}
 
 /// `name` without the sentence marks that end it: a project or context
 /// name once the punctuation that ends a sentence or a list is off it.

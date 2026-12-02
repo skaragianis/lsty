@@ -43,6 +43,9 @@ const BAD: &[&str] = &[
     "+\"a b\"",
     "@\"x\ty\"",
     "+\"a\nb\"",
+    "+\"a.\"",
+    "+\"a)\"",
+    "+\"a+b\"",
 ];
 
 #[test]
@@ -174,7 +177,7 @@ fn an_argument_parses_as_the_same_term_in_a_filter() {
 
 #[test]
 fn a_bad_argument_is_an_error() {
-    for arg in ["", "-", "is:x"] {
+    for arg in ["", "-", "is:x", "+\"a.\""] {
         let err = Query::parse_args(&[arg]).expect_err(arg);
         assert_eq!(err.code(), Code::InvalidValue, "{arg}");
     }

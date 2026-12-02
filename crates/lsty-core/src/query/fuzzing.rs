@@ -10,7 +10,7 @@ use crate::{
         Params, Snapshot,
         test_util::{params, snapshot_of},
     },
-    todotxt::{Kind, is_gap},
+    todotxt::{Kind, holds_name},
 };
 
 const LINE: &[u8] =
@@ -65,15 +65,23 @@ fn snapshot() -> &'static (Snapshot, Params) {
 ///
 /// When the property fails.
 pub fn query_property(data: &[u8]) {
-    // A name a task can hold: no space, tab or line break in it.
-    let name = |b: &u8| !is_gap(*b) && *b != b'\n';
-    if !data.is_empty() && data.iter().all(name) {
+    if !data.is_empty() {
         let written = write_name(Kind::Project, data);
-        let parsed = Query::parse(&written).ok().and_then(|q| {
+        let parsed = Query::parse(&written).map(|q| {
             let (negated, names) = q.names_of(Kind::Project)?;
             Some((negated, names.into_iter().map(<[u8]>::to_vec).collect()))
         });
-        assert_eq!(parsed, Some((false, vec![data.to_vec()])));
+        if holds_name(Kind::Project, data) {
+            assert_eq!(
+                parsed.ok().flatten(),
+                Some((false, vec![data.to_vec()]))
+            );
+        } else {
+            assert!(
+                parsed.is_err(),
+                "{written} names nothing a task can hold"
+            );
+        }
     }
     let Ok(text) = std::str::from_utf8(data) else {
         return;

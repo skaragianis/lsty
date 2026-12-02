@@ -6,9 +6,8 @@ use lsty_core::{
     config::Hidden,
     errs::lossy,
     list::{Count, Snapshot},
-    query::sigil,
     theme::Slot,
-    todotxt::{Kind, name_levels, name_parent},
+    todotxt::{Kind, name_levels, name_parent, sigil},
 };
 
 use crate::{
