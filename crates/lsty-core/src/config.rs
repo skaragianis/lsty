@@ -149,7 +149,7 @@ pub struct Config {
     pub default_priority: Option<Priority>,
     /// `priority_range`: the last letter of the priority range (`A`-`Z`).
     pub priority_range: Priority,
-    /// `upcoming_days`: 1 or more.
+    /// `upcoming_days`: 1 to 9999.
     pub upcoming_days: u64,
     /// `hidden_tasks`: without repeats, in the order given.
     pub hidden_tasks: Vec<Hidden>,

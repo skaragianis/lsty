@@ -24,7 +24,9 @@ fn setter(name: &str) -> Option<Setter> {
         "mouse" => |c, v| flag(v).map(|b| c.mouse = b),
         "default_priority" => default_priority,
         "priority_range" => |c, v| letter(v).map(|l| c.priority_range = l),
-        "upcoming_days" => |c, v| number(v, 1).map(|n| c.upcoming_days = n),
+        "upcoming_days" => {
+            |c, v| bounded(v, 1, 9999).map(|n| c.upcoming_days = n)
+        }
         "hidden_tasks" => hidden_tasks,
         "sort" => |c, v| sort(v).map(|f| c.sort = f),
         "show_sidebar" => |c, v| flag(v).map(|b| c.show_sidebar = b),
@@ -125,6 +127,19 @@ fn number(value: &Value, minimum: u64) -> Result<u64, Problems> {
         Ok(n) if n >= minimum => Ok(n),
         _ => problem(format!("{n} must be {minimum} or more")),
     }
+}
+
+/// A number from `minimum` to `maximum`, inclusive.
+fn bounded(
+    value: &Value,
+    minimum: u64,
+    maximum: u64,
+) -> Result<u64, Problems> {
+    let n = number(value, minimum)?;
+    if n > maximum {
+        return problem(format!("{n} must be {minimum} to {maximum}"));
+    }
+    Ok(n)
 }
 
 /// The one of `all` whose spelling `value` is.
