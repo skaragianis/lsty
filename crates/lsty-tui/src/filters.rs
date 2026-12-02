@@ -1,7 +1,7 @@
 //! The one filter text: the catalog of named filters the Filters panel
 //! lists, and what a panel pick writes into the text.
 
-use std::time::Duration;
+use std::{cmp::Reverse, time::Duration};
 
 use lsty_core::{
     config::{Config, Warning},
@@ -179,43 +179,44 @@ pub(crate) fn drop_stale_in_text(
 
 /// Where as many of `entry`'s own terms as still stand in `filter` are,
 /// each matched once, in the order `entry`'s text writes them: compared
-/// as parsed terms, never as whitespace, so a phrase or a tab in a
-/// saved filter still matches.
+/// as parsed terms, never as written text, so a phrase or a tab in a
+/// saved filter still matches, and `is:open` never matches `due:<=+7d`.
 fn standing_terms(filter: &Filter, entry: &Entry) -> Vec<usize> {
-    let words: Vec<&str> =
-        filter.terms().iter().map(|(w, _)| w.as_str()).collect();
-    let mut used = vec![false; words.len()];
+    let queries: Vec<&Query> = filter.terms().iter().map(|(_, q)| q).collect();
+    let mut used = vec![false; queries.len()];
     entry
         .filter
         .terms()
         .iter()
-        .filter_map(|(tok, _)| {
-            let at = words
+        .filter_map(|(_, term)| {
+            let at = queries
                 .iter()
                 .enumerate()
-                .position(|(i, w)| !used[i] && w == tok)?;
+                .position(|(i, q)| !used[i] && *q == term)?;
             used[at] = true;
             Some(at)
         })
         .collect()
 }
 
-/// The catalog entry with the most of its own terms standing in
-/// `filter`, wherever they are and in any order, when any entry has at
-/// least one standing; ties go to the entry earliest in `catalog`.
+/// The catalog entry with the most terms, among those every one of whose
+/// terms stands in `filter`, wherever they are and in any order; a tie
+/// goes to the entry earliest in `catalog`. An entry some but not all of
+/// whose terms stand is not a match: `is:open` alone never marks
+/// Upcoming (`due:>=today due:<=+7d is:open`).
 fn active_entry<'a>(
     filter: &Filter,
     catalog: &'a [Entry],
 ) -> Option<&'a Entry> {
     catalog
         .iter()
-        .map(|e| (e, standing_terms(filter, e).len()))
-        .filter(|&(_, n)| n > 0)
-        .fold(None, |best: Option<(&Entry, usize)>, cur| match best {
-            Some((_, n)) if n >= cur.1 => best,
-            _ => Some(cur),
+        .enumerate()
+        .filter(|(_, e)| {
+            standing_terms(filter, e).len() == e.filter.terms().len()
+                && !e.filter.terms().is_empty()
         })
-        .map(|(e, _)| e)
+        .max_by_key(|&(i, e)| (e.filter.terms().len(), Reverse(i)))
+        .map(|(_, e)| e)
 }
 
 /// Replaces the terms the active catalog entry still has standing in
