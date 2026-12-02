@@ -418,6 +418,14 @@ actions! {
     FocusFilters => (
         "focus_filters", Windows, "Focus the Filters panel", "filters", Other
     );
+    FocusLast => (
+        "focus_last", Windows, "Focus the box last focused", "last", Other
+    );
+    ToggleWindowOnly => (
+        "toggle_window_only", Windows,
+        "Show only the list, hiding the sidebar and the detail panel",
+        "only", Other
+    );
     CommandLine => (
         "command_line", General, "Open the command line", "command", Other
     );

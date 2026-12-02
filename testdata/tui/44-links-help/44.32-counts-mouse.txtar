@@ -43,6 +43,10 @@ Done task
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
 │  1   (A) Call client +work                                                   │
 │ ┌ Help ────────────────────────────────────────────────────────────────────┐ │
+│ │    yy  Copy a task                                                       │ │
+│ │    p  Paste below the cursor                                             │ │
+│ │    P  Paste above the cursor                                             │ │
+│ │    J , <A-Down>  Move the task down                                      │ │
 │ │    K , <A-Up>  Move the task up                                          │ │
 │ │    <C-a> , <Right>  Raise the priority                                   │ │
 │ │    <C-x> , <Left>  Lower the priority                                    │ │
@@ -56,11 +60,7 @@ Done task
 │ │    <C-r>  Redo the undone change                                         │ │
 │ │    .  Repeat the last change                                             │ │
 │ │  View                                                                    │ │
-│ │    /  Search the list                                                    │ │
-│ │    <C-l>  Undo the last filter change                                    │ │
-│ │    gc  Clear the filters                                                 │ │
-│ │    zs  Show or hide the sidebar                                          │ │
-│ └ 241-257 of 379 ──────────────────────────────────────────────────────────┘ │
+│ └ 241-257 of 387 ──────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                   9.9.9

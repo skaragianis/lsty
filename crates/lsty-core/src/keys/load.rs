@@ -317,7 +317,8 @@ fn resolve_conflicts(
 
 /// Whether `text` came to `action` later than users could bind it (the
 /// arrows and `<C-a>`/`<C-x>` of the priority, `<C-y>`/`<C-e>` of the
-/// popup): losing it is no news.
+/// popup, `<C-w>w`/`<C-w>W`/`<C-w>p`/`<C-w>o` of the window keys): losing
+/// it is no news.
 fn late(action: Action, text: &str) -> bool {
     matches!(
         (action, text),
@@ -326,6 +327,10 @@ fn late(action: Action, text: &str) -> bool {
             "<Left>" | "<Right>" | "<C-a>" | "<C-x>"
         ) | (Action::Accept, "<C-y>")
             | (Action::Close, "<C-e>")
+            | (Action::FocusNext, "<C-w>w")
+            | (Action::FocusPrev, "<C-w>W")
+            | (Action::FocusLast, "<C-w>p")
+            | (Action::ToggleWindowOnly, "<C-w>o")
     )
 }
 

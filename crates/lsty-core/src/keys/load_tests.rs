@@ -239,7 +239,7 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "an arrow or <C-x> taken from the priority is no conflict",
-        text: "[normal]\nyank = [\"<Left>\", \"<C-x>\"]",
+        text: "[normal]\nyank = [\"<Left>\", \"<C-x>\", \"<C-w>w\", \"<C-w>W\", \"<C-w>p\", \"<C-w>o\"]",
         action: Action::CyclePriorityBack,
         ..BASE
     },

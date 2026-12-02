@@ -484,6 +484,13 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::FocusFilters => {
             return quiet(m.focus_after(action).is_some());
         }
+        Action::FocusLast => {
+            return lit_if(
+                m.focus_after(action).is_some(),
+                Refusal::Says("no box to go back to"),
+            );
+        }
+        Action::ToggleWindowOnly => return quiet(m.can_window_only()),
         Action::ToggleStart if puts_back(m, s) => return put_back_answer(m),
         Action::ToggleComplete => complete,
         Action::ToggleStart => toggle_start,

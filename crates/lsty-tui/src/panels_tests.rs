@@ -7,6 +7,7 @@ use lsty_core::{
         Filter,
     },
     errs::Source,
+    keys::Action,
     theme::Slot,
 };
 use ratatui::{
@@ -18,6 +19,7 @@ use tempfile::TempDir;
 
 use crate::{
     focus::Focus,
+    hints::dim,
     hit::Kind,
     layout::Size,
     model::Model,
@@ -153,19 +155,132 @@ fn a_top_level_leaf_does_not_fold() {
     assert_eq!(m.panels[2].cursor, 0);
 }
 
+/// A key press, the focus it leaves, the message it leaves (`None` for
+/// unchecked) and why, walked over one model in sequence.
+type FocusStep = (&'static str, Focus, Option<&'static str>, &'static str);
+const FOCUS_STEPS: &[FocusStep] = &[
+    (
+        "<C-w>p",
+        Focus::List,
+        Some("no box to go back to"),
+        "nothing to go back to yet",
+    ),
+    ("<C-w>j", Focus::List, None, "nothing below the list"),
+    (
+        "<S-Tab>",
+        Focus::Filters,
+        None,
+        "<S-Tab> reaches the last panel",
+    ),
+    ("<C-w>j", Focus::Filters, None, "the last panel stays"),
+    (
+        "<C-w>k<C-w>k<C-w>k",
+        Focus::Projects,
+        None,
+        "k three times stops at the top",
+    ),
+    ("<C-w>l", Focus::List, None, "l returns to the list"),
+    ("<C-w>w", Focus::Detail, None, "<C-w>w is <Tab>"),
+    ("<C-w>W<C-w>W", Focus::Filters, None, "<C-w>W is <S-Tab>"),
+    ("<C-w>p", Focus::List, None, "back to the box last focused"),
+    ("<C-w>p", Focus::Filters, None, "and back again"),
+    (
+        "<C-w>1zs<C-w>p",
+        Focus::List,
+        None,
+        "a box hidden since counts as none",
+    ),
+    (
+        "<C-w>3zs<C-w>p",
+        Focus::List,
+        Some("no box to go back to"),
+        "a box hidden since is refused",
+    ),
+    (
+        "<C-w>wzizi<C-w>p",
+        Focus::List,
+        Some("no box to go back to"),
+        "the detail panel is hidden: the one the list took the focus from",
+    ),
+    (
+        "zi<C-w>p",
+        Focus::Detail,
+        None,
+        "back to it once it is shown again",
+    ),
+];
+
 #[test]
-fn focus_moves_in_both_directions_and_the_sidebar_follows() {
+fn focus_moves_in_both_directions_and_back_to_the_last_one() {
     let (_dir, mut m) = model(plain(), (130, 30), LIST);
-    keys(&mut m, "<C-w>j");
-    assert_eq!(m.focus, Focus::List, "nothing below the list");
-    keys(&mut m, "<S-Tab>");
-    assert_eq!(m.focus, Focus::Filters);
-    keys(&mut m, "<C-w>j");
-    assert_eq!(m.focus, Focus::Filters, "the last panel stays");
-    keys(&mut m, "<C-w>k<C-w>k<C-w>k");
-    assert_eq!(m.focus, Focus::Projects);
-    keys(&mut m, "<C-w>l");
-    assert_eq!(m.focus, Focus::List);
+    for (step, want, message, why) in FOCUS_STEPS {
+        keys(&mut m, step);
+        assert_eq!(m.focus, *want, "{why}");
+        if let Some(text) = message {
+            assert_eq!(m.message.text(), Some(*text), "{why}");
+        }
+    }
+}
+
+/// What a `<C-w>o` scenario leaves: the focus, whether the sidebar is
+/// shown, where the detail panel is drawn and whether `<C-w>o` is lit.
+type Want = (Focus, bool, char, bool);
+type WindowOnlyCase = (&'static str, (u16, u16), &'static str, Want);
+const WINDOW_ONLY_CASES: &[WindowOnlyCase] = &[
+    (
+        "only the list is left",
+        (130, 30),
+        "zi<C-w>3<C-w>o",
+        (Focus::List, false, '-', true),
+    ),
+    (
+        "back to what it hid, in the same place",
+        (130, 30),
+        "zi<C-w>3<C-w>o<C-w>o",
+        (Focus::List, true, 'B', true),
+    ),
+    (
+        "only what it hid: the detail panel was already hidden",
+        (130, 30),
+        "zizi<C-w>o<C-w>o",
+        (Focus::List, true, '-', true),
+    ),
+    (
+        "the overlay sidebar comes back as an overlay, not docked",
+        (70, 24),
+        "<C-w>3<C-w>o<C-w>o",
+        (Focus::List, true, 'B', true),
+    ),
+    (
+        "only what it hid: the sidebar stays off as it was before",
+        (130, 30),
+        "zs<C-w>o<C-w>o",
+        (Focus::List, false, 'R', true),
+    ),
+    (
+        "zs made <C-w>o forget: a fresh hide, not the old restore",
+        (130, 30),
+        "<C-w>ozs<C-w>o",
+        (Focus::List, false, '-', true),
+    ),
+    (
+        "zi made <C-w>o forget: a fresh hide, not the old restore",
+        (130, 30),
+        "<C-w>ozi<C-w>o",
+        (Focus::List, false, '-', true),
+    ),
+];
+
+#[test]
+fn c_w_o_keeps_or_restores_only_what_it_hid() {
+    for (why, size, steps, (focus, sidebar, place, lit)) in WINDOW_ONLY_CASES {
+        let (_dir, mut m) = model(plain(), *size, LIST);
+        keys(&mut m, steps);
+        assert_eq!(m.focus, *focus, "{why}");
+        assert_eq!(m.sidebar_shown(), *sidebar, "{why}");
+        assert_eq!(place_letter(&m), *place, "{why}");
+        assert_eq!(!dim(m.answers()(Action::ToggleWindowOnly)), *lit, "{why}");
+    }
 }
 
 #[test]
