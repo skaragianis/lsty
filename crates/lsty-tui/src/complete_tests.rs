@@ -175,25 +175,32 @@ fn keys_are_offered_for_two_characters_without_a_colon() {
     }
 }
 
-// 39.9 to 39.11: a closed popup stays closed until the word changes.
+// 39.9 to 39.11: a closed popup stays closed until the word changes. Every
+// close key keeps the field open with what was typed (3zx4).
 #[test]
 fn a_closed_popup_opens_again_when_the_word_changes() {
-    let dir = listed();
-    let mut model = typing(dir.path(), " +w");
-    keys(&mut model, "<Esc>");
-    assert_eq!(labels(&model), Vec::<String>::new());
-    assert!(model.edit.is_some());
-    press(&mut model, "o");
-    assert_eq!(labels(&model), ["+work", "+work.acme"]);
+    for close in ["<Esc>", "<C-c>", "<C-e>"] {
+        let dir = listed();
+        let mut model = typing(dir.path(), " +w");
+        keys(&mut model, close);
+        assert_eq!(labels(&model), Vec::<String>::new(), "{close}");
+        assert!(model.edit.is_some(), "{close}");
+        assert_eq!(text_of(&model), "Call client +w", "{close}");
+        press(&mut model, "o");
+        assert_eq!(labels(&model), ["+work", "+work.acme"], "{close}");
+    }
 }
 
-// 39.4: accepting keeps INSERT mode and adds no space.
+// 39.4: accepting keeps INSERT mode and adds no space. Every accept key
+// does the same (3zx4).
 #[test]
 fn accepting_puts_the_candidate_in_place_of_the_word() {
     let dir = listed();
-    let mut model = typing(dir.path(), " +w");
-    keys(&mut model, "<Tab>");
-    assert_eq!(text_of(&model), "Call client +work");
+    for accept in ["<Tab>", "<CR>", "<C-y>"] {
+        let mut model = typing(dir.path(), " +w");
+        keys(&mut model, accept);
+        assert_eq!(text_of(&model), "Call client +work", "{accept}");
+    }
     // The cursor ends after the name and its space, before the next word.
     let mut model = typing(dir.path(), " call bob");
     keys(&mut model, "<Left><Left><Left>+<Tab>");
@@ -272,6 +279,22 @@ fn tab_on_the_word_typed_closes_the_popup_and_typing_goes_on() {
     keys(&mut model, "<CR>");
     assert!(model.edit.is_none());
     assert!(todo_of(dir.path()).ends_with("Call client +workx\n"));
+}
+
+// Rebinding `<C-e>` in `[insert]` alone (not `[completion]`) wins
+// quietly even with the popup open: the popup's own late default gives
+// way to it, as the priority's `<C-a>`/`<C-x>` do (3zx4).
+#[test]
+fn an_insert_rebind_of_c_e_reaches_the_open_popup_quietly() {
+    let dir = listed();
+    fs::write(
+        dir.path().join("keys.toml"),
+        "[insert]\ndelete_to_start = [\"<C-e>\"]\n",
+    )
+    .unwrap();
+    let mut model = typing(dir.path(), " +w");
+    keys(&mut model, "<C-e>");
+    assert_eq!(text_of(&model), "");
 }
 
 #[test]

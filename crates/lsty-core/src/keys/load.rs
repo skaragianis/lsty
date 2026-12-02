@@ -316,10 +316,17 @@ fn resolve_conflicts(
 }
 
 /// Whether `text` came to `action` later than users could bind it (the
-/// arrows and `<C-a>`/`<C-x>` of the priority): losing it is no news.
+/// arrows and `<C-a>`/`<C-x>` of the priority, `<C-y>`/`<C-e>` of the
+/// popup): losing it is no news.
 fn late(action: Action, text: &str) -> bool {
-    matches!(action, Action::CyclePriority | Action::CyclePriorityBack)
-        && matches!(text, "<Left>" | "<Right>" | "<C-a>" | "<C-x>")
+    matches!(
+        (action, text),
+        (
+            Action::CyclePriority | Action::CyclePriorityBack,
+            "<Left>" | "<Right>" | "<C-a>" | "<C-x>"
+        ) | (Action::Accept, "<C-y>")
+            | (Action::Close, "<C-e>")
+    )
 }
 
 fn take_key(
@@ -379,6 +386,8 @@ fn inherit(own: &mut Vec<Binding>, claimed: &[Action], normal: &[Binding]) {
 
 /// Drops each binding that a key of `below`, the layer the mode sits
 /// over, starts, then each that starts a longer one that is not dropped.
+/// A late default also gives way to the user's own key of `below`, the
+/// same length, so a user's rebind of it still reaches that layer.
 fn drop_hidden(
     mode: Mode,
     bound: &[Binding],
@@ -386,7 +395,13 @@ fn drop_hidden(
     warnings: &mut Vec<Warning>,
 ) -> Vec<Binding> {
     let under = |b: &Binding| {
-        below.iter().find(|o| starts_with(&b.strokes, &o.strokes))
+        below.iter().find(|o| {
+            starts_with(&b.strokes, &o.strokes)
+                || (!b.user
+                    && o.user
+                    && o.strokes == b.strokes
+                    && late(b.action, &b.written))
+        })
     };
     let mut kept = Vec::new();
     for b in bound {
