@@ -18,7 +18,6 @@ use crate::{
     messages,
     model::Model,
     msg::{Cmd, Msg},
-    panel::Counts,
     sidebar::FILTERS,
 };
 
@@ -309,29 +308,12 @@ impl Model {
         self.refresh();
     }
 
-    /// The projects or contexts of panel `i` that the filter text holds
-    /// now, among those `counts` (freshly read, ahead of this rebuild)
-    /// has an entry for, or that panel `i` already marked: a name with
-    /// neither (one never there, like a saved filter's own sentinel, or
-    /// gone from the file with its row no longer held) stays in the text
-    /// but marks nothing; one gone from the file with its row still held
-    /// keeps the mark it already had.
-    pub(crate) fn derived_active(
-        &self,
-        i: usize,
-        counts: &Counts,
-    ) -> Vec<Term> {
-        let Some(kind) = self.panels.get(i).and_then(|p| p.kind) else {
-            return Vec::new();
-        };
-        let was_active = &self.panels[i].active;
+    /// The projects or contexts of `kind` that the filter text holds
+    /// now.
+    pub(crate) fn derived_active(&self, kind: Kind) -> Vec<Term> {
         connective::written(self.effective_filter().terms(), kind)
             .into_iter()
             .map(|(_, term)| term)
-            .filter(|term| {
-                counts.contains_key(&term.name)
-                    || was_active.iter().any(|t| t.name == term.name)
-            })
             .collect()
     }
 
