@@ -2,7 +2,10 @@
 //! that joins its term to those chosen before it, and the filter text they
 //! read as.
 
-use lsty_core::{errs::lossy, query::Query, todotxt::Kind};
+use lsty_core::{
+    query::{Query, write_name},
+    todotxt::Kind,
+};
 
 /// How a project or context joins the filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,10 +115,8 @@ fn groups(active: &[Term]) -> Vec<(usize, &[Term])> {
 /// a project with a `|` in it reads as two.
 pub(crate) fn terms(sigil: &str, active: &[Term]) -> Vec<(usize, String)> {
     let text = |group: &[Term]| {
-        let names: Vec<String> = group
-            .iter()
-            .map(|t| format!("{sigil}{}", lossy(&t.name)))
-            .collect();
+        let names: Vec<String> =
+            group.iter().map(|t| write_name(sigil, &t.name)).collect();
         let minus = if group[0].conn == Conn::Not { "-" } else { "" };
         format!("{minus}{}", names.join("|"))
     };

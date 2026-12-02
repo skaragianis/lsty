@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use super::{
     model::{Alt, Category, Field, Op, StateTest, Test, When, Word},
     parse::invalid,
@@ -91,6 +93,104 @@ fn token(text: &str) -> Option<Alt> {
     };
     let trimmed = trim_name(name.as_bytes());
     (trimmed.is_empty() == name.is_empty()).then(|| named(kind, trimmed))
+}
+
+/// The kind and the quoted body of a term that opens with `+"` or `@"`.
+pub(super) fn quoted_sigil(text: &str) -> Option<(Kind, &str)> {
+    if let Some(body) = text.strip_prefix("+\"") {
+        return Some((Kind::Project, body));
+    }
+    text.strip_prefix("@\"").map(|body| (Kind::Context, body))
+}
+
+/// Decodes the content of a quoted name, everything after the opening
+/// `"`: `\"`, `\\` and `\xNN` (one byte that is not UTF-8) are escapes,
+/// up to the closing `"`, which must end `body`.
+pub(super) fn decode_quoted_name(body: &str) -> Result<Vec<u8>, &'static str> {
+    let bytes = body.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' if i + 1 == bytes.len() => return Ok(out),
+            b'"' => return Err("has text after a quoted name"),
+            b'\\' => {
+                let (byte, used) =
+                    escape(&bytes[i + 1..]).ok_or("has a bad escape")?;
+                out.push(byte);
+                i += 1 + used;
+            }
+            _ => {
+                let len = body[i..].chars().next().map_or(1, char::len_utf8);
+                out.extend_from_slice(&bytes[i..i + len]);
+                i += len;
+            }
+        }
+    }
+    Err("has a quote that is not closed")
+}
+
+/// The escape right after a `\`: the byte it stands for, and how many
+/// bytes after the `\` it took.
+fn escape(rest: &[u8]) -> Option<(u8, usize)> {
+    match rest {
+        [b'"', ..] => Some((b'"', 1)),
+        [b'\\', ..] => Some((b'\\', 1)),
+        [b'x', hi, lo, ..] => {
+            let digit = |b: u8| (b as char).to_digit(16);
+            let byte = digit(*hi)? * 16 + digit(*lo)?;
+            Some((u8::try_from(byte).ok()?, 3))
+        }
+        _ => None,
+    }
+}
+
+/// What a project or context's `name` under `sigil` (`"+"` or `"@"`) is
+/// written as in the filter text: the plain form when it reads back as
+/// the same name, the quoted form otherwise.
+pub fn write_name(sigil: &str, name: &[u8]) -> String {
+    let kind = if sigil == "@" {
+        Kind::Context
+    } else {
+        Kind::Project
+    };
+    let plain = format!("{sigil}{}", crate::errs::lossy(name));
+    let round_trips = match super::Query::parse(&plain) {
+        Ok(q) => q.names_of(kind) == Some((false, vec![name])),
+        Err(_) => false,
+    };
+    if round_trips {
+        plain
+    } else {
+        format!("{sigil}\"{}\"", quote_name(name))
+    }
+}
+
+/// `name` as the content of a quoted name: `"` and `\` escaped, a byte
+/// that is not valid UTF-8 as `\xNN`.
+fn quote_name(name: &[u8]) -> String {
+    let mut out = String::new();
+    let mut rest = name;
+    loop {
+        let (valid, bad): (&str, &[u8]) = match std::str::from_utf8(rest) {
+            Ok(valid) => (valid, &[]),
+            Err(e) => {
+                let (ok, bad) = rest.split_at(e.valid_up_to());
+                (std::str::from_utf8(ok).unwrap_or_default(), bad)
+            }
+        };
+        for ch in valid.chars() {
+            if matches!(ch, '"' | '\\') {
+                out.push('\\');
+            }
+            out.push(ch);
+        }
+        let Some((&byte, after)) = bad.split_first() else {
+            return out;
+        };
+        write!(out, "\\x{byte:02x}").ok();
+        rest = after;
+    }
 }
 
 /// The key and value of an atom with exactly one colon and a key.

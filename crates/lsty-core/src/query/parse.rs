@@ -4,10 +4,11 @@ use super::{
 };
 use crate::errs::{Error, Field, quote};
 
-const TERM_FORMS: [&str; 3] = [
+const TERM_FORMS: [&str; 4] = [
     "a word: invoice, or a phrase: \"two words\"",
     "alternatives: +work|@phone",
     "negation of a whole term: -@waiting",
+    "a quoted name: +\"a|b\", with \\\", \\\\ and \\xNN as escapes",
 ];
 
 /// The hint of a term that starts or ends with a bar, which a space
@@ -149,6 +150,11 @@ fn parse_alt(
     if part.starts_with('"') {
         return parse_phrase(part, text);
     }
+    if let Some((kind, body)) = atom::quoted_sigil(part) {
+        return atom::decode_quoted_name(body)
+            .map(|name| atom::named(kind, &name))
+            .map_err(|problem| invalid(text, problem, &TERM_FORMS));
+    }
     if later && part.starts_with('-') {
         let problem = "negates inside an alternative";
         return Err(invalid(text, problem, &TERM_FORMS));
@@ -172,18 +178,35 @@ fn parse_phrase(part: &str, text: &str) -> Result<Alt, Error> {
 }
 
 /// Splits `s` at every `sep` that is outside quotes, and says whether
-/// every quote was closed. `sep` is an ASCII byte.
+/// every quote was closed. `sep` is an ASCII byte. A quote right after
+/// `+` or `@` is a quoted name, where `\` escapes the byte after it (so
+/// an escaped quote does not close it); any other quote is a plain
+/// phrase, where `\` is not an escape.
 fn split_outside(s: &str, sep: u8) -> (Vec<&str>, bool) {
+    let bytes = s.as_bytes();
     let mut parts = Vec::new();
     let mut start = 0;
     let mut quoted = false;
-    for (i, b) in s.bytes().enumerate() {
-        if b == b'"' {
-            quoted = !quoted;
-        } else if b == sep && !quoted {
+    let mut escaping = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if quoted {
+            if escaping && b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                quoted = false;
+            }
+        } else if b == b'"' {
+            quoted = true;
+            escaping = i > 0 && matches!(bytes[i - 1], b'+' | b'@');
+        } else if b == sep {
             parts.push(&s[start..i]);
             start = i + 1;
         }
+        i += 1;
     }
     parts.push(&s[start..]);
     (parts, !quoted)

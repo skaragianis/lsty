@@ -28,6 +28,13 @@ const BAD: &[&str] = &[
     "due:<=",
     "pri:<=",
     "pri:AB",
+    "+\"a",
+    "+\"a\"b",
+    "+\"a\\",
+    "+\"a\\q\"",
+    "+\"a\\x\"",
+    "+\"a\\xg0\"",
+    "@\"",
 ];
 
 #[test]
@@ -223,6 +230,32 @@ fn terms_come_as_written_each_with_its_own_query() {
     for input in BAD {
         assert!(Query::parse_terms(input).is_err(), "{input}");
     }
+}
+
+#[test]
+fn a_quoted_name_means_exactly_that_name() {
+    use crate::{query::write_name, todotxt::Kind};
+    type Row<'a> = (&'a str, Kind, &'a [u8]);
+    let rows: &[Row<'_>] = &[
+        (r#"+"a|b""#, Kind::Project, b"a|b"),
+        (r#"+"a\"b""#, Kind::Project, b"a\"b"),
+        (r#"@"a\\b""#, Kind::Context, b"a\\b"),
+        (r#"+"caf\xe9""#, Kind::Project, b"caf\xe9"),
+        (r#"+"plain""#, Kind::Project, b"plain"),
+    ];
+    for &(text, kind, name) in rows {
+        let query = parse(text);
+        assert_eq!(query.names_of(kind), Some((false, vec![name])), "{text}");
+        let sigil = if kind == Kind::Context { "@" } else { "+" };
+        let written = write_name(sigil, name);
+        let back = parse(&written);
+        assert_eq!(back.names_of(kind), Some((false, vec![name])), "{text}");
+    }
+    // The plain form is used when it round-trips; quoted only when it must.
+    assert_eq!(write_name("+", b"plain"), "+plain");
+    assert_eq!(write_name("+", b"a|b"), r#"+"a|b""#);
+    assert_eq!(write_name("+", b"a\"b"), r#"+"a\"b""#);
+    assert_eq!(write_name("+", b"caf\xe9"), r#"+"caf\xe9""#);
 }
 
 #[test]
