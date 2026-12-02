@@ -317,9 +317,10 @@ fn resolve_conflicts(
 
 /// Whether `text` came to `action` later than users could bind it (the
 /// arrows and `<C-a>`/`<C-x>` of the priority, `<C-y>`/`<C-e>` of the
-/// popup, `<C-w>w`/`<C-w>W`/`<C-w>p`/`<C-w>o` of the window keys): losing
+/// popup, `<C-w>w`/`<C-w>W`/`<C-w>p`/`<C-w>o` of the window keys, `o`/`O`
+/// and `gv` of a selection, `?`/`<F1>` of the help newly in VISUAL): losing
 /// it is no news.
-fn late(action: Action, text: &str) -> bool {
+fn late(mode: Mode, action: Action, text: &str) -> bool {
     matches!(
         (action, text),
         (
@@ -331,7 +332,11 @@ fn late(action: Action, text: &str) -> bool {
             | (Action::FocusPrev, "<C-w>W")
             | (Action::FocusLast, "<C-w>p")
             | (Action::ToggleWindowOnly, "<C-w>o")
-    )
+            | (Action::SwapVisual, "o" | "O")
+            | (Action::ReselectVisual, "gv")
+    ) || (mode == Mode::Visual
+        && action == Action::Help
+        && matches!(text, "?" | "<F1>"))
 }
 
 fn take_key(
@@ -342,10 +347,9 @@ fn take_key(
 ) -> Option<Warning> {
     let len = owner.keys.len();
     let quiet = !owner.user
-        && owner
-            .keys
-            .iter()
-            .any(|o| o.strokes == key.strokes && late(owner.action, &o.text));
+        && owner.keys.iter().any(|o| {
+            o.strokes == key.strokes && late(mode, owner.action, &o.text)
+        });
     owner.keys.retain(|o| o.strokes != key.strokes);
     (owner.keys.len() < len && !quiet).then(|| {
         warn(format!(
@@ -389,6 +393,18 @@ fn inherit(own: &mut Vec<Binding>, claimed: &[Action], normal: &[Binding]) {
     own.extend(taken);
 }
 
+/// Whether `b` is a late default, which gives way quietly.
+fn yields(mode: Mode, b: &Binding) -> bool {
+    !b.user && late(mode, b.action, &b.written)
+}
+
+/// Whether the key `o` of the layer below hides `b`: it starts it, or is the
+/// user's own with the same strokes as a late default.
+fn hides(mode: Mode, o: &Binding, b: &Binding) -> bool {
+    starts_with(&b.strokes, &o.strokes)
+        || (o.user && o.strokes == b.strokes && yields(mode, b))
+}
+
 /// Drops each binding that a key of `below`, the layer the mode sits
 /// over, starts, then each that starts a longer one that is not dropped.
 /// A late default also gives way to the user's own key of `below`, the
@@ -399,15 +415,7 @@ fn drop_hidden(
     below: &[Binding],
     warnings: &mut Vec<Warning>,
 ) -> Vec<Binding> {
-    let under = |b: &Binding| {
-        below.iter().find(|o| {
-            starts_with(&b.strokes, &o.strokes)
-                || (!b.user
-                    && o.user
-                    && o.strokes == b.strokes
-                    && late(b.action, &b.written))
-        })
-    };
+    let under = |b: &Binding| below.iter().find(|o| hides(mode, o, b));
     let mut kept = Vec::new();
     for b in bound {
         let by = under(b).or_else(|| {
@@ -416,7 +424,7 @@ fn drop_hidden(
         });
         match by {
             None => kept.push(b.clone()),
-            Some(_) if !b.user && late(b.action, &b.written) => {}
+            Some(_) if yields(mode, b) => {}
             Some(o) => warnings.push(warn(format!(
                 "[{}] {} is hidden by {}",
                 mode.as_str(),

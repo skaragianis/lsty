@@ -99,6 +99,12 @@ pub(crate) const NO_LINK: &str = "no link on this task";
 /// What the status line says with no yank and nothing in the clipboard.
 pub(crate) const NO_PASTE: &str = "nothing to paste";
 
+/// The refusal of `gv` with no selection ever made.
+pub(crate) const NO_LAST_VISUAL: &str = "no selection to select again";
+
+/// The refusal of `gv` when a task of the last selection is not shown.
+pub(crate) const VISUAL_NOT_SHOWN: &str = "the selection is not shown";
+
 /// What the status line adds when the clipboard could not be read and
 /// the last yank was pasted.
 pub(crate) const UNREADABLE: &str =

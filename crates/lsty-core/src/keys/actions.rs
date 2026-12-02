@@ -389,6 +389,14 @@ actions! {
     );
     EnterVisual => ("enter_visual", View, "Select tasks", "select", Other);
     ExitVisual => ("exit_visual", View, "Leave the selection", "exit", Other);
+    SwapVisual => (
+        "swap_visual", View, "Move the cursor to the other end of the selection",
+        "swap", Other
+    );
+    ReselectVisual => (
+        "reselect_visual", View, "Select the last selection's tasks again",
+        "reselect", Other
+    );
     FocusLeft => (
         "focus_left", Windows, "Focus the box to the left", "left", Other
     );

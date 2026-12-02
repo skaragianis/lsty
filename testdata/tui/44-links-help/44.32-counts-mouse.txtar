@@ -43,6 +43,10 @@ Done task
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
 │  1   (A) Call client +work                                                   │
 │ ┌ Help ────────────────────────────────────────────────────────────────────┐ │
+│ │    t  Start or stop a task                                               │ │
+│ │    T  Mark a task won't do                                               │ │
+│ │    x  Complete or reopen a task                                          │ │
+│ │    dd , <Del>  Delete a task                                             │ │
 │ │    yy  Copy a task                                                       │ │
 │ │    p  Paste below the cursor                                             │ │
 │ │    P  Paste above the cursor                                             │ │
@@ -56,11 +60,7 @@ Done task
 │ │    gT  Remove a tag                                                      │ │
 │ │    <CR> , gx  Open a link of the task                                    │ │
 │ │  History                                                                 │ │
-│ │    u  Undo the last change                                               │ │
-│ │    <C-r>  Redo the undone change                                         │ │
-│ │    .  Repeat the last change                                             │ │
-│ │  View                                                                    │ │
-│ └ 241-257 of 387 ──────────────────────────────────────────────────────────┘ │
+│ └ 241-257 of 392 ──────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                   9.9.9
