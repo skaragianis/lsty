@@ -240,8 +240,30 @@ fn every_term_stays_in_the_filter_text_and_the_panels_mark_what_it_holds() {
 fn a_name_repeated_in_the_text_marks_more_than_once() {
     let (_dir, mut model) = workdir_model(LIST, alone());
     keys(&mut model, "/+work|+home +work +work.acme<CR>");
-    assert_eq!(model.panels[PROJECTS].active.len(), 4);
+    let active = &model.panels[PROJECTS].active;
+    assert_eq!(connective::mark(active, b"work"), Some("="));
+    assert_eq!(connective::mark(active, b"home"), Some("|"));
+    assert_eq!(connective::mark(active, b"work.acme"), Some("&"));
     assert_eq!(model.search, "+work|+home +work +work.acme");
+}
+
+// A name the filter language cannot spell on its own (a `|`, a `"`, or a
+// byte that is not UTF-8) still filters by that exact name: a panel pick
+// writes it quoted, and picking it again takes it out again.
+#[test]
+fn a_name_the_filter_language_cannot_spell_filters_as_it_is() {
+    const CASES: [(&[u8], &str); 3] = [
+        (b"A +a|b\n", "+\"a|b\""),
+        (b"A +a\"b\n", "+\"a\\\"b\""),
+        (b"A +caf\xe9\n", "+\"caf\\xe9\""),
+    ];
+    for (raw, want) in CASES {
+        let dir = workdir(raw);
+        let mut model = started(deps(dir.path(), alone()));
+        keys(&mut model, "<C-w>3<Space>");
+        assert_eq!(model.search, want, "{want}");
+        assert_eq!(nrs(&model), [1], "{want}");
+    }
 }
 
 #[test]
