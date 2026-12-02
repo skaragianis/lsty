@@ -172,7 +172,7 @@ impl Model {
             Kind::Row => self.click_row(press),
             Kind::Entry | Kind::Toggle => self.click_entry(t.panel, t.at),
             Kind::Fold => self.click_fold(t.panel, t.at),
-            Kind::Chip => self.clear_chip(t.at),
+            Kind::Chip => self.clear_search_term(t.at),
             Kind::Doing => self.pick_filter_entry(DOING.as_bytes()),
             Kind::Link => return self.click_link(t),
             Kind::None | Kind::Field | Kind::Popup => {}
@@ -238,11 +238,6 @@ impl Model {
     pub(crate) fn cursor_to_row(&mut self, i: usize) {
         self.cursor = i.min(self.rows.len().saturating_sub(1));
         self.scroll();
-    }
-
-    /// Clears the term that chip `i` shows.
-    pub(crate) fn clear_chip(&mut self, i: usize) {
-        self.clear_search_term(i);
     }
 
     fn mouse_drag(&mut self, event: Mouse) {

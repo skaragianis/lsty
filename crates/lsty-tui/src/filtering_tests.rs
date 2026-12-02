@@ -272,7 +272,13 @@ fn a_recalled_filter_text_is_committed_again() {
     assert_eq!(model.panels[PROJECTS].active, []);
     keys(&mut model, "/<Up>");
     keys(&mut model, "<CR>");
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("work")]);
+    assert_eq!(
+        model.panels[PROJECTS].active,
+        [Term {
+            name: b"work".to_vec(),
+            conn: Conn::And
+        }]
+    );
     assert_eq!(model.search, "+work bug");
     assert_eq!(nrs(&model), [4]);
 }
@@ -660,7 +666,7 @@ fn a_chip_click_clears_its_whole_term() {
     let (_dir, mut model) = workdir_model(SPREAD, plain());
     keys(&mut model, "<C-w>4xjxjxx");
     assert_eq!(chip_texts(&model), ["@a|@b", "@c"]);
-    model.clear_chip(0);
+    model.clear_search_term(0);
     assert_eq!(chip_texts(&model), ["@c"]);
     assert_eq!(model.panels[CONTEXTS].active[0].conn, Conn::And);
 }

@@ -365,19 +365,27 @@ impl Panel {
         self.refill();
     }
 
-    /// The active names that no task names now, so that the filter text
-    /// can drop them with it.
+    /// Of `active` (the terms the filter text holds now, freshly parsed,
+    /// not this tree's last-built list), the names that stale: this
+    /// tree's last-built nodes had them, and the fresh counts no longer
+    /// do. A name the tree never had (a sentinel like a saved filter's
+    /// own `+gone`, or a name typed before any task has it) is not
+    /// stale: it was never there to begin with.
     pub(crate) fn stale_names(
         &mut self,
         snap: &Snapshot,
         shows: Shows,
         kind: todotxt::Kind,
+        active: &[Term],
     ) -> Vec<Vec<u8>> {
         let counts = counted(&mut self.counted, snap, shows, kind);
-        self.active
+        active
             .iter()
             .map(|a| a.name.clone())
-            .filter(|name| !counts.contains_key(name.as_slice()))
+            .filter(|name| {
+                self.nodes.contains_key(name.as_slice())
+                    && !counts.contains_key(name.as_slice())
+            })
             .collect()
     }
 

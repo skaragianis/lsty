@@ -22,8 +22,6 @@ const NUMBER: &str = "[1]─";
 /// One term of the filter text, in the top border of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Chip {
-    /// Its place among the terms of the filter text.
-    pub(crate) at: usize,
     pub(crate) text: String,
 }
 
@@ -59,9 +57,7 @@ impl Model {
         Query::parse_terms(self.effective_filter())
             .unwrap_or_default()
             .into_iter()
-            .enumerate()
-            .map(|(at, (text, _))| Chip {
-                at,
+            .map(|(text, _)| Chip {
                 text: text.to_owned(),
             })
             .collect()

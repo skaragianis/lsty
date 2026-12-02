@@ -18,7 +18,6 @@ use crate::{
     output::Output,
     setform::{Form, OPTIONS, Op, parse},
     setshow::{duration_text, value_text},
-    sidebar::FILTERS,
     test_util::{
         SAMPLE, alone, deps, keys, press, screen, started, todo_of, workdir,
         workdir_model,
@@ -186,7 +185,7 @@ fn a_set_word_that_is_refused_changes_nothing() {
     keys(&mut model, "<Esc>");
     line(&mut model, "set start_filter=Nope");
     assert!(above(&model).contains("start_filter: no filter \"Nope\""));
-    assert_eq!(model.panels[FILTERS].active.len(), 0);
+    assert!(model.derived_filter_entry().is_none());
 }
 
 #[test]
@@ -366,10 +365,10 @@ fn set_rebuilds_the_list_for_the_options_that_change_it() {
     assert!(status(&model).contains("(1 stale)"), "{}", status(&model));
     line(&mut model, "set start_filter=Doing");
     assert_eq!(model.rows.len(), 1);
-    assert_eq!(model.panels[FILTERS].active.len(), 1);
+    assert!(model.derived_filter_entry().is_some());
     line(&mut model, "set nostart_filter");
     assert_eq!(model.rows.len(), 3);
-    assert_eq!(model.panels[FILTERS].active.len(), 0);
+    assert!(model.derived_filter_entry().is_none());
 }
 
 #[test]
