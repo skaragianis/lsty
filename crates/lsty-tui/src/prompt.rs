@@ -17,6 +17,7 @@ use ratatui::layout::Rect;
 
 use crate::{
     actions::{Chosen, places},
+    candidates::name_kind,
     cmdpool::filter_span,
     complete::{Candidate, Put, ring},
     counts::ids_of,
@@ -410,8 +411,6 @@ impl Model {
             LineKind::Command => filter_span(field),
             LineKind::Tasks(_) => None,
         };
-        let is_filter =
-            matches!(line.kind, LineKind::Search(..) | LineKind::Command);
         let (from, to) = terms.map_or_else(
             || field.word_span(),
             |span| alternative(field, span),
@@ -431,10 +430,7 @@ impl Model {
             (LineKind::Command, None) => self.command_pool(&typed, &before),
         };
         let texts = matching(&pool, &typed);
-        let mut cands = self.labelled(texts);
-        if is_filter {
-            self.quote_name_puts(&typed, &mut cands);
-        }
+        let cands = self.labelled(texts);
         (!cands.is_empty()).then_some(Completion {
             from,
             to,
@@ -442,28 +438,6 @@ impl Model {
             cands,
             at: 0,
         })
-    }
-
-    /// In a filter term, rewrites a name candidate's `put` to the form
-    /// that reads back as itself, so a name with a `|` or a byte that
-    /// is not UTF-8 still spells as one name once accepted; the label
-    /// stays the plain form, for reading.
-    fn quote_name_puts(&mut self, typed: &str, cands: &mut [Candidate]) {
-        let Some(sigil) =
-            typed.chars().next().filter(|c| matches!(c, '+' | '@'))
-        else {
-            return;
-        };
-        let kind = if sigil == '@' {
-            TokenKind::Context
-        } else {
-            TokenKind::Project
-        };
-        for cand in cands {
-            if let Put::Text(text) = cand.put.clone() {
-                cand.put = Put::Text(self.name_put(kind, &text));
-            }
-        }
     }
 
     /// Labels the candidates of the open prompt again, for the rows now
@@ -491,9 +465,9 @@ impl Model {
     fn pool(&mut self, kind: Kind, word: &str) -> Cow<'_, [String]> {
         match kind {
             Kind::SetDue => Cow::default(),
-            Kind::AddTag => match word.chars().next() {
-                Some('+' | '@') => self.name_pool(word).into(),
-                _ => Cow::Owned(KNOWN_KEYS.map(String::from).into()),
+            Kind::AddTag => match name_kind(word) {
+                Some(kind) => self.name_pool(kind, false).into(),
+                None => Cow::Owned(KNOWN_KEYS.map(String::from).into()),
             },
             Kind::RemoveTag => self.tokens_of_tasks().into(),
         }
@@ -583,9 +557,16 @@ fn rank(candidate: &str, word: &str) -> Option<Rank> {
     }
     let mut chars = word.chars();
     let (name, rest) = match chars.next().filter(|c| matches!(c, '+' | '@')) {
-        Some(sigil) => (candidate.strip_prefix(sigil)?, chars.as_str()),
+        // A quoted name, typed or offered, ranks by what is inside.
+        Some(sigil) => (
+            unquoted(candidate.strip_prefix(sigil)?),
+            unquoted(chars.as_str()),
+        ),
         None => (candidate, word),
     };
+    if name.starts_with(rest) {
+        return Some(Rank::Start);
+    }
     if name
         .match_indices(SEPARATORS)
         .any(|(i, _)| name[i + 1..].starts_with(rest))
@@ -593,6 +574,11 @@ fn rank(candidate: &str, word: &str) -> Option<Rank> {
         return Some(Rank::Part);
     }
     name.contains(rest).then_some(Rank::Anywhere)
+}
+
+/// `name` without the quote that opens it, when one does.
+fn unquoted(name: &str) -> &str {
+    name.strip_prefix('"').unwrap_or(name)
 }
 
 /// The operation of the prompt over the tasks.
