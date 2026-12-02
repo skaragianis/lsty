@@ -11,6 +11,7 @@ use lsty_core::{
 };
 
 use crate::{
+    candidates::name_kind,
     field::Field,
     filter::Filter,
     line::{Line, LineKind},
@@ -225,8 +226,8 @@ impl Model {
         let low = lower(word);
         if before.matches('"').count() % 2 == 1 {
             Cow::default()
-        } else if word.starts_with(['+', '@']) {
-            self.name_pool(word).into()
+        } else if let Some(kind) = name_kind(word) {
+            self.name_pool(kind, true).into()
         } else if word.starts_with("file:") {
             self.file_pool(word).into()
         } else if !word.is_empty()

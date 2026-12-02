@@ -289,17 +289,19 @@ fn a_name_repeated_in_the_text_marks_more_than_once() {
 
 // A name the filter language cannot spell on its own (a `|`, a `"`, or a
 // byte that is not UTF-8) still filters by that exact name: a panel pick
-// writes it quoted, and marking the picked entry again negates it, then
-// takes it out.
+// and `/` completion write it quoted, and marking the picked entry again
+// negates it, then takes it out.
 #[test]
 fn a_name_the_filter_language_cannot_spell_filters_as_it_is() {
-    const FILE: &[u8] = b"X +a|b\nY +a\nZ +b\nW +a\"b\nV +caf\xe9\n";
-    // The project panel lists names in byte order: a, a"b, a|b, b, caf.
-    // `nav` steps the cursor down from the first entry to the one named.
+    const FILE: &[u8] =
+        b"X +a|b\nY +a\nZ +b\nW +a\"b\nV +caf\xe9\nU +caf\xe8\n";
+    // The project panel lists names in byte order: a, a"b, a|b, b, caf
+    // (\xe8), caf (\xe9). `nav` steps the cursor down from the first
+    // entry to the one named.
     const CASES: [(&str, &str, u32); 3] = [
         ("jj", "+\"a|b\"", 1),
         ("j", "+\"a\\\"b\"", 4),
-        ("jjjj", "+\"caf\\xe9\"", 5),
+        ("jjjjj", "+\"caf\\xe9\"", 5),
     ];
     for (nav, want, row) in CASES {
         let dir = workdir(FILE);
@@ -311,7 +313,19 @@ fn a_name_the_filter_language_cannot_spell_filters_as_it_is() {
         assert_eq!(model.search.text(), format!("-{want}"), "{want}");
         settled(&mut model, "x");
         assert_eq!(model.search.text(), "", "{want}");
-        assert_eq!(nrs(&model), [1, 2, 3, 4, 5], "{want}");
+        assert_eq!(nrs(&model), [1, 2, 3, 4, 5, 6], "{want}");
+    }
+    // Two names that read alike, apart from a byte, complete each to
+    // itself.
+    let dir = workdir(FILE);
+    let mut model = started(deps(dir.path(), alone()));
+    for (typed, want, row) in [
+        ("/+caf<Tab>", "+\"caf\\xe8\"", 6),
+        ("<Tab>", "+\"caf\\xe9\"", 5),
+    ] {
+        keys(&mut model, typed);
+        assert_eq!(model.effective_filter().text(), want, "{typed}");
+        assert_eq!(nrs(&model), [row], "{typed}");
     }
 }
 

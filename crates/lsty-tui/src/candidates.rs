@@ -12,7 +12,7 @@ use lsty_core::{
     case::lower,
     errs::{self, Nr, Source},
     list::{Snapshot, Task, TaskId},
-    query::is_upper,
+    query::{is_upper, sigil, write_name},
     todotxt::{FileLink, Kind, Line},
 };
 
@@ -43,15 +43,34 @@ struct Open {
     tail: String,
 }
 
-/// What the candidates are made of, for one reading and one day: the
-/// projects and contexts keep their raw bytes, sigil and all, so that a
-/// name with a `|` or a byte that is not UTF-8 still spells as itself
-/// once `name_put` writes it into a filter term.
+/// The projects or the contexts, each once, sigil and all: as a task's
+/// text writes them, and as a filter term spells them, quoted when the
+/// plain form would not read back as the name.
+#[derive(Debug)]
+struct Names {
+    written: Vec<String>,
+    spelled: Vec<String>,
+}
+
+impl Names {
+    fn of(kind: Kind, names: &BTreeSet<&[u8]>) -> Self {
+        let sigil = sigil(kind);
+        Self {
+            written: names
+                .iter()
+                .map(|n| format!("{sigil}{}", errs::lossy(n)))
+                .collect(),
+            spelled: names.iter().map(|n| write_name(kind, n)).collect(),
+        }
+    }
+}
+
+/// What the candidates are made of, for one reading and one day.
 #[derive(Debug)]
 pub(crate) struct Sources {
     serial: u32,
-    projects: Vec<Vec<u8>>,
-    contexts: Vec<Vec<u8>>,
+    projects: Names,
+    contexts: Names,
     open: Vec<Open>,
 }
 
@@ -62,18 +81,35 @@ impl Sources {
         let mut open = Vec::new();
         for task in snap.tasks() {
             let line = snap.line(task);
-            projects.extend(tokens_of(line, Kind::Project));
-            contexts.extend(tokens_of(line, Kind::Context));
+            projects.extend(names_of(line, Kind::Project));
+            contexts.extend(names_of(line, Kind::Context));
             if task.source() == Source::Todo && task.is_open() {
                 open.push(open_task(snap, task, line, today));
             }
         }
         Self {
             serial: snap.serial(),
-            projects: projects.into_iter().map(<[u8]>::to_vec).collect(),
-            contexts: contexts.into_iter().map(<[u8]>::to_vec).collect(),
+            projects: Names::of(Kind::Project, &projects),
+            contexts: Names::of(Kind::Context, &contexts),
             open,
         }
+    }
+}
+
+/// The names of the projects or contexts of the line, without sigil.
+fn names_of(line: &Line, kind: Kind) -> impl Iterator<Item = &[u8]> {
+    line.tokens()
+        .filter(move |t| t.kind == kind)
+        .map(|t| t.value)
+}
+
+/// The kind of name `word` starts as: a project for `+`, a context for
+/// `@`.
+pub(crate) fn name_kind(word: &str) -> Option<Kind> {
+    match word.as_bytes().first() {
+        Some(b'+') => Some(Kind::Project),
+        Some(b'@') => Some(Kind::Context),
+        _ => None,
     }
 }
 
@@ -137,8 +173,8 @@ impl Model {
         if let Some(typed) = word.strip_prefix("file:") {
             return self.file_candidates(typed);
         }
-        if word.starts_with(['+', '@']) {
-            return self.name_candidates(word);
+        if let Some(kind) = name_kind(word) {
+            return self.name_candidates(kind, word);
         }
         if word.chars().count() >= MIN_KEY_WORD && !word.contains(':') {
             return key_candidates(word);
@@ -150,49 +186,33 @@ impl Model {
     /// those that start with it, then those with a part that does, then
     /// those that hold it. Inserted as written: task text never quotes
     /// a name.
-    fn name_candidates(&mut self, word: &str) -> Vec<Candidate> {
-        let pool = self.name_pool(word);
-        matching(&pool, word)
+    fn name_candidates(&mut self, kind: Kind, word: &str) -> Vec<Candidate> {
+        matching(self.name_pool(kind, false), word)
             .into_iter()
             .map(Candidate::plain)
             .collect()
     }
 
-    /// The names of `kind` (`+` for `Project`, else `Context`) that the
-    /// pool's raw bytes go by, lossily, each once.
-    pub(crate) fn name_pool(&mut self, word: &str) -> Vec<String> {
+    /// The projects or the contexts of both files, each once: as a task's
+    /// text writes them, or `in_filter`, as a filter term spells them.
+    pub(crate) fn name_pool(
+        &mut self,
+        kind: Kind,
+        in_filter: bool,
+    ) -> &[String] {
         self.refresh_sources();
         self.sources.as_ref().map_or_default(|s| {
-            let raw = if word.starts_with('+') {
-                &s.projects
-            } else {
+            let names = if kind == Kind::Context {
                 &s.contexts
+            } else {
+                &s.projects
             };
-            raw.iter().map(|r| errs::lossy(r)).collect()
+            if in_filter {
+                names.spelled.as_slice()
+            } else {
+                names.written.as_slice()
+            }
         })
-    }
-
-    /// What picking the plain completion `label` of `kind` writes into
-    /// a filter term: quoted when the plain form does not read back as
-    /// the name's own raw bytes, found again in the pool by its lossy
-    /// label.
-    pub(crate) fn name_put(&mut self, kind: Kind, label: &str) -> String {
-        self.refresh_sources();
-        let sigil_len = label.chars().next().map_or(0, char::len_utf8);
-        let Some(sources) = self.sources.as_ref() else {
-            return label.to_owned();
-        };
-        let pool = if kind == Kind::Context {
-            &sources.contexts
-        } else {
-            &sources.projects
-        };
-        pool.iter()
-            .find(|raw| errs::lossy(raw) == label)
-            .map_or_else(
-                || label.to_owned(),
-                |raw| lsty_core::query::write_name(kind, &raw[sigil_len..]),
-            )
     }
 
     /// The `key:value` words of the tasks of both files whose key is

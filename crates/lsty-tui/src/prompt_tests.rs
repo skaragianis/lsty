@@ -339,7 +339,7 @@ fn the_search_completes_the_alternative_under_the_cursor() {
 }
 
 /// The keys typed on the `:` line, and its text after them.
-const COMMAND_COMPLETES: [(&str, &str); 26] = [
+const COMMAND_COMPLETES: [(&str, &str); 28] = [
     (":ls file:to<Tab>", "ls file:todo.txt"),
     (":ls --filter=-file:to<Tab>", "ls --filter=-file:todo.txt"),
     (":ls +a|file:to<Tab>", "ls +a|file:todo.txt"),
@@ -366,6 +366,8 @@ const COMMAND_COMPLETES: [(&str, &str); 26] = [
     (":add x i<Tab>", "add x i"),
     (":add x -+h<Tab>", "add x -+h"),
     (":add x +h<Tab>", "add x +home"),
+    (":add X +a<Tab>", "add X +a|b"),
+    (":ls +a<Tab>", "ls +\"a|b\""),
 ];
 
 #[test]
