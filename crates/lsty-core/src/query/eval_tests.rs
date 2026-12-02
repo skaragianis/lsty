@@ -37,9 +37,9 @@ const NAMES: &[Row] = &[
     ("09.2 punctuation only is the word", "+.", "A +.", true),
     ("09.2 punctuation only, no project", "+.", "A +work", false),
     (
-        "09.2 a tab after a name is the word",
-        "+a\t",
-        "A +a\t",
+        "09.2 a tab or a backtick span in a name is the word",
+        "+a`b`\t",
+        "A +a`b`\t",
         true,
     ),
     ("09.3 case", "+work", "A +Work", false),

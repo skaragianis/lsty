@@ -13,7 +13,7 @@ pub const fn sigil(kind: Kind) -> &'static str {
 
 /// Whether a task can hold `name` as a project or context of `kind`: the
 /// word that writes it, alone on a line, reads back as that one name.
-pub fn holds_name(kind: Kind, name: &[u8]) -> bool {
+pub(crate) fn holds_name(kind: Kind, name: &[u8]) -> bool {
     let line = Line::parse([sigil(kind).as_bytes(), name].concat());
     !name.contains(&b'\n')
         && matches!(&line.tokens().collect::<Vec<_>>()[..],
