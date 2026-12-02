@@ -79,7 +79,7 @@ const NORMAL: &[Entry] = moving![
     (Action::ToggleStart, &["t"]),
     (Action::Stop, &[]),
     (Action::Wontdo, &["T"]),
-    (Action::ToggleComplete, &["x", "<Space>"]),
+    (Action::ToggleComplete, &["x"]),
     (Action::Delete, &["dd", "<Del>"]),
     (Action::Yank, &["yy"]),
     (Action::PasteBelow, &["p"]),
@@ -126,7 +126,7 @@ const VISUAL: &[Entry] = moving![
     (Action::ToggleStart, &["t"]),
     (Action::Stop, &[]),
     (Action::Wontdo, &["T"]),
-    (Action::ToggleComplete, &["x", "<Space>"]),
+    (Action::ToggleComplete, &["x"]),
     (Action::Delete, &["d", "<Del>"]),
     (Action::Yank, &["y"]),
     (Action::MoveTaskDown, &["J", "<A-Down>"]),
@@ -167,7 +167,7 @@ const COMMAND: &[Entry] = editing![
 ];
 
 const PANEL: &[Entry] = moving![
-    (Action::ToggleEntry, &["x", "<Space>"]),
+    (Action::ToggleEntry, &["x"]),
     (Action::SelectAndJump, &["<CR>"]),
     (Action::Fold, &["h", "<Left>"]),
     (Action::Unfold, &["l", "<Right>"]),

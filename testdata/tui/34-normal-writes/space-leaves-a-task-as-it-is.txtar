@@ -1,0 +1,16 @@
+size 100 10
+start
+keys <Space>
+keys v j <Space>
+keys <Esc> <C-w>2 <Space>
+file todo.txt after
+-- config.toml --
+show_sidebar = false
+-- todo.txt --
+One
+Two
+Three
+-- after --
+One
+Two
+Three
