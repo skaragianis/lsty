@@ -27,12 +27,11 @@ fn matching(q: &Query, snap: &Snapshot, ctx: &Context<'_>) -> Vec<bool> {
         .collect()
 }
 
-/// Text without a quote reads the same as its words given as arguments.
+/// Text reads the same as its terms given as arguments.
 fn check_args(text: &str, q: &Query, snap: &Snapshot, ctx: &Context<'_>) {
-    if text.contains('"') {
-        return;
-    }
-    let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+    let words = super::parse::term_texts(text).unwrap_or_else(|e| {
+        panic!("parse accepted {text:?} but cannot split it: {e:?}")
+    });
     let from_args = Query::parse_args(&words).unwrap_or_else(|e| {
         panic!("parse accepted {text:?} but its arguments are refused: {e:?}")
     });
