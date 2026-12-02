@@ -156,14 +156,9 @@ fn replace_entry(
 /// the active catalog entry has standing, or at the end when none is
 /// active; when `entry` is itself the active one, its terms taken out.
 fn pick_in_text(filter: &Filter, catalog: &[Entry], entry: &Entry) -> Filter {
-    let active = active_entry(filter, catalog);
-    let again = active.as_ref().is_some_and(|(e, _)| e.name == entry.name);
-    let with = if again {
-        Vec::new()
-    } else {
-        entry.filter.terms().to_vec()
-    };
-    filter.splice(&active.map_or_default(|(_, at)| at), with)
+    let again = active_entry(filter, catalog)
+        .is_some_and(|(e, _)| e.name == entry.name);
+    replace_entry(filter, catalog, (!again).then_some(entry))
 }
 
 impl Model {
