@@ -13,5 +13,5 @@ fn quote_seeds_round_trip() -> io::Result<()> {
 
 #[test]
 fn query_seeds_hold() -> io::Result<()> {
-    holds("query_parse", 10, query_property)
+    holds("query_parse", 11, query_property)
 }
