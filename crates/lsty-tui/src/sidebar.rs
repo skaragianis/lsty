@@ -165,14 +165,14 @@ impl Model {
             self.shows,
             Kind::Project,
         );
-        let active = self.derived_active(PROJECTS, &counts);
+        let active = self.derived_active(Kind::Project);
         self.panels[PROJECTS].set_nodes(counts, active);
         let counts = self.panels[CONTEXTS].fresh_counts(
             &self.snap,
             self.shows,
             Kind::Context,
         );
-        let active = self.derived_active(CONTEXTS, &counts);
+        let active = self.derived_active(Kind::Context);
         self.panels[CONTEXTS].set_nodes(counts, active);
         let entries = self.filter_entries();
         self.panels[FILTERS].set_entries(entries);

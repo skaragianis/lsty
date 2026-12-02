@@ -312,8 +312,8 @@ pub(crate) struct Panel {
     /// were made on.
     counted: Option<(u32, Shows, Counts)>,
     folded: BTreeSet<Vec<u8>>,
-    /// The projects and contexts that filter the list, in the order they
-    /// were chosen.
+    /// The projects and contexts of the filter text that the tree marks,
+    /// as `set_nodes` last found them.
     pub(crate) active: Vec<Term>,
     pub(crate) entries: Vec<Entry>,
     /// The widest entry, with every tree unfolded.
@@ -346,9 +346,7 @@ impl Panel {
         }
     }
 
-    /// The counts `snap` gives now, made once for each reading: no
-    /// extension with names that are active but have no task, since the
-    /// caller has not worked out the fresh active list yet.
+    /// The counts `snap` gives now, made once for each reading.
     pub(crate) fn fresh_counts(
         &mut self,
         snap: &Snapshot,
@@ -358,23 +356,24 @@ impl Panel {
         counted(&mut self.counted, snap, shows, kind).clone()
     }
 
-    /// Replaces the projects or contexts of the tree with `nodes`, marked
-    /// by `active`, and lays it out again. `active` stays listed, with
-    /// what is above it, even where `nodes` has no count for it.
-    pub(crate) fn set_nodes(&mut self, mut nodes: Counts, active: Vec<Term>) {
-        for name in active.iter().flat_map(|a| name_levels(&a.name)) {
+    /// Replaces the projects or contexts of the tree with `nodes`, marks
+    /// the names of `text` (what the filter text holds of this kind)
+    /// that it lists, and lays it out again. A name of `text` that the
+    /// tree listed before stays listed, with what is above it, even
+    /// where `nodes` has no count for it: its row is held.
+    pub(crate) fn set_nodes(&mut self, mut nodes: Counts, text: Vec<Term>) {
+        let Some(kind) = self.kind else { return };
+        let held = text.iter().filter(|t| self.nodes.contains_key(&t.name));
+        for name in held.flat_map(|t| name_levels(&t.name)) {
             nodes.entry(name.to_vec()).or_default();
         }
+        self.active = text
+            .into_iter()
+            .filter(|t| nodes.contains_key(&t.name))
+            .collect();
         self.nodes = nodes;
-        self.active = active;
         let none = BTreeSet::new();
-        let open = Tree::new(
-            self.kind.unwrap_or(Kind::Project),
-            &self.active,
-            &self.nodes,
-            &none,
-        )
-        .entries();
+        let open = Tree::new(kind, &self.active, &self.nodes, &none).entries();
         self.natural = natural_of(&open);
         self.refill();
     }

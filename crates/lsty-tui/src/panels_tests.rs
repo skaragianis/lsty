@@ -783,6 +783,10 @@ fn gone_cases() -> Vec<(&'static str, Gone)> {
         ("done hidden", (hidden_done, one, "x", &["{s}solo 0/1"])),
         ("archive", (auto, one, "x", &[])),
         ("add", sole("B keep\n", "oC {s}solo<CR>", &["{s}solo 1/1"])),
+        (
+            "typed, then added",
+            sole("B keep\n", "/{s}solo<CR>oC {s}solo<CR>", &["={s}solo 1/1"]),
+        ),
         ("undo add", sole("B keep\n", "oC {s}solo<CR>u", &[])),
         ("undo delete", sole(one, "ddu", &["{s}solo 1/1"])),
         ("redo delete", sole(one, "ddu<C-r>", &[])),
