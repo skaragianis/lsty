@@ -38,15 +38,6 @@ pub(crate) struct Term {
     pub(crate) conn: Conn,
 }
 
-impl Term {
-    pub(crate) fn and(name: impl Into<Vec<u8>>) -> Self {
-        Self {
-            name: name.into(),
-            conn: Conn::And,
-        }
-    }
-}
-
 /// The state that follows `now` for a project or context that is `first`
 /// or not: off, then or (not for the first), and, not, and off again.
 pub(crate) fn cycle(first: bool, now: Option<Conn>) -> Option<Conn> {

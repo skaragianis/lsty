@@ -156,40 +156,59 @@ pub(crate) fn drop_stale_in_text(
     })
 }
 
-/// The place `entry`'s text occupies in `text`, when it is written there
-/// as a whole run of terms.
-fn written_entry(text: &str, entry: &Entry) -> Option<Vec<usize>> {
+/// Where as many of `entry`'s own terms as still stand in `text` are,
+/// each matched once, in the order `entry`'s text writes them: compared
+/// as parsed terms, never as whitespace, so a phrase or a tab in a
+/// saved filter still matches.
+fn standing_terms(text: &str, entry: &Entry) -> Vec<usize> {
     let words = written_terms(text);
-    let tokens: Vec<&str> = entry.text.split_whitespace().collect();
-    if tokens.is_empty() {
-        return None;
-    }
-    let at = words.windows(tokens.len()).position(|w| w == tokens)?;
-    Some((at..at + tokens.len()).collect())
+    let mut used = vec![false; words.len()];
+    written_terms(&entry.text)
+        .into_iter()
+        .filter_map(|tok| {
+            let at = words
+                .iter()
+                .enumerate()
+                .position(|(i, w)| !used[i] && *w == tok)?;
+            used[at] = true;
+            Some(at)
+        })
+        .collect()
 }
 
-/// What `catalog`'s entries hold of `text`: the one of them written
-/// there, when one is.
+/// The catalog entry with the most of its own terms standing in `text`,
+/// wherever they are and in any order, when any entry has at least one
+/// standing; ties go to the entry earliest in `catalog`.
 fn active_entry<'a>(text: &str, catalog: &'a [Entry]) -> Option<&'a Entry> {
-    catalog.iter().find(|e| written_entry(text, e).is_some())
+    catalog
+        .iter()
+        .map(|e| (e, standing_terms(text, e).len()))
+        .filter(|&(_, n)| n > 0)
+        .fold(None, |best: Option<(&Entry, usize)>, cur| match best {
+            Some((_, n)) if n >= cur.1 => best,
+            _ => Some(cur),
+        })
+        .map(|(e, _)| e)
 }
 
-/// Replaces the catalog entry written in `text`, when one is, with
-/// `with`, or takes it out when `with` is `None`; `with` goes at the end
-/// when no catalog entry is written.
+/// Replaces the terms the active catalog entry still has standing in
+/// `text`, when one is active, with `with`, or takes them out when
+/// `with` is `None`; `with` goes at the end when no catalog entry is
+/// active.
 fn replace_entry(text: &str, catalog: &[Entry], with: Option<&str>) -> String {
     let at = active_entry(text, catalog)
-        .and_then(|e| written_entry(text, e))
-        .unwrap_or_default();
+        .map_or_else(Vec::new, |e| standing_terms(text, e));
     let with: Vec<String> = with.map(str::to_owned).into_iter().collect();
     splice_words(text, &at, &with)
 }
 
 /// What picking `entry` writes into `text`: its own text in place of the
-/// catalog entry already written there, or at the end when none is; when
-/// `entry` is the one already written, takes it out instead.
+/// terms the active catalog entry still has standing, or at the end when
+/// none is active; when `entry` is itself the active one, takes its
+/// standing terms out instead.
 fn pick_in_text(text: &str, catalog: &[Entry], entry: &Entry) -> String {
-    if written_entry(text, entry).is_some() {
+    let active = active_entry(text, catalog);
+    if active.is_some_and(|e| e.name == entry.name) {
         replace_entry(text, catalog, None)
     } else {
         replace_entry(text, catalog, Some(&entry.text))
@@ -343,11 +362,10 @@ impl Model {
             .collect()
     }
 
-    /// The Filters entry the filter text holds now, when one is.
-    pub(crate) fn derived_filter_entry(&self) -> Vec<Term> {
+    /// The name of the Filters entry the filter text holds now, when one
+    /// is.
+    pub(crate) fn derived_filter_entry(&self) -> Option<&[u8]> {
         active_entry(self.effective_filter(), &self.catalog)
-            .map(|e| Term::and(e.name.as_bytes()))
-            .into_iter()
-            .collect()
+            .map(|e| e.name.as_bytes())
     }
 }

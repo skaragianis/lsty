@@ -376,11 +376,10 @@ const fn quiet(lit: bool) -> Answer {
     lit_if(lit, Refusal::Quiet)
 }
 
-/// `gc`: lit while a search or a panel filter is there to clear.
+/// `gc`: lit while the filter text, which every panel pick writes into,
+/// is there to clear.
 fn clear_filters(m: &Model) -> Answer {
-    let lit =
-        !m.search.is_empty() || m.panels.iter().any(|p| !p.active.is_empty());
-    lit_if(lit, Refusal::Says("no filters to clear"))
+    lit_if(!m.search.is_empty(), Refusal::Says("no filters to clear"))
 }
 
 /// A dependent needs an id, which an archived task without one lacks.

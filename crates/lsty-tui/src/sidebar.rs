@@ -158,7 +158,6 @@ impl Model {
             .collect();
         self.panels[PROJECTS].active = self.derived_active(PROJECTS);
         self.panels[CONTEXTS].active = self.derived_active(CONTEXTS);
-        self.panels[FILTERS].active = self.derived_filter_entry();
         self.panels[PROJECTS].set_nodes(&self.snap, self.shows, Kind::Project);
         self.panels[CONTEXTS].set_nodes(&self.snap, self.shows, Kind::Context);
         let entries = self.filter_entries();
@@ -171,22 +170,32 @@ impl Model {
         }
     }
 
-    /// Drops the projects and contexts that no task names now out of the
-    /// filter text, with their filters; whether there were any. After the
-    /// person's own key (`own`) it waits while a row is held.
+    /// Drops the projects and contexts that no task names now (stale
+    /// against a fresh count, not the tree's last-built active list,
+    /// which can still lag the filter text) out of the filter text, with
+    /// their filters; whether there were any. After the person's own
+    /// key (`own`) it waits while a row is held.
     pub(crate) fn drop_unnamed(&mut self, own: bool) -> bool {
         if own && !self.sticky.is_empty() {
             return false;
         }
+        let names = |kind| {
+            connective::written(&self.search, kind)
+                .into_iter()
+                .map(|(_, term)| term)
+                .collect::<Vec<_>>()
+        };
         let stale_projects = self.panels[PROJECTS].stale_names(
             &self.snap,
             self.shows,
             Kind::Project,
+            &names(Kind::Project),
         );
         let stale_contexts = self.panels[CONTEXTS].stale_names(
             &self.snap,
             self.shows,
             Kind::Context,
+            &names(Kind::Context),
         );
         let changed = !stale_projects.is_empty() || !stale_contexts.is_empty();
         if changed {
@@ -196,8 +205,9 @@ impl Model {
                 Kind::Project,
                 &stale_projects,
             );
-            self.search =
+            let text =
                 drop_stale_in_text(&text, "@", Kind::Context, &stale_contexts);
+            self.set_filter(&text);
         }
         changed
     }
@@ -213,9 +223,10 @@ impl Model {
             entries.push(Entry::toggle(what, format!("{box_}{label}")));
         }
         entries.push(Entry::rule());
-        let active = &self.panels[FILTERS].active;
+        let active = self.derived_filter_entry();
         entries.extend(self.catalog.iter().map(|e| {
-            Entry::filter(&e.name, connective::mark(active, e.name.as_bytes()))
+            let mark = (active == Some(e.name.as_bytes())).then_some("=");
+            Entry::filter(&e.name, mark)
         }));
         entries
     }
