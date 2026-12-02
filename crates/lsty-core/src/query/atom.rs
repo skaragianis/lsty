@@ -7,7 +7,7 @@ use super::{
 use crate::{
     dates::Fuzzy,
     errs::Error,
-    todotxt::{Kind, Line, is_gap, trim_name},
+    todotxt::{Kind, Line, sigil, trim_name},
 };
 
 const OPERATORS: [(&str, Op); 5] = [
@@ -102,8 +102,7 @@ pub fn split_sigil(text: &str) -> Option<(Kind, &str)> {
 
 /// Decodes the content of a quoted name, everything after the opening
 /// `"`: `\"`, `\\` and `\xNN` (one byte that is not UTF-8) are escapes,
-/// up to the closing `"`, which must end `body`. A space or a tab ends a
-/// name in a task and a line break ends the task, so no name holds one.
+/// up to the closing `"`, which must end `body`.
 pub(super) fn decode_quoted_name(body: &str) -> Result<Vec<u8>, &'static str> {
     let bytes = body.as_bytes();
     let mut out = Vec::new();
@@ -113,8 +112,6 @@ pub(super) fn decode_quoted_name(body: &str) -> Result<Vec<u8>, &'static str> {
             b'"' if i + 1 == bytes.len() && !out.is_empty() => return Ok(out),
             b'"' if i + 1 == bytes.len() => return Err("has an empty name"),
             b'"' => return Err("has text after a quoted name"),
-            b if is_gap(b) => return Err("has a space in a name"),
-            b'\n' => return Err("has a line break in a name"),
             b'\\' => {
                 let (byte, used) =
                     escape(&bytes[i + 1..]).ok_or("has a bad escape")?;
@@ -161,14 +158,6 @@ pub fn write_name(kind: Kind, name: &[u8]) -> String {
         plain
     } else {
         format!("{sigil}\"{}\"", quote_name(name))
-    }
-}
-
-/// What a project or context of `kind` opens with.
-pub const fn sigil(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Context => "@",
-        Kind::Project | Kind::Word | Kind::Tag => "+",
     }
 }
 

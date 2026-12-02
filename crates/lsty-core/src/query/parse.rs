@@ -2,7 +2,10 @@ use super::{
     atom,
     model::{Alt, Query, Term},
 };
-use crate::errs::{Error, Field, quote};
+use crate::{
+    errs::{Error, Field, quote},
+    todotxt::{Kind, holds_name},
+};
 
 const TERM_FORMS: [&str; 4] = [
     "a word: invoice, or a phrase: \"two words\"",
@@ -104,10 +107,8 @@ fn arg_term(arg: &str) -> Result<Term, Error> {
         return parse_term(arg);
     }
     let (parts, closed) = split_outside(arg, b' ');
-    if parts.len() == 1
-        && closed
-        && let Ok(term) = parse_term(arg)
-    {
+    let whole = closed && parts.len() == 1;
+    if whole && let Ok(term) = parse_term(arg) {
         return Ok(term);
     }
     let (negated, body) = cut_negation(arg);
@@ -161,19 +162,35 @@ fn parse_alt(
     if let Some((kind, rest)) = atom::split_sigil(part)
         && let Some(body) = rest.strip_prefix('"')
     {
-        return atom::decode_quoted_name(body)
-            .map(|name| atom::named(kind, &name))
-            .map_err(|problem| invalid(text, problem, &TERM_FORMS));
+        return quoted_name(kind, body, text);
     }
-    if later && part.starts_with('-') {
-        let problem = "negates inside an alternative";
-        return Err(invalid(text, problem, &TERM_FORMS));
-    }
-    if part.contains('"') {
-        let problem = "has a quote inside a word";
+    if let Some(problem) = bad_word(part, later) {
         return Err(invalid(text, problem, &TERM_FORMS));
     }
     atom::compile(part)
+}
+
+/// The alternative that names a project or context in quotes; `body` is
+/// what follows the opening quote.
+fn quoted_name(kind: Kind, body: &str, text: &str) -> Result<Alt, Error> {
+    atom::decode_quoted_name(body)
+        .and_then(|name| {
+            holds_name(kind, &name)
+                .then(|| atom::named(kind, &name))
+                .ok_or("names nothing a task can hold")
+        })
+        .map_err(|problem| invalid(text, problem, &TERM_FORMS))
+}
+
+/// What is wrong with an unquoted word of an alternative, if anything.
+fn bad_word(part: &str, later: bool) -> Option<&'static str> {
+    if later && part.starts_with('-') {
+        Some("negates inside an alternative")
+    } else if part.contains('"') {
+        Some("has a quote inside a word")
+    } else {
+        None
+    }
 }
 
 fn parse_phrase(part: &str, text: &str) -> Result<Alt, Error> {
@@ -202,16 +219,15 @@ fn split_outside(s: &str, sep: u8) -> (Vec<&str>, bool) {
     while i < bytes.len() {
         let b = bytes[i];
         if quoted {
-            if escaping && b == b'\\' && i + 1 < bytes.len() {
+            if escaping && b == b'\\' {
                 i += 2;
                 continue;
             }
-            if b == b'"' {
-                quoted = false;
-            }
+            quoted = b != b'"';
         } else if b == b'"' {
             quoted = true;
-            escaping = i > 0 && matches!(bytes[i - 1], b'+' | b'@');
+            let before = i.checked_sub(1).map(|at| bytes[at]);
+            escaping = matches!(before, Some(b'+' | b'@'));
         } else if b == sep {
             parts.push(&s[start..i]);
             start = i + 1;

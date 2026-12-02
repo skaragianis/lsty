@@ -10,9 +10,9 @@ use lsty_core::{
     keys::Action,
     list::{Snapshot, Task, TaskId},
     ops::{self, Env, Landing, Outcome, Target},
-    query::{sigil, split_sigil},
+    query::split_sigil,
     theme::{Parts, Slot},
-    todotxt::{Kind as TokenKind, SEPARATORS},
+    todotxt::{Kind as TokenKind, SEPARATORS, sigil},
 };
 use ratatui::layout::Rect;
 
