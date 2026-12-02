@@ -7,7 +7,7 @@ use super::{
 use crate::{
     dates::Fuzzy,
     errs::Error,
-    todotxt::{Kind, Line, sigil, trim_name},
+    todotxt::{Kind, holds_name, sigil, trim_name},
 };
 
 const OPERATORS: [(&str, Op); 5] = [
@@ -82,13 +82,12 @@ pub(super) fn named(kind: Kind, name: &[u8]) -> Alt {
 }
 
 fn token(text: &str) -> Option<Alt> {
-    // A word that holds more than one name is searched for as written.
-    if Line::parse(text).tokens().len() > 1 {
-        return None;
-    }
     let (kind, name) = split_sigil(text)?;
     let trimmed = trim_name(name.as_bytes());
-    (trimmed.is_empty() == name.is_empty()).then(|| named(kind, trimmed))
+    // A sigil alone is any name; a word that holds no one name a task can
+    // hold is searched for as written.
+    (name.is_empty() || holds_name(kind, trimmed))
+        .then(|| named(kind, trimmed))
 }
 
 /// The kind of name `text` opens as, a project for `+` and a context for
