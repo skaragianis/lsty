@@ -44,7 +44,7 @@ impl<'a> Context<'a> {
 }
 
 /// A parsed filter. The empty query matches every task.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
     pub(super) terms: Vec<Term>,
     /// What the filter text suggests the writer meant otherwise.
@@ -52,13 +52,13 @@ pub struct Query {
 }
 
 /// Alternatives that all stand or fall together, possibly negated.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Term {
     pub(super) negated: bool,
     pub(super) alts: Vec<Alt>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Alt {
     pub(super) test: Test,
     /// The category a matching `is:` alternative asks for.
@@ -74,7 +74,7 @@ impl Alt {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Test {
     /// A project or context, `name` and everything below it; any when
     /// `name` is empty.
@@ -105,7 +105,7 @@ pub(super) enum Test {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Word {
     /// The text: as written when exact, otherwise in lower case.
     pub(super) needle: Vec<u8>,
@@ -114,7 +114,7 @@ pub(super) struct Word {
     pub(super) exact: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StateTest {
     Open,
     Done,
@@ -128,7 +128,7 @@ pub(super) enum StateTest {
     Stale,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Field {
     Due,
     Threshold,
@@ -138,7 +138,7 @@ pub(super) enum Field {
     Completed,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Op {
     Lt,
     Le,

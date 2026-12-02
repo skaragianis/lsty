@@ -18,7 +18,7 @@ mod model;
 mod parse;
 mod word;
 
-pub use atom::{state_words, write_name};
+pub use atom::{sigil, state_words, write_name};
 pub use builtin::{DOING, Names};
 pub use model::{Category, Context, Query};
 pub(crate) use word::contains;

@@ -99,10 +99,10 @@ fn operator_warnings<S: AsRef<str>>(terms: &[S]) -> Vec<String> {
 }
 
 fn arg_term(arg: &str) -> Result<Term, Error> {
-    if !arg.contains(' ') {
+    let (negated, body) = cut_negation(arg);
+    if !arg.contains(' ') || atom::quoted_sigil(body).is_some() {
         return parse_term(arg);
     }
-    let (negated, body) = cut_negation(arg);
     Ok(Term {
         negated,
         alts: vec![atom::word(body)],

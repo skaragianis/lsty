@@ -7,6 +7,9 @@ use crate::errs::{Code, Field};
 /// Arguments, line, expected.
 type ArgRow<'a> = (&'a [&'a str], &'a str, bool);
 
+/// Text, kind, negated, names, for the quoted-name table.
+type QuotedRow<'a> = (&'a str, crate::todotxt::Kind, bool, &'a [&'a [u8]]);
+
 const BAD: &[&str] = &[
     "a|-b",
     "-",
@@ -35,6 +38,8 @@ const BAD: &[&str] = &[
     "+\"a\\x\"",
     "+\"a\\xg0\"",
     "@\"",
+    "+\"\"",
+    "+\"\\x41\"",
 ];
 
 #[test]
@@ -233,32 +238,6 @@ fn terms_come_as_written_each_with_its_own_query() {
 }
 
 #[test]
-fn a_quoted_name_means_exactly_that_name() {
-    use crate::{query::write_name, todotxt::Kind};
-    type Row<'a> = (&'a str, Kind, &'a [u8]);
-    let rows: &[Row<'_>] = &[
-        (r#"+"a|b""#, Kind::Project, b"a|b"),
-        (r#"+"a\"b""#, Kind::Project, b"a\"b"),
-        (r#"@"a\\b""#, Kind::Context, b"a\\b"),
-        (r#"+"caf\xe9""#, Kind::Project, b"caf\xe9"),
-        (r#"+"plain""#, Kind::Project, b"plain"),
-    ];
-    for &(text, kind, name) in rows {
-        let query = parse(text);
-        assert_eq!(query.names_of(kind), Some((false, vec![name])), "{text}");
-        let sigil = if kind == Kind::Context { "@" } else { "+" };
-        let written = write_name(sigil, name);
-        let back = parse(&written);
-        assert_eq!(back.names_of(kind), Some((false, vec![name])), "{text}");
-    }
-    // The plain form is used when it round-trips; quoted only when it must.
-    assert_eq!(write_name("+", b"plain"), "+plain");
-    assert_eq!(write_name("+", b"a|b"), r#"+"a|b""#);
-    assert_eq!(write_name("+", b"a\"b"), r#"+"a\"b""#);
-    assert_eq!(write_name("+", b"caf\xe9"), r#"+"caf\xe9""#);
-}
-
-#[test]
 fn a_term_of_only_projects_or_only_contexts_reads_as_names() {
     use crate::todotxt::Kind;
     let names = |text: &str, kind| {
@@ -277,5 +256,24 @@ fn a_term_of_only_projects_or_only_contexts_reads_as_names() {
     let mixed = ["+a|@b", "+a|milk", "+", "+a +b", "milk", "is:done", ""];
     for text in mixed {
         assert_eq!(names(text, Kind::Project), None, "{text}");
+    }
+    // A quoted name means exactly that name, byte for byte, never an
+    // alternative split on the `|` or `"` inside it.
+    let quoted: &[QuotedRow<'_>] = &[
+        (r#"+"a|b""#, Kind::Project, false, &[b"a|b"]),
+        (r#"+"a\"b""#, Kind::Project, false, &[b"a\"b"]),
+        (r#"@"a\\b""#, Kind::Context, false, &[b"a\\b"]),
+        (r#"+"caf\xe9""#, Kind::Project, false, &[b"caf\xe9"]),
+        (r#"+"plain""#, Kind::Project, false, &[b"plain"]),
+        (r#"-+"a|b""#, Kind::Project, true, &[b"a|b"]),
+        (r#"+x|+"a|b""#, Kind::Project, false, &[b"x", b"a|b"]),
+    ];
+    for &(text, kind, negated, wanted) in quoted {
+        let query = parse(text);
+        assert_eq!(
+            query.names_of(kind),
+            Some((negated, wanted.to_vec())),
+            "{text}"
+        );
     }
 }

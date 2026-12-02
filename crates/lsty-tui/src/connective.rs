@@ -108,9 +108,14 @@ fn groups(active: &[Term]) -> Vec<(usize, &[Term])> {
 /// as, each with the place of its first: `@a|@b @c -@d`. It is for showing:
 /// a project with a `|` in it reads as two.
 pub(crate) fn terms(sigil: &str, active: &[Term]) -> Vec<(usize, String)> {
+    let kind = if sigil == "@" {
+        Kind::Context
+    } else {
+        Kind::Project
+    };
     let text = |group: &[Term]| {
         let names: Vec<String> =
-            group.iter().map(|t| write_name(sigil, &t.name)).collect();
+            group.iter().map(|t| write_name(kind, &t.name)).collect();
         let minus = if group[0].conn == Conn::Not { "-" } else { "" };
         format!("{minus}{}", names.join("|"))
     };
