@@ -47,9 +47,9 @@ struct Open {
 /// text writes them, and as a filter term spells them, quoted when the
 /// plain form would not read back as the name.
 #[derive(Debug)]
-struct Names {
-    written: Vec<String>,
-    spelled: Vec<String>,
+pub(crate) struct Names {
+    pub(crate) written: Vec<String>,
+    pub(crate) spelled: Vec<String>,
 }
 
 impl Names {
@@ -177,31 +177,22 @@ impl Model {
     /// those that hold it. Inserted as written: task text never quotes
     /// a name.
     fn name_candidates(&mut self, kind: Kind, word: &str) -> Vec<Candidate> {
-        matching(self.name_pool(kind, false), word)
+        matching(&self.name_pool(kind).written, word)
             .into_iter()
             .map(Candidate::plain)
             .collect()
     }
 
-    /// The projects or the contexts of both files, each once: as a task's
-    /// text writes them, or `in_filter`, as a filter term spells them.
-    pub(crate) fn name_pool(
-        &mut self,
-        kind: Kind,
-        in_filter: bool,
-    ) -> &[String] {
+    /// The projects or the contexts of both files, each once.
+    pub(crate) fn name_pool(&mut self, kind: Kind) -> &Names {
+        static NONE: Names = Names {
+            written: Vec::new(),
+            spelled: Vec::new(),
+        };
         self.refresh_sources();
-        self.sources.as_ref().map_or_default(|s| {
-            let names = if kind == Kind::Context {
-                &s.contexts
-            } else {
-                &s.projects
-            };
-            if in_filter {
-                names.spelled.as_slice()
-            } else {
-                names.written.as_slice()
-            }
+        self.sources.as_ref().map_or(&NONE, |s| match kind {
+            Kind::Context => &s.contexts,
+            Kind::Project | Kind::Word | Kind::Tag => &s.projects,
         })
     }
 

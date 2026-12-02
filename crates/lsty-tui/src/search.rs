@@ -228,7 +228,7 @@ impl Model {
         if before.matches('"').count() % 2 == 1 {
             Cow::default()
         } else if let Some((kind, _)) = split_sigil(word) {
-            self.name_pool(kind, true).into()
+            self.name_pool(kind).spelled.as_slice().into()
         } else if word.starts_with("file:") {
             self.file_pool(word).into()
         } else if !word.is_empty()

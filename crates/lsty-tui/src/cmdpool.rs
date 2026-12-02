@@ -36,7 +36,7 @@ impl Model {
         if word.starts_with("--") {
             inline_options(&command).into()
         } else if let Some((kind, _)) = split_sigil(word) {
-            self.name_pool(kind, false).into()
+            self.name_pool(kind).written.as_slice().into()
         } else if word.starts_with("file:") {
             self.file_pool(word).into()
         } else {
