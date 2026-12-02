@@ -59,7 +59,8 @@ fn named<'a>(catalog: &'a [Entry], name: &[u8]) -> Option<&'a Entry> {
 /// The narrowing filters, then the saved ones that parse, in the order
 /// of the config. A saved filter that has the name of a narrowing filter
 /// takes its place. A filter that does not parse is left out, with a
-/// warning.
+/// warning. The narrowing filters are text this program writes, parsed
+/// on the same path; their own tests parse each one.
 pub(crate) fn catalog(config: &Config) -> (Vec<Entry>, Vec<Warning>) {
     let builtins = Query::builtins(config.upcoming_days);
     let builtins = builtins.iter().map(|(n, t)| (*n, t.as_str()));

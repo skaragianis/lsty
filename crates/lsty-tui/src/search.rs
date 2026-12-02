@@ -103,7 +103,9 @@ impl Model {
     }
 
     /// `Enter` on the search: the typed text becomes the filter text.
-    /// Text that does not parse leaves the prompt open.
+    /// Text that does not parse leaves the prompt open. The field is
+    /// parsed here, not taken from the line's last parse, which runs
+    /// after the key's action and so lags text that came with the Enter.
     fn keep_search(&mut self) {
         let typed = self.line.as_ref().map_or_default(|l| l.field.text());
         let Ok(filter) = Filter::parse(&typed) else {
