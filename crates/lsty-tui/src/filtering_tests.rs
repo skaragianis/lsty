@@ -138,7 +138,10 @@ fn a_saved_filter_with_a_built_in_name_takes_its_place() {
     let names: Vec<_> =
         model.catalog.iter().filter(|e| e.name == "Today").collect();
     assert_eq!(names.len(), 1);
+}
 
+#[test]
+fn a_filters_entry_is_marked_only_while_all_its_terms_stand() {
     // A saved filter holding a phrase matches by its parsed term, not by
     // splitting the saved text on whitespace: the phrase has a space in
     // it.
@@ -160,9 +163,28 @@ fn a_saved_filter_with_a_built_in_name_takes_its_place() {
     keys(&mut model, "/is:open<CR>");
     assert_eq!(model.derived_filter_entry(), None);
 
+    // The largest entry that fully stands wins over those whose terms
+    // are a subset of it, earlier or later in the list.
+    let config = Config {
+        filters: vec![
+            ConfigFilter {
+                name: "Today work".to_owned(),
+                query: "due:today|completed:today +work".to_owned(),
+            },
+            ConfigFilter {
+                name: "Work".to_owned(),
+                query: "+work".to_owned(),
+            },
+        ],
+        ..plain()
+    };
+    let (_dir, mut model) = workdir_model(LIST, config);
+    keys(&mut model, "/due:today|completed:today +work<CR>");
+    assert_eq!(model.derived_filter_entry(), Some(b"Today work".as_slice()));
+
     // A panel step that reshapes a picked entry's own terms unmarks it:
     // `Urgent`'s `-@email` becomes `-@email|@phone`, which is no longer
-    // the term `Urgent` wrote.
+    // the term `Urgent` wrote. Picking `Urgent` again then appends it.
     let config = Config {
         filters: vec![ConfigFilter {
             name: "Urgent".to_owned(),
@@ -174,8 +196,15 @@ fn a_saved_filter_with_a_built_in_name_takes_its_place() {
     keys(&mut model, "<C-w>5Gx");
     assert_eq!(model.derived_filter_entry(), Some(b"Urgent".as_slice()));
     assert_eq!(model.search.text(), "pri:A|pri:B -@email");
-    keys(&mut model, "<C-w>4x");
+    keys(&mut model, "<C-w>4jx");
+    assert_eq!(model.search.text(), "pri:A|pri:B -@email|@phone");
     assert_eq!(model.derived_filter_entry(), None);
+    keys(&mut model, "<C-w>5Gx");
+    assert_eq!(
+        model.search.text(),
+        "pri:A|pri:B -@email|@phone pri:A|pri:B -@email"
+    );
+    assert_eq!(model.derived_filter_entry(), Some(b"Urgent".as_slice()));
 }
 
 #[test]
