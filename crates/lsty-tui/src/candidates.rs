@@ -43,12 +43,15 @@ struct Open {
     tail: String,
 }
 
-/// What the candidates are made of, for one reading and one day.
+/// What the candidates are made of, for one reading and one day: the
+/// projects and contexts keep their raw bytes, sigil and all, so that a
+/// name with a `|` or a byte that is not UTF-8 still spells as itself
+/// once `name_put` writes it into a filter term.
 #[derive(Debug)]
 pub(crate) struct Sources {
     serial: u32,
-    projects: Vec<String>,
-    contexts: Vec<String>,
+    projects: Vec<Vec<u8>>,
+    contexts: Vec<Vec<u8>>,
     open: Vec<Open>,
 }
 
@@ -67,8 +70,8 @@ impl Sources {
         }
         Self {
             serial: snap.serial(),
-            projects: projects.into_iter().map(errs::lossy).collect(),
-            contexts: contexts.into_iter().map(errs::lossy).collect(),
+            projects: projects.into_iter().map(<[u8]>::to_vec).collect(),
+            contexts: contexts.into_iter().map(<[u8]>::to_vec).collect(),
             open,
         }
     }
@@ -145,25 +148,51 @@ impl Model {
 
     /// The projects or the contexts that match `word`, sigil and all:
     /// those that start with it, then those with a part that does, then
-    /// those that hold it.
+    /// those that hold it. Inserted as written: task text never quotes
+    /// a name.
     fn name_candidates(&mut self, word: &str) -> Vec<Candidate> {
-        matching(self.name_pool(word), word)
+        let pool = self.name_pool(word);
+        matching(&pool, word)
             .into_iter()
             .map(Candidate::plain)
             .collect()
     }
 
-    /// The projects (for a word starting with `+`) or the contexts of
-    /// both files, as written, each once.
-    pub(crate) fn name_pool(&mut self, word: &str) -> &[String] {
+    /// The names of `kind` (`+` for `Project`, else `Context`) that the
+    /// pool's raw bytes go by, lossily, each once.
+    pub(crate) fn name_pool(&mut self, word: &str) -> Vec<String> {
         self.refresh_sources();
         self.sources.as_ref().map_or_default(|s| {
-            if word.starts_with('+') {
-                s.projects.as_slice()
+            let raw = if word.starts_with('+') {
+                &s.projects
             } else {
-                s.contexts.as_slice()
-            }
+                &s.contexts
+            };
+            raw.iter().map(|r| errs::lossy(r)).collect()
         })
+    }
+
+    /// What picking the plain completion `label` of `kind` writes into
+    /// a filter term: quoted when the plain form does not read back as
+    /// the name's own raw bytes, found again in the pool by its lossy
+    /// label.
+    pub(crate) fn name_put(&mut self, kind: Kind, label: &str) -> String {
+        self.refresh_sources();
+        let sigil_len = label.chars().next().map_or(0, char::len_utf8);
+        let Some(sources) = self.sources.as_ref() else {
+            return label.to_owned();
+        };
+        let pool = if kind == Kind::Context {
+            &sources.contexts
+        } else {
+            &sources.projects
+        };
+        pool.iter()
+            .find(|raw| errs::lossy(raw) == label)
+            .map_or_else(
+                || label.to_owned(),
+                |raw| lsty_core::query::write_name(kind, &raw[sigil_len..]),
+            )
     }
 
     /// The `key:value` words of the tasks of both files whose key is

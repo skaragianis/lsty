@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-const LIST: &str = "A +home @phone\nB +work\nC +work.acme @email\nD owner:bob dep:a1\nE id:a1 owner:amy dep:a1\n";
+const LIST: &str = "A +home @phone\nB +work\nC +work.acme @email\nD owner:bob dep:a1\nE id:a1 owner:amy dep:a1\nF +a|b\n";
 
 fn model_of(dir: &Path) -> Model {
     started(deps(dir, alone()))
@@ -298,8 +298,9 @@ fn one_task_keeps_its_message_however_long() {
 }
 
 /// The keys typed in the search, and its text after them.
-const SEARCH_COMPLETES: [(&str, &str); 26] = [
+const SEARCH_COMPLETES: [(&str, &str); 27] = [
     ("/-file:to<Tab>", "-file:todo.txt"),
+    ("/+a<Tab>", "+\"a|b\""),
     ("/+a|file:to<Tab>", "+a|file:todo.txt"),
     ("/+w<Tab>", "+work"),
     ("/+w<Tab><Tab>", "+work.acme"),
