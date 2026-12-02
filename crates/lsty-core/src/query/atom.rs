@@ -112,7 +112,8 @@ pub(super) fn decode_quoted_name(body: &str) -> Result<Vec<u8>, &'static str> {
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'"' if i + 1 == bytes.len() => return Ok(out),
+            b'"' if i + 1 == bytes.len() && !out.is_empty() => return Ok(out),
+            b'"' if i + 1 == bytes.len() => return Err("has an empty name"),
             b'"' => return Err("has text after a quoted name"),
             b'\\' => {
                 let (byte, used) =
@@ -131,29 +132,26 @@ pub(super) fn decode_quoted_name(body: &str) -> Result<Vec<u8>, &'static str> {
 }
 
 /// The escape right after a `\`: the byte it stands for, and how many
-/// bytes after the `\` it took.
+/// bytes after the `\` it took. `\xNN` is only an escape for a byte that
+/// is not ASCII: an ASCII byte already has a plain spelling.
 fn escape(rest: &[u8]) -> Option<(u8, usize)> {
     match rest {
         [b'"', ..] => Some((b'"', 1)),
         [b'\\', ..] => Some((b'\\', 1)),
         [b'x', hi, lo, ..] => {
             let digit = |b: u8| (b as char).to_digit(16);
-            let byte = digit(*hi)? * 16 + digit(*lo)?;
-            Some((u8::try_from(byte).ok()?, 3))
+            let byte = u8::try_from(digit(*hi)? * 16 + digit(*lo)?).ok()?;
+            (byte >= 0x80).then_some((byte, 3))
         }
         _ => None,
     }
 }
 
-/// What a project or context's `name` under `sigil` (`"+"` or `"@"`) is
-/// written as in the filter text: the plain form when it reads back as
-/// the same name, the quoted form otherwise.
-pub fn write_name(sigil: &str, name: &[u8]) -> String {
-    let kind = if sigil == "@" {
-        Kind::Context
-    } else {
-        Kind::Project
-    };
+/// What a project or context's `name` under `kind` is written as in the
+/// filter text: the plain form when it reads back as the same name, the
+/// quoted form otherwise.
+pub fn write_name(kind: Kind, name: &[u8]) -> String {
+    let sigil = sigil(kind);
     let plain = format!("{sigil}{}", crate::errs::lossy(name));
     let round_trips = match super::Query::parse(&plain) {
         Ok(q) => q.names_of(kind) == Some((false, vec![name])),
@@ -166,31 +164,30 @@ pub fn write_name(sigil: &str, name: &[u8]) -> String {
     }
 }
 
+/// What a project or context of `kind` opens with.
+pub const fn sigil(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Context => "@",
+        Kind::Project | Kind::Word | Kind::Tag => "+",
+    }
+}
+
 /// `name` as the content of a quoted name: `"` and `\` escaped, a byte
 /// that is not valid UTF-8 as `\xNN`.
 fn quote_name(name: &[u8]) -> String {
     let mut out = String::new();
-    let mut rest = name;
-    loop {
-        let (valid, bad): (&str, &[u8]) = match std::str::from_utf8(rest) {
-            Ok(valid) => (valid, &[]),
-            Err(e) => {
-                let (ok, bad) = rest.split_at(e.valid_up_to());
-                (std::str::from_utf8(ok).unwrap_or_default(), bad)
-            }
-        };
-        for ch in valid.chars() {
+    for chunk in name.utf8_chunks() {
+        for ch in chunk.valid().chars() {
             if matches!(ch, '"' | '\\') {
                 out.push('\\');
             }
             out.push(ch);
         }
-        let Some((&byte, after)) = bad.split_first() else {
-            return out;
-        };
-        write!(out, "\\x{byte:02x}").ok();
-        rest = after;
+        for &byte in chunk.invalid() {
+            write!(out, "\\x{byte:02x}").ok();
+        }
     }
+    out
 }
 
 /// The key and value of an atom with exactly one colon and a key.
