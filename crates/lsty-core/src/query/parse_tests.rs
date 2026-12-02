@@ -260,11 +260,6 @@ fn a_term_of_only_projects_or_only_contexts_reads_as_names() {
     // A quoted name means exactly that name, byte for byte, never an
     // alternative split on the `|` or `"` inside it.
     let quoted: &[QuotedRow<'_>] = &[
-        (r#"+"a|b""#, Kind::Project, false, &[b"a|b"]),
-        (r#"+"a\"b""#, Kind::Project, false, &[b"a\"b"]),
-        (r#"@"a\\b""#, Kind::Context, false, &[b"a\\b"]),
-        (r#"+"caf\xe9""#, Kind::Project, false, &[b"caf\xe9"]),
-        (r#"+"plain""#, Kind::Project, false, &[b"plain"]),
         (r#"-+"a|b""#, Kind::Project, true, &[b"a|b"]),
         (r#"+x|+"a|b""#, Kind::Project, false, &[b"x", b"a|b"]),
     ];

@@ -3,13 +3,14 @@
 
 use std::sync::OnceLock;
 
-use super::{Context, Query};
+use super::{Context, Query, write_name};
 use crate::{
     errs::Code,
     list::{
         Params, Snapshot,
         test_util::{params, snapshot_of},
     },
+    todotxt::Kind,
 };
 
 const LINE: &[u8] =
@@ -65,6 +66,14 @@ fn snapshot() -> &'static (Snapshot, Params) {
 ///
 /// When the property fails.
 pub fn query_property(data: &[u8]) {
+    if !data.is_empty() {
+        let written = write_name(Kind::Project, data);
+        let parsed = Query::parse(&written).ok().and_then(|q| {
+            let (negated, names) = q.names_of(Kind::Project)?;
+            Some((negated, names.into_iter().map(<[u8]>::to_vec).collect()))
+        });
+        assert_eq!(parsed, Some((false, vec![data.to_vec()])));
+    }
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };
