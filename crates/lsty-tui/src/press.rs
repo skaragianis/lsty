@@ -439,6 +439,18 @@ fn put_back_answer(m: &Model) -> Answer {
     }
 }
 
+/// `gv`: lit while both tasks of the last selection are shown; dim, with a
+/// reason, when one is not or none was ever made.
+fn reselect_visual(m: &Model) -> Answer {
+    if m.last_visual.is_none() {
+        return Answer::Refused(Refusal::Says(messages::NO_LAST_VISUAL));
+    }
+    lit_if(
+        m.last_visual_rows().is_some(),
+        Refusal::Says(messages::VISUAL_NOT_SHOWN),
+    )
+}
+
 /// `go`: lit when the task has as many links as the count typed; the panel
 /// opens the link it has selected.
 fn open_link(m: &Model, s: &Summary) -> Answer {
@@ -509,6 +521,7 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::ChangeDescription
         | Action::InsertPrerequisite => |_| Answer::Applies,
         Action::InsertDependent => return insert_dependent(m),
+        Action::ReselectVisual => return reselect_visual(m),
         Action::Yank => return quiet(s.total > 0),
         Action::MoveTaskDown => return moving(m, s, Some(s.lo + s.total)),
         Action::MoveTaskUp => return moving(m, s, s.lo.checked_sub(1)),
@@ -567,6 +580,7 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::ToggleDetail
         | Action::EnterVisual
         | Action::ExitVisual
+        | Action::SwapVisual
         | Action::FocusNext
         | Action::FocusPrev
         | Action::SelectAndJump

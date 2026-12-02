@@ -91,6 +91,9 @@ pub(crate) struct Model {
     pub(crate) cursor: usize,
     /// The line the selection started on, in VISUAL mode.
     pub(crate) visual: Option<Place>,
+    /// The lines of the ends of the last selection; `gv` selects them
+    /// again, followed from one reading to the next, not by row.
+    pub(crate) last_visual: Option<(Place, Place)>,
     /// A reading took the lines from under the keys typed so far, or the
     /// selection.
     pub(crate) keys_lost: bool,
@@ -226,6 +229,7 @@ impl Model {
             natural: Natural::default(),
             cursor: 0,
             visual: None,
+            last_visual: None,
             keys_lost: false,
             top: 0,
             cut: (0, 0),
@@ -503,6 +507,7 @@ impl Model {
         clippy::wildcard_enum_match_arm,
         reason = "the actions of the other modes have no effect here"
     )]
+    #[expect(clippy::too_many_lines, reason = "every action is listed")]
     pub(crate) fn run(&mut self, action: Action, count: usize) -> Vec<Cmd> {
         match action {
             motion if motion.is_motion() => self.motion(motion, count),
@@ -520,6 +525,8 @@ impl Model {
             Action::SelectAndJump => self.select_and_jump(),
             Action::EnterVisual => self.enter_visual(),
             Action::ExitVisual => self.exit_visual(),
+            Action::SwapVisual => self.swap_visual(),
+            Action::ReselectVisual => self.reselect_visual(),
             Action::Search => self.open_search(),
             Action::UndoFilter => self.undo_filter(),
             Action::ClearFilters => self.clear_filters(),

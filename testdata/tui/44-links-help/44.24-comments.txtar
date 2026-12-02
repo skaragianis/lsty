@@ -38,7 +38,7 @@ repeat = ["R"]
 │ │    zb  Put the cursor row at the bottom of the view                      │ │
 │ │    H  Go to the top row of the view                                      │ │
 │ │    M  Go to the middle row of the view                                   │ │
-│ └ 1-17 of 387 ─────────────────────────────────────────────────────────────┘ │
+│ └ 1-17 of 392 ─────────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                   9.9.9

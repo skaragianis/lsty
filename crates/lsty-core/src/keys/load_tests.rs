@@ -194,6 +194,8 @@ const X_WARNING: &str =
 const Y_WARNING: &str =
     r#"[normal] "Y" is bound to yank and delete; delete wins"#;
 const G_WARNING: &str = r#"[normal] "g" is hidden by "gg""#;
+const HELP_WARNING: &str =
+    r#"[normal] "?" is bound to help and delete; delete wins"#;
 
 const ROWS: &[Row] = &[
     Row {
@@ -217,17 +219,17 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "28.12 default loses",
-        text: "[normal]\ndelete = [\"x\"]",
+        text: "[normal]\ndelete = [\"x\", \"?\"]",
         action: Action::ToggleComplete,
         want: &[],
-        warnings: &[X_WARNING],
+        warnings: &[X_WARNING, HELP_WARNING],
         ..BASE
     },
     Row {
         case: "28.12 user wins",
-        text: "[normal]\ndelete = [\"x\"]",
-        want: &["x"],
-        warnings: &[X_WARNING],
+        text: "[normal]\ndelete = [\"x\", \"?\"]",
+        want: &["x", "?"],
+        warnings: &[X_WARNING, HELP_WARNING],
         ..BASE
     },
     Row {
@@ -239,7 +241,8 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "an arrow or <C-x> taken from the priority is no conflict",
-        text: "[normal]\nyank = [\"<Left>\", \"<C-x>\", \"<C-w>w\", \"<C-w>W\", \"<C-w>p\", \"<C-w>o\"]",
+        text: "[normal]\nyank = [\"<Left>\", \"<C-x>\", \"<C-w>w\", \"<C-w>W\", \"<C-w>p\", \"<C-w>o\", \"gv\"]\n\
+               [visual]\nyank = [\"o\", \"O\", \"?\", \"<F1>\"]",
         action: Action::CyclePriorityBack,
         ..BASE
     },

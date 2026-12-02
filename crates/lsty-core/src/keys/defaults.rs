@@ -106,6 +106,7 @@ const NORMAL: &[Entry] = moving![
     (Action::FewerRows, &["-"]),
     (Action::DefaultRows, &["0"]),
     (Action::EnterVisual, &["v", "V"]),
+    (Action::ReselectVisual, &["gv"]),
     (Action::FocusLeft, &["<C-w>h", "<C-w><Left>"]),
     (Action::FocusDown, &["<C-w>j", "<C-w><Down>"]),
     (Action::FocusUp, &["<C-w>k", "<C-w><Up>"]),
@@ -142,6 +143,8 @@ const VISUAL: &[Entry] = moving![
     (Action::MoreRows, &["+"]),
     (Action::FewerRows, &["-"]),
     (Action::DefaultRows, &["0"]),
+    (Action::SwapVisual, &["o", "O"]),
+    (Action::Help, &["?", "<F1>"]),
     (Action::ExitVisual, &["<Esc>", "<C-c>", "v", "V"]),
 ];
 

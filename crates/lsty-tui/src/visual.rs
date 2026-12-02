@@ -2,7 +2,7 @@
 //! cursor, that an action takes as its tasks.
 
 use lsty_core::{
-    keys::Mode,
+    keys::{Action, Mode},
     list::TaskId,
     ops::{self, Landing},
 };
@@ -11,7 +11,7 @@ use crate::{
     counts::ids_of,
     model::Model,
     rows::Row,
-    track::{Place, landed_at},
+    track::{Moves, Place, landed_at},
 };
 
 impl Model {
@@ -24,10 +24,60 @@ impl Model {
         self.visual = Some(at);
     }
 
-    /// `exit_visual`: ends the selection; the cursor stays.
+    /// `exit_visual`: ends the selection, remembering its lines for `gv`;
+    /// the cursor stays.
     pub(crate) fn exit_visual(&mut self) {
+        if let Some((a, c)) = self
+            .selection_ends()
+            .and_then(|(a, c)| Some((self.rows.get(a)?, self.rows.get(c)?)))
+        {
+            self.last_visual = Some((a.place(), c.place()));
+        }
         self.visual = None;
         self.reset_keys();
+    }
+
+    /// `o`/`O`: moves the cursor to the other end of the selection; the
+    /// rows selected stay the same.
+    pub(crate) fn swap_visual(&mut self) {
+        let Some((anchor, cursor)) = self.selection_ends() else {
+            return;
+        };
+        self.visual = self.rows.get(cursor).map(Row::place);
+        self.cursor = anchor;
+        self.reset_keys();
+        self.scroll();
+    }
+
+    /// `gv`: selects again the tasks of the last selection, the cursor
+    /// back on the end it was on; dim (with a reason) when either task is
+    /// no longer shown or none was ever made.
+    pub(crate) fn reselect_visual(&mut self) {
+        if self.refused(Action::ReselectVisual, 1) {
+            return;
+        }
+        let Some((anchor, cursor)) = self.last_visual_rows() else {
+            return;
+        };
+        self.visual = self.rows.get(anchor).map(Row::place);
+        self.cursor = cursor;
+        self.reset_keys();
+        self.scroll();
+    }
+
+    /// The rows of the last selection's ends, when both lines are still
+    /// shown.
+    pub(crate) fn last_visual_rows(&self) -> Option<(usize, usize)> {
+        let (a, c) = self.last_visual?;
+        Some((self.row_at(a)?, self.row_at(c)?))
+    }
+
+    /// Follows the last selection's ends to the reading `moves` made;
+    /// gone when either line is gone, not merely unshown.
+    pub(crate) fn remap_last_visual(&mut self, moves: &Moves<'_>) {
+        self.last_visual = self
+            .last_visual
+            .and_then(|(a, c)| Some((moves.kept(a)?, moves.kept(c)?)));
     }
 
     /// Says that the list changed under what was under way, which ends a
@@ -109,10 +159,10 @@ impl Model {
             return run(self);
         };
         let (old, rows) = (self.snap.clone(), self.rows.clone());
+        self.exit_visual();
         if let Some(i) = tasks.first().and_then(|id| self.row_of(*id)) {
             self.cursor = i;
         }
-        self.exit_visual();
         if run(self) {
             return true;
         }

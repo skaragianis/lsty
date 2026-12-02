@@ -24,7 +24,7 @@ const LIST: &str = "A\nB\nC\nD\nE\n";
 /// The keys, the rows selected, as `(first, last)`.
 type Case = (&'static str, &'static str, Option<(usize, usize)>);
 
-const SELECTIONS: [Case; 7] = [
+const SELECTIONS: [Case; 11] = [
     // 37.1
     ("jv", "start", Some((1, 1))),
     // 37.2
@@ -38,14 +38,18 @@ const SELECTIONS: [Case; 7] = [
     // 37.6
     ("vv", "v leaves", None),
     ("vV", "V leaves", None),
+    ("jvjjok", "o: k moves the other end", Some((0, 3))),
+    ("jvjjoOj", "O swaps back", Some((1, 4))),
+    ("jvjj?<Esc>", "help keeps the selection", Some((1, 3))),
+    ("jvjj<F1><Esc>", "F1 too", Some((1, 3))),
 ];
 
 #[test]
 fn a_selection_runs_from_the_anchor_to_the_cursor() {
-    for (keys, name, want) in SELECTIONS {
+    for (strokes, name, want) in SELECTIONS {
         let dir = workdir(LIST);
         let mut model = model_of(dir.path());
-        press(&mut model, keys);
+        keys(&mut model, strokes);
         assert_eq!(model.selected_rows(), want, "{name}");
         let mode = if want.is_some() {
             Mode::Visual
@@ -66,6 +70,54 @@ fn escape_leaves_and_the_cursor_stays() {
 }
 
 #[test]
+fn gv_follows_the_last_selection_across_a_reading() {
+    // No selection ever made.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    press(&mut model, "gv");
+    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
+
+    // A write that keeps the tasks: gv selects them again, the cursor
+    // on the end it was on, not the end a write happened to land on.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjjt");
+    assert_eq!(model.mode(), Mode::Normal);
+    keys(&mut model, "gv");
+    assert_eq!(model.selection_ends(), Some((1, 3)));
+    keys(&mut model, "j");
+    assert_eq!(model.selected_rows(), Some((1, 4)));
+
+    // An outside edit that moves the lines: gv follows them, not the
+    // rows they were on.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjj<Esc>");
+    fs::write(dir.path().join("todo.txt"), "Z\nA\nB\nC\nD\nE\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    press(&mut model, "gv");
+    assert_eq!(model.selection_ends(), Some((2, 4)));
+
+    // A filter that hides one of the two tasks without deleting its
+    // line: dim, with the reason that it is not shown.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjj<Esc>");
+    keys(&mut model, "/D<CR>");
+    press(&mut model, "gv");
+    assert_eq!(model.message.text(), Some(messages::VISUAL_NOT_SHOWN));
+
+    // A write that removes the tasks: the lines are gone, not merely
+    // unshown, so gv says there is nothing to select again.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjjd");
+    press(&mut model, "gv");
+    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
+}
+
+#[test]
 fn v_does_nothing_on_an_empty_list() {
     let dir = workdir("");
     let mut model = model_of(dir.path());
@@ -77,7 +129,7 @@ fn v_does_nothing_on_an_empty_list() {
 fn only_the_visual_keys_act() {
     let dir = workdir(LIST);
     let mut model = model_of(dir.path());
-    press(&mut model, "v:/sjuo");
+    press(&mut model, "v:/sju");
     assert_eq!(model.mode(), Mode::Visual);
     assert!(model.line.is_none());
     assert_eq!(todo_of(dir.path()), LIST);
