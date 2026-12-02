@@ -353,6 +353,22 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
+        case: "<C-y> and <C-e> taken from the popup goes to the user",
+        text: "[completion]\nnext = [\"<C-y>\", \"<C-e>\"]",
+        mode: Mode::Completion,
+        action: Action::Next,
+        want: &["<C-y>", "<C-e>"],
+        ..BASE
+    },
+    Row {
+        case: "an insert rebind of <C-y> reaches the popup quietly",
+        text: "[insert]\nword_back = [\"<C-y>\"]",
+        mode: Mode::Completion,
+        action: Action::Accept,
+        want: &["<Tab>", "<CR>"],
+        ..BASE
+    },
+    Row {
         case: "28.15 unknown action",
         text: "[normal]\nfrobnicate = [\"f\"]\n[insert]\nyank = [\"y\"]",
         want: &["dd", "<Del>"],

@@ -151,8 +151,8 @@ const INSERT: &[Entry] = editing![
 ];
 
 const COMPLETION: &[Entry] = &[
-    (Action::Accept, &["<Tab>", "<CR>"]),
-    (Action::Close, &["<Esc>", "<C-c>"]),
+    (Action::Accept, &["<Tab>", "<CR>", "<C-y>"]),
+    (Action::Close, &["<Esc>", "<C-c>", "<C-e>"]),
     (Action::Next, &["<C-n>", "<Down>"]),
     (Action::Prev, &["<C-p>", "<Up>"]),
 ];
