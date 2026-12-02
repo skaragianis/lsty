@@ -623,8 +623,9 @@ impl Model {
         self.settle_cursor(place);
     }
 
-    /// Lists the rows again. The selected projects and contexts that no
-    /// task has now go, with their filters, unless a row is held.
+    /// Lists the rows again. The projects and contexts the filter text
+    /// names that no task has now go, with their filters, unless a row
+    /// is held.
     pub(crate) fn rebuild_rows(&mut self) {
         let dropped = self.drop_unnamed(true);
         self.cut = (0, 0);
