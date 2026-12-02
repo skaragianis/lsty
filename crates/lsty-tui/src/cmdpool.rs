@@ -4,10 +4,9 @@
 use std::borrow::Cow;
 
 use lsty_cli::{inline_names, inline_options};
-use lsty_core::{case::lower, list::SortField, theme};
+use lsty_core::{case::lower, list::SortField, query::split_sigil, theme};
 
 use crate::{
-    candidates::name_kind,
     cmdline::{full_name, own_names},
     complete::Put,
     field::Field,
@@ -36,7 +35,7 @@ impl Model {
         let command = lower(&command);
         if word.starts_with("--") {
             inline_options(&command).into()
-        } else if let Some(kind) = name_kind(word) {
+        } else if let Some((kind, _)) = split_sigil(word) {
             self.name_pool(kind, false).into()
         } else if word.starts_with("file:") {
             self.file_pool(word).into()

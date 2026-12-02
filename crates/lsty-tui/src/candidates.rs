@@ -12,7 +12,7 @@ use lsty_core::{
     case::lower,
     errs::{self, Nr, Source},
     list::{Snapshot, Task, TaskId},
-    query::{is_upper, sigil, write_name},
+    query::{is_upper, sigil, split_sigil, write_name},
     todotxt::{FileLink, Kind, Line},
 };
 
@@ -103,16 +103,6 @@ fn names_of(line: &Line, kind: Kind) -> impl Iterator<Item = &[u8]> {
         .map(|t| t.value)
 }
 
-/// The kind of name `word` starts as: a project for `+`, a context for
-/// `@`.
-pub(crate) fn name_kind(word: &str) -> Option<Kind> {
-    match word.as_bytes().first() {
-        Some(b'+') => Some(Kind::Project),
-        Some(b'@') => Some(Kind::Context),
-        _ => None,
-    }
-}
-
 /// The tokens of `kind` of the line, as written.
 pub(crate) fn tokens_of(
     line: &Line,
@@ -173,7 +163,7 @@ impl Model {
         if let Some(typed) = word.strip_prefix("file:") {
             return self.file_candidates(typed);
         }
-        if let Some(kind) = name_kind(word) {
+        if let Some((kind, _)) = split_sigil(word) {
             return self.name_candidates(kind, word);
         }
         if word.chars().count() >= MIN_KEY_WORD && !word.contains(':') {

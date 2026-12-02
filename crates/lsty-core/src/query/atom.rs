@@ -86,21 +86,18 @@ fn token(text: &str) -> Option<Alt> {
     if Line::parse(text).tokens().len() > 1 {
         return None;
     }
-    let (kind, name) = if let Some(name) = text.strip_prefix('+') {
-        (Kind::Project, name)
-    } else {
-        (Kind::Context, text.strip_prefix('@')?)
-    };
+    let (kind, name) = split_sigil(text)?;
     let trimmed = trim_name(name.as_bytes());
     (trimmed.is_empty() == name.is_empty()).then(|| named(kind, trimmed))
 }
 
-/// The kind and the quoted body of a term that opens with `+"` or `@"`.
-pub(super) fn quoted_sigil(text: &str) -> Option<(Kind, &str)> {
-    if let Some(body) = text.strip_prefix("+\"") {
-        return Some((Kind::Project, body));
+/// The kind of name `text` opens as, a project for `+` and a context for
+/// `@`, and what follows the sigil.
+pub fn split_sigil(text: &str) -> Option<(Kind, &str)> {
+    if let Some(rest) = text.strip_prefix('+') {
+        return Some((Kind::Project, rest));
     }
-    text.strip_prefix("@\"").map(|body| (Kind::Context, body))
+    text.strip_prefix('@').map(|rest| (Kind::Context, rest))
 }
 
 /// Decodes the content of a quoted name, everything after the opening
