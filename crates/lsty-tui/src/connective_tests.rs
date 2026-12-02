@@ -1,6 +1,6 @@
 use crate::connective::{
     Conn::{self, And, Not, Or},
-    Term, clear_term, cycle, mark, step, terms,
+    Term, cycle, mark, step, terms,
 };
 
 /// The active names after each step of `names`, written as in the panel:
@@ -133,18 +133,5 @@ fn a_name_off_hands_its_connective_to_the_alternative_after_it() {
         assert_eq!(text(&active), shown, "{shown}");
         let head = active[0].name.clone();
         assert_eq!(mark(&active, &head), Some(first), "{shown}");
-    }
-}
-
-#[test]
-fn a_term_clears_with_its_alternatives() {
-    let mut active = of(&[("a", And), ("b", Or), ("c", And), ("d", Or)]);
-    clear_term(&mut active, 0);
-    assert_eq!(active, of(&[("c", And), ("d", Or)]));
-    clear_term(&mut active, 1);
-    assert_eq!(active, of(&[("c", And)]));
-    for at in [1, 5] {
-        clear_term(&mut active, at);
-        assert_eq!(active, of(&[("c", And)]));
     }
 }

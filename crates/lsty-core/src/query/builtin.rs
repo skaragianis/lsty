@@ -9,18 +9,29 @@ pub type Names<'a> = (bool, Vec<&'a [u8]>);
 impl Query {
     /// The narrowing filters, in the order the Filters panel lists them:
     /// `Today`, `Overdue`, `Upcoming`, `Doing`, `Waiting`, `No project` and
-    /// `Won't do`. `upcoming_days` is how far `Upcoming` looks ahead.
+    /// `Won't do`, each with the filter text it stands for. `upcoming_days`
+    /// is how far `Upcoming` looks ahead.
     #[must_use]
-    pub fn builtins(upcoming_days: u64) -> [(&'static str, Self); 7] {
-        let text = |text| Self::parse(text).unwrap_or_default();
+    pub fn builtins(upcoming_days: u64) -> [(&'static str, String, Self); 7] {
+        let text = |text: &str| {
+            (text.to_owned(), Self::parse(text).unwrap_or_default())
+        };
+        let upcoming_text =
+            format!("due:>=today due:<=+{upcoming_days}d is:open");
+        let (today, query_today) = text("due:today|completed:today");
+        let (overdue, query_overdue) = text("is:overdue");
+        let (doing, query_doing) = text("is:doing");
+        let (waiting, query_waiting) = text("is:blocked");
+        let (no_project, query_no_project) = text("-+");
+        let (wontdo, query_wontdo) = text("is:wontdo");
         [
-            ("Today", text("due:today|completed:today")),
-            ("Overdue", text("is:overdue")),
-            ("Upcoming", upcoming(upcoming_days)),
-            (DOING, text("is:doing")),
-            ("Waiting", text("is:blocked")),
-            ("No project", text("-+")),
-            ("Won't do", text("is:wontdo")),
+            ("Today", today, query_today),
+            ("Overdue", overdue, query_overdue),
+            ("Upcoming", upcoming_text, upcoming(upcoming_days)),
+            (DOING, doing, query_doing),
+            ("Waiting", waiting, query_waiting),
+            ("No project", no_project, query_no_project),
+            ("Won't do", wontdo, query_wontdo),
         ]
     }
 
@@ -78,7 +89,9 @@ impl Query {
     }
 }
 
-/// `due:>=today due:<=+<days>d is:open`, for any number of days.
+/// `due:>=today due:<=+<days>d is:open`, for any number of days: built
+/// directly, since the filter language's date offsets cap at four
+/// digits and `days` does not.
 fn upcoming(days: u64) -> Query {
     let due = |op, when| {
         Query::single(Alt::new(Test::Date {

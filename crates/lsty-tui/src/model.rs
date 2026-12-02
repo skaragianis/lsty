@@ -39,7 +39,6 @@ use crate::{
     reldate::Today,
     rows::{self, Context, Inline, Row, Shows},
     said::Said,
-    search::Taken,
     session::Session,
     sticky::Sticky,
     store::Store,
@@ -114,8 +113,9 @@ pub(crate) struct Model {
     pub(crate) search: String,
     /// The `list_rows` the config gave, which `0` goes back to.
     pub(crate) configured_rows: u64,
-    /// What the last kept search did to the projects and the contexts.
-    pub(crate) taken: [Taken; 2],
+    /// The filter texts before each change to `search`, oldest first, for
+    /// `undo_filter` to bring back one at a time.
+    pub(crate) filter_undo: Vec<String>,
     /// The text line of the status line while it is open.
     pub(crate) line: Option<Line>,
     /// What a command of the `:` line showed, over the list.
@@ -185,7 +185,7 @@ impl Model {
             catalog,
             search: String::new(),
             configured_rows: deps.config.list_rows,
-            taken: Default::default(),
+            filter_undo: Vec::new(),
             line: None,
             output: None,
             opening: None,
@@ -506,7 +506,7 @@ impl Model {
             Action::EnterVisual => self.enter_visual(),
             Action::ExitVisual => self.exit_visual(),
             Action::Search => self.open_search(),
-            Action::ClearSearch => self.clear_search(),
+            Action::UndoFilter => self.undo_filter(),
             Action::ClearFilters => self.clear_filters(),
             Action::CommandLine => self.open_command_line(),
             Action::EditDescription

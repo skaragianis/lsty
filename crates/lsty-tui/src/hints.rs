@@ -18,7 +18,7 @@ use crate::{
 pub(crate) fn defaults(mode: Mode) -> &'static [Action] {
     match mode {
         Mode::Normal => &[
-            Action::ClearSearch,
+            Action::UndoFilter,
             Action::ToggleComplete,
             Action::ToggleStart,
             Action::Wontdo,

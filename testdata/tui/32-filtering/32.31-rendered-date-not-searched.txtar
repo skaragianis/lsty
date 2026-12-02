@@ -16,7 +16,7 @@ Pay rent due:2026-09-30
 -- done.txt --
 x 2026-09-01 Old task +work
 -- none --
-┌[3]─Projects─┐┌[1]─/tomorrow─────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
+┌[3]─Projects─┐┌[1]─tomorrow──────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
 │ +home    0/1││ nothing matches                                                          ││                                     │
 │ +spec01  2/2││                                                                          ││                                     │
 │ ▾+work   2/4││                                                                          ││                                     │
@@ -45,4 +45,4 @@ x 2026-09-01 Old task +work
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  <Esc> clear search  x done  t start  T wont  o new  a append  dd delete  u undo        0|0  9.9.9
+ N  sort(manual)  ▶ 1 in doing  <Esc> undo filter  x done  t start  T wont  o new  a append  dd delete  u undo         0|0  9.9.9

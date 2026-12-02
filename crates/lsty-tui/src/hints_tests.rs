@@ -162,23 +162,24 @@ fn the_right_end_needs_the_whole_left_part_and_a_gap() {
 }
 
 #[test]
-fn clear_search_shows_while_a_search_is_in_effect() {
-    let clear = "<Esc> clear search";
+fn undo_filter_shows_while_there_is_a_change_to_take_back() {
+    let clear = "<Esc> undo filter";
     let rows = [
         ("none", "gg", 80, "manual)  x done"),
-        ("kept text", "/A<CR>", 80, "<Esc> clear search  x done"),
-        ("moved names only", "/+work<CR>", 80, clear),
+        ("kept text", "/A<CR>", 80, "<Esc> undo filter  x done"),
+        ("a name's filter", "/+work<CR>", 80, clear),
         ("cleared", "/+work A<CR><Esc>", 80, "manual)  x done"),
+        // A panel pick after a search is one more step to undo.
         (
             "by hand",
             "/+work<CR><C-w>3<Space><Esc>",
             80,
-            "manual)  x done",
+            "<Esc> undo filter  x done",
         ),
-        // An unchanged search keeps what the one before it moved.
+        // An unchanged search keeps what the one before it changed.
         ("resubmitted", "/+work<CR>/<CR>", 80, clear),
         // Only the first hint fits beside the version.
-        ("narrow", "/A<CR>", 53, "manual)  <Esc> clear search   "),
+        ("narrow", "/A<CR>", 53, "manual)  <Esc> undo filter   "),
         ("search prompt", "/A", 80, "/A  <CR> keep  <Tab> next"),
         (": line", ":", 80, ":  <CR> run  <Tab> next"),
         ("due prompt", "gd", 80, "due:   <CR> set  <Tab> next"),
@@ -746,12 +747,12 @@ fn says(model: &Model, word: &str) -> bool {
 #[test]
 fn a_count_says_esc_cancels() {
     let (_dir, mut model) = hinted(("A\nB\n", ""), None, "", "/A<CR>");
-    assert!(says(&model, "<Esc> clear search"));
+    assert!(says(&model, "<Esc> undo filter"));
     keys(&mut model, "2");
     assert!(says(&model, "manual)  <Esc> cancel  x done"));
-    assert!(!says(&model, "clear search"));
+    assert!(!says(&model, "undo filter"));
     keys(&mut model, "<Esc>");
-    assert!(says(&model, "<Esc> clear search"), "the search stays");
+    assert!(says(&model, "<Esc> undo filter"), "the search stays");
 
     let (_dir, mut model) = hinted(("A\nB\n", ""), None, "", "vj");
     assert!(says(&model, "<Esc> exit"));
@@ -785,9 +786,9 @@ fn a_pending_key_says_esc_cancels() {
     for first in ["g", "d", "<C-w>"] {
         keys(&mut model, first);
         assert!(says(&model, "<Esc> cancel"), "{first}");
-        assert!(!says(&model, "clear search"), "{first}");
+        assert!(!says(&model, "undo filter"), "{first}");
         keys(&mut model, "<Esc>");
-        assert!(says(&model, "<Esc> clear search"), "{first}: stays");
+        assert!(says(&model, "<Esc> undo filter"), "{first}: stays");
     }
     let (_dir, mut model) = hinted(("A\nB\n", ""), None, "", "vj");
     keys(&mut model, "g");
@@ -809,7 +810,7 @@ fn a_count_adds_no_hint_to_an_empty_row() {
     let (_dir, model) = hinted(("A\n", ""), Some(("normal", &[])), "", "2");
     assert!(!says(&model, "<Esc>"));
 
-    let only = Some(("normal", &["clear_search"][..]));
+    let only = Some(("normal", &["undo_filter"][..]));
     let (_dir, model) = hinted(("A\n", ""), only, "", "/A<CR>2");
     assert!(says(&model, "<Esc> cancel"), "its one hint");
 }
@@ -835,25 +836,25 @@ fn cancel_gives_way_to_the_next_hint() {
 /// cancel, and a binding that a pending key and `<Esc>` make is taken first.
 #[test]
 fn cancel_follows_the_bindings() {
-    let moved = "[normal]\nclear_search = [\"<C-l>\"]\n";
+    let moved = "[normal]\nundo_filter = [\"<C-l>\"]\n";
     let (_dir, model) = hinted(("A\nB\n", ""), None, moved, "/A<CR>2");
-    assert!(says(&model, "manual)  <Esc> cancel  <C-l> clear search"));
+    assert!(says(&model, "manual)  <Esc> cancel  <C-l> undo filter"));
 
     let others = [("<esc>", "<esc> cancel"), ("<C-c>", "<C-c> cancel")];
     for (key, want) in others {
-        let keymap = format!("[normal]\nclear_search = [\"{key}\"]\n");
+        let keymap = format!("[normal]\nundo_filter = [\"{key}\"]\n");
         let (_dir, model) = hinted(("A\n", ""), None, &keymap, "/A<CR>2");
         assert!(says(&model, &format!("manual)  {want}  x done")), "{key}");
-        assert!(!says(&model, "clear search"), "{key}");
+        assert!(!says(&model, "undo filter"), "{key}");
         let line = status_after(&model, 200);
         assert_eq!(line.matches("cancel").count(), 1, "{key}: {line}");
     }
 
-    let longer = "[normal]\nclear_search = [\"<Esc>\", \"g<Esc>\"]\n";
+    let longer = "[normal]\nundo_filter = [\"<Esc>\", \"g<Esc>\"]\n";
     let (_dir, mut model) = hinted(("A\n", ""), None, longer, "/A<CR>g");
-    assert!(says(&model, "<Esc> clear search"));
+    assert!(says(&model, "<Esc> undo filter"));
     keys(&mut model, "<Esc>");
-    assert!(!says(&model, "clear search"));
+    assert!(!says(&model, "undo filter"));
 }
 
 /// A key the user gave `stop`: its hint reads the typed count, as the key

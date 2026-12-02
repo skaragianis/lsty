@@ -37,8 +37,22 @@ const ROWS: &[(&str, &str, bool)] = &[
 fn builtin(name: &str, days: u64) -> Query {
     let all = Query::builtins(days);
     all.into_iter()
-        .find_map(|(n, q)| (n == name).then_some(q))
+        .find_map(|(n, _, q)| (n == name).then_some(q))
         .expect(name)
+}
+
+#[test]
+fn a_builtins_text_parses_to_its_own_query() {
+    // Upcoming is built straight from `upcoming_days`, which has no
+    // digit limit, where its text's `+<days>d` offset does: its own test
+    // (`upcoming_takes_a_window_of_any_length`) covers it instead.
+    for (name, text, query) in Query::builtins(7) {
+        if name == "Upcoming" {
+            continue;
+        }
+        let parsed = Query::parse(&text).unwrap();
+        assert_eq!(format!("{parsed:?}"), format!("{query:?}"), "{name}");
+    }
 }
 
 #[test]

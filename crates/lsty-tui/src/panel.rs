@@ -365,22 +365,24 @@ impl Panel {
         self.refill();
     }
 
-    /// Takes off the active entries that no task names now, so that the
-    /// filter goes with them; whether there were any.
-    pub(crate) fn drop_unnamed(
+    /// The active names that no task names now, so that the filter text
+    /// can drop them with it.
+    pub(crate) fn stale_names(
         &mut self,
         snap: &Snapshot,
         shows: Shows,
         kind: todotxt::Kind,
-    ) -> bool {
+    ) -> Vec<Vec<u8>> {
         let counts = counted(&mut self.counted, snap, shows, kind);
-        let before = self.active.len();
         self.active
-            .retain(|a| counts.contains_key(a.name.as_slice()));
-        self.active.len() != before
+            .iter()
+            .map(|a| a.name.clone())
+            .filter(|name| !counts.contains_key(name.as_slice()))
+            .collect()
     }
 
-    /// Whether the project or context `name` has an entry in the tree.
+    /// Whether the project or context `name` has an entry in the tree: a
+    /// term the filter text writes with no entry here marks nothing.
     pub(crate) fn has(&self, name: &[u8]) -> bool {
         self.nodes.contains_key(name)
     }

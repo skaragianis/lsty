@@ -555,7 +555,7 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::PasteBelow
         | Action::PasteAbove
         | Action::Search
-        | Action::ClearSearch
+        | Action::UndoFilter
         | Action::CycleSort
         | Action::ToggleSidebar
         | Action::ToggleDetail

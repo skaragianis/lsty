@@ -361,8 +361,9 @@ actions! {
     Redo => ("redo", History, "Redo the undone change", "redo", Other);
     Repeat => ("repeat", History, "Repeat the last change", "repeat", Own);
     Search => ("search", View, "Search the list", "search", Other);
-    ClearSearch => (
-        "clear_search", View, "Clear the search", "clear search", Other
+    UndoFilter => (
+        "undo_filter", View, "Undo the last filter change", "undo filter",
+        Other
     );
     ClearFilters => (
         "clear_filters", View, "Clear the filters", "clear filters", Other
