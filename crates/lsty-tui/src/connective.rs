@@ -122,9 +122,9 @@ pub(crate) fn terms(kind: Kind, active: &[Term]) -> Vec<(String, Query)> {
 }
 
 /// The terms of `kind` that `terms` (a filter's own terms, already
-/// parsed) hold, each with the index of the written term it came from,
-/// in the order they are written.
-pub(crate) fn written(terms: &Terms, kind: Kind) -> Vec<(usize, Term)> {
+/// parsed) hold, in the order they are written, after the index of the
+/// written term each came from.
+pub(crate) fn written(terms: &Terms, kind: Kind) -> (Vec<usize>, Vec<Term>) {
     let mut out = Vec::new();
     for (i, (_, query)) in terms.iter().enumerate() {
         let Some((negated, names)) = query.names_of(kind) else {
@@ -145,5 +145,5 @@ pub(crate) fn written(terms: &Terms, kind: Kind) -> Vec<(usize, Term)> {
             ));
         }
     }
-    out
+    out.into_iter().unzip()
 }

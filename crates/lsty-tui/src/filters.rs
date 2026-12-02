@@ -91,41 +91,14 @@ pub(crate) fn catalog(config: &Config) -> (Vec<Entry>, Vec<Warning>) {
 
 /// `filter` with what it holds of `kind` rewritten, as `change` leaves
 /// it after acting on the terms it holds now.
-fn edit_in_text(
+pub(crate) fn edit_in_text(
     filter: &Filter,
     kind: Kind,
     change: impl FnOnce(&mut Vec<Term>),
 ) -> Filter {
-    let found = connective::written(filter.terms(), kind);
-    let positions: Vec<usize> = found.iter().map(|&(i, _)| i).collect();
-    let mut active: Vec<Term> =
-        found.into_iter().map(|(_, term)| term).collect();
+    let (positions, mut active) = connective::written(filter.terms(), kind);
     change(&mut active);
     filter.splice(&positions, connective::terms(kind, &active))
-}
-
-/// The names stale for a kind, found in one pass over the filter text.
-pub(crate) type Stale<'a> = (Kind, &'a [Vec<u8>]);
-
-/// `filter` once the names `stale` lists, of each kind, are gone from
-/// it: one splice over the positions of both kinds.
-pub(crate) fn drop_stale_in_text(
-    filter: &Filter,
-    stale: &[Stale<'_>],
-) -> Filter {
-    let mut positions = Vec::new();
-    let mut with = Vec::new();
-    for &(kind, names) in stale {
-        let found = connective::written(filter.terms(), kind);
-        positions.extend(found.iter().map(|&(i, _)| i));
-        let mut active: Vec<Term> =
-            found.into_iter().map(|(_, term)| term).collect();
-        for name in names {
-            connective::drop_name(&mut active, name);
-        }
-        with.extend(connective::terms(kind, &active));
-    }
-    filter.splice(&positions, with)
 }
 
 /// Where `entry`'s own terms stand in `filter`, each matched once, in
@@ -311,10 +284,7 @@ impl Model {
     /// The projects or contexts of `kind` that the filter text holds
     /// now.
     pub(crate) fn derived_active(&self, kind: Kind) -> Vec<Term> {
-        connective::written(self.effective_filter().terms(), kind)
-            .into_iter()
-            .map(|(_, term)| term)
-            .collect()
+        connective::written(self.effective_filter().terms(), kind).1
     }
 
     /// The name of the Filters entry the filter text holds now, when one

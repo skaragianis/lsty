@@ -7,7 +7,7 @@ use ratatui::{buffer::Buffer, layout::Rect};
 
 use crate::{
     connective,
-    filters::drop_stale_in_text,
+    filters::edit_in_text,
     focus::Focus,
     layout::{BORDER, cells},
     model::Model,
@@ -193,33 +193,27 @@ impl Model {
         if own && !self.sticky.is_empty() {
             return false;
         }
-        let names = |kind| {
-            connective::written(self.search.terms(), kind)
-                .into_iter()
-                .map(|(_, term)| term)
-                .collect::<Vec<_>>()
+        let drop = |active: &mut Vec<connective::Term>, stale: &[Vec<u8>]| {
+            for name in stale {
+                connective::drop_name(active, name);
+            }
         };
-        let stale_projects = self.panels[PROJECTS].stale_names(
-            &self.snap,
-            self.shows,
-            Kind::Project,
-            &names(Kind::Project),
-        );
-        let stale_contexts = self.panels[CONTEXTS].stale_names(
-            &self.snap,
-            self.shows,
-            Kind::Context,
-            &names(Kind::Context),
-        );
-        let changed = !stale_projects.is_empty() || !stale_contexts.is_empty();
+        let mut filter = self.search.clone();
+        let mut changed = false;
+        for (kind, panel) in
+            [(Kind::Project, PROJECTS), (Kind::Context, CONTEXTS)]
+        {
+            let held = connective::written(filter.terms(), kind).1;
+            let stale =
+                self.panels[panel].stale_names(&self.snap, self.shows, &held);
+            if stale.is_empty() {
+                continue;
+            }
+            changed = true;
+            filter =
+                edit_in_text(&filter, kind, |active| drop(active, &stale));
+        }
         if changed {
-            let filter = drop_stale_in_text(
-                &self.search,
-                &[
-                    (Kind::Project, stale_projects.as_slice()),
-                    (Kind::Context, stale_contexts.as_slice()),
-                ],
-            );
             self.set_filter(filter);
         }
         changed
