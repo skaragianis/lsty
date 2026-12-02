@@ -52,8 +52,8 @@ impl Query {
     }
 
     /// Parses command line arguments, one term each. An argument with a
-    /// space outside quotes is a phrase, and a leading `-` still negates
-    /// it.
+    /// space is a phrase, and a leading `-` still negates it, unless its
+    /// spaces are all inside quotes and it reads as one filter term.
     pub fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Self, Error> {
         let terms: Result<Vec<Term>, Error> =
             args.iter().map(|a| arg_term(a.as_ref())).collect();
@@ -100,14 +100,15 @@ fn operator_warnings<S: AsRef<str>>(terms: &[S]) -> Vec<String> {
 }
 
 fn arg_term(arg: &str) -> Result<Term, Error> {
-    let (parts, closed) = split_outside(arg, b' ');
-    let spaced = if closed {
-        parts.len() > 1
-    } else {
-        arg.contains(' ')
-    };
-    if !spaced {
+    if !arg.contains(' ') {
         return parse_term(arg);
+    }
+    let (parts, closed) = split_outside(arg, b' ');
+    if parts.len() == 1
+        && closed
+        && let Ok(term) = parse_term(arg)
+    {
+        return Ok(term);
     }
     let (negated, body) = cut_negation(arg);
     Ok(Term {
