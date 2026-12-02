@@ -105,14 +105,9 @@ fn groups(active: &[Term]) -> Vec<(usize, &[Term])> {
 }
 
 /// The terms of the filter text that the active projects or contexts read
-/// as, each with the place of its first: `@a|@b @c -@d`. It is for showing:
-/// a project with a `|` in it reads as two.
-pub(crate) fn terms(sigil: &str, active: &[Term]) -> Vec<(usize, String)> {
-    let kind = if sigil == "@" {
-        Kind::Context
-    } else {
-        Kind::Project
-    };
+/// as, each with the place of its first: `@a|@b @c -@d`, a name quoted
+/// when it must be to read back as itself.
+pub(crate) fn terms(kind: Kind, active: &[Term]) -> Vec<(usize, String)> {
     let text = |group: &[Term]| {
         let names: Vec<String> =
             group.iter().map(|t| write_name(kind, &t.name)).collect();

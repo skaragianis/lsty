@@ -3,7 +3,7 @@
 //! whole text, so that showing it, matching with it and acting on its
 //! terms never read the text again.
 
-use lsty_core::query::Query;
+use lsty_core::{errs::Error, query::Query};
 
 /// A filter text, parsed once. The empty text parses to no terms.
 #[derive(Clone, Debug, Default)]
@@ -17,11 +17,12 @@ pub(crate) struct Filter {
 }
 
 impl Filter {
-    /// Parses `text`, or `None` when it does not.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        let terms = Query::parse_terms(text).ok()?;
+    /// Parses `text`, trimmed, or the error that says why it does not.
+    pub(crate) fn parse(text: &str) -> Result<Self, Error> {
+        let text = text.trim();
+        let terms = Query::parse_terms(text)?;
         let query = Query::and(terms.iter().map(|(_, q)| q.clone()));
-        Some(Self {
+        Ok(Self {
             text: text.to_owned(),
             terms: terms.into_iter().map(|(t, q)| (t.to_owned(), q)).collect(),
             query,

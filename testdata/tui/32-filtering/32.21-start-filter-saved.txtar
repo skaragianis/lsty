@@ -27,7 +27,7 @@ Urgent = "pri:A|pri:B -@email"
 │             ││                                                                          ││           (today)                   │
 │             ││                                                                          ││                                     │
 ├[4]─Contexts─┤│                                                                          ││                                     │
-│ @email   1/1││                                                                          ││                                     │
+│-@email   1/1││                                                                          ││                                     │
 │ @phone   1/1││                                                                          ││                                     │
 │             ││                                                                          ││                                     │
 │             ││                                                                          ││                                     │

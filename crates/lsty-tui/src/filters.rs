@@ -18,7 +18,8 @@ use crate::{
     messages,
     model::Model,
     msg::{Cmd, Msg},
-    sidebar::{FILTERS, PROJECTS},
+    panel::Counts,
+    sidebar::FILTERS,
 };
 
 /// How long after the last panel step the list is filtered again, so that
@@ -56,26 +57,16 @@ fn named<'a>(catalog: &'a [Entry], name: &[u8]) -> Option<&'a Entry> {
     catalog.iter().find(|e| e.name.as_bytes() == name)
 }
 
-/// `Kind::Project` for the Projects panel, `Kind::Context` for any other
-/// (the Contexts panel; callers that reach here never mean Filters).
-fn panel_kind(i: usize) -> Kind {
-    if i == PROJECTS {
-        Kind::Project
-    } else {
-        Kind::Context
-    }
-}
-
 /// The narrowing filters, then the saved ones that parse, in the order
 /// of the config. A saved filter that has the name of a narrowing filter
 /// takes its place. A saved filter that does not parse is left out, with
 /// a warning.
 pub(crate) fn catalog(config: &Config) -> (Vec<Entry>, Vec<Warning>) {
-    let mut saved: Vec<(&str, &str)> = Vec::new();
+    let mut saved: Vec<(&str, Filter)> = Vec::new();
     let mut warnings = Vec::new();
     for filter in &config.filters {
-        match Query::parse(&filter.query) {
-            Ok(_) => saved.push((filter.name.as_str(), filter.query.as_str())),
+        match Filter::parse(&filter.query) {
+            Ok(parsed) => saved.push((filter.name.as_str(), parsed)),
             Err(e) => warnings.push(Warning::config(format!(
                 "filters: {}: {}",
                 quote(&filter.name),
@@ -87,20 +78,23 @@ pub(crate) fn catalog(config: &Config) -> (Vec<Entry>, Vec<Warning>) {
     let mut entries: Vec<Entry> = builtins
         .iter()
         .map(|(name, text)| {
-            let own = saved.iter().rev().find(|(n, _)| n == name);
-            let text = own.map_or(text.as_str(), |(_, t)| t);
+            let own = saved.iter_mut().rev().find(|(n, _)| n == name);
+            let filter = own.map_or_else(
+                || Filter::parse(text).unwrap_or_default(),
+                |(_, f)| std::mem::take(f),
+            );
             Entry {
                 name: (*name).to_owned(),
-                filter: Filter::parse(text).unwrap_or_default(),
+                filter,
             }
         })
         .collect();
     let kept = saved
         .into_iter()
         .filter(|(n, _)| !builtins.iter().any(|(b, _)| b == n));
-    entries.extend(kept.map(|(name, text)| Entry {
+    entries.extend(kept.map(|(name, filter)| Entry {
         name: name.to_owned(),
-        filter: Filter::parse(text).unwrap_or_default(),
+        filter,
     }));
     (entries, warnings)
 }
@@ -135,7 +129,6 @@ fn splice_words(
 /// acting on the terms it holds now.
 fn edit_in_text(
     filter: &Filter,
-    sigil: &str,
     kind: Kind,
     change: impl FnOnce(&mut Vec<Term>),
 ) -> String {
@@ -144,7 +137,7 @@ fn edit_in_text(
         found.iter().map(|(_, term)| term.clone()).collect();
     let positions: Vec<usize> = found.iter().map(|&(i, _)| i).collect();
     change(&mut active);
-    let with: Vec<String> = connective::terms(sigil, &active)
+    let with: Vec<String> = connective::terms(kind, &active)
         .into_iter()
         .map(|(_, t)| t)
         .collect();
@@ -153,28 +146,35 @@ fn edit_in_text(
 
 /// What stepping the project or context `name` writes into `filter`'s
 /// text: the form `/` already writes it in, for each step of `x`.
-fn step_in_text(
-    filter: &Filter,
-    sigil: &str,
-    kind: Kind,
-    name: &[u8],
-) -> String {
-    edit_in_text(filter, sigil, kind, |active| connective::step(active, name))
+fn step_in_text(filter: &Filter, kind: Kind, name: &[u8]) -> String {
+    edit_in_text(filter, kind, |active| connective::step(active, name))
 }
 
-/// What `filter`'s text holds of `kind` once the names of `stale` are
-/// gone from it.
+/// The names stale for a kind, found in one pass over the filter text.
+pub(crate) type Stale<'a> = (Kind, &'a [Vec<u8>]);
+
+/// What `filter`'s text holds once the names `stale` lists, of each
+/// kind, are gone from it: one splice over the positions of both kinds,
+/// found in `filter` itself, never an intermediate re-parse.
 pub(crate) fn drop_stale_in_text(
     filter: &Filter,
-    sigil: &str,
-    kind: Kind,
-    stale: &[Vec<u8>],
+    stale: &[Stale<'_>],
 ) -> String {
-    edit_in_text(filter, sigil, kind, |active| {
-        for name in stale {
-            connective::drop_name(active, name);
+    let mut positions = Vec::new();
+    let mut with = Vec::new();
+    for &(kind, names) in stale {
+        let found = connective::written(filter.terms(), kind);
+        let mut active: Vec<Term> =
+            found.iter().map(|(_, term)| term.clone()).collect();
+        positions.extend(found.iter().map(|&(i, _)| i));
+        for name in names {
+            connective::drop_name(&mut active, name);
         }
-    })
+        with.extend(
+            connective::terms(kind, &active).into_iter().map(|(_, t)| t),
+        );
+    }
+    splice_words(filter, &positions, &with)
 }
 
 /// Where as many of `entry`'s own terms as still stand in `filter` are,
@@ -247,6 +247,15 @@ fn pick_in_text(filter: &Filter, catalog: &[Entry], entry: &Entry) -> String {
 }
 
 impl Model {
+    /// Sets the filter text to `text`, when it parses; left as it is
+    /// otherwise, since every caller only ever writes text of its own
+    /// building, from terms already parsed.
+    pub(crate) fn try_set_filter(&mut self, text: &str) {
+        if let Ok(filter) = Filter::parse(text) {
+            self.set_filter(filter);
+        }
+    }
+
     /// Makes the filter that `start_filter` names the active one, as the
     /// filter text at launch, no change to take back.
     /// A name that no filter has is a warning.
@@ -276,7 +285,7 @@ impl Model {
                 .map(|e| e.filter.text().to_owned())
         });
         let text = replace_entry(&self.search, &self.catalog, with.as_deref());
-        self.set_filter(&text);
+        self.try_set_filter(&text);
         self.refresh();
     }
 
@@ -303,16 +312,11 @@ impl Model {
         } else if i == FILTERS {
             if let Some(picked) = named(&self.catalog, entry.name()) {
                 let text = pick_in_text(&self.search, &self.catalog, picked);
-                self.set_filter(&text);
+                self.try_set_filter(&text);
             }
-        } else {
-            let text = step_in_text(
-                &self.search,
-                panel.sigil,
-                panel_kind(i),
-                entry.name(),
-            );
-            self.set_filter(&text);
+        } else if let Some(kind) = panel.kind {
+            let text = step_in_text(&self.search, kind, entry.name());
+            self.try_set_filter(&text);
         }
         self.rebuild_panels();
         self.scroll_panels();
@@ -326,7 +330,7 @@ impl Model {
         if self.refused(Action::ClearFilters, 1) {
             return;
         }
-        self.set_filter("");
+        self.set_filter(Filter::default());
         self.refresh();
         self.message.say("filters cleared".to_owned());
     }
@@ -367,19 +371,33 @@ impl Model {
             &self.catalog,
             Some(entry.filter.text()),
         );
-        self.set_filter(&text);
+        self.try_set_filter(&text);
         self.refresh();
     }
 
     /// The projects or contexts of panel `i` that the filter text holds
-    /// now, among those it has an entry for: a name with none to mark
-    /// (one gone from the file, or never there, like a saved filter's own
-    /// sentinel) stays in the text but marks nothing.
-    pub(crate) fn derived_active(&self, i: usize) -> Vec<Term> {
-        connective::written(self.effective_filter().terms(), panel_kind(i))
+    /// now, among those `counts` (freshly read, ahead of this rebuild)
+    /// has an entry for, or that panel `i` already marked: a name with
+    /// neither (one never there, like a saved filter's own sentinel, or
+    /// gone from the file with its row no longer held) stays in the text
+    /// but marks nothing; one gone from the file with its row still held
+    /// keeps the mark it already had.
+    pub(crate) fn derived_active(
+        &self,
+        i: usize,
+        counts: &Counts,
+    ) -> Vec<Term> {
+        let Some(kind) = self.panels.get(i).and_then(|p| p.kind) else {
+            return Vec::new();
+        };
+        let was_active = &self.panels[i].active;
+        connective::written(self.effective_filter().terms(), kind)
             .into_iter()
             .map(|(_, term)| term)
-            .filter(|term| self.panels[i].has(&term.name))
+            .filter(|term| {
+                counts.contains_key(&term.name)
+                    || was_active.iter().any(|t| t.name == term.name)
+            })
             .collect()
     }
 

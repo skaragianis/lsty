@@ -3,6 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use lsty_core::{
     config::{Config, Filter as ConfigFilter, Hidden},
     keys::{Action, Mods, Named, Stroke},
+    todotxt::Kind as TermKind,
 };
 use ratatui::layout::Position;
 use tempfile::TempDir;
@@ -390,16 +391,15 @@ fn undo_steps_back_through_each_filter_change_in_turn() {
     assert_eq!(model.search.text(), "+work");
     keys(&mut model, "<Esc>");
     assert_eq!(model.search.text(), "+home @phone");
-}
-
-#[test]
-fn undo_forgets_steps_past_its_limit() {
-    let (_dir, mut model) = workdir_model(LIST, alone());
+    // Undoing past the cap on how many steps it keeps stops at the oldest
+    // one still held, not at the state before any of them.
     for n in 0..150 {
-        model.set_filter(&n.to_string());
+        model.set_filter(Filter::parse(&format!("+f{n}")).unwrap());
     }
-    assert_eq!(model.filter_undo.len(), 100);
-    assert_eq!(model.filter_undo.first().map(Filter::text), Some("49"));
+    for _ in 0..200 {
+        model.undo_filter();
+    }
+    assert_eq!(model.search.text(), "+f49");
 }
 
 #[test]
@@ -679,7 +679,7 @@ fn the_list_holds_what_the_connectives_say() {
         (with(&[("a", Conn::And), ("b", Conn::Or)]), vec![1, 2, 3]),
     ];
     for (active, rows) in cases {
-        let words: Vec<String> = connective::terms("@", &active)
+        let words: Vec<String> = connective::terms(TermKind::Context, &active)
             .into_iter()
             .map(|(_, t)| t)
             .collect();
@@ -703,7 +703,7 @@ fn a_chip_click_clears_its_whole_term() {
     let (_dir, mut model) = workdir_model(SPREAD, plain());
     keys(&mut model, "<C-w>4xjxjxx");
     assert_eq!(chip_texts(&model), ["@a|@b", "@c"]);
-    model.clear_search_term(0);
+    model.drop_filter_term(0);
     assert_eq!(chip_texts(&model), ["@c"]);
     assert_eq!(model.panels[CONTEXTS].active[0].conn, Conn::And);
 }
