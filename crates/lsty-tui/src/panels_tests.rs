@@ -822,14 +822,15 @@ fn a_name_with_no_use_left_leaves_its_panel() {
 // text, and the rest of the text stays in the order it was typed.
 #[test]
 fn a_rewrite_that_drops_the_last_use_drops_the_name() {
-    let (dir, mut m) = model(plain(), (130, 30), "A +solo @solo\nB +a @b\n");
-    keys(&mut m, "/@b due:today +a|+solo<CR>");
-    fs::write(dir.path().join("todo.txt"), "B +a @b\n")
+    let (dir, mut m) =
+        model(plain(), (130, 30), "A +solo @solo\nB +a +c @b\n");
+    keys(&mut m, "/+c @b due:today +a|+solo<CR>");
+    fs::write(dir.path().join("todo.txt"), "B +a +c @b\n")
         .unwrap_or_else(|e| panic!("{e}"));
     reload(&mut m);
-    assert_eq!(shown(&m, 0), ["=+a 1/1"]);
+    assert_eq!(shown(&m, 0), ["&+a 1/1", "=+c 1/1"]);
     assert_eq!(shown(&m, 1), ["=@b 1/1"]);
-    assert_eq!(m.search.text(), "@b due:today +a");
+    assert_eq!(m.search.text(), "+c @b due:today +a");
 }
 
 /// Clicks the show switch whose row of the screen holds `word`.

@@ -7,7 +7,7 @@ use ratatui::{buffer::Buffer, layout::Rect};
 
 use crate::{
     connective,
-    filters::edit_in_text,
+    filters::drop_in_place,
     focus::Focus,
     layout::{BORDER, cells},
     model::Model,
@@ -193,11 +193,6 @@ impl Model {
         if own && !self.sticky.is_empty() {
             return false;
         }
-        let drop = |active: &mut Vec<connective::Term>, stale: &[Vec<u8>]| {
-            for name in stale {
-                connective::drop_name(active, name);
-            }
-        };
         let mut filter = self.search.clone();
         let mut changed = false;
         for (kind, panel) in
@@ -210,8 +205,7 @@ impl Model {
                 continue;
             }
             changed = true;
-            filter =
-                edit_in_text(&filter, kind, |active| drop(active, &stale));
+            filter = drop_in_place(&filter, kind, &stale);
         }
         if changed {
             self.set_filter(filter);

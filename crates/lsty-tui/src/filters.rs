@@ -92,7 +92,7 @@ pub(crate) fn catalog(config: &Config) -> (Vec<Entry>, Vec<Warning>) {
 
 /// `filter` with what it holds of `kind` rewritten, as `change` leaves
 /// it after acting on the terms it holds now.
-pub(crate) fn edit_in_text(
+fn edit_in_text(
     filter: &Filter,
     kind: Kind,
     change: impl FnOnce(&mut Vec<Term>),
@@ -100,6 +100,28 @@ pub(crate) fn edit_in_text(
     let (positions, mut active) = connective::written(filter.terms(), kind);
     change(&mut active);
     filter.splice(&positions, connective::terms(kind, &active))
+}
+
+/// `filter` without the names `stale` of `kind`, each taken out of the
+/// term that holds it, in place: a term left with no name goes, and
+/// every other term stays where it was typed.
+pub(crate) fn drop_in_place(
+    filter: &Filter,
+    kind: Kind,
+    stale: &[Vec<u8>],
+) -> Filter {
+    let mut filter = filter.clone();
+    for i in (0..filter.terms().len()).rev() {
+        let (_, mut names) = connective::written(&filter.terms()[i..=i], kind);
+        let held = names.len();
+        for name in stale {
+            connective::drop_name(&mut names, name);
+        }
+        if names.len() < held {
+            filter = filter.splice(&[i], connective::terms(kind, &names));
+        }
+    }
+    filter
 }
 
 /// Where `entry`'s own terms stand in `filter`, each matched once, in
