@@ -466,7 +466,9 @@ impl Model {
         match kind {
             Kind::SetDue => Cow::default(),
             Kind::AddTag => match split_sigil(word) {
-                Some((kind, _)) => self.name_pool(kind, false).into(),
+                Some((kind, _)) => {
+                    self.name_pool(kind).written.as_slice().into()
+                }
                 None => Cow::Owned(KNOWN_KEYS.map(String::from).into()),
             },
             Kind::RemoveTag => self.tokens_of_tasks().into(),
