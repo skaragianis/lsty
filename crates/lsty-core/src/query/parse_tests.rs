@@ -40,6 +40,9 @@ const BAD: &[&str] = &[
     "@\"",
     "+\"\"",
     "+\"\\x41\"",
+    "+\"a b\"",
+    "@\"x\ty\"",
+    "+\"a\nb\"",
 ];
 
 #[test]
@@ -136,6 +139,8 @@ fn arguments_are_one_term_each() {
         (&["a\"b c\""], "a\"b c\"", true),
         (&["title:\"two words\""], "title:\"two words\"", true),
         (&["\"a b\"c"], "\"a b\"c", true),
+        (&["+\"a b\""], "+\"a b\"", true),
+        (&["-+\"a b\""], "X +\"a b\"", false),
         (&[], "X", true),
     ];
     for &(args, line, want) in rows {
@@ -146,12 +151,12 @@ fn arguments_are_one_term_each() {
 
 #[test]
 fn an_argument_parses_as_the_same_term_in_a_filter() {
-    let lines = ["(A) X @waiting", "(B) X", "X", "Y +x", "a b"];
+    let lines = ["(A) X @waiting", "(B) X", "X", "Y +x", "Y +a|b", "a b"];
     let args = [
         "-@waiting",
         "pri:A|pri:B",
-        "+x|+\"a b\"",
-        "-+\"a b\"",
+        "+x|+\"a|b\"",
+        "-+\"a|b\"",
         "\"a b\"",
     ];
     for arg in args {

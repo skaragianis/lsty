@@ -10,7 +10,7 @@ use crate::{
         Params, Snapshot,
         test_util::{params, snapshot_of},
     },
-    todotxt::Kind,
+    todotxt::{Kind, is_gap},
 };
 
 const LINE: &[u8] =
@@ -65,7 +65,9 @@ fn snapshot() -> &'static (Snapshot, Params) {
 ///
 /// When the property fails.
 pub fn query_property(data: &[u8]) {
-    if !data.is_empty() {
+    // A name a task can hold: no space, tab or line break in it.
+    let name = |b: &u8| !is_gap(*b) && *b != b'\n';
+    if !data.is_empty() && data.iter().all(name) {
         let written = write_name(Kind::Project, data);
         let parsed = Query::parse(&written).ok().and_then(|q| {
             let (negated, names) = q.names_of(Kind::Project)?;
