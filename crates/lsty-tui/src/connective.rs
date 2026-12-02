@@ -88,10 +88,9 @@ pub(crate) fn mark(active: &[Term], name: &[u8]) -> Option<&'static str> {
     Some(active[at].conn.mark(at == 0))
 }
 
-/// The terms of `active` in groups, each with the place of its first
-/// one: a term that is not an alternative starts a group, and the
-/// alternatives after it join it.
-fn groups(active: &[Term]) -> Vec<(usize, &[Term])> {
+/// The terms of `active` in groups: a term that is not an alternative
+/// starts a group, and the alternatives after it join it.
+fn groups(active: &[Term]) -> Vec<&[Term]> {
     let mut out: Vec<(usize, &[Term])> = Vec::new();
     for (i, term) in active.iter().enumerate() {
         match out.last_mut() {
@@ -101,23 +100,25 @@ fn groups(active: &[Term]) -> Vec<(usize, &[Term])> {
             _ => out.push((i, &active[i..=i])),
         }
     }
-    out
+    out.into_iter().map(|(_, group)| group).collect()
 }
 
 /// The terms of the filter text that the active projects or contexts read
-/// as, each with the place of its first: `@a|@b @c -@d`, a name quoted
-/// when it must be to read back as itself.
-pub(crate) fn terms(kind: Kind, active: &[Term]) -> Vec<(usize, String)> {
-    let text = |group: &[Term]| {
-        let names: Vec<String> =
+/// as, `@a|@b @c -@d`, each as written, a name quoted when it must be to
+/// read back as itself, with the query it stands for.
+pub(crate) fn terms(kind: Kind, active: &[Term]) -> Vec<(String, Query)> {
+    let term = |group: &[Term]| {
+        let negated = group[0].conn == Conn::Not;
+        let written: Vec<String> =
             group.iter().map(|t| write_name(kind, &t.name)).collect();
-        let minus = if group[0].conn == Conn::Not { "-" } else { "" };
-        format!("{minus}{}", names.join("|"))
+        let minus = if negated { "-" } else { "" };
+        let names = group.iter().map(|t| t.name.as_slice());
+        (
+            format!("{minus}{}", written.join("|")),
+            Query::names(kind, names, negated),
+        )
     };
-    groups(active)
-        .into_iter()
-        .map(|(at, group)| (at, text(group)))
-        .collect()
+    groups(active).into_iter().map(term).collect()
 }
 
 /// The terms of `kind` that `terms` (a filter's own terms, already

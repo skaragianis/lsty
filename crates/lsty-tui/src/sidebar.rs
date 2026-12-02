@@ -213,14 +213,14 @@ impl Model {
         );
         let changed = !stale_projects.is_empty() || !stale_contexts.is_empty();
         if changed {
-            let text = drop_stale_in_text(
+            let filter = drop_stale_in_text(
                 &self.search,
                 &[
                     (Kind::Project, stale_projects.as_slice()),
                     (Kind::Context, stale_contexts.as_slice()),
                 ],
             );
-            self.try_set_filter(&text);
+            self.set_filter(filter);
         }
         changed
     }

@@ -735,11 +735,8 @@ fn the_list_holds_what_the_connectives_say() {
         (with(&[("a", Conn::And), ("b", Conn::Or)]), vec![1, 2, 3]),
     ];
     for (active, rows) in cases {
-        let words: Vec<String> = connective::terms(TermKind::Context, &active)
-            .into_iter()
-            .map(|(_, t)| t)
-            .collect();
-        model.search = Filter::parse(&words.join(" ")).unwrap();
+        let terms = connective::terms(TermKind::Context, &active);
+        model.search = Filter::default().splice(&[], terms);
         model.reshow();
         assert_eq!(nrs(&model), rows);
     }
