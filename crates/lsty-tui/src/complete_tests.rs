@@ -179,7 +179,7 @@ fn keys_are_offered_for_two_characters_without_a_colon() {
 // close key keeps the field open with what was typed (3zx4).
 #[test]
 fn a_closed_popup_opens_again_when_the_word_changes() {
-    for close in ["<Esc>", "<C-c>", "<C-e>"] {
+    for close in ["<Esc>", "<C-c>", "<C-e>", "<C-g>"] {
         let dir = listed();
         let mut model = typing(dir.path(), " +w");
         keys(&mut model, close);

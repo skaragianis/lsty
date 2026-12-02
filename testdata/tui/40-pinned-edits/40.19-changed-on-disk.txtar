@@ -28,7 +28,7 @@ show_detail = false
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  the list changed — look again  sort(manual)  <CR> commit  <C-w> del word       1|2│35|40  9.9.9
+ I  the list changed — look again  sort(manual)  <CR> commit  <C-g> cancel         1|2│35|40  9.9.9
 -- a-cursor --
 │  1 (A) 2026-09-20 Call client +work ! id:c1                                                      │
                                        ^

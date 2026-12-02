@@ -19,6 +19,6 @@ Buy milk
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  empty task — use dd to delete  sort(manual)  <CR> commit  <C-w> del word         1|1│1|0  9.9.9
+ I  empty task — use dd to delete  sort(manual)  <CR> commit  <C-g> cancel           1|1│1|0  9.9.9
 -- a-file --
 Buy milk

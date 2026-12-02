@@ -41,4 +41,4 @@ Call back call +people bob
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- I  sort(manual)  <CR> commit  <C-w> del word                  3|3│24|26  9.9.9
+ I  sort(manual)  <CR> commit  <C-g> cancel  <C-w> del word    3|3│24|26  9.9.9

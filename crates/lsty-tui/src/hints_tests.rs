@@ -83,23 +83,30 @@ fn insert_row(keys: &str, hints: &[&str], width: u16) -> String {
 fn the_insert_row() {
     let remap =
         "[insert]\ndelete_word_back = [\"<C-h>\"]\ndelete_to_start = []\n";
-    let all = "<CR> commit  <C-w> del word  <C-u> del to start";
+    let all = "<CR> commit  <C-g> cancel  <C-w> del word  <C-u> del to start";
     let rows = [
-        ("default", "", &[][..], 91, all),
+        ("default", "", &[][..], 110, all),
         (
             "no room for the last",
             "",
             &[],
+            91,
+            "<CR> commit  <C-g> cancel  <C-w> del word",
+        ),
+        (
+            "room for only the first two",
+            "",
+            &[],
             71,
-            "<CR> commit  <C-w> del word",
+            "<CR> commit  <C-g> cancel",
         ),
         ("room for the first only", "", &[], 51, "<CR> commit"),
         (
             "remapped and unbound",
             remap,
             &[],
-            81,
-            "<CR> commit  <C-h> del word",
+            101,
+            "<CR> commit  <C-g> cancel  <C-h> del word",
         ),
         (
             "configured",

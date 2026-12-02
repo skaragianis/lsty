@@ -59,7 +59,7 @@ Open
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  sort(manual)  <CR> commit  <C-w> del word  <C-u> del to start                    2|4│1|9  9.9.9
+ I  sort(manual)  <CR> commit  <C-g> cancel  <C-w> del word  <C-u> del to start      2|4│1|9  9.9.9
 -- with-id-file --
 Open
 2026-09-29 New dep:o1d2 id:t001
