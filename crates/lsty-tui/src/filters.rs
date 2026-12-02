@@ -6,6 +6,7 @@ use std::time::Duration;
 use lsty_core::{
     config::{Config, Warning},
     errs::quote,
+    keys::Action,
     query::Query,
     todotxt::Kind,
 };
@@ -47,6 +48,21 @@ pub(crate) struct Entry {
     /// What the panel lists.
     pub(crate) name: String,
     pub(crate) text: String,
+}
+
+/// The catalog entry named `name`, when the catalog has one.
+fn named<'a>(catalog: &'a [Entry], name: &[u8]) -> Option<&'a Entry> {
+    catalog.iter().find(|e| e.name.as_bytes() == name)
+}
+
+/// `Kind::Project` for the Projects panel, `Kind::Context` for any other
+/// (the Contexts panel; callers that reach here never mean Filters).
+fn panel_kind(i: usize) -> Kind {
+    if i == PROJECTS {
+        Kind::Project
+    } else {
+        Kind::Context
+    }
 }
 
 /// The narrowing filters, then the saved ones that parse, in the order
@@ -224,14 +240,14 @@ impl Model {
         if let Some(why) = self.filter_missing(&name) {
             return Some(Warning::config(why));
         }
-        let entry = self.catalog.iter().find(|e| e.name == name)?;
-        self.search = entry.text.clone();
+        let picked = named(&self.catalog, name.as_bytes())?;
+        self.search = picked.text.clone();
         None
     }
 
     /// Why no filter is called `name`, when none is.
     pub(crate) fn filter_missing(&self, name: &str) -> Option<String> {
-        let missing = !self.catalog.iter().any(|e| e.name == name);
+        let missing = named(&self.catalog, name.as_bytes()).is_none();
         missing.then(|| format!("start_filter: no filter {}", quote(name)))
     }
 
@@ -241,10 +257,7 @@ impl Model {
     pub(crate) fn show_start_filter(&mut self) {
         let name = self.deps.config.start_filter.clone();
         let with = name.and_then(|n| {
-            self.catalog
-                .iter()
-                .find(|e| e.name == n)
-                .map(|e| e.text.clone())
+            named(&self.catalog, n.as_bytes()).map(|e| e.text.clone())
         });
         let text = replace_entry(&self.search, &self.catalog, with.as_deref());
         self.set_filter(&text);
@@ -272,21 +285,17 @@ impl Model {
         if let Some(what) = entry.toggles() {
             self.shows.flip(what);
         } else if i == FILTERS {
-            let name = entry.name().to_vec();
-            if let Some(picked) =
-                self.catalog.iter().find(|e| e.name.as_bytes() == name)
-            {
+            if let Some(picked) = named(&self.catalog, entry.name()) {
                 let text = pick_in_text(&self.search, &self.catalog, picked);
                 self.set_filter(&text);
             }
         } else {
-            let kind = if i == PROJECTS {
-                Kind::Project
-            } else {
-                Kind::Context
-            };
-            let text =
-                step_in_text(&self.search, panel.sigil, kind, entry.name());
+            let text = step_in_text(
+                &self.search,
+                panel.sigil,
+                panel_kind(i),
+                entry.name(),
+            );
             self.set_filter(&text);
         }
         self.rebuild_panels();
@@ -298,7 +307,7 @@ impl Model {
     /// `clear_filters`: drops the filter text, keeping it to undo; the
     /// switches stay.
     pub(crate) fn clear_filters(&mut self) {
-        if self.refused(lsty_core::keys::Action::ClearFilters, 1) {
+        if self.refused(Action::ClearFilters, 1) {
             return;
         }
         self.set_filter("");
@@ -334,9 +343,7 @@ impl Model {
     /// Picks the Filters entry `name` outright: used for `Doing` from
     /// the status line, which always shows it rather than toggle it.
     pub(crate) fn pick_filter_entry(&mut self, name: &[u8]) {
-        let Some(entry) =
-            self.catalog.iter().find(|e| e.name.as_bytes() == name)
-        else {
+        let Some(entry) = named(&self.catalog, name) else {
             return;
         };
         let text =
@@ -350,12 +357,7 @@ impl Model {
     /// (one gone from the file, or never there, like a saved filter's own
     /// sentinel) stays in the text but marks nothing.
     pub(crate) fn derived_active(&self, i: usize) -> Vec<Term> {
-        let kind = if i == PROJECTS {
-            Kind::Project
-        } else {
-            Kind::Context
-        };
-        connective::written(self.effective_filter(), kind)
+        connective::written(self.effective_filter(), panel_kind(i))
             .into_iter()
             .map(|(_, term)| term)
             .filter(|term| self.panels[i].has(&term.name))
