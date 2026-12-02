@@ -676,7 +676,11 @@ fn a_filter_that_asks_for_archived_tasks_lists_them() {
 const SPREAD: &str = "A +p @a\nB +p @b\nC +q @a @b\nD +q @c\nE +r\n";
 
 fn chip_texts(model: &Model) -> Vec<String> {
-    model.chips().into_iter().map(|c| c.text).collect()
+    model
+        .chips()
+        .into_iter()
+        .map(|c| c.text.to_owned())
+        .collect()
 }
 
 // Each case: the keys in the Contexts panel (the cursor starts on `@a`),

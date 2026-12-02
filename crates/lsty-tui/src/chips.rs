@@ -21,8 +21,8 @@ const NUMBER: &str = "[1]─";
 
 /// One term of the filter text, in the top border of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Chip {
-    pub(crate) text: String,
+pub(crate) struct Chip<'a> {
+    pub(crate) text: &'a str,
 }
 
 /// The path of `todo` as the title shows it: `~` for `home`, which is
@@ -53,11 +53,11 @@ pub(crate) fn left_cut(path: &str, room: usize) -> String {
 impl Model {
     /// The terms of the filter text, in the order they are written: one
     /// chip each, whatever put the term there.
-    pub(crate) fn chips(&self) -> Vec<Chip> {
+    pub(crate) fn chips(&self) -> Vec<Chip<'_>> {
         self.effective_filter()
             .terms()
             .iter()
-            .map(|(text, _)| Chip { text: text.clone() })
+            .map(|(text, _)| Chip { text })
             .collect()
     }
 
@@ -83,7 +83,7 @@ impl Model {
         w: usize,
         title: Option<Slot>,
         line: Option<Slot>,
-    ) -> Vec<Span<'static>> {
+    ) -> Vec<Span<'_>> {
         let title = self.title(title, w.saturating_sub(BORDER));
         framed(("┌", title, "┐"), w, line)
     }
@@ -96,7 +96,7 @@ impl Model {
         &self,
         slot: Option<Slot>,
         room: usize,
-    ) -> Vec<Span<'static>> {
+    ) -> Vec<Span<'_>> {
         let mut out = vec![Span::new(NUMBER, slot)];
         if !self.file_exists() {
             out.push(Span::new(NEW, slot));
@@ -119,14 +119,14 @@ impl Model {
 /// The chips with a gap between, ending on the last one that fits `room`
 /// cells, never in the gap: the ellipsis belongs to that chip.
 fn chip_spans(
-    chips: Vec<Chip>,
+    chips: Vec<Chip<'_>>,
     slot: Option<Slot>,
     room: usize,
-) -> Vec<Span<'static>> {
+) -> Vec<Span<'_>> {
     let mut out = Vec::new();
     let n = chips.len();
     for (i, chip) in chips.into_iter().enumerate() {
-        let more = width_of(GAP) + width_of(&chip.text);
+        let more = width_of(GAP) + width_of(chip.text);
         // Another chip after this one needs a cell for the ellipsis.
         let room = room.saturating_sub(usize::from(i + 1 < n));
         let over = i > 0 && width(&out) + more > room;
