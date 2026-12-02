@@ -469,7 +469,7 @@ fn walk(place: &Place, action: Action) -> Option<(bool, bool, bool)> {
 }
 
 /// Lit on an empty list, and pressing shows nothing: `<Esc>` has a hint only
-/// while it clears a search.
+/// while a filter step can be taken back.
 const LIT_AND_UNSEEN: [Action; 1] = [Action::UndoFilter];
 
 /// Lit on an empty list, and pressing only says why not.

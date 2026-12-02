@@ -389,7 +389,7 @@ fn a_cut_wide_chip_has_no_hit_on_the_blank_after_its_ellipsis() {
     assert_eq!(model.chip_cells(15), vec![(5, 7)]);
     // A chip that fills the title, with another after it, gives way too.
     model.search = "日本語 abc x".to_owned();
-    assert_eq!(model.chip_cells(19), vec![(5, 6), (13, 4)]);
+    assert_eq!(model.chip_cells(17), vec![(5, 7)]);
 }
 
 /// A model of A to E after `typed`, which holds a row, and the timer its
