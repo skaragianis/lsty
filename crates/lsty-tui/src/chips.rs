@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use lsty_core::{errs::lossy_path, query::Query, theme::Slot};
+use lsty_core::{errs::lossy_path, theme::Slot};
 
 use crate::{
     layout::BORDER,
@@ -54,12 +54,10 @@ impl Model {
     /// The terms of the filter text, in the order they are written: one
     /// chip each, whatever put the term there.
     pub(crate) fn chips(&self) -> Vec<Chip> {
-        Query::parse_terms(self.effective_filter())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(text, _)| Chip {
-                text: text.to_owned(),
-            })
+        self.effective_filter()
+            .terms()
+            .iter()
+            .map(|(text, _)| Chip { text: text.clone() })
             .collect()
     }
 

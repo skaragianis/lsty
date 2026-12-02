@@ -12,6 +12,7 @@ use lsty_core::{
 
 use crate::{
     field::Field,
+    filter::Filter,
     line::{Line, LineKind},
     model::Model,
     msg::Cmd,
@@ -27,7 +28,7 @@ impl Model {
     /// so that the next word typed is a term of its own.
     pub(crate) fn open_search(&mut self) {
         let text = self.search_fill();
-        let kind = LineKind::Search(text.clone());
+        let kind = LineKind::Search(Filter::parse(&text).unwrap_or_default());
         self.line = Some(Line::new(kind, &text));
         self.session.prefill(!text.is_empty());
     }
@@ -38,13 +39,13 @@ impl Model {
         if self.search.is_empty() {
             String::new()
         } else {
-            format!("{} ", self.search)
+            format!("{} ", self.search.text())
         }
     }
 
     /// The filter text as the view reads it now: the last text typed
     /// into an open search that parsed, else the filter text kept.
-    pub(crate) fn effective_filter(&self) -> &str {
+    pub(crate) fn effective_filter(&self) -> &Filter {
         match &self.line {
             Some(Line {
                 kind: LineKind::Search(parsed),
@@ -56,18 +57,22 @@ impl Model {
 
     /// Replaces the filter text, remembering the old one so `undo_filter`
     /// can bring it back, and keeping the new one in the `/` history.
-    /// Does nothing when `text` is no different.
+    /// Does nothing when `text` is no different or does not parse.
     pub(crate) fn set_filter(&mut self, text: &str) {
-        let text = text.trim().to_owned();
-        if text == self.search {
+        let text = text.trim();
+        if text == self.search.text() {
             return;
         }
+        let Some(filter) = Filter::parse(text) else {
+            return;
+        };
         self.filter_undo
-            .push(std::mem::replace(&mut self.search, text));
+            .push(std::mem::replace(&mut self.search, filter));
         if self.filter_undo.len() > FILTER_UNDO_LIMIT {
             self.filter_undo.remove(0);
         }
-        self.remember_search(&self.search.clone());
+        let text = self.search.text().to_owned();
+        self.remember_search(&text);
     }
 
     /// `undo_filter` (`<Esc>`, `<C-l>`): takes back the last change to the
@@ -93,9 +98,7 @@ impl Model {
 
     /// Drops term `at` of the filter text, which a chip click comes to.
     pub(crate) fn clear_search_term(&mut self, at: usize) {
-        let Ok(terms) = Query::parse_terms(&self.search) else {
-            return;
-        };
+        let terms = self.search.terms();
         if at >= terms.len() {
             return;
         }
@@ -103,9 +106,10 @@ impl Model {
             .iter()
             .enumerate()
             .filter(|&(i, _)| i != at)
-            .map(|(_, (w, _))| *w)
+            .map(|(_, (w, _))| w.as_str())
             .collect();
-        self.set_filter(&kept.join(" "));
+        let text = kept.join(" ");
+        self.set_filter(&text);
         self.refresh();
     }
 
@@ -158,8 +162,8 @@ impl Model {
         }) = &mut self.line
         {
             let text = field.text();
-            if Query::parse(&text).is_ok() {
-                *parsed = text;
+            if let Some(filter) = Filter::parse(&text) {
+                *parsed = filter;
             }
         }
         if searching {

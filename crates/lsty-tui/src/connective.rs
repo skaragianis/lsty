@@ -7,6 +7,9 @@ use lsty_core::{
     todotxt::Kind,
 };
 
+/// A filter's terms, as written, each with the query it alone parses to.
+pub(crate) type Terms = [(String, Query)];
+
 /// How a project or context joins the filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Conn {
@@ -117,13 +120,10 @@ pub(crate) fn terms(sigil: &str, active: &[Term]) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// The terms of `kind` that the parsed terms of `text` hold, each with
-/// the index of the written term it came from, in the order they are
-/// written. Text that does not parse holds none.
-pub(crate) fn written(text: &str, kind: Kind) -> Vec<(usize, Term)> {
-    let Ok(terms) = Query::parse_terms(text) else {
-        return Vec::new();
-    };
+/// The terms of `kind` that `terms` (a filter's own terms, already
+/// parsed) hold, each with the index of the written term it came from,
+/// in the order they are written.
+pub(crate) fn written(terms: &Terms, kind: Kind) -> Vec<(usize, Term)> {
     let mut out = Vec::new();
     for (i, (_, query)) in terms.iter().enumerate() {
         let Some((negated, names)) = query.names_of(kind) else {

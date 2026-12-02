@@ -29,6 +29,7 @@ mod detail;
 mod draw;
 mod editview;
 mod field;
+mod filter;
 mod filters;
 mod focus;
 mod grants;

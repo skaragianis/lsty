@@ -28,9 +28,9 @@ impl Scope<'_> {
 
 impl Model {
     /// The scope of the view as it is now: the one filter text, parsed
-    /// whole.
+    /// once when it was set.
     pub(crate) fn scope(&self) -> Scope<'_> {
-        let query = Query::parse(self.effective_filter()).unwrap_or_default();
+        let query = self.effective_filter().query().clone();
         Scope {
             asked: query.overrides(),
             query,
