@@ -410,6 +410,8 @@ impl Model {
             LineKind::Command => filter_span(field),
             LineKind::Tasks(_) => None,
         };
+        let is_filter =
+            matches!(line.kind, LineKind::Search(..) | LineKind::Command);
         let (from, to) = terms.map_or_else(
             || field.word_span(),
             |span| alternative(field, span),
@@ -429,7 +431,10 @@ impl Model {
             (LineKind::Command, None) => self.command_pool(&typed, &before),
         };
         let texts = matching(&pool, &typed);
-        let cands = self.labelled(texts);
+        let mut cands = self.labelled(texts);
+        if is_filter {
+            self.quote_name_puts(&typed, &mut cands);
+        }
         (!cands.is_empty()).then_some(Completion {
             from,
             to,
@@ -437,6 +442,28 @@ impl Model {
             cands,
             at: 0,
         })
+    }
+
+    /// In a filter term, rewrites a name candidate's `put` to the form
+    /// that reads back as itself, so a name with a `|` or a byte that
+    /// is not UTF-8 still spells as one name once accepted; the label
+    /// stays the plain form, for reading.
+    fn quote_name_puts(&mut self, typed: &str, cands: &mut [Candidate]) {
+        let Some(sigil) =
+            typed.chars().next().filter(|c| matches!(c, '+' | '@'))
+        else {
+            return;
+        };
+        let kind = if sigil == '@' {
+            TokenKind::Context
+        } else {
+            TokenKind::Project
+        };
+        for cand in cands {
+            if let Put::Text(text) = cand.put.clone() {
+                cand.put = Put::Text(self.name_put(kind, &text));
+            }
+        }
     }
 
     /// Labels the candidates of the open prompt again, for the rows now
