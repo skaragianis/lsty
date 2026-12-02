@@ -7,6 +7,7 @@ use ratatui::{buffer::Buffer, layout::Rect};
 
 use crate::{
     connective,
+    filters::drop_stale_in_text,
     focus::Focus,
     layout::{BORDER, cells},
     model::Model,
@@ -155,6 +156,9 @@ impl Model {
         let before: Vec<_> = (self.panels.iter_mut().zip(rows))
             .map(|(p, rows)| (p.seen(rows), std::mem::take(&mut p.entries)))
             .collect();
+        self.panels[PROJECTS].active = self.derived_active(PROJECTS);
+        self.panels[CONTEXTS].active = self.derived_active(CONTEXTS);
+        self.panels[FILTERS].active = self.derived_filter_entry();
         self.panels[PROJECTS].set_nodes(&self.snap, self.shows, Kind::Project);
         self.panels[CONTEXTS].set_nodes(&self.snap, self.shows, Kind::Context);
         let entries = self.filter_entries();
@@ -167,24 +171,35 @@ impl Model {
         }
     }
 
-    /// Lets go of the selected projects and contexts that no task has
-    /// now, and their filters; whether there were any. After the person's
-    /// own key (`own`) it waits while a row is held.
+    /// Drops the projects and contexts that no task names now out of the
+    /// filter text, with their filters; whether there were any. After the
+    /// person's own key (`own`) it waits while a row is held.
     pub(crate) fn drop_unnamed(&mut self, own: bool) -> bool {
         if own && !self.sticky.is_empty() {
             return false;
         }
-        let projects = self.panels[PROJECTS].drop_unnamed(
+        let stale_projects = self.panels[PROJECTS].stale_names(
             &self.snap,
             self.shows,
             Kind::Project,
         );
-        let contexts = self.panels[CONTEXTS].drop_unnamed(
+        let stale_contexts = self.panels[CONTEXTS].stale_names(
             &self.snap,
             self.shows,
             Kind::Context,
         );
-        projects | contexts
+        let changed = !stale_projects.is_empty() || !stale_contexts.is_empty();
+        if changed {
+            let text = drop_stale_in_text(
+                &self.search,
+                "+",
+                Kind::Project,
+                &stale_projects,
+            );
+            self.search =
+                drop_stale_in_text(&text, "@", Kind::Context, &stale_contexts);
+        }
+        changed
     }
 
     fn filter_entries(&self) -> Vec<Entry> {

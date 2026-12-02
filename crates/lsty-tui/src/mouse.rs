@@ -4,7 +4,6 @@ use jiff::Timestamp;
 use lsty_core::{keys::Action, query::DOING};
 
 use crate::{
-    connective::{self, Term},
     focus::{Focus, Keys},
     hit::{Kind, Pane, Target},
     model::Model,
@@ -12,7 +11,6 @@ use crate::{
     msg::{Button, Cmd, Gesture, Mouse},
     peek::Scrolled,
     rows::Row,
-    sidebar::FILTERS,
     text::scrolled,
     track::{Place, Remap},
 };
@@ -175,10 +173,7 @@ impl Model {
             Kind::Entry | Kind::Toggle => self.click_entry(t.panel, t.at),
             Kind::Fold => self.click_fold(t.panel, t.at),
             Kind::Chip => self.clear_chip(t.at),
-            Kind::Doing => {
-                self.panels[FILTERS].active = vec![Term::and(DOING)];
-                self.refresh();
-            }
+            Kind::Doing => self.pick_filter_entry(DOING.as_bytes()),
             Kind::Link => return self.click_link(t),
             Kind::None | Kind::Field | Kind::Popup => {}
         }
@@ -245,17 +240,9 @@ impl Model {
         self.scroll();
     }
 
-    /// Clears the filter that chip `i` shows.
+    /// Clears the term that chip `i` shows.
     pub(crate) fn clear_chip(&mut self, i: usize) {
-        let Some(chip) = self.chips().into_iter().nth(i) else {
-            return;
-        };
-        if let Some(panel) = chip.panel {
-            connective::clear_term(&mut self.panels[panel].active, chip.at);
-            self.refresh();
-        } else {
-            self.clear_search_term(chip.at);
-        }
+        self.clear_search_term(i);
     }
 
     fn mouse_drag(&mut self, event: Mouse) {

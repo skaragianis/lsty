@@ -379,17 +379,17 @@ fn a_drag_to_the_first_row_of_the_pane_does_not_scroll() {
 fn a_cut_wide_chip_has_no_hit_on_the_blank_after_its_ellipsis() {
     let (_dir, mut model) = workdir_model(SAMPLE, Config::default());
     model.search = "日本語".to_owned();
-    // "[1]─" and "/日" and "…" leave one blank cell of the nine.
+    // "[1]─" and "日" and "…" leave two blank cells of the nine.
     assert_eq!(model.chip_cells(7), vec![(5, 1)]);
-    assert_eq!(model.chip_cells(11), vec![(5, 4)]);
-    assert_eq!(model.chip_cells(30), vec![(5, 7)]);
+    assert_eq!(model.chip_cells(11), vec![(5, 5)]);
+    assert_eq!(model.chip_cells(30), vec![(5, 6)]);
     // A cut that falls in the gap before the next chip ends on the chip,
     // and a click on the ellipsis is a click on that chip.
     model.search = "日本語 abc".to_owned();
-    assert_eq!(model.chip_cells(15), vec![(5, 8)]);
+    assert_eq!(model.chip_cells(15), vec![(5, 7)]);
     // A chip that fills the title, with another after it, gives way too.
     model.search = "日本語 abc x".to_owned();
-    assert_eq!(model.chip_cells(19), vec![(5, 8)]);
+    assert_eq!(model.chip_cells(19), vec![(5, 6), (13, 4)]);
 }
 
 /// A model of A to E after `typed`, which holds a row, and the timer its
@@ -955,7 +955,7 @@ fn a_cell_of_the_top_row_hits_the_chip_it_shows() {
     let chip = target(Kind::Chip, Pane::List, 0, 0);
     assert_eq!(model.hit(Position::new(22, 0)), chip);
     let border =
-        "ssssssssssssssslllllCCCCCllllllllllllllldddddddddddddddddddd";
+        "ssssssssssssssslllllCCCClllllllllllllllldddddddddddddddddddd";
     assert_eq!(hit_map(&model)[0], border);
 }
 
@@ -963,13 +963,13 @@ fn a_cell_of_the_top_row_hits_the_chip_it_shows() {
 fn each_chip_of_the_top_row_is_hit_by_its_place_in_the_line() {
     let (_dir, mut model) = full_screen(16);
     keys(&mut model, "<C-w>3x");
-    model.search = "Call".to_owned();
+    model.search = format!("{} Call", model.search);
     model.rebuild();
     let border =
-        "ssssssssssssssslllllCCCCCllCCCCClllllllldddddddddddddddddddd";
+        "ssssssssssssssslllllCCCCCllCCCCllllllllldddddddddddddddddddd";
     assert_eq!(hit_map(&model)[0], border);
     let chip = |at| target(Kind::Chip, Pane::List, 0, at);
-    for (x, at) in [(20, 0), (24, 0), (27, 1), (31, 1)] {
+    for (x, at) in [(20, 0), (24, 0), (27, 1), (30, 1)] {
         assert_eq!(model.hit(Position::new(x, 0)), chip(at), "{x}");
     }
 }

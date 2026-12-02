@@ -27,7 +27,7 @@ C +work @phone
 │ [x] Done    ││                                                                                   │
 │ [ ] Later   ││                                                                                   │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo            1|2  9.9.9
+ N  sort(manual)  <Esc> undo filter  x done  t start  T wont  o new  a append            1|2  9.9.9
 -- b-frame --
 ┌[3]─Projects─┐┌[1]─+work  @phone──────────────────────────────────────────────────────────────────┐
 │ +home    1/1││  1   A +work @phone                                                               │

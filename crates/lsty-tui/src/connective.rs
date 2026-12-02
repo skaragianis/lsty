@@ -56,6 +56,19 @@ pub(crate) fn cycle(first: bool, now: Option<Conn>) -> Option<Conn> {
     }
 }
 
+/// Takes `name` out of `active`, handing its connective to the
+/// alternative that joined it, so what was excluded stays excluded.
+pub(crate) fn drop_name(active: &mut Vec<Term>, name: &[u8]) {
+    let Some(i) = active.iter().position(|t| t.name == name) else {
+        return;
+    };
+    let gone = active.remove(i).conn;
+    let joined = active.get_mut(i);
+    if let Some(after) = joined.filter(|t| t.conn == Conn::Or) {
+        after.conn = gone;
+    }
+}
+
 /// Takes `name` to its next state. One that is added goes last. One
 /// that is left out (always from `-`) hands its connective to the
 /// alternative that joined it, so what was excluded stays excluded.
@@ -64,38 +77,11 @@ pub(crate) fn step(active: &mut Vec<Term>, name: &[u8]) {
     let next = cycle(active.is_empty(), at.map(|i| active[i].conn));
     match (at, next) {
         (Some(i), Some(conn)) => active[i].conn = conn,
-        (Some(i), None) => {
-            let gone = active.remove(i).conn;
-            let joined = active.get_mut(i);
-            if let Some(after) = joined.filter(|t| t.conn == Conn::Or) {
-                after.conn = gone;
-            }
-        }
+        (Some(_), None) => drop_name(active, name),
         (None, conn) => active.extend(conn.map(|conn| Term {
             name: name.to_vec(),
             conn,
         })),
-    }
-}
-
-/// Makes `name` the only one chosen, or none when it is: the way the
-/// Filters panel chooses.
-pub(crate) fn pick(active: &mut Vec<Term>, name: &[u8]) {
-    let was = active.first().is_some_and(|t| t.name == name);
-    *active = if was {
-        Vec::new()
-    } else {
-        vec![Term::and(name)]
-    };
-}
-
-/// Takes the term that starts at `at`, with its alternatives, out.
-pub(crate) fn clear_term(active: &mut Vec<Term>, at: usize) {
-    if at < active.len() {
-        active.remove(at);
-    }
-    while active.get(at).is_some_and(|t| t.conn == Conn::Or) {
-        active.remove(at);
     }
 }
 
@@ -139,11 +125,32 @@ pub(crate) fn terms(sigil: &str, active: &[Term]) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// What the projects or contexts of `active`, which are of `kind`, filter
-/// by: the terms of `terms`, built from them.
-pub(crate) fn query(kind: Kind, active: &[Term]) -> Query {
-    Query::and(groups(active).into_iter().map(|(_, group)| {
-        let names = group.iter().map(|t| t.name.as_slice());
-        Query::names(kind, names, group[0].conn == Conn::Not)
-    }))
+/// The terms of `kind` that the parsed terms of `text` hold, each with
+/// the index of the written term it came from, in the order they are
+/// written. Text that does not parse holds none.
+pub(crate) fn written(text: &str, kind: Kind) -> Vec<(usize, Term)> {
+    let Ok(terms) = Query::parse_terms(text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (i, (_, query)) in terms.iter().enumerate() {
+        let Some((negated, names)) = query.names_of(kind) else {
+            continue;
+        };
+        for (j, name) in names.into_iter().enumerate() {
+            let conn = match (j, negated) {
+                (0, false) => Conn::And,
+                (0, true) => Conn::Not,
+                _ => Conn::Or,
+            };
+            out.push((
+                i,
+                Term {
+                    name: name.to_vec(),
+                    conn,
+                },
+            ));
+        }
+    }
+    out
 }

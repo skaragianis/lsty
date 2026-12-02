@@ -26,7 +26,7 @@ Done task
 │ │    l , <Right>  Expand the tree node                 │ │
 │ │  View                                                │ │
 │ │    /  Search the list                                │ │
-│ │    <C-l>  Clear the search                           │ │
+│ │    <C-l>  Undo the last filter change                │ │
 │ │    gc  Clear the filters                             │ │
 │ └ 169-181 of 379 ──────────────────────────────────────┘ │
 │                                                          │

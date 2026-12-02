@@ -15,7 +15,7 @@ D
 E
 F started:2026-09-29T0900Z
 -- frame --
-┌[1]─Doing───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+┌[1]─is:doing────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │  1 ▷ F                                                                                                                      0m │
 │                                                                                                                                │
 │                                                                                                                                │
@@ -44,7 +44,7 @@ F started:2026-09-29T0900Z
 │                                                                                                                                │
 │                                                                                                                                │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  x done  t stop  T wont  o new  a append  dd delete  u undo  / search  ? help           1|1  9.9.9
+ N  sort(manual)  ▶ 1 in doing  <Esc> undo filter  x done  t stop  T wont  o new  a append  dd delete  u undo          1|1  9.9.9
 -- frame-bg --
 ..................................................................................................................................
 .uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu.

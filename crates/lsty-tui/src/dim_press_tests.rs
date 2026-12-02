@@ -470,7 +470,7 @@ fn walk(place: &Place, action: Action) -> Option<(bool, bool, bool)> {
 
 /// Lit on an empty list, and pressing shows nothing: `<Esc>` has a hint only
 /// while it clears a search.
-const LIT_AND_UNSEEN: [Action; 1] = [Action::ClearSearch];
+const LIT_AND_UNSEEN: [Action; 1] = [Action::UndoFilter];
 
 /// Lit on an empty list, and pressing only says why not.
 const SAYS_WHY_NOT: [Action; 3] =

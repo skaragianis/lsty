@@ -18,7 +18,7 @@ Plan offsite due:2026-10-03
 -- done.txt --
 x 2026-09-01 Old task +work
 -- combined --
-┌[3]─Projects─┐┌[1]─+work  Today  /call───────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
+┌[3]─Projects─┐┌[1]─+work  due:today|completed:today  call────────────────────────────────┐┌[2]─Detail───────────────────────────┐
 │ +home    0/1││  1   (A) Call client +work @phone                                  today ││ Call client +work @phone            │
 │ +spec01  2/2││                                                                          ││ due:2026-09-29                      │
 │=▾+work   2/4││                                                                          ││ ─────────────────────────────────── │
@@ -47,9 +47,9 @@ x 2026-09-01 Old task +work
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  <Esc> clear search  x done  t start  T wont  o new  a append  dd delete  u undo        1|1  9.9.9
+ N  sort(manual)  ▶ 1 in doing  <Esc> undo filter  x done  t start  T wont  o new  a append  dd delete  u undo         1|1  9.9.9
 -- combined_fg --
-emmmmmmmmmmmmeeEEEEEhhhhhEEhhhhhEEhhhhhEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEemmmmmmmmmmeeeeeeeeeeeeeeeeeeeeeeeeeeee
+emmmmmmmmmmmmeeEEEEEhhhhhEEhhhhhhhhhhhhhhhhhhhhhhhhhEEhhhhEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEemmmmmmmmmmeeeeeeeeeeeeeeeeeeeeeeeeeeee
 e.ppppp....mmmeE.tt...AAA.ttttttttttttppppptcccccc..................................TTTTT.Ee.ttttttttttttppppptcccccc............e
 e.ppppppp..mmmeE..........................................................................Ee.TTTTTTTTTTTTTT......................e
 esssssss...mmmeE..........................................................................Ee.mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.e
@@ -78,4 +78,4 @@ e.ttttttt.....eE................................................................
 e.tttttttttt..eE..........................................................................Ee.....................................e
 e.tttttttt....eE..........................................................................Ee.....................................e
 eeeeeeeeeeeeeeeEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-NNN.mmmmmmmmmmmm..gggggggggggg..kkkkk.yyyyyyyyyyyy..k.yyyy..k.yyyyy..k.yyyy..k.yyy..k.yyyyyy..kk.yyyyyy..D.DDDD.......NNNNN.mmmmm.
+NNN.mmmmmmmmmmmm..gggggggggggg..kkkkk.yyyyyyyyyyy..k.yyyy..k.yyyyy..k.yyyy..k.yyy..k.yyyyyy..kk.yyyyyy..D.DDDD........NNNNN.mmmmm.

@@ -57,7 +57,7 @@ Done task
 │ │    .  Repeat the last change                                             │ │
 │ │  View                                                                    │ │
 │ │    /  Search the list                                                    │ │
-│ │    <C-l>  Clear the search                                               │ │
+│ │    <C-l>  Undo the last filter change                                    │ │
 │ │    gc  Clear the filters                                                 │ │
 │ │    gs  Show or hide the sidebar                                          │ │
 │ └ 241-257 of 379 ──────────────────────────────────────────────────────────┘ │
