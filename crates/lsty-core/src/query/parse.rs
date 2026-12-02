@@ -52,7 +52,8 @@ impl Query {
     }
 
     /// Parses command line arguments, one term each. An argument with a
-    /// space is a phrase, and a leading `-` still negates it.
+    /// space outside quotes is a phrase, and a leading `-` still negates
+    /// it.
     pub fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Self, Error> {
         let terms: Result<Vec<Term>, Error> =
             args.iter().map(|a| arg_term(a.as_ref())).collect();
@@ -64,7 +65,7 @@ impl Query {
 }
 
 /// The terms of a filter string as written.
-fn term_texts(s: &str) -> Result<Vec<&str>, Error> {
+pub(super) fn term_texts(s: &str) -> Result<Vec<&str>, Error> {
     let (parts, closed) = split_outside(s, b' ');
     let texts: Vec<&str> =
         parts.into_iter().filter(|p| !p.is_empty()).collect();
@@ -99,10 +100,16 @@ fn operator_warnings<S: AsRef<str>>(terms: &[S]) -> Vec<String> {
 }
 
 fn arg_term(arg: &str) -> Result<Term, Error> {
-    let (negated, body) = cut_negation(arg);
-    if !arg.contains(' ') || atom::quoted_sigil(body).is_some() {
+    let (parts, closed) = split_outside(arg, b' ');
+    let spaced = if closed {
+        parts.len() > 1
+    } else {
+        arg.contains(' ')
+    };
+    if !spaced {
         return parse_term(arg);
     }
+    let (negated, body) = cut_negation(arg);
     Ok(Term {
         negated,
         alts: vec![atom::word(body)],

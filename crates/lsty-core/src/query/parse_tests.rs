@@ -131,6 +131,7 @@ fn arguments_are_one_term_each() {
         (&["pri:A|pri:B"], "(B) X", true),
         (&["-two words"], "two words", false),
         (&["a \"b\" | c"], "a \"b\" | c", true),
+        (&["it\"s a test"], "it\"s a test", true),
         (&[], "X", true),
     ];
     for &(args, line, want) in rows {
@@ -141,8 +142,15 @@ fn arguments_are_one_term_each() {
 
 #[test]
 fn an_argument_parses_as_the_same_term_in_a_filter() {
-    let lines = ["(A) X @waiting", "(B) X", "X"];
-    for arg in ["-@waiting", "pri:A|pri:B"] {
+    let lines = ["(A) X @waiting", "(B) X", "X", "Y +x", "a b"];
+    let args = [
+        "-@waiting",
+        "pri:A|pri:B",
+        "+x|+\"a b\"",
+        "-+\"a b\"",
+        "\"a b\"",
+    ];
+    for arg in args {
         let from_args = Query::parse_args(&[arg]).expect("args");
         let from_parse = parse(arg);
         for line in lines {
