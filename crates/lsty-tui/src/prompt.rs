@@ -10,6 +10,7 @@ use lsty_core::{
     keys::Action,
     list::{Snapshot, Task, TaskId},
     ops::{self, Env, Landing, Outcome, Target},
+    query::{sigil, split_sigil},
     theme::{Parts, Slot},
     todotxt::{Kind as TokenKind, SEPARATORS},
 };
@@ -17,7 +18,6 @@ use ratatui::layout::Rect;
 
 use crate::{
     actions::{Chosen, places},
-    candidates::name_kind,
     cmdpool::filter_span,
     complete::{Candidate, Put, ring},
     counts::ids_of,
@@ -465,8 +465,8 @@ impl Model {
     fn pool(&mut self, kind: Kind, word: &str) -> Cow<'_, [String]> {
         match kind {
             Kind::SetDue => Cow::default(),
-            Kind::AddTag => match name_kind(word) {
-                Some(kind) => self.name_pool(kind, false).into(),
+            Kind::AddTag => match split_sigil(word) {
+                Some((kind, _)) => self.name_pool(kind, false).into(),
                 None => Cow::Owned(KNOWN_KEYS.map(String::from).into()),
             },
             Kind::RemoveTag => self.tokens_of_tasks().into(),
@@ -552,15 +552,11 @@ enum Rank {
 /// How `candidate` matches `word`, both in lower case; `None` when it
 /// does not.
 fn rank(candidate: &str, word: &str) -> Option<Rank> {
-    if candidate.starts_with(word) {
-        return Some(Rank::Start);
-    }
-    let mut chars = word.chars();
-    let (name, rest) = match chars.next().filter(|c| matches!(c, '+' | '@')) {
+    let (name, rest) = match split_sigil(word) {
         // A quoted name, typed or offered, ranks by what is inside.
-        Some(sigil) => (
-            unquoted(candidate.strip_prefix(sigil)?),
-            unquoted(chars.as_str()),
+        Some((kind, rest)) => (
+            unquoted(candidate.strip_prefix(sigil(kind))?),
+            unquoted(rest),
         ),
         None => (candidate, word),
     };

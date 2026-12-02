@@ -7,11 +7,10 @@ use std::borrow::Cow;
 use lsty_core::{
     case::lower,
     keys::{Action, Fed, Outcome},
-    query::state_words,
+    query::{split_sigil, state_words},
 };
 
 use crate::{
-    candidates::name_kind,
     field::Field,
     filter::Filter,
     line::{Line, LineKind},
@@ -228,7 +227,7 @@ impl Model {
         let low = lower(word);
         if before.matches('"').count() % 2 == 1 {
             Cow::default()
-        } else if let Some(kind) = name_kind(word) {
+        } else if let Some((kind, _)) = split_sigil(word) {
             self.name_pool(kind, true).into()
         } else if word.starts_with("file:") {
             self.file_pool(word).into()

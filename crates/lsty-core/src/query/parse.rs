@@ -158,7 +158,9 @@ fn parse_alt(
     if part.starts_with('"') {
         return parse_phrase(part, text);
     }
-    if let Some((kind, body)) = atom::quoted_sigil(part) {
+    if let Some((kind, rest)) = atom::split_sigil(part)
+        && let Some(body) = rest.strip_prefix('"')
+    {
         return atom::decode_quoted_name(body)
             .map(|name| atom::named(kind, &name))
             .map_err(|problem| invalid(text, problem, &TERM_FORMS));
