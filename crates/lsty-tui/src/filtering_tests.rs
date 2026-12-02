@@ -366,6 +366,16 @@ fn undo_steps_back_through_each_filter_change_in_turn() {
 }
 
 #[test]
+fn undo_forgets_steps_past_its_limit() {
+    let (_dir, mut model) = workdir_model(LIST, alone());
+    for n in 0..150 {
+        model.set_filter(&n.to_string());
+    }
+    assert_eq!(model.filter_undo.len(), 100);
+    assert_eq!(model.filter_undo.first(), Some(&"49".to_owned()));
+}
+
+#[test]
 fn a_state_in_the_search_lifts_its_hide_rule() {
     let (_dir, mut model) = workdir_model(LIST, Config::default());
     assert_eq!(nrs(&model), [1, 2]);
