@@ -1,5 +1,7 @@
 //! The scalar options: how each one reads a TOML value.
 
+use std::ops::RangeBounds;
+
 use super::{Config, DetailPosition, Hidden, LineNumbers, Value, quote};
 use crate::{dates, sortfield::SortField, todotxt::Priority};
 
@@ -119,27 +121,33 @@ fn flag(value: &Value) -> Result<bool, Problems> {
     Ok(*b)
 }
 
-fn number(value: &Value, minimum: u64) -> Result<u64, Problems> {
+/// An integer within `range`, which the message says to be `wanted`.
+fn integer(
+    value: &Value,
+    range: impl RangeBounds<u64>,
+    wanted: &str,
+) -> Result<u64, Problems> {
     let Value::Int(n) = value else {
         return problem("expected integer");
     };
     match u64::try_from(*n) {
-        Ok(n) if n >= minimum => Ok(n),
-        _ => problem(format!("{n} must be {minimum} or more")),
+        Ok(n) if range.contains(&n) => Ok(n),
+        _ => problem(format!("{n} must be {wanted}")),
     }
 }
 
-/// A number from `minimum` to `maximum`, inclusive.
+fn number(value: &Value, minimum: u64) -> Result<u64, Problems> {
+    integer(value, minimum.., &format!("{minimum} or more"))
+}
+
+/// A number from `minimum` to `maximum`, inclusive, one message for the
+/// whole range on either side of it.
 fn bounded(
     value: &Value,
     minimum: u64,
     maximum: u64,
 ) -> Result<u64, Problems> {
-    let n = number(value, minimum)?;
-    if n > maximum {
-        return problem(format!("{n} must be {minimum} to {maximum}"));
-    }
-    Ok(n)
+    integer(value, minimum..=maximum, &format!("{minimum} to {maximum}"))
 }
 
 /// The one of `all` whose spelling `value` is.

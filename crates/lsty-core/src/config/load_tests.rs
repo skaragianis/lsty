@@ -370,7 +370,7 @@ const WARNINGS: &[WarningRow] = &[
         "07.24 file order",
         "upcoming_days = 0\nauto_archive = 1\ncolour = 2",
         &[
-            "upcoming_days: 0 must be 1 or more",
+            "upcoming_days: 0 must be 1 to 9999",
             "auto_archive: expected bool",
             r#"unknown option "colour""#,
         ],
@@ -829,7 +829,7 @@ const SETS: &[SetRow] = &[
         "too small",
         "upcoming_days",
         "0",
-        &["upcoming_days: 0 must be 1 or more"],
+        &["upcoming_days: 0 must be 1 to 9999"],
     ),
     (
         "too large",

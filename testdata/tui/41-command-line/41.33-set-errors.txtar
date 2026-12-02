@@ -43,7 +43,7 @@ E
 │  2   C                                                                                           │
 │  3   D                                                                                           │
 │  4   E                                                                                           │
-:set: upcoming_days: 0 must be 1 or more
+:set: upcoming_days: 0 must be 1 to 9999
  C  :set upcoming_days=0  <CR> run  <Tab> next  <Esc> cancel
 -- f2 --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
