@@ -205,7 +205,7 @@ impl Model {
                 continue;
             }
             changed = true;
-            filter = drop_in_place(&filter, kind, &stale);
+            filter = drop_in_place(filter, kind, &stale);
         }
         if changed {
             self.set_filter(filter);
