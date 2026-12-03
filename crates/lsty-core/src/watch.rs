@@ -8,7 +8,7 @@ use crate::discover::Found;
 /// What a watcher reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
-    /// Something happened to one of the two files.
+    /// One of the two files may have changed.
     Changed,
     /// The system's watch failed; the reason is its own text.
     Failed(String),

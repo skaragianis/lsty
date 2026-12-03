@@ -14,9 +14,6 @@ use notify::{
 };
 use rustix::io::Errno;
 
-/// The reason when the system's queue of events overflowed.
-const OVERFLOW: &str = "queue or buffer overflow";
-
 /// Watches the folders of the files with the system's facility and
 /// passes on the events of the files themselves. A watch on a file would
 /// go dead with the first rename.
@@ -69,10 +66,10 @@ pub(crate) fn forward(
     result: notify::Result<Event>,
 ) {
     match result {
-        Ok(event) if event.need_rescan() => {
-            sink(Notice::Failed(OVERFLOW.to_owned()));
+        // Lost events may have been about the files: read them again.
+        Ok(event) if event.need_rescan() || targets.passes(&event) => {
+            sink(Notice::Changed);
         }
-        Ok(event) if targets.passes(&event) => sink(Notice::Changed),
         Ok(_) => {}
         Err(e) => sink(Notice::Failed(reason(&e))),
     }
