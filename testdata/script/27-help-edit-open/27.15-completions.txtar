@@ -48,11 +48,11 @@ complete -F _lsty lsty
 _lsty() {
     local -a offers typed
     local w
-    for w in "${(@)words[1,CURRENT-1]}"; do
-        [[ $w == \$\'* ]] && w=${(qq)${(Q)w}}
+    for w in "${(@)words[1,CURRENT]}"; do
+        [[ $w == \$\'* ]] && { [[ ${(Q)w} == $w ]] && w+=\'; w=${(qq)${(Q)w}} }
         typed+=("$w")
     done
-    offers=(${(f)"$(lsty completions complete-text -- "$aliases[$words[1]]" "${(j: :)typed} $words[CURRENT]" 2>/dev/null)"})
+    offers=(${(f)"$(lsty completions complete-text -- "$aliases[$words[1]]" "${(j: :)typed}" 2>/dev/null)"})
     if [[ $offers[1] == :files* ]]; then
         compset -P "${offers[1]#*$'\t'}"
         _files
