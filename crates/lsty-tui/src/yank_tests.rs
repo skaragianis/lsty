@@ -42,10 +42,15 @@ fn copy(text: &str) -> Vec<Cmd> {
 // 43.5
 #[test]
 fn a_yank_asks_the_terminal_to_copy_the_lines() {
-    let rows: [(&str, &str, &str); 3] = [
+    let rows: [(&str, &str, &str); 4] = [
         ("yy", "(A) Call client +work", "yanked 1 task"),
         (
             "2yy",
+            "(A) Call client +work\nBuy milk +home",
+            "yanked 2 tasks",
+        ),
+        (
+            "2Y",
             "(A) Call client +work\nBuy milk +home",
             "yanked 2 tasks",
         ),
@@ -71,13 +76,15 @@ fn repeating_a_delete_copies_the_next_task() {
 // 43.1, 43.3
 #[test]
 fn a_yank_writes_nothing_and_is_not_an_undo_step() {
-    let dir = workdir(SAMPLE);
-    let mut model = model_with(dir.path(), &Board::default());
-    press(&mut model, "vjy");
-    assert_eq!(model.mode(), Mode::Normal);
-    assert_eq!(todo_of(dir.path()), SAMPLE);
-    assert!(model.hist.undo.is_empty());
-    assert_eq!(model.message.text(), Some("yanked 2 tasks"));
+    for yank in ["y", "Y"] {
+        let dir = workdir(SAMPLE);
+        let mut model = model_with(dir.path(), &Board::default());
+        press(&mut model, &format!("vj{yank}"));
+        assert_eq!(model.mode(), Mode::Normal, "{yank}");
+        assert_eq!(todo_of(dir.path()), SAMPLE, "{yank}");
+        assert!(model.hist.undo.is_empty(), "{yank}");
+        assert_eq!(model.message.text(), Some("yanked 2 tasks"), "{yank}");
+    }
 }
 
 #[test]

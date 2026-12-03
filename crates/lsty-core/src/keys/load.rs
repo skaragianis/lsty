@@ -332,6 +332,7 @@ fn late(mode: Mode, action: Action, text: &str) -> bool {
             | (Action::SwapVisual, "o" | "O")
             | (Action::ReselectVisual, "gv")
             | (Action::Cancel, "<C-g>")
+            | (Action::Yank, "Y")
     ) || (mode == Mode::Visual
         && action == Action::Help
         && matches!(text, "?" | "<F1>"))
