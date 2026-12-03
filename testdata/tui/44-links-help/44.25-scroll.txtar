@@ -57,7 +57,7 @@ Done task
 │ │    T  Mark a task won't do                                               │ │
 │ │    x  Complete or reopen a task                                          │ │
 │ │    dd , <Del>  Delete a task                                             │ │
-│ │    yy  Copy a task                                                       │ │
+│ │    yy , Y  Copy a task                                                   │ │
 │ │    p  Paste below the cursor                                             │ │
 │ │    P  Paste above the cursor                                             │ │
 │ └ 19-35 of 393 ────────────────────────────────────────────────────────────┘ │

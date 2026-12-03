@@ -208,7 +208,7 @@ const ROWS: &[Row] = &[
         case: "28.10 others keep",
         text: "[normal]\ndelete = [\"X\"]",
         action: Action::Yank,
-        want: &["yy"],
+        want: &["yy", "Y"],
         ..BASE
     },
     Row {
@@ -247,6 +247,13 @@ const ROWS: &[Row] = &[
                [command]\nexecute = [\"<C-g>\"]\n\
                [completion]\naccept = [\"<C-g>\"]",
         action: Action::CyclePriorityBack,
+        ..BASE
+    },
+    Row {
+        case: "Y taken by another action is no conflict",
+        text: "[normal]\nredo = [\"Y\"]",
+        action: Action::Yank,
+        want: &["yy"],
         ..BASE
     },
     Row {
@@ -697,7 +704,11 @@ fn out_of_range_numbers_give_one_warning_and_the_defaults() {
             ["dd", "<Del>"],
             "{case}"
         );
-        assert_eq!(keymap.keys(Mode::Normal, Action::Yank), ["yy"], "{case}");
+        assert_eq!(
+            keymap.keys(Mode::Normal, Action::Yank),
+            ["yy", "Y"],
+            "{case}"
+        );
     }
 }
 
