@@ -266,7 +266,7 @@ rows() {
         zpty -w z $'\x15'
     done
 }
-rows 'lsty ad' 'lsty ls' 'lsty --file my\ tasks.txt add +' 'lsty --file ~/h.txt add +' 'lsty --file $'\''my tasks.txt'\'' add +' 'lsty LS' 'lsty -d cfg add --pr' 'lsty ls --sort d' 'lsty ls --sort=d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' "lsty --file 'other.txt' add +" '/usr/bin/lsty add @h' 'lsty add -done +' 't add +' 'lsty --file=ot' 'lsty -dcf' 'lsty add --expect -- --pr' 'lsty --file -- ls --so' 'lsty ls --file --sort=d' 'lsty add "+al' "lsty --file '~/h.txt' add +" 'lsty --file $'\''tab\tf.txt'\'' add +'
+rows 'lsty ad' 'lsty ls' 'lsty --file my\ tasks.txt add +' 'lsty --file ~/h.txt add +' 'lsty --file $'\''my tasks.txt'\'' add +' 'lsty LS' 'lsty -d cfg add --pr' 'lsty ls --sort d' 'lsty ls --sort=d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' "lsty --file 'other.txt' add +" '/usr/bin/lsty add @h' 'lsty add -done +' 't add +' 'lsty --file=ot' 'lsty -dcf' 'lsty add --expect -- --pr' 'lsty --file -- ls --so' 'lsty ls --file --sort=d' 'lsty add "+al' "lsty --file '~/h.txt' add +" 'lsty --file $'\''tab\tf.txt'\'' add +' 'lsty add $'\''+al' 'lsty add $'\''+al'\'''
 zpty -d z
 -- zsh.want --
 lsty ad => add addm
@@ -293,6 +293,8 @@ lsty ls --file --sort=d => --sort=dx
 lsty add "+al => +alpha
 lsty --file '~/h.txt' add + => 
 lsty --file $'tab\tf.txt' add + => +tabby
+lsty add $'+al => +alpha
+lsty add $'+al' => +alpha
 -- probe.fish --
 lsty completions fish | source
 alias t='lsty --file other.txt'
