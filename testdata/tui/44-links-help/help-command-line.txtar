@@ -37,7 +37,7 @@ B
 │  1   A                                                                                           │
 │ ┌ Help ────────────────────────────────────────────────────────────────────────────────────────┐ │
 │ │Command line                                                                                  │ │
-│ │    :archive  Moves done tasks to the done file; removes blank lines                          │ │
+│ │    :archive [REFS…]  Moves the named or all done tasks to the done file                      │ │
 │ │                                                                                              │ │
 │ │                                                                                              │ │
 │ │                                                                                              │ │

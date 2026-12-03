@@ -381,7 +381,7 @@ fn moving_many_done_lines_keeps_file_order_after_the_old_ones() {
 #[test]
 fn archiving_many_done_lines_keeps_file_order_after_the_old_ones() {
     let mut tx = many_done();
-    assert_eq!(tx.move_done_lines().expect("moved").0, 100);
+    assert_eq!(tx.move_done_lines(None).expect("moved").0, 100);
     assert_moved_in_order(&tx);
 }
 

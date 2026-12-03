@@ -6,8 +6,8 @@ use std::{
 };
 
 use super::{
-    Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, finish,
-    parse_refs, restore,
+    Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, archive_named,
+    finish, parse_refs, restore,
     test_util::{Dir, folder, parts, said},
 };
 use crate::{
@@ -32,6 +32,7 @@ fn lines(rows: &[&str]) -> String {
 #[derive(Clone, Copy)]
 enum Op {
     Archive,
+    ArchiveNamed,
     Do(Toggle),
     Restore(bool),
 }
@@ -40,6 +41,7 @@ fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
     let targets = parse_refs(refs)?;
     match op {
         Op::Archive => archive(env),
+        Op::ArchiveNamed => archive_named(env, &targets),
         Op::Do(archive) => {
             let opts = DoOpts {
                 archive,
@@ -201,6 +203,44 @@ const ARCHIVE_ROWS: &[Case] = &[
         want_todo: "A id:a\n",
         want_done: Some("x 2026-09-28 B dep:a\n"),
         msgs: &["archived 1 task to done.txt"],
+        ..BASE
+    },
+    Case {
+        name: "named: the done ones move, blank lines stay",
+        todo: "A\nx 2026-09-28 B\n\nx 2026-09-27 C\nD\n",
+        done: Some("x 2026-09-01 Z\n"),
+        op: Op::ArchiveNamed,
+        refs: "1,2,4,5,2",
+        want_todo: "A\n\n\n\nD\n",
+        want_done: Some("x 2026-09-01 Z\nx 2026-09-28 B\nx 2026-09-27 C\n"),
+        msgs: &["archived 2 tasks to done.txt", "2 not done"],
+        ..BASE
+    },
+    Case {
+        name: "named: an archived one is passed over",
+        todo: "x 2026-09-28 B\nC\n",
+        done: Some("x 2026-09-01 Z\n"),
+        op: Op::ArchiveNamed,
+        refs: "1,2,done:1",
+        want_todo: "\nC\n",
+        want_done: Some("x 2026-09-01 Z\nx 2026-09-28 B\n"),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "1 not done",
+            "1 already archived",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "named: none done moves nothing",
+        todo: "A\n",
+        done: Some("x 2026-09-01 Z\n"),
+        op: Op::ArchiveNamed,
+        refs: "1",
+        want_todo: "A\n",
+        want_done: Some("x 2026-09-01 Z\n"),
+        msgs: &["nothing to archive", "1 not done"],
+        no_op: true,
         ..BASE
     },
     Case {
