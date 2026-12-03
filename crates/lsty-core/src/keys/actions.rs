@@ -211,6 +211,12 @@ macro_rules! actions {
                 matches!(self.kind(), Kind::Motion | Kind::Jump)
             }
 
+            /// Whether the action is one of the jumps `<C-o>` remembers
+            /// the cursor's place before.
+            pub const fn is_jump(self) -> bool {
+                matches!(self.kind(), Kind::Jump)
+            }
+
             /// Whether a count before the action is its own to read, or a
             /// number of tasks; not a distance, a line or dropped.
             pub const fn reads_count(self) -> bool {
@@ -282,6 +288,11 @@ actions! {
     GoViewBottom => (
         "go_view_bottom", Navigation, "Go to the bottom row of the view",
         "view bottom", Jump
+    );
+    JumpBack => (
+        "jump_back", Navigation,
+        "Go back to the task the cursor was on before the last jump",
+        "jump back", Own
     );
     EditDescription => (
         "edit_description", Editing, "Edit at the description", "edit", Other

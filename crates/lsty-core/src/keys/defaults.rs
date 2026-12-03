@@ -95,6 +95,7 @@ const NORMAL: &[Entry] = moving![
     (Action::OpenLink, &["gx"]),
     (Action::Undo, &["u"]),
     (Action::Redo, &["<C-r>"]),
+    (Action::JumpBack, &["<C-o>"]),
     (Action::Repeat, &["."]),
     (Action::Search, &["/"]),
     (Action::UndoFilter, &["<Esc>", "<C-l>", "<C-c>"]),

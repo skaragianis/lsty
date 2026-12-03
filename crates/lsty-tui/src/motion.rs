@@ -162,6 +162,9 @@ impl Model {
 
     /// Moves the cursor row; a count on `gg` or `G` names a place in the list.
     fn list_motion(&mut self, action: Action, count: usize) {
+        if action.is_jump() {
+            self.push_jump(self.cursor_place());
+        }
         self.leave_sticky(self.cursor_place());
         let step = Step::of(action, count, self.pane_rows());
         // An end of the list or a task's number does not depend on the rows

@@ -459,6 +459,12 @@ fn reselect_visual(m: &Model) -> Answer {
     )
 }
 
+/// `<C-o>`: lit while a place is left to go back to; dim, with a reason,
+/// when none is.
+fn jump_back_answer(m: &Model) -> Answer {
+    lit_if(m.has_jump_back(), Refusal::Says(messages::NO_JUMP_BACK))
+}
+
 /// `go`: lit when the task has as many links as the count typed; the panel
 /// opens the link it has selected.
 fn open_link(m: &Model, s: &Summary) -> Answer {
@@ -531,6 +537,7 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::InsertPrerequisite => |_| Answer::Applies,
         Action::InsertDependent => return insert_dependent(m),
         Action::ReselectVisual => return reselect_visual(m),
+        Action::JumpBack => return jump_back_answer(m),
         Action::Yank => return quiet(s.total > 0),
         Action::MoveTaskDown => return moving(m, s, Some(s.lo + s.total)),
         Action::MoveTaskUp => return moving(m, s, s.lo.checked_sub(1)),

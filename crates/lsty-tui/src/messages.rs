@@ -105,6 +105,9 @@ pub(crate) const NO_LAST_VISUAL: &str = "no selection to select again";
 /// The refusal of `gv` when a task of the last selection is not shown.
 pub(crate) const VISUAL_NOT_SHOWN: &str = "the selection is not shown";
 
+/// The refusal of `<C-o>` with no earlier jump left to go back to.
+pub(crate) const NO_JUMP_BACK: &str = "no earlier jump";
+
 /// What the status line adds when the clipboard could not be read and
 /// the last yank was pasted.
 pub(crate) const UNREADABLE: &str =

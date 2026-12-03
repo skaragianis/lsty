@@ -43,6 +43,8 @@ Done task
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
 │  1   (A) Call client +work                                                   │
 │ ┌ Help ────────────────────────────────────────────────────────────────────┐ │
+│ │    O  Add a task above                                                   │ │
+│ │    go  Add a task below that waits for this one                          │ │
 │ │    gO  Add a task above that this one waits for                          │ │
 │ │  Tasks                                                                   │ │
 │ │    t  Start or stop a task                                               │ │
@@ -58,9 +60,7 @@ Done task
 │ │    <C-x> , <Left>  Lower the priority                                    │ │
 │ │    gd  Set the due date                                                  │ │
 │ │    gD  Set the due date to today                                         │ │
-│ │    gt  Add a tag                                                         │ │
-│ │    gT  Remove a tag                                                      │ │
-│ └ 241-257 of 395 ──────────────────────────────────────────────────────────┘ │
+│ └ 241-257 of 397 ──────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                   9.9.9

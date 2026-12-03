@@ -72,12 +72,14 @@ impl Model {
         Some((self.row_at(a)?, self.row_at(c)?))
     }
 
-    /// Follows the last selection's ends to the reading `moves` made;
-    /// gone when either line is gone, not merely unshown.
-    pub(crate) fn remap_last_visual(&mut self, moves: &Moves<'_>) {
+    /// Follows the places remembered across a reading `moves` made: the
+    /// last selection's ends (gone when either line is gone, not merely
+    /// unshown) and the jump list (`jumps.rs`).
+    pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
         self.last_visual = self
             .last_visual
             .and_then(|(a, c)| Some((moves.kept(a)?, moves.kept(c)?)));
+        self.remap_jumps(moves);
     }
 
     /// Says that the list changed under what was under way, which ends a

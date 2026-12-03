@@ -331,6 +331,7 @@ fn late(mode: Mode, action: Action, text: &str) -> bool {
             | (Action::ToggleWindowOnly, "<C-w>o")
             | (Action::SwapVisual, "o" | "O")
             | (Action::ReselectVisual, "gv")
+            | (Action::JumpBack, "<C-o>")
             | (Action::Cancel, "<C-g>")
             | (Action::Yank, "Y")
             | (Action::FilterLikeCursor, "*")
