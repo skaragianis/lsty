@@ -14,6 +14,9 @@ use crate::{
     track::{Moves, Place, landed_at},
 };
 
+/// An end of a selection: its row before a reading, and its line after.
+pub(crate) type End = (usize, Option<Place>);
+
 impl Model {
     /// `enter_visual`: starts a selection at the cursor's row.
     pub(crate) fn enter_visual(&mut self) {
@@ -73,12 +76,18 @@ impl Model {
     }
 
     /// Follows the places remembered across a reading `moves` made: the
+    /// history, the clipboard, the sticky lines, the peek, the pointer, the
     /// last selection's ends (gone when either line is gone, not merely
     /// unshown) and the jump list (`jumps.rs`).
     pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
+        self.hist.follow(&moves.remap);
+        self.remap_clip(moves);
+        self.sticky.remap(&moves.remap);
+        self.remap_peek(&moves.remap);
+        self.remap_pointer(&moves.remap);
         self.last_visual = self
             .last_visual
-            .and_then(|(a, c)| Some((moves.kept(a)?, moves.kept(c)?)));
+            .and_then(|(a, c)| Some((moves.follow(a)?, moves.follow(c)?)));
         self.remap_jumps(moves);
     }
 
@@ -172,32 +181,26 @@ impl Model {
             self.cursor = ends.1;
         } else {
             let landing = Landing::of(&old, &self.snap);
-            self.resume(Some(ends), &rows, |at| landed_at(&landing, at));
+            let at = |i: usize| landed_at(&landing, rows.get(i)?.place());
+            self.resume(Some(((ends.0, at(ends.0)), (ends.1, at(ends.1)))));
         }
         self.reset_keys();
         self.scroll();
         false
     }
 
-    /// Puts the ends of a selection, lit on the rows `ends` of `old`, back
-    /// after a reading: each on the line that `line` finds, else on the
-    /// same row. Only an empty list ends it.
-    pub(crate) fn resume(
-        &mut self,
-        ends: Option<(usize, usize)>,
-        old: &[Row],
-        line: impl Fn(Place) -> Option<Place>,
-    ) {
-        let Some((anchor, cursor)) = ends else {
+    /// Puts the ends of a selection back after a reading, each as the row
+    /// it was lit on and the line it is found on now: on that line, else on
+    /// the same row. Only an empty list ends it.
+    pub(crate) fn resume(&mut self, ends: Option<(End, End)>) {
+        let Some(((anchor, a), (cursor, c))) = ends else {
             return;
         };
         let last = self.rows.len().saturating_sub(1);
-        let row = |i: usize| {
-            let at = line(old.get(i)?.place())?;
-            self.row_at(at)
+        let row = |i: usize, at: Option<Place>| {
+            at.and_then(|at| self.row_at(at)).unwrap_or(i)
         };
-        let (anchor, cursor) =
-            (row(anchor).unwrap_or(anchor), row(cursor).unwrap_or(cursor));
+        let (anchor, cursor) = (row(anchor, a), row(cursor, c));
         self.visual = self.rows.get(anchor.min(last)).map(Row::place);
         self.cursor = cursor.min(last);
     }

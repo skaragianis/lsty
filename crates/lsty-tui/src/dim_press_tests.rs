@@ -178,12 +178,12 @@ fn a_dim_press_leaves_the_selection_and_the_repeat_alone() {
 #[test]
 fn the_press_after_a_look_again_is_on_the_task_under_the_cursor() {
     let rows = [
-        // It changed: the row stays, on the task now there.
+        // It changed: the cursor stays on it, replaced in place.
         (
             "j",
             "New\nBlocker id:b\nA +p\nB\n",
-            "Blocker id:b",
-            "New\nx 2026-09-29 Blocker id:b\nA +p\nB\n",
+            "A +p",
+            "New\nBlocker id:b\nx 2026-09-29 A +p\nB\n",
         ),
         // A counted row below it changed: the count is gone.
         (
