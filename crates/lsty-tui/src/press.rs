@@ -382,6 +382,14 @@ fn clear_filters(m: &Model) -> Answer {
     lit_if(!m.search.is_empty(), Refusal::Says("no filters to clear"))
 }
 
+/// `*`: lit while the cursor task has a project or context to filter by.
+fn filter_like_cursor(m: &Model) -> Answer {
+    lit_if(
+        m.like_cursor().is_some(),
+        Refusal::Says("no projects or contexts to filter by"),
+    )
+}
+
 /// A dependent needs an id, which an archived task without one lacks.
 fn insert_dependent(m: &Model) -> Answer {
     let no_id = m.cursor_task().is_some_and(|task| {
@@ -485,6 +493,7 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         Action::FewerRows => return quiet(m.rows_shown() > 1),
         Action::DefaultRows => return quiet(m.can_default_rows()),
         Action::ClearFilters => return clear_filters(m),
+        Action::FilterLikeCursor => return filter_like_cursor(m),
         Action::FocusLeft
         | Action::FocusDown
         | Action::FocusUp

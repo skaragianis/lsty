@@ -7,7 +7,7 @@ use lsty_core::{
     config::{Config, Warning},
     errs::quote,
     keys::Action,
-    query::Query,
+    query::{Query, write_name},
     todotxt::Kind,
 };
 
@@ -260,6 +260,42 @@ impl Model {
         self.set_filter(Filter::default());
         self.refresh();
         self.message.say("filters cleared".to_owned());
+    }
+
+    /// What `*` would set the filter text to: the cursor task's projects
+    /// and contexts, each written once, in the order first seen in the
+    /// task, as a typed filter or a panel pick would write them. `None`
+    /// when the cursor task has neither, or there is no cursor task.
+    pub(crate) fn like_cursor(&self) -> Option<Filter> {
+        let task = self.cursor_task()?;
+        let mut names: Vec<(Kind, &[u8])> = Vec::new();
+        for t in self.snap.line(task).tokens() {
+            let name = (t.kind, t.value);
+            if matches!(t.kind, Kind::Project | Kind::Context)
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+        if names.is_empty() {
+            return None;
+        }
+        let text: Vec<String> =
+            names.into_iter().map(|(k, v)| write_name(k, v)).collect();
+        Filter::parse(&text.join(" ")).ok()
+    }
+
+    /// `*`: sets the filter text to [`like_cursor`](Self::like_cursor),
+    /// in place of whatever filter text there was; the switches stay.
+    /// The cursor stays on the task: the new text always matches it.
+    pub(crate) fn filter_like_cursor(&mut self) {
+        if self.refused(Action::FilterLikeCursor, 1) {
+            return;
+        }
+        if let Some(filter) = self.like_cursor() {
+            self.set_filter(filter);
+            self.refresh();
+        }
     }
 
     /// Lists the rows again for the panel steps that wait for it. Only

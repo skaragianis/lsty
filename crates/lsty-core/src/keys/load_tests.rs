@@ -257,6 +257,13 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
+        case: "* taken by another action is no conflict",
+        text: "[normal]\nredo = [\"*\"]",
+        action: Action::FilterLikeCursor,
+        want: &[],
+        ..BASE
+    },
+    Row {
         case: "a sequence starting with <C-x> hides no priority key with a warning",
         text: "[normal]\nyank = [\"<C-x>y\"]",
         action: Action::CyclePriorityBack,

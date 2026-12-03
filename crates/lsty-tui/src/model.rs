@@ -530,6 +530,7 @@ impl Model {
             Action::Search => self.open_search(),
             Action::UndoFilter => self.undo_filter(),
             Action::ClearFilters => self.clear_filters(),
+            Action::FilterLikeCursor => self.filter_like_cursor(),
             Action::CommandLine => self.open_command_line(),
             Action::EditDescription
             | Action::EditAppend

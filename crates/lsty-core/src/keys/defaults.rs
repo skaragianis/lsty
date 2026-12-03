@@ -99,6 +99,7 @@ const NORMAL: &[Entry] = moving![
     (Action::Search, &["/"]),
     (Action::UndoFilter, &["<Esc>", "<C-l>", "<C-c>"]),
     (Action::ClearFilters, &["gc"]),
+    (Action::FilterLikeCursor, &["*"]),
     (Action::CycleSort, &["s"]),
     (Action::ToggleSidebar, &["zs"]),
     (Action::ToggleDetail, &["zi"]),
