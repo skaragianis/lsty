@@ -462,6 +462,62 @@ const SEARCH_COMPLETES: [(&str, &str); 27] = [
     ("/+ho|+w<Left><Left><Left><Left><Tab>", "+home|+w"),
 ];
 
+fn shown(model: &Model) -> bool {
+    model.line.as_ref().is_some_and(|l| l.comp.is_some())
+}
+
+fn cursor_of(model: &Model) -> Option<usize> {
+    model.line.as_ref().map(|l| l.field.cursor)
+}
+
+/// After `typed`, which ends in `<Tab>`s: with candidates shown `<C-y>`
+/// keeps the line as it stands and closes them, `<C-e>` closes them and
+/// puts back the text and the cursor from before the `<Tab>`; with none
+/// the keys are the line's own, `<C-e>` goes to the line end.
+fn strip_keys_act(dir: &Path, typed: &str, want: &str) {
+    let before = typed.split("<Tab>").next().unwrap();
+    let mut plain = model_of(dir);
+    keys(&mut plain, before);
+    let mut tabbed = model_of(dir);
+    keys(&mut tabbed, typed);
+    let strip = shown(&tabbed);
+    let mut kept = model_of(dir);
+    keys(&mut kept, &format!("{typed}<C-y>"));
+    assert_eq!(text_of(&kept), want, "{typed} <C-y>");
+    assert_eq!(cursor_of(&kept), cursor_of(&tabbed), "{typed} <C-y>");
+    assert!(!shown(&kept), "{typed} <C-y>");
+    let mut closed = model_of(dir);
+    keys(&mut closed, &format!("{typed}<C-e>"));
+    assert!(!shown(&closed), "{typed} <C-e>");
+    if strip {
+        assert_eq!(text_of(&closed), text_of(&plain), "{typed} <C-e>");
+        assert_eq!(cursor_of(&closed), cursor_of(&plain), "{typed} <C-e>");
+        assert_eq!(closed.rows.len(), plain.rows.len(), "{typed} <C-e>");
+    } else {
+        assert_eq!(cursor_of(&closed), Some(text_of(&closed).chars().count()));
+    }
+}
+
+/// One row per kind of word the strip completes, and one with no strip.
+#[test]
+fn the_strip_keys_act_on_each_kind_of_word() {
+    let dir = workdir(LIST);
+    for (typed, want) in [
+        ("/+w<Tab>", "+work"),
+        ("/+a<Tab>", "+\"a|b\""),
+        ("/+a|file:to<Tab>", "+a|file:todo.txt"),
+        ("/dep:<Tab>", "dep:a1"),
+        ("gt+w<Tab>", "+work"),
+        (":ls +w<Tab>", "ls +work"),
+        ("V:ls +w<Tab>", "'<,'>ls +work"),
+        ("/+w|+a<Left><Left><Left><Tab>", "+work|+a"),
+        ("/+wo<Left><Tab>", "+work"),
+        (":ls ope<Left><Tab>", "ls ope"),
+    ] {
+        strip_keys_act(dir.path(), typed, want);
+    }
+}
+
 #[test]
 fn the_search_completes_the_alternative_under_the_cursor() {
     let dir = workdir(LIST);
@@ -473,7 +529,7 @@ fn the_search_completes_the_alternative_under_the_cursor() {
 }
 
 /// The keys typed on the `:` line, and its text after them.
-const COMMAND_COMPLETES: [(&str, &str); 28] = [
+const COMMAND_COMPLETES: [(&str, &str); 29] = [
     (":ls file:to<Tab>", "ls file:todo.txt"),
     (":ls --filter=-file:to<Tab>", "ls --filter=-file:todo.txt"),
     (":ls +a|file:to<Tab>", "ls +a|file:todo.txt"),
@@ -486,6 +542,7 @@ const COMMAND_COMPLETES: [(&str, &str); 28] = [
     (":ls --filter=+a|owner:b<Tab>", "ls --filter=+a|owner:bob"),
     (":ls --filter='x owner:b<Tab>", "ls --filter='x owner:b"),
     (":ls ope<Tab>", "ls ope"),
+    (":ls ope<Left><Tab>", "ls ope"),
     (":ls -+h<Tab>", "ls -+home"),
     (":ls +home|+w<Tab>", "ls +home|+work"),
     (":lsprj is:done|is:la<Tab>", "lsprj is:done|is:later"),
@@ -524,4 +581,40 @@ fn the_search_popup_names_places_as_the_list_filters() {
     keys(&mut model, "/dep:<Tab>");
     let popup = |m: &Model| screen(m, 80, 12)[10].clone();
     assert_eq!(popup(&model), "id:p  P  2  Q");
+}
+
+/// Only the user's own keys of the line beat the candidates' `<C-e>`,
+/// whole or as the start of a longer key, with no warning; `<C-y>` keeps
+/// the candidate as it always did.
+#[test]
+fn the_users_keys_of_the_line_win_over_the_candidates_keys() {
+    let own = |action: &str, key: &str| {
+        format!("[command]\n{action} = [\"{key}\"]\n")
+    };
+    let cases = [
+        (String::new(), "<C-e>", "ls +h"),
+        (String::new(), "<C-y>", "ls +home"),
+        (own("line_end", "<C-e>"), "<C-e>", "ls +home"),
+        (own("delete_to_start", "<C-e>"), "<C-e>", ""),
+        (own("cursor_left", "<C-e>x"), "<C-e>x", "ls +home"),
+        (own("line_end", "<c-e>"), "<C-e>", "ls +home"),
+        (
+            "[insert]\nline_end = [\"<C-e>\"]\n".into(),
+            "<C-e>",
+            "ls +h",
+        ),
+        (
+            "[completion]\nclose = [\"<Esc>\"]\n".into(),
+            "<C-e>",
+            "ls +h",
+        ),
+    ];
+    for (toml, pressed, want) in cases {
+        let dir = workdir(LIST);
+        fs::write(dir.path().join("keys.toml"), &toml).unwrap();
+        let mut model = model_of(dir.path());
+        keys(&mut model, &format!(":ls +h<Tab>{pressed}"));
+        assert_eq!(text_of(&model), want, "{toml} {pressed}");
+        assert!(model.message.text().is_none(), "{toml} {pressed}");
+    }
 }

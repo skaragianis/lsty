@@ -7,7 +7,7 @@ use lsty_core::{
     dates::Clock,
     discover::FileState,
     errs,
-    keys::{Action, Category, Matcher, Mode, Outcome, Stroke},
+    keys::{Action, Category, Fed, Matcher, Mode, Mods, Outcome, Stroke},
     list::{Params, Snapshot, SortField},
     lock::Cancel,
     ops,
@@ -445,16 +445,9 @@ impl Model {
             self.edit_press(stroke);
             return Vec::new();
         }
-        let Some(matcher) = self.matchers.get_mut(&self.mode_of(keys)) else {
+        let Some(fed) = self.fed(keys, stroke) else {
             return Vec::new();
         };
-        let fed = matcher.feed(stroke);
-        self.keep_stop_window(fed.outcome);
-        let on_view = matches!(fed.outcome, Outcome::Matched { action, .. }
-            if Step::of(action, 0, 0).is_some_and(Step::works_on_view));
-        if !on_view {
-            self.reveal();
-        }
         if let Outcome::Matched {
             action: Action::Quit,
             ..
@@ -462,6 +455,11 @@ impl Model {
         {
             return vec![Cmd::Quit];
         }
+        self.route(keys, stroke, fed)
+    }
+
+    /// Hands the matched press to what `keys` go to.
+    fn route(&mut self, keys: Keys, stroke: Stroke, fed: Fed) -> Vec<Cmd> {
         let lost = self.lost_keys(fed.outcome);
         match keys {
             Keys::Picker => self.picker_keys(stroke, &fed),
@@ -477,6 +475,32 @@ impl Model {
             Keys::List => self.list_keys(fed.outcome, lost),
             Keys::Field => Vec::new(),
         }
+    }
+
+    /// Feeds `stroke` to the matcher of `keys`; the keys that close a
+    /// candidate strip are matched as [`Action::Close`]. Reveals the
+    /// cursor unless the press works on the view.
+    fn fed(&mut self, keys: Keys, stroke: Stroke) -> Option<Fed> {
+        let mut fed = self.matchers.get_mut(&self.mode_of(keys))?.feed(stroke);
+        if self.closes_strip(stroke) {
+            let action = Action::Close;
+            fed.outcome = Outcome::Matched { action, count: 0 };
+        }
+        self.keep_stop_window(fed.outcome);
+        let on_view = matches!(fed.outcome, Outcome::Matched { action, .. }
+            if Step::of(action, 0, 0).is_some_and(Step::works_on_view));
+        if !on_view {
+            self.reveal();
+        }
+        Some(fed)
+    }
+
+    /// Whether `stroke` is `<C-e>`, which the user did not bind in the
+    /// command line, over a command line with candidates.
+    fn closes_strip(&self, stroke: Stroke) -> bool {
+        stroke == Stroke::char('e').with_mods(Mods::CTRL)
+            && self.line.as_ref().is_some_and(|l| l.comp.is_some())
+            && !self.deps.keys.users_key(Mode::Command, stroke)
     }
 
     /// Whether the keys typed before this press were lost: the lines they
