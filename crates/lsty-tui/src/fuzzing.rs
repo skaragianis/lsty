@@ -286,10 +286,23 @@ impl Side {
             let mut lines = files[file].split(|b| *b == b'\n');
             lines.nth(at).map(<[u8]>::to_vec)
         };
+        // A task no row shows is named by its line of the file as the key
+        // read it: no row of the list, as another writer moved them, has it.
+        let read: HashMap<_, _> = press
+            .was
+            .iter()
+            .flat_map(|(n, at)| {
+                self.follow(*at).into_iter().map(|at| (*n, at))
+            })
+            .collect();
         for (from, to) in moves(said) {
-            let from = lines_of(&[from.to_string()], press.was, name);
-            let to = lines_of(&[to.to_string()], &now, name)[0];
-            let moved = from.iter().flat_map(|at| self.follow(*at));
+            let unshown = from.starts_with("line ");
+            let rows = if unshown { &read } else { press.was };
+            let from = lines_of(&[from], rows, name);
+            let to = lines_of(&[to], &now, name)[0];
+            // Another writer may have moved the line of a row, not one read.
+            let walked = |at| if unshown { vec![at] } else { self.follow(at) };
+            let moved = from.into_iter().flat_map(walked);
             let moved: Vec<_> = moved.map(|at| line(before, at)).collect();
             assert!(
                 moved.is_empty() || moved.contains(&line(&wrote, to)),
@@ -339,8 +352,8 @@ impl Side {
         let undo = press.way == Some(Action::Undo);
         // `named` checks the line of a task that moved from a row to
         // another; one that stayed on its row changed like any other.
-        let moved: Vec<usize> = moves(body)
-            .iter()
+        let moved: Vec<String> = moves(body)
+            .into_iter()
             .filter(|m| m.0 != m.1)
             .flat_map(|m| [m.0, m.1])
             .collect();
@@ -365,7 +378,7 @@ impl Side {
             };
             assert!(
                 said != Said::Changed
-                    || moved.contains(&n)
+                    || moved.contains(&n.to_string())
                     || idle
                     || rows.iter().any(|row| changed(**row)),
                 "{n} unchanged: {}",
@@ -448,7 +461,9 @@ impl Side {
             let acted = press.seen.is_empty()
                 || !gone && at.is_some_and(|at| press.seen.contains(&at))
                 || was.is_some_and(|&at| self.acted(press.seen, at, false))
-                || moves(body).iter().any(|m| Some(m.1) == row);
+                || moves(body)
+                    .iter()
+                    .any(|m| row.is_some_and(|r| m.1 == r.to_string()));
             assert!(acted, "{c} not acted on: {}", press.name);
         }
     }
@@ -820,17 +835,24 @@ fn touched(before: &Files, after: &Files, (file, at): (usize, usize)) -> bool {
     line(before) != line(after)
 }
 
-/// The rows each task of a message says it moved from and to: `2 moved to 4`,
-/// `4 moved back from 2` (to 4); `2 moved` and `2 moved back` leave it on its
-/// row.
-fn moves(message: &str) -> Vec<(usize, usize)> {
+/// The places each task of a message says it moved from and to, as it names
+/// them: `2 moved to 4`, `4 moved back from 2` (to 4), `line 1 moved to 1`;
+/// `2 moved` and `2 moved back` leave it on its row.
+fn moves(message: &str) -> Vec<(String, String)> {
     let parts = message.split(STICKY).next().unwrap_or(message).split(';');
+    // A place is a number, or `line N` for a task no row shows, kept as one
+    // word (`line:N`) while the part is read.
+    let place = |word: &str| {
+        let n = word.strip_prefix("line:").unwrap_or(word);
+        n.parse::<usize>().ok().map(|_| word.replace(':', " "))
+    };
     let said = |part: &str| {
+        let part = part.replace("line ", "line:");
         let (n, rest) = part.trim().split_once(" moved")?;
-        let n = n.split_whitespace().last()?.parse().ok()?;
-        let row = |t: &str| t.split_whitespace().next()?.parse().ok();
+        let n = place(n.split_whitespace().last()?)?;
+        let row = |t: &str| place(t.split_whitespace().next()?);
         match rest {
-            "" | " back" => Some((n, n)),
+            "" | " back" => Some((n.clone(), n)),
             _ => match rest.strip_prefix(" to ") {
                 Some(to) => Some((n, row(to)?)),
                 None => Some((row(rest.strip_prefix(" back from ")?)?, n)),
