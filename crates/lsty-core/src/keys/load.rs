@@ -322,7 +322,7 @@ fn late(mode: Mode, action: Action, text: &str) -> bool {
         (action, text),
         (
             Action::CyclePriority | Action::CyclePriorityBack,
-            "<Left>" | "<Right>" | "<C-a>" | "<C-x>"
+            "<C-a>" | "<C-x>"
         ) | (Action::Accept, "<C-y>")
             | (Action::Close, "<C-e>" | "<C-g>")
             | (Action::FocusNext, "<C-w>w")

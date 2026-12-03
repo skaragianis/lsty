@@ -1,38 +1,12 @@
 size 100 8
 start
-keys <Right>
-file todo.txt right
-keys jV<Left>
-file todo.txt left
-keys Vk<Right>
-file todo.txt visual
-keys <C-a>
-file todo.txt raised
-keys j<C-x>
-file todo.txt lowered
-keys l
-file todo.txt l-alone
+keys <Right>jV<Left><Esc>kV<Right><Esc><C-w>2<Right><Right><Left>
+file todo.txt arrows-alone
 -- config.toml --
 show_sidebar = false
-show_detail = false
 -- todo.txt --
 Buy
 Sell
--- right --
-(D) Buy
+-- arrows-alone --
+Buy
 Sell
--- left --
-(D) Buy
-(A) Sell
--- visual --
-(C) Buy
-Sell
--- raised --
-(B) Buy
-Sell
--- lowered --
-(B) Buy
-(A) Sell
--- l-alone --
-(B) Buy
-(A) Sell
