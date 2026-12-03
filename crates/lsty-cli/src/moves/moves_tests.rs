@@ -24,7 +24,7 @@ const COUNTS: &[Split] = &[
 fn the_last_argument_is_a_count_unless_a_comma_binds_it_to_the_list() {
     for (args, rest, count) in COUNTS {
         let args = words(args);
-        let (left, got) = split_count(&args);
+        let (left, got) = split_count(&args, false);
         assert_eq!((left, got), (words(rest).as_slice(), *count), "{args:?}");
     }
 }

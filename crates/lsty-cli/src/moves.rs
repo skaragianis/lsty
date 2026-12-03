@@ -12,15 +12,14 @@ use crate::{
 };
 
 /// The last argument as a count, and the arguments before it. A last
-/// argument right after a comma belongs to the list.
-fn split_count(args: &[String]) -> (&[String], Option<i64>) {
+/// argument right after a comma belongs to the list, and a lone one
+/// belongs to it unless `selected`: the caller selected the tasks.
+fn split_count(args: &[String], selected: bool) -> (&[String], Option<i64>) {
     let [rest @ .., last] = args else {
         return (args, None);
     };
-    let Some(prev) = rest.last() else {
-        return (args, None);
-    };
-    if prev.ends_with(',') || !last.bytes().all(|b| b.is_ascii_digit()) {
+    let listed = rest.last().map_or(!selected, |p| p.ends_with(','));
+    if listed || !last.bytes().all(|b| b.is_ascii_digit()) {
         return (args, None);
     }
     last.parse().map_or((args, None), |n| (rest, Some(n)))
@@ -39,14 +38,14 @@ pub(crate) fn down(call: &Call<'_>) -> Result<Written> {
 type Shift = fn(&ops::Env<'_>, &[Target], i64) -> Result<ops::Outcome>;
 
 fn shift(call: &Call<'_>, run: Shift) -> Result<Written> {
-    let (args, n) = split_count(&call.parsed.args);
+    let (args, n) = split_count(&call.parsed.args, call.tasks.is_some());
     let n = n.unwrap_or(1);
     on_refs(call, args, |env, t| run(env, t, n))
 }
 
 /// `lsty reorder`: puts tasks at a position or next to another task.
 pub(crate) fn reorder(call: &Call<'_>) -> Result<Written> {
-    let (args, pos) = split_count(&call.parsed.args);
+    let (args, pos) = split_count(&call.parsed.args, call.tasks.is_some());
     let name = call.command.name;
     let place = match (call.option(Opt::After), call.option(Opt::Before), pos)
     {
@@ -60,8 +59,8 @@ pub(crate) fn reorder(call: &Call<'_>) -> Result<Written> {
         (None, None, None) => return Err(needs()),
         _ => return Err(usage("give a position or an anchor, not both")),
     };
-    let mut targets = ref_list(args)?;
-    if targets.is_empty() {
+    let targets = ref_list(args)?;
+    if targets.is_empty() && call.tasks.is_none() {
         return Err(needs());
     }
     let mut place = place?;
@@ -69,7 +68,7 @@ pub(crate) fn reorder(call: &Call<'_>) -> Result<Written> {
         Placement::After(anchor) | Placement::Before(anchor) => Some(anchor),
         Placement::Position(_) => None,
     };
-    call.bind(targets.iter_mut().chain(anchor))?;
+    let targets = call.only(targets, anchor)?;
     call.mutate(|env| ops::reorder(env, &targets, &place))
 }
 

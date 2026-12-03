@@ -2,7 +2,7 @@
 //! each number.
 
 use lsty_core::{
-    errs::{Nr, Result, Source},
+    errs::{Error, Nr, Result, Source},
     ops::{Target, parse_refs},
 };
 
@@ -52,6 +52,27 @@ impl Call<'_> {
         Ok(())
     }
 
+    /// The tasks of a command: the ones a caller selected, else the typed
+    /// `typed`, bound together with `with`, the other references of the
+    /// command. Never both.
+    ///
+    /// # Errors
+    ///
+    /// A usage error for typed tasks beside a selection, and whatever
+    /// [`bind`](Self::bind) refuses.
+    pub(crate) fn only<'t>(
+        &self,
+        mut typed: Vec<Target>,
+        with: impl IntoIterator<Item = &'t mut Target>,
+    ) -> Result<Vec<Target>> {
+        if self.tasks.is_some() && !typed.is_empty() {
+            return Err(selected_only());
+        }
+        let with = with.into_iter().map(|t| &mut *t);
+        self.bind(typed.iter_mut().chain(with))?;
+        Ok(self.tasks.map_or(typed, <[Target]>::to_vec))
+    }
+
     /// The task at place `n` of the list a caller shows, as a line, of the
     /// `only` file when given.
     fn line_at(&self, n: u32, only: Option<Source>) -> Option<(Source, Nr)> {
@@ -85,6 +106,12 @@ impl Call<'_> {
     /// [`bind`](Self::bind) refuses.
     pub(crate) fn refs_and_rest(&self, min_rest: usize) -> Result<Bound<'_>> {
         let args = self.parsed.args.as_slice();
+        if let Some(tasks) = self.tasks {
+            self.bind([])?;
+            let targets = tasks.to_vec();
+            let rest = Some(args).filter(|a| a.len() >= min_rest);
+            return rest.map(|rest| Bound { targets, rest }).ok_or_else(needs);
+        }
         let Some((refs, rest)) = args
             .split_first()
             .filter(|(_, rest)| rest.len() >= min_rest)
@@ -115,6 +142,12 @@ impl Call<'_> {
             first.handle()
         )))
     }
+}
+
+/// The refusal of tasks typed beside a selection.
+pub(crate) fn selected_only() -> Error {
+    usage("the selected tasks are the only tasks")
+        .with_hint("leave out the task numbers or ids")
 }
 
 fn check_expects(expects: &[String], nrs: usize) -> Result<()> {

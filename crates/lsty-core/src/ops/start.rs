@@ -101,6 +101,7 @@ fn restart_task(
     if env.actor.is_human() {
         said = said.then("; now yours");
     }
-    tx.did(said);
+    tx.note(said);
+    tx.did_last();
     Ok(())
 }

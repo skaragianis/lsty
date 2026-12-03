@@ -156,7 +156,7 @@ impl Tx {
     /// Says each warning of [`repeated_keys`] after `name`.
     pub(super) fn say_repeats(&mut self, name: &Name, old: &Line, new: &[u8]) {
         for tail in repeated_keys(old, new) {
-            self.say(name.clone().then(tail));
+            self.note(name.clone().then(tail));
         }
     }
 

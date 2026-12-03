@@ -259,6 +259,15 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "17.19 do two",
+        todo: "A\nB\n",
+        refs: "1,2",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 A\nx 2026-09-29 B\n",
+        msgs: &["1 done: A", "2 done: B"],
+        ..BASE
+    },
+    Case {
         name: "17.20 do archived",
         todo: "A\n",
         done: Some("x 2026-09-28 B\n"),
@@ -394,7 +403,7 @@ const BLANK: &[(&str, Op)] = &[
     ("17.30 reopen blank", Op::Reopen),
 ];
 
-fn check(case: &Case) {
+fn check(case: &Case) -> Outcome {
     let dir = folder(case.todo, case.done);
     let mut config = dir.config.clone();
     config.keep_priority = case.keep;
@@ -414,12 +423,22 @@ fn check(case: &Case) {
     if case.blocked {
         assert!(task.is_some_and(Task::blocked), "{}", case.name);
     }
+    out
+}
+
+/// A count in place of the messages reports the change as they did: one
+/// report, the count, when they had any.
+fn counts_as_one_report(mut out: Outcome, name: &str) {
+    let had = !out.reports().is_empty();
+    out.count("2 tasks changed".to_owned());
+    let want: &[usize] = if had { &[0] } else { &[] };
+    assert_eq!(out.reports(), want, "{name}: reports");
 }
 
 #[test]
 fn lifecycle_rows() {
     for case in CASES_A.iter().chain(CASES_B).chain(CASES_C) {
-        check(case);
+        counts_as_one_report(check(case), case.name);
     }
 }
 

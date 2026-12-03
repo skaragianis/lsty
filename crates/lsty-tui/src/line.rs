@@ -3,6 +3,7 @@
 use lsty_core::errs::Error;
 
 use crate::{
+    cmdline::split_line,
     field::Field,
     filter::Filter,
     prompt::{Completion, Prompt},
@@ -37,6 +38,15 @@ pub(crate) enum LineKind {
 }
 
 impl Line {
+    /// Where the command starts: after the range of a `:` line, else
+    /// at the start.
+    pub(crate) fn command_start(&self) -> usize {
+        match self.kind {
+            LineKind::Command => split_line(&self.field.text()).0.unwrap_or(0),
+            LineKind::Search(..) | LineKind::Tasks(_) => 0,
+        }
+    }
+
     /// A line of `kind` with `text` typed.
     pub(crate) fn new(kind: LineKind, text: &str) -> Self {
         Self {

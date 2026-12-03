@@ -1,7 +1,6 @@
 size 100 12
 start
 keys v
-keys :
 keys /
 keys s
 keys u

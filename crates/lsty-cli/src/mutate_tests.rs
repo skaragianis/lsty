@@ -349,6 +349,8 @@ const USAGE: &[(&[&str], &str)] = &[
     ),
     (&["undep", "1"], "usage: lsty undep REFS on REFS"),
     (&["archive", "now"], "\"now\" is not a reference"),
+    (&["archive", ""], "usage: lsty archive [REFS\u{2026}]"),
+    (&["archive", ","], "usage: lsty archive [REFS\u{2026}]"),
     (&["deduplicate", "x"], "deduplicate takes no arguments"),
     (&["do"], "usage: lsty do REFS\u{2026}"),
     (&["start", ","], "usage: lsty start REFS\u{2026}"),

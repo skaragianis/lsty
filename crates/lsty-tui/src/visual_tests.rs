@@ -129,7 +129,7 @@ fn v_does_nothing_on_an_empty_list() {
 fn only_the_visual_keys_act() {
     let dir = workdir(LIST);
     let mut model = model_of(dir.path());
-    press(&mut model, "v:/sju");
+    press(&mut model, "v/sju");
     assert_eq!(model.mode(), Mode::Visual);
     assert!(model.line.is_none());
     assert_eq!(todo_of(dir.path()), LIST);
@@ -586,4 +586,169 @@ fn a_reading_taking_the_line_from_under_the_keys_typed_refuses_the_last() {
             assert_ne!(said, LOOK, "{name}");
         }
     }
+}
+
+/// The text of the `:` line open, if one is.
+fn typed(model: &Model) -> Option<String> {
+    model.line.as_ref().map(|l| l.field.text())
+}
+
+/// What keys after the range of the selection of B and C leave: the file,
+/// the `:` line open, the rows selected and the message.
+struct Ranged {
+    list: &'static str,
+    keys: &'static str,
+    file: &'static str,
+    line: Option<&'static str>,
+    rows: Option<(usize, usize)>,
+    says: Option<&'static str>,
+    cursor: Option<usize>,
+}
+
+const ONLY: &str = "the selected tasks are the only tasks \u{2014} leave out the task numbers or ids";
+
+const B_AND_C: Option<(usize, usize)> = Some((1, 2));
+
+const fn ran(keys: &'static str, file: &'static str) -> Ranged {
+    Ranged {
+        list: LIST,
+        keys,
+        file,
+        line: None,
+        rows: None,
+        says: None,
+        cursor: None,
+    }
+}
+
+/// A refusal: the file as it was, the line and the selection kept.
+const fn kept(
+    keys: &'static str,
+    line: &'static str,
+    says: &'static str,
+) -> Ranged {
+    Ranged {
+        list: LIST,
+        keys,
+        file: LIST,
+        line: Some(line),
+        rows: B_AND_C,
+        says: Some(says),
+        cursor: None,
+    }
+}
+
+const RANGED: &[Ranged] = &[
+    // The cursor goes to the first selected task, and stays without a range.
+    Ranged {
+        cursor: Some(1),
+        ..ran("jvj:append z<CR>", "A\nB z\nC z\nD\nE\n")
+    },
+    ran("jvj:pri A<CR>", "A\n(A) B\n(A) C\nD\nE\n"),
+    ran("jvj: prepe z<CR>", "A\nz B\nz C\nD\nE\n"),
+    ran("jvj:down<CR>", "A\nD\nB\nC\nE\n"),
+    ran("jvj:reorder --after 5<CR>", "A\nD\nE\nB\nC\n"),
+    ran("jvj:del<CR>", "A\n\n\nD\nE\n"),
+    ran("jvj:show<CR>", LIST),
+    // The range deleted: the line runs as usual, and ends VISUAL.
+    ran("jvj:<C-u>append 3 z<CR>", "A\nB\nC z\nD\nE\n"),
+    ran("jvj:<C-u>sort<CR>", LIST),
+    ran("jvj:<C-u>undo<CR>", LIST),
+    Ranged {
+        cursor: Some(2),
+        ..ran("jvj:<C-u>help<CR>", LIST)
+    },
+    ran("jvj:<C-u>4<CR>x", "A\nB\nC\nx 2026-09-29 D\nE\n"),
+    // Leaving, and coming back with `gv`; an empty range runs nothing.
+    ran("jvj:<Esc>", LIST),
+    Ranged {
+        rows: B_AND_C,
+        ..ran("jvj:<Esc>gv", LIST)
+    },
+    ran("jvj:<C-c>", LIST),
+    ran("jvj:<CR>", LIST),
+    // A recalled range takes the last selection.
+    ran("jvj:<Esc>:'<lt>,'>append z<CR>", "A\nB z\nC z\nD\nE\n"),
+    // The done ones move and the rest is counted.
+    Ranged {
+        list: "A\nx B\nC\nx D\n",
+        says: Some(
+            "archived 2 tasks to done.txt; 1 not done; hidden by current \
+                 filters in 2 seconds or at the next key",
+        ),
+        ..ran("jvjj:arch<CR>", "A\n\nC\n\n")
+    },
+    // The selection stays lit, the line open, when the line is refused.
+    kept("jvj:sort<CR>", "'<,'>sort", "sort takes no selected tasks"),
+    kept("jvj:undo<CR>", "'<,'>undo", "undo takes no selected tasks"),
+    kept("jvj:help<CR>", "'<,'>help", "help takes no selected tasks"),
+    kept("jvj:add x<CR>", "'<,'>add x", "add takes no selected tasks"),
+    kept(
+        "jvj:report<CR>",
+        "'<,'>report",
+        "report takes no selected tasks",
+    ),
+    kept("jvj:5<CR>", "'<,'>5", "unknown command \"5\""),
+    kept("jvj:nope<CR>", "'<,'>nope", "unknown command \"nope\""),
+    // Typed tasks beside the range: refused, nothing written.
+    kept("jvj:pri 5 A<CR>", "'<,'>pri 5 A", ONLY),
+    kept("jvj:do 5<CR>", "'<,'>do 5", ONLY),
+    kept("jvj:show 5<CR>", "'<,'>show 5", ONLY),
+    kept("jvj:archive 5<CR>", "'<,'>archive 5", ONLY),
+    kept("jvj:reorder 3 5<CR>", "'<,'>reorder 3 5", ONLY),
+    kept("jvj:dep 3 on 5<CR>", "'<,'>dep 3 on 5", ONLY),
+    // No selection was ever made: the line stays, with gv's reason.
+    Ranged {
+        rows: None,
+        ..kept(
+            ":'<lt>,'>append z<CR>",
+            "'<,'>append z",
+            messages::NO_LAST_VISUAL,
+        )
+    },
+];
+
+#[test]
+fn a_range_runs_the_command_on_the_selected_tasks() {
+    for &Ranged {
+        list,
+        keys: strokes,
+        file,
+        line,
+        rows,
+        says,
+        cursor,
+    } in RANGED
+    {
+        let dir = workdir(list);
+        let mut model = model_of(dir.path());
+        keys(&mut model, strokes);
+        let name = strokes;
+        assert_eq!(todo_of(dir.path()), file, "{name}");
+        assert_eq!(typed(&model).as_deref(), line, "{name}");
+        assert_eq!(model.selected_rows(), rows, "{name}");
+        // A row or a message the table leaves out is not checked.
+        let (said, at) = (model.message.text(), model.cursor);
+        assert_eq!(says.or(said), said, "{name}");
+        assert_eq!(cursor.unwrap_or(at), at, "{name}: cursor");
+        if file != list {
+            press(&mut model, "u");
+            assert_eq!(todo_of(dir.path()), list, "{name}: one undo step");
+        }
+    }
+}
+
+#[test]
+fn a_range_after_an_outside_edit_says_the_list_changed() {
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvj:");
+    fs::write(dir.path().join("todo.txt"), "A\nC\nD\nE\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    press(&mut model, "append z");
+    keys(&mut model, "<CR>");
+    assert_eq!(todo_of(dir.path()), "A\nC\nD\nE\n");
+    assert_eq!(model.message.text(), Some(LIST_CHANGED));
+    assert_eq!(model.visual, None);
 }

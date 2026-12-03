@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use lsty_core::{
     case::lower,
     dates::Clock,
-    errs::{self, Code},
+    errs::{self, Code, Source},
     keys::Action,
     list::{Snapshot, Task, TaskId},
     ops::{self, Env, Landing, Outcome, Target},
@@ -28,7 +28,7 @@ use crate::{
     model::Model,
     press::{Answer, Summary, decide},
     search::alternative,
-    text::{Span, fit, pad, put, width, width_of},
+    text::{Span, fit, pad, put, width_of},
     track::{Place, landed_at},
 };
 
@@ -271,7 +271,7 @@ impl Model {
             return;
         }
         let chosen = self.chosen(&tasks);
-        let mut kept = None;
+        let mut ran = false;
         self.ending(&tasks, |m| {
             let result = m.attempt(|env| write(env, kind, &chosen, &text));
             if !result
@@ -280,12 +280,11 @@ impl Model {
             {
                 m.close_input();
             }
-            kept = m.took(result);
-            kept.is_some()
+            ran = m.took(result);
+            ran
         });
-        if let Some(kept) = kept {
+        if ran {
             self.again = Some(Again::Prompt { kind, count, text });
-            self.summarize(chosen.len(), kept);
         }
     }
 
@@ -307,55 +306,29 @@ impl Model {
             return;
         }
         let result = self.attempt(|env| write(env, kind, &chosen, &text));
-        let Some(kept) = self.took(result) else {
-            return;
-        };
-        self.again = Some(Again::Prompt { kind, count, text });
-        self.summarize(chosen.len(), kept);
+        if self.took(result) {
+            self.again = Some(Again::Prompt { kind, count, text });
+        }
     }
 
     /// Takes what a prompt's action or a move did: one that changed nothing
     /// says why in the alert tone, with what to do about it when it was typed
-    /// wrong. Once it wrote, the number of its tasks it left as they were.
+    /// wrong. Tells whether it wrote.
     pub(crate) fn took(
         &mut self,
         result: errs::Result<(Outcome, Clock)>,
-    ) -> Option<usize> {
-        let kept = match &result {
-            Ok((outcome, _)) if !outcome.no_op() => Some(unchanged(outcome)),
-            Err(e) if matches!(e.code(), Code::Usage | Code::InvalidValue) => {
-                self.fail_hinted(e);
-                return None;
-            }
-            Ok(_) | Err(_) => None,
-        };
-        if self.settle(result).is_some() && kept.is_none() {
+    ) -> bool {
+        if let Err(e) = &result
+            && matches!(e.code(), Code::Usage | Code::InvalidValue)
+        {
+            self.fail_hinted(e);
+            return false;
+        }
+        let wrote = result.as_ref().is_ok_and(|(o, _)| !o.no_op());
+        if self.settle(result).is_some() && !wrote {
             self.message.tone = messages::Tone::Alert;
         }
-        kept
-    }
-
-    /// Replaces the messages of several tasks, `kept` of them left as
-    /// they were, by a count when they do not fit the status line.
-    fn summarize(&mut self, n: usize, kept: usize) {
-        let Some(shown) = self.message.text().map(str::to_owned) else {
-            return;
-        };
-        self.message.put(None);
-        let used = width(&self.status_base());
-        let room = usize::from(self.width).saturating_sub(used + 2);
-        let long = width_of(&shown) > room;
-        self.message.say(if n > 1 && long {
-            let changed =
-                format!("{} changed", ops::counted(n - kept, "task"));
-            if kept == 0 {
-                changed
-            } else {
-                format!("{changed}; {} unchanged", ops::counted(kept, "task"))
-            }
-        } else {
-            shown
-        });
+        wrote
     }
 
     /// `complete_next` and `complete_prev`: the word under the cursor
@@ -406,17 +379,18 @@ impl Model {
     fn start_completion(&mut self) -> Option<Completion> {
         let line = self.line.as_ref()?;
         let field = &line.field;
+        let skip = line.command_start();
         let terms = match &line.kind {
             LineKind::Search(..) => Some(field.word_span()),
-            LineKind::Command => filter_span(field),
+            LineKind::Command => filter_span(field, skip),
             LineKind::Tasks(_) => None,
         };
         let (from, to) = terms.map_or_else(
-            || field.word_span(),
+            || field.word_span_after(skip),
             |span| alternative(field, span),
         );
         let typed = field.slice(from, to);
-        let before = field.slice(0, from);
+        let before = field.slice(skip, from);
         let pool = match (&line.kind, terms) {
             (LineKind::Command, Some((start, _))) => {
                 let quoted = field.slice(start, from);
@@ -587,25 +561,49 @@ fn write(
     text: &str,
 ) -> errs::Result<Outcome> {
     let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
-    match kind {
+    let mut outcome = match kind {
         Kind::SetDue => ops::due(env, &targets, text),
         Kind::AddTag => ops::tag(env, &targets, &words(text)),
         Kind::RemoveTag => ops::untag(env, &targets, &words(text)),
-    }
+    }?;
+    summarize(&mut outcome);
+    Ok(outcome)
 }
 
-/// How many of the tasks `outcome` is about it left as they were.
-fn unchanged(outcome: &Outcome) -> usize {
-    fn line(snap: &Snapshot, id: TaskId) -> Option<&[u8]> {
-        snap.task(id).map(|t| snap.line(t).raw())
-    }
+/// Says a count in place of the messages of several tasks, when `outcome`
+/// wrote: `2 tasks changed`, `2 tasks moved`, with those it left as they
+/// were after `; `. The notes stay. Text that changed is what counts: a
+/// task that only moved in its file is left as it was, unless no task
+/// changed its text, and so is one that went to the done file.
+pub(crate) fn summarize(outcome: &mut Outcome) {
     let (read, after) = (outcome.read(), outcome.after());
-    outcome
-        .before()
-        .iter()
-        .zip(outcome.tasks())
-        .filter(|&(&was, &now)| line(read, was) == line(after, now))
-        .count()
+    let (was, now) = (outcome.before().iter(), outcome.tasks());
+    let same: Vec<_> = was
+        .zip(now)
+        .filter_map(|(&was, &now)| Some((read.task(was)?, after.task(now)?)))
+        .filter(|(was, now)| read.line(was).raw() == after.line(now).raw())
+        .filter(|(was, now)| {
+            now.source() == Source::Done || was.source() == Source::Todo
+        })
+        .collect();
+    let n = outcome.before().len();
+    let (kept, verb) = if same.len() < n {
+        (same.len(), "changed")
+    } else {
+        let moved = |(was, now): &&(&Task, &Task)| {
+            was.source() == now.source() && was.nr() != now.nr()
+        };
+        (n - same.iter().filter(moved).count(), "moved")
+    };
+    if n < 2 || kept == n || outcome.no_op() {
+        return;
+    }
+    let done = format!("{} {verb}", ops::counted(n - kept, "task"));
+    outcome.count(if kept == 0 {
+        done
+    } else {
+        format!("{done}; {} unchanged", ops::counted(kept, "task"))
+    });
 }
 
 /// The tags of a prompt's text.

@@ -162,5 +162,5 @@ pub(super) fn say_was_blocked(tx: &mut Tx, id: TaskId) {
     let blockers = task.blockers().iter().filter_map(|b| snap.task(*b));
     let nrs = blockers.map(|b| snap.name(b, b.nr().to_string()));
     let said = tx.name(id).then(" was blocked by ").and_list(nrs);
-    tx.say(said);
+    tx.note(said);
 }

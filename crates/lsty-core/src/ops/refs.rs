@@ -96,14 +96,17 @@ impl Target {
     }
 
     /// The target as it stands after `landing`: the same line at its number
-    /// now.
+    /// now; as it is when the action was aimed from no reading.
     ///
     /// # Errors
     ///
     /// `expect_mismatch` when the line is not there to write, by the
     /// rule of [`Landing::line`].
-    pub(super) fn landed(&self, landing: &Landing) -> Result<Self> {
+    pub fn landed(&self, landing: Option<&Landing>) -> Result<Self> {
         let mut target = self.clone();
+        let Some(landing) = landing else {
+            return Ok(target);
+        };
         let Key::Line { source, nr, .. } = &mut target.key else {
             return Ok(target);
         };

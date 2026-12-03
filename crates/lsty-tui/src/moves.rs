@@ -99,7 +99,7 @@ impl Model {
             Placement::Before(anchor)
         };
         let result = self.attempt(|env| ops::reorder(env, &targets, &place));
-        if self.took(result).is_some() {
+        if self.took(result) {
             self.again = Some(again);
         }
     }

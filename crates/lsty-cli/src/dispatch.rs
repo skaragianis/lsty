@@ -196,6 +196,7 @@ impl<'a> Session<'a> {
             parsed: &self.parsed,
             ops,
             places: None,
+            tasks: None,
             quiet: self.quiet,
         };
         handler(&call, &self.env)

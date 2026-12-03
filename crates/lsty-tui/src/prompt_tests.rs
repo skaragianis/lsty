@@ -271,25 +271,157 @@ fn the_candidates_offered_start_where_the_one_in_the_text_still_fits() {
 
 /// The message after `keys` over the tasks `A` and `B` in `w` cells.
 fn said(w: u16, keys_typed: &str) -> Option<String> {
-    let dir = workdir("A\nB\n");
+    said_of("A\nB\n", w, keys_typed)
+}
+
+/// `list` is the todo file, then `|` and the done file when there is one.
+fn said_of(list: &str, w: u16, keys_typed: &str) -> Option<String> {
+    let (todo, done) = list.split_once('|').unwrap_or((list, ""));
+    let dir = workdir(todo);
+    if !done.is_empty() {
+        fs::write(dir.path().join("done.txt"), done)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
     let mut model = model_of(dir.path());
     model.update(Msg::Resize(w, 24));
     keys(&mut model, keys_typed);
     model.message.text().map(str::to_owned)
 }
 
+const HIDDEN: &str = "2 tasks changed; hidden by current filters in 2 seconds or at the next key";
+const CLAIMED: &str = "A\nB started:2026-09-29T0800Z owner:agent1\n";
+
+const FIVE: &str = "A\nB\nC\nD\nE\n";
+const HALF_DONE: &str = "A\nx 2026-09-29 B\nC\n";
+const ALL_DONE: &str =
+    "x 2026-09-29 A\nx 2026-09-29 B\nx 2026-09-29 C id:cccc\n";
+
+type Counted = (&'static str, &'static str, &'static str);
+
+/// The list, the keys and the message they leave, in a narrow window.
+const COUNTED: &[Counted] = &[
+    ("A\nB\n", "Vjgt+x<CR>", "2 tasks changed"),
+    (
+        "A\nB\n",
+        "gt+x<CR>Vjgt+x<CR>",
+        "1 task changed; 1 task unchanged",
+    ),
+    // A command over a range counts the same way: the tasks of the outcome
+    // are the selected ones, changed or not; typed ones are refused.
+    (HALF_DONE, "Vj:do<CR>", "1 task changed; 1 task unchanged"),
+    (
+        ALL_DONE,
+        "Vj:do<CR>",
+        "1 is already done; 2 is already done",
+    ),
+    (
+        FIVE,
+        "Vj:do 3<CR>",
+        "the selected tasks are the only tasks \u{2014} leave out the task numbers or ids",
+    ),
+    // A move is counted as moved, and only the tasks that moved.
+    (FIVE, "Vj:down<CR>", "2 tasks moved"),
+    (FIVE, "jVj:reorder --after 5<CR>", "2 tasks moved"),
+    // A gap in the list: one moves, the other is where it was.
+    (
+        "A\n\nB\nC\n",
+        "Vj:reorder 1<CR>",
+        "1 task moved; 1 task unchanged",
+    ),
+    // The next copy of a repeat shifts a line; that task is not changed.
+    (
+        "A due:2026-10-01 rec:1d\nx 2026-09-29 B\nC\n",
+        "Vj:do<CR>",
+        "1 task changed; 1 task unchanged",
+    ),
+    // Back from the done file is a change.
+    // The note of the screen stays after the count.
+    (
+        "A|x 2026-09-01 P\nx 2026-09-01 Q\n",
+        "/is:archived<CR>Vj:restore<CR>",
+        HIDDEN,
+    ),
+    ("A|P\nQ\n", "/is:archived<CR>Vj:restore<CR>", HIDDEN),
+    // What a count cannot say stays after it.
+    (
+        CLAIMED,
+        "Vj:append z<CR>",
+        "2 tasks changed; 2 is claimed by agent1",
+    ),
+    (
+        CLAIMED,
+        "Vj:do<CR>",
+        "2 tasks changed; 2 was claimed by agent1",
+    ),
+    (
+        "x 2026-09-01 P id:k\n|x 2026-09-01 P id:k\nx 2026-09-01 Q\n",
+        "/is:archived<CR>Vj:restore<CR>",
+        "2 tasks changed; finished an interrupted move of id:k; hidden by current filters in 2 seconds or at the next key",
+    ),
+    (
+        CLAIMED,
+        "Vj:start<CR>",
+        "2 tasks changed; 2 was claimed by agent1; now yours",
+    ),
+    (
+        "A dep:c\nB\nC id:c\n",
+        "Vj:do --ignore-blocked<CR>",
+        "2 tasks changed; 1 was blocked by 3",
+    ),
+    (
+        "x 2026-09-29 A rec:1d\nx 2026-09-29 B\n",
+        "Vj:reopen<CR>",
+        "2 tasks changed; 1 has rec:; its next occurrence stays in the list",
+    ),
+    (
+        "A pri:B\nB\n",
+        "Vj:append pri:C<CR>",
+        "2 tasks changed; 1 already has pri:B; the first one counts",
+    ),
+    (
+        "A id:a\nB id:a\n",
+        "Vjgt+x<CR>",
+        "2 tasks changed; id:a is on 2 lines of todo.txt",
+    ),
+    (
+        "A rec:zz\nB\n",
+        "Vj:do<CR>",
+        "2 tasks changed; 1 has a bad rec: value; no next occurrence",
+    ),
+    (
+        "A rec:1d due:2026-10-01\nB\n",
+        "Vj:wontdo<CR>",
+        "2 tasks changed; 1 has rec:; the series ended",
+    ),
+    (
+        "A id:k\nB\nC dep:k\n",
+        "Vj:del<CR>",
+        "2 tasks changed; unblocked 1",
+    ),
+    (
+        FIVE,
+        "jjVjj:down<CR>",
+        "3 is already at the end; 4 is already at the end; 5 is already at the end",
+    ),
+    // Changing none, they say why, and so does `.`.
+    (
+        "A\nB\n",
+        "Vjgt+x<CR>Vjgt+x<CR>",
+        "1 already has +x; 2 already has +x",
+    ),
+    (
+        "A\nB\n",
+        "Vjgt+x<CR>.",
+        "1 already has +x; 2 already has +x",
+    ),
+];
+
 #[test]
-fn many_tasks_are_counted_when_their_messages_do_not_fit_the_status_line() {
-    // The message is 24 cells; the status line keeps 25 and two spare.
-    let message = "1 tagged +x; 2 tagged +x";
-    assert_eq!(said(42, "Vjgt+x<CR>").as_deref(), Some(message));
-    assert_eq!(said(41, "Vjgt+x<CR>").as_deref(), Some("2 tasks changed"));
-    let some = said(41, "gt+x<CR>Vjgt+x<CR>");
-    assert_eq!(some.as_deref(), Some("1 task changed; 1 task unchanged"));
-    // Changing none, they say why, whatever the room, and so does `.`.
-    let none = "1 already has +x; 2 already has +x";
-    assert_eq!(said(41, "Vjgt+x<CR>Vjgt+x<CR>").as_deref(), Some(none));
-    assert_eq!(said(41, "Vjgt+x<CR>.").as_deref(), Some(none));
+fn several_tasks_are_counted() {
+    for &(list, typed, want) in COUNTED {
+        let got = said_of(list, 41, typed);
+        assert_eq!(got.as_deref(), Some(want), "{typed}");
+    }
 }
 
 #[test]

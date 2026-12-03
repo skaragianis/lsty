@@ -51,7 +51,7 @@ fn reopen_task(
     tx.set(id, open.raw(), Path::Action);
     tx.did(name.clone().then(" reopened").then(back));
     if line.tags().rec.is_some() && !line.has_wontdo() {
-        tx.say(name.then(" has rec:; its next occurrence stays in the list"));
+        tx.note(name.then(" has rec:; its next occurrence stays in the list"));
     }
     Ok(())
 }

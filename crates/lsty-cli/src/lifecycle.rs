@@ -9,7 +9,7 @@ use lsty_core::{
 use crate::{
     commands::{Call, Written},
     parse::Opt,
-    reflist::{claim, on_refs, ref_list, without_args},
+    reflist::{claim, on_refs, without_args},
 };
 
 /// `lsty start`: marks tasks as underway.
@@ -64,12 +64,10 @@ pub(crate) fn restore(call: &Call<'_>) -> Result<Written> {
 /// `lsty archive`: moves completed tasks to the done file, those named or
 /// all of them.
 pub(crate) fn archive(call: &Call<'_>) -> Result<Written> {
-    let mut targets = ref_list(&call.parsed.args)?;
-    if targets.is_empty() {
+    if call.parsed.args.is_empty() && call.tasks.is_none() {
         return call.mutate(ops::archive);
     }
-    call.bind(&mut targets)?;
-    call.mutate(|env| ops::archive_named(env, &targets))
+    on_refs(call, &call.parsed.args, ops::archive_named)
 }
 
 /// `lsty report`: archives, then logs how many tasks the files hold.

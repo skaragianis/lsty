@@ -75,7 +75,8 @@ impl Tx {
             };
             if let Some(message) = self.messages.get_mut(at) {
                 let said = std::mem::take(message);
-                *message = said.then("; unblocked ").and_list(names);
+                *message = said.then("; unblocked ").and_list(names.clone());
+                self.notes.push(Msg::from("unblocked ").and_list(names));
             }
         }
     }
