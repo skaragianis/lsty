@@ -5,7 +5,7 @@ frame a-frame
 keys u g g v j T
 frame b-frame
 keys u g g v j S
-status 1 task stopped; 1 task not underway\b
+status 1 task changed; 1 task not underway\b
 file todo.txt a-file
 -- keys.toml --
 [visual]
@@ -29,7 +29,7 @@ C
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 done: A; 2 done: B  x done  t start  T wont  o new  a append         3|3  9.9.9
+ N  sort(manual)  2 tasks changed  x done  t start  T wont  o new  a append  dd delete   3|3  9.9.9
 -- b-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  2 ✗ A wontdo:true                                                                               │
@@ -42,7 +42,7 @@ C
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 won't do: A; 2 won't do: B  x done  t start  T wont  o new           3|3  9.9.9
+ N  sort(manual)  2 tasks changed  x done  t start  T wont  o new  a append  dd delete   3|3  9.9.9
 -- a-file --
 A
 B

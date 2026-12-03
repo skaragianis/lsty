@@ -348,7 +348,8 @@ impl Model {
                 let none = matches!(&inline, Inline::Wrote(o) if o.no_op());
                 if let (Inline::Wrote(outcome), Some(_)) = (&mut inline, tasks)
                 {
-                    summarize(outcome);
+                    let chosen = outcome.before().len();
+                    summarize(outcome, chosen);
                 }
                 match inline {
                     Inline::Wrote(outcome) => {

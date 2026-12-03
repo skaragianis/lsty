@@ -9,7 +9,7 @@ frame blocked-and-unblocked
 keys x
 status task 3 is blocked by 5
 keys T
-status 3 won't do: Waiter.*; 4 won't do: Free
+status 2 tasks changed
 file todo.txt t-file
 -- config.toml --
 show_sidebar = false

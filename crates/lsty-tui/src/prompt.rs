@@ -576,7 +576,8 @@ fn write(
         Kind::AddTag => ops::tag(env, &targets, &words(text)),
         Kind::RemoveTag => ops::untag(env, &targets, &words(text)),
     }?;
-    summarize(&mut outcome);
+    let chosen = outcome.before().len();
+    summarize(&mut outcome, chosen);
     Ok(outcome)
 }
 
@@ -584,8 +585,13 @@ fn write(
 /// wrote: `2 tasks changed`, `2 tasks moved`, with those it left as they
 /// were after `; `. The notes stay. Text that changed is what counts: a
 /// task that only moved in its file is left as it was, unless no task
-/// changed its text, and so is one that went to the done file.
-pub(crate) fn summarize(outcome: &mut Outcome) {
+/// changed its text, and so is one that went to the done file. `chosen` is
+/// how many tasks the line or key was about, those it passed over too: one
+/// is said in its own words.
+pub(crate) fn summarize(outcome: &mut Outcome, chosen: usize) {
+    if chosen < 2 {
+        return;
+    }
     let (read, after) = (outcome.read(), outcome.after());
     let (was, now) = (outcome.before().iter(), outcome.tasks());
     let same: Vec<_> = was
@@ -605,7 +611,7 @@ pub(crate) fn summarize(outcome: &mut Outcome) {
         };
         (n - same.iter().filter(moved).count(), "moved")
     };
-    if n < 2 || kept == n || outcome.no_op() {
+    if kept == n || outcome.no_op() {
         return;
     }
     let done = format!("{} {verb}", ops::counted(n - kept, "task"));

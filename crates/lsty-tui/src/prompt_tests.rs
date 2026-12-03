@@ -403,6 +403,37 @@ const COUNTED: &[Counted] = &[
         "jjVjj:down<CR>",
         "3 is already at the end; 4 is already at the end; 5 is already at the end",
     ),
+    // A key over a selection says what the command says.
+    (HALF_DONE, "Vjx", "1 task changed; 1 task already done"),
+    (
+        "A\nB started:2026-09-29T0800Z\nC\n",
+        "Vjt",
+        "1 task changed; 1 task already underway",
+    ),
+    // What a key passes over comes before the notice of the screen.
+    (
+        "A\nx 2026-09-29 B +k\nC\n",
+        "/+k|is:open<CR>Vjx",
+        "1 task changed; 1 task already done; hidden by current filters in 2 seconds or at the next key",
+    ),
+    (
+        "A\nx 2026-09-29 B +k\nC\n",
+        "/+k|is:open<CR>2x",
+        "1 task done; 1 task already done; hidden by current filters in 2 seconds or at the next key",
+    ),
+    // `.` repeats a block as it did, a message for each.
+    (FIVE, "Vjxj.", "4 done: D; 5 done: E"),
+    (CLAIMED, "Vjx", "2 tasks changed; 2 was claimed by agent1"),
+    (
+        "A rec:zz\nB\n",
+        "Vjx",
+        "2 tasks changed; 1 has a bad rec: value; no next occurrence",
+    ),
+    (
+        "A id:k\nB\nC dep:k\n",
+        "Vjd",
+        "2 tasks changed; unblocked 1",
+    ),
     // Changing none, they say why, and so does `.`.
     (
         "A\nB\n",
