@@ -149,7 +149,7 @@ fn queued(dir: &Path) -> usize {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn waiters_get_the_lock_in_the_order_they_came() {
+fn every_waiter_gets_the_lock_once_it_is_released() {
     // Its own count of helper threads, so that tests that leave helpers
     // behind in this process cannot take the places it needs.
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -167,31 +167,31 @@ fn waiters_get_the_lock_in_the_order_they_came() {
     let dir = root.join("d");
     let held = held_lock(&file, Mode::Exclusive);
     let (taken, order) = std::sync::mpsc::channel();
-    let waiters: Vec<_> = (0..6)
-        .map(|i| {
-            let (at, taken) = (dir.clone(), taken.clone());
-            let waiter = thread::spawn(move || {
-                let _held = take(&at, LOADED).expect("held");
-                taken.send(i).expect("send");
-            });
-            let start = Instant::now();
-            while queued(&dir) <= i {
-                assert!(start.elapsed() < LOADED, "waiter {i} not queued");
-                thread::sleep(Duration::from_millis(1));
-            }
-            waiter
-        })
-        .collect();
+    for i in 0..6 {
+        let (at, taken) = (dir.clone(), taken.clone());
+        thread::spawn(move || {
+            let _held = take(&at, Duration::MAX).expect("held");
+            // Nobody else holds it meanwhile.
+            let other = File::open(&at).expect("open");
+            assert!(OsFlock.try_lock(&other, Mode::Shared).is_err());
+            taken.send(()).expect("send");
+        });
+        let start = Instant::now();
+        while queued(&dir) <= i {
+            assert!(start.elapsed() < LOADED, "waiter {i} not queued");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
     // Waits that give up do not pile up threads behind a lock that stays held.
     for _ in 0..wait::MOST_HELPERS {
         assert!(take(&dir, Duration::from_millis(5)).is_none());
     }
     assert!(HELPERS.load(Ordering::SeqCst) <= wait::MOST_HELPERS);
     drop(held);
-    for waiter in waiters {
-        assert!(waiter.join().is_ok());
+    // The system does not say which waiter wakes first.
+    for _ in 0..6 {
+        order.recv_timeout(LOADED).expect("a waiter got the lock");
     }
-    assert_eq!(order.try_iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
 }
 
 #[test]
