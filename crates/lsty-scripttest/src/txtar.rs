@@ -13,35 +13,29 @@ pub struct Archive {
 
 impl Archive {
     /// Parses `bytes`. The comment is text, so a comment that is not is an
-    /// error; a marker line is text too.
+    /// error; a marker line is text too. A name twice is an error.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         let mut archive = Self::default();
-        let mut current: Option<(String, Vec<u8>)> = None;
         let mut comment = Vec::new();
 
         for line in bytes.split_inclusive(|&b| b == b'\n') {
             let name = std::str::from_utf8(line).ok().and_then(marker);
-            if let Some(name) = name {
-                archive.push(current.take());
-                current = Some((name.to_owned(), Vec::new()));
+            let Some(name) = name else {
+                let data = archive.files.last_mut().map(|(_, data)| data);
+                data.unwrap_or(&mut comment).extend_from_slice(line);
                 continue;
+            };
+            if archive.files.iter().any(|(seen, _)| seen == name) {
+                return Err(format!("script: section \"{name}\" twice"));
             }
-            match &mut current {
-                Some((_, data)) => data.extend_from_slice(line),
-                None => comment.extend_from_slice(line),
-            }
+            archive.files.push((name.to_owned(), Vec::new()));
         }
-        archive.push(current);
+        if let Some((_, data)) = archive.files.last_mut() {
+            end_line(data);
+        }
         archive.comment =
             String::from_utf8(comment).map_err(|e| format!("script: {e}"))?;
         Ok(archive)
-    }
-
-    fn push(&mut self, file: Option<(String, Vec<u8>)>) {
-        if let Some((name, mut data)) = file {
-            end_line(&mut data);
-            self.files.push((name, data));
-        }
     }
 
     /// The archive as bytes.
@@ -105,8 +99,10 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_that_is_not_text_is_refused() {
+    fn a_comment_that_is_not_text_and_a_name_twice_are_refused() {
         assert!(Archive::parse(b"exec \xff\n").is_err());
+        let twice = Archive::parse(b"x\n-- a --\n1\n-- b --\n-- a --\n2\n");
+        assert_eq!(twice, Err("script: section \"a\" twice".to_owned()));
     }
 
     #[test]

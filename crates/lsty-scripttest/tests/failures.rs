@@ -78,7 +78,7 @@ fn unknown_command_fails() {
 
 #[test]
 fn archive_names_are_unique() {
-    let log = failure("-- a --\nx\n-- a --\ny\n").expect("want a failure");
+    let log = failure("-- a --\nx\n-- ./a --\ny\n").expect("want a failure");
     assert!(log.contains("would overwrite"), "{log}");
 }
 
