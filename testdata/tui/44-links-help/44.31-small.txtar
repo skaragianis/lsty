@@ -15,6 +15,7 @@ Done task
 ┌[1]─"~/todo.txt"──────────────────────────────────────────┐
 │  1   (A) Call client +work                               │
 │ ┌ Help ────────────────────────────────────────────────┐ │
+│ │    G , <End>  Go to the bottom                       │ │
 │ │    <C-d>  Scroll half a page down                    │ │
 │ │    <C-u>  Scroll half a page up                      │ │
 │ │    <C-f> , <PageDown>  Scroll a page down            │ │
@@ -27,8 +28,7 @@ Done task
 │ │    H  Go to the top row of the view                  │ │
 │ │    M  Go to the middle row of the view               │ │
 │ │    L  Go to the bottom row of the view               │ │
-│ │    x  Select, exclude or deselect the entry; turn a …│ │
-│ └ 169-181 of 393 ──────────────────────────────────────┘ │
+│ └ 169-181 of 395 ──────────────────────────────────────┘ │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close               9.9.9

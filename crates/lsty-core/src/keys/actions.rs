@@ -368,6 +368,11 @@ actions! {
     ClearFilters => (
         "clear_filters", View, "Clear the filters", "clear filters", Other
     );
+    FilterLikeCursor => (
+        "filter_like_cursor", View,
+        "Filter to tasks with the cursor task's projects and contexts",
+        "like", Other
+    );
     CycleSort => ("cycle_sort", View, "Cycle the sort order", "sort", Other);
     ToggleSidebar => (
         "toggle_sidebar", View, "Show or hide the sidebar", "sidebar", Other

@@ -444,6 +444,46 @@ fn escape_takes_back_the_last_committed_filter_text() {
 }
 
 #[test]
+fn star_filters_to_the_cursor_tasks_projects_and_contexts() {
+    let text = "A +foo\nB +foo @ctx\nC +bar\nTwice +foo +foo\n";
+    let (_dir, mut model) = workdir_model(text, alone());
+    keys(&mut model, "/+foo<CR>"); // a filter text already there, to replace
+    assert_eq!(nrs(&model), [1, 2, 4]);
+    press(&mut model, "j"); // cursor to B
+
+    press(&mut model, "*");
+    assert_eq!(model.search.text(), "+foo @ctx");
+    // The list narrows to B alone: A has no `@ctx`.
+    assert_eq!(nrs(&model), [2]);
+    // The cursor stays on the task: the same line under it, not nr1.
+    assert_eq!(cursor_text(&model), "B +foo @ctx");
+
+    // One filter change: `<Esc>` takes only it back.
+    keys(&mut model, "<Esc>");
+    assert_eq!(model.search.text(), "+foo");
+
+    // `/` then `<Up>` finds it in the history.
+    keys(&mut model, "/<Up>");
+    keys(&mut model, "<CR>");
+    assert_eq!(model.search.text(), "+foo @ctx");
+
+    // A repeated project is written once, not as often as it is on the
+    // task (todo id:2q2d): `gc` clears the filter, `G` goes to the last
+    // row, Twice.
+    press(&mut model, "gcG*");
+    assert_eq!(model.search.text(), "+foo");
+
+    // No project or context on the cursor task: dim, with a reason.
+    let (_dir2, mut none) = workdir_model("D\n", alone());
+    press(&mut none, "*");
+    assert_eq!(
+        none.message.text(),
+        Some("no projects or contexts to filter by")
+    );
+    assert_eq!(none.search.text(), "");
+}
+
+#[test]
 fn a_panel_pick_after_a_search_is_its_own_undo_step() {
     let (_dir, mut model) = home_and_phone();
     keys(&mut model, "/<C-u>+work milk<CR>");
