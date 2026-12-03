@@ -99,6 +99,16 @@ fn gv_follows_the_last_selection_across_a_reading() {
     press(&mut model, "gv");
     assert_eq!(model.selection_ends(), Some((2, 4)));
 
+    // An outside edit that changes the line of an end: gv follows it too.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjj<Esc>");
+    fs::write(dir.path().join("todo.txt"), "Z\nA\nB +k\nC\nD\nE\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    press(&mut model, "gv");
+    assert_eq!(model.selection_ends(), Some((2, 4)));
+
     // A filter that hides one of the two tasks without deleting its
     // line: dim, with the reason that it is not shown.
     let dir = workdir(LIST);
@@ -254,10 +264,12 @@ fn a_reload_that_empties_the_list_ends_the_selection() {
 }
 
 #[test]
-fn a_reload_that_swaps_selected_lines_keeps_the_rows_lit() {
+fn a_reload_that_swaps_or_takes_selected_lines_keeps_the_rows_lit() {
     let cases = [
         ("jvj", "A\nE\nC\nD\nB\n", (1, 2)),
         ("Gvkk", "A\nB\nC\nD\n", (2, 3)),
+        // Both ends gone: each on the nearest row below, as the cursor is.
+        ("jvjj", "C\nE\n", (0, 1)),
     ];
     for (typed, now, lit) in cases {
         let dir = workdir(LIST);
@@ -738,17 +750,31 @@ fn a_range_runs_the_command_on_the_selected_tasks() {
     }
 }
 
+/// The range of an open command line is the very lines it was typed over:
+/// the live selection or the one `'<,'>` names, any of its lines.
 #[test]
 fn a_range_after_an_outside_edit_says_the_list_changed() {
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "jvj:");
-    fs::write(dir.path().join("todo.txt"), "A\nC\nD\nE\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    reload(&mut model);
-    press(&mut model, "append z");
-    keys(&mut model, "<CR>");
-    assert_eq!(todo_of(dir.path()), "A\nC\nD\nE\n");
-    assert_eq!(model.message.text(), Some(LIST_CHANGED));
-    assert_eq!(model.visual, None);
+    let rows = [
+        ("jvj:", "", "A\nC\nD\nE\n"),
+        ("jvjj:", "", "A\nB\nC more\nD\nE\n"),
+        ("jvjj:", "", "A\nB\nC\nD more\nE\n"),
+        // An older range does not stand for a live selection.
+        ("vj<Esc>jjvj:", "", "A\nB\nC\nD\nE more\n"),
+        ("jvjj<Esc>:", "'<,'>", "A\nB more\nC\nD\nE\n"),
+        ("jvjj<Esc>:", "'<,'>", "A\nB\nC more\nD\nE\n"),
+        ("jvjj<Esc>:", "'<,'>", "A\nB\nC\nD more\nE\n"),
+    ];
+    for (open, range, text) in rows {
+        let dir = workdir(LIST);
+        let mut model = model_of(dir.path());
+        keys(&mut model, open);
+        fs::write(dir.path().join("todo.txt"), text)
+            .unwrap_or_else(|e| panic!("{e}"));
+        reload(&mut model);
+        press(&mut model, &format!("{range}append z"));
+        keys(&mut model, "<CR>");
+        assert_eq!(todo_of(dir.path()), text, "{open} {text:?}");
+        assert_eq!(model.message.text(), Some(LIST_CHANGED), "{text:?}");
+        assert_eq!(model.visual, None);
+    }
 }

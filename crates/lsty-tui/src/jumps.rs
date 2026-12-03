@@ -73,7 +73,10 @@ impl Model {
     /// Follows the jump list through a reading of the files; a place
     /// whose task is gone (deleted on disk) drops out.
     pub(crate) fn remap_jumps(&mut self, moves: &Moves<'_>) {
-        self.jumps =
-            self.jumps.iter().filter_map(|&at| moves.kept(at)).collect();
+        self.jumps = self
+            .jumps
+            .iter()
+            .filter_map(|&at| moves.follow(at))
+            .collect();
     }
 }

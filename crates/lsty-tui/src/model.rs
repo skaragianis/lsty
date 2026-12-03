@@ -98,8 +98,8 @@ pub(crate) struct Model {
     /// followed from one reading to the next, not by row; `<C-o>` goes
     /// back through them.
     pub(crate) jumps: Vec<Place>,
-    /// A reading took the lines from under the keys typed so far, or the
-    /// selection.
+    /// A reading took the lines from under the keys typed so far, the
+    /// selection or the range of an open command line.
     pub(crate) keys_lost: bool,
     pub(crate) top: usize,
     /// The task at the top of the list and the rows of it the list cuts at
@@ -481,13 +481,14 @@ impl Model {
 
     /// Whether the keys typed before this press were lost: the lines they
     /// were about changed. A press that ends the keys ends that, but a
-    /// selection carries it on.
+    /// selection or an open command line carries it on.
     fn lost_keys(&mut self, outcome: Outcome) -> bool {
         if matches!(outcome, Outcome::Pending) {
             return false;
         }
         let lost = std::mem::take(&mut self.keys_lost);
-        self.keys_lost = lost && self.visual.is_some();
+        self.keys_lost =
+            lost && (self.visual.is_some() || self.line.is_some());
         lost
     }
 

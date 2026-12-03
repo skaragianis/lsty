@@ -1,6 +1,6 @@
 //! Following lines from one reading of the files to the next.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use lsty_core::{
     errs::{Nr, Source},
@@ -31,6 +31,9 @@ pub(crate) fn landed_at(landing: &Landing, at: Place) -> Option<Place> {
 pub(crate) struct Moves<'a> {
     pub(crate) remap: Remap,
     pub(crate) landing: Option<Landing>,
+    /// After an outside edit, how each line went as [`pair`] finds the
+    /// same task, file by file.
+    paired: Option<[Vec<Went>; 2]>,
     pub(crate) old: &'a Snapshot,
 }
 
@@ -44,9 +47,15 @@ impl<'a> Moves<'a> {
         record: Option<&UndoRecord>,
         follow: &[Place],
     ) -> Self {
+        let landing = record.is_none().then(|| Landing::of(old, new));
+        let paired = landing.as_ref().map(|landing| {
+            [Source::Todo, Source::Done]
+                .map(|source| pair(landing, old, new, source))
+        });
         Self {
             remap: Remap::new(old, new, record, follow),
-            landing: record.is_none().then(|| Landing::of(old, new)),
+            landing,
+            paired,
             old,
         }
     }
@@ -56,13 +65,36 @@ impl<'a> Moves<'a> {
         self.landing.is_some()
     }
 
-    /// Where the line at `at` is now when it is the same line: by the
-    /// landing after an outside edit, else as the remap tracks it.
+    /// Where the line at `at` is now when it is the very same line, which
+    /// is what a write needs to be sure of: by the landing after an outside
+    /// edit, else as the remap tracks it.
     pub(crate) fn kept(&self, at: Place) -> Option<Place> {
         match &self.landing {
             Some(landing) => landed_at(landing, at),
             None => self.remap.track(at),
         }
+    }
+
+    /// Where the task of the line at `at` is now: the line the same task
+    /// went to after an outside edit (see [`pair`]), else as the remap
+    /// tracks it. For places to be kept; no write goes by it.
+    pub(crate) fn follow(&self, at: Place) -> Option<Place> {
+        if self.paired.is_none() {
+            return self.remap.track(at);
+        }
+        let Went::To(index) = self.went(at) else {
+            return None;
+        };
+        Some((at.0, Nr::from_index(index)?))
+    }
+
+    /// How the line at `at` went after an outside edit.
+    pub(crate) fn went(&self, at: Place) -> Went {
+        let paired = self.paired.as_ref();
+        let lines = paired.map(|p| at.0.pick(&p[0], &p[1]));
+        lines
+            .and_then(|lines| lines.get(at.1.index()))
+            .map_or(Went::Unknown, |&went| went)
     }
 
     /// Whether an outside edit changed the line at `at`.
@@ -71,15 +103,163 @@ impl<'a> Moves<'a> {
             .as_ref()
             .is_some_and(|landing| landed_at(landing, at).is_none())
     }
+}
 
-    /// Where an aim at the line at `at` goes: the line when it is the
-    /// same, after an outside edit; else the place the remap gives it.
-    pub(crate) fn aim(&self, at: Place) -> Option<Place> {
-        match &self.landing {
-            Some(landing) => landed_at(landing, at),
-            None => Some(self.remap.place(at)),
+/// How a line went after an outside edit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Went {
+    /// To this 0-based line: the same task.
+    To(usize),
+    /// Replaced in a run and paired with none: this 0-based line stands
+    /// where it stood in its run. For aiming the cursor only.
+    Near(usize),
+    /// Nothing is left in its place.
+    Gone,
+    /// A line that moved without an id: nothing is known.
+    Unknown,
+}
+
+/// How each line of the `source` file of `old` went in `new`, after an
+/// outside edit; the other file does not come into it, so a task that went
+/// to the done file is gone from this one. A line is the same task when it
+/// is unchanged (as an action aimed at it sees it); has the same `id:`,
+/// when each side has one line with it; or is replaced one for one in
+/// place, in a run between unchanged lines that holds as many lines on
+/// each side, when its id is not another's. The other lines of a run stand
+/// where they stood in it, or are gone when the run holds no task now.
+fn pair(
+    landing: &Landing,
+    old: &Snapshot,
+    new: &Snapshot,
+    source: Source,
+) -> Vec<Went> {
+    let (before, after) = (&old.file(source).lines, &new.file(source).lines);
+    let mut went: Vec<_> = (0..before.len())
+        .map(|i| landing.line(source, i).map_or(Went::Unknown, Went::To))
+        .collect();
+    if went.iter().all(|w| matches!(w, Went::To(_))) {
+        return went;
+    }
+    let unchanged: Vec<_> = (0..before.len())
+        .filter_map(|i| Some((i, landing.line(source, i)?)))
+        .collect();
+    let mut taken = vec![false; after.len()];
+    for &(_, j) in &unchanged {
+        taken[j] = true;
+    }
+    for (i, j) in same_id(old, new, source, &went) {
+        (went[i], taken[j]) = (Went::To(j), true);
+    }
+    let runs = Runs {
+        old,
+        new,
+        source,
+        reordered: unchanged.is_empty() && moved_lines(before, after),
+    };
+    let (mut i0, mut j0) = (0, 0);
+    for (i1, j1) in unchanged.into_iter().chain([(before.len(), after.len())])
+    {
+        runs.settle(&mut went, &taken, (i0..i1, j0..j1));
+        (i0, j0) = (i1 + 1, j1 + 1);
+    }
+    went
+}
+
+/// Whether a line that is not blank is in both files: with no line
+/// unchanged, the lines were reordered.
+fn moved_lines(before: &[Line], after: &[Line]) -> bool {
+    let had: HashSet<_> = before.iter().map(Line::raw).collect();
+    after.iter().any(|l| had.contains(l.raw()) && !blank(l))
+}
+
+/// The two readings of a file, to settle the runs of lines between those
+/// that did not change.
+struct Runs<'a> {
+    old: &'a Snapshot,
+    new: &'a Snapshot,
+    source: Source,
+    /// Whether the lines were reordered, so no run says where a line went.
+    reordered: bool,
+}
+
+impl Runs<'_> {
+    /// Says where the old lines of the run `(olds, news)` that have no pair
+    /// yet went: one for one when the run holds as many lines on each side.
+    fn settle(
+        &self,
+        went: &mut [Went],
+        taken: &[bool],
+        (olds, news): (Range<usize>, Range<usize>),
+    ) {
+        let olds: Vec<_> =
+            olds.filter(|&i| went[i] == Went::Unknown).collect();
+        let news: Vec<_> = news.filter(|&j| !taken[j]).collect();
+        let after = &self.new.file(self.source).lines;
+        let tasks = news.iter().any(|&j| !blank(&after[j]));
+        let equal = olds.len() == news.len();
+        for (p, &i) in olds.iter().enumerate() {
+            let pair = news
+                .get(p)
+                .filter(|_| equal)
+                .filter(|&&j| self.replaces(i, j));
+            went[i] = match (tasks, self.reordered, pair) {
+                (false, ..) => Went::Gone,
+                (_, true, _) => Went::Unknown,
+                (.., Some(&j)) => Went::To(j),
+                _ => Went::Near(news[p.min(news.len() - 1)]),
+            };
         }
     }
+
+    /// Whether the new line `j` stands for the old line `i`: neither is
+    /// blank, and their ids do not tell them apart.
+    fn replaces(&self, i: usize, j: usize) -> bool {
+        let (old, new) =
+            (self.old.file(self.source), self.new.file(self.source));
+        let blanks = blank(&old.lines[i]) || blank(&new.lines[j]);
+        !blanks && self.same_task(i, j)
+    }
+
+    /// Whether the old line `i` and the new line `j` can be one task by
+    /// their ids: the same id, none on either, or an id on one side that
+    /// the other reading gives to no line.
+    fn same_task(&self, i: usize, j: usize) -> bool {
+        let source = self.source;
+        match (id_at(self.old, source, i), id_at(self.new, source, j)) {
+            (Some(x), Some(y)) => x == y,
+            (Some(x), None) => !self.new.id_in_use(x),
+            (None, Some(y)) => !self.old.id_in_use(y),
+            (None, None) => true,
+        }
+    }
+}
+
+/// The old lines that have no pair yet, with the line of the same `id:`
+/// when each side has one line with it in this file.
+fn same_id(
+    old: &Snapshot,
+    new: &Snapshot,
+    source: Source,
+    went: &[Went],
+) -> Vec<(usize, usize)> {
+    (0..went.len())
+        .filter(|&i| went[i] == Went::Unknown)
+        .filter_map(|i| {
+            let id = id_at(old, source, i)?;
+            let (a, b) = (old.by_id(id).ok()?, new.by_id(id).ok()?);
+            let both = a.source() == source && b.source() == source;
+            both.then(|| (i, b.nr().index()))
+        })
+        .collect()
+}
+
+fn blank(line: &Line) -> bool {
+    line.raw().trim_ascii().is_empty()
+}
+
+/// The `id:` of the line at 0-based `index` of the `source` file of `snap`.
+fn id_at(snap: &Snapshot, source: Source, index: usize) -> Option<&[u8]> {
+    snap.id_of(snap.at(source, Nr::from_index(index)?)?)
 }
 
 /// A line a write was about.

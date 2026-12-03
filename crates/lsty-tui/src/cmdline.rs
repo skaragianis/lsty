@@ -266,13 +266,13 @@ impl Model {
     /// would bring it back. `None` after saying why there are none: the
     /// list changed under the selection, or `gv` is dim.
     fn range_tasks(&mut self) -> Option<Vec<TaskId>> {
-        if self.visual.is_some() && !self.keys_lost {
-            return Some(self.tasks_of(0));
-        }
-        if self.visual.is_some() {
+        if self.keys_lost {
             self.close_input();
             self.say_changed();
             return None;
+        }
+        if self.visual.is_some() {
+            return Some(self.tasks_of(0));
         }
         if self.refused(Action::ReselectVisual, 1) {
             return None;

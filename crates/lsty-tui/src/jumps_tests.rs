@@ -122,4 +122,14 @@ fn c_o_follows_the_task_across_a_reload_not_the_row() {
     keys(&mut model, "<C-o>");
     // A moved to row 1, not row 0: the place was followed, not the row.
     assert_eq!(model.cursor, 1);
+
+    // The task changed in place by another writer is still the task.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "G");
+    fs::write(dir.path().join("todo.txt"), "A +k\nB\nC\nD\nE\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    keys(&mut model, "<C-o>");
+    assert_eq!(model.cursor, 0);
 }
