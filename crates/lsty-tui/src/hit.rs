@@ -1,13 +1,11 @@
 //! What the screen shows at a cell: a row of the list,
 //! an entry of a panel, a chip, a part of the detail panel.
 
-use lsty_core::{
-    errs::lossy, links::link_in, theme::Slot, todotxt::Line, visible::visible,
-};
+use lsty_core::{links::link_in, theme::Slot, todotxt::Line};
 use ratatui::layout::{Position, Rect};
 
 use crate::{
-    detail::{PADDING as DETAIL_PADDING, detail_rows, detail_size},
+    detail::{Doc, PADDING as DETAIL_PADDING, detail_rows, detail_size},
     draw::{MIN_HEIGHT, MIN_WIDTH},
     layout::BORDER,
     model::Model,
@@ -57,16 +55,15 @@ pub(crate) enum Pane {
 }
 
 /// What is drawn at a cell. `at` is a row, an entry, a chip or a place
-/// in the field; `panel` tells which panel and `name` which link.
+/// in the field; `panel` tells which panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Target {
     pub(crate) kind: Kind,
     pub(crate) pane: Pane,
     pub(crate) panel: usize,
     pub(crate) at: usize,
-    /// Which link line of the detail panel, counted from its first.
+    /// Which link of the task, counted from its first.
     pub(crate) link: usize,
-    pub(crate) name: Vec<u8>,
 }
 
 impl Target {
@@ -269,49 +266,50 @@ impl Model {
         let Some(&Some(n)) = shown.get(line) else {
             return none;
         };
-        if let Some(files) = doc.files.filter(|&files| n > files) {
-            return Target {
+        match self.link_at_cell(&doc, n, col) {
+            Some(which) => Target {
                 kind: Kind::Link,
-                link: n - files - 1,
+                link: which,
                 ..none
-            };
+            },
+            None => none,
         }
-        let spans = doc.lines.iter().take(doc.desc).nth(n);
-        let (Some(task), Some(spans)) = (self.cursor_task(), spans) else {
-            return none;
-        };
-        token_at(self.snap.line(task), spans, col, &none).unwrap_or(none)
+    }
+
+    /// Which link of the task the cell at column `col` of row `n` of the
+    /// detail document shows: a file line, or a link in the words.
+    fn link_at_cell(
+        &self,
+        doc: &Doc<'_>,
+        n: usize,
+        col: usize,
+    ) -> Option<usize> {
+        if let Some(files) = doc.files.filter(|&files| n > files) {
+            return Some(n - files - 1);
+        }
+        let (task, spans) = (self.cursor_task()?, doc.lines.get(n)?);
+        link_at(self.snap.line(task), spans, &doc.places, (n, col))
     }
 }
 
-/// `base` as the token of `line` that the span at column `col` shows
-/// whole.
-fn token_at(
+/// Which link of `line` the span at column `col` of row `n` shows whole.
+/// `places` is the place in the words of the span each piece is of: the
+/// words are at the even places, a space between each two.
+fn link_at(
     line: &Line,
     spans: &[Span<'_>],
-    col: usize,
-    base: &Target,
-) -> Option<Target> {
+    places: &[Vec<usize>],
+    (n, col): (usize, usize),
+) -> Option<usize> {
     let mut at = 0;
-    for span in spans {
-        let cells = span.cells();
-        if col >= at + cells {
-            at += cells;
-            continue;
-        }
-        return token_of(line, &span.text, base);
-    }
-    None
-}
-
-fn token_of(line: &Line, text: &str, base: &Target) -> Option<Target> {
-    let name = line.tokens().find_map(|tok| {
-        let name = link_in(&tok)?;
-        (visible(lossy(tok.text).into()) == text).then_some(name)
+    let span = spans.iter().position(|span| {
+        at += span.cells();
+        col < at
     })?;
-    Some(Target {
-        kind: Kind::Link,
-        name: name.to_vec(),
-        ..base.clone()
-    })
+    let place = *places.get(n)?.get(span)?;
+    let whole = places.iter().flatten().filter(|&&p| p == place).count() == 1;
+    line.tokens()
+        .enumerate()
+        .filter(|(_, tok)| link_in(tok).is_some())
+        .position(|(i, _)| whole && 2 * i == place)
 }

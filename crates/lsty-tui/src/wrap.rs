@@ -89,6 +89,17 @@ pub(crate) fn wrap_words(
     spans: &[Span<'_>],
     width: impl Fn(usize) -> usize,
 ) -> Vec<Vec<Span<'static>>> {
+    wrap_from(spans, width)
+        .into_iter()
+        .map(|line| line.into_iter().map(|(_, span)| span).collect())
+        .collect()
+}
+
+/// [`wrap_words`], each piece with the index of the span it is of.
+pub(crate) fn wrap_from(
+    spans: &[Span<'_>],
+    width: impl Fn(usize) -> usize,
+) -> Vec<Vec<(usize, Span<'static>)>> {
     let units: Vec<(usize, &str)> = spans
         .iter()
         .enumerate()
@@ -97,7 +108,7 @@ pub(crate) fn wrap_words(
     let space = |i: usize| spans[units[i].0].text == " ";
     let cells = |i: usize| (!space(i)).then(|| units[i].1.width());
     let at = place(units.len(), cells, |r| width(r) + 1, 1);
-    let mut lines: Vec<Vec<Span<'static>>> =
+    let mut lines: Vec<Vec<(usize, Span<'static>)>> =
         vec![Vec::new(); at[units.len()].row + 1];
     let mut prev = None;
     for (i, &(n, text)) in units.iter().enumerate() {
@@ -106,10 +117,13 @@ pub(crate) fn wrap_words(
             continue;
         }
         match lines[row].last_mut() {
-            Some(last) if prev == Some((row, n)) => {
+            Some((_, last)) if prev == Some((row, n)) => {
                 last.text.to_mut().push_str(text);
             }
-            _ => lines[row].push(Span::new(text.to_owned(), spans[n].slot)),
+            _ => {
+                lines[row]
+                    .push((n, Span::new(text.to_owned(), spans[n].slot)));
+            }
         }
         prev = Some((row, n));
     }
