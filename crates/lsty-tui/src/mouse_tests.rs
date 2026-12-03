@@ -843,15 +843,17 @@ fn hit_map(model: &Model) -> Vec<String> {
 /// A model of 60 by `h` cells with the sidebar, the list and the detail
 /// panel: nested projects, a task with links, and tasks to fill the list.
 fn full_screen(h: u16) -> (TempDir, Model) {
+    screen_of(b"(A) Call +work/api/v1 https://x.org/a file:notes.md\n", h)
+}
+
+fn screen_of(first: &[u8], h: u16) -> (TempDir, Model) {
     let config = Config {
         sidebar_min_width: 20,
         detail_min_width: 20,
         ..Config::default()
     };
-    let mut todo = "(A) Call +work/api/v1 https://x.org/a file:notes.md\n\
-        Buy milk +work/ui\n"
-        .to_owned();
-    todo.push_str(&long_list(20));
+    let todo =
+        [first, b"Buy milk +work/ui\n", long_list(20).as_bytes()].concat();
     let dir = workdir(&todo);
     fs::write(dir.path().join("notes.md"), "x").unwrap();
     let mut model = started(deps(dir.path(), config));
@@ -918,13 +920,7 @@ fn a_cell_hits_the_row_or_entry_it_shows() {
     let row = target(Kind::Row, Pane::List, 0, 0);
     assert_eq!(at(20, 1), row);
     assert_eq!(at(20, 3), row);
-    assert_eq!(
-        at(20, 4),
-        Target {
-            at: 1,
-            ..row.clone()
-        }
-    );
+    assert_eq!(at(20, 4), Target { at: 1, ..row });
     assert_eq!(at(20, 13), Target { at: 9, ..row });
     let side = |kind, panel, at| target(kind, Pane::Sidebar, panel, at);
     assert_eq!(at(4, 2), side(Kind::Fold, 0, 1));
@@ -938,15 +934,27 @@ fn a_cell_hits_the_row_or_entry_it_shows() {
 fn a_cell_hits_the_link_it_shows() {
     let (_dir, model) = full_screen(16);
     let at = |x, y| model.hit(Position::new(x, y));
-    let link = |link, name: &str| Target {
+    let link = |link| Target {
         link,
-        name: name.as_bytes().to_vec(),
         ..target(Kind::Link, Pane::Detail, 0, 0)
     };
-    assert_eq!(at(45, 3), link(0, "https://x.org/a"));
-    assert_eq!(at(45, 4), link(0, "notes.md"));
-    assert_eq!(at(45, 10), link(0, ""));
-    assert_eq!(at(45, 11), link(1, ""));
+    assert_eq!(at(45, 3), link(0));
+    assert_eq!(at(45, 4), link(1));
+    assert_eq!(at(45, 10), link(0));
+    assert_eq!(at(45, 11), link(1));
+    // Links drawn alike are told apart; the blank and the word after a
+    // link are not part of it; a link split over lines is not hit.
+    let words = b"http://a b http://c/\xff http://c/\xfe z http://";
+    let todo = [words.as_slice(), "z".repeat(60).as_bytes(), b"\n"].concat();
+    let (_dir, model) = screen_of(&todo, 16);
+    let map = hit_map(&model);
+    let rows: Vec<&str> = map[1..6].iter().map(|r| &r[40..]).collect();
+    let blank = "dddddddddddddddddddd";
+    let (a, b) = ("ddKKKKKKKKdddddddddd", "ddKKKKKKKKKKdddddddd");
+    assert_eq!(rows, [a, b, b, blank, blank]);
+    for (y, n) in [(1, 0), (2, 1), (3, 2)] {
+        assert_eq!(model.hit(Position::new(45, y)), link(n), "{y}");
+    }
 }
 
 #[test]

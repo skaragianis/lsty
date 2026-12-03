@@ -757,7 +757,7 @@ fn the_overlay_closes_when_the_detail_panel_takes_the_focus() {
 /// The metadata lines, their white space squeezed.
 fn fields(m: &Model) -> Vec<String> {
     let doc = m.detail_doc(40, 20);
-    doc.lines[doc.desc + 1..]
+    doc.lines[doc.places.len() + 1..]
         .iter()
         .map(|l| {
             let line: String = l.iter().map(|s| s.text.as_ref()).collect();

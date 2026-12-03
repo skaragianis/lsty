@@ -20,7 +20,7 @@ use crate::{
     open::exists_mark,
     text::{ELLIPSIS, RULE, Span, cut, framed, pad, put, width, width_of},
     track::place_of,
-    wrap::wrap_words,
+    wrap::{wrap_from, wrap_words},
 };
 
 /// The title, numbered as the key that focuses the panel.
@@ -123,11 +123,12 @@ fn field_lines<'a>(
     lines
 }
 
-/// What the panel holds: its lines, how many of them are the
-/// description, and where the `files` heading is.
+/// What the panel holds: its lines; for each line of the description (they
+/// come first) the place in the words, spaces included, of the span each
+/// piece is of; and where the `files` heading is.
 pub(crate) struct Doc<'a> {
     pub(crate) lines: Vec<Vec<Span<'a>>>,
-    pub(crate) desc: usize,
+    pub(crate) places: Vec<Vec<usize>>,
     pub(crate) files: Option<usize>,
 }
 
@@ -245,7 +246,7 @@ impl Model {
     pub(crate) fn detail_doc(&self, w: usize, rows: usize) -> Doc<'_> {
         let mut doc = Doc {
             lines: Vec::new(),
-            desc: 0,
+            places: Vec::new(),
             files: None,
         };
         let Some(task) = self.cursor_task() else {
@@ -256,8 +257,10 @@ impl Model {
         }
         let line = self.snap.line(task);
         let words = description(task, line, self.today());
-        doc.lines = wrap_words(&spaced(words), |_| w);
-        doc.desc = doc.lines.len();
+        (doc.places, doc.lines) = wrap_from(&spaced(words), |_| w)
+            .into_iter()
+            .map(|line| line.into_iter().unzip())
+            .unzip();
         doc.lines
             .push(vec![Span::new(RULE.repeat(w), Some(Slot::Muted))]);
         doc.lines.extend(self.meta_lines(task, line, w));
