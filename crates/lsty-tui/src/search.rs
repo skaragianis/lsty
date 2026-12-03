@@ -130,7 +130,7 @@ impl Model {
             Some(Action::CompleteNext | Action::CompletePrev)
         );
         if !completing && let Some(line) = &mut self.line {
-            line.comp = None;
+            line.close_strip(action == Some(Action::Close));
             self.preview_completed();
         }
         if !fed.text.is_empty() {

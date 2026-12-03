@@ -93,6 +93,8 @@ pub(crate) struct Completion {
     typed: String,
     cands: Vec<Candidate>,
     at: usize,
+    /// Where the cursor was when the candidates started.
+    cursor: usize,
 }
 
 impl Completion {
@@ -102,6 +104,12 @@ impl Completion {
         let word = self.chosen().unwrap_or(self.typed.as_str());
         field.replace(self.from, self.to, word);
         self.to = field.cursor;
+    }
+
+    /// Puts back the word and the cursor as they were typed.
+    pub(super) fn restore(&self, field: &mut Field) {
+        field.replace(self.from, self.to, &self.typed);
+        field.cursor = self.cursor;
     }
 
     /// The candidate in the text, if one is.
@@ -379,6 +387,7 @@ impl Model {
     fn start_completion(&mut self) -> Option<Completion> {
         let line = self.line.as_ref()?;
         let field = &line.field;
+        let cursor = field.cursor;
         let skip = line.command_start();
         let terms = match &line.kind {
             LineKind::Search(..) => Some(field.word_span()),
@@ -411,6 +420,7 @@ impl Model {
             typed,
             cands,
             at: 0,
+            cursor,
         })
     }
 

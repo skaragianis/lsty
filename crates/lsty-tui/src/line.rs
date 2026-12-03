@@ -38,6 +38,16 @@ pub(crate) enum LineKind {
 }
 
 impl Line {
+    /// Closes the candidates; with `undo`, puts back the word and the
+    /// cursor as they were typed before the first `<Tab>`.
+    pub(crate) fn close_strip(&mut self, undo: bool) {
+        if let Some(comp) = self.comp.take()
+            && undo
+        {
+            comp.restore(&mut self.field);
+        }
+    }
+
     /// Where the command starts: after the range of a `:` line, else
     /// at the start.
     pub(crate) fn command_start(&self) -> usize {

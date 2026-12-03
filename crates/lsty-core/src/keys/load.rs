@@ -449,6 +449,13 @@ impl Keymap {
             .collect()
     }
 
+    /// Whether a key of the user's own for `mode` is or starts with
+    /// `stroke`.
+    pub fn users_key(&self, mode: Mode, stroke: Stroke) -> bool {
+        let own = |b: &Binding| b.user && b.strokes.first() == Some(&stroke);
+        self.table(mode).iter().any(own)
+    }
+
     pub(super) fn table(&self, mode: Mode) -> &[Binding] {
         &self.bindings[mode.index()]
     }
