@@ -24,12 +24,12 @@ fn sides(call: &Call<'_>) -> Result<Sides> {
     else {
         return Err(needs());
     };
-    let mut waiting = ref_list(left)?;
+    let waiting = ref_list(left)?;
     let mut prereqs = ref_list(right)?;
+    let waiting = call.only(waiting, &mut prereqs)?;
     if waiting.is_empty() || prereqs.is_empty() {
         return Err(needs());
     }
-    call.bind(waiting.iter_mut().chain(&mut prereqs))?;
     Ok(Sides { waiting, prereqs })
 }
 

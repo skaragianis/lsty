@@ -257,6 +257,12 @@ const DONE_B: &str = "x 2026-09-01 D\nB\n";
 const REFUSED: &[Aimed] = &[
     ("A\nB\nC\n", "gdfri<CR>", "A2\nB\nC\n", "a prompt"),
     ("A\nB\nC\n", "vjx", "A\nB2\nC\n", "a selection"),
+    (
+        "A\nB\nC\n",
+        "vj:show<CR>",
+        "A\nB2\nC\n",
+        "show on a selection",
+    ),
     ("A\nB\nC\n", "vjJ", "A\nB2\nC\n", "a block"),
     (
         "A\nB\nC\n",
@@ -281,6 +287,12 @@ const REFUSED: &[Aimed] = &[
         "what it goes past",
     ),
     ("Alpha\nB\n", ":do 1<CR>", ALPHA_TAGGED, "by its number"),
+    (
+        "Alpha\nB\n",
+        ":show 1<CR>",
+        ALPHA_TAGGED,
+        "show by its number",
+    ),
     ("Alpha\n", "x", "Alpha  \n", "white space"),
     ("(B) Alpha\n", "<C-x>", "(A) Alpha\n", "a stale priority"),
     ("(B) Alpha\n", "<C-a>", "(C) Alpha\n", "a stale priority"),

@@ -142,6 +142,14 @@ impl<'a> Env<'a> {
         Params::new(self.clock.clone(), self.config)
     }
 
+    /// Leaves `snap`, the reading a refusal was made on, for the caller to
+    /// show, when it asked for one.
+    pub fn give_back(&self, snap: Snapshot) {
+        if let Some(slot) = self.read_back {
+            slot.set(Some(snap));
+        }
+    }
+
     /// Reads both files under shared locks.
     ///
     /// # Errors

@@ -46,12 +46,24 @@ pub(crate) fn on_refs(
     args: &[String],
     run: impl FnOnce(&ops::Env<'_>, &[Target]) -> Result<Outcome>,
 ) -> Result<Written> {
-    let mut targets = ref_list(args)?;
-    if targets.is_empty() {
-        return Err(needs());
-    }
-    call.bind(&mut targets)?;
+    let targets = call.refs(args)?;
     call.mutate(|env| run(env, &targets))
+}
+
+impl Call<'_> {
+    /// The references of a command: the selected tasks, else those `args`
+    /// give, bound.
+    ///
+    /// # Errors
+    ///
+    /// A usage error for no references, and whatever binding refuses.
+    pub(crate) fn refs(&self, args: &[String]) -> Result<Vec<Target>> {
+        let targets = self.only(ref_list(args)?, [])?;
+        if targets.is_empty() {
+            return Err(needs());
+        }
+        Ok(targets)
+    }
 }
 
 /// The usage error of a command that takes no arguments but got some.

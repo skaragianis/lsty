@@ -146,6 +146,7 @@ const VISUAL: &[Entry] = moving![
     (Action::FewerRows, &["-"]),
     (Action::DefaultRows, &["0"]),
     (Action::SwapVisual, &["o", "O"]),
+    (Action::CommandLine, &[":"]),
     (Action::Help, &["?", "<F1>"]),
     (Action::ExitVisual, &["<Esc>", "<C-c>", "v", "V"]),
 ];

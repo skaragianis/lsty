@@ -51,6 +51,9 @@ pub(super) struct Tx {
     /// Lines the operation created as a by-product.
     pub(super) spawned: Vec<LineRef>,
     pub(super) messages: Vec<Msg>,
+    /// The messages that tell what a count of the changes cannot, as well
+    /// as in `messages`.
+    pub(super) notes: Vec<Msg>,
     /// The indices of the messages that report a change made, which
     /// `TODOTXT_VERBOSE` not above 0 leaves out, in ascending order.
     pub(super) reports: Vec<usize>,
@@ -122,6 +125,7 @@ impl Tx {
             side: Vec::new(),
             spawned: Vec::new(),
             messages: Vec::new(),
+            notes: Vec::new(),
             reports: Vec::new(),
             lost: Vec::new(),
             paired: HashSet::new(),
@@ -217,9 +221,7 @@ impl Tx {
 
     /// The target as the action aimed it, at its line now.
     pub(super) fn landed(&self, target: &Target) -> Result<Target> {
-        self.landing
-            .as_ref()
-            .map_or_else(|| Ok(target.clone()), |l| target.landed(l))
+        target.landed(self.landing.as_ref())
     }
 
     /// Finds the task `target` names. A blank line is gone; a line that
@@ -414,6 +416,13 @@ impl Tx {
     /// Adds a message to the result.
     pub(super) fn say(&mut self, message: impl Into<Msg>) {
         self.messages.push(message.into());
+    }
+
+    /// Adds a message that is also a note.
+    pub(super) fn note(&mut self, message: impl Into<Msg>) {
+        let message = message.into();
+        self.notes.push(message.clone());
+        self.say(message);
     }
 
     /// Adds a message that reports a change made.

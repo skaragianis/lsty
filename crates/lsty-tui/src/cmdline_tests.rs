@@ -464,15 +464,19 @@ const POOLS: &[Pool] = &[
 fn the_line_completes_a_name_that_holds_the_typed_text() {
     let dir = workdir("(A) Call client +work @phone\nBuy milk +home\n");
     let mut model = started(deps(dir.path(), alone()));
-    press(&mut model, ":add +ork");
-    keys(&mut model, "<Tab>");
-    let text = model.line.as_ref().map(|l| l.field.text());
-    assert_eq!(text.as_deref(), Some("add +work"));
-    keys(&mut model, "<Esc>");
-    press(&mut model, ":theme ord");
-    keys(&mut model, "<Tab>");
-    let text = model.line.as_ref().map(|l| l.field.text());
-    assert_eq!(text.as_deref(), Some("theme nord"));
+    // The range of a recalled line is left alone.
+    for (typed, want) in [
+        ("add +ork", "add +work"),
+        ("theme ord", "theme nord"),
+        ("'<,'>add +ork", "'<,'>add +work"),
+        ("'<,'>arch", "'<,'>archive"),
+    ] {
+        press(&mut model, &format!(":{typed}"));
+        keys(&mut model, "<Tab>");
+        let text = model.line.as_ref().map(|l| l.field.text());
+        assert_eq!(text.as_deref(), Some(want), "{typed}");
+        keys(&mut model, "<Esc>");
+    }
 }
 
 #[test]

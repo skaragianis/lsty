@@ -336,8 +336,10 @@ fn late(mode: Mode, action: Action, text: &str) -> bool {
             | (Action::Yank, "Y")
             | (Action::FilterLikeCursor, "*")
     ) || (mode == Mode::Visual
-        && action == Action::Help
-        && matches!(text, "?" | "<F1>"))
+        && matches!(
+            (action, text),
+            (Action::Help, "?" | "<F1>") | (Action::CommandLine, ":")
+        ))
 }
 
 fn take_key(

@@ -167,6 +167,7 @@ fn frobnicate() -> (Command, Row) {
         name: "frobnicate",
         aliases: &[],
         writes: true,
+        tasks: true,
         synopsis: "frobnicate REF",
         about: "Frobs.",
         opts: &[],

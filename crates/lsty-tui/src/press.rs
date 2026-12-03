@@ -13,6 +13,7 @@ use lsty_core::{
 };
 
 use crate::{
+    cmdline::split_line,
     field::Field,
     focus::Focus,
     hints,
@@ -459,10 +460,52 @@ fn reselect_visual(m: &Model) -> Answer {
     )
 }
 
+/// Whether the command line holds a recalled range with a command after it,
+/// outside a selection: it takes the last selection, as `gv` does.
+fn recalls_range(m: &Model) -> bool {
+    let Some(line) = &m.line else { return false };
+    let text = line.field.text();
+    let (range, rest) = split_line(&text);
+    m.visual.is_none() && range.is_some() && !rest.trim().is_empty()
+}
+
 /// `<C-o>`: lit while a place is left to go back to; dim, with a reason,
 /// when none is.
 fn jump_back_answer(m: &Model) -> Answer {
     lit_if(m.has_jump_back(), Refusal::Says(messages::NO_JUMP_BACK))
+}
+
+/// Whether the open field, if any, would change by `action`.
+fn field_acts(m: &Model, action: Action) -> bool {
+    m.open_field().is_none_or(|f| f.acts(action))
+}
+
+/// Whether the command line, if open, has a candidate to complete with.
+fn has_candidates(m: &Model) -> bool {
+    m.line.as_ref().is_none_or(|l| !l.no_candidates)
+}
+
+/// Whether the candidate popup, if shown, has another to step to.
+fn can_step(m: &Model) -> bool {
+    m.popup().is_none_or(|p| p.cands.len() > 1)
+}
+
+/// `<C-w>p`: lit while a box is left to go back to.
+fn focus_last(m: &Model) -> Answer {
+    lit_if(
+        m.focus_after(Action::FocusLast).is_some(),
+        Refusal::Says("no box to go back to"),
+    )
+}
+
+/// Running the command line: one with a recalled range takes the last
+/// selection, as `gv` does, and is lit as `gv` is; any other always runs.
+fn execute(m: &Model) -> Answer {
+    if recalls_range(m) {
+        reselect_visual(m)
+    } else {
+        Answer::Applies
+    }
 }
 
 /// `go`: lit when the task has as many links as the count typed; the panel
@@ -499,7 +542,6 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         Action::FewerRows => return quiet(m.rows_shown() > 1),
         Action::DefaultRows => return quiet(m.can_default_rows()),
         Action::ClearFilters => return clear_filters(m),
-        Action::FilterLikeCursor => return filter_like_cursor(m),
         Action::FocusLeft
         | Action::FocusDown
         | Action::FocusUp
@@ -511,13 +553,12 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::FocusFilters => {
             return quiet(m.focus_after(action).is_some());
         }
-        Action::FocusLast => {
-            return lit_if(
-                m.focus_after(action).is_some(),
-                Refusal::Says("no box to go back to"),
-            );
-        }
+        Action::FilterLikeCursor => return filter_like_cursor(m),
+        Action::FocusLast => return focus_last(m),
         Action::ToggleWindowOnly => return quiet(m.can_window_only()),
+        Action::ReselectVisual => return reselect_visual(m),
+        Action::Execute => return execute(m),
+        Action::JumpBack => return jump_back_answer(m),
         Action::ToggleStart if puts_back(m, s) => return put_back_answer(m),
         Action::ToggleComplete => complete,
         Action::ToggleStart => toggle_start,
@@ -536,8 +577,6 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::ChangeDescription
         | Action::InsertPrerequisite => |_| Answer::Applies,
         Action::InsertDependent => return insert_dependent(m),
-        Action::ReselectVisual => return reselect_visual(m),
-        Action::JumpBack => return jump_back_answer(m),
         Action::Yank => return quiet(s.total > 0),
         Action::MoveTaskDown => return moving(m, s, Some(s.lo + s.total)),
         Action::MoveTaskUp => return moving(m, s, s.lo.checked_sub(1)),
@@ -555,18 +594,11 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::DeleteWordBack
         | Action::DeleteWordForward
         | Action::DeleteToStart
-        | Action::DeleteToEnd => {
-            let lit = m.open_field().is_none_or(|f| f.acts(action));
-            return quiet(lit);
-        }
+        | Action::DeleteToEnd => return quiet(field_acts(m, action)),
         Action::CompleteNext | Action::CompletePrev => {
-            let lit = m.line.as_ref().is_none_or(|l| !l.no_candidates);
-            return quiet(lit);
+            return quiet(has_candidates(m));
         }
-        Action::Next | Action::Prev => {
-            let lit = m.popup().is_none_or(|p| p.cands.len() > 1);
-            return quiet(lit);
-        }
+        Action::Next | Action::Prev => return quiet(can_step(m)),
         // These always apply.
         Action::CursorDown
         | Action::CursorUp
@@ -617,7 +649,6 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::Close
         | Action::NextLink
         | Action::PrevLink
-        | Action::Execute
         | Action::HistoryPrev
         | Action::HistoryNext => return Answer::Applies,
     };

@@ -69,12 +69,12 @@ pub(super) fn spawn_next(
     let Some(rec) = line.tags().rec else {
         if first_of_key(line, b"rec").is_some() {
             let said = " has a bad rec: value; no next occurrence";
-            tx.say(tx.name(id).then(said));
+            tx.note(tx.name(id).then(said));
         }
         return Ok(());
     };
     if done.has_wontdo() {
-        tx.say(tx.name(id).then(" has rec:; the series ended"));
+        tx.note(tx.name(id).then(" has rec:; the series ended"));
         return Ok(());
     }
     let (source, after) = (task.source(), task.nr().index() + 1);

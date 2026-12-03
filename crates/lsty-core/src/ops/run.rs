@@ -99,8 +99,8 @@ where
     if let Err(e) = planned(env, &mut tx, rules, plan) {
         // Only a reading made here is worth showing: it says what is there.
         // The names in the error are lines of it.
-        if let Some(slot) = env.read_back.filter(|_| held.is_none()) {
-            slot.set(Some(tx.snap));
+        if held.is_none() {
+            env.give_back(tx.snap);
         }
         return Err(e);
     }
@@ -120,10 +120,8 @@ fn planned<F>(env: &Env<'_>, tx: &mut Tx, rules: Rules, plan: F) -> Result<()>
 where
     F: FnOnce(&mut Tx) -> Result<()>,
 {
-    if let Some(landing) = &tx.landing {
-        for target in env.aimed {
-            target.landed(landing)?;
-        }
+    for target in env.aimed {
+        tx.landed(target)?;
     }
     plan(tx)?;
     if rules != Rules::Skip {

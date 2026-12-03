@@ -161,7 +161,7 @@ impl Tx {
         };
         let holder = holder_name(&self.snap, task).to_vec();
         let phrase = claim_phrase(actor.is_human(), mode);
-        self.say(self.name(id).then(phrase).then(holder));
+        self.note(self.name(id).then(phrase).then(holder));
     }
 }
 

@@ -1,21 +1,27 @@
 //! The `:` line: the commands of the screen itself, and every command
 //! of the command line run as one write or shown as a read.
 
-use lsty_cli::{Inline, inline_command, inline_names, run_inline};
+use lsty_cli::{
+    Inline, Shown, inline_command, inline_names, run_inline, takes_no_tasks,
+};
 use lsty_core::{
     case::lower,
     errs::{self, Code, Error, quote},
     keys::Action,
-    list::SortField,
-    ops, theme,
+    list::{SortField, TaskId},
+    ops::{self, Env, Target},
+    theme,
 };
 
 use crate::{
+    actions::Chosen,
+    counts::ids_of,
     focus::Focus,
     line::{Line, LineKind},
     messages,
     model::Model,
     msg::Cmd,
+    prompt::summarize,
     words::split_words,
 };
 
@@ -58,7 +64,7 @@ const OWN: [(&str, Own); 20] = [
 ];
 
 /// The commands of the screen itself as the help lists them.
-pub(crate) const OWN_HELP: [(&str, &str); 10] = [
+pub(crate) const OWN_HELP: [(&str, &str); 11] = [
     (":N", "Go to the task with number N"),
     (":q, :quit, :wq, :x, :exit", "Quit; each also with a !"),
     (
@@ -78,6 +84,10 @@ pub(crate) const OWN_HELP: [(&str, &str); 10] = [
     (":undo, :redo", "Undo or redo a change"),
     (":help [TEXT]", "Show this help, filtered by TEXT"),
     (":NAME", "Any unique start of a command name runs it"),
+    (
+        ":'<,'>NAME",
+        "In VISUAL mode, : opens this: NAME runs on the selected tasks only",
+    ),
 ];
 
 /// The names of the commands of the screen itself.
@@ -108,6 +118,22 @@ impl Own {
     }
 }
 
+/// What opens the `:` line in VISUAL: the selected tasks.
+const RANGE: &str = "'<,'>";
+
+/// Cuts `text` after its range, the only one the line accepts, when it
+/// starts with one. The range aims a `:` line at the selected tasks; its
+/// length is the characters the line has before the command, with the
+/// blanks before it.
+pub(crate) fn split_line(text: &str) -> (Option<usize>, &str) {
+    match text.trim_start().strip_prefix(RANGE) {
+        Some(rest) => {
+            (Some(text.chars().count() - rest.chars().count()), rest)
+        }
+        None => (None, text),
+    }
+}
+
 /// The full name that `word` runs: itself when it is a name or begins
 /// none, else the one command whose name it begins.
 pub(crate) fn full_name(word: &str) -> Result<String, Error> {
@@ -133,6 +159,16 @@ pub(crate) fn usage(message: &str) -> Error {
     Error::new(Code::Usage, message)
 }
 
+/// The line a command line of one number goes to.
+fn number_jump(words: &[String]) -> Option<usize> {
+    match words {
+        [only] if only.bytes().all(|b| b.is_ascii_digit()) => {
+            Some(only.parse().unwrap_or(usize::MAX))
+        }
+        _ => None,
+    }
+}
+
 /// The refusal of a value of the colon line's `command`.
 pub(crate) fn invalid(command: &str, problem: &str) -> Error {
     Error::new(Code::InvalidValue, format!(":{command}: {problem}"))
@@ -141,7 +177,7 @@ pub(crate) fn invalid(command: &str, problem: &str) -> Error {
 impl Model {
     /// `command_line`: opens the prompt of the `:` line.
     pub(crate) fn open_command_line(&mut self) {
-        self.start_line("");
+        self.start_line(if self.visual.is_some() { RANGE } else { "" });
     }
 
     fn start_line(&mut self, text: &str) {
@@ -158,20 +194,16 @@ impl Model {
     }
 
     fn run_line(&mut self, text: &str) -> Vec<Cmd> {
-        let Some(words) = split_words(text) else {
+        let (range, rest) = split_line(text);
+        let Some(mut words) = split_words(rest) else {
             self.fail_line(&usage("unclosed quote"));
             return Vec::new();
         };
         let Some(first) = words.first() else {
+            self.exit_visual();
             self.close_input();
             return Vec::new();
         };
-        if words.len() == 1 && first.bytes().all(|b| b.is_ascii_digit()) {
-            self.set_focus(Focus::List);
-            self.motion(Action::GoTop, first.parse().unwrap_or(usize::MAX));
-            self.close_input();
-            return Vec::new();
-        }
         let first = match full_name(first) {
             Ok(name) => name,
             Err(e) => {
@@ -179,31 +211,91 @@ impl Model {
                 return Vec::new();
             }
         };
-        if let Some(own) = Own::of(&lower(&first)) {
-            let args = words.get(1..).unwrap_or(&[]);
-            return self.run_own(own, (args, first.ends_with('!')), text);
+        let own = Own::of(&lower(&first));
+        if range.is_some() && own.is_some() {
+            self.fail_line(&takes_no_tasks(&first));
+            return Vec::new();
         }
-        let mut words = words;
         words[0] = first;
-        self.run_cli(&words);
-        Vec::new()
+        let (ids, tasks) = if range.is_some() {
+            let Some(ids) = self.range_tasks() else {
+                return Vec::new();
+            };
+            let chosen = self.chosen(&ids);
+            let targets: Vec<Target> =
+                chosen.iter().map(Chosen::target).collect();
+            (ids, Some(targets))
+        } else {
+            (Vec::new(), None)
+        };
+        let mut cmds = None;
+        self.ending(&ids, |m| {
+            cmds = m.run_words(&words, own, tasks.as_deref());
+            cmds.is_some()
+        });
+        cmds.unwrap_or_default()
     }
 
-    /// Runs a command of the screen itself.
+    /// Runs the words of a line that parsed: the number jump, a command of
+    /// the screen or one of the command line. The commands it hands back
+    /// when it ran.
+    fn run_words(
+        &mut self,
+        words: &[String],
+        own: Option<Own>,
+        tasks: Option<&[Target]>,
+    ) -> Option<Vec<Cmd>> {
+        let [first, args @ ..] = words else {
+            return None;
+        };
+        if let Some(own) = own {
+            return self.run_own(own, (args, first.ends_with('!')));
+        }
+        if tasks.is_none()
+            && let Some(number) = number_jump(words)
+        {
+            self.set_focus(Focus::List);
+            self.motion(Action::GoTop, number);
+            self.close_input();
+            return Some(Vec::new());
+        }
+        self.run_cli(words, tasks).then(Vec::new)
+    }
+
+    /// The tasks a range names: the selection, or the last one as `gv`
+    /// would bring it back. `None` after saying why there are none: the
+    /// list changed under the selection, or `gv` is dim.
+    fn range_tasks(&mut self) -> Option<Vec<TaskId>> {
+        if self.visual.is_some() && !self.keys_lost {
+            return Some(self.tasks_of(0));
+        }
+        if self.visual.is_some() {
+            self.close_input();
+            self.say_changed();
+            return None;
+        }
+        if self.refused(Action::ReselectVisual, 1) {
+            return None;
+        }
+        let (a, c) = self.last_visual_rows()?;
+        Some(ids_of(self.rows_between(a.min(c), a.max(c))))
+    }
+
+    /// Runs a command of the screen itself. The commands it hands back
+    /// when it ran; `None` when it refused, the line staying open.
     fn run_own(
         &mut self,
         own: Own,
         (args, bang): (&[String], bool),
-        text: &str,
-    ) -> Vec<Cmd> {
+    ) -> Option<Vec<Cmd>> {
         if let (Some(name), false) = (own.alone(), args.is_empty()) {
-            self.end_line(Err(usage(&format!(":{name} takes no arguments"))));
-            return Vec::new();
+            self.fail_line(&usage(&format!(":{name} takes no arguments")));
+            return None;
         }
         let done = match own {
             Own::Quit => {
                 self.close_input();
-                return vec![Cmd::Quit];
+                return Some(vec![Cmd::Quit]);
             }
             Own::Keep => Ok(()),
             Own::Sort => self.sort_line(args),
@@ -212,37 +304,52 @@ impl Model {
             Own::Help => {
                 self.close_input();
                 self.open_help(&args.join(" "));
-                return Vec::new();
+                return Some(Vec::new());
             }
             Own::Undo | Own::Redo => {
-                self.rewind_line(own == Own::Undo, text);
-                return Vec::new();
+                return self.rewind_line(own == Own::Undo).then(Vec::new);
             }
         };
-        self.end_line(done);
-        Vec::new()
-    }
-
-    /// Closes the prompt after a command, or shows why it failed.
-    fn end_line(&mut self, done: errs::Result<()>) {
         match done {
             Ok(()) => self.close_input(),
-            Err(e) => self.fail_line(&e),
+            Err(e) => {
+                self.fail_line(&e);
+                return None;
+            }
         }
+        Some(Vec::new())
     }
 
     /// Runs a command of the command line as one write, or shows what
     /// a read printed. A write that changed nothing says why in the
     /// alert tone.
-    fn run_cli(&mut self, words: &[String]) {
+    ///
+    /// The `tasks` selected are the only ones it acts on. Tells whether it
+    /// ran.
+    fn run_cli(&mut self, words: &[String], tasks: Option<&[Target]>) -> bool {
         let home = self.deps.home.clone();
-        let places = self.lines();
-        let result = self
-            .attempt(|env| run_inline(env, home.as_deref(), words, &places));
+        let shown = Shown {
+            places: self.lines(),
+            tasks,
+        };
+        let result = self.attempt(|env| {
+            let env = Env {
+                aimed: tasks.unwrap_or_default(),
+                ..env.clone()
+            };
+            run_inline(&env, home.as_deref(), words, &shown)
+        });
         match result {
-            Err(e) => self.fail_line(&e),
-            Ok((inline, clock)) => {
+            Err(e) => {
+                self.fail_line(&e);
+                false
+            }
+            Ok((mut inline, clock)) => {
                 let none = matches!(&inline, Inline::Wrote(o) if o.no_op());
+                if let (Inline::Wrote(outcome), Some(_)) = (&mut inline, tasks)
+                {
+                    summarize(outcome);
+                }
                 match inline {
                     Inline::Wrote(outcome) => {
                         self.adopt(*outcome, clock);
@@ -255,6 +362,7 @@ impl Model {
                 if none {
                     self.message.tone = messages::Tone::Alert;
                 }
+                true
             }
         }
     }
@@ -270,16 +378,20 @@ impl Model {
 
     /// `:undo` and `:redo`: the keys' own steps. A step that met a busy
     /// lock leaves the line open with its text, to try it again.
-    fn rewind_line(&mut self, undo: bool, text: &str) {
+    fn rewind_line(&mut self, undo: bool) -> bool {
+        let text = self.line.as_ref().map_or_default(|l| l.field.text());
         self.close_input();
         if undo {
             self.undo_last();
         } else {
             self.redo_last();
         }
-        if self.message.text() == Some(&*messages::busy(&self.base_name())) {
-            self.start_line(text);
+        let busy =
+            self.message.text() == Some(&*messages::busy(&self.base_name()));
+        if busy {
+            self.start_line(&text);
         }
+        !busy
     }
 
     /// `:sort [FIELD]`: orders the view; without a field, as the file.

@@ -389,6 +389,13 @@ impl Field {
         (self.word_start(self.cursor), self.cursor + len)
     }
 
+    /// The span of the word under the cursor, cut to what is after the
+    /// character `skip`.
+    pub(crate) fn word_span_after(&self, skip: usize) -> (usize, usize) {
+        let (from, to) = self.word_span();
+        (from.max(skip), to.max(skip))
+    }
+
     /// The part of the word before the cursor and where the word starts;
     /// `None` when the cursor is after a space.
     pub(crate) fn word_before(&self) -> Option<(usize, String)> {

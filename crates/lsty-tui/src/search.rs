@@ -201,7 +201,15 @@ impl Model {
                 Some(LineKind::Tasks(_)) => self.execute_prompt(),
                 _ => self.keep_search(),
             },
-            Action::Cancel => self.close_input(),
+            Action::Cancel => {
+                if matches!(
+                    self.line.as_ref().map(|l| &l.kind),
+                    Some(LineKind::Command)
+                ) {
+                    self.exit_visual();
+                }
+                self.close_input();
+            }
             Action::CompleteNext | Action::CompletePrev => {
                 self.complete(action);
             }

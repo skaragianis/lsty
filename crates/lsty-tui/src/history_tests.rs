@@ -135,9 +135,11 @@ fn a_busy_lock_keeps_the_record_and_a_changed_line_drops_it() {
     let (dir, mut model) = workdir_model(LIST, config);
     press(&mut model, "x");
     let mut held = held_lock(dir.path());
-    keys(&mut model, ":undo<CR>");
+    // From VISUAL too: the step did not run, so the selection stays.
+    keys(&mut model, "V:<C-u>undo<CR>");
     assert_eq!(kept(&model), (1, 0));
     assert!(model.line.is_some(), "the line stays to try again");
+    assert!(model.visual.is_some(), "the selection stays");
     held.release().unwrap_or_else(|e| panic!("{}", e.message()));
     fs::write(dir.path().join("todo.txt"), "x 2026-09-29 A +t\nB\n")
         .unwrap_or_else(|e| panic!("{e}"));
