@@ -21,6 +21,7 @@ use crate::{
     messages::{self, Tone},
     model::Model,
     press::{Answer, Command, Refusal, changes_due},
+    prompt::summarize,
     track::{Place, Touched, Wrote, place_of},
 };
 
@@ -127,7 +128,11 @@ impl Model {
                 dry: !passes,
                 ..env.clone()
             };
-            self.perform(&env, command, &changing)
+            let mut outcome = self.perform(&env, command, &changing)?;
+            if selected {
+                summarize(&mut outcome, tasks.len());
+            }
+            Ok(outcome)
         });
         // The messages that say where a task went are no line of the count.
         let moves = result.as_ref().map_or(0, |(outcome, _)| {
@@ -138,13 +143,25 @@ impl Model {
             self.cursor = cursor;
             return false;
         };
-        if let Some((did, already)) = command.words().filter(|_| there > 0) {
-            let head = shortened(&said, said.len() - moves, &changing, did);
-            let already = format!("{} {already}", ops::counted(there, "task"));
-            self.message.say(format!("{head}; {already}"));
+        if let Some((did, as_asked)) = command.words().filter(|_| there > 0) {
+            // A selection keeps the whole message.
+            let head = (!selected)
+                .then(|| shortened(&said, said.len() - moves, &changing, did));
+            let tail = format!("{} {as_asked}", ops::counted(there, "task"));
+            self.reword(&said, head, &tail);
         }
         self.scroll();
         true
+    }
+
+    /// Adds `tail`, the count of the tasks that were already as asked, to
+    /// the message of a write, whose lines `head` takes the place of when
+    /// there is one.
+    fn reword(&mut self, said: &[String], head: Option<String>, tail: &str) {
+        let told = said.join("; ");
+        let head = head.unwrap_or_else(|| told.clone());
+        let new = format!("{head}; {tail}");
+        self.message.edit(|m| m.replacen(&told, &new, 1));
     }
 
     /// Takes what an operation did, or shows why it did not run. Gives

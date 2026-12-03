@@ -3,17 +3,17 @@ start
 keys v j
 status x done  <Esc> exit  t start  T wont\b
 keys x
-status 1 done: Open; 2 done: Mine
+status 2 tasks changed
 frame x-both
 file todo.txt x-file
 keys u g g v j t
-status 1 task started; 1 task already underway\b
+status 1 task changed; 1 task already underway\b
 frame t-the-todo
 file todo.txt t-file
 keys g g v j t
-status 1 stopped; 2 stopped
+status 2 tasks changed
 keys u u g g v j T
-status 1 won't do: Open; 2 won't do: Mine
+status 2 tasks changed
 -- config.toml --
 show_sidebar = false
 show_detail = false
@@ -28,7 +28,7 @@ Mine started:2026-09-29T0800Z
 │                                                                                                        │
 │                                                                                                        │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 done: Open; 2 done: Mine  x reopen  o new  a append  dd delete  u undo     1|2  9.9.9
+ N  sort(manual)  2 tasks changed  x reopen  o new  a append  dd delete  u undo  / search      1|2  9.9.9
 -- x-file --
 x 2026-09-29 Open
 x 2026-09-29 Mine started:2026-09-29T0800Z ended:2026-09-29T0900Z
@@ -40,7 +40,7 @@ x 2026-09-29 Mine started:2026-09-29T0800Z ended:2026-09-29T0900Z
 │                                                                                                        │
 │                                                                                                        │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 2 in doing  1 task started; 1 task already underway  x done  t stop        1|2  9.9.9
+ N  sort(manual)  ▶ 2 in doing  1 task changed; 1 task already underway  x done  t stop        1|2  9.9.9
 -- t-file --
 Open started:2026-09-29T0900Z
 Mine started:2026-09-29T0800Z
