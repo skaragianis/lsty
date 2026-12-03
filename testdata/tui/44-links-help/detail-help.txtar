@@ -30,6 +30,7 @@ a
 │ │    H  Go to the top row of the view                                                                                        │ │
 │ │    M  Go to the middle row of the view                                                                                     │ │
 │ │    L  Go to the bottom row of the view                                                                                     │ │
+│ │    <C-o>  Go back to the task the cursor was on before the last jump                                                       │ │
 │ │    <Tab>  Select the next link, then the next box                                                                          │ │
 │ │    <S-Tab>  Select the previous link, then the previous box                                                                │ │
 │ │  Editing                                                                                                                   │ │
@@ -64,8 +65,7 @@ a
 │ │    .  Repeat the last change                                                                                               │ │
 │ │  View                                                                                                                      │ │
 │ │    /  Search the list                                                                                                      │ │
-│ │    <C-l>  Undo the last filter change                                                                                      │ │
-│ └ 213-265 of 395 ────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+│ └ 214-266 of 397 ────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
 │                                                                                         ││                                     │
 └─────────────────────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                                                                     9.9.9

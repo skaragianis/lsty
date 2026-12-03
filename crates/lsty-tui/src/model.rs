@@ -94,6 +94,10 @@ pub(crate) struct Model {
     /// The lines of the ends of the last selection; `gv` selects them
     /// again, followed from one reading to the next, not by row.
     pub(crate) last_visual: Option<(Place, Place)>,
+    /// The line the cursor was on before each jump, oldest first,
+    /// followed from one reading to the next, not by row; `<C-o>` goes
+    /// back through them.
+    pub(crate) jumps: Vec<Place>,
     /// A reading took the lines from under the keys typed so far, or the
     /// selection.
     pub(crate) keys_lost: bool,
@@ -230,6 +234,7 @@ impl Model {
             cursor: 0,
             visual: None,
             last_visual: None,
+            jumps: Vec::new(),
             keys_lost: false,
             top: 0,
             cut: (0, 0),
@@ -527,6 +532,7 @@ impl Model {
             Action::ExitVisual => self.exit_visual(),
             Action::SwapVisual => self.swap_visual(),
             Action::ReselectVisual => self.reselect_visual(),
+            Action::JumpBack => self.jump_back(count),
             Action::Search => self.open_search(),
             Action::UndoFilter => self.undo_filter(),
             Action::ClearFilters => self.clear_filters(),

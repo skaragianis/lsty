@@ -358,7 +358,7 @@ impl Model {
         self.sticky.remap(&moves.remap);
         self.remap_peek(&moves.remap);
         self.remap_pointer(&moves.remap);
-        self.remap_last_visual(&moves);
+        self.remap_places(&moves);
         self.land_prompt(&old);
         self.remap_drafts(&moves);
         if let Some(w) = wrote {

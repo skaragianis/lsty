@@ -38,6 +38,7 @@ mod hints;
 mod history;
 mod hit;
 mod insert;
+mod jumps;
 mod layout;
 mod line;
 mod live;
@@ -113,6 +114,8 @@ mod hints_tests;
 mod history_tests;
 #[cfg(test)]
 mod insert_tests;
+#[cfg(test)]
+mod jumps_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]
