@@ -119,7 +119,7 @@ const CASES: &[Row] = &[
         "reorder",
         &[&["reorder", "1", "3"], &["reorder", "4", "--before", "1"]],
     ),
-    ("archive", &[&["archive"]]),
+    ("archive", &[&["archive"], &["archive", "1,2"]]),
     ("report", &[&["report"]]),
     ("deduplicate", &[&["deduplicate"]]),
     (
@@ -348,7 +348,7 @@ const USAGE: &[(&[&str], &str)] = &[
         "usage: lsty dep REFS on REFS",
     ),
     (&["undep", "1"], "usage: lsty undep REFS on REFS"),
-    (&["archive", "now"], "archive takes no arguments"),
+    (&["archive", "now"], "\"now\" is not a reference"),
     (&["deduplicate", "x"], "deduplicate takes no arguments"),
     (&["do"], "usage: lsty do REFS\u{2026}"),
     (&["start", ","], "usage: lsty start REFS\u{2026}"),

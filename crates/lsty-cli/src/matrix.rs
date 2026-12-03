@@ -341,11 +341,15 @@ pub(crate) const MATRIX: &[Row] = &[
     },
     Row {
         command: "archive",
-        agent_ref: "\u{2014}",
+        agent_ref: "id:, or none",
         retry: retry(RetryKind::NoOp),
         checks: &[],
         files: TODO_AND_DONE,
-        effects: &["removes blank lines of the todo file; renumbers the rest"],
+        effects: &[
+            "without refs removes blank lines of the todo file; renumbers the rest",
+            "with refs moves only the done ones named; blank lines stay",
+            "a named task already archived is passed over",
+        ],
         renumbers: true,
         changes: false,
     },

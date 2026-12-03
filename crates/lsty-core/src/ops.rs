@@ -51,7 +51,7 @@ mod undo;
 mod undo_apply;
 
 pub use add::{AddParams, IdChoice, Place, add};
-pub use archive::archive;
+pub use archive::{archive, archive_named};
 pub use del::del;
 pub use dep::{dep, undep};
 pub use due::due;
