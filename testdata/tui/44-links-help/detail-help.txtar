@@ -52,8 +52,8 @@ a
 │ │    P  Paste above the cursor                                                                                               │ │
 │ │    J , <A-Down>  Move the task down                                                                                        │ │
 │ │    K , <A-Up>  Move the task up                                                                                            │ │
-│ │    <C-a> , <Right>  Raise the priority                                                                                     │ │
-│ │    <C-x> , <Left>  Lower the priority                                                                                      │ │
+│ │    <C-a>  Raise the priority                                                                                               │ │
+│ │    <C-x>  Lower the priority                                                                                               │ │
 │ │    gd  Set the due date                                                                                                    │ │
 │ │    gD  Set the due date to today                                                                                           │ │
 │ │    gt  Add a tag                                                                                                           │ │
