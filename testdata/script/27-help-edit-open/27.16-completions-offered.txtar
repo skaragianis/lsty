@@ -75,6 +75,9 @@ check lsty add '"\"+al'
 check lsty --file my\\ tasks.txt add +
 check lsty command ad
 check lsty command command ad
+check lsty command com
+check lsty command command add --pr
+check lsty command +
 check lsty -dcf
 check lsty -fd cf
 check lsty -dem
@@ -164,7 +167,7 @@ fi
 -- bash.want --
 lsty -d ../cfg add + => +beta
 lsty -d../cfg add + => +beta
-lsty command -d ../cfg add + => +beta
+lsty command -d ../cfg add + => 
  lsty ls --so => --sort
 lsty ad => add addm
 lsty ls => ls lsa lsp lsc lsprj
@@ -178,7 +181,10 @@ lsty add \"+al =>
 lsty add "\"+al => 
 lsty --file my\ tasks.txt add + => +gamma
 lsty command ad => add addm
-lsty command command ad => add addm
+lsty command command ad => 
+lsty command com => completions
+lsty command command add --pr => 
+lsty command + => 
 lsty -dcf => -dcfg
 lsty -fd cf => cfg
 lsty -dem => -dempty/
@@ -198,7 +204,7 @@ lsty command --file other.txt add + => +beta
 lsty --color= => auto always never
 lsty command --fi => --file
 lsty --file other.txt command add + => +beta
-lsty command --file other.txt command add + => +beta
+lsty command --file other.txt command add + => 
 lsty add --file other.txt + => +beta
 lsty --file "bs\\x.txt" add + => +delta
 lsty --file "bs\x.txt" add + => +delta

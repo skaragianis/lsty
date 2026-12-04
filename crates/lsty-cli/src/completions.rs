@@ -324,14 +324,6 @@ fn read_line(
     let program = aliased.into_iter().skip(lead).skip_while(wrapper);
     let rest = program.skip(1).map(|t| t.0);
     let mut tokens: Vec<String> = rest.chain(typed).collect();
-    // `command` hides the command after it; the options before the
-    // command word are the same
-    while let Some((n, c)) = (1..=tokens.len())
-        .find_map(|n| Some((n, parse(&tokens[..n]).0.command?)))
-        && c.name == COMMAND
-    {
-        tokens.remove(n - 1);
-    }
     tokens.push(current.to_owned());
     Line {
         parsed: parse(&tokens).0,
@@ -355,7 +347,8 @@ enum Word<'a> {
     /// Projects or contexts, after the text in front.
     Name(Names, &'a str),
     Flag,
-    Command,
+    /// The commands; `false` leaves out `command`.
+    Command(bool),
     Text,
 }
 
@@ -377,10 +370,15 @@ fn word<'a>(current: &'a str, line: &Parsed) -> Word<'a> {
         }
         Last::Config(n) => Word::Files(&current[..n]),
         Last::Flag => Word::Flag,
-        Last::Word if line.command.is_none() || line.args.is_empty() => {
-            name("", current).unwrap_or(Word::Command)
-        }
-        Last::Word => name("", current).unwrap_or(Word::Text),
+        Last::Word => match (line.command, line.args.len()) {
+            (None, _) | (_, 0) => {
+                name("", current).unwrap_or(Word::Command(true))
+            }
+            // after `command` only a built-in other than itself, then nothing
+            (Some(c), 1) if c.name == COMMAND => Word::Command(false),
+            (Some(c), _) if c.name == COMMAND => Word::Text,
+            _ => name("", current).unwrap_or(Word::Text),
+        },
         Last::Text | Last::Opt(..) => Word::Text,
     }
 }
@@ -415,22 +413,24 @@ fn options(line: &Parsed) -> Rows {
 /// What to offer for the word under the cursor, the last of `line`. With
 /// `filter`, only the rows that start with that word.
 fn offers(env: &Env<'_>, line: &Line, current: &str, filter: bool) -> Rows {
-    let mut rows =
-        match word(current, &line.parsed) {
-            Word::Files(pre) => return vec![format!("{FILES}\t{pre}").into()],
-            Word::Fixed(words, pre) => {
-                words.iter().map(|w| format!("{pre}{w}").into()).collect()
-            }
-            Word::Name(names, pre) => names_of(env, line, names)
-                .into_iter()
-                .map(|n| [pre.as_bytes(), &n].concat())
-                .collect(),
-            Word::Flag => options(&line.parsed),
-            Word::Command => described(COMMANDS.iter().flat_map(|c| {
+    let mut rows = match word(current, &line.parsed) {
+        Word::Files(pre) => return vec![format!("{FILES}\t{pre}").into()],
+        Word::Fixed(words, pre) => {
+            words.iter().map(|w| format!("{pre}{w}").into()).collect()
+        }
+        Word::Name(names, pre) => names_of(env, line, names)
+            .into_iter()
+            .map(|n| [pre.as_bytes(), &n].concat())
+            .collect(),
+        Word::Flag => options(&line.parsed),
+        Word::Command(all) => {
+            let rows = COMMANDS.iter().filter(|c| all || c.name != COMMAND);
+            described(rows.flat_map(|c| {
                 c.names().map(|name| (name.to_owned(), c.about))
-            })),
-            Word::Text => Rows::new(),
-        };
+            }))
+        }
+        Word::Text => Rows::new(),
+    };
     if filter {
         rows.retain(|r| r.starts_with(current.as_bytes()));
     }
