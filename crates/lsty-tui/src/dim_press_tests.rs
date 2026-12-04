@@ -14,6 +14,7 @@ use lsty_core::{
     keys::{Action, Mode},
 };
 use lsty_scripttest::holds;
+use ratatui::{buffer::Buffer, layout::Rect};
 use tempfile::TempDir;
 
 use crate::{
@@ -26,7 +27,7 @@ use crate::{
     msg::{Cmd, Msg},
     test_util::{
         Board, alone, cursor_text, deps, files, held_lock, hint_is, keys,
-        screen, started, todo_of, workdir,
+        started, todo_of, workdir,
     },
 };
 
@@ -353,13 +354,15 @@ fn a_refused_press_does_not_wait_for_a_held_lock() {
 }
 
 /// All a press can change, but for what it says, taken off before this.
-type Seen = ([Vec<u8>; 2], Vec<String>, Focus, Mode, String, bool, usize);
+type Seen = ([Vec<u8>; 2], Buffer, Focus, Mode, String, bool, usize);
 
 fn seen(dir: &Path, model: &Model, size: (u16, u16), opened: usize) -> Seen {
     let field = model.edit.is_some() || model.line.is_some();
+    let mut drawn = Buffer::empty(Rect::new(0, 0, size.0, size.1));
+    model.draw(&mut drawn);
     (
         files(dir),
-        screen(model, size.0, size.1),
+        drawn,
         model.focus,
         model.key_mode(),
         format!("{:?}", model.clip),
@@ -417,13 +420,15 @@ fn the_panels() -> Vec<Place> {
     ]
 }
 
-/// A model of `place` with `action` bound to `<F9>` in every mode.
-fn walked(place: &Place, action: Action) -> (TempDir, Model, Rc<Cell<usize>>) {
+/// Actions that have no default key, by mode.
+const UNBOUND: &str = "[normal]\nstop = [\"<F9>\"]\n[detail]\n\
+    cycle_sort = [\"<F10>\"]\n\
+    enter_visual = [\"<F11>\"]\nfocus_right = [\"<F12>\"]\n";
+
+/// A model of `place`, and the folder it is of.
+fn walked(place: &Place) -> (TempDir, Model, Rc<Cell<usize>>) {
     let (config, width, todo, first) = place.clone();
-    let toml = Mode::ALL.iter().fold(String::new(), |toml, mode| {
-        format!("{toml}[{}]\n{action} = [\"<F9>\"]\n", mode.as_str())
-    });
-    let dir = bound(todo, &toml);
+    let dir = bound(todo, UNBOUND);
     let opened = Rc::new(Cell::new(0));
     let runs = Rc::clone(&opened);
     let deps = Deps {
@@ -440,19 +445,18 @@ fn walked(place: &Place, action: Action) -> (TempDir, Model, Rc<Cell<usize>>) {
     (dir, model, opened)
 }
 
-/// Each action as its hint would show over `place`, pressed, with what it
-/// did. `None` for an action that has no key where the place is.
+/// Each action as its hint would show over `place`, pressed by its first
+/// key, with what it did. `None` for an action that has no key where the
+/// place is.
 fn walk(place: &Place, action: Action) -> Option<(bool, bool, bool)> {
-    let (dir, mut model, opened) = walked(place, action);
-    let mode = model.key_mode();
-    if !model.deps.keys.keys(mode, action).contains(&"<F9>") {
-        return None;
-    }
+    let (dir, mut model, opened) = walked(place);
+    let key =
+        (*model.deps.keys.keys(model.key_mode(), action).first()?).to_owned();
     let size = (place.1, 24);
     let is_dim = dim(model.answers()(action));
     model.message.put(None);
     let before = seen(dir.path(), &model, size, opened.get());
-    let cmds = keys(&mut model, "<F9>");
+    let cmds = keys(&mut model, &key);
     let said = model.message.text().is_some();
     model.message.put(None);
     let after = seen(dir.path(), &model, size, opened.get());
@@ -500,7 +504,7 @@ fn on_an_empty_list_a_key_is_dim_when_it_does_nothing() {
             }
         }
     }
-    assert!(pressed > 600, "{pressed}");
+    assert!(pressed > 720, "{pressed}");
     assert_eq!(wrong, Vec::<String>::new());
 }
 
