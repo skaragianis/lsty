@@ -428,7 +428,7 @@ const DEDUP: &[DedupRow] = &[
         "22.28",
         "A\nB\nA\nC\nA\n",
         "A\nB\n\nC\n\n",
-        &["removed 2 duplicates"],
+        &["removed 2 duplicate tasks"],
         false,
     ),
     (
@@ -449,14 +449,14 @@ const DEDUP: &[DedupRow] = &[
         "22.31",
         "A id:k\nA id:k\nB dep:k\n",
         "A id:k\n\nB dep:k\n",
-        &["removed 1 duplicate"],
+        &["removed 1 duplicate task"],
         false,
     ),
     (
         "22.33",
         "A\n\n\nA\n",
         "A\n\n\n\n",
-        &["removed 1 duplicate"],
+        &["removed 1 duplicate task"],
         false,
     ),
 ];

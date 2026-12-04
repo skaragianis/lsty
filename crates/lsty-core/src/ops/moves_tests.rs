@@ -213,7 +213,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         refs: "1,2,4,5,2",
         want_todo: "A\n\n\n\nD\n",
         want_done: Some("x 2026-09-01 Z\nx 2026-09-28 B\nx 2026-09-27 C\n"),
-        msgs: &["archived 2 tasks to done.txt", "2 not done"],
+        msgs: &["archived 2 tasks to done.txt", "2 tasks not done"],
         ..BASE
     },
     Case {
@@ -226,8 +226,8 @@ const ARCHIVE_ROWS: &[Case] = &[
         want_done: Some("x 2026-09-01 Z\nx 2026-09-28 B\n"),
         msgs: &[
             "archived 1 task to done.txt",
-            "1 not done",
-            "1 already archived",
+            "1 task not done",
+            "1 task already archived",
         ],
         ..BASE
     },
@@ -239,7 +239,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         refs: "1",
         want_todo: "A\n",
         want_done: Some("x 2026-09-01 Z\n"),
-        msgs: &["nothing to archive", "1 not done"],
+        msgs: &["nothing to archive", "1 task not done"],
         no_op: true,
         ..BASE
     },

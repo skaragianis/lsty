@@ -4,7 +4,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use super::{
-    counted, env::Env, refs::Target, result::Outcome, run::run, tx::Tx,
+    counted, env::Env, refs::Target, result::Outcome, run::run, tally, tx::Tx,
 };
 use crate::{
     errs::{Result, Source},
@@ -64,22 +64,7 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
         tx.say("nothing to archive");
     }
     if let Some(named) = named {
-        let past = named
-            .iter()
-            .filter(|id| {
-                tx.snap
-                    .task(**id)
-                    .is_some_and(|t| t.source() == Source::Done)
-            })
-            .count();
-        for (n, what) in [
-            (named.len() - past - moved, "not done"),
-            (past, "already archived"),
-        ] {
-            if n > 0 {
-                tx.say(format!("{n} {what}"));
-            }
-        }
+        say_ignored(tx, named, moved);
     }
     if blanks > 0 {
         tx.did(format!("removed {}", counted(blanks, "blank line")));
@@ -88,6 +73,23 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
         tx.say_interrupted(&id);
     }
     Ok(())
+}
+
+/// Says how many of the `named` tasks were left alone, and why, after
+/// `moved` of them went to the done file.
+fn say_ignored(tx: &mut Tx, named: &HashSet<TaskId>, moved: usize) {
+    let in_done = |id: &&TaskId| {
+        let task = tx.snap.task(**id);
+        task.is_some_and(|t| t.source() == Source::Done)
+    };
+    let past = named.iter().filter(in_done).count();
+    let ignored = tally(&[
+        (named.len() - past - moved, "not done"),
+        (past, "already archived"),
+    ]);
+    for said in ignored {
+        tx.say(said);
+    }
 }
 
 /// How many lines moved, and the ids of those that went over a copy.
