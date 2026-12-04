@@ -316,12 +316,16 @@ fn read_line(
     let var = |(w, name): &Tok| {
         name.map(|n| (w[..n].to_owned(), w[n + 1..].to_owned()))
     };
-    let set: Vec<Var> = aliased.iter().map_while(var).collect();
-    let lead = set.len();
+    // the words that run the program, `command lsty` or `env NAME=x lsty`,
+    // are not its arguments
+    let lead = |t: &Tok| t.1.is_some() || t.0 == "command" || t.0 == "env";
+    let set: Vec<Var> = aliased
+        .iter()
+        .take_while(|t| lead(t))
+        .filter_map(var)
+        .collect();
     let typed = before.iter().cloned();
-    // the words that run the program, `command lsty`, are not its arguments
-    let wrapper = |t: &Tok| t.0 == "command";
-    let program = aliased.into_iter().skip(lead).skip_while(wrapper);
+    let program = aliased.into_iter().skip_while(lead);
     let rest = program.skip(1).map(|t| t.0);
     let mut tokens: Vec<String> = rest.chain(typed).collect();
     tokens.push(current.to_owned());
@@ -356,30 +360,46 @@ enum Word<'a> {
 /// value of an option or of `-d` (a file), else a name, an option, a
 /// command or text.
 fn word<'a>(current: &'a str, line: &Parsed) -> Word<'a> {
-    let value = |opt, n: usize| {
-        let (pre, rest) = current.split_at(n);
-        match (opt, values(opt)) {
-            (Opt::File, _) => Word::Files(pre),
-            (_, Some(words)) => Word::Fixed(words, pre),
-            _ => name(pre, rest).unwrap_or(Word::Text),
-        }
-    };
     match line.last {
+        Last::Flag | Last::Opt(..) if past_first_word(current, line) => {
+            Word::Text
+        }
         Last::Opt(opt, n) if line.command.is_none_or(|c| c.takes(opt)) => {
-            value(opt, n)
+            value(current, opt, n)
         }
         Last::Config(n) => Word::Files(&current[..n]),
         Last::Flag => Word::Flag,
-        Last::Word => match (line.command, line.args.len()) {
-            (None, _) | (_, 0) => {
-                name("", current).unwrap_or(Word::Command(true))
-            }
-            // after `command` only a built-in other than itself, then nothing
-            (Some(c), 1) if c.name == COMMAND => Word::Command(false),
-            (Some(c), _) if c.name == COMMAND => Word::Text,
-            _ => name("", current).unwrap_or(Word::Text),
-        },
+        Last::Word => after_word(current, line),
         Last::Text | Last::Opt(..) => Word::Text,
+    }
+}
+
+/// Whether the line is past a first word that is no command, or no built-in
+/// after `command`: lsty refuses it. A lone `-` is a word.
+fn past_first_word(current: &str, line: &Parsed) -> bool {
+    line.command.is_none_or(|c| c.name == COMMAND)
+        && line.args.len() > usize::from(current == "-")
+}
+
+/// The word that is the value of the option `opt`, after its first `n`
+/// bytes of text that are not part of it.
+fn value(current: &str, opt: Opt, n: usize) -> Word<'_> {
+    let (pre, rest) = current.split_at(n);
+    match (opt, values(opt)) {
+        (Opt::File, _) => Word::Files(pre),
+        (_, Some(words)) => Word::Fixed(words, pre),
+        _ => name(pre, rest).unwrap_or(Word::Text),
+    }
+}
+
+/// A plain word: a command, text or a name, by how many words are before.
+fn after_word<'a>(current: &'a str, line: &Parsed) -> Word<'a> {
+    match (line.command, line.args.len()) {
+        (None, 1) | (Some(_), 0) => Word::Command(true),
+        // after `command` only a built-in other than itself, then nothing
+        (Some(c), 1) if c.name == COMMAND => Word::Command(false),
+        (c, _) if c.is_none_or(|c| c.name == COMMAND) => Word::Text,
+        _ => name("", current).unwrap_or(Word::Text),
     }
 }
 

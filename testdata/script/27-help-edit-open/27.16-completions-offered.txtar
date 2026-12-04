@@ -74,6 +74,14 @@ check lsty add '\"+al'
 check lsty add '"\"+al'
 check lsty --file my\\ tasks.txt add +
 check lsty command ad
+check lsty xyz ad
+check lsty xyz --fi
+check lsty xyz --file ot
+check lsty xyz --sort=d
+check lsty command ad --
+check lsty -
+check lsty +
+check lsty @
 check lsty command command ad
 check lsty command com
 check lsty command command add --pr
@@ -161,8 +169,9 @@ if ((BASH_VERSINFO[0] > 3)); then
     BASH_ALIASES[u]='TODO_FILE="~/h.txt" lsty'
     BASH_ALIASES[n]='""TODO_FILE=~/h.txt lsty'
     BASH_ALIASES[l]='command lsty'
+    BASH_ALIASES[e]='env TODO_FILE=other.txt lsty'
     BASH_ALIASES[m]='\TODO_FILE=~/h.txt lsty'
-    { check v add +; check u add +; check s add +; (cd empty && check o add +); check p add +; check n add +; check m add +; check l ls --so; check w add +; check t add +; check r add +; check q add --pr; check k --pr; } > alias.got
+    { check v add +; check u add +; check s add +; (cd empty && check o add +); check p add +; check n add +; check m add +; check e add +; check l ls --so; check w add +; check t add +; check r add +; check q add --pr; check k --pr; } > alias.got
 fi
 -- bash.want --
 lsty -d ../cfg add + => +beta
@@ -181,6 +190,14 @@ lsty add \"+al =>
 lsty add "\"+al => 
 lsty --file my\ tasks.txt add + => +gamma
 lsty command ad => add addm
+lsty xyz ad => 
+lsty xyz --fi => 
+lsty xyz --file ot => 
+lsty xyz --sort=d => 
+lsty command ad -- => 
+lsty - => --color --file --help --no-config --version -d
+lsty + => 
+lsty @ => 
 lsty command command ad => 
 lsty command com => completions
 lsty command command add --pr => 
@@ -267,8 +284,9 @@ u add + =>
 s add + => +atilde
 o add + => +homedir
 p add + => 
-n add + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
-m add + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
+n add + => 
+m add + => 
+e add + => +beta
 l ls --so => --sort
 w add + => +gamma
 t add + => +beta
