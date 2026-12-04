@@ -274,7 +274,10 @@ pub fn deduplicate(env: &Env<'_>) -> Result<Outcome> {
         if repeats.is_empty() {
             tx.say("no duplicates");
         } else {
-            tx.did(format!("removed {}", counted(repeats.len(), "duplicate")));
+            tx.did(format!(
+                "removed {}",
+                counted(repeats.len(), "duplicate task")
+            ));
         }
         Ok(())
     })
