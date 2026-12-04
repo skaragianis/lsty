@@ -11,8 +11,7 @@ use crate::{
     parse::{Opt, needs, usage},
 };
 
-/// The references of `args`: each argument is a comma list, and commas
-/// at its ends (`3,` of `3, 5`) and empty arguments are skipped.
+/// The references of `args`: each argument is a comma list.
 ///
 /// # Errors
 ///
@@ -20,10 +19,7 @@ use crate::{
 pub(crate) fn ref_list(args: &[String]) -> Result<Vec<Target>> {
     let mut targets = Vec::new();
     for arg in args {
-        let arg = arg.trim_matches(',');
-        if !arg.is_empty() {
-            targets.extend(parse_refs(arg)?);
-        }
+        targets.extend(parse_refs(arg)?);
     }
     Ok(targets)
 }

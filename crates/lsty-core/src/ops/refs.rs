@@ -195,15 +195,29 @@ impl Target {
     }
 }
 
-/// Reads a comma list of references: `12`, `id:k3f9` or `done:12`.
+/// Reads a comma list of references: `12`, `id:k3f9` or `done:12`. Commas at
+/// its ends (`3,` of `3, 5`) are skipped, so a word of only commas, or none,
+/// is no references; an empty item inside is no reference.
 pub fn parse_refs(arg: &str) -> Result<Vec<Target>> {
-    arg.split(',').map(parse_ref).collect()
+    let list = arg.trim_matches(',');
+    if list.is_empty() {
+        return Ok(Vec::new());
+    }
+    list.split(',').map(parse_ref).collect()
+}
+
+/// [`parse_refs`] of a word that must name a task.
+pub fn parse_some(arg: &str) -> Result<Vec<Target>> {
+    let refs = parse_refs(arg)?;
+    let none =
+        Error::new(Code::Usage, "missing argument").with_hint(HELP_HINT);
+    if refs.is_empty() { Err(none) } else { Ok(refs) }
 }
 
 /// Reads the one reference a command takes; a comma list is a usage
 /// error.
 pub fn parse_one(command: &str, arg: &str) -> Result<Target> {
-    let [only] = <[Target; 1]>::try_from(parse_refs(arg)?).map_err(|_| {
+    let [only] = <[Target; 1]>::try_from(parse_some(arg)?).map_err(|_| {
         Error::new(Code::Usage, format!("{command} takes one reference"))
             .with_hint(HELP_HINT)
     })?;

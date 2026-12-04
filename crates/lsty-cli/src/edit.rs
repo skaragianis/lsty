@@ -4,7 +4,7 @@
 
 use lsty_core::{
     errs::Result,
-    ops::{self, PriPair, parse_refs},
+    ops::{self, PriPair, parse_some},
 };
 
 use crate::{
@@ -29,7 +29,7 @@ pub(crate) fn pri(call: &Call<'_>) -> Result<Written> {
                 return Err(needs());
             };
             for [refs, letter] in chunks {
-                for target in parse_refs(refs)? {
+                for target in parse_some(refs)? {
                     pairs.push((target, letter));
                 }
             }

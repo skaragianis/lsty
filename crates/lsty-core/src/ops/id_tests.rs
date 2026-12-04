@@ -69,6 +69,9 @@ fn parses_lists_in_order() {
         .collect();
     assert_eq!(nrs, [3, 5, 8]);
     assert_eq!(refs("id:k3f9,id:a1b2").len(), 2);
+    // commas at the ends are skipped
+    assert_eq!(refs(",3,5,").len(), 2);
+    assert!(refs(",").is_empty() && refs("").is_empty());
     let mixed = refs("3,id:k3f9,done:2");
     assert_eq!(mixed.len(), 3);
     assert_eq!(mixed[1].id().map(Id::as_str), Some("k3f9"));
@@ -80,14 +83,12 @@ fn refuses_what_is_not_a_reference() {
     // The message names the element that is wrong.
     let bad = [
         ("3,,5", ""),
-        ("3,", ""),
         ("-3", "-3"),
         ("abc", "abc"),
         ("ID:k3f9", "ID:k3f9"),
         ("done:", "done:"),
         ("id:", "id:"),
         ("3 5", "3 5"),
-        ("", ""),
     ];
     for (arg, element) in bad {
         let err = parse_refs(arg).unwrap_err();
