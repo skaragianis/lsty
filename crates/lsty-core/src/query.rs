@@ -19,7 +19,7 @@ mod parse;
 mod word;
 
 pub use atom::{split_sigil, state_words, write_name};
-pub use builtin::{DOING, Names};
+pub use builtin::{DOING_FILTER, Names};
 pub use model::{Category, Context, Query};
 pub(crate) use word::contains;
 pub use word::is_upper;

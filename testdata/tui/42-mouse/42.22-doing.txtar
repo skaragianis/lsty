@@ -1,0 +1,48 @@
+size 130 7
+start
+clickon "▶ 3 doing"
+frame frame
+bg frame-bg
+clickon "▶ 3 doing"
+keys <Esc>
+frame back
+-- config.toml --
+show_sidebar = false
+show_detail = false
+start_filter = "Today"
+hidden_tasks = ["later", "blocked"]
+[filters]
+Doing = "+work"
+-- todo.txt --
+A +work @phone
+B +home file:notes.md
+C +work.acme id:cc
+D
+E
+F started:2026-09-29T0900Z
+G started:2026-09-29T0900Z t:2099-01-01
+H started:2026-09-29T0900Z dep:cc
+-- frame --
+┌[1]─is:doing────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  1 ▷ F                                                                                                                      0m │
+│  1 ▷ G t:2099-01-01                                                                                                         0m │
+│  2 ⧗ H dep:cc                                                                                                               0m │
+│                                                                                                                                │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  ▶ 3 doing  n new  x done  t stop  T wont  gD today  dd delete  u undo  / search  ? help              1|3  9.9.9
+-- frame-bg --
+..................................................................................................................................
+.uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu.
+..................................................................................................................................
+..................................................................................................................................
+..................................................................................................................................
+..................................................................................................................................
+GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG
+-- back --
+┌[1]─due:today|completed:today───────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ nothing matches                                                                                                                │
+│                                                                                                                                │
+│                                                                                                                                │
+│                                                                                                                                │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  ▶ 3 doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help             0|0  9.9.9

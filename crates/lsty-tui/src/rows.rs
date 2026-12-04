@@ -160,18 +160,18 @@ impl Shows {
     }
 
     /// Whether the switches let `task` into the view. A category in
-    /// `asked` is shown whatever its switch says.
+    /// `asked` is shown whatever its switch says, and a doing task whatever
+    /// the Later and Blocked switches say.
     pub(crate) fn holds(self, task: &Task, asked: &[Category]) -> bool {
         let on = |flag: bool, cat: Category, member: bool| {
             !member || flag || asked.contains(&cat)
         };
-        // the done switch is for the todo file; the archive has its own
-        let done =
-            task.state() == State::Done && task.source() != Source::Done;
+        let done = done_in_todo(task);
+        let doing = task.state() == State::Doing;
         self.lists(task, asked.contains(&Category::Archived))
             && on(self.done, Category::Done, done)
-            && on(self.later, Category::Later, task.later())
-            && on(self.blocked, Category::Blocked, task.blocked())
+            && on(self.later, Category::Later, !doing && task.later())
+            && on(self.blocked, Category::Blocked, !doing && task.blocked())
     }
 
     /// Switches `what` the other way.
@@ -184,6 +184,12 @@ impl Shows {
         };
         *flag = !*flag;
     }
+}
+
+/// Whether `task` is a done task of the todo file: the done switch is for
+/// it, and the archive has its own.
+fn done_in_todo(task: &Task) -> bool {
+    task.state() == State::Done && task.source() != Source::Done
 }
 
 /// The rows of the tasks that `scope` lets in, and of the sticky ones,
