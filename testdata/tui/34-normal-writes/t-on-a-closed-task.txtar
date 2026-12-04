@@ -103,7 +103,7 @@ x 2026-09-01 Decided wontdo:true
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  Plain is done — x reopens it  sort(manual)  ▶ 1 in doing  n new  x reopen            2|3  9.9.9
+ N  Plain is done — x reopens it  sort(manual)  ▶ 1 doing  n new  x reopen  gD today     2|3  9.9.9
 -- started-file --
 Open started:2026-09-29T0900Z
 x 2026-09-01 Plain

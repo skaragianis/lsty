@@ -51,4 +51,4 @@ show_detail = false
 │ No project  ││                                                               │
 │ Won't do    ││                                                               │
 └─────────────┘└───────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  n new  x done  t stop  T wont       1|12  9.9.9
+ N  sort(manual)  ▶ 1 doing  n new  x done  t stop  T wont          1|12  9.9.9

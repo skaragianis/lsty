@@ -30,7 +30,7 @@ pub(crate) enum Kind {
     Toggle,
     /// A chip of the top border.
     Chip,
-    /// The `in doing` part of the status line.
+    /// The `doing` part of the status line.
     Doing,
     /// A place in the field of INSERT mode.
     Field,

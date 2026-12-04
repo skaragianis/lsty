@@ -250,7 +250,7 @@ fn the_help_lists_mouse_lines_only_while_the_mouse_is_on() {
 fn the_help_names_the_doing_filter_by_its_marker() {
     let dir = workdir("");
     let help = Help::new(&deps(dir.path(), alone()).keys, true);
-    let want = format!("click {MARKER_DOING} in doing");
+    let want = format!("click {MARKER_DOING} doing");
     assert!(help.listing().iter().any(|e| e.3.starts_with(&want)));
 }
 

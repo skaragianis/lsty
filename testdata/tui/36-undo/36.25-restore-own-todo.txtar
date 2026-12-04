@@ -25,7 +25,7 @@ Old task started:2026-09-29T0900Z owner:agent1
 │                                                                    │
 │                                                                    │
 └────────────────────────────────────────────────────────────────────┘
- N  can't undo: the list changed — look again  sort(manual)
+ N  can't undo: the list changed — look again  sort(manual)  ▶ 1 doing
 -- refused-todo --
 Buy
 Old task started:2026-09-29T0900Z owner:agent1

@@ -2,7 +2,7 @@ size 60 10
 start
 write todo.txt next
 tick 50ms
-status ▶ 3 in doing
+status ▶ 3 doing
 frame after
 -- config.toml --
 show_sidebar = false
@@ -29,4 +29,4 @@ E +p
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 3 in doing  n new  x done    1|5  9.9.9
+ N  sort(manual)  ▶ 3 doing  n new  x done       1|5  9.9.9

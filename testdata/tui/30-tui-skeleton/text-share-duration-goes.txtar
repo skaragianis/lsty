@@ -17,7 +17,7 @@ E......................................E
 E......................................E
 E......................................E
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-NNN.mmmmmmmmmmmm..gggggggggggg....NNNNN.
+NNN.mmmmmmmmmmmm..ggggggggg.......NNNNN.
 -- duration-gone --
 ┌[1]─"~/todo.txt"──────────────────────┐
 │  1 ▶ (B) Pre… @phone +work  tomorrow │
@@ -26,4 +26,4 @@ NNN.mmmmmmmmmmmm..gggggggggggg....NNNNN.
 │                                      │
 │                                      │
 └──────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing     1|2
+ N  sort(manual)  ▶ 1 doing        1|2

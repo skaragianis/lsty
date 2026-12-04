@@ -57,7 +57,7 @@ Other +outside
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  put back as it was  n new  x done  t stop  T wont        1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  put back as it was  n new  x done  t stop  T wont           1|2  9.9.9
 -- message-outlives-the-window --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   Call                                                                                        │
@@ -73,4 +73,4 @@ Other +outside
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  1 started  n new  x done  t stop  T wont  gD today       1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  1 started  n new  x done  t stop  T wont  gD today          1|2  9.9.9
