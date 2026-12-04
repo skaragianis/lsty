@@ -58,6 +58,7 @@ const ESC: &str = "$`\"\\\n";
 /// removed, and the word still open at its end, if any. A backslash
 /// escapes any character outside quotes, but inside double quotes only
 /// those that `"` leaves special, and not at all inside single quotes;
+/// inside `$'…'` the escapes bash decodes are decoded, and `$"` is `"`;
 /// a backslash and newline vanish outside single quotes. A
 /// `~` the shell would expand, at the start of a word or after the `=` of
 /// `NAME=`, becomes `home`.
@@ -92,6 +93,11 @@ fn lex(text: &str, home: Option<&str>) -> (Vec<Tok>, Option<Tok>) {
                 (quote, false, Some(c))
             }
             (None | Some('"'), false, '\\') => (quote, true, None),
+            (Some('$'), _, c) | (None, false, c @ '$') => {
+                let (quote, kept, used) = dollar(quote, c, rest);
+                chars = rest[used..].chars();
+                (quote, false, kept)
+            }
             (None, false, '"' | '\'') => (Some(c), false, None),
             (Some(q), false, c) if c == q => (None, false, None),
             (_, _, c) => (quote, false, Some(c)),
@@ -104,11 +110,64 @@ fn lex(text: &str, home: Option<&str>) -> (Vec<Tok>, Option<Tok>) {
     (words, open.map(|w| expand(home, w, mark, cut)))
 }
 
+/// What a `$` that may open `$'…'`, or a character inside it, does to the
+/// quote: the quote after it, the character the word gains, and how many
+/// characters after it were read as well.
+fn dollar(
+    quote: Option<char>,
+    c: char,
+    rest: &str,
+) -> (Option<char>, Option<char>, usize) {
+    match (quote, c, ansi(rest)) {
+        (None, ..) if rest.starts_with('\'') => (Some('$'), None, 1),
+        (None, ..) if rest.starts_with('"') => (None, None, 0),
+        (Some(_), '\\', Some((c, used))) => (quote, Some(c), used),
+        (Some(_), '\'', _) => (None, None, 0),
+        _ => (quote, Some(c), 0),
+    }
+}
+
+/// The escapes of `$'…'` a name plausibly holds; others stay as written.
+const ANSI: [(char, char); 13] = [
+    ('a', '\x07'),
+    ('b', '\x08'),
+    ('e', '\x1b'),
+    ('E', '\x1b'),
+    ('f', '\x0c'),
+    ('n', '\n'),
+    ('r', '\r'),
+    ('t', '\t'),
+    ('v', '\x0b'),
+    ('\\', '\\'),
+    ('\'', '\''),
+    ('"', '"'),
+    ('?', '?'),
+];
+
+/// The character the escape in `rest` stands for in `$'…'`, and the bytes it
+/// read: a letter above, or `\x` and one or two hex digits of an ASCII
+/// character other than NUL.
+fn ansi(rest: &str) -> Option<(char, usize)> {
+    let hex = rest.strip_prefix('x').map_or(0, |h| {
+        h.bytes().take(2).take_while(u8::is_ascii_hexdigit).count()
+    });
+    if hex > 0 {
+        let byte = u8::from_str_radix(&rest[1..=hex], 16).ok();
+        return Some((
+            char::from(byte.filter(|b| (1..0x80).contains(b))?),
+            hex + 1,
+        ));
+    }
+    let c = rest.chars().next()?;
+    ANSI.iter().find(|e| e.0 == c).map(|e| (e.1, c.len_utf8()))
+}
+
 /// Whether `c` and the next character are a backslash and newline the
-/// shell drops: outside single quotes, and not itself escaped.
+/// shell drops: not inside single quotes or `$'…'`, and not itself escaped.
 fn continued(quote: Option<char>, escaped: bool, c: char, rest: &str) -> bool {
     let next = rest.chars().next();
-    (quote != Some('\''), escaped, c, next) == (true, false, '\\', Some('\n'))
+    let verbatim = matches!(quote, Some('\'' | '$'));
+    (verbatim, escaped, c, next) == (false, false, '\\', Some('\n'))
 }
 
 /// Whether a `~` is a whole tilde prefix: what follows it, past any
@@ -383,7 +442,9 @@ const CONFIG_ABOUT: &str = "use this config file of todo.sh";
 
 const BASH: &str = r#"_lsty() {
     local line=${COMP_LINE:0:COMP_POINT} cur=$2 als= w x q pre y
-    pre=${line%"$cur"} pre=${pre##*[[:space:]]} pre=${pre//[\\\"\']}
+    pre=${line%"$cur"} pre=${pre##*[[:space:]]}
+    [[ $pre == *\\\$[\"\']* ]] || pre=${pre//\$[\"\']}
+    pre=${pre//[\\\"\']}
     ((BASH_VERSINFO[0] > 3)) && als=${BASH_ALIASES[$1]}
     while IFS=$'\t' read -r w x; do
         if [[ $w == :files ]]; then

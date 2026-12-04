@@ -28,7 +28,9 @@ stdout '"code":"usage"'
 -- bash --
 _lsty() {
     local line=${COMP_LINE:0:COMP_POINT} cur=$2 als= w x q pre y
-    pre=${line%"$cur"} pre=${pre##*[[:space:]]} pre=${pre//[\\\"\']}
+    pre=${line%"$cur"} pre=${pre##*[[:space:]]}
+    [[ $pre == *\\\$[\"\']* ]] || pre=${pre//\$[\"\']}
+    pre=${pre//[\\\"\']}
     ((BASH_VERSINFO[0] > 3)) && als=${BASH_ALIASES[$1]}
     while IFS=$'\t' read -r w x; do
         if [[ $w == :files ]]; then
