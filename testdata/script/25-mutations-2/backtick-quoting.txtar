@@ -70,7 +70,7 @@ and
 -- ls1 --
 03 `+x` c +x
 06 `+p @c k:v due:2026-01-01 file:a.txt` e +x
--- 2 of 10 shown
+-- 2 of 10 tasks shown
 -- ls2 --
 05 `buy milk` and
--- 1 of 10 shown
+-- 1 of 10 tasks shown

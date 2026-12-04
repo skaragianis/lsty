@@ -809,7 +809,10 @@ fn text_that_is_not_utf8_is_drawn_and_raw_keeps_it() {
         .file("todo.txt", b"caf\xe9 +p\r\nplain\n")
         .var("TODO_FILE", "todo.txt");
     let ran = fake.run(&["ls", "--no-config"]);
-    assert_eq!(ran.out, "1 caf\u{fffd} +p\n2 plain\n-- 2 of 2 shown\n");
+    assert_eq!(
+        ran.out,
+        "1 caf\u{fffd} +p\n2 plain\n-- 2 of 2 tasks shown\n"
+    );
     let ran = fake.run(&["ls", "--raw", "--no-config"]);
     assert_eq!(ran.out_bytes, b"caf\xe9 +p\nplain\n");
     let ran = fake.run(&["ls", "--json", "--no-config"]);

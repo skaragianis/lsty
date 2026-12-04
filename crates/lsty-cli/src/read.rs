@@ -8,6 +8,7 @@ use std::{
 use lsty_core::{
     errs::{Result, Source, lossy, unplaced},
     list::{Snapshot, SortField, Task},
+    ops::counted,
     query::{Category, Context, Query},
     theme::Slot,
     todotxt::{Kind, Line},
@@ -218,7 +219,8 @@ fn list_tasks(
     let paint = call.paint.clone();
     let hide = call.parsed.hide;
     let numbers = call.numbers(&snap);
-    let footer = format!("-- {} of {} shown", sel.shown.len(), sel.total);
+    let total = counted(sel.total, "task");
+    let footer = format!("-- {} of {total} shown", sel.shown.len());
     let fields = if json {
         vec![Field::streamed("tasks"), Field::strs("messages", &messages)]
     } else {
