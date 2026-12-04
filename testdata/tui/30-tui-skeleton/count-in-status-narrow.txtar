@@ -21,7 +21,7 @@ Other
 │ state  todo                          │
 │ …                                    │
 └──────────────────────────────────────┘
- N 2  sort(manual)  x done   1|3  9.9.9
+ N 2  sort(manual)  n new    1|3  9.9.9
 -- detail --
 ┌[1]─"~/todo.txt"──────────────────────┐
 │  1   Blocker                       b │

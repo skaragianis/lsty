@@ -35,7 +35,7 @@ x 2026-09-02 Bare
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  Bare is archived and has no id — x reopens it first  sort(manual)  x reopen  o new   3|3  9.9.9
+ N  Bare is archived and has no id — x reopens it first  sort(manual)  n new  x reopen   3|3  9.9.9
 -- no-id-file --
 Open
 -- waiting --
@@ -48,7 +48,7 @@ Open
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  Old is archived — x reopens it  sort(manual)  x reopen  o new  a append  dd delete   2|3  9.9.9
+ N  Old is archived — x reopens it  sort(manual)  n new  x reopen  gD today  dd delete   2|3  9.9.9
 -- with-id --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   Open                                                                                        │

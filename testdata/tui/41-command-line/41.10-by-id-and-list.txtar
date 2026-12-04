@@ -28,7 +28,7 @@ E
 │  3   D                                                                                           │
 │  4   E                                                                                           │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  2 done: B  x done  t start  T wont  o new  a append  dd delete         1|5  9.9.9
+ N  sort(manual)  2 done: B  n new  x done  t start  T wont  gD today  dd delete         1|5  9.9.9
 -- id-file --
 A
 x 2026-09-29 B id:b
@@ -43,7 +43,7 @@ E
 │  2   D                                                                                           │
 │  3   E                                                                                           │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 done: A; 3 done: C  x done  t start  T wont  o new  a append         2|5  9.9.9
+ N  sort(manual)  1 done: A; 3 done: C  n new  x done  t start  T wont  gD today         2|5  9.9.9
 -- list-file --
 x 2026-09-29 A
 B id:b

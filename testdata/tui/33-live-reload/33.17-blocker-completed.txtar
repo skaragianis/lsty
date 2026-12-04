@@ -23,7 +23,7 @@ Ship +p dep:prep
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont        1|2  9.9.9
+ N  sort(manual)  n new  x done  t start         1|2  9.9.9
 -- after --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────┐
 │  1 ✓ Prepare +p                                     prep │
@@ -34,4 +34,4 @@ Ship +p dep:prep
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  sort(manual)  x reopen  o new  a append      1|2  9.9.9
+ N  sort(manual)  n new  x reopen  gD today      1|2  9.9.9

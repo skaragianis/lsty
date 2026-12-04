@@ -38,7 +38,7 @@ a
 │ │    a , A  Edit at the end of the line, before an id that ends it                                                           │ │
 │ │    I  Edit at the priority                                                                                                 │ │
 │ │    cc , S  Replace the description                                                                                         │ │
-│ │    o  Add a task below                                                                                                     │ │
+│ │    n , o  Add a task below                                                                                                 │ │
 │ │    O  Add a task above                                                                                                     │ │
 │ │    go  Add a task below that waits for this one                                                                            │ │
 │ │    gO  Add a task above that this one waits for                                                                            │ │

@@ -41,7 +41,7 @@ Sleep 2s
 # top task meanwhile.
 Type@350ms "jj"
 Sleep 800ms
-Type "o"
+Type "n"
 Sleep 500ms
 Type@40ms "Prepare launch checklist @human due:+2d"
 Enter
@@ -68,7 +68,7 @@ Sleep 1s
 Type "G"
 Type "k"
 Sleep 500ms
-Type "o"
+Type "n"
 Sleep 500ms
 Type@40ms "Read chapter 4 @stu"
 Sleep 1s

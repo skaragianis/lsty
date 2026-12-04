@@ -33,6 +33,6 @@ Buy
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 done: Buy  x reopen  o new  a append  dd delete  u undo  / search    1|1  9.9.9
+ N  sort(manual)  1 done: Buy  n new  x reopen  gD today  dd delete  u undo  / search    1|1  9.9.9
 -- b-file --
 x 2026-09-29 Buy

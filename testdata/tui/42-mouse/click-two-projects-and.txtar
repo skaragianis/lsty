@@ -43,4 +43,4 @@ E +home +work
 │ No project  ││                                                                                   │
 │ Won't do    ││                                                                                   │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  <Esc> undo filter  x done  t start  T wont  o new  a append            1|1  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            1|1  9.9.9

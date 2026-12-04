@@ -49,7 +49,7 @@ x 2026-09-01 Old task +work
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  <Esc> undo filter  x done  t stop  T wont  o new  a append  dd delete  u undo          1|1  9.9.9
+ N  sort(manual)  ▶ 1 in doing  n new  x done  t stop  T wont  gD today  dd delete  u undo  / search  ? help           1|1  9.9.9
 -- waiting --
 ┌[3]─Projects─┐┌[1]─is:blocked────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
 │ +home    0/1││  1 ⧗ Add CLI ls +spec01 dep:parser                                    1h ││ Add CLI ls +spec01 dep:parser       │
@@ -80,7 +80,7 @@ x 2026-09-01 Old task +work
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  <Esc> undo filter  x done  t stop  T wont  o new  a append  dd delete  u undo          1|1  9.9.9
+ N  sort(manual)  ▶ 1 in doing  n new  x done  t stop  T wont  gD today  dd delete  u undo  / search  ? help           1|1  9.9.9
 -- no_project --
 ┌[3]─Projects─┐┌[1]─-+────────────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
 │ +home    0/1││  1   Plan offsite                                                    sat ││ Plan offsite due:2026-10-03         │
@@ -111,4 +111,4 @@ x 2026-09-01 Old task +work
 │=No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  <Esc> undo filter  x done  t start  T wont  o new  a append  dd delete  u undo         1|1  9.9.9
+ N  sort(manual)  ▶ 1 in doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help          1|1  9.9.9

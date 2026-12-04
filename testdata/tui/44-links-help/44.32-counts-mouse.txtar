@@ -43,7 +43,7 @@ Done task
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
 │  1   (A) Call client +work                                                   │
 │ ┌ Help ────────────────────────────────────────────────────────────────────┐ │
-│ │    o  Add a task below                                                   │ │
+│ │    n , o  Add a task below                                               │ │
 │ │    O  Add a task above                                                   │ │
 │ │    go  Add a task below that waits for this one                          │ │
 │ │    gO  Add a task above that this one waits for                          │ │

@@ -28,7 +28,7 @@ D +p
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  todo.txt deleted  sort(manual)  x done       0|0  9.9.9
+ N  todo.txt deleted  sort(manual)  n new        0|0  9.9.9
 -- back --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────┐
 │  1   C +p                                                │
@@ -39,4 +39,4 @@ D +p
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont        1|2  9.9.9
+ N  sort(manual)  n new  x done  t start         1|2  9.9.9

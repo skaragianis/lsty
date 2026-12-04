@@ -23,25 +23,25 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  <Esc> undo filter  x done  t start  T wont  o new  a append            0|0  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            0|0  9.9.9
 -- no-hit-colour --
 EEEEEhhhEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
 Emmmmmmmmmmmmmmmm..................................................................................E
 E..................................................................................................E
 E..................................................................................................E
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-NNN.mmmmmmmmmmmm..kkkkk.yyyyyyyyyyy..D.DDDD..D.DDDDD..D.DDDD..k.yyy..D.DDDDDD...........NNNNN.mmmmm.
+NNN.mmmmmmmmmmmm..k.yyy..D.DDDD..D.DDDDD..D.DDDD..DD.DDDDD..DD.DDDDDD..k.yyyy...........NNNNN.mmmmm.
 -- a-repeat-says-nothing --
 ┌[1]─Zzz───────────────────────────────────────────────────────────────────────────────────────────┐
 │ nothing matches                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  <Esc> undo filter  x done  t start  T wont  o new  a append            0|0  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            0|0  9.9.9
 -- a-repeat-colour --
 EEEEEhhhEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
 Emmmmmmmmmmmmmmmm..................................................................................E
 E..................................................................................................E
 E..................................................................................................E
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-NNN.mmmmmmmmmmmm..kkkkk.yyyyyyyyyyy..D.DDDD..D.DDDDD..D.DDDD..k.yyy..D.DDDDDD...........NNNNN.mmmmm.
+NNN.mmmmmmmmmmmm..k.yyy..D.DDDD..D.DDDDD..D.DDDD..DD.DDDDD..DD.DDDDDD..k.yyyy...........NNNNN.mmmmm.

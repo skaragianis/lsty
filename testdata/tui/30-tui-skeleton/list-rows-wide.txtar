@@ -21,7 +21,7 @@ E.mm.......ttttttttttt..........................................................
 E............................................................................................................E
 E............................................................................................................E
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-NNN.mmmmmmmmmmmm..k.yyyy..k.yyyyy..k.yyyy..k.yyy..k.yyyyyy..kk.yyyyyy..D.DDDD..k.yyyyyy..k.yyyy...NNNNN.mmmmm.
+NNN.mmmmmmmmmmmm..k.yyy..k.yyyy..k.yyyyy..k.yyyy..kk.yyyyy..kk.yyyyyy..D.DDDD..k.yyyyyy..k.yyyy...NNNNN.mmmmm.
 -- frame --
 ┌[1]─"~/todo.txt"────────────────────────────────────────────────────────────────────────────────────────────┐
 │  1       Draft the quarterly planning review for the whole finance team and send it round before the board │
@@ -32,4 +32,4 @@ NNN.mmmmmmmmmmmm..k.yyyy..k.yyyyy..k.yyyy..k.yyy..k.yyyyyy..kk.yyyyyy..D.DDDD..k
 │                                                                                                            │
 │                                                                                                            │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo  / search  ? help    1|4  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help    1|4  9.9.9

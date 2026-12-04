@@ -241,7 +241,7 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "a late default the user takes is no conflict",
-        text: "[normal]\nyank = [\"<C-a>\", \"<C-x>\", \"<C-w>w\", \"<C-w>W\", \"<C-w>p\", \"<C-w>o\", \"gv\"]\n\
+        text: "[normal]\nyank = [\"<C-a>\", \"<C-x>\", \"<C-w>w\", \"<C-w>W\", \"<C-w>p\", \"<C-w>o\", \"gv\", \"n\"]\n\
                [visual]\nyank = [\"o\", \"O\", \"?\", \"<F1>\", \":\"]\n\
                [insert]\ncommit = [\"<C-g>\"]\n\
                [command]\nexecute = [\"<C-g>\"]\n\

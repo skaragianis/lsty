@@ -10,14 +10,14 @@ status x done  t stop  T wont\b
 keys v j
 status x done  <Esc> exit  t stop  T wont\b
 keys <Esc>
-status x reopen  o new
+status n new  x reopen
 keys v j
 status x reopen  <Esc> exit  d delete
 keys j
 status x reopen  <Esc> exit  d delete
 frame plain-and-wontdo
 keys <Esc>
-status x reopen  o new
+status n new  x reopen
 keys v j
 status x reopen  <Esc> exit  d delete
 frame all-wontdo
@@ -28,12 +28,12 @@ keys j
 status x reopen  <Esc> exit  d delete
 frame some-archived
 keys <Esc>
-status x reopen  o new
+status n new  x reopen
 keys v j
 status x reopen  <Esc> exit  d delete
 frame all-archived
 keys <Esc> j
-status x reopen  o new
+status n new  x reopen
 keys g g v G
 status x done  <Esc> exit  t start  T wont\b
 -- config.toml --

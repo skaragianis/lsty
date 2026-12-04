@@ -21,7 +21,7 @@ B foo
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 done: A foo; 2 done: B foo  <Esc> undo filter  x reopen  o new       1|2  9.9.9
+ N  sort(manual)  1 done: A foo; 2 done: B foo  n new  x reopen  gD today  dd delete     1|2  9.9.9
 -- a-file --
 x 2026-09-29 A foo
 H bar

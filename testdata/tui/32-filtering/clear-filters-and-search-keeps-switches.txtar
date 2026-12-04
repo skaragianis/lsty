@@ -32,7 +32,7 @@ x 2026-09-01 Old task +work
 │ [x] Archive ││ state     todo                                                                    │
 │ ─────────── ││ …                                                                                 │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  <Esc> undo filter  x done  t start  T wont  o new        1|1  9.9.9
+ N  sort(manual)  ▶ 1 in doing  n new  x done  t start  T wont  gD today  dd delete      1|1  9.9.9
 -- after --
 ┌[3]─Projects─┐┌[1]─"~/todo.txt"───────────────────────────────────────────────────────────────────┐
 │ +home    1/1││  1   (A) Call client +work @phone                                 today           │
@@ -49,4 +49,4 @@ x 2026-09-01 Old task +work
 │ [x] Archive ││ state     todo                                                                    │
 │ ─────────── ││ …                                                                                 │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  filters cleared  <Esc> undo filter  x done  t start      1|6  9.9.9
+ N  sort(manual)  ▶ 1 in doing  filters cleared  n new  x done  t start  T wont          1|6  9.9.9

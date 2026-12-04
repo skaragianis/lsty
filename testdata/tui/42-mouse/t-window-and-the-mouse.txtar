@@ -32,7 +32,7 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  2 started  x done  t stop  T wont  o new  a append       2|2  9.9.9
+ N  sort(manual)  ▶ 1 in doing  2 started  n new  x done  t stop  T wont  gD today       2|2  9.9.9
 -- clicks-end-the-window --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ▷ Call                                                                                     0m │
@@ -40,4 +40,4 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  1 started  x done  t stop  T wont  o new  a append       1|2  9.9.9
+ N  sort(manual)  ▶ 1 in doing  1 started  n new  x done  t stop  T wont  gD today       1|2  9.9.9
