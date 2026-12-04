@@ -23,9 +23,9 @@ Write the report dep:draft
 Draft id:draft
 -- want-done --
 done:1 Draft id:draft
--- 1 of 2 shown
+-- 1 of 2 tasks shown
 -- want-open --
 1 Write the report dep:draft
--- 1 of 2 shown
+-- 1 of 2 tasks shown
 -- want-next --
 1 Write the report dep:draft

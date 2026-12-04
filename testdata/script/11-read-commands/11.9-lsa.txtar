@@ -20,4 +20,4 @@ x 2026-09-01 2026-08-30 Old task +work @phone
 6 Write parser +spec01 id:parser
 7 (C) Add CLI ls +spec01 dep:parser file:docs/x%20y.pdf
 done:1 x 2026-09-01 2026-08-30 Old task +work @phone
--- 7 of 7 shown
+-- 7 of 7 tasks shown

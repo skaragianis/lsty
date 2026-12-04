@@ -67,10 +67,10 @@ exec lsty -d $WORK/lines.cfg --no-config ls
 # what was asked for; 2 and the like are as today; the environment wins
 cp todo.txt.in todo.txt
 exec lsty --human ls
-stdout '^-- 2 of 2 shown$'
+stdout '^-- 2 of 2 tasks shown$'
 env TODOTXT_VERBOSE=2
 exec lsty --human ls
-stdout '^-- 2 of 2 shown$'
+stdout '^-- 2 of 2 tasks shown$'
 ! stderr .
 env TODOTXT_VERBOSE=0
 exec lsty --human ls
@@ -224,7 +224,7 @@ exec lsty -d $WORK/quiet.cfg --human ls
 ! stdout 'shown'
 env TODOTXT_VERBOSE=1
 exec lsty -d $WORK/quiet.cfg --human ls
-stdout '^-- 3 of 3 shown$'
+stdout '^-- 3 of 3 tasks shown$'
 env TODOTXT_VERBOSE=
 exec lsty -d $WORK/loud.cfg --human ls
 ! stdout 'shown'

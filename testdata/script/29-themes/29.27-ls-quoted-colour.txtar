@@ -11,4 +11,4 @@ theme = "probe"
 Call `+work @phone` and `b` +home
 -- want --
 [91m1[m [90mCall[m [38;5;30m`+work @phone`[m [90mand[m [38;5;30m`b`[m [35m+home[m
-[91m-- 1 of 1 shown[m
+[91m-- 1 of 1 task shown[m
