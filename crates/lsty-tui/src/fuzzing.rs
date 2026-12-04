@@ -200,6 +200,7 @@ impl Side {
             was: &was,
             seen: &seen,
             way,
+            cut: aim == Some(Action::Delete),
             name: &name,
         };
         let written = self.named(&press, &before.0);
@@ -442,10 +443,10 @@ impl Side {
             let was = row.and_then(|n| press.was.get(&n));
             // The product names a task the write deleted by its row before
             // the key, any other by its row now (one no row shows, by its
-            // line).
+            // line). A count in place of `N deleted` leaves the notes.
             let gone = press.way.is_none()
                 && row.is_some()
-                && deleted(Some(body)).iter().any(|d| d == n);
+                && (press.cut || deleted(Some(body)).iter().any(|d| d == n));
             let held = |at| {
                 let to = self.follow(at);
                 to.is_empty() || to.iter().any(|&l| has(before, l))
@@ -519,6 +520,8 @@ struct Press<'a> {
     seen: &'a [(usize, usize)],
     /// Undo or redo, when the key is one.
     way: Option<Action>,
+    /// The key deletes the tasks it acts on.
+    cut: bool,
     name: &'a str,
 }
 
