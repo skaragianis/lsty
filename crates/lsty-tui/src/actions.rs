@@ -9,10 +9,7 @@ use lsty_core::{
     errs::{self, Code, Msg, Nr, Part, Source},
     keys::Action,
     list::{Claim, Snapshot, State, TaskId},
-    ops::{
-        self, ClaimOpts, DoOpts, Env, Landing, Outcome, PriPair, StartOpts,
-        Target,
-    },
+    ops::{self, ClaimOpts, DoOpts, Env, Outcome, PriPair, StartOpts, Target},
     todotxt::Priority,
 };
 
@@ -22,7 +19,7 @@ use crate::{
     model::Model,
     press::{Answer, Command, Refusal, changes_due},
     prompt::summarize,
-    track::{Place, Touched, Wrote, place_of},
+    track::{Moves, Place, Touched, Wrote, place_of},
 };
 
 /// A task an action is about, as the list showed it.
@@ -320,7 +317,8 @@ impl Model {
     /// Shows `read`, the list an operation read under the lock, when it is
     /// not the one shown. Gives the rows its lines had on the screen at the
     /// press, which a message names a task's earlier row by; a line the
-    /// screen did not show has the row it has in `read`.
+    /// screen did not show as that task has none, whatever row it has in
+    /// `read`.
     pub(crate) fn accept_read(
         &mut self,
         read: &Snapshot,
@@ -329,13 +327,11 @@ impl Model {
         if read.serial() == self.snap.serial() {
             return self.lines();
         }
-        let (shown, landing) = (self.lines(), Landing::of(&self.snap, read));
+        let moves = Moves::new(&self.snap, read, None, &[]);
+        let at =
+            |(place, row): (Place, usize)| Some((moves.follow(place)?, row));
+        let was = self.lines().into_iter().filter_map(at).collect();
         self.accept(read.clone(), clock.clone());
-        let mut was = self.lines();
-        for ((source, nr), row) in shown {
-            let to = landing.line(source, nr.index()).and_then(Nr::from_index);
-            was.extend(to.map(|to| ((source, to), row)));
-        }
         was
     }
 
