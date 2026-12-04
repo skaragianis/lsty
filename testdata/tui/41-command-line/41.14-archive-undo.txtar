@@ -45,7 +45,7 @@ x 2026-09-28 C
 │  3   D                                                                                           │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  undid: archived 2 tasks to done.txt  x reopen  o new  a append         1|4  9.9.9
+ N  sort(manual)  undid: archived 2 tasks to done.txt  n new  x reopen  gD today         1|4  9.9.9
 -- b-todo --
 x 2026-09-28 A
 B

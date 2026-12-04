@@ -43,7 +43,7 @@ C +work @phone
 │ [x] Done    ││                                                                                   │
 │ [ ] Later   ││                                                                                   │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  <Esc> undo filter  x done  t start  T wont  o new  a append            2|2  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            2|2  9.9.9
 -- a-file --
 A +work @phone
 2026-09-29 Call +work id:t001

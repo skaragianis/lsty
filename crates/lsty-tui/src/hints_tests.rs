@@ -172,16 +172,16 @@ fn the_right_end_needs_the_whole_left_part_and_a_gap() {
 fn undo_filter_shows_while_there_is_a_change_to_take_back() {
     let clear = "<Esc> undo filter";
     let rows = [
-        ("none", "gg", 80, "manual)  x done"),
-        ("kept text", "/A<CR>", 80, "<Esc> undo filter  x done"),
+        ("none", "gg", 80, "manual)  n new"),
+        ("kept text", "/A<CR>", 80, "<Esc> undo filter  n new"),
         ("a name's filter", "/+work<CR>", 80, clear),
-        ("cleared", "/+work A<CR><Esc>", 80, "manual)  x done"),
+        ("cleared", "/+work A<CR><Esc>", 80, "manual)  n new"),
         // A panel pick after a search is one more step to undo.
         (
             "by hand",
             "/+work<CR><C-w>3x<Esc>",
             80,
-            "<Esc> undo filter  x done",
+            "<Esc> undo filter  n new",
         ),
         // An unchanged search keeps what the one before it changed.
         ("resubmitted", "/+work<CR>/<CR>", 80, clear),
@@ -195,7 +195,11 @@ fn undo_filter_shows_while_there_is_a_change_to_take_back() {
     ];
     for (name, typed, width, has) in rows {
         let dir = workdir("A +work\nB +home\n");
-        let mut model = started(deps(dir.path(), alone()));
+        let config = Config {
+            hints: table("normal", UNDOABLE),
+            ..alone()
+        };
+        let mut model = started(deps(dir.path(), config));
         model.update(Msg::Resize(width, 6));
         keys(&mut model, typed);
         let lines = screen(&model, width, 6);
@@ -314,6 +318,8 @@ fn hinted(
     (dir, model)
 }
 
+/// Normal hints that show `undo_filter`, which no default row does.
+const UNDOABLE: &[&str] = &["undo_filter", "insert_below"];
 const OLD: &str = "x 2026-09-01 Old\n";
 const STUCK: &str = "Blocker id:b\nStuck dep:b\n";
 /// The task that waits is within a count of two from the first; what it
@@ -340,14 +346,14 @@ fn the_default_hints_are_dim_when_their_key_would_change_nothing() {
             "",
             "",
             "",
-            "x done t start T wont a append dd delete u undo gD today",
+            "x done t start T wont gD today dd delete u undo",
         ),
         (
             "tasks all filtered out",
             "A\n",
             "",
             "/zzz<CR>",
-            "x done t start T wont a append dd delete u undo gD today",
+            "x done t start T wont gD today dd delete u undo",
         ),
         ("todo", "A\n", "", "", "u undo"),
         ("after a write", "A\n", "", "x", "gD today"),
@@ -355,15 +361,9 @@ fn the_default_hints_are_dim_when_their_key_would_change_nothing() {
         ("doing", "A started:2026-09-29T0800Z\n", "", "", "u undo"),
         ("blocked", STUCK, "", "j", "x done t start u undo"),
         ("blocked doing", STUCK_DOING, "", "j", "x done u undo"),
-        ("done", DONE, "", "", "u undo gD today"),
-        ("won't do", SKIP, "", "", "u undo gD today"),
-        (
-            "archived",
-            "",
-            OLD,
-            "",
-            "a append dd delete u undo gD today",
-        ),
+        ("done", DONE, "", "", "gD today u undo"),
+        ("won't do", SKIP, "", "", "gD today u undo"),
+        ("archived", "", OLD, "", "gD today dd delete u undo"),
         ("visual todo", "A\nB\n", "", "vj", ""),
         ("visual blocked", STUCK, "", "vj", "t start"),
         (
@@ -768,10 +768,11 @@ fn says(model: &Model, word: &str) -> bool {
 /// of what `<Esc>` will do next, and goes with the count.
 #[test]
 fn a_count_says_esc_cancels() {
-    let (_dir, mut model) = hinted(("A\nB\n", ""), None, "", "/A<CR>");
+    let (_dir, mut model) =
+        hinted(("A\nB\n", ""), Some(("normal", UNDOABLE)), "", "/A<CR>");
     assert!(says(&model, "<Esc> undo filter"));
     keys(&mut model, "2");
-    assert!(says(&model, "manual)  <Esc> cancel  x done"));
+    assert!(says(&model, "manual)  <Esc> cancel  n new"));
     assert!(!says(&model, "undo filter"));
     keys(&mut model, "<Esc>");
     assert!(says(&model, "<Esc> undo filter"), "the search stays");
@@ -804,7 +805,8 @@ fn a_count_brings_the_esc_hint() {
 /// comes where none showed, so that `dd` and `gg` do not move the line.
 #[test]
 fn a_pending_key_says_esc_cancels() {
-    let (_dir, mut model) = hinted(("A\nB\n", ""), None, "", "/A<CR>");
+    let (_dir, mut model) =
+        hinted(("A\nB\n", ""), Some(("normal", UNDOABLE)), "", "/A<CR>");
     for first in ["g", "d", "<C-w>"] {
         keys(&mut model, first);
         assert!(says(&model, "<Esc> cancel"), "{first}");
@@ -842,15 +844,10 @@ fn a_count_adds_no_hint_to_an_empty_row() {
 #[test]
 fn cancel_gives_way_to_the_next_hint() {
     let (_dir, model) = hinted((STUCK_LATER, ""), None, "", "2");
-    assert_eq!(shown_dim(&model, 40), "x done");
-    assert_eq!(shown_dim(&model, 53), "x done t start");
-    assert!(!says_at(&model, 53, "<Esc>"));
-    assert_eq!(shown_dim(&model, 54), "x done");
-    assert!(says_at(&model, 54, "<Esc> cancel"));
-
-    let (_dir, model) = hinted(("A\nAlso A\n", ""), None, "", "/A<CR>2");
-    assert!(says_at(&model, 50, "x done"));
-    assert!(!says_at(&model, 50, "<Esc>"));
+    assert_eq!(shown_dim(&model, 52), "x done");
+    assert!(!says_at(&model, 52, "<Esc>"));
+    assert_eq!(shown_dim(&model, 53), "");
+    assert!(says_at(&model, 53, "<Esc> cancel"));
 }
 
 /// The drop is the matcher's, whatever is bound: a key that is not `<Esc>`
@@ -859,21 +856,28 @@ fn cancel_gives_way_to_the_next_hint() {
 #[test]
 fn cancel_follows_the_bindings() {
     let moved = "[normal]\nundo_filter = [\"<C-l>\"]\n";
-    let (_dir, model) = hinted(("A\nB\n", ""), None, moved, "/A<CR>2");
+    let (_dir, model) =
+        hinted(("A\nB\n", ""), Some(("normal", UNDOABLE)), moved, "/A<CR>2");
     assert!(says(&model, "manual)  <Esc> cancel  <C-l> undo filter"));
 
     let others = [("<esc>", "<esc> cancel"), ("<C-c>", "<C-c> cancel")];
     for (key, want) in others {
         let keymap = format!("[normal]\nundo_filter = [\"{key}\"]\n");
-        let (_dir, model) = hinted(("A\n", ""), None, &keymap, "/A<CR>2");
-        assert!(says(&model, &format!("manual)  {want}  x done")), "{key}");
+        let (_dir, model) = hinted(
+            ("A\n", ""),
+            Some(("normal", UNDOABLE)),
+            &keymap,
+            "/A<CR>2",
+        );
+        assert!(says(&model, &format!("manual)  {want}  n new")), "{key}");
         assert!(!says(&model, "undo filter"), "{key}");
         let line = status_after(&model, 200);
         assert_eq!(line.matches("cancel").count(), 1, "{key}: {line}");
     }
 
     let longer = "[normal]\nundo_filter = [\"<Esc>\", \"g<Esc>\"]\n";
-    let (_dir, mut model) = hinted(("A\n", ""), None, longer, "/A<CR>g");
+    let (_dir, mut model) =
+        hinted(("A\n", ""), Some(("normal", UNDOABLE)), longer, "/A<CR>g");
     assert!(says(&model, "<Esc> undo filter"));
     keys(&mut model, "<Esc>");
     assert!(!says(&model, "undo filter"));

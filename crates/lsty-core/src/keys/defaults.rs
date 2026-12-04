@@ -72,7 +72,7 @@ const NORMAL: &[Entry] = moving![
     (Action::EditAppend, &["a", "A", "<CR>"]),
     (Action::EditLineStart, &["I"]),
     (Action::ChangeDescription, &["cc", "S"]),
-    (Action::InsertBelow, &["o"]),
+    (Action::InsertBelow, &["n", "o"]),
     (Action::InsertAbove, &["O"]),
     (Action::InsertDependent, &["go"]),
     (Action::InsertPrerequisite, &["gO"]),

@@ -36,7 +36,7 @@ F @w
 │ state  todo                                                                                      │
 │ nr     1                                                                                         │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(priority)  <Esc> undo filter  x done  t start  T wont  o new  a append          2|3  9.9.9
+ N  sort(priority)  n new  x done  t start  T wont  gD today  dd delete  u undo          2|3  9.9.9
 -- after --
 ┌[1]─w─────────────────────────────────────────────────────────────────────────────────────────────┐
 │  1   (A) G @w                                                                                    │
@@ -51,4 +51,4 @@ F @w
 │ state  todo                                                                                      │
 │ nr     2                                                                                         │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(priority)  <Esc> undo filter  x done  t start  T wont  o new  a append          2|2  9.9.9
+ N  sort(priority)  n new  x done  t start  T wont  gD today  dd delete  u undo          2|2  9.9.9

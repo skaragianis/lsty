@@ -63,7 +63,7 @@ Write docs +spec01
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  3 Write docs +spec01 +s  x done  t start  T wont  o new  a append      3|3  9.9.9
+ N  sort(manual)  3 Write docs +spec01 +s  n new  x done  t start  T wont  gD today      3|3  9.9.9
 -- a-file --
 Write parser +spec01 id:parser
 Add CLI ls +spec01 dep:parser

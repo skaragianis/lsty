@@ -51,7 +51,7 @@ x 2026-09-03 Pitch +work.acme
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  5 Call client +work +work  x done  t start  T wont  o new  a append    5|5  9.9.9
+ N  sort(manual)  5 Call client +work +work  n new  x done  t start  T wont  gD today    5|5  9.9.9
 -- a-file --
 Write parser +spec01 id:parser
 Add CLI ls +spec01 dep:parser

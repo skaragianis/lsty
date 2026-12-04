@@ -1,6 +1,6 @@
 size 100 8
 start
-status  x done  t start  T wont  o new
+status  n new  x done  t start  T wont
 -- config.toml --
 show_sidebar = false
 show_detail = false

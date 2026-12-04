@@ -26,7 +26,7 @@ banana
 │  5   pear                                                │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  sort(alpha)  x done  t start  T wont         5|5  9.9.9
+ N  sort(alpha)  n new  x done  t start          5|5  9.9.9
 -- landed --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────┐
 │  3   apple                                               │
@@ -36,4 +36,4 @@ banana
 │  1   pear                                                │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  sort(alpha)  x done  t start  T wont         4|5  9.9.9
+ N  sort(alpha)  n new  x done  t start          4|5  9.9.9

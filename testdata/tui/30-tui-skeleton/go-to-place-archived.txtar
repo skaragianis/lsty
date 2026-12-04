@@ -35,7 +35,7 @@ x 2026-09-05 Five
 │                                      │
 │                                      │
 └──────────────────────────────────────┘
- N  sort(manual)  x reopen   4|7  9.9.9
+ N  sort(manual)  n new      4|7  9.9.9
 -- last-again --
 ┌[1]─"~/todo.txt"──────────────────────┐
 │  3       Low task                    │
@@ -48,7 +48,7 @@ x 2026-09-05 Five
 │                                      │
 │                                      │
 └──────────────────────────────────────┘
- N  sort(manual)  x reopen   4|7  9.9.9
+ N  sort(manual)  n new      4|7  9.9.9
 -- sorted --
 ┌[1]─"~/todo.txt"──────────────────────┐
 │  1   (A) Top task                    │
@@ -61,4 +61,4 @@ x 2026-09-05 Five
 │                                      │
 │                                      │
 └──────────────────────────────────────┘
- N  sort(priority)  x done   2|7  9.9.9
+ N  sort(priority)  n new    2|7  9.9.9

@@ -57,7 +57,7 @@ Other +outside
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  put back as it was  x done  t stop  T wont  o new        1|2  9.9.9
+ N  sort(manual)  ▶ 1 in doing  put back as it was  n new  x done  t stop  T wont        1|2  9.9.9
 -- message-outlives-the-window --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   Call                                                                                        │
@@ -65,7 +65,7 @@ Other +outside
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  todo.txt is busy; showing the last state read  sort(manual)  x done  t start         1|2  9.9.9
+ N  todo.txt is busy; showing the last state read  sort(manual)  n new  x done           1|2  9.9.9
 -- not-extended --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ▷ Call                                                                                     0m │
@@ -73,4 +73,4 @@ Other +outside
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  1 started  x done  t stop  T wont  o new  a append       1|2  9.9.9
+ N  sort(manual)  ▶ 1 in doing  1 started  n new  x done  t stop  T wont  gD today       1|2  9.9.9
