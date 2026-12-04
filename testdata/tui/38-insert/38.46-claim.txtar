@@ -20,6 +20,6 @@ Buy
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  1 Buy started:2026-09-29T0900Z owner:agent1  n new       1|1  9.9.9
+ N  sort(manual)  ▶ 1 doing  1 Buy started:2026-09-29T0900Z owner:agent1  n new          1|1  9.9.9
 -- a-file --
 Buy started:2026-09-29T0900Z owner:agent1

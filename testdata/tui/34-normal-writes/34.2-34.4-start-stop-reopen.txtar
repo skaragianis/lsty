@@ -28,7 +28,7 @@ show_detail = false
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  1 started  n new  x done  t stop  T wont  gD today       1|1  9.9.9
+ N  sort(manual)  ▶ 1 doing  1 started  n new  x done  t stop  T wont  gD today          1|1  9.9.9
 -- a-file --
 (A) Call client +work started:2026-09-29T0900Z
 -- b-frame --
@@ -61,7 +61,7 @@ x 2026-09-29 Call client +work started:2026-09-29T0900Z ended:2026-09-29T0900Z p
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  1 reopened; yours again  n new  x done  t stop  T wont   1|1  9.9.9
+ N  sort(manual)  ▶ 1 doing  1 reopened; yours again  n new  x done  t stop  T wont      1|1  9.9.9
 -- d-file --
 (A) Call client +work started:2026-09-29T0900Z
 -- e-frame --

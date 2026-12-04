@@ -46,7 +46,7 @@ x 2026-09-01 Old task +work
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help          1|6  9.9.9
+ N  sort(manual)  ▶ 1 doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help             1|6  9.9.9
 -- after --
 ┌[3]─Projects─┐┌[1]─due:today|completed:today  call───────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
 │ +home    0/1││  1   (A) Call client +work @phone                                  today ││ Call client +work @phone            │
@@ -77,4 +77,4 @@ x 2026-09-01 Old task +work
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help          1|1  9.9.9
+ N  sort(manual)  ▶ 1 doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help             1|1  9.9.9

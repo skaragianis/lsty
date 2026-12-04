@@ -26,7 +26,7 @@ x 2026-09-01 F wontdo:true
 │  3 ✗ F wontdo:true                                                                   28d ago     │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  2 tasks changed  n new  x done  t stop  T wont           3|6  9.9.9
+ N  sort(manual)  ▶ 1 doing  2 tasks changed  n new  x done  t stop  T wont  gD today    3|6  9.9.9
 -- open-file --
 x 2026-09-29 A wontdo:true
 x 2026-09-29 B wontdo:true
@@ -44,4 +44,4 @@ x 2026-09-01 F wontdo:true
 │  4 ✗ F wontdo:true                                                                   28d ago     │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  all are done — x reopens them  sort(manual)  ▶ 1 in doing  x reopen  <Esc> exit    2|6│2  9.9.9
+ V  all are done — x reopens them  sort(manual)  ▶ 1 doing  x reopen  <Esc> exit       2|6│2  9.9.9

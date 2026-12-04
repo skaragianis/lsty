@@ -38,7 +38,7 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  1 started  n new  x done  t stop  T wont  gD today       1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  1 started  n new  x done  t stop  T wont  gD today          1|2  9.9.9
 -- after-the-stop-key --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ▷ Call                                                                                     0m │
@@ -46,4 +46,4 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  1 started  n new  x done  t stop  T wont  gD today       1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  1 started  n new  x done  t stop  T wont  gD today          1|2  9.9.9

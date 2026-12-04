@@ -246,7 +246,7 @@ impl Model {
             return None;
         }
         let mut out = vec![Span::new(
-            format!("{MARKER_DOING} {doing} in doing"),
+            format!("{MARKER_DOING} {doing} doing"),
             Some(Slot::Doing),
         )];
         if stale > 0 {

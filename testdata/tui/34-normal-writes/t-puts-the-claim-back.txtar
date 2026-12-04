@@ -49,7 +49,7 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  undid: 1 stopped  n new  x done  t stop  T wont          1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  undid: 1 stopped  n new  x done  t stop  T wont  gD today   1|2  9.9.9
 -- back --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ▶ Call                                                                                     1h │
@@ -57,7 +57,7 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  put back as it was  n new  x done  t stop  T wont        1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  put back as it was  n new  x done  t stop  T wont           1|2  9.9.9
 -- undo-of-the-put-back --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   Call                                                                                        │
@@ -73,4 +73,4 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  put back as it was  n new  x done  t stop  T wont        1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  put back as it was  n new  x done  t stop  T wont           1|2  9.9.9

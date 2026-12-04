@@ -40,7 +40,7 @@ x 2026-09-29 Mine started:2026-09-29T0800Z ended:2026-09-29T0900Z
 │                                                                                                        │
 │                                                                                                        │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 2 in doing  1 task changed; 1 task already underway  n new  x done         1|2  9.9.9
+ N  sort(manual)  ▶ 2 doing  1 task changed; 1 task already underway  n new  x done  t stop    1|2  9.9.9
 -- t-file --
 Open started:2026-09-29T0900Z
 Mine started:2026-09-29T0800Z

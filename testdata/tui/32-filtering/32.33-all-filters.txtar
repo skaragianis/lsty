@@ -47,7 +47,7 @@ x 2026-09-01 Old task +work
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help          1|1  9.9.9
+ N  sort(manual)  ▶ 1 doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help             1|1  9.9.9
 -- combined_fg --
 emmmmmmmmmmmmeeEEEEEhhhhhEEhhhhhhhhhhhhhhhhhhhhhhhhhEEhhhhEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEemmmmmmmmmmeeeeeeeeeeeeeeeeeeeeeeeeeeee
 e.ppppp....mmmeE.tt...AAA.ttttttttttttppppptcccccc..................................TTTTT.Ee.ttttttttttttppppptcccccc............e
@@ -78,4 +78,4 @@ e.ttttttt.....eE................................................................
 e.tttttttttt..eE..........................................................................Ee.....................................e
 e.tttttttt....eE..........................................................................Ee.....................................e
 eeeeeeeeeeeeeeeEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-NNN.mmmmmmmmmmmm..gggggggggggg..k.yyy..k.yyyy..k.yyyyy..k.yyyy..DD.DDDDD..kk.yyyyyy..D.DDDD..k.yyyyyy..k.yyyy.........NNNNN.mmmmm.
+NNN.mmmmmmmmmmmm..ggggggggg..k.yyy..k.yyyy..k.yyyyy..k.yyyy..DD.DDDDD..kk.yyyyyy..D.DDDD..k.yyyyyy..k.yyyy............NNNNN.mmmmm.
