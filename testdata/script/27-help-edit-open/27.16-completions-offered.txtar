@@ -1,6 +1,7 @@
 # what Tab offers, run in the real shells; lsty comes from the path
 mkdir empty/.git
 exec sh -c 'printf "call +tabby\n" > "$(printf "tab\tf.txt")"'
+exec sh -c ': > "$(printf "\044ot1.txt")"'
 exec sh -c 'printf "export TODO_FILE=%s/other.txt\n" "$PWD" > cfg'
 
 [!exec:bash] skip 'needs bash'
@@ -131,6 +132,18 @@ check lsty --file '\~/h.txt' add +
 check lsty --file "''~/h.txt" add +
 check /usr/bin/lsty add @h
 check lsty add -done +
+check lsty add "\$'+al"
+check lsty add "\$\"+al"
+check lsty add "\$'\\x2bal"
+check lsty add "\$'+al\\é"
+check lsty --file "\\\$'ot"
+check lsty add '$+al'
+check lsty add "\$'\$(touch pwned)"
+check lsty --file "\$'tab\\tf.txt'" add +
+check lsty --file "\$'other.txt'" add +
+check lsty --file "\$'oth\\"$'\n'"er.txt'" add +
+check lsty --file "\$'ot"
+check lsty ls --sort "\$'d"
 # aliases are read from bash 4 on
 if ((BASH_VERSINFO[0] > 3)); then
     BASH_ALIASES[t]='lsty --file other.txt'
@@ -229,6 +242,19 @@ lsty --file \~/h.txt add + =>
 lsty --file ''~/h.txt add + => 
 /usr/bin/lsty add @h => @home
 lsty add -done + => +alpha +back\\slash +c\$\(touch\$\{IFS\}pwned\)z +x:y
+lsty add $'+al => +alpha
+lsty add $"+al => +alpha
+lsty add $'\x2bal => +alpha
+lsty add $'+al\é => 
+lsty --file \$'ot => ot1.txt
+lsty add $+al => 
+lsty add $'$(touch pwned) => 
+lsty --file $'tab\tf.txt' add + => +tabby
+lsty --file $'other.txt' add + => +beta
+lsty --file $'oth\
+er.txt' add + => 
+lsty --file $'ot => other.txt
+lsty ls --sort $'d => due done
 -- alias.want --
 v add + => +hometask
 u add + => 
