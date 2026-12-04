@@ -976,6 +976,16 @@ fn a_message_names_tasks_by_their_place() {
         ),
         // a move the same way, to the row it has after
         ("A\nB\nC\n", "X\nA\nB\nC\n", "jJ", "2 moved to 4"),
+        // a task another program appended is no row on screen: named by its
+        // id, not by the row it has in the list read
+        ("A\nB\n", "A\nB\nN id:n\n", ":del id:n<CR>", "id:n deleted"),
+        // two neighbours it edited in place are the rows they had on screen
+        (
+            "A id:a\nB id:b\nC id:c\n",
+            "A id:a\nB2 id:b\nC2 id:c\n",
+            ":del id:c<CR>",
+            "3 deleted",
+        ),
         // put back, and done again, by the places in the sorted list
         (
             "(D) A\n(D) B\n(D) C\n",
