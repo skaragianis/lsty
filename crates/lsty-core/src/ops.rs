@@ -132,6 +132,16 @@ mod undo_apply_tests;
 #[cfg(test)]
 mod wontdo_tests;
 
+/// The non-zero counts of tasks, each followed by its word: `2 tasks
+/// blocked`, `1 task later`.
+#[must_use]
+pub fn tally(counts: &[(usize, &str)]) -> Vec<String> {
+    let said = |&(n, what): &(usize, &str)| {
+        (n > 0).then(|| format!("{} {what}", counted(n, "task")))
+    };
+    counts.iter().filter_map(said).collect()
+}
+
 /// `n` of `what`: `1 task`, `2 tasks`.
 #[must_use]
 pub fn counted(n: usize, what: &str) -> String {
