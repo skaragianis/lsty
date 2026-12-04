@@ -442,6 +442,31 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "restore of a prerequisite stops what waits for it",
+        todo: "B dep:a started:2026-09-29T0800Z\n",
+        done: Some("x 2026-09-28 A id:a\n"),
+        refs: "done:1",
+        want_todo: "B dep:a\nA id:a\n",
+        want_done: Some("\n"),
+        msgs: &["done:1 reopened as 2", "1 stopped: waits for 2"],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "restore of a started task that waits stops it",
+        todo: "A id:a\n",
+        done: Some("x 2026-09-28 B dep:a started:2026-09-29T0800Z\n"),
+        refs: "done:1",
+        want_todo: "A id:a\nB dep:a\n",
+        want_done: Some("\n"),
+        msgs: &[
+            "done:1 reopened as 2; yours again",
+            "2 stopped: waits for 1",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
         name: "21.18 restore again",
         todo: "A\n",
         done: Some("x 2026-09-01 Z\nx 2026-09-28 2026-09-20 Fix pri:B\n"),

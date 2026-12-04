@@ -609,7 +609,7 @@ pub(crate) static COMMANDS: [Command; 42] = [
         tasks: true,
         synopsis: "start REFS…",
         about: "Claims tasks: they are underway and yours.",
-        opts: &[Opt::Expect, Opt::Takeover, Opt::IgnoreBlocked],
+        opts: &[Opt::Expect, Opt::Takeover],
         handler: Handler::Write(crate::lifecycle::start),
     },
     Command {

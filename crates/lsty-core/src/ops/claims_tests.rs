@@ -1,7 +1,7 @@
 use super::{
-    Actor, ClaimOpts, DoOpts, Env, Outcome, PriPair, StartOpts, append, del,
-    del_term, depri, due, finish, id, parse_refs, pri, reopen, replace, start,
-    stop, tag,
+    Actor, ClaimOpts, DoOpts, Env, Outcome, PriPair, append, del, del_term,
+    depri, due, finish, id, parse_refs, pri, reopen, replace, start, stop,
+    tag,
     test_util::{folder, parts, said},
 };
 use crate::{
@@ -71,14 +71,7 @@ fn call(env: &Env<'_>, refs: &str, op: Op) -> Result<Outcome, Error> {
             .collect()
     };
     match op {
-        Op::Start(claim) => start(
-            env,
-            &targets,
-            StartOpts {
-                claim,
-                ..StartOpts::default()
-            },
-        ),
+        Op::Start(claim) => start(env, &targets, claim),
         Op::Do(claim) => finish(
             env,
             &targets,

@@ -551,9 +551,11 @@ const CLAIM_ROWS: &[Case] = &[
             "agent1",
             Call::Dep("id:a", "id:b", None),
             said_ok(
-                "A id:a started:2026-09-29T0800Z owner:agent2 dep:b\n\
-                 B id:b\n",
-                &["a now waits for b", "a is claimed by agent2"],
+                "A id:a dep:b\nB id:b\n",
+                &[
+                    "a now waits for b",
+                    "a stopped: waits for b (was claimed by agent2)",
+                ],
             ),
         )],
     },
@@ -679,6 +681,83 @@ const CLAIM_ROWS: &[Case] = &[
         steps: &[step(
             Call::Untag("1", &["id:a"]),
             said_ok("A\nB\n", &["1 untagged id:a; unblocked 2"]),
+        )],
+    },
+    Case {
+        name: "a write that blocks a started task stops it",
+        todo: "A id:a\nB id:b started:2026-09-29T0800Z\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("2", "1", None),
+            said_ok(
+                "A id:a\nB id:b dep:a\n",
+                &["2 now waits for 1", "2 stopped: waits for 1"],
+            ),
+        )],
+    },
+    Case {
+        name: "a typed dep: stops the claim, a text edit of its own too",
+        todo: "A id:a\nB started:2026-09-29T0800Z\nC started:2026-09-29T0800Z owner:agent1\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Tag("2", "dep:a"),
+                said_ok(
+                    "A id:a\nB dep:a\nC started:2026-09-29T0800Z owner:agent1\n",
+                    &["2 tagged dep:a", "2 stopped: waits for 1"],
+                ),
+            ),
+            as_agent(
+                "agent1",
+                Call::Replace(
+                    "3",
+                    "C started:2026-09-29T0800Z owner:agent1 dep:a",
+                ),
+                said_ok(
+                    "A id:a\nB dep:a\nC dep:a\n",
+                    &["3 C dep:a", "3 stopped: waits for 1"],
+                ),
+            ),
+        ],
+    },
+    Case {
+        name: "an added task that gives a dangling dep its task stops it",
+        todo: "B dep:a started:2026-09-29T0800Z\n",
+        done: None,
+        steps: &[step(
+            Call::Add("A id:a"),
+            said_ok(
+                "B dep:a\n2026-09-29 A id:a\n",
+                &["2 added as id:a: A", "1 stopped: waits for 2"],
+            ),
+        )],
+    },
+    Case {
+        name: "a tagged id that gives a dangling dep its task stops it",
+        todo: "A\nB dep:a started:2026-09-29T0800Z\nC dep:a started:2026-09-29T0800Z\n",
+        done: None,
+        steps: &[step(
+            Call::Tag("1", "id:a"),
+            said_ok(
+                "A id:a\nB dep:a\nC dep:a\n",
+                &[
+                    "1 tagged id:a",
+                    "2 stopped: waits for 1",
+                    "3 stopped: waits for 1",
+                ],
+            ),
+        )],
+    },
+    Case {
+        name: "a task already started and blocked is left alone",
+        todo: "A id:a\nB dep:a started:2026-09-29T0800Z\nC\n",
+        done: None,
+        steps: &[step(
+            Call::Tag("3", "x:1"),
+            said_ok(
+                "A id:a\nB dep:a started:2026-09-29T0800Z\nC x:1\n",
+                &["3 tagged x:1"],
+            ),
         )],
     },
 ];

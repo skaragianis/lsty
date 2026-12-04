@@ -2,8 +2,8 @@ use std::{cell::RefCell, fs, io, path::Path as FsPath};
 
 use super::{
     AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord,
-    Outcome, PriPair, Target, UndoRecord, add, archive, del, down, finish,
-    parse_refs, pri, redo, restore,
+    Outcome, PriPair, Target, UndoRecord, add, archive, del, dep, down,
+    finish, parse_refs, pri, redo, restore,
     test_util::{Dir, folder, shared},
     undo, up,
 };
@@ -157,20 +157,37 @@ fn an_undo_takes_a_wont_do_back() {
     assert_eq!(dir.todo(), "A rec:1w\nB\n");
 }
 
+/// A write, undone and redone: the list before it, the write, the list after.
+/// A write that stops a claim gives it back on undo and stops it on redo.
 #[test]
 fn a_redo_does_the_action_again() {
-    let dir = folder("A\nB\n", None);
+    type Write = fn(&Env<'_>) -> Outcome;
+    let rows: [(&str, Write, &str); 2] = [
+        ("A\nB\n", pri_b, "A\n(A) B\n"),
+        (
+            "A id:a\nB id:b started:2026-09-29T0800Z owner:agent1\n",
+            |env| dep(env, &target("2"), &target("1"), None).expect("dep"),
+            "A id:a\nB id:b dep:a\n",
+        ),
+    ];
+    for (before, write, after) in rows {
+        let dir = folder(before, None);
+        let rec = write(&dir.env()).take_undo().expect("record");
+        assert_eq!(dir.todo(), after);
+        let mut undone = undo(&dir.env(), &rec).expect("undo");
+        assert_eq!(dir.todo(), before);
+        let back = undone.take_undo().expect("record");
+        redo(&dir.env(), &back).expect("redo");
+        assert_eq!(dir.todo(), after);
+    }
+}
+
+fn pri_b(env: &Env<'_>) -> Outcome {
     let pair = PriPair {
         target: target("2").remove(0),
         priority: Some(Priority::A),
     };
-    let mut done = pri(&dir.env(), &[pair]).expect("pri");
-    let rec = done.take_undo().expect("record");
-    let mut undone = undo(&dir.env(), &rec).expect("undo");
-    assert_eq!(dir.todo(), "A\nB\n");
-    let back = undone.take_undo().expect("record");
-    redo(&dir.env(), &back).expect("redo");
-    assert_eq!(dir.todo(), "A\n(A) B\n");
+    pri(env, &[pair]).expect("pri")
 }
 
 #[test]
@@ -458,7 +475,7 @@ fn owned(rec: &UndoRecord) -> (Vec<String>, usize) {
 fn a_record_marks_the_changes_the_action_made_itself() {
     let dir = folder("B\nA\n", None);
     let mut outcome =
-        super::dep(&dir.env(), &target("1"), &target("2"), None).expect("dep");
+        dep(&dir.env(), &target("1"), &target("2"), None).expect("dep");
     let rec = outcome.take_undo().expect("record");
     let (own, side) = owned(&rec);
     assert_eq!(own.len(), 1, "{own:?}");

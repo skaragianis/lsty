@@ -9,7 +9,7 @@ use lsty_core::{
     errs::{self, Code, Msg, Nr, Part, Source},
     keys::Action,
     list::{Claim, Snapshot, State, TaskId},
-    ops::{self, ClaimOpts, DoOpts, Env, Outcome, PriPair, StartOpts, Target},
+    ops::{self, ClaimOpts, DoOpts, Env, Outcome, PriPair, Target},
     todotxt::Priority,
 };
 
@@ -238,7 +238,7 @@ impl Model {
                 };
                 ops::finish(env, &targets, opts)
             }
-            Command::Start => ops::start(env, &targets, StartOpts::default()),
+            Command::Start => ops::start(env, &targets, ClaimOpts::default()),
             Command::Stop => ops::stop(env, &targets, claim),
             Command::Due => {
                 ops::due(env, &targets, &env.clock.today().to_string())

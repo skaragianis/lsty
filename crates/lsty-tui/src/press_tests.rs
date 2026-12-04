@@ -9,7 +9,7 @@ use lsty_core::{
     dates::Clock,
     errs::{self, Code, Source},
     keys::{Action, Mode},
-    ops::{self, ClaimOpts, DoOpts, Outcome, PriPair, StartOpts, Target},
+    ops::{self, ClaimOpts, DoOpts, Outcome, PriPair, Target},
 };
 use tempfile::TempDir;
 
@@ -82,7 +82,7 @@ fn named(model: &Model, command: Command, tasks: &[Chosen]) -> Ran {
     model.attempt(|env| match command {
         Command::Do => ops::finish(env, &targets, DoOpts::default()),
         Command::Wontdo => ops::finish(env, &targets, wontdo),
-        Command::Start => ops::start(env, &targets, StartOpts::default()),
+        Command::Start => ops::start(env, &targets, ClaimOpts::default()),
         Command::Stop => ops::stop(env, &targets, claim),
         Command::Due => {
             let aimed: Vec<_> = tasks
@@ -898,6 +898,48 @@ fn a_message_names_tasks_by_their_place() {
             "",
             ":set hidden_tasks=done<CR>x<Del>",
             "2 deleted; unblocked 2",
+        ),
+        // a write that blocks a started task stops it, and says so
+        (
+            "A id:a\nB started:2026-09-29T0800Z\n",
+            "",
+            ":dep 2 on 1<CR>",
+            "2 now waits for 1; 2 stopped: waits for 1",
+        ),
+        (
+            "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\n",
+            "",
+            "x",
+            "1 reopened; 2 stopped: waits for 1",
+        ),
+        (
+            "x 2026-09-28 A id:a\nx 2026-09-28 C id:c\nB dep:a dep:c \
+             started:2026-09-29T0800Z\n",
+            "",
+            "Vjx",
+            "2 tasks changed; 3 stopped: waits for 1, 2",
+        ),
+        // the line it says is the line it wrote, and so is the undo's
+        (
+            "A id:a\nB started:2026-09-29T0800Z owner:agent2\n",
+            "",
+            "jA dep:a<CR>u",
+            "undid: 2 B dep:a",
+        ),
+        (
+            "A id:a\nB started:2026-09-29T0800Z owner:agent2\n",
+            "",
+            ":dep 2 on 1<CR>",
+            "2 now waits for 1; 2 stopped: waits for 1 \
+             (was claimed by agent2)",
+        ),
+        // typing a cycle is not lost, and the started task on it stops
+        (
+            "A id:a dep:b\nB id:b started:2026-09-29T0800Z\n",
+            "",
+            "ja dep:a<CR>",
+            "2 B id:b dep:a; 2 is now part of a \
+             dependency cycle; 2 stopped: waits for 1",
         ),
         // a move names the task by the row it left, and a note of its claim
         // by the row it is on

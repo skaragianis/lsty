@@ -1,6 +1,6 @@
 use super::{
-    Actor, ClaimOpts, DoOpts, Env, Outcome, StartOpts, finish, parse_refs,
-    reopen, start, stop,
+    Actor, ClaimOpts, DoOpts, Env, Outcome, finish, parse_refs, reopen, start,
+    stop,
     test_util::{folder, parts, said},
 };
 use crate::{
@@ -11,7 +11,6 @@ use crate::{
 #[derive(Clone, Copy)]
 enum Op {
     Start,
-    StartIgnoring,
     Stop,
     Do,
     DoIgnoring,
@@ -21,13 +20,8 @@ enum Op {
 fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
     let targets = parse_refs(refs)?;
     let claim = ClaimOpts::default();
-    let ignoring = StartOpts {
-        claim,
-        ignore_blocked: true,
-    };
     match op {
-        Op::Start => start(env, &targets, StartOpts::default()),
-        Op::StartIgnoring => start(env, &targets, ignoring),
+        Op::Start => start(env, &targets, claim),
         Op::Stop => stop(env, &targets, claim),
         Op::Do => finish(env, &targets, DoOpts::default()),
         Op::DoIgnoring => finish(
@@ -91,32 +85,20 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.5 start blocked with ignore",
-        todo: "A id:a\nB dep:a\n",
-        refs: "2",
-        ops: &[Op::StartIgnoring],
-        want: "A id:a\nB dep:a started:2026-09-29T0900Z\n",
-        msgs: &["2 started", "2 was blocked by 1"],
-        state: Some(State::Doing),
-        ..BASE
-    },
-    Case {
-        name: "start in a cycle names every prerequisite",
-        todo: "A id:a dep:b dep:c\nB id:b dep:a\nC id:c\n",
-        ops: &[Op::StartIgnoring],
-        want: "A id:a dep:b dep:c started:2026-09-29T0900Z\nB id:b dep:a\nC \
-               id:c\n",
-        msgs: &["1 started", "1 was blocked by 2, 3"],
-        state: Some(State::Doing),
-        ..BASE
-    },
-    Case {
         name: "17.7 dangling dep does not block",
         todo: "B dep:zz\n",
         ops: &[Op::Start],
         want: "B dep:zz started:2026-09-29T0900Z\n",
         msgs: &["1 started"],
         state: Some(State::Doing),
+        ..BASE
+    },
+    Case {
+        name: "reopen of a prerequisite stops what waits for it",
+        todo: "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\n",
+        ops: &[Op::Reopen],
+        want: "A id:a\nB dep:a\n",
+        msgs: &["1 reopened", "2 stopped: waits for 1"],
         ..BASE
     },
     Case {
@@ -501,7 +483,7 @@ const ERRORS: &[ErrRow] = &[
         Op::Start,
         Code::Blocked,
         "task 2 is blocked by 1 (A)",
-        "finish what it waits for first, or use --ignore-blocked",
+        "finish what it waits for first",
         "",
     ),
     (
@@ -511,7 +493,7 @@ const ERRORS: &[ErrRow] = &[
         Op::Start,
         Code::Blocked,
         "task 1 is blocked by 2 (B) (dependency cycle)",
-        "finish what it waits for first, or use --ignore-blocked",
+        "finish what it waits for first",
         "",
     ),
     (
@@ -521,7 +503,7 @@ const ERRORS: &[ErrRow] = &[
         Op::Start,
         Code::Blocked,
         "task 1 is blocked by 2 (B), 3 (C) (dependency cycle)",
-        "finish what it waits for first, or use --ignore-blocked",
+        "finish what it waits for first",
         "",
     ),
     (
