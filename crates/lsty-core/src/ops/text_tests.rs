@@ -1193,7 +1193,7 @@ const CLAIMS: &[Case] = &[
             Op::Tag(&[START]),
             Want::Refused(
                 Code::Blocked,
-                "2 is blocked",
+                "task 2 is blocked by 1 (A)",
                 "finish what it waits for first",
             ),
         )],

@@ -130,6 +130,7 @@ where
         tx.check_stamps()?;
         tx.check_ids()?;
         tx.check_cycles(env, rules)?;
+        tx.stop_blocked(env)?;
     }
     Ok(())
 }

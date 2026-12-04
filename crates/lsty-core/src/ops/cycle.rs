@@ -66,18 +66,10 @@ impl Tx {
     fn cycle_error(&self, after: &Snapshot, path: &[TaskId]) -> Error {
         let tasks: Vec<&Task> =
             path.iter().filter_map(|id| after.task(*id)).collect();
-        let name = |task: &Task| {
-            let (source, typed) = (task.source(), task.nr().to_string());
-            let row = self.file(source).order().get(task.nr().index());
-            if let Some(&index) = row {
-                return self.row_name(LineRef { source, index }).typed(typed);
-            }
-            Name::new(typed, after.id_of(task).map(lossy), source, None)
-        };
         let mut said = Msg::default();
         for (i, task) in tasks.iter().enumerate() {
             said = if i == 0 { said } else { said.then(" → ") };
-            said = said.and(name(task));
+            said = said.and(self.name_after(after, task));
         }
         let refs: Vec<Ref> = tasks.iter().map(|t| after.ref_of(t)).collect();
         let mut err = Error::named(
@@ -88,6 +80,23 @@ impl Tx {
             err = err.with_task(first.clone());
         }
         err.with_field("path", Field::Refs(refs))
+    }
+
+    /// The task as a message names it: by its number and `id:` in the list
+    /// the write leaves.
+    pub(super) fn name_after(&self, after: &Snapshot, task: &Task) -> Name {
+        self.name_written(after, task).typed(task.nr().to_string())
+    }
+
+    /// The task as a message names it: by its row when the write read it,
+    /// else by its number and `id:`.
+    pub(super) fn name_written(&self, after: &Snapshot, task: &Task) -> Name {
+        let (source, typed) = (task.source(), task.nr().to_string());
+        let row = self.file(source).order().get(task.nr().index());
+        if let Some(&index) = row {
+            return self.row_name(LineRef { source, index });
+        }
+        Name::new(typed, after.id_of(task).map(lossy), source, None)
     }
 
     /// The loop through the row's task that one of its new `dep:`

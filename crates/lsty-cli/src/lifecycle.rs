@@ -3,7 +3,7 @@
 
 use lsty_core::{
     errs::Result,
-    ops::{self, DoOpts, StartOpts},
+    ops::{self, DoOpts},
 };
 
 use crate::{
@@ -14,10 +14,7 @@ use crate::{
 
 /// `lsty start`: marks tasks as underway.
 pub(crate) fn start(call: &Call<'_>) -> Result<Written> {
-    let opts = StartOpts {
-        claim: claim(call),
-        ignore_blocked: call.has(Opt::IgnoreBlocked),
-    };
+    let opts = claim(call);
     on_refs(call, &call.parsed.args, |env, t| ops::start(env, t, opts))
 }
 

@@ -5,7 +5,7 @@ use super::{
         ClaimMode, check_task_claim, claim_phrase, held_by_other, holder_name,
     },
     env::Env,
-    lifecycle::{StartOpts, refuse_blocked, say_was_blocked, with_claim},
+    lifecycle::{BLOCKED_HINT, ClaimOpts, refuse_blocked, with_claim},
     refs::Target,
     result::Outcome,
     run::run,
@@ -23,11 +23,11 @@ use crate::{
 /// # Errors
 ///
 /// `wrong_state` for a done task, `blocked` for a task that waits for
-/// another unless `ignore_blocked`, and whatever the rules refuse.
+/// another, and whatever the rules refuse.
 pub fn start(
     env: &Env<'_>,
     targets: &[Target],
-    opts: StartOpts,
+    opts: ClaimOpts,
 ) -> Result<Outcome> {
     let stamp = env.clock.stamp();
     run(env, "start", false, |tx| {
@@ -40,7 +40,7 @@ fn start_task(
     env: &Env<'_>,
     id: TaskId,
     stamp: &str,
-    opts: StartOpts,
+    opts: ClaimOpts,
 ) -> Result<()> {
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
@@ -60,9 +60,7 @@ fn start_task(
         }
         State::Todo => {}
     }
-    if !opts.ignore_blocked {
-        refuse_blocked(tx, id, task)?;
-    }
+    refuse_blocked(tx, id, task, BLOCKED_HINT)?;
     let claimed = with_claim(tx, id, &line, &env.actor, stamp)?;
     tx.set(id, claimed.raw(), Path::Action);
     let by = match env.actor.name() {
@@ -70,9 +68,6 @@ fn start_task(
         name => format!(" by {name}"),
     };
     tx.did(name.then(format!(" started{by}")));
-    if opts.ignore_blocked {
-        say_was_blocked(tx, id);
-    }
     Ok(())
 }
 
@@ -83,7 +78,7 @@ fn restart_task(
     env: &Env<'_>,
     (id, line): (TaskId, &Line),
     stamp: &str,
-    opts: StartOpts,
+    opts: ClaimOpts,
 ) -> Result<()> {
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
@@ -92,7 +87,7 @@ fn restart_task(
         tx.say(name.then(" is already underway"));
         return Ok(());
     }
-    check_task_claim(snap, &env.actor, task, &name.typed, opts.claim)?;
+    check_task_claim(snap, &env.actor, task, &name.typed, opts)?;
     let holder = holder_name(snap, task).to_vec();
     let claimed = with_claim(tx, id, line, &env.actor, stamp)?;
     tx.set(id, claimed.raw(), Path::Action);
