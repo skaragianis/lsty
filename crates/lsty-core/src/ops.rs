@@ -67,7 +67,7 @@ pub use next::{NextParams, Reading, Started, Survey, next_read, next_start};
 pub use order::{Placement, deduplicate, down, reorder, up};
 pub use paste::{PasteLine, paste};
 pub use pri::{PriPair, depri, parse_letter, pri};
-pub use refs::{Target, parse_one, parse_refs, resolve};
+pub use refs::{Target, parse_one, parse_refs, parse_some, resolve};
 pub use relink::Relink;
 pub use reopen::reopen;
 pub use report::report;

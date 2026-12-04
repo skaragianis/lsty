@@ -3,7 +3,7 @@
 
 use lsty_core::{
     errs::{Error, Nr, Result, Source},
-    ops::{Target, parse_refs},
+    ops::{Target, parse_some},
 };
 
 use crate::{
@@ -118,7 +118,7 @@ impl Call<'_> {
         else {
             return Err(needs());
         };
-        let mut targets = parse_refs(refs)?;
+        let mut targets = parse_some(refs)?;
         self.bind(&mut targets)?;
         Ok(Bound { targets, rest })
     }
