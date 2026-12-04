@@ -7,7 +7,7 @@ use lsty_core::{
     config::{Config, Warning},
     errs::quote,
     keys::Action,
-    query::{Query, write_name},
+    query::{DOING_FILTER, Query, write_name},
     todotxt::Kind,
 };
 
@@ -323,15 +323,13 @@ impl Model {
         self.set_focus(Focus::List);
     }
 
-    /// Picks the Filters entry `name` outright: used for `Doing` from
-    /// the status line, which always shows it rather than toggle it.
-    pub(crate) fn pick_filter_entry(&mut self, name: &[u8]) {
-        let Some(entry) = named(&self.catalog, name) else {
-            return;
-        };
-        let filter = replace_entry(&self.search, &self.catalog, Some(entry));
-        self.set_filter(filter);
-        self.refresh();
+    /// A click on `▶ N doing`: the built-in doing filter becomes the
+    /// whole filter text, whatever a saved filter named `Doing` says.
+    pub(crate) fn show_doing(&mut self) {
+        if let Ok(filter) = Filter::parse(DOING_FILTER) {
+            self.set_filter(filter);
+            self.refresh();
+        }
     }
 
     /// The projects or contexts of `kind` that the filter text holds

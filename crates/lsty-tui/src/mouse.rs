@@ -1,7 +1,7 @@
 //! The mouse: clicks, drags and the wheel.
 
 use jiff::Timestamp;
-use lsty_core::{keys::Action, query::DOING};
+use lsty_core::keys::Action;
 
 use crate::{
     focus::{Focus, Keys},
@@ -173,7 +173,7 @@ impl Model {
             Kind::Entry | Kind::Toggle => self.click_entry(t.panel, t.at),
             Kind::Fold => self.click_fold(t.panel, t.at),
             Kind::Chip => self.drop_filter_term(t.at),
-            Kind::Doing => self.pick_filter_entry(DOING.as_bytes()),
+            Kind::Doing => self.show_doing(),
             Kind::Link => return self.click_link(t),
             Kind::None | Kind::Field | Kind::Popup => {}
         }

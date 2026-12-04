@@ -1,7 +1,8 @@
 use super::model::{Query, Term, Test};
 
-/// The narrowing filter that the doing count of the status line selects.
-pub const DOING: &str = "Doing";
+/// The text of the built-in `Doing` filter, which a click on the doing
+/// count of the status line sets.
+pub const DOING_FILTER: &str = "is:doing";
 
 /// Whether a term of names excludes them, and the names.
 pub type Names<'a> = (bool, Vec<&'a [u8]>);
@@ -21,7 +22,7 @@ impl Query {
                 "Upcoming",
                 format!("due:>=today due:<=+{upcoming_days}d is:open"),
             ),
-            (DOING, text("is:doing")),
+            ("Doing", text(DOING_FILTER)),
             ("Waiting", text("is:blocked")),
             ("No project", text("-+")),
             ("Won't do", text("is:wontdo")),
