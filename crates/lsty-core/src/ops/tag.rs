@@ -211,14 +211,6 @@ fn parse_untag(arg: &str) -> Result<Untag> {
     Ok(Untag { given, key })
 }
 
-/// The id an `untag id:…` removes: the one written, or the task's own.
-fn lost_id(tx: &Tx, id: TaskId, given: &str) -> Vec<u8> {
-    match given.strip_prefix("id:") {
-        Some(written) if !written.is_empty() => written.as_bytes().to_vec(),
-        Some(_) | None => tx.id_bytes(id).unwrap_or_default(),
-    }
-}
-
 fn untag_task(
     tx: &mut Tx,
     env: &Env<'_>,
@@ -235,14 +227,7 @@ fn untag_task(
             tx.say(name.clone().then(format!(" has no {}", removal.given)));
             continue;
         }
-        let said = name.clone().then(format!(" untagged {}", removal.given));
-        if removal.given.starts_with("id:") {
-            tx.allow_id_loss(id);
-            let lost = lost_id(tx, id, &removal.given);
-            tx.say_lost(&lost, said);
-        } else {
-            tx.did(said);
-        }
+        tx.did(name.clone().then(format!(" untagged {}", removal.given)));
     }
     tx.set_edited(&env.actor, id, line.raw().to_vec())?;
     Ok(())

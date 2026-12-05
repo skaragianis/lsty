@@ -288,11 +288,4 @@ impl Tx {
         }
         Ok(())
     }
-
-    /// Lets the staged line of `id` lose its `id:`.
-    pub(super) fn allow_id_loss(&mut self, id: TaskId) {
-        if let Some(row) = self.row_mut(id) {
-            row.drops_id = true;
-        }
-    }
 }

@@ -11,11 +11,11 @@ show_sidebar = false
 Buy
 -- a-frame --
 ┌[1]─"~/todo.txt"─────────────────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
-│  1   Buy dep:nowhere                                                                    ││ Buy dep:nowhere                     │
+│  1 Buy dep:nowhere                                                                      ││ Buy                                 │
 │                                                                                         ││ ─────────────────────────────────── │
 │                                                                                         ││ state  todo                         │
 │                                                                                         ││ nr     1                            │
-│                                                                                         ││ missing prerequisite nowhere        │
+│                                                                                         ││                                     │
 │                                                                                         ││                                     │
 │                                                                                         ││                                     │
 │                                                                                         ││                                     │
@@ -23,6 +23,6 @@ Buy
 │                                                                                         ││                                     │
 │                                                                                         ││                                     │
 └─────────────────────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  1 Buy dep:nowhere  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help     1|1  9.9.9
+ I  no task id:nowhere  sort(manual)  <CR> commit  <C-g> cancel  <C-w> del word  <C-u> del to start              1|1│16|15  9.9.9
 -- a-file --
-Buy dep:nowhere
+Buy

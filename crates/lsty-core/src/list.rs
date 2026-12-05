@@ -17,7 +17,7 @@ mod snapshot;
 mod sort;
 
 pub use counts::Count;
-pub(crate) use ids::no_task;
+pub(crate) use ids::{ambiguous, no_task};
 pub use load::load;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};
 

@@ -1,8 +1,8 @@
 use super::{
     Actor, AddParams, ClaimOpts, Env, Outcome, add, append, del, dep,
     parse_refs, prepend, replace, tag,
-    test_util::{Sequence, folder, parts, said, strings},
-    undep, untag,
+    test_util::{Sequence, folder, parts, said},
+    undep,
 };
 use crate::errs::{Code, Error, Field, Nr, Part, Place};
 
@@ -19,7 +19,6 @@ enum Call {
     Tag(&'static str, &'static str),
     Append(&'static str, &'static str),
     Replace(&'static str, &'static str),
-    Untag(&'static str, &'static [&'static str]),
     Add(&'static str),
     Prepend(&'static str, &'static str),
 }
@@ -632,71 +631,6 @@ const CLAIM_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "untag of an id by its key cascades",
-        todo: "A id:a\nB dep:a\nC dep:a\n",
-        done: None,
-        steps: &[step(
-            Call::Untag("1", &["id:"]),
-            Want::Done(Done {
-                file: "A\nB\nC\n",
-                msgs: Some(&["1 untagged id:; unblocked 2, 3"]),
-                changed: Some(&[2, 3]),
-                ..DONE
-            }),
-        )],
-    },
-    Case {
-        name: "untag of an id that is also on the done file keeps the dep",
-        todo: "A id:a\nB dep:a\n",
-        done: Some(GONE1_NL),
-        steps: &[step(
-            Call::Untag("1", &["id:a"]),
-            said_ok("A\nB dep:a\n", &["1 untagged id:a"]),
-        )],
-    },
-    Case {
-        name: "untag of an id cascades to a dependent that is not first",
-        todo: "X\nA id:a\nB dep:a dep:z\n",
-        done: None,
-        steps: &[step(
-            Call::Untag("2", &["id:a"]),
-            said_ok("X\nA\nB dep:z\n", &["2 untagged id:a; unblocked 3"]),
-        )],
-    },
-    Case {
-        name: "only the removed id says what it unblocked",
-        todo: "X\nA id:a +x\nB dep:a\n",
-        done: None,
-        steps: &[step(
-            Call::Untag("2", &["id:a", "+x"]),
-            said_ok(
-                "X\nA\nB\n",
-                &["2 untagged id:a; unblocked 3", "2 untagged +x"],
-            ),
-        )],
-    },
-    Case {
-        name: "each removed id says only what it unblocked",
-        todo: "A id:b id:a\nB dep:b\n",
-        done: None,
-        steps: &[step(
-            Call::Untag("1", &["id:a", "id:b"]),
-            said_ok(
-                "A\nB\n",
-                &["1 untagged id:a", "1 untagged id:b; unblocked 2"],
-            ),
-        )],
-    },
-    Case {
-        name: "19.27 untag of an id cascades",
-        todo: "A id:a\nB dep:a\n",
-        done: None,
-        steps: &[step(
-            Call::Untag("1", &["id:a"]),
-            said_ok("A\nB\n", &["1 untagged id:a; unblocked 2"]),
-        )],
-    },
-    Case {
         name: "a write that blocks a started task stops it",
         todo: "A id:a\nB id:b started:2026-09-29T0800Z\n",
         done: None,
@@ -798,9 +732,6 @@ fn call(env: &Env<'_>, what: Call) -> Result<Outcome, Error> {
             },
         ),
         Call::Prepend(targets, text) => prepend(env, &refs(targets)?, text),
-        Call::Untag(targets, texts) => {
-            untag(env, &refs(targets)?, &strings(texts))
-        }
     }
 }
 

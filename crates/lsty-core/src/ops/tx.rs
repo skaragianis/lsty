@@ -340,13 +340,6 @@ impl Tx {
         }
     }
 
-    /// The staged row of a task.
-    pub(super) fn row_mut(&mut self, id: TaskId) -> Option<&mut Row> {
-        let task = self.snap.task(id)?;
-        let (source, index) = (task.source(), task.nr().index());
-        self.file_mut(source).rows_mut().get_mut(index)
-    }
-
     /// Stages a task as an empty line that keeps its place.
     pub(super) fn blank(&mut self, id: TaskId) {
         let Some(task) = self.snap.task(id) else {

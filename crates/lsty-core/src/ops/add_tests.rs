@@ -318,11 +318,11 @@ const ADDED: &[Row] = &[
         false
     ), // 14.25
     row!(
-        "",
+        "A id:zz\n",
         NONE,
         texts(&["B dep:zz"]),
-        "2026-09-29 B dep:zz id:aaaa\n",
-        ["1 added as id:aaaa: B"],
+        "A id:zz\n2026-09-29 B dep:zz id:aaaa\n",
+        ["2 added as id:aaaa: B"],
         false
     ), // 14.27
     row!(
@@ -526,6 +526,7 @@ macro_rules! refusal {
     };
 }
 
+const PRI_HINT_B: &str = "give the priority first, as (B)";
 const DONE_HINT: &str = "add it, then use lsty do";
 const ID_HINT: &str =
     "leave the id out; read it back with --print-id or --json";
@@ -694,6 +695,10 @@ const REFUSED: &[Refusal] = &[
         "a task has one id",
         ""
     ), // two ids
+    refusal!("", NONE, texts(&["B dep:nope"]), Code::NoTask, "", ""),
+    refusal!("", NONE, texts(&["B pri:B"]), Code::WrongState, PRI_HINT_B, ""),
+    refusal!("", NONE, texts(&["A id:k1", "B dep:nope"]), Code::NoTask, "", ""),
+    refusal!("", NONE, texts(&["A id:k1", "B pri:C"]), Code::WrongState, "give the priority first, as (C)", ""),
     refusal!("", NONE, AddParams::default(), Code::Usage, "", ""), // no texts
 ];
 

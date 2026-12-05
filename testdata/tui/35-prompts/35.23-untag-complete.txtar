@@ -7,8 +7,6 @@ keys <Tab>
 frame b-frame
 keys <Tab>
 frame c-frame
-keys <Tab>
-frame d-frame
 -- config.toml --
 show_sidebar = false
 show_detail = false
@@ -21,7 +19,7 @@ Call +work @phone due:2026-10-02 id:c1
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-+work  @phone  due:2026-10-02  id:c1
++work  @phone  due:2026-10-02
  C  untag: +work  <CR> remove  <Tab> next  <Esc> cancel
 -- b-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
@@ -30,7 +28,7 @@ Call +work @phone due:2026-10-02 id:c1
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-+work  @phone  due:2026-10-02  id:c1
++work  @phone  due:2026-10-02
  C  untag: @phone  <CR> remove  <Tab> next  <Esc> cancel
 -- c-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
@@ -39,14 +37,5 @@ Call +work @phone due:2026-10-02 id:c1
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-+work  @phone  due:2026-10-02  id:c1
++work  @phone  due:2026-10-02
  C  untag: due:2026-10-02  <CR> remove  <Tab> next  <Esc> cancel
--- d-frame --
-┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
-│  1   Call +work @phone                                                                   fri  c1 │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-+work  @phone  due:2026-10-02  id:c1
- C  untag: id:c1  <CR> remove  <Tab> next  <Esc> cancel

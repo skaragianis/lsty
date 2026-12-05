@@ -1,14 +1,17 @@
-//! The stamps of a line: what a text edit may not change.
+//! The stamps of a line: what a text edit may not change, and the tags it
+//! may not bring: a `dep:` must name a task, and a priority is given by
+//! `pri`, not by a `pri:` tag.
 
 use super::{
-    pri::reopen_first,
+    cycle::new_deps,
+    pri::{parse_letter, reopen_first},
     staged::{Path, Row},
-    tx::{Tx, gone, stamped},
+    tx::{Tx, gone, stamped, wrong_state},
 };
 use crate::{
     errs::{Code, Error, Field, Result, Source, lossy},
-    list::{State, TaskId},
-    todotxt::Line,
+    list::{State, Task, TaskId},
+    todotxt::{Line, Priority},
 };
 
 impl Tx {
@@ -28,12 +31,11 @@ impl Tx {
             return Ok(());
         };
         if row.added {
-            return new_line_error(&cur);
+            new_line_error(&cur)?;
+        } else if let Some(id) = row.task {
+            self.stamp_error(id, &cur, row)?;
         }
-        match row.task {
-            Some(id) => self.stamp_error(id, &cur, row),
-            None => Ok(()),
-        }
+        self.check_written_tags(row, &cur)
     }
 
     fn stamp_error(&self, id: TaskId, cur: &Line, row: &Row) -> Result<()> {
@@ -46,15 +48,11 @@ impl Tx {
         {
             return Err(stamped(&self.snap, id, &handle, &hint));
         }
-        if !row.drops_id
-            && let Some(old_id) = self.snap.id_of(task)
+        if let Some(old_id) = self.snap.id_of(task)
             && cur.tags().id != Some(old_id)
         {
-            let hint = format!(
-                "an id is never changed; lsty untag {given} id:{} removes it",
-                lossy(old_id)
-            );
-            return Err(stamped(&self.snap, id, &handle, &hint));
+            let said = (": an id is never changed", String::new());
+            return Err(self.refused(task, handle, said));
         }
         if old.is_done()
             && old.effective_priority() != cur.effective_priority()
@@ -63,6 +61,60 @@ impl Tx {
         }
         Ok(())
     }
+}
+
+impl Tx {
+    /// The refusal of `task`, which `said` follows the name of.
+    fn refused(
+        &self,
+        task: &Task,
+        handle: String,
+        (said, hint): (&str, String),
+    ) -> Error {
+        let said = self.snap.name(task, handle).then(said);
+        wrong_state(&self.snap, task, task.state(), said, hint)
+    }
+
+    /// Refuses a `dep:` that names no task and a `pri:` tag, when the
+    /// text of `row`, now `cur`, brought it.
+    fn check_written_tags(&self, row: &Row, cur: &Line) -> Result<()> {
+        for dep in new_deps(row) {
+            self.check_dep_target(&dep)?;
+        }
+        let old = Line::parse_shared(&row.orig);
+        match new_pri(&old, cur)? {
+            Some(priority) => Err(self.pri_tag_error(row, priority)),
+            None => Ok(()),
+        }
+    }
+
+    /// The refusal of a `pri:` tag the text of `row` brought.
+    fn pri_tag_error(&self, row: &Row, priority: Priority) -> Error {
+        let Some(id) = row.task else {
+            return new_line(
+                &format!("a new line can't carry pri:{priority}"),
+                format!("give the priority first, as ({priority})"),
+            );
+        };
+        let Some(task) = self.snap.task(id) else {
+            return gone();
+        };
+        let hint = format!("use lsty pri {} {priority}", self.given(id));
+        let said = (": a priority isn't set by tag", hint);
+        self.refused(task, self.handle(id), said)
+    }
+}
+
+/// The priority of a `pri:` tag `cur` has and `old` has not; a value that
+/// is no letter is refused as the `pri` command refuses it.
+fn new_pri(old: &Line, cur: &Line) -> Result<Option<Priority>> {
+    let has = |value: &[u8]| {
+        old.tokens().any(|t| t.is_tag(b"pri") && t.value == value)
+    };
+    cur.tokens()
+        .find(|t| t.is_tag(b"pri") && !has(t.value))
+        .map(|t| parse_letter(&lossy(t.value)))
+        .transpose()
 }
 
 /// The hint for a change of the done mark or, unless the dates are
@@ -92,9 +144,15 @@ fn new_line_error(cur: &Line) -> Result<()> {
     if !cur.is_done() {
         return Ok(());
     }
-    Err(
-        Error::new(Code::WrongState, "a new line can't start as done")
-            .with_hint("add it open, then use lsty do")
-            .with_field("state", Field::Str(State::Todo.as_str().to_owned())),
-    )
+    Err(new_line(
+        "a new line can't start as done",
+        "add it open, then use lsty do".to_owned(),
+    ))
+}
+
+/// The refusal of a new line, which no task holds yet.
+fn new_line(said: &str, hint: String) -> Error {
+    Error::new(Code::WrongState, said)
+        .with_hint(hint)
+        .with_field("state", Field::Str(State::Todo.as_str().to_owned()))
 }

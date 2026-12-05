@@ -121,7 +121,7 @@ impl Tx {
 }
 
 /// The ids of the `dep:` tokens the row gained.
-fn new_deps(row: &Row) -> Vec<Vec<u8>> {
+pub(super) fn new_deps(row: &Row) -> Vec<Vec<u8>> {
     if !row.edited() {
         return Vec::new();
     }

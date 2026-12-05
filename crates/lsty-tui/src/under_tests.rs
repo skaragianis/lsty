@@ -325,10 +325,10 @@ fn a_grant_follows_its_task_through_an_outside_change() {
     let dir = workdir(WAITS);
     let mut model = waiting(dir.path(), &["aaaa", "bbbb"]);
     outside(&mut model, dir.path(), &format!("N1\nN2\n{WAITS}"));
-    keys(&mut model, " dep:Alp<Tab>");
-    assert_eq!(field_text(&model), "Mine dep:aaaa dep:bbbb dep:Alp");
+    keys(&mut model, " +x");
+    assert_eq!(field_text(&model), "Mine dep:aaaa dep:bbbb +x");
     keys(&mut model, "<CR>");
-    let want = "N1\nN2\nAlpha id:aaaa\nMine dep:aaaa dep:bbbb dep:Alp\n\
+    let want = "N1\nN2\nAlpha id:aaaa\nMine dep:aaaa dep:bbbb +x\n\
                 Charlie id:bbbb\n";
     assert_eq!(todo_of(dir.path()), want);
 }

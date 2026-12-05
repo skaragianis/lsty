@@ -109,6 +109,26 @@ impl Holdings {
     }
 }
 
+/// The `dep:` ids of `line` that the list's line with its id lacks, all of
+/// them when the list has none. A copy of a line with no id is held as it
+/// is, so it adds none.
+fn added_deps(
+    snap: &Snapshot,
+    line: &Line,
+    copy: bool,
+) -> impl Iterator<Item = Vec<u8>> {
+    let id = line.tags().id;
+    let have = id
+        .and_then(|id| snap.tasks_with_id(id).next())
+        .map_or_else(Vec::new, |task| snap.line(task).tags().deps);
+    let skip = copy && id.is_none();
+    line.tags()
+        .deps
+        .into_iter()
+        .filter(move |dep| !skip && !have.contains(dep))
+        .map(<[u8]>::to_vec)
+}
+
 /// What staging the lines learns on the way.
 struct Pasting<'a> {
     env: &'a Env<'a>,
@@ -116,6 +136,8 @@ struct Pasting<'a> {
     held: Holdings,
     /// The ids no new task may get.
     taken: Taken,
+    /// The `dep:` ids the own lines bring, to be found in the list.
+    deps: Vec<Vec<u8>>,
     /// The own lines that went in as moves.
     moved: Vec<Moved<'a>>,
     /// The number of lines a foreign text was joined from, when several.
@@ -137,6 +159,7 @@ fn stage(
         after: insert_point(tx, place)?,
         held: Holdings::of(tx, lines),
         taken: Taken::new(tx.edited_ids().into_iter().chain(own_ids(lines))),
+        deps: Vec::new(),
         moved: Vec::new(),
         joined: 0,
         warns: Vec::new(),
@@ -144,16 +167,14 @@ fn stage(
     let mut typed = Vec::new();
     for line in lines {
         let (raw, path) = p.prepare(tx, line)?;
-        let raw = if path == Path::Text {
-            drawn_id(tx, env, &mut p.taken, &Line::parse(raw))?.to_vec()
-        } else {
-            raw
-        };
         let at = tx.insert(Source::Todo, p.after, raw.clone(), path);
         tx.primary.push(at);
         if matches!(line, PasteLine::Foreign(_)) {
             typed.push((at, raw));
         }
+    }
+    for dep in &p.deps {
+        tx.check_dep_target(dep)?;
     }
     tx.say(p.summary(lines.len()));
     for warning in p.warns {
@@ -185,7 +206,9 @@ impl<'a> Pasting<'a> {
     ) -> Result<(Vec<u8>, Path)> {
         match line {
             PasteLine::Foreign(text) => {
-                self.foreign(text).map(|raw| (raw, Path::Text))
+                let raw = self.foreign(text)?;
+                let raw = self.drawn(tx, raw)?;
+                Ok((raw, Path::Text))
             }
             PasteLine::Own { raw, relink } => self.own(tx, raw, relink),
         }
@@ -200,9 +223,11 @@ impl<'a> Pasting<'a> {
         relink: &'a [Relink],
     ) -> Result<(Vec<u8>, Path)> {
         let parsed = Line::parse(raw);
-        if self.held.has(tx.snapshot(), &parsed) {
+        let copy = self.held.has(tx.snapshot(), &parsed);
+        self.deps.extend(added_deps(tx.snapshot(), &parsed, copy));
+        if copy {
             let raw = self.copied(&parsed, &parsed)?;
-            return Ok((raw, Path::Text));
+            return Ok((self.drawn(tx, raw)?, Path::Action));
         }
         self.held.take(&parsed);
         self.moved.push(Moved {
@@ -210,6 +235,12 @@ impl<'a> Pasting<'a> {
             relink,
         });
         Ok((raw.to_vec(), Path::Action))
+    }
+
+    /// `raw` with a new id drawn for it.
+    fn drawn(&mut self, tx: &Tx, raw: Vec<u8>) -> Result<Vec<u8>> {
+        let line = Line::parse(raw);
+        Ok(drawn_id(tx, self.env, &mut self.taken, &line)?.to_vec())
     }
 
     /// The line of foreign text: joined into one line, with the priority

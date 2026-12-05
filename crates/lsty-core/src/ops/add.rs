@@ -311,7 +311,7 @@ fn stage(
                 wait_for(tx, env, waiting, id)?;
             }
             Placed {
-                line: tx.insert(Source::Todo, after, raw, Path::Action),
+                line: tx.insert(Source::Todo, after, raw, Path::Typed),
                 how: How::Added,
             }
         };

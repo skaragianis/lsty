@@ -91,6 +91,12 @@ fn check(
 
 const WS: Code = Code::WrongState;
 const IV: Code = Code::InvalidValue;
+const ID_KEPT: Want = Want::Refused(WS, "1: an id is never changed", "");
+const PRI_TAG: Want =
+    Want::Refused(WS, "1: a priority isn't set by tag", "use lsty pri 1 B");
+const NO_LETTER: Want =
+    Want::Refused(IV, "priority zz is not a letter from A to Z", "");
+const NO_DEP: Want = Want::Refused(Code::NoTask, "no task id:nope", "");
 
 const APPEND: &[Case] = &[
     (
@@ -503,11 +509,11 @@ const REPLACE: &[Case] = &[
         "",
         &[(
             "1",
-            Op::Replace("Ring rec:2w dep:b"),
+            Op::Replace("Ring rec:2w dep:a"),
             Want::Done(
-                "Ring rec:2w dep:b started:2026-09-29T0800Z owner:agent1 id:k3f9\n",
+                "Ring rec:2w dep:a started:2026-09-29T0800Z owner:agent1 id:k3f9\n",
                 &[
-                    "1 Ring rec:2w dep:b started:2026-09-29T0800Z owner:agent1 id:k3f9",
+                    "1 Ring rec:2w dep:a started:2026-09-29T0800Z owner:agent1 id:k3f9",
                     "1 is claimed by agent1",
                 ],
             ),
@@ -533,15 +539,7 @@ const REPLACE: &[Case] = &[
         "16.17",
         CLAIM,
         "",
-        &[(
-            "1",
-            Op::Replace("Ring id:other"),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a stamp",
-                "an id is never changed; lsty untag 1 id:k3f9 removes it",
-            ),
-        )],
+        &[("1", Op::Replace("Ring id:other"), ID_KEPT)],
     ),
     (
         "16.18",
@@ -853,15 +851,7 @@ const DEL: &[Case] = &[
         "Call id:k3f9\n",
         "",
         &[
-            (
-                "1",
-                Op::Del("id:k3f9"),
-                Want::Refused(
-                    WS,
-                    "1: a text edit can't change a stamp",
-                    "an id is never changed; lsty untag 1 id:k3f9 removes it",
-                ),
-            ),
+            ("1", Op::Del("id:k3f9"), ID_KEPT),
             ("1", Op::Del("3f"), Want::NoOp(&["1 has no \"3f\""])),
         ],
     ),
@@ -1056,21 +1046,21 @@ const TAG: &[Case] = &[
         "16.46",
         "Fix\n",
         "",
-        &[(
-            "1",
-            Op::Tag(&["pri:B"]),
-            Want::Done("Fix pri:B\n", &["1 tagged pri:B"]),
-        )],
+        &[
+            ("1", Op::Tag(&["pri:b"]), PRI_TAG),
+            ("1", Op::Tag(&["pri:zz"]), NO_LETTER),
+        ],
     ),
     (
-        "untag id",
-        "A id:k3f9\n",
+        "a dep naming no task",
+        "Fix\n",
         "",
-        &[(
-            "1",
-            Op::Untag(&["id:k3f9"]),
-            Want::Done("A\n", &["1 untagged id:k3f9"]),
-        )],
+        &[
+            ("1", Op::Tag(&["dep:nope"]), NO_DEP),
+            ("1", Op::Append("dep:nope"), NO_DEP),
+            ("1", Op::Prepend("dep:nope"), NO_DEP),
+            ("1", Op::Replace("Fix dep:nope"), NO_DEP),
+        ],
     ),
 ];
 
@@ -1402,14 +1392,13 @@ const MORE: &[Case] = &[
         )],
     ),
     (
-        "untag key removes the id",
+        "untag by key or by value does not remove the id",
         "Call id:k3f9\n",
         "",
-        &[(
-            "1",
-            Op::Untag(&["id:"]),
-            Want::Done("Call\n", &["1 untagged id:"]),
-        )],
+        &[
+            ("1", Op::Untag(&["id:"]), ID_KEPT),
+            ("1", Op::Untag(&["id:k3f9"]), ID_KEPT),
+        ],
     ),
     (
         "untag plain word",

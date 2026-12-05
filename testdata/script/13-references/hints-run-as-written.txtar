@@ -4,10 +4,6 @@ exit 3 lsty start id:d --human --no-config
 stderr '^hint: use lsty reopen id:d first$'
 exec lsty reopen id:d --human --no-config
 
-exit 3 lsty replace id:a 'Alpha id:b' --human --no-config
-stderr '^hint: an id is never changed; lsty untag id:a id:a removes it$'
-exec lsty untag id:a id:a --human --no-config
-
 exit 3 lsty replace id:b 'x 2026-09-29 Beta id:b' --human --no-config
 stderr '^hint: use lsty do id:b$'
 exec lsty do id:b --human --no-config
