@@ -243,9 +243,6 @@ impl Model {
             Command::Due => {
                 ops::due(env, &targets, &env.clock.today().to_string())
             }
-            Command::Reopen if tasks[0].source == Source::Done => {
-                ops::restore(env, &targets, claim)
-            }
             Command::Reopen => ops::reopen(env, &targets, claim),
             Command::Delete => ops::del(env, &targets, claim),
             Command::Step { forward } => {

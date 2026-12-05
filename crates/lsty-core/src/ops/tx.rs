@@ -310,7 +310,8 @@ impl Tx {
             let Some(id) = self.pick(target)? else {
                 continue;
             };
-            if seen.insert(id) {
+            // The other half of a task a move paired is the same task.
+            if seen.insert(id) && !self.paired.contains(&id) {
                 self.mark_primary(id)?;
                 each(self, id)?;
             }
@@ -468,12 +469,6 @@ pub(super) fn wrong_state(
         .with_field("state", Field::Str(state.as_str().to_owned()))
 }
 
-/// The command that brings a closed task back: `reopen` for a done task of
-/// the todo file, `restore` for an archived one.
-pub(super) fn way_back(source: Source) -> &'static str {
-    source.pick("reopen", "restore")
-}
-
 /// The refusal of a change to a done or archived `task`, which `name` and
 /// `given` call as the caller did.
 pub(super) fn closed(
@@ -481,16 +476,8 @@ pub(super) fn closed(
     task: &Task,
     (name, given): (Name, &str),
 ) -> Error {
-    let (said, hint) = match task.source() {
-        Source::Done => (
-            " is read-only history",
-            format!("{given} is archived; use restore"),
-        ),
-        Source::Todo => {
-            let verb = way_back(Source::Todo);
-            (" is done", format!("use lsty {verb} {given} first"))
-        }
-    };
+    let said = task.source().pick(" is done", " is archived");
+    let hint = format!("use lsty reopen {given} first");
     wrong_state(snap, task, State::Done, name.then(said), hint)
 }
 

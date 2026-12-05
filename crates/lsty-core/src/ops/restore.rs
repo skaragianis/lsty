@@ -7,11 +7,11 @@ use super::{
     reopen::unfinished,
     result::Outcome,
     run::run,
-    tx::{Tx, gone},
+    tx::{Picked, Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Code, Error, Result, Source},
-    list::{Task, TaskId},
+    errs::{Result, Source},
+    list::{State, Task, TaskId},
 };
 
 /// Moves each target back to the todo file: a task of the done file is
@@ -22,42 +22,47 @@ use crate::{
 ///
 /// # Errors
 ///
-/// `usage` for a target that is a todo number, `wrong_state` for a task
-/// that would be left without a description, and whatever the rules
-/// refuse.
+/// `wrong_state` for a target that is a todo number, and for a task that
+/// would be left without a description, and whatever the rules refuse.
 pub fn restore(
     env: &Env<'_>,
     targets: &[Target],
     opts: ClaimOpts,
 ) -> Result<Outcome> {
-    need_archived(targets)?;
     let targets: Vec<Target> =
         targets.iter().cloned().map(Target::archived).collect();
     let stamp = env.clock.stamp();
     run(env, "restore", true, |tx| {
         tx.dest = Some(Source::Todo);
+        for target in &targets {
+            need_archived(tx, target)?;
+        }
         tx.each_task(&targets, |tx, id| {
             restore_task(tx, env, id, &stamp, opts)
         })
     })
 }
 
-/// Refuses a target that names a line of the todo file by number.
-fn need_archived(targets: &[Target]) -> Result<()> {
-    let Some(target) = targets
-        .iter()
-        .find(|t| matches!(t.line(), Some((Source::Todo, _))))
-    else {
+/// Refuses a target that names a task of the todo file by number, whose
+/// way back is `reopen`.
+fn need_archived(tx: &mut Tx, target: &Target) -> Result<()> {
+    if !matches!(target.line(), Some((Source::Todo, _))) {
+        return Ok(());
+    }
+    let Picked::Task(id) = tx.target(target)? else {
         return Ok(());
     };
-    Err(Error::new(
-        Code::Usage,
-        format!("{} is not an archived task", target.handle()),
-    )
-    .with_hint("use done:NR or id:"))
+    let task = tx.task(id).ok_or_else(gone)?;
+    let said = tx.name(id).then(" is not archived");
+    let hint = if task.state() == State::Done {
+        format!("use lsty reopen {}", tx.given(id))
+    } else {
+        String::new()
+    };
+    Err(wrong_state(tx.snapshot(), task, task.state(), said, hint))
 }
 
-fn restore_task(
+pub(super) fn restore_task(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
@@ -66,26 +71,38 @@ fn restore_task(
 ) -> Result<()> {
     if tx.task(id).map(Task::source) == Some(Source::Todo) {
         if let Some(left) = tx.copy_in(Source::Done, id) {
-            finish_restore(tx, left);
+            finish_restore(tx, left, id)?;
             return Ok(());
         }
         let file = tx.file_name(Source::Todo);
         tx.say(tx.name(id).then(format!(" is already in {file}")));
         return Ok(());
     }
-    if tx.copy_in(Source::Todo, id).is_some() {
-        finish_restore(tx, id);
+    if let Some(copy) = tx.copy_in(Source::Todo, id) {
+        finish_restore(tx, id, copy)?;
         return Ok(());
     }
     move_back(tx, env, id, stamp, opts)
 }
 
-/// Blanks the done-file line `left`, which a crash left behind.
-fn finish_restore(tx: &mut Tx, left: TaskId) {
+/// Blanks the done-file line `left`, which a crash left behind, and makes
+/// the line `kept` that the operation is about, as the line `left` was
+/// moved to, when `left` was.
+pub(super) fn finish_restore(
+    tx: &mut Tx,
+    left: TaskId,
+    kept: TaskId,
+) -> Result<()> {
+    let (old, now) = (tx.line_ref(left)?, tx.line_ref(kept)?);
+    if tx.primary.contains(&old) {
+        tx.retarget(old, now);
+        tx.file_mut(now.source).rows_mut()[now.index].origin = Some(left);
+    }
     tx.blank(left);
     if let Some(id) = tx.id_bytes(left) {
         tx.say_interrupted(&id);
     }
+    Ok(())
 }
 
 fn move_back(

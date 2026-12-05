@@ -580,20 +580,18 @@ fn restore_tasks() {
 }
 
 #[test]
-fn restore_of_a_todo_number_is_a_usage_error() {
-    let dir = folder("A\nB\nC\n", Some(&lines(&[B])));
-    let err =
-        restore(&dir.env(), &parse_refs("3").unwrap(), ClaimOpts::default())
-            .unwrap_err();
-    assert_eq!(
-        parts(&err),
-        (
-            Code::Usage,
-            "3 is not an archived task",
-            "use done:NR or id:"
-        ),
-        "21.22"
-    );
+fn restore_of_a_todo_number_is_refused() {
+    let dir = folder("A\nx 2026-09-28 B\nC\n", Some(&lines(&[B])));
+    for (nr, hint) in [("2", "use lsty reopen 2"), ("3", "")] {
+        let refs = parse_refs(nr).unwrap();
+        let err = restore(&dir.env(), &refs, ClaimOpts::default());
+        let said = format!("{nr} is not archived");
+        assert_eq!(
+            parts(&err.unwrap_err()),
+            (Code::WrongState, said.as_str(), hint),
+            "21.22"
+        );
+    }
 }
 
 /// The files renamed over, in order.

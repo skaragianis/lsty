@@ -298,7 +298,7 @@ const SELECTED: &[Selected] = &[
     (PLAIN, "up 1", Ok("B\nC\nA\nD id:k3f9\n")),
     (PLAIN, "down", Ok("A\nD id:k3f9\nB\nC\n")),
     (PLAIN, "reorder 1", Ok("B\nC\nA\nD id:k3f9\n")),
-    (PLAIN, "restore", Err("2 is not an archived task")),
+    (PLAIN, "restore", Err("2 is not archived")),
     (
         PLAIN,
         "show",

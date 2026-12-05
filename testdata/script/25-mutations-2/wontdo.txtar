@@ -67,7 +67,7 @@ stderr 'agents name tasks by id'
 stderr 'lsty id 5 --expect'
 exit 2 lsty wontdo done:1 --no-config
 stderr 'agents name tasks by id'
-stderr 'lsty restore done:1 --expect'
+stderr 'lsty reopen done:1 --expect'
 cmp todo.txt before
 
 # Another actor's claim needs --takeover.

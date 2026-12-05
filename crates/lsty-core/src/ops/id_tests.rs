@@ -327,8 +327,8 @@ fn a_done_task_in_the_todo_file_may_get_an_id() {
         parts(&err),
         (
             Code::WrongState,
-            "done:1 is read-only history",
-            "done:1 is archived; use restore"
+            "done:1 is archived",
+            "use lsty reopen done:1 first"
         )
     );
 }

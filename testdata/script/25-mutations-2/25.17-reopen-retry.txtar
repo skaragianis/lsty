@@ -9,6 +9,45 @@ exec lsty reopen id:c1 --no-config
 cmp stdout out2
 cmp todo.txt after1
 
+# A reopen that stopped half way left a copy in each file: the todo copy
+# stays, open, and the done-file one goes.
+cp half-todo todo.txt
+cp half-done done.txt
+exec lsty reopen id:k --no-config
+cmp stdout out3
+cmp todo.txt open
+cmp done.txt blank
+cp half-todo-done todo.txt
+cp half-done done.txt
+exec lsty reopen done:1 --human --no-config
+stdout '^finished an interrupted move of id:k$'
+stdout '^1 reopened$'
+cmp todo.txt open
+cmp done.txt blank
+# The outcome names the task that is left.
+cp half-todo-done todo.txt
+cp half-done done.txt
+exec lsty reopen done:1 --json --human --no-config
+stdout '"tasks":\[\{"nr":1,'
+# Both halves named: the task is reopened once, and listed once.
+cp half-todo-done todo.txt
+cp half-done done.txt
+exec lsty reopen 1,done:1 --json --human --no-config
+! stdout '\},\{"nr"'
+! stdout 'reopened.*reopened'
+cmp todo.txt open
+cp half-todo-done todo.txt
+cp half-done done.txt
+exec lsty reopen done:1,1 --human --no-config
+cmp stdout out5
+cmp todo.txt open
+cmp done.txt blank
+# A copy that is started and blocked keeps its claim.
+cp claimed todo.txt
+cp half-done done.txt
+exec lsty reopen done:1 --human --no-config
+cmp todo.txt claimed
+
 -- todo.txt --
 (A) Write parser +spec01 id:parser
 (A) Add CLI ls +spec02 id:k3f9 dep:parser
@@ -18,3 +57,21 @@ Pay rent rec:1m due:2026-09-30 id:r1
 c1 reopened; back to agent1
 -- out2 --
 c1 is already open
+-- half-todo --
+Fix id:k
+-- half-todo-done --
+x 2026-09-28 Fix id:k
+-- half-done --
+x 2026-09-28 Fix id:k
+-- open --
+Fix id:k
+-- blank --
+
+-- out3 --
+finished an interrupted move of id:k
+-- out5 --
+finished an interrupted move of id:k
+1 reopened
+-- claimed --
+Fix id:k dep:b started:2026-12-01T0900Z owner:alice
+Blocker id:b

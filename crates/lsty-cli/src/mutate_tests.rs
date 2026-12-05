@@ -103,14 +103,13 @@ const CASES: &[Row] = &[
         ],
     ),
     ("wontdo", &[&["wontdo", "1", "--archive"]]),
-    ("reopen", &[&["reopen", "1"]]),
+    ("reopen", &[&["reopen", "1"], &["reopen", "done:1"]]),
     (
         "dep, undep",
         &[&["dep", "1", "on", "3"], &["undep", "4", "on", "2"]],
     ),
     ("start", &[&["start", "1"]]),
     ("stop", &[&["stop", "1"]]),
-    ("restore", &[&["restore", "done:1"]]),
     (
         "up, down",
         &[&["up", "2"], &["down", "1"], &["down", "1,2", "2"]],
@@ -190,7 +189,6 @@ fn the_matrix_has_a_row_for_each_command() {
             "dep, undep",
             "start",
             "stop",
-            "restore",
             "up, down",
             "reorder",
             "archive",

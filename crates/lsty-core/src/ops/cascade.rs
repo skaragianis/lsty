@@ -124,7 +124,8 @@ impl Tx {
     /// row was not started and blocked when read.
     fn stopped(&self, index: usize) -> Result<Option<(Line, Line)>> {
         let row = self.todo.rows().get(index).ok_or_else(gone)?;
-        let was = row.was().and_then(|id| self.snap.task(id));
+        // The row's own task as read, not the line a move came from.
+        let was = row.task.and_then(|id| self.snap.task(id));
         if was.is_some_and(|t| t.state() == State::Doing && t.blocked()) {
             return Ok(None);
         }

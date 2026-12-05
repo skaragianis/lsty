@@ -4,32 +4,36 @@ use super::{
     env::{Actor, Env},
     lifecycle::{ClaimOpts, emptied, hollowed, is_pri_tag, with_claim},
     refs::Target,
+    restore::{finish_restore, restore_task},
     result::Outcome,
     run::run,
     staged::Path,
     tx::{Tx, gone},
 };
 use crate::{
-    errs::Result,
+    errs::{Result, Source},
     list::{State, TaskId},
     todotxt::{Line, Parts, Priority, build, is_wontdo},
 };
 
-/// Un-completes each done target of the todo file. There is no blocked
-/// check.
+/// Un-completes each done target; an archived one moves back to the todo
+/// file, as `restore` moves it. There is no blocked check.
 ///
 /// # Errors
 ///
-/// `wrong_state` for a task of the done file, and for a task that would
-/// be left without a description.
+/// `wrong_state` for a task that would be left without a description.
 pub fn reopen(
     env: &Env<'_>,
     targets: &[Target],
     opts: ClaimOpts,
 ) -> Result<Outcome> {
+    let targets: Vec<Target> =
+        targets.iter().cloned().map(Target::archived).collect();
     let stamp = env.clock.stamp();
-    run(env, "reopen", false, |tx| {
-        tx.each_task(targets, |tx, id| reopen_task(tx, env, id, &stamp, opts))
+    // The done file is locked for writing: an archived task leaves it.
+    run(env, "reopen", true, |tx| {
+        tx.dest = Some(Source::Todo);
+        tx.each_task(&targets, |tx, id| reopen_task(tx, env, id, &stamp, opts))
     })
 }
 
@@ -40,11 +44,28 @@ fn reopen_task(
     stamp: &str,
     opts: ClaimOpts,
 ) -> Result<()> {
+    let source = tx.task(id).ok_or_else(gone)?.source();
+    // A reopen that stopped half way left a copy in each file: the todo
+    // copy is the task, and the done-file one goes.
+    let copy = tx.copy_in(source.pick(Source::Done, Source::Todo), id);
+    let id = match (source, copy) {
+        (_, Some(copy)) => {
+            let (todo, done) = source.pick((id, copy), (copy, id));
+            finish_restore(tx, done, todo)?;
+            todo
+        }
+        (Source::Done, None) => {
+            return restore_task(tx, env, id, stamp, opts);
+        }
+        (Source::Todo, None) => id,
+    };
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
-    let (state, line) = (task.state(), tx.snapshot().line(task).clone());
-    if state != State::Done {
-        tx.say(name.then(" is already open"));
+    let line = tx.snapshot().line(task).clone();
+    if task.state() != State::Done {
+        if copy.is_none() {
+            tx.say(name.then(" is already open"));
+        }
         return Ok(());
     }
     let (open, back) = unfinished(tx, &env.actor, (id, &line), stamp, opts)?;

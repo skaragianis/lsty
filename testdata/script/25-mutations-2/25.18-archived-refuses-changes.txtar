@@ -1,0 +1,17 @@
+env TODO_FILE=$WORK/todo.txt
+exit 3 lsty stop done:1 --human --no-config
+stderr 'done:1 is archived'
+stderr 'use lsty reopen done:1 first'
+exit 3 lsty stop done:1 --human --json --no-config
+stdout '"code":"wrong_state"'
+stdout '"hint":"use lsty reopen done:1 first"'
+exec lsty reopen done:1 --human --no-config
+stdout '^done:1 reopened as 5$'
+
+-- todo.txt --
+(A) Write parser +spec01 id:parser
+(A) Add CLI ls +spec02 id:k3f9 dep:parser
+Call client +work id:c1
+Pay rent rec:1m due:2026-09-30 id:r1
+-- done.txt --
+x 2026-09-01 Old thing

@@ -667,7 +667,7 @@ const REFUSED: &[Refusal] = &[
         NONE,
         done_anchor(),
         Code::WrongState,
-        "done:1 is archived; use restore",
+        "use lsty reopen done:1 first",
         ""
     ), // 14.33
     refusal!(
