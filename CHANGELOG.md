@@ -4,6 +4,50 @@ Changes a lsty user can see, newest first.
 
 <!-- markdownlint-configure-file { "MD013": false, "MD024": { "siblings_only": true } } -->
 
+## 0.12.0 (unreleased)
+
+### Breaking
+
+- **tui:** The priority keys are `Ctrl-a` or `+` (raise) and `Ctrl-x` or `-` (lower). `h`, `l`, `Left`, `Right`, `gp` and `gP` no longer change it.
+- **tui:** `+` and `-` no longer change the list rows; bind `more_rows` / `fewer_rows` in keys.toml, or use `:set list_rows=N`. `0` still sets the rows back.
+- **tui:** `Space` is no longer a second key for `x`, so it is free as a leader.
+- **tui:** The layout keys are `zi` (detail panel) and `zs` (sidebar), in place of `gi` and `gs`.
+
+### Added
+
+- **tui:** `n` adds a task below, as `o` does.
+- **tui:** `:` in VISUAL runs a command on the selected tasks (`:'<,'>pri A`).
+- **tui:** In VISUAL, `o` moves to the other end of the selection and `?` opens the key help; `gv` selects the last selection again.
+- **tui:** `Ctrl-o` goes back to the task before the last jump.
+- **tui:** `*` filters to the projects and contexts of the task under the cursor.
+- **tui:** `Y` yanks; `Ctrl-g` cancels in INSERT and on the `:` line; vim's window keys work beside the `Ctrl-w` ones there were.
+- **tui:** `Ctrl-y` accepts and `Ctrl-e` cancels in the completion popup and the candidate strip.
+- **cli:** `lsty archive REFS…` archives the done ones of the tasks named.
+- **cli, tui:** A project or context name the plain form cannot spell is filtered as `+"a|b"`.
+
+### Changed
+
+- **tui:** The search, the panels and the Filters entries are one filter text; `Esc` takes back its last change and `gc` clears it.
+- **tui:** The status line says `▶ 2 doing`, not `▶ 2 in doing`, and a click on it shows every task being done, whatever the filter was. A task being done always shows, whatever the Later and Blocked switches say.
+- **tui:** The NORMAL hints are `n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help`; `a append` and `<Esc> undo filter` are no longer hints, and their keys still work.
+- **tui:** A command, prompt or key over several selected tasks says a count (`2 tasks moved`), not a message per task.
+- **cli, tui:** A write that makes a claimed task wait (a `dep`, a `dep:` tag, `reopen` of its prerequisite) also stops its claim: `2 stopped: waits for 1`, naming another holder; undo gives the claim back. `start --ignore-blocked` is gone.
+- **cli, tui:** Counts say what they count: `2 tasks not done`, `1 task already archived`, `removed 2 duplicate tasks`, and the list footer `-- 6 of 6 tasks shown`.
+- **cli, tui:** A quoted `ls` argument that is a valid filter term means the same as in `--filter`; a term naming a project or context no task can hold is refused when quoted.
+- **cli:** Shell completion offers only what lsty accepts: nothing after an unknown first word or a second `command`.
+
+### Fixed
+
+- **tui:** The cursor stays on its task when another program edits the list, by the task's `id:` or its place.
+- **tui:** A click on a link in the detail panel finds the right link when the line holds several alike.
+- **tui:** A key over a selection or a count keeps `hidden by current filters` when it passes a done task over.
+- **tui:** Dropping a project or context that no task has any more keeps the rest of the filter in order.
+- **tui:** When the system file watch overflows, the list reloads at once instead of falling back to a reload every minute.
+- **tui:** A message names a task the screen does not show by its line, not by a row read before the write.
+- **cli:** A comma at either end of a reference list is accepted by every command (`lsty tag 2, +x`); a lone `,` says `missing argument`.
+- **cli:** bash and zsh completion read words in `$'…'` quotes, finished or not.
+- **cli:** An alias through `env TODO_FILE=… lsty` completes from the file it names.
+
 ## 0.11.0 (2026-11-30)
 
 ### Added

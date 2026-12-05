@@ -30,22 +30,21 @@ for safe concurrent use by humans, scripts, and LLM agents.
   losing changes
 - Agents and humans share one queue. Agents claim tasks and ask the human with
   `@human` tasks, while you watch and steer from the TUI
-- Fuzzed, stress tested, performance, compatibility, and mutation tested
+- Regularly fuzzed, stress tested, performance, compatibility, and mutation
+  tested
 - One binary, nothing running in the background
 
 ## Problems solved
 
 - Personal todo list and per-project todo lists
-- Human in the loop, with agents posting decisions for approval
-- Agentic loop memory that a human can keep an eye on
 - Software factory single source of truth, with file and web links
-- Ordered work queue for parallel agents and agent types
 - Tracking agent cycle time for your definition of done
 
-## Features
+## Features in brief
 
 - Safe concurrent lsty access, with locking, atomic writes, and file watching
 - Watch agents work in "real-time"
+- todo.txt extensions including ids, won't do, duration, dependencies, and more
 - Configurable key bindings, themes, and starting filter
 - Priorities, projects, contexts, dependencies, recurrence, dates, and links
 - Extensive filtering with and (a space), or (`|`) and not (`-`)
@@ -76,6 +75,8 @@ On macOS or Linux:
 brew install skaragianis/lsty/lsty
 ```
 
+Homebrew also installs the bash, zsh, and fish completions.
+
 ### From crates.io
 
 With Rust 1.100 or newer (`rustup update`):
@@ -102,7 +103,7 @@ just install
 lsty --version
 ```
 
-The repository pins Rust 1.100.0 in `rust-toolchain.toml`. With rustup installed
+The repository pins Rust 1.100.1 in `rust-toolchain.toml`. With rustup installed
 Cargo uses that toolchain automatically. `just install` puts `lsty` in
 `~/.cargo/bin`, which rustup adds to your `PATH`.
 
@@ -139,13 +140,17 @@ Then watch it work from the TUI. A typical agent interaction:
 export LSTY_OWNER=agent-3f2a                 # one name per agent run
 lsty next --start --json --filter -@human    # claim the next ready task
 lsty add --blocks id:w9tc '@human Pick the licence +lsty'  # ask the human
-lsty do id:r7kx --json                       # finish the claimed task
+lsty wait id:k2m8 --timeout 0                # wait for the human's answer
+lsty show id:k2m8 --json                     # done? if not, wait again
+lsty start id:w9tc --json                    # claim it again once answered
+lsty do id:w9tc --json                       # finish the claimed task
 ```
 
 The ids are examples; `next` and `add` print the real ones. `--blocks` makes
-`id:w9tc` wait for the new `@human` task, and `--filter -@human` keeps agents
-off that task, so the work waits until you have answered. A retry of `next`
-resumes the same claim.
+`id:w9tc` wait for the new `@human` task, which stops the claim, and
+`--filter -@human` keeps agents off that task. `wait` returns when the
+`id:k2m8` task changes (`--timeout 0`: no limit); `start` claims `id:w9tc`
+again.
 
 ### Humans 😉
 
@@ -153,17 +158,17 @@ resumes the same claim.
 lsty # launches the TUI
 ```
 
-Default keys in normal mode:
+Some default keys in normal mode:
 
 | Key                                 | Action                      |
 | ----------------------------------- | --------------------------- |
 | `k` / `j`, or `Up` / `Down`         | Go up / down                |
 | `K` / `J`, or `Alt-Up` / `Alt-Down` | Move task up / down         |
-| `h` / `l`, or `Left` / `Right`      | Lower / raise the priority  |
+| `-` / `+`, or `Ctrl-x` / `Ctrl-a`   | Lower / raise the priority  |
 | `gg` / `G`                          | Go to the first / last task |
 | `O`                                 | Add a task above the cursor |
-| `o`                                 | Add a task below the cursor |
-| `x` or `Space`                      | Complete or reopen          |
+| `n` / `o`                           | Add a task below the cursor |
+| `x`                                 | Complete or reopen          |
 | `u` / `Ctrl-r`                      | Undo / redo                 |
 | `t`                                 | Start or stop the task      |
 | `T`                                 | Mark won't do               |
@@ -175,6 +180,9 @@ Default keys in normal mode:
 | `q`                                 | Quit                        |
 
 Press `?` for every key binding and `:` command. `:help TEXT` opens it filtered.
+
+In VISUAL mode `:` opens the line with `'<,'>`, and the command runs on the
+selected tasks only.
 
 `gx` opens the links of the task under the cursor: its `file:` tags and any web
 address (`https://...`, `ftp://...`, any scheme). If the opener fails, the
@@ -248,12 +256,13 @@ use it. Terms are separated by spaces and all must match.
 | ------------------------------------- | --------------------------------------------------- |
 | `milk`, `"two words"`                 | Text in the task; a capital makes it case-sensitive |
 | `+project`, `@context`, `+`, `@`      | A project or context; `+` or `@` alone, any         |
+| `+"a\|b"`, `@"say \"hi\""`            | A name that clashes with the filter language        |
 | `key:value`, `key:`                   | A tag, or the tag with any value                    |
 | `pri:A`, `pri:A-C`, `pri:<=B`, `pri:` | A priority, a range, a comparison, or any           |
 | `due:<=+7d`, `t:today`                | A date compared with `<` `<=` `>` `>=` `=`          |
 | `is:blocked`                          | A state                                             |
 | `a\|b`                                | Either                                              |
-| `-TERM`                               | Not the whole term                                  |
+| `-TERM`                               | Not that term                                       |
 
 The date fields are `due`, `t` (threshold), `started`, `ended`, `created` and
 `completed`; a date is `today`, a weekday such as `fri`, `+3d`, `-7d` or
@@ -267,14 +276,13 @@ Waiting, No project and Won't do, then your custom ones.
 In the TUI, `x` or a click on a project or context in its panel moves it through
 or (`|`, with the one chosen before it), and (`&`), not (`-`) and off. The first
 one chosen has nothing to join, so it shows `=` and goes on to `-` and off. The
-title of the list shows the result in the filter language, the projects and
-contexts in the order they were chosen: `+lsty @home|@work -@waiting`. In the
-Filters panel `x` flips a switch or selects one filter at a time. `Enter` moves
-to the list without changing the filter.
+title of the list shows the result in the filter language. Clicking a term with
+the mouse (when enabled) removes that term.
 
-`/` opens the search with the selected projects and contexts eg.
-(`+lsty|+home -@waiting`). `Esc`, `Ctrl-l`, and `Ctrl-c` clear the last search,
-and `gc` clears the search and filters.
+`/` opens the filter text with a trailing space so the next word typed is a
+term of its own. `Esc`, `Ctrl-l`, and `Ctrl-c` reverse the last change one
+step at a time. `gc` clears it. `*` sets it to the projects and contexts of the
+task under the cursor.
 
 ### Configuration
 
@@ -306,7 +314,7 @@ auto_archive = false
 | `include_creation`  | `true`  | `true`, `false`                       | Write a creation date on new tasks             |
 | `keep_priority`     | `true`  | `true`, `false`                       | Keep a task's priority when it is completed    |
 | `default_priority`  | unset   | one letter `A`-`Z`                    | The priority of new tasks                      |
-| `priority_range`    | `"D"`   | one letter `A`-`Z`                    | Where `gp` starts and `gP` stops               |
+| `priority_range`    | `"D"`   | one letter `A`-`Z`                    | Where raising starts and lowering stops        |
 | `lock_timeout`      | `"2s"`  | a duration: `500ms`, `2s`, `4h`, `2d` | How long to wait for another writer's lock     |
 | `claim_stale_after` | `"4h"`  | a duration                            | When an untouched claim counts as stale        |
 
@@ -321,7 +329,7 @@ auto_archive = false
 | `keep_adding`       | `false`                        | `true`, `false`                              | After a new task is written, start another below it                     |
 | `inherit_project`   | `true`                         | `true`, `false`                              | A new task starts with the projects of the task beside it               |
 | `inherit_context`   | `false`                        | `true`, `false`                              | A new task starts with the contexts of the task beside it               |
-| `hidden_tasks`      | `["later", "archive", "done"]` | any of `later`, `blocked`, `done`, `archive` | What the list hides at launch                                           |
+| `hidden_tasks`      | `["later", "archive", "done"]` | any of `later`, `blocked`, `done`, `archive` | What the list hides at launch (a task being done always shows)          |
 | `sort`              | `"manual"`                     | a `--sort` field like `due` or `alpha`       | The order the list starts in (not used by the CLI)                      |
 | `start_filter`      | unset                          | a filter name, built-in or from `[filters]`  | The filter active at launch                                             |
 | `upcoming_days`     | `7`                            | 1 or more                                    | How far ahead `Upcoming` and due-date colours look                      |
@@ -329,9 +337,9 @@ auto_archive = false
 | `sidebar_min_width` | `80`                           | 0 or more                                    | The terminal width below which the sidebar is hidden                    |
 | `show_detail`       | `true`                         | `true`, `false`                              | Show the detail panel                                                   |
 | `detail_min_width`  | `120`                          | 0 or more                                    | The narrowest terminal that shows the detail panel beside the list      |
-| `detail_position`   | `"right"`                      | `right`, `bottom`                            | Where `gi` starts: beside the list when wide enough, or below it        |
+| `detail_position`   | `"right"`                      | `right`, `bottom`                            | Where `zi` starts: beside the list when wide enough, or below it        |
 | `show_ids`          | `true`                         | `true`, `false`                              | Show the `id:` and `dep:` tags in a row's text                          |
-| `list_rows`         | `3`                            | 1 or more                                    | The most rows a task takes in the list (`+`, `-`, `0` change it)        |
+| `list_rows`         | `3`                            | 1 or more                                    | The most rows a task takes in the list (`0` resets it)                  |
 | `paste_command`     | unset                          | a command line                               | What reads the clipboard; unset tries `wl-paste`, `xclip` and `pbpaste` |
 | `copy_command`      | unset                          | a command line                               | What writes the clipboard; unset tries `pbcopy`, `wl-copy` and `xclip`  |
 
@@ -432,18 +440,23 @@ just --list  # every recipe
 
 ## Background
 
-I wondered what it would be like to have agents populating and pulling from a
-shared project todo list, where they can leave follow-ups for a human or next
-agents. todo.sh is not safe for concurrent use and doesn't have a TUI; it is
-beyond its original design brief.
+I was struggling to keep up with agents reporting decisions and assumptions in
+multiple scrolling terminals. I was aware of todo.txt and wondered what it
+would be like if agents and I worked from the same list. No solution today
+supports multiple local concurrent "users". The experiment was born.
 
-lsty was built with the assistance of LLMs, and is used daily to help
-build a SaaS product. It's been tested and benchmarked against todo.sh. It's
-been fuzzed, stress tested, and regularly mutation tested.
+lsty is primarily LLM generated. Not quite slop in that the architecture is
+mine and I do review _some_ of the code, but my part is primarily _taste_,
+priority, and trying different approaches to ensuring the quality of code
+and product. Sadly it is going too well — you know what I mean.
 
-I've found it very useful (and entertaining) to have a live "surface" to keep
-an eye on agents, and a terminal UI for personal items. And LLMs have no
-trouble picking it up because todo.sh is well known.
+lsty is now the centre of all of my agentic software development, and is
+getting a little out of hand! Somewhere along the way a person called lsty a
+"worse copy of tuxedo". It is not, and I now plan to continue demonstrating the
+effectiveness of LLMs by donating all spare tokens to making lsty the most
+featureful and considered terminal productivity application "in the world"!
+
+I can dream 🤣
 
 ## Contributing
 

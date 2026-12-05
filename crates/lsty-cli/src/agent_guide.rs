@@ -27,7 +27,7 @@ const INTRO: [&[&str]; 9] = [
         "# Getting work",
         "`next --start` claims the next ready task; a retry resumes the same claim.",
         "Read its files before working. next may also return:",
-        "- your blocked claim: work on its blocker, or stop the claim.",
+        "- your blocked claim: work on its blocker or stop it; a dep stops a claim.",
         "- a resumed claim you cannot have made this run: a name collision. Leave it",
         "  untouched, choose a new LSTY_OWNER and tell the human.",
         "- no task, with blocked_count, later_count or claimed_count above 0: the",
@@ -44,10 +44,10 @@ const INTRO: [&[&str]; 9] = [
     ],
     &[
         "# Queries",
-        "ls terms and --filter accept words, +project, @context, key:value and",
-        "is:STATE (see `lsty help`). All terms must match; a|b matches either;",
-        "-TERM excludes what TERM matches. not, or and and are literal words,",
-        "not operators: write '+a -@b' or '+a @b|@c'.",
+        "ls terms and --filter accept words, +project, @context, key:value and is:STATE",
+        "(see `lsty help`). All terms must match; a|b matches either; -TERM excludes what",
+        "TERM matches. not, or and and are literal words, not operators: write '+a -@b'",
+        "or '+a @b|@c'; +\"a|b\" spells a name the plain form cannot.",
     ],
     &[
         "# Adding",
