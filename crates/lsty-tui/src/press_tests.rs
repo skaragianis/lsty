@@ -7,7 +7,7 @@ use std::{cell::Cell, fs, path::Path, rc::Rc, time::Duration};
 use lsty_core::{
     config::{Config, Hidden},
     dates::Clock,
-    errs::{self, Code, Source},
+    errs::{self, Code},
     keys::{Action, Mode},
     ops::{self, ClaimOpts, DoOpts, Outcome, PriPair, Target},
 };
@@ -91,11 +91,6 @@ fn named(model: &Model, command: Command, tasks: &[Chosen]) -> Ran {
                 .map(Chosen::target)
                 .collect();
             ops::due(env, &aimed, &model.clock.today().to_string())
-        }
-        Command::Reopen
-            if matches!(targets[0].line(), Some((Source::Done, _))) =>
-        {
-            ops::restore(env, &targets, claim)
         }
         Command::Reopen => ops::reopen(env, &targets, claim),
         Command::Delete => ops::del(env, &targets, claim),
@@ -181,11 +176,13 @@ struct Pressed<'a> {
 }
 
 impl Pressed<'_> {
-    /// `command` on a copy with the same clock, and the files it left.
-    fn on_a_copy(&self, command: Command) -> (Ran, [Vec<u8>; 2]) {
+    /// `cmd` on a copy, and the files it left; `passes` sends it only the
+    /// tasks it changes, as a press does.
+    fn on_a_copy(&self, cmd: Command, passes: bool) -> (Ran, [Vec<u8>; 2]) {
         let (dir, twin, count) = begin(self.way, self.kinds);
-        let tasks = twin.chosen(&twin.tasks_of(count));
-        (named(&twin, command, &tasks), files(dir.path()))
+        let mut tasks = twin.chosen(&twin.tasks_of(count));
+        tasks.retain(|task| !passes || task.changed_by(cmd));
+        (named(&twin, cmd, &tasks), files(dir.path()))
     }
 
     fn refused(&self) {
@@ -204,7 +201,7 @@ impl Pressed<'_> {
     fn refused_by(&self, command: Command) {
         let name = &self.name;
         self.refused();
-        let (Err(e), expected) = self.on_a_copy(command) else {
+        let (Err(e), expected) = self.on_a_copy(command, false) else {
             panic!("{name}: {command:?} did not refuse");
         };
         assert_eq!(self.model.message.text(), Some(e.message()), "{name}");
@@ -225,7 +222,7 @@ impl Pressed<'_> {
 
     fn resolved(&mut self, command: Command) {
         let name = format!("{}: {command:?}", self.name);
-        let (result, expected) = self.on_a_copy(command);
+        let (result, expected) = self.on_a_copy(command, true);
         assert!(result.is_ok(), "{name} refused: {result:?}");
         assert_eq!(self.after, expected, "{name}");
         assert_ne!(self.after, self.before, "{name}: it changed nothing");
@@ -1170,7 +1167,7 @@ type Fact = (usize, Command, Option<Code>, &'static str);
 #[test]
 fn what_the_commands_do() {
     const OK: Option<Code> = None;
-    let rows: [Fact; 13] = [
+    let rows: [Fact; 14] = [
         (7, Command::Do, OK, "2 is already done"),
         (2, Command::Do, Some(Code::Blocked), ""),
         (8, Command::Wontdo, OK, "2 is already won't do"),
@@ -1180,6 +1177,7 @@ fn what_the_commands_do() {
             OK,
             "2 is already done; use lsty reopen 2",
         ),
+        (9, Command::Wontdo, Some(Code::WrongState), ""),
         (2, Command::Wontdo, OK, "2 won't do: Waits"),
         (3, Command::Start, OK, "2 is already underway"),
         (7, Command::Start, Some(Code::WrongState), ""),

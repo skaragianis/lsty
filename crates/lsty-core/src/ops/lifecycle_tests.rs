@@ -609,12 +609,12 @@ fn blocked_error_names_the_blockers() {
 }
 
 #[test]
-fn reopen_of_an_archived_task() {
+fn a_change_to_an_archived_task_is_refused() {
     let dir = folder("A\n", Some("x 2026-09-28 B\n"));
-    let err = apply(&dir.env(), Op::Reopen, "done:1").expect_err("archived");
+    let err = apply(&dir.env(), Op::Stop, "done:1").expect_err("archived");
     let (code, _, hint) = parts(&err);
     assert_eq!(code, Code::WrongState);
-    assert_eq!(hint, "done:1 is archived; use restore");
+    assert_eq!(hint, "use lsty reopen done:1 first");
 }
 
 #[test]

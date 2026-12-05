@@ -15,7 +15,7 @@ use super::{
     run::run,
     spawn::{Pending, say_nexts, spawn_next},
     staged::Path,
-    tx::{Tx, gone, way_back},
+    tx::{Tx, closed, gone},
 };
 use crate::{
     errs::{Msg, Name, Result, Source},
@@ -84,7 +84,7 @@ fn finish_task(
     let line = tx.snapshot().line(task).clone();
     // The mark, not the state: an open line of the done file is completed.
     if line.is_done() {
-        tx.say(already_done(tx, (id, name), source, &line, opts.wontdo));
+        tx.say(already_done(tx, (id, name), &line, opts.wontdo)?);
         return Ok(());
     }
     refuse_unready(tx, &env.actor, (id, task), (opts, call))?;
@@ -140,23 +140,29 @@ fn named_tasks(tx: &Tx, targets: &[Target]) -> HashSet<TaskId> {
 }
 
 /// What a command says about a task that is already done. `wontdo` names
-/// the way to change the decision, as the task was given.
+/// the way to change the decision, as the task was given, and refuses to
+/// change that of an archived task.
+///
+/// # Errors
+///
+/// `wrong_state` for `wontdo` on an archived task not decided that way.
 fn already_done(
     tx: &Tx,
     (id, name): (TaskId, Name),
-    source: Source,
     line: &Line,
     wontdo: bool,
-) -> Msg {
+) -> Result<Msg> {
     if !wontdo {
-        return name.then(" is already done");
+        return Ok(name.then(" is already done"));
     }
     if line.has_wontdo() {
-        return name.then(" is already won't do");
+        return Ok(name.then(" is already won't do"));
     }
-    let route = way_back(source);
     let given = tx.given(id);
-    name.then(format!(" is already done; use lsty {route} {given} first"))
+    if let Some(task) = tx.task(id).filter(|t| t.source() == Source::Done) {
+        return Err(closed(tx.snapshot(), task, (name, &given)));
+    }
+    Ok(name.then(format!(" is already done; use lsty reopen {given} first")))
 }
 
 /// Whether a target is an open line of the done file that spawns. The

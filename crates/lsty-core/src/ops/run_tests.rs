@@ -88,7 +88,7 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         tx.say(gone.then(" archived"));
         let err = tx.target(&Target::at(Source::Done, 1)).unwrap_err();
         let at = err.said().expect("names the task").parts();
-        let (errs::Part::Name(n), Some("done:1 is archived; use restore")) =
+        let (errs::Part::Name(n), Some("use lsty reopen done:1 first")) =
             (&at[0], err.hint())
         else {
             panic!("{err:?}");

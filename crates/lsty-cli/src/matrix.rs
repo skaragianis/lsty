@@ -266,10 +266,15 @@ pub(crate) const MATRIX: &[Row] = &[
     },
     Row {
         command: "reopen",
-        agent_ref: "id:",
-        retry: retry(RetryKind::NoOp),
-        checks: &["done tasks of todo.txt only"],
-        files: TODO,
+        agent_ref: "id:, or done:NR + --expect",
+        retry: Retry {
+            kind: RetryKind::NoOp,
+            when: "",
+            unless: "by done:NR after the done file was compacted: \
+                     detected",
+        },
+        checks: &[WARN],
+        files: TODO_AND_DONE,
         effects: &["removes ended:", "--takeover claims the task"],
         renumbers: false,
         changes: false,
@@ -301,21 +306,6 @@ pub(crate) const MATRIX: &[Row] = &[
         checks: &["claim guard"],
         files: TODO,
         effects: &["removes started:, owner: and ended:"],
-        renumbers: false,
-        changes: false,
-    },
-    Row {
-        command: "restore",
-        agent_ref: "id:, or done:NR + --expect",
-        retry: Retry {
-            kind: RetryKind::NoOp,
-            when: "",
-            unless: "by done:NR after the done file was compacted: \
-                     detected",
-        },
-        checks: &[WARN],
-        files: TODO_AND_DONE,
-        effects: &[],
         renumbers: false,
         changes: false,
     },

@@ -246,8 +246,8 @@ const ERRORS: &[ErrRow] = &[
         (Source::Done, 1),
         Some(Priority::A),
         Code::WrongState,
-        "done:1 is read-only history",
-        "done:1 is archived; use restore",
+        "done:1 is archived",
+        "use lsty reopen done:1 first",
         Some("done"),
     ),
     (

@@ -13,7 +13,7 @@ use crate::{
 
 /// The commands an agent may give a number to, when each number has an
 /// `--expect`.
-const BY_NR_WITH_EXPECT: [&str; 2] = ["id", "restore"];
+const BY_NR_WITH_EXPECT: [&str; 3] = ["id", "reopen", "restore"];
 
 /// The references of a command, bound, and the arguments after them.
 pub(crate) struct Bound<'a> {
@@ -133,7 +133,7 @@ impl Call<'_> {
             return Ok(());
         };
         let verb = if matches!(first.line(), Some((Source::Done, _))) {
-            "restore"
+            "reopen"
         } else {
             "id"
         };

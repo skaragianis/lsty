@@ -371,7 +371,20 @@ const DEP_ROWS: &[Case] = &[
             Call::Dep("done:1", "1", None),
             Want::Refused(Refused {
                 code: Code::WrongState,
-                hint: Some("done:1 is archived; use restore"),
+                hint: Some("use lsty reopen done:1 first"),
+                ..REFUSED
+            }),
+        )],
+    },
+    Case {
+        name: "an archived prerequisite without an id is not given one",
+        todo: "A\n",
+        done: Some("x 2026-09-28 B\n"),
+        steps: &[step(
+            Call::Dep("1", "done:1", None),
+            Want::Refused(Refused {
+                code: Code::WrongState,
+                hint: Some("use lsty reopen done:1 first"),
                 ..REFUSED
             }),
         )],
@@ -529,7 +542,7 @@ const DEL_ROWS: &[Case] = &[
             Call::Del("done:1", PLAIN),
             Want::Refused(Refused {
                 code: Code::WrongState,
-                hint: Some("done:1 is archived; use restore"),
+                hint: Some("use lsty reopen done:1 first"),
                 ..REFUSED
             }),
         )],

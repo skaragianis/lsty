@@ -408,8 +408,8 @@ const APPEND: &[Case] = &[
                 Op::Append("x"),
                 Want::Refused(
                     WS,
-                    "done:1 is read-only history",
-                    "done:1 is archived; use restore",
+                    "done:1 is archived",
+                    "use lsty reopen done:1 first",
                 ),
             ),
             (
@@ -417,8 +417,8 @@ const APPEND: &[Case] = &[
                 Op::Due("fri"),
                 Want::Refused(
                     WS,
-                    "done:1 is read-only history",
-                    "done:1 is archived; use restore",
+                    "done:1 is archived",
+                    "use lsty reopen done:1 first",
                 ),
             ),
         ],
@@ -1284,8 +1284,8 @@ const DUE: &[Case] = &[
 
 const TAGHINT: &str = "use +name, @name or key:value";
 const EMPTY_HINT: &str = "use lsty del 1";
-const ARCHIVED: &str = "done:1 is archived; use restore";
-const ARCHIVED_MSG: &str = "done:1 is read-only history";
+const ARCHIVED: &str = "use lsty reopen done:1 first";
+const ARCHIVED_MSG: &str = "done:1 is archived";
 
 const ARCHIVED_OPS: [Op; 7] = [
     Op::Append("x"),

@@ -231,11 +231,11 @@ const ALREADY: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "a plain done task of the done file names restore",
+        name: "a plain done task of the done file is refused",
         done: "\n\nx 2026-09-28 A\n",
         refs: "done:3",
         want_done: "\n\nx 2026-09-28 A\n",
-        msgs: &["done:3 is already done; use lsty restore done:3 first"],
+        refused: Some(("done:3 is archived", "use lsty reopen done:3 first")),
         ..BASE
     },
     Case {
@@ -251,7 +251,7 @@ const ALREADY: &[Case] = &[
         done: "x 2026-09-28 A id:a\n",
         refs: "id:a",
         want_done: "x 2026-09-28 A id:a\n",
-        msgs: &["a is already done; use lsty restore id:a first"],
+        refused: Some(("a is archived", "use lsty reopen id:a first")),
         ..BASE
     },
     Case {

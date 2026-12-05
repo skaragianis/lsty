@@ -8,6 +8,26 @@ exec lsty restore id:c1 --no-config
 cmp stdout out
 cmp todo.txt after1
 
+# A restore that stopped half way: the outcome names the task that is left.
+cp half-todo todo.txt
+cp half-done done.txt
+exec lsty restore done:1 --json --human --no-config
+stdout '"tasks":\[\{"nr":1,'
+# Both halves named: said once, whichever comes first.
+cp half-todo todo.txt
+cp half-done done.txt
+exec lsty restore done:1,id:c1 --human --no-config
+cmp stdout out2
+cp half-todo todo.txt
+cp half-done done.txt
+exec lsty restore id:c1,done:1 --human --no-config
+cmp stdout out2
+# A copy that is started and blocked keeps its claim.
+cp claimed todo.txt
+cp half-done done.txt
+exec lsty restore done:1 --human --no-config
+cmp todo.txt claimed
+
 -- todo.txt --
 (A) Write parser +spec01 id:parser
 (A) Add CLI ls +spec02 id:k3f9 dep:parser
@@ -20,3 +40,12 @@ Pay rent rec:1m due:2026-09-30 id:r1
 Call client +work id:c1
 -- out --
 c1 is already in todo.txt
+-- half-todo --
+Call client id:c1
+-- half-done --
+x 2026-09-28 Call client id:c1
+-- out2 --
+finished an interrupted move of id:c1
+-- claimed --
+Call client id:c1 dep:b started:2026-12-01T0900Z owner:alice
+Blocker id:b
