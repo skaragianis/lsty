@@ -1,7 +1,7 @@
 //! The prompts of `gd`, `gt` and `gT`: a line in the status line that
 //! asks for one thing and writes it to the tasks it was opened on.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 use lsty_core::{
     case::lower,
@@ -394,14 +394,15 @@ impl Model {
             LineKind::Command => filter_span(field, skip),
             LineKind::Tasks(_) => None,
         };
-        let (from, to) = terms.map_or_else(
+        let span = terms.as_ref().map_or_else(
             || field.word_span_after(skip),
             |span| alternative(field, span),
         );
+        let (from, to) = (span.start, span.end);
         let typed = field.slice(from, to);
         let before = field.slice(skip, from);
         let pool = match (&line.kind, terms) {
-            (LineKind::Command, Some((start, _))) => {
+            (LineKind::Command, Some(Range { start, .. })) => {
                 let quoted = field.slice(start, from);
                 self.search_pool(&typed, &quoted)
             }

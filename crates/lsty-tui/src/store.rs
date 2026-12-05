@@ -163,7 +163,8 @@ pub(crate) fn save(
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         make_folders(dir).map_err(|(at, e)| reason(&at, &e))?;
     }
-    fsio::write((path, mode), data, &OsHooks).map_err(|e| saved_err(path, &e))
+    fsio::write(fsio::Kept { path, mode }, data, &OsHooks)
+        .map_err(|e| saved_err(path, &e))
 }
 
 /// A failed write of `path`, worded as `path: cause`.

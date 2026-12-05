@@ -232,10 +232,13 @@ impl Sealed {
         let files: Vec<_> = order
             .iter()
             .map(|&s| {
-                let at = (env.found.path(s), s.pick(todo, done));
-                (at, self.file(s).bytes.as_slice())
+                let (path, mode) = (env.found.path(s), s.pick(todo, done));
+                (fsio::Kept { path, mode }, self.file(s).bytes.as_slice())
             })
-            .chain(log.map(|(p, d, m)| ((p.as_path(), *m), d.as_slice())))
+            .chain(log.map(|(p, d, m)| {
+                let kept = fsio::Kept { path: p, mode: *m };
+                (kept, d.as_slice())
+            }))
             .collect();
         fsio::write_all(&files, env.hooks)?;
         Ok(order)

@@ -4,6 +4,8 @@
 //! never rests inside one or before the floor. A field without ranges is
 //! a plain line of text.
 
+use std::ops::Range;
+
 use lsty_core::{
     keys::{Action, Fed, Key, Mods, Named, Outcome, Stroke},
     todotxt::is_gap,
@@ -46,16 +48,13 @@ pub(crate) fn filter_keys(
     }
 }
 
-/// The characters from `0` up to, not including, `1`.
-pub(crate) type Range = (usize, usize);
-
 /// The text of a field and where the cursor is in it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Field {
     pub(crate) text: Vec<char>,
     pub(crate) cursor: usize,
     /// The ranges that cannot be changed.
-    ro: Vec<Range>,
+    ro: Vec<Range<usize>>,
     /// The cursor never goes before this position.
     floor: usize,
     /// The column that vertical moves aim at, once they began.
@@ -83,7 +82,7 @@ impl Field {
     /// cursor at `cursor`, or where it may rest after it.
     pub(crate) fn locked(
         text: &str,
-        ro: Vec<Range>,
+        ro: Vec<Range<usize>>,
         floor: usize,
         cursor: usize,
     ) -> Self {
@@ -118,12 +117,12 @@ impl Field {
 
     /// Whether the character at `at` can be neither changed nor split.
     pub(crate) fn is_locked(&self, at: usize) -> bool {
-        self.ro.iter().any(|r| r.0 <= at && at < r.1)
+        self.ro.iter().any(|r| r.contains(&at))
     }
 
     /// The read-only range that `at` lies strictly inside.
-    fn within(&self, at: usize) -> Option<Range> {
-        self.ro.iter().copied().find(|r| r.0 < at && at < r.1)
+    fn within(&self, at: usize) -> Option<Range<usize>> {
+        self.ro.iter().find(|r| r.start < at && at < r.end).cloned()
     }
 
     /// Puts the cursor at `at`, or at the nearest place after it where
@@ -131,7 +130,7 @@ impl Field {
     fn rest_at(&mut self, at: usize) {
         let mut cursor = at.min(self.text.len());
         if let Some(r) = self.within(cursor) {
-            cursor = r.1;
+            cursor = r.end;
         }
         self.cursor = cursor.max(self.floor);
     }
@@ -165,8 +164,8 @@ impl Field {
     fn edit_start(&self) -> usize {
         self.ro
             .iter()
-            .filter(|r| r.1 <= self.cursor)
-            .map(|r| r.1)
+            .filter(|r| r.end <= self.cursor)
+            .map(|r| r.end)
             .max()
             .unwrap_or(0)
     }
@@ -175,8 +174,8 @@ impl Field {
     fn edit_end(&self) -> usize {
         self.ro
             .iter()
-            .filter(|r| r.0 >= self.cursor)
-            .map(|r| r.0)
+            .filter(|r| r.start >= self.cursor)
+            .map(|r| r.start)
             .min()
             .unwrap_or(self.text.len())
     }
@@ -186,9 +185,9 @@ impl Field {
     /// removed text.
     fn shift(&mut self, from: usize, added: usize, removed: usize) {
         for r in &mut self.ro {
-            if r.0 >= from {
-                r.0 = r.0 + added - removed;
-                r.1 = r.1 + added - removed;
+            if r.start >= from {
+                r.start = r.start + added - removed;
+                r.end = r.end + added - removed;
             }
         }
     }
@@ -201,7 +200,9 @@ impl Field {
 
     /// Whether a read-only token starts at `at` and ends in text.
     fn joins(&self, at: usize) -> bool {
-        self.ro.iter().any(|r| r.0 == at && !self.space_before(r.1))
+        self.ro
+            .iter()
+            .any(|r| r.start == at && !self.space_before(r.end))
     }
 
     /// Puts `c` at the cursor, with a space between it and a read-only
@@ -233,7 +234,10 @@ impl Field {
         }
         at < self.text.len()
             && !self.space(at)
-            && self.ro.iter().any(|r| r.1 == at && !self.space_before(at))
+            && self
+                .ro
+                .iter()
+                .any(|r| r.end == at && !self.space_before(at))
     }
 
     /// Deletes the characters from `from` up to `to`, keeping one space
@@ -274,7 +278,7 @@ impl Field {
             return;
         };
         if let Some(r) = self.within(to) {
-            to = r.0;
+            to = r.start;
         }
         if to >= self.floor {
             self.cursor = to;
@@ -288,7 +292,7 @@ impl Field {
             return;
         }
         if let Some(r) = self.within(to) {
-            to = r.1;
+            to = r.end;
         }
         self.cursor = to;
     }
@@ -383,17 +387,17 @@ impl Field {
 
     /// The characters of the word under the cursor, as a range of
     /// positions: from where the word starts to where it ends.
-    pub(crate) fn word_span(&self) -> (usize, usize) {
+    pub(crate) fn word_span(&self) -> Range<usize> {
         let rest = self.text.get(self.cursor..).unwrap_or_default();
         let len = rest.iter().position(|&c| is_sep(c)).unwrap_or(rest.len());
-        (self.word_start(self.cursor), self.cursor + len)
+        self.word_start(self.cursor)..self.cursor + len
     }
 
     /// The span of the word under the cursor, cut to what is after the
     /// character `skip`.
-    pub(crate) fn word_span_after(&self, skip: usize) -> (usize, usize) {
-        let (from, to) = self.word_span();
-        (from.max(skip), to.max(skip))
+    pub(crate) fn word_span_after(&self, skip: usize) -> Range<usize> {
+        let Range { start, end } = self.word_span();
+        start.max(skip)..end.max(skip)
     }
 
     /// The part of the word before the cursor and where the word starts;
@@ -416,7 +420,7 @@ impl Field {
         let mut end = self.text.len();
         loop {
             let start = self.word_start(end);
-            cursor = self.swap_word((start, end), &from, to, cursor);
+            cursor = self.swap_word(start..end, &from, to, cursor);
             if start == 0 {
                 break;
             }
@@ -429,16 +433,16 @@ impl Field {
     /// reads `from`, and returns where `cursor` is then.
     fn swap_word(
         &mut self,
-        (start, end): Range,
+        word: Range<usize>,
         from: &[char],
         to: &str,
         cursor: usize,
     ) -> usize {
-        if self.text.get(start..end) != Some(from) {
+        if self.text.get(word.clone()) != Some(from) {
             return cursor;
         }
-        self.replace(start, end, to);
-        if cursor >= end {
+        self.replace(word.start, word.end, to);
+        if cursor >= word.end {
             return cursor + to.chars().count() - from.len();
         }
         cursor

@@ -78,22 +78,12 @@ impl Step {
         })
     }
 
-    /// The cursor and the first entry shown after the motion in a pane of
-    /// `len` entries with `rows` showing, from the cursor at `at` (none
-    /// when it is on no entry) and the view at `top`. The cursor stays
+    /// The cursor and the first entry shown after the motion in a pane
+    /// whose entries take `size.height` rows each, from the cursor at `at`
+    /// (none when it is on no entry) and the view at `top`. The cursor stays
     /// within `0..len` and in view, and the view moves the least that
     /// shows it, unless the motion is about the view.
     pub(crate) fn to(
-        self,
-        (len, rows): (usize, usize),
-        at: Option<usize>,
-        top: usize,
-    ) -> (usize, usize) {
-        self.to_sized(Sizes::flat(len, rows.max(1)), at, top)
-    }
-
-    /// `to` in a pane whose entries take `size.height` rows each.
-    pub(crate) fn to_sized(
         self,
         size: Sizes<'_>,
         at: Option<usize>,
@@ -136,7 +126,7 @@ impl Step {
     /// The first line a text shows after the motion, when its view can
     /// start at `0..=last` and starts at `top`.
     pub(crate) fn text_top(self, last: usize, top: usize) -> usize {
-        self.to((last + 1, 1), Some(top), top).1
+        self.to(Sizes::flat(last + 1, 1), Some(top), top).1
     }
 
     /// Whether the motion works on the view as drawn (the cursor may be
@@ -186,8 +176,8 @@ impl Model {
         if matches!(step, Step::Scroll(_) | Step::Place(_)) {
             self.cut = (0, 0);
         }
-        (self.cursor, self.top) = self
-            .sized(|size| step.to_sized(size, Some(self.cursor), self.top));
+        (self.cursor, self.top) =
+            self.sized(|size| step.to(size, Some(self.cursor), self.top));
         self.keep_cut();
     }
 

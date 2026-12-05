@@ -136,10 +136,6 @@ fn put_priority(
     if let Some(text) = text {
         tx.set(id, text, Path::Action);
     }
-    if changed {
-        tx.did(name.then(said));
-    } else {
-        tx.say(name.then(said));
-    }
+    tx.report(changed, name.then(said));
     Ok(())
 }

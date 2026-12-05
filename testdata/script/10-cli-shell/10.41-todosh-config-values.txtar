@@ -169,6 +169,8 @@ cp empty.txt todo.txt
 cp seed.txt todo.txt
 exec lsty --human tag 1 +q
 ! stdout .
+exec lsty --human tag 1 +q
+stdout '^1 already has \+q$'
 exec lsty --human untag 1 +q
 ! stdout .
 exec lsty --human dep 2 on 3

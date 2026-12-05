@@ -97,8 +97,9 @@ fn tag_task(
     let mut line = tx.line_of(id)?.clone();
     let name = tx.name(id);
     for tag in tags {
-        let mut changed = true;
-        let said = match apply_tag(tx, id, &line, tag)? {
+        let applied = apply_tag(tx, id, &line, tag)?;
+        let changed = !matches!(applied, Applied::Kept);
+        let said = match applied {
             Applied::Added(next) => {
                 line = next;
                 [b" tagged ", &tag.text[..]].concat()
@@ -107,17 +108,10 @@ fn tag_task(
                 line = next;
                 [b" ", &old[..], b" is now ", &tag.text].concat()
             }
-            Applied::Kept => {
-                changed = false;
-                [b" already has ", &tag.text[..]].concat()
-            }
+            Applied::Kept => [b" already has ", &tag.text[..]].concat(),
         };
         let said = name.clone().then(said);
-        if changed {
-            tx.did(said);
-        } else {
-            tx.say(said);
-        }
+        tx.report(changed, said);
     }
     tx.set_edited(&env.actor, id, line.raw().to_vec())?;
     Ok(())

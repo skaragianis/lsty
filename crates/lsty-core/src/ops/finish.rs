@@ -18,7 +18,7 @@ use super::{
     tx::{Tx, closed, gone},
 };
 use crate::{
-    errs::{Msg, Name, Result, Source},
+    errs::{Msg, Result, Source},
     list::{Task, TaskId},
     todotxt::{Line, Parts, build},
 };
@@ -54,40 +54,48 @@ pub fn finish(
             mode: ClaimMode::Ends,
             opts: opts.claim,
         };
-        let mut pending = Vec::new();
-        let mut taken = Taken::new(tx.edited_ids());
-        let call = named_tasks(tx, &targets);
+        let mut fin = Finishing {
+            opts,
+            archive,
+            call: named_tasks(tx, &targets),
+            pending: Vec::new(),
+            taken: Taken::new(tx.edited_ids()),
+        };
         let done = tx.each_guarded(&targets, guard, |tx, id| {
-            finish_task(
-                tx,
-                env,
-                id,
-                (opts, archive, &call),
-                (&mut pending, &mut taken),
-            )
+            finish_task(tx, env, id, &mut fin)
         });
-        say_nexts(tx, pending)?;
+        say_nexts(tx, fin.pending)?;
         done
     })
+}
+
+/// What one `do` or `wontdo` call carries from task to task.
+struct Finishing {
+    opts: DoOpts,
+    archive: bool,
+    /// The tasks the targets name.
+    call: HashSet<TaskId>,
+    pending: Vec<Pending>,
+    taken: Taken,
 }
 
 fn finish_task(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
-    (opts, archive, call): (DoOpts, bool, &HashSet<TaskId>),
-    (pending, taken): (&mut Vec<Pending>, &mut Taken),
+    fin: &mut Finishing,
 ) -> Result<()> {
+    let opts = fin.opts;
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
     let source = task.source();
     let line = tx.snapshot().line(task).clone();
     // The mark, not the state: an open line of the done file is completed.
     if line.is_done() {
-        tx.say(already_done(tx, (id, name), &line, opts.wontdo)?);
+        tx.say(already_done(tx, id, &line, opts.wontdo)?);
         return Ok(());
     }
-    refuse_unready(tx, &env.actor, (id, task), (opts, call))?;
+    refuse_unready(tx, &env.actor, task, fin)?;
     let done = completion(tx, env, id, &line, opts.wontdo)?;
     let said = if opts.wontdo {
         " won't do: "
@@ -95,12 +103,13 @@ fn finish_task(
         " done: "
     };
     tx.did(name.then(said).then(line.text()));
-    if archive && source == Source::Todo {
+    if fin.archive && source == Source::Todo {
         archive_done(tx, id, done.shared())?;
     } else {
         tx.set(id, done.raw(), Path::Action);
     }
-    spawn_next(tx, env, id, &done, (pending, taken))?;
+    fin.pending
+        .extend(spawn_next(tx, env, id, &done, &mut fin.taken)?);
     if opts.ignore_blocked {
         say_was_blocked(tx, id);
     }
@@ -113,15 +122,16 @@ fn finish_task(
 fn refuse_unready(
     tx: &Tx,
     actor: &Actor,
-    (id, task): (TaskId, &Task),
-    (opts, call): (DoOpts, &HashSet<TaskId>),
+    task: &Task,
+    fin: &Finishing,
 ) -> Result<()> {
-    if opts.wontdo {
+    if fin.opts.wontdo {
         return Ok(());
     }
+    let id = task.task_id();
     refuse_unstarted(tx, actor, id, task)?;
     // A prerequisite of the call is done by the time its turn comes.
-    if task.waits_outside(call) && !opts.ignore_blocked {
+    if task.waits_outside(&fin.call) && !fin.opts.ignore_blocked {
         refuse_blocked(tx, id, task, DO_BLOCKED_HINT)?;
     }
     Ok(())
@@ -146,10 +156,11 @@ fn named_tasks(tx: &Tx, targets: &[Target]) -> HashSet<TaskId> {
 /// `wrong_state` for `wontdo` on an archived task not decided that way.
 fn already_done(
     tx: &Tx,
-    (id, name): (TaskId, Name),
+    id: TaskId,
     line: &Line,
     wontdo: bool,
 ) -> Result<Msg> {
+    let name = tx.name(id);
     if !wontdo {
         return Ok(name.then(" is already done"));
     }

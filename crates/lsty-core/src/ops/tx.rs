@@ -426,6 +426,15 @@ impl Tx {
         self.did_last();
     }
 
+    /// Adds a message that reports a change made when `changed`.
+    pub(super) fn report(&mut self, changed: bool, message: impl Into<Msg>) {
+        if changed {
+            self.did(message);
+        } else {
+            self.say(message);
+        }
+    }
+
     /// Takes the last message as a report of a change made.
     pub(super) fn did_last(&mut self) {
         self.reports.push(self.messages.len() - 1);

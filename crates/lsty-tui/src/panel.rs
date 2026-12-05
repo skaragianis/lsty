@@ -14,6 +14,7 @@ use crate::{
     connective::{self, Term},
     motion::Step,
     rows::Shows,
+    sizes::Sizes,
     text::{RULE, Span, fit, pad, scrolled, width, width_of, window},
 };
 
@@ -427,7 +428,7 @@ impl Panel {
     pub(crate) fn go(&mut self, step: Step, rows: usize) {
         let sel = self.selectable();
         if step.works_on_view() {
-            let pane = (self.entries.len(), rows);
+            let pane = Sizes::flat(self.entries.len(), rows);
             let (at, top) = step.to(pane, Some(self.cursor), self.top);
             let picks = sel.iter().copied();
             self.cursor = picks
@@ -438,7 +439,7 @@ impl Panel {
             self.top = top;
         } else {
             let at = sel.iter().position(|&i| i == self.cursor);
-            let (to, _) = step.to((sel.len(), rows), at, 0);
+            let (to, _) = step.to(Sizes::flat(sel.len(), rows), at, 0);
             self.cursor = sel.get(to).copied().unwrap_or(self.cursor);
             self.scroll(rows);
         }

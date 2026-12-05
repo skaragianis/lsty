@@ -34,6 +34,7 @@ use crate::{
     model::Model,
     motion::Step,
     output::prompt_cursor,
+    sizes::Sizes,
     store::{quoted, reason, save, saved_err},
     styles::Styles,
     text::{Span, fit, pad, titled_spans, width_of, window},
@@ -107,8 +108,9 @@ impl ThemePicker {
 
     /// Moves the selection, staying on the list.
     fn go(&mut self, step: Step, rows: usize) {
-        let pane = (self.shown.len(), rows);
-        let top = window(self.top, self.at, pane.0, rows);
+        let len = self.shown.len();
+        let top = window(self.top, self.at, len, rows);
+        let pane = Sizes::flat(len, rows);
         (self.at, self.top) = step.to(pane, Some(self.at), top);
     }
 
@@ -544,7 +546,11 @@ fn write_project(path: &Path, edits: &[Edit<'_>]) -> Result<(), String> {
         mode = Some(Perm::from_bits_truncate(stat.st_mode & 0o777));
     }
     let next = edited(data, path, edits)?;
-    fsio::write_in((lsty.as_fd(), path, mode), next.as_bytes(), &OsHooks)
+    let target = fsio::Target {
+        folder: lsty.as_fd(),
+        file: fsio::Kept { path, mode },
+    };
+    fsio::write_in(target, next.as_bytes(), &OsHooks)
         .map_err(|e| saved_err(path, &e))
 }
 

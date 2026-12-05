@@ -1,3 +1,5 @@
+use std::{iter, ops::Range};
+
 use lsty_core::{
     keys::{Action, Mods, Named, Stroke},
     theme::Parts,
@@ -494,7 +496,7 @@ const SEGMENTS: &[Seg] = &[
 fn a_line_has_segments_that_cannot_be_changed() {
     for (name, raw, ro, floor, desc) in SEGMENTS {
         let want = Segments {
-            ro: ro.to_vec(),
+            ro: ro.iter().map(|&(a, b)| a..b).collect(),
             floor: *floor,
             desc: *desc,
         };
@@ -731,9 +733,14 @@ fn only_text_and_the_editing_keys_are_typed() {
     assert_eq!(field.text(), "a");
 }
 
+/// One locked range, from `from` up to, not including, `to`.
+fn one(from: usize, to: usize) -> Vec<Range<usize>> {
+    iter::once(from..to).collect()
+}
+
 #[test]
 fn a_backspace_next_to_a_token_keeps_its_place() {
-    let mut field = Field::locked("xtok", vec![(1, 4)], 0, 1);
+    let mut field = Field::locked("xtok", one(1, 4), 0, 1);
     field.typed(Stroke::named(Named::Bs));
     assert_eq!(field.text(), "tok");
     assert_eq!(field.cursor, 0);
@@ -741,7 +748,7 @@ fn a_backspace_next_to_a_token_keeps_its_place() {
 
 #[test]
 fn a_backspace_before_spaces_stays_where_it_cut() {
-    let mut field = Field::locked("a   tok", vec![(4, 7)], 0, 3);
+    let mut field = Field::locked("a   tok", one(4, 7), 0, 3);
     field.typed(Stroke::named(Named::Bs));
     assert_eq!(field.text(), "a  tok");
     assert_eq!(field.cursor, 2);
@@ -749,7 +756,7 @@ fn a_backspace_before_spaces_stays_where_it_cut() {
 
 #[test]
 fn a_word_is_not_deleted_back_over_a_token() {
-    let mut field = Field::locked("ab cd", vec![(0, 3)], 0, 3);
+    let mut field = Field::locked("ab cd", one(0, 3), 0, 3);
     field.act(Action::DeleteWordBack);
     assert_eq!(field.text(), "ab cd");
     assert_eq!(field.cursor, 3);
@@ -757,16 +764,16 @@ fn a_word_is_not_deleted_back_over_a_token() {
 
 #[test]
 fn a_press_between_two_places_rests_on_the_lower() {
-    let field = Field::locked("a tok1 b", vec![(2, 6)], 0, 0);
+    let field = Field::locked("a tok1 b", one(2, 6), 0, 0);
     assert_eq!(field.place_at(20, 0, 4), 2);
 }
 
 #[test]
 fn replacing_a_word_moves_the_read_only_part() {
-    let mut field = Field::locked("A +w id:c1", vec![(5, 10)], 0, 0);
+    let mut field = Field::locked("A +w id:c1", one(5, 10), 0, 0);
     field.replace(2, 4, "+work");
     assert_eq!(field.text(), "A +work id:c1");
-    assert_eq!(field.ro, [(8, 13)]);
+    assert_eq!(field.ro, one(8, 13));
 }
 
 #[test]
@@ -775,7 +782,7 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
         dates::Date,
         theme::{Slot, Today},
     };
-    let field = Field::locked("A +w id:c1 B", vec![(5, 10)], 0, 0);
+    let field = Field::locked("A +w id:c1 B", one(5, 10), 0, 0);
     let rows = field.lines(40, Parts::default());
     assert_eq!(rows.len(), 1);
     let spans: Vec<_> =

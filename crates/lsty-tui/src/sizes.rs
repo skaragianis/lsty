@@ -17,10 +17,10 @@ pub(crate) struct Sizes<'a> {
 
 impl Sizes<'_> {
     /// A pane where every entry takes one row.
-    pub(crate) const fn flat(len: usize, rows: usize) -> Self {
+    pub(crate) fn flat(len: usize, rows: usize) -> Self {
         Self {
             len,
-            rows,
+            rows: rows.max(1),
             heights: None,
             cut: (0, 0),
         }

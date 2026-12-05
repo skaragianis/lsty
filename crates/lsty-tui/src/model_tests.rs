@@ -11,6 +11,7 @@ use crate::{
     model::Model,
     motion::Step,
     msg::{Cmd, Msg},
+    sizes::Sizes,
     test_util::{
         NOW, SAMPLE, alone, deps, expiry, instant, keys, press, screen, start,
         started, started_from, todo_of, workdir, workdir_model,
@@ -201,7 +202,7 @@ fn a_step_lands_the_cursor_and_the_view() {
         let step = Step::of(action, count, shown).unwrap_or_else(|| {
             panic!("{action} has no step");
         });
-        let pane = (len, shown);
+        let pane = Sizes::flat(len, shown);
         let got = step.to(pane, Some(at), top);
         assert_eq!(
             got, want,
@@ -234,7 +235,7 @@ fn a_step_puts_the_cursor_row_at_the_top_or_bottom() {
         let step = Step::of(action, count, shown).unwrap_or_else(|| {
             panic!("{action} has no step");
         });
-        let pane = (len, shown);
+        let pane = Sizes::flat(len, shown);
         let got = step.to(pane, Some(at), top);
         assert_eq!(
             got, want,

@@ -16,7 +16,10 @@ use crate::{
 
 /// What the holder of a task that is not the actor's own is called when
 /// it is the human.
-const HUMAN_NAME: &[u8] = b"the human";
+pub(super) const HUMAN_NAME: &[u8] = b"the human";
+
+/// What a message says before the holder of a claim.
+pub(super) const CLAIMED_BY: &str = " is claimed by ";
 
 const CLAIMED_HINT: &str = "pick another task with lsty next; \
                             pass --takeover only when told to";
@@ -169,7 +172,9 @@ impl Tx {
 pub(super) fn claim_phrase(human: bool, mode: ClaimMode) -> &'static [u8] {
     match (human, mode) {
         (false, ClaimMode::Edit)
-        | (true, ClaimMode::Edit | ClaimMode::Guarded) => b" is claimed by ",
+        | (true, ClaimMode::Edit | ClaimMode::Guarded) => {
+            CLAIMED_BY.as_bytes()
+        }
         (false, ClaimMode::Guarded | ClaimMode::Ends) => b" taken over from ",
         (true, ClaimMode::Ends) => b" was claimed by ",
     }
@@ -181,7 +186,7 @@ fn claimed_error(snap: &Snapshot, task: &Task, handle: &str) -> Error {
         [] => (HUMAN_NAME, Field::Null),
         name => (name, Field::Str(lossy(name))),
     };
-    let mut message = format!(" is claimed by {}", lossy(holder));
+    let mut message = format!("{CLAIMED_BY}{}", lossy(holder));
     let mut started = Field::Null;
     if let Some(at) = task.started() {
         write!(message, " since {}", at.strftime("%Y-%m-%dT%H:%MZ")).ok();

@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    claim::{held_by_other, holder_name},
+    claim::{CLAIMED_BY, held_by_other, holder_name},
     env::Env,
     staged::{LineRef, Path},
     tokens::{cut_where, is_claim_tag},
@@ -168,7 +168,7 @@ impl Tx {
             return (said, None);
         };
         let said = said.then(" (was claimed by ").then(holder).then(")");
-        (said, Some(name.then(" is claimed by ").then(holder)))
+        (said, Some(name.then(CLAIMED_BY).then(holder)))
     }
 
     /// Adds the clause of a stop as a note, in the place of `theirs`, the

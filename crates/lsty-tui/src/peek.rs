@@ -6,6 +6,7 @@ use crate::{
     detail::{detail_last, detail_rows, detail_size},
     model::Model,
     motion::Step,
+    sizes::Sizes,
     track::{Place, Remap},
 };
 
@@ -106,7 +107,7 @@ impl Model {
             0 => self.scroll_detail(step),
             n => {
                 let at = Some(self.detail_link());
-                self.show_link(step.to((n, n), at, 0).0);
+                self.show_link(step.to(Sizes::flat(n, n), at, 0).0);
             }
         }
     }
