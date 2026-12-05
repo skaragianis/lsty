@@ -7,8 +7,8 @@ use super::{
     refs::{Target, invalid_id},
     result::Outcome,
     run::run,
-    staged::Path,
-    tx::{Tx, gone, wrong_state},
+    staged::{LineRef, Path},
+    tx::{Tx, gone},
 };
 use crate::{
     errs::{Code, Error, Result, lossy},
@@ -109,14 +109,13 @@ pub(super) fn keep_id(
     chosen: Option<&str>,
 ) -> Result<()> {
     match (tx.task(task), chosen) {
-        (Some(found), Some(c)) if c.as_bytes() != have => Err(wrong_state(
-            tx.snapshot(),
-            found,
-            found.state(),
-            tx.name(task)
-                .then(format!(" already has id:{}", lossy(have))),
-            "an id is never changed".to_owned(),
-        )),
+        (Some(found), Some(c)) if c.as_bytes() != have => {
+            let at = LineRef {
+                source: found.source(),
+                index: found.nr().index(),
+            };
+            Err(tx.id_kept_error(at, have))
+        }
         _ => Ok(()),
     }
 }

@@ -39,8 +39,7 @@ impl Tx {
         row: &Row,
         held: &mut Option<Held>,
     ) -> Result<()> {
-        if row.removed || row.raw == row.orig || Line::is_blank_text(&row.raw)
-        {
+        if !row.edited() || Line::is_blank_text(&row.raw) {
             return Ok(());
         }
         let cur = Line::parse_shared(&row.raw);
@@ -208,13 +207,10 @@ impl Tx {
         self.live_ids().any(|(_, held)| held == id)
     }
 
-    /// The error for asking a todo row that has an id for another one.
-    pub(super) fn id_kept_error(&self, index: usize, have: &[u8]) -> Error {
-        let at = LineRef {
-            source: Source::Todo,
-            index,
-        };
-        let task = self.todo.rows().get(index).and_then(|row| row.task);
+    /// The error for asking a row that has an id for another one.
+    pub(super) fn id_kept_error(&self, at: LineRef, have: &[u8]) -> Error {
+        let row = self.file(at.source).rows().get(at.index);
+        let task = row.and_then(|row| row.task);
         let err = self.already_has(at, task, have, "an id is never changed");
         self.with_row_task(err, at, Some(have))
     }
@@ -225,7 +221,7 @@ impl Tx {
         [Source::Todo, Source::Done]
             .into_iter()
             .flat_map(|source| self.file(source).rows().iter())
-            .filter(|r| !r.removed && r.raw != r.orig)
+            .filter(|r| r.edited())
             .filter_map(|r| {
                 Line::parse_shared(&r.raw).tags().id.map(<[u8]>::to_vec)
             })

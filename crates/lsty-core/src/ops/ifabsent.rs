@@ -118,7 +118,7 @@ impl Tx {
             .flatten();
         match (have, key) {
             (Some(have), Some(key)) if have != key => {
-                return Err(self.id_kept_error(index, &have));
+                return Err(self.id_kept_error(line, &have));
             }
             (Some(_), _) => return Ok(Some(same)),
             (None, None) if !random => return Ok(Some(same)),
