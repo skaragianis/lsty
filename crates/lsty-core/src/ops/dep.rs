@@ -9,7 +9,7 @@ use super::{
     result::Outcome,
     run::run,
     staged::Path,
-    tx::{Picked, Tx, gone, wrong_state},
+    tx::{Picked, Tx, gone, way_back, wrong_state},
 };
 use crate::{
     errs::{Result, Source},
@@ -93,7 +93,7 @@ fn prerequisite_id(
             task,
             task.state(),
             tx.name(pre).then(" has no id and is archived"),
-            "restore it first, then give it an id".to_owned(),
+            format!("{} it first, then give it an id", way_back(Source::Done)),
         ));
     }
     let id = chosen_or_drawn(tx, env, chosen, taken)?;

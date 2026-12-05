@@ -9,7 +9,7 @@ use super::{
     result::Outcome,
     run::run,
     staged::Path,
-    tx::{Tx, gone, wrong_state},
+    tx::{Tx, closed, gone},
 };
 use crate::{
     errs::{Code, Error, Field, Name, Result},
@@ -96,13 +96,7 @@ fn open_line(tx: &Tx, id: TaskId) -> Result<&Line> {
 
 /// The refusal of a change to the priority of a done task.
 pub(super) fn reopen_first(tx: &Tx, id: TaskId, task: &Task) -> Error {
-    wrong_state(
-        tx.snapshot(),
-        task,
-        task.state(),
-        tx.name(id).then(" is done; reopen it first"),
-        format!("use lsty reopen {}", tx.given(id)),
-    )
+    closed(tx.snapshot(), task, (tx.name(id), &tx.given(id)), true)
 }
 
 /// Gives the open task the priority `want`, or none.
