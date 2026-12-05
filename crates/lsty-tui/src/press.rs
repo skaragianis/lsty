@@ -147,9 +147,7 @@ impl Summary {
         let chosen: HashSet<_> = rows.iter().map(|row| row.id).collect();
         for task in rows.iter().filter_map(|row| snap.task(row.id)) {
             s.total += 1;
-            let waits = task.cycle()
-                || task.blockers().iter().any(|b| !chosen.contains(b));
-            s.waiting += usize::from(waits);
+            s.waiting += usize::from(task.waits_outside(&chosen));
             let blocked = usize::from(task.blocked());
             s.undue += usize::from(changes_due(task, snap, today));
             match task.state() {

@@ -121,9 +121,7 @@ fn refuse_unready(
     }
     refuse_unstarted(tx, actor, id, task)?;
     // A prerequisite of the call is done by the time its turn comes.
-    let waits =
-        task.cycle() || task.blockers().iter().any(|b| !call.contains(b));
-    if waits && !opts.ignore_blocked {
+    if task.waits_outside(call) && !opts.ignore_blocked {
         refuse_blocked(tx, id, task, DO_BLOCKED_HINT)?;
     }
     Ok(())

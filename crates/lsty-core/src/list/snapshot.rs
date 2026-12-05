@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     ops::Range,
     sync::{
         OnceLock,
@@ -189,6 +190,12 @@ impl Task {
     /// Part of a dependency cycle.
     pub const fn cycle(&self) -> bool {
         self.cycle
+    }
+
+    /// Whether the task waits for a task outside `chosen`: it is in a
+    /// cycle, or has a prerequisite that `chosen` does not hold.
+    pub fn waits_outside(&self, chosen: &HashSet<TaskId>) -> bool {
+        self.cycle || self.blockers.iter().any(|b| !chosen.contains(b))
     }
 
     /// The `t:` value as `show` and the detail panel print it, with the
