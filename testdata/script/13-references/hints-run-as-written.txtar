@@ -13,7 +13,7 @@ stderr '^hint: use lsty do id:b$'
 exec lsty do id:b --human --no-config
 
 exit 3 lsty pri id:f A --human --no-config
-stderr '^hint: use lsty reopen id:f$'
+stderr '^hint: use lsty reopen id:f first$'
 exec lsty reopen id:f --human --no-config
 
 exit 3 lsty stop 5 --human --no-config
@@ -25,6 +25,18 @@ exit 3 lsty do id:e --no-config
 stderr '^hint: start it first: lsty start id:e$'
 exec lsty start id:e --no-config
 
+exit 3 lsty del id:g --human --no-config
+stderr '^hint: use lsty reopen id:g first$'
+exec lsty reopen id:g --human --no-config
+
+exit 3 lsty tag id:h +q --human --no-config
+stderr '^hint: use lsty reopen id:h first$'
+exec lsty reopen id:h --human --no-config
+
+exit 3 lsty replace id:i 'x 2026-09-28 Iota id:i' --human --no-config
+stderr '^hint: use lsty reopen id:i first$'
+exec lsty reopen id:i --human --no-config
+
 -- todo.txt --
 Alpha id:a
 Beta id:b
@@ -32,3 +44,7 @@ x 2026-09-28 Delta id:f
 x 2026-09-28 Done id:d
 started:2026-09-29T0800Z
 Eps id:e
+-- done.txt --
+x 2026-09-28 Gamma id:g
+x 2026-09-28 Eta id:h
+x 2026-09-28 Iota id:i

@@ -1,11 +1,12 @@
 use std::fs;
 
 use super::{
-    Actor, ClaimOpts, EditPlan, Target, edit, joined_lines, prepare_edit,
+    Actor, ClaimOpts, EditPlan, Target, edit, joined_lines, parse_one,
+    prepare_edit,
     test_util::{Dir, folder, parts, said},
 };
 use crate::{
-    errs::{Code, Source},
+    errs::Code,
     list::{Params, load},
     lock::Cancel,
 };
@@ -239,15 +240,12 @@ fn an_edit_under_a_held_claim_needs_takeover_too() {
 
 #[test]
 fn an_archived_task_cannot_be_edited() {
-    let dir = folder("Open\n", Some("x 2026-09-01 Old\n"));
-    let err = plan_for(
-        &dir,
-        &Actor::Human,
-        &Target::at(Source::Done, 1).archived(),
-        ClaimOpts::default(),
-    )
-    .unwrap_err();
+    let dir = folder("Open\n", Some("x 2026-09-01 Old id:o\n"));
+    let target = parse_one("edit", "id:o").unwrap();
+    let err = plan_for(&dir, &Actor::Human, &target, ClaimOpts::default())
+        .unwrap_err();
     assert_eq!(err.code(), Code::WrongState);
+    assert_eq!(err.hint(), Some("use lsty reopen id:o first"));
 }
 
 #[test]
@@ -296,7 +294,7 @@ fn the_plan_carries_the_line_and_the_name_the_target_used() {
             .unwrap();
     assert_eq!(by_number.raw(), b"Buy");
     assert_eq!(by_number.handle(), "2");
-    let target = super::parse_one("edit", "id:k3f9").unwrap();
+    let target = parse_one("edit", "id:k3f9").unwrap();
     let by_id =
         plan_for(&dir, &Actor::Human, &target, ClaimOpts::default()).unwrap();
     assert_eq!(by_id.raw(), b"Call client id:k3f9");

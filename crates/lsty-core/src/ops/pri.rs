@@ -96,7 +96,7 @@ fn open_line(tx: &Tx, id: TaskId) -> Result<&Line> {
 
 /// The refusal of a change to the priority of a done task.
 pub(super) fn reopen_first(tx: &Tx, id: TaskId, task: &Task) -> Error {
-    closed(tx.snapshot(), task, (tx.name(id), &tx.given(id)), true)
+    closed(tx.snapshot(), task, (tx.name(id), &tx.given(id)))
 }
 
 /// Gives the open task the priority `want`, or none.

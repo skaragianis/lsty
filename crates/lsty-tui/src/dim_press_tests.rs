@@ -313,7 +313,7 @@ fn a_press_on_a_list_emptied_outside_looks_again() {
 fn a_refused_press_does_not_wait_for_a_held_lock() {
     let done = Some("A is done — x reopens it");
     let blocked = Some("task 2 is blocked by 1 (Blocker)");
-    let reopen = Some("1 is done; reopen it first");
+    let reopen = Some("1 is done");
     for (shown, first, to, key, says) in [
         (CLOSED, "gg", REOPENED, "T", done),
         ("", "", "New\n", "x", None),

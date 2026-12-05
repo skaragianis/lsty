@@ -470,7 +470,7 @@ fn refused_bad_date_tag(ctx: &Ctx<'_>) -> bool {
 }
 
 /// lsty refuses to give a done task another priority or to drop it
-/// ("reopen it first"), and a list with such a target is refused whole.
+/// ("use lsty reopen"), and a list with such a target is refused whole.
 /// todo.sh sets the priority or replaces the line, so the task is open
 /// again; for `depri` it changes the other targets and then fails ("is
 /// not prioritized"), and the done task stays done.
@@ -491,7 +491,7 @@ fn refused_done_priority(ctx: &Ctx<'_>) -> bool {
     let done = targets(ctx.cmd)
         .iter()
         .any(|nr| before_line(ctx, *nr).is_some_and(|l| l.starts_with("x ")));
-    changes && done && refused(ctx, "reopen it first")
+    changes && done && refused(ctx, " is done\nhint: use lsty reopen")
 }
 
 /// lsty refuses to take the last word out of a task ("use del") and an
