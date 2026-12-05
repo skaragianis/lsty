@@ -6,7 +6,7 @@ use toml::de::DeValue;
 use super::{
     actions::{Action, Mode, action_in},
     defaults::defaults,
-    load::{Keymap, merge, parse_key},
+    load::{Keymap, late, merge, parse_key},
     matcher::{Binding, Matcher, Outcome, starts_with},
     notation::{Mods, Named, Stroke},
 };
@@ -68,12 +68,12 @@ pub fn keys_property(data: &[u8]) {
         let ours: Vec<&Rebind> =
             rebinds.iter().filter(|r| r.mode == mode).collect();
         no_clash(mode, table);
-        defaults_kept(mode, table, &ours);
         let below = if mode == Mode::Completion {
             map.table(Mode::Insert)
         } else {
             &[]
         };
+        defaults_kept(mode, table, below, &ours);
         rebinds_kept(mode, table, below, &ours, &warnings);
         inherited(&map, mode, &ours);
         let mut m = map.matcher(mode);
@@ -189,8 +189,15 @@ fn no_clash(mode: Mode, table: &[Binding]) {
 /// An action the file does not rebind has only its default keys, and
 /// each is still its, or the file gave it, or a longer key it starts, to
 /// an action of this mode. Defaults never hide defaults, so no other key
-/// can take it.
-fn defaults_kept(mode: Mode, table: &[Binding], ours: &[&Rebind]) {
+/// can take it, except that a late default gives way to a key of the user's
+/// own in the layer `below` with the same strokes (complete, as every late
+/// COMPLETION default is one keystroke).
+fn defaults_kept(
+    mode: Mode,
+    table: &[Binding],
+    below: &[Binding],
+    ours: &[&Rebind],
+) {
     for &(action, written) in defaults(mode) {
         if ours.iter().any(|r| r.action == action) {
             continue;
@@ -212,11 +219,14 @@ fn defaults_kept(mode: Mode, table: &[Binding], ours: &[&Rebind]) {
         }
         for (text, s) in written.iter().zip(keys) {
             assert!(
-                table.iter().any(|b| b.strokes.starts_with(&s)
-                    && (b.strokes == s && b.action == action
-                        || ours.iter().any(|r| {
-                            r.action == b.action && r.keys.contains(&b.strokes)
-                        }))),
+                late(mode, action, text)
+                    && below.iter().any(|o| o.user && o.strokes == s)
+                    || table.iter().any(|b| b.strokes.starts_with(&s)
+                        && (b.strokes == s && b.action == action
+                            || ours.iter().any(|r| {
+                                r.action == b.action
+                                    && r.keys.contains(&b.strokes)
+                            }))),
                 "[{}] {action} lost its default {text:?}",
                 mode.as_str()
             );
