@@ -209,8 +209,13 @@ fn undo_filter_shows_while_there_is_a_change_to_take_back() {
     }
 }
 
-/// `+` is dim when no task needs a row more, `-` when no task takes more
-/// than one, in every mode that has them.
+/// `more_rows` and `fewer_rows` on `+` and `-`, which no default key does.
+const ROWS_BOUND: &str = "[normal]\nmore_rows = [\"+\"]\n\
+    fewer_rows = [\"-\"]\n[visual]\nmore_rows = [\"+\"]\n\
+    fewer_rows = [\"-\"]\n";
+
+/// `more_rows` is dim when no task needs a row more, `fewer_rows` when no
+/// task takes more than one, in every mode that has them.
 #[test]
 fn the_row_hints_are_dim_at_their_limits() {
     let long = ["w"; 400].join(" ") + "\n";
@@ -223,7 +228,7 @@ fn the_row_hints_are_dim_at_their_limits() {
     ];
     for (name, mode, todo, typed, want) in rows {
         let hints = Some((mode, &["more_rows", "fewer_rows"][..]));
-        let (_dir, model) = hinted((todo, ""), hints, "", typed);
+        let (_dir, model) = hinted((todo, ""), hints, ROWS_BOUND, typed);
         assert_eq!(shown_dim(&model, 200), want, "{name}");
     }
 }

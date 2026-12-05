@@ -43,12 +43,6 @@ Done task
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
 │  1   (A) Call client +work                                                   │
 │ ┌ Help ────────────────────────────────────────────────────────────────────┐ │
-│ │    n , o  Add a task below                                               │ │
-│ │    O  Add a task above                                                   │ │
-│ │    go  Add a task below that waits for this one                          │ │
-│ │    gO  Add a task above that this one waits for                          │ │
-│ │  Tasks                                                                   │ │
-│ │    t  Start or stop a task                                               │ │
 │ │    T  Mark a task won't do                                               │ │
 │ │    x  Complete or reopen a task                                          │ │
 │ │    dd , <Del>  Delete a task                                             │ │
@@ -57,10 +51,16 @@ Done task
 │ │    P  Paste above the cursor                                             │ │
 │ │    J , <A-Down>  Move the task down                                      │ │
 │ │    K , <A-Up>  Move the task up                                          │ │
-│ │    <C-a>  Raise the priority                                             │ │
-│ │    <C-x>  Lower the priority                                             │ │
+│ │    <C-a> , +  Raise the priority                                         │ │
+│ │    <C-x> , -  Lower the priority                                         │ │
 │ │    gd  Set the due date                                                  │ │
-│ └ 241-257 of 399 ──────────────────────────────────────────────────────────┘ │
+│ │    gD  Set the due date to today                                         │ │
+│ │    gt  Add a tag                                                         │ │
+│ │    gT  Remove a tag                                                      │ │
+│ │    <CR> , gx  Open a link of the task                                    │ │
+│ │  History                                                                 │ │
+│ │    u  Undo the last change                                               │ │
+│ └ 241-257 of 391 ──────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                   9.9.9

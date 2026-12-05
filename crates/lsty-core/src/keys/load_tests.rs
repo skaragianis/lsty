@@ -241,7 +241,7 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "a late default the user takes is no conflict",
-        text: "[normal]\nyank = [\"<C-a>\", \"<C-x>\", \"<C-w>w\", \"<C-w>W\", \"<C-w>p\", \"<C-w>o\", \"gv\", \"n\"]\n\
+        text: "[normal]\nyank = [\"<C-a>\", \"<C-x>\", \"+\", \"-\", \"<C-w>w\", \"<C-w>W\", \"<C-w>p\", \"<C-w>o\", \"gv\", \"n\"]\n\
                [visual]\nyank = [\"o\", \"O\", \"?\", \"<F1>\", \":\"]\n\
                [insert]\ncommit = [\"<C-g>\"]\n\
                [command]\nexecute = [\"<C-g>\"]\n\
@@ -274,47 +274,47 @@ const ROWS: &[Row] = &[
         case: "a sequence starting with <C-x> hides no priority key with a warning",
         text: "[normal]\nyank = [\"<C-x>y\"]",
         action: Action::CyclePriorityBack,
-        want: &[],
+        want: &["-"],
         ..BASE
     },
     Row {
-        case: "<C-a> alone raises the priority in the list",
+        case: "<C-a> and + raise the priority in the list",
         action: Action::CyclePriority,
-        want: &["<C-a>"],
+        want: &["<C-a>", "+"],
         ..BASE
     },
     Row {
-        case: "<C-x> alone lowers the priority in the list",
+        case: "<C-x> and - lower the priority in the list",
         action: Action::CyclePriorityBack,
-        want: &["<C-x>"],
+        want: &["<C-x>", "-"],
         ..BASE
     },
     Row {
-        case: "<C-a> alone raises the priority in a selection",
+        case: "<C-a> and + raise the priority in a selection",
         mode: Mode::Visual,
         action: Action::CyclePriority,
-        want: &["<C-a>"],
+        want: &["<C-a>", "+"],
         ..BASE
     },
     Row {
-        case: "<C-x> alone lowers the priority in a selection",
+        case: "<C-x> and - lower the priority in a selection",
         mode: Mode::Visual,
         action: Action::CyclePriorityBack,
-        want: &["<C-x>"],
+        want: &["<C-x>", "-"],
         ..BASE
     },
     Row {
-        case: "<C-a> alone raises the priority in the detail panel",
+        case: "<C-a> and + raise the priority in the detail panel",
         mode: Mode::Detail,
         action: Action::CyclePriority,
-        want: &["<C-a>"],
+        want: &["<C-a>", "+"],
         ..BASE
     },
     Row {
-        case: "<C-x> alone lowers the priority in the detail panel",
+        case: "<C-x> and - lower the priority in the detail panel",
         mode: Mode::Detail,
         action: Action::CyclePriorityBack,
-        want: &["<C-x>"],
+        want: &["<C-x>", "-"],
         ..BASE
     },
     Row {

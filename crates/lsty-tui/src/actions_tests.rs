@@ -127,6 +127,8 @@ fn cases() -> Vec<Case> {
         ("<C-x>", LIST, "", alone(), "j<C-x>"),
         ("2t", LIST, "", alone(), "j2t"),
         ("3<C-a>", LIST, "", alone(), "j3<C-a>"),
+        ("3+", LIST, "", alone(), "j3+"),
+        ("-", LIST, "", alone(), "j-"),
         ("2x", LIST, "", alone(), "j2x"),
         ("restore", LIST, "x 2026-09-01 Old\n", archive, "jjjjjx"),
         ("spawn", spawn, "", alone(), "jx"),
