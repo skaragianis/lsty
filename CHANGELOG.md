@@ -4,7 +4,7 @@ Changes a lsty user can see, newest first.
 
 <!-- markdownlint-configure-file { "MD013": false, "MD024": { "siblings_only": true } } -->
 
-## 0.12.0 (unreleased)
+## 0.12.0 (2026-12-05)
 
 ### Breaking
 
