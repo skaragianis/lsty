@@ -6,7 +6,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 use jiff::{Timestamp, tz::TimeZone};
@@ -41,8 +42,9 @@ const DEFAULT_SIZE: (u16, u16) = (80, 24);
 const DEFAULT_NOW: &str = "2026-09-29T0900Z";
 const THEME: &str = "probe";
 const PROFILE: Profile = Profile::TrueColor;
-/// How long `lock hold` waits for the lock.
-const HOLD_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long `lock hold` waits for the lock, and `lock release` for the
+/// waits that gave up to go.
+const HOLD_TIMEOUT: Duration = Duration::from_secs(5);
 
 mod clipboard;
 mod launch;
@@ -636,12 +638,28 @@ impl Harness {
                 if let Some(mut held) = self.held.take() {
                     held.release()
                         .map_err(|e| format!("lock: {}", e.message()))?;
+                    until_unqueued()?;
                 }
                 Ok(())
             }
             _ => Err(format!("lock: want hold or release, got {args:?}")),
         }
     }
+}
+
+/// Waits until no thread the script started is left in the lock queue, as
+/// another script may run beside it in the process. A wait of the model that
+/// gave up leaves one that takes the lock the moment it is free: the next
+/// press must find it gone, as it could not within its own timeout.
+fn until_unqueued() -> Done {
+    let end = Instant::now() + HOLD_TIMEOUT;
+    while lock::queued() > 0 {
+        if Instant::now() > end {
+            return Err("lock: a wait of the model is still queued".to_owned());
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
 }
 
 /// The text of a double-quoted string with these escapes:

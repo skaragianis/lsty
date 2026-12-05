@@ -33,6 +33,13 @@ type Answer = Receiver<io::Result<()>>;
 /// instead (tests do).
 pub(super) static HELPERS: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(feature = "harness")]
+thread_local! {
+    /// The helper threads alive that this thread started: what a harness
+    /// waits for is its own list's, not another's in the process.
+    pub(super) static STARTED: Arc<AtomicUsize> = Arc::default();
+}
+
 /// Stops a wait for a lock. Clones share one state: cancel any of them
 /// and every wait that holds one ends.
 #[derive(Clone, Debug, Default)]
@@ -197,11 +204,20 @@ fn helper(
 ) -> Option<Answer> {
     let queued = file.try_clone().ok()?;
     let (taken, answer) = mpsc::channel();
+    #[cfg(feature = "harness")]
+    let started = STARTED.with(Arc::clone);
+    #[cfg(feature = "harness")]
+    let mine = Arc::clone(&started);
+    #[cfg(feature = "harness")]
+    started.fetch_add(1, Ordering::SeqCst);
     if helpers.fetch_add(1, Ordering::SeqCst) < MOST_HELPERS
         && thread::Builder::new()
             .spawn(move || {
                 let result = block(&queued, mode);
+                drop(queued);
                 helpers.fetch_sub(1, Ordering::SeqCst);
+                #[cfg(feature = "harness")]
+                mine.fetch_sub(1, Ordering::SeqCst);
                 drop(taken.send(result));
             })
             .is_ok()
@@ -209,6 +225,8 @@ fn helper(
         return Some(answer);
     }
     helpers.fetch_sub(1, Ordering::SeqCst);
+    #[cfg(feature = "harness")]
+    started.fetch_sub(1, Ordering::SeqCst);
     None
 }
 
