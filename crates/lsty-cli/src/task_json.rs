@@ -115,9 +115,7 @@ impl TaskJson<'_> {
     }
 
     fn blockers(&self, arr: &mut Arr<'_>, task: &Task) {
-        let blockers =
-            task.blockers().iter().filter_map(|&b| self.snap.task(b));
-        for blocker in blockers {
+        for blocker in self.snap.blockers_of(task) {
             arr.raw(ref_json(&self.snap.ref_of(blocker)).as_str());
         }
     }

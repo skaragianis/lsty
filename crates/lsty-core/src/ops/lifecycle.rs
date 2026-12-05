@@ -95,8 +95,7 @@ pub(super) fn and_blockers(
     task: &Task,
     mut said: Msg,
 ) -> Msg {
-    let blockers = task.blockers().iter().filter_map(|b| snap.task(*b));
-    for (i, b) in blockers.enumerate() {
+    for (i, b) in snap.blockers_of(task).enumerate() {
         if i > 0 {
             said = said.then(", ");
         }
@@ -164,8 +163,9 @@ pub(super) fn say_was_blocked(tx: &mut Tx, id: TaskId) {
         return;
     };
     let snap = tx.snapshot();
-    let blockers = task.blockers().iter().filter_map(|b| snap.task(*b));
-    let nrs = blockers.map(|b| snap.name(b, b.nr().to_string()));
+    let nrs = snap
+        .blockers_of(task)
+        .map(|b| snap.name(b, b.nr().to_string()));
     let said = tx.name(id).then(" was blocked by ").and_list(nrs);
     tx.note(said);
 }
