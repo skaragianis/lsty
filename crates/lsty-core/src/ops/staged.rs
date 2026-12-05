@@ -144,6 +144,16 @@ impl Row {
         (!unedited).then(|| Line::parse_shared(&self.raw))
     }
 
+    /// Whether the text of a kept line is not the one read.
+    pub(super) fn edited(&self) -> bool {
+        !self.removed && self.raw != self.orig
+    }
+
+    /// Whether the line was edited or removed.
+    pub(super) fn changed(&self) -> bool {
+        self.removed || self.edited()
+    }
+
     /// Whether the line no longer holds a task: it is removed, or blank.
     pub(super) fn is_gone(&self) -> bool {
         self.removed || Line::is_blank_text(&self.raw)

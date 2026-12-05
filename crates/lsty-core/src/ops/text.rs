@@ -7,14 +7,13 @@ use super::{
     env::Env,
     lifecycle::ClaimOpts,
     newline::invalid_text,
-    pri::reopen_first,
     refs::Target,
     result::Outcome,
     rules::edit_text,
     run::run,
     staged::Path,
     tokens::first_of_key,
-    tx::{Tx, gone},
+    tx::Tx,
 };
 use crate::{
     errs::{Code, Error, Result, quote},
@@ -142,7 +141,7 @@ fn replace_task(
 ) -> Result<()> {
     let old = tx.line_of(id)?.clone();
     let name = tx.name(id);
-    let raw = replacement(tx, id, &old, text)?;
+    let raw = replacement(&old, text);
     if raw == old.raw() {
         tx.say(name.then(" unchanged"));
         return Ok(());
@@ -153,48 +152,30 @@ fn replace_task(
     Ok(())
 }
 
-fn replacement(
-    tx: &Tx,
-    id: TaskId,
-    old: &Line,
-    text: &str,
-) -> Result<Vec<u8>> {
+fn replacement(old: &Line, text: &str) -> Vec<u8> {
     let (own, body) = own_priority(text);
     let dated = backdated(body).map(Line::parse);
-    let priority = kept_priority(tx, id, old, own)?;
+    let priority = kept_priority(old, own);
     let mut description = dated
         .as_ref()
         .map_or(body.as_bytes(), Line::description)
         .to_vec();
     description.extend(kept_tokens(old, &Line::parse(body)));
-    Ok(build(&Parts {
+    build(&Parts {
         done: old.is_done(),
         priority,
         completed: old.completed(),
         created: dated.as_ref().map_or_else(|| old.created(), Line::created),
         description: &description,
-    }))
+    })
 }
 
 /// The priority field of the new line: the text's own on an open task,
-/// the old one on a done task, which refuses another.
-fn kept_priority(
-    tx: &Tx,
-    id: TaskId,
-    old: &Line,
-    own: Option<Priority>,
-) -> Result<Option<Priority>> {
-    let Some(own) = own else {
-        return Ok(old.priority());
-    };
-    if !old.is_done() {
-        return Ok(Some(own));
-    }
-    if Some(own) != old.effective_priority() {
-        let task = tx.task(id).ok_or_else(gone)?;
-        return Err(reopen_first(tx, id, task));
-    }
-    Ok(old.priority())
+/// the old one on a done task unless the text asks for another, which
+/// the stamp check refuses.
+fn kept_priority(old: &Line, own: Option<Priority>) -> Option<Priority> {
+    own.filter(|own| !old.is_done() || Some(*own) != old.effective_priority())
+        .or_else(|| old.priority())
 }
 
 /// The old claim tags (and a done task's `pri:`) the new text lacks,

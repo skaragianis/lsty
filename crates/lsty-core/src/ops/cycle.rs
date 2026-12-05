@@ -122,7 +122,7 @@ impl Tx {
 
 /// The ids of the `dep:` tokens the row gained.
 fn new_deps(row: &Row) -> Vec<Vec<u8>> {
-    if row.removed || row.raw == row.orig {
+    if !row.edited() {
         return Vec::new();
     }
     let was = Line::parse_shared(&row.orig);
