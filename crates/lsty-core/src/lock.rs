@@ -79,6 +79,16 @@ impl Drop for Held {
     }
 }
 
+/// How many threads this thread started wait in the system's queue for a
+/// lock, with the lock of the one that has it taken until it is gone: a wait
+/// that gave up leaves its thread, which takes the lock when it is free and
+/// lets go as it ends.
+#[cfg(feature = "harness")]
+#[must_use]
+pub fn queued() -> usize {
+    wait::STARTED.with(|n| n.load(std::sync::atomic::Ordering::SeqCst))
+}
+
 /// Takes every lock in `wants`, in path order, within `timeout` for the
 /// whole list. It holds all of them or none.
 pub fn acquire(

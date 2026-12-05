@@ -13,6 +13,8 @@ workspace = true
 [features]
 # Entry points for the fuzz targets
 fuzzing = []
+# What the headless driver of lsty-tui reads. For its tests only.
+harness = []
 
 [dependencies]
 getrandom.workspace = true

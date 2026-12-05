@@ -50,6 +50,11 @@ const TESTS: &[Test] = &[
     ),
     ("05.17 sidecar processes", t_sidecar_processes),
     ("05.20 counter", t_counter),
+    #[cfg(feature = "harness")]
+    (
+        "05.21 a wait left queued is its thread's",
+        t_queued_per_thread,
+    ),
 ];
 
 fn main() -> ExitCode {
@@ -419,5 +424,23 @@ fn t_counter() -> Check {
         Ok(())
     } else {
         Err(format!("counter is {:?}, want 400", text.trim()))
+    }
+}
+
+/// A wait that gave up leaves its helper queued: the thread that started it
+/// counts it, another thread in the process does not.
+#[cfg(feature = "harness")]
+fn t_queued_per_thread() -> Check {
+    let (_tmp, root) = folders(&["d"])?;
+    let want = [parse_want(&want_arg("x", &root, "d/todo.txt"))];
+    let take = move |timeout| lock::acquire(&want, timeout, &Cancel::new());
+    let _held = take(Duration::MAX).map_err(|e| e.to_string())?;
+    let gave_up = thread::spawn(move || {
+        take(Duration::from_millis(5)).is_err().then(lock::queued)
+    });
+    let theirs = gave_up.join().map_err(|_| "the waiter panicked")?;
+    match (theirs, lock::queued()) {
+        (Some(1), 0) => Ok(()),
+        got => Err(format!("queued (theirs, ours) {got:?}, want (1, 0)")),
     }
 }
