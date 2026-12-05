@@ -15,7 +15,7 @@ use super::{
     run::run,
     spawn::{Pending, say_nexts, spawn_next},
     staged::Path,
-    tx::{Tx, gone},
+    tx::{Tx, gone, way_back},
 };
 use crate::{
     errs::{Msg, Name, Result, Source},
@@ -154,7 +154,7 @@ fn already_done(
     if line.has_wontdo() {
         return name.then(" is already won't do");
     }
-    let route = source.pick("reopen", "restore");
+    let route = way_back(source);
     let given = tx.given(id);
     name.then(format!(" is already done; use lsty {route} {given} first"))
 }

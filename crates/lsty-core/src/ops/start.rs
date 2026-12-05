@@ -10,7 +10,7 @@ use super::{
     result::Outcome,
     run::run,
     staged::Path,
-    tx::{Tx, gone, wrong_state},
+    tx::{Tx, closed, gone},
 };
 use crate::{
     errs::Result,
@@ -47,13 +47,8 @@ fn start_task(
     let line = tx.snapshot().line(task).clone();
     match task.state() {
         State::Done => {
-            return Err(wrong_state(
-                tx.snapshot(),
-                task,
-                State::Done,
-                name.then(" is done"),
-                format!("use lsty reopen {} first", tx.given(id)),
-            ));
+            let said = (name, &*tx.given(id));
+            return Err(closed(tx.snapshot(), task, said, false));
         }
         State::Doing => {
             return restart_task(tx, env, (id, &line), stamp, opts);

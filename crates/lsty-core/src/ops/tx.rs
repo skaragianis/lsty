@@ -243,7 +243,8 @@ impl Tx {
             return Ok(Picked::Gone(name.then(format!(" already {word}"))));
         };
         if task.source() == Source::Done && !target.archived {
-            return Err(archived_error(&self.snap, task, &handle));
+            let name = self.snap.name(task, handle.clone());
+            return Err(closed(&self.snap, task, (name, &handle), false));
         }
         let (source, index, id) =
             (task.source(), task.nr().index(), task.task_id());
@@ -467,19 +468,36 @@ pub(super) fn wrong_state(
         .with_field("state", Field::Str(state.as_str().to_owned()))
 }
 
-pub(super) fn archived_error(
+/// The command that brings a closed task back: `reopen` for a done task of
+/// the todo file, `restore` for an archived one.
+pub(super) fn way_back(source: Source) -> &'static str {
+    source.pick("reopen", "restore")
+}
+
+/// The refusal of a change to a done or archived `task`, which `name` and
+/// `given` call as the caller did; `sentence` puts the way back in the
+/// message of a done task, not only in the hint.
+pub(super) fn closed(
     snap: &Snapshot,
     task: &Task,
-    handle: &str,
+    (name, given): (Name, &str),
+    sentence: bool,
 ) -> Error {
-    wrong_state(
-        snap,
-        task,
-        State::Done,
-        snap.name(task, handle.to_owned())
-            .then(" is read-only history"),
-        format!("{handle} is archived; use restore"),
-    )
+    let (said, hint) = match (task.source(), sentence) {
+        (Source::Done, _) => (
+            " is read-only history",
+            format!("{given} is archived; use restore"),
+        ),
+        (Source::Todo, false) => {
+            let verb = way_back(Source::Todo);
+            (" is done", format!("use lsty {verb} {given} first"))
+        }
+        (Source::Todo, true) => (
+            " is done; reopen it first",
+            format!("use lsty reopen {given}"),
+        ),
+    };
+    wrong_state(snap, task, State::Done, name.then(said), hint)
 }
 
 /// The refusal of a text edit that changes a stamp.

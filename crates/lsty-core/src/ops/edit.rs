@@ -11,7 +11,7 @@ use super::{
     rules::edit_line,
     run::run,
     staged::Path,
-    tx::{Picked, Tx, archived_error},
+    tx::{Picked, Tx, closed},
 };
 use crate::{
     errs::{Code, Error, Name, Result, Source},
@@ -62,7 +62,8 @@ pub fn prepare_edit(
     let task = resolve(snap, target)?;
     let handle = target.handle();
     if task.source() == Source::Done {
-        return Err(archived_error(snap, task, &handle));
+        let name = snap.name(task, handle.clone());
+        return Err(closed(snap, task, (name, &handle), false));
     }
     check_task_claim(snap, actor, task, &handle, opts)?;
     let before = snap
