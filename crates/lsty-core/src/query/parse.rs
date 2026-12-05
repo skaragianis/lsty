@@ -209,7 +209,7 @@ fn parse_phrase(part: &str, text: &str) -> Result<Alt, Error> {
 /// `+` or `@` is a quoted name, where `\` escapes the byte after it (so
 /// an escaped quote does not close it); any other quote is a plain
 /// phrase, where `\` is not an escape.
-fn split_outside(s: &str, sep: u8) -> (Vec<&str>, bool) {
+pub(super) fn split_outside(s: &str, sep: u8) -> (Vec<&str>, bool) {
     let bytes = s.as_bytes();
     let mut parts = Vec::new();
     let mut start = 0;

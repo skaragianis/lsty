@@ -24,6 +24,11 @@ pub use model::{Category, Context, Query};
 pub(crate) use word::contains;
 pub use word::is_upper;
 
+/// Whether the end of `text` is inside a quote that is not closed.
+pub fn in_open_quote(text: &str) -> bool {
+    !parse::split_outside(text, b' ').1
+}
+
 #[cfg(test)]
 mod builtin_tests;
 #[cfg(test)]

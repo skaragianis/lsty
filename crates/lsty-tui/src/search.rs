@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use lsty_core::{
     case::lower,
     keys::{Action, Fed, Outcome},
-    query::{split_sigil, state_words},
+    query::{in_open_quote, split_sigil, state_words},
 };
 
 use crate::{
@@ -223,25 +223,22 @@ impl Model {
     }
 
     /// What completes `word` in a filter term: nothing inside a quoted
-    /// phrase (a `"` open in `before`), the projects or the contexts for
-    /// a word with a sigil, the paths for `file:`, the states for a word
-    /// that starts `is:` or one of its starts, the values of the key for
-    /// any other `key:`.
+    /// phrase or name left open in `before`, the projects or the contexts
+    /// for a word with a sigil, the paths for `file:`, the states for a
+    /// word that starts `is:` or one of its starts, the values of the key
+    /// for any other `key:`.
     pub(crate) fn search_pool(
         &mut self,
         word: &str,
         before: &str,
     ) -> Cow<'_, [String]> {
-        let low = lower(word);
-        if before.matches('"').count() % 2 == 1 {
+        if in_open_quote(before) {
             Cow::default()
         } else if let Some((kind, _)) = split_sigil(word) {
             self.name_pool(kind).spelled.as_slice().into()
         } else if word.starts_with("file:") {
             self.file_pool(word).into()
-        } else if !word.is_empty()
-            && ("is:".starts_with(&low) || low.starts_with("is:"))
-        {
+        } else if starts_state(word) {
             Cow::Owned(state_words().map(|w| format!("is:{w}")).collect())
         } else if let Some((key, _)) = word.split_once(':') {
             self.value_pool(key).into()
@@ -268,6 +265,12 @@ impl Model {
         let y = self.height.checked_sub(1)?;
         Some((u16::try_from(x).ok()?.min(self.width.saturating_sub(1)), y))
     }
+}
+
+/// Whether `word` is `is:` or a start of it, or starts with it, in any case.
+fn starts_state(word: &str) -> bool {
+    let low = lower(word);
+    !word.is_empty() && ("is:".starts_with(&low) || low.starts_with("is:"))
 }
 
 /// What a key does while candidates are shown: the arrows move through
