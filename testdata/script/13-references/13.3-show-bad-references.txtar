@@ -3,6 +3,12 @@ exit 2 lsty show 3,,5 --no-config
 stderr '^lsty: "" is not a reference$'
 stderr '^hint: use 12, id:k3f9 or done:12$'
 
+# only commas, or nothing, is no reference at all
+exit 2 lsty tag , +x --human --no-config
+stderr '^lsty: missing argument$'
+exit 2 lsty pri 3 B , A --human --no-config
+stderr '^lsty: missing argument$'
+
 exit 2 lsty show --no-config -- -3
 stderr '^lsty: "-3" is not a reference$'
 

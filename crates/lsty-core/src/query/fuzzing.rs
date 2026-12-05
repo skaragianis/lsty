@@ -3,13 +3,14 @@
 
 use std::sync::OnceLock;
 
-use super::{Context, Query};
+use super::{Context, Query, write_name};
 use crate::{
     errs::Code,
     list::{
         Params, Snapshot,
         test_util::{params, snapshot_of},
     },
+    todotxt::{Kind, holds_name},
 };
 
 const LINE: &[u8] =
@@ -26,12 +27,11 @@ fn matching(q: &Query, snap: &Snapshot, ctx: &Context<'_>) -> Vec<bool> {
         .collect()
 }
 
-/// Text without a quote reads the same as its words given as arguments.
+/// Text reads the same as its terms given as arguments.
 fn check_args(text: &str, q: &Query, snap: &Snapshot, ctx: &Context<'_>) {
-    if text.contains('"') {
-        return;
-    }
-    let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+    let words = super::parse::term_texts(text).unwrap_or_else(|e| {
+        panic!("parse accepted {text:?} but cannot split it: {e:?}")
+    });
     let from_args = Query::parse_args(&words).unwrap_or_else(|e| {
         panic!("parse accepted {text:?} but its arguments are refused: {e:?}")
     });
@@ -65,6 +65,24 @@ fn snapshot() -> &'static (Snapshot, Params) {
 ///
 /// When the property fails.
 pub fn query_property(data: &[u8]) {
+    if !data.is_empty() {
+        let written = write_name(Kind::Project, data);
+        let parsed = Query::parse(&written).map(|q| {
+            let (negated, names) = q.names_of(Kind::Project)?;
+            Some((negated, names.into_iter().map(<[u8]>::to_vec).collect()))
+        });
+        if holds_name(Kind::Project, data) {
+            assert_eq!(
+                parsed.ok().flatten(),
+                Some((false, vec![data.to_vec()]))
+            );
+        } else {
+            assert!(
+                parsed.is_err(),
+                "{written} names nothing a task can hold"
+            );
+        }
+    }
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };

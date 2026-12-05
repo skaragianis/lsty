@@ -1,6 +1,6 @@
 size 100 8
 start
-keys 2 g p
+keys 2 <C-a>
 frame a-frame
 file todo.txt a-file
 -- config.toml --
@@ -17,7 +17,7 @@ A
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 prioritized (D); 2 deprioritized  x done  t start  T wont  o new     1|2  9.9.9
+ N  sort(manual)  1 prioritized (D); 2 deprioritized  n new  x done  t start  T wont     1|2  9.9.9
 -- a-file --
 (D) A
 B

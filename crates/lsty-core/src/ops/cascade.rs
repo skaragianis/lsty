@@ -1,15 +1,20 @@
 //! The cascade: an id that no line carries any more is removed from the
-//! `dep:` tokens of the todo file, in the same write.
+//! `dep:` tokens of the todo file, in the same write; and a task the write
+//! leaves started and blocked loses its claim, as a blocked task is never
+//! underway.
 
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
+    claim::{held_by_other, holder_name},
+    env::Env,
     staged::{LineRef, Path},
-    tokens::cut_where,
-    tx::Tx,
+    tokens::{cut_where, is_claim_tag},
+    tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, Name, Nr, Source},
+    errs::{Msg, Name, Nr, Result, Source},
+    list::{Snapshot, State, Task},
     query::contains,
     todotxt::{Line, TokenView},
 };
@@ -75,9 +80,108 @@ impl Tx {
             };
             if let Some(message) = self.messages.get_mut(at) {
                 let said = std::mem::take(message);
-                *message = said.then("; unblocked ").and_list(names);
+                *message = said.then("; unblocked ").and_list(names.clone());
+                self.notes.push(Msg::from("unblocked ").and_list(names));
             }
         }
+    }
+
+    /// Takes the claim off every task of the todo file that the write
+    /// leaves started and blocked when it was not both before, and says
+    /// `2 stopped: waits for 1`. A task that was both when read, by an
+    /// outside edit, stays as it is.
+    pub(super) fn stop_blocked(&mut self, env: &Env<'_>) -> Result<()> {
+        let after = self.snapshot_after(env);
+        let order = self.todo.order().to_vec();
+        for task in after.in_source(Source::Todo) {
+            if task.state() != State::Doing || !task.blocked() {
+                continue;
+            }
+            let Some(&index) = order.get(task.nr().index()) else {
+                continue;
+            };
+            let Some((line, stopped)) = self.stopped(index)? else {
+                continue;
+            };
+            let at = self.todo.line_ref(index);
+            let name = self.name_written(&after, task);
+            self.restate(&name, &line, &stopped);
+            let holder = held_by_other(&after, &env.actor, task)
+                .then(|| holder_name(&after, task));
+            let (said, theirs) = self.stop_clause(&after, task, holder);
+            if let Some(row) = self.todo.rows_mut().get_mut(index) {
+                row.raw = stopped.shared();
+            }
+            if !self.primary.contains(&at) {
+                self.side.push(at);
+            }
+            self.say_stopped(said, theirs);
+        }
+        Ok(())
+    }
+
+    /// The line of row `index` and the line without its claim, when the
+    /// row was not started and blocked when read.
+    fn stopped(&self, index: usize) -> Result<Option<(Line, Line)>> {
+        let row = self.todo.rows().get(index).ok_or_else(gone)?;
+        let was = row.was().and_then(|id| self.snap.task(id));
+        if was.is_some_and(|t| t.state() == State::Doing && t.blocked()) {
+            return Ok(None);
+        }
+        let line = Line::parse_shared(&row.raw);
+        let (stopped, _) =
+            cut_where(&line, is_claim_tag).ok_or_else(|| {
+                row.was()
+                    .map_or_else(gone, |id| self.stamp_word_refusal(id))
+            })?;
+        Ok(Some((line, stopped)))
+    }
+
+    /// A text edit says the line it wrote: says the line `stopped` leaves
+    /// of `line`, for the task `name`, in its place.
+    fn restate(&mut self, name: &Name, line: &Line, stopped: &Line) {
+        let echo = name.clone().then(" ").then(line.raw());
+        let fixed = name.clone().then(" ").then(stopped.raw());
+        for m in self.messages.iter_mut().filter(|m| **m == echo) {
+            *m = fixed.clone();
+        }
+    }
+
+    /// The clause that says the stop of `task`, and the note of the claim
+    /// of another that the edit left (`holder` is its name), which the
+    /// clause takes the place of.
+    fn stop_clause(
+        &self,
+        after: &Snapshot,
+        task: &Task,
+        holder: Option<&[u8]>,
+    ) -> (Msg, Option<Msg>) {
+        let name = self.name_written(after, task);
+        let waits = task
+            .blockers()
+            .iter()
+            .filter_map(|id| after.task(*id))
+            .map(|b| self.name_written(after, b));
+        let said = name.clone().then(" stopped: waits for ").and_list(waits);
+        let Some(holder) = holder else {
+            return (said, None);
+        };
+        let said = said.then(" (was claimed by ").then(holder).then(")");
+        (said, Some(name.then(" is claimed by ").then(holder)))
+    }
+
+    /// Adds the clause of a stop as a note, in the place of `theirs`, the
+    /// note of the same claim, when the write said one.
+    fn say_stopped(&mut self, said: Msg, theirs: Option<Msg>) {
+        let at = theirs
+            .as_ref()
+            .and_then(|t| self.messages.iter().position(|m| m == t));
+        let (Some(at), Some(theirs)) = (at, theirs) else {
+            return self.note(said);
+        };
+        self.messages[at] = said.clone();
+        self.notes.retain(|n| *n != theirs);
+        self.notes.push(said);
     }
 
     /// Takes the `dep:` tokens of `lost` ids out of row `index`. Gives

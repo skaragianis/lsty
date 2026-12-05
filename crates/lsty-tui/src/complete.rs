@@ -255,7 +255,7 @@ impl Model {
         self.follow_word(true, true);
         let kept = match &old.put {
             Put::NeedsId(id) => {
-                moves.old.task(*id).and_then(|t| moves.kept(place_of(t)))
+                moves.old.task(*id).and_then(|t| moves.follow(place_of(t)))
             }
             Put::Text(_) => None,
         };

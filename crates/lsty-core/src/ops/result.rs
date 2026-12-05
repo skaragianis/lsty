@@ -28,6 +28,7 @@ pub struct Outcome {
     changed: Vec<TaskId>,
     renumbered: bool,
     messages: Vec<Msg>,
+    notes: Vec<Msg>,
     reports: Vec<usize>,
     no_op: bool,
     undo: Option<UndoRecord>,
@@ -83,6 +84,16 @@ impl Outcome {
     /// line as read for a task the write removed.
     pub fn said(&self) -> &[Msg] {
         &self.messages
+    }
+
+    /// Says `said` in place of what the operation said of each task it
+    /// changed. The notes stay after it, and `said` reports the change
+    /// the messages it replaces did.
+    pub fn count(&mut self, said: String) {
+        self.messages = std::mem::take(&mut self.notes);
+        self.messages.insert(0, said.into());
+        self.reports.truncate(1);
+        self.reports.fill(0);
     }
 
     /// Whether nothing was changed.
@@ -149,13 +160,17 @@ impl Sealed {
             .into_iter()
             .flatten()
             .filter_map(|id| after.task(*id));
-        let mut messages = tx.messages.clone();
-        messages
-            .extend(after.warnings_for(touched).into_iter().map(Msg::from));
-        if no_op && tx.messages.is_empty() {
+        let silent = tx.messages.is_empty();
+        for warning in after.warnings_for(touched) {
+            tx.note(warning);
+        }
+        let (mut messages, mut notes) =
+            (tx.messages.clone(), tx.notes.clone());
+        if no_op && silent {
             messages.push(NOTHING_CHANGED.into());
         }
         tx.place_names(&mut messages);
+        tx.place_names(&mut notes);
         let undo = (env.record_undo && !no_op)
             .then(|| tx.undo(action, written, (&todo, &done), &after));
         Outcome {
@@ -165,6 +180,7 @@ impl Sealed {
             spawned,
             changed,
             messages,
+            notes,
             reports: tx.reports,
             no_op,
             undo,

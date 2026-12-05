@@ -9,10 +9,7 @@ use lsty_core::{
     errs::{self, Code, Msg, Nr, Part, Source},
     keys::Action,
     list::{Claim, Snapshot, State, TaskId},
-    ops::{
-        self, ClaimOpts, DoOpts, Env, Landing, Outcome, PriPair, StartOpts,
-        Target,
-    },
+    ops::{self, ClaimOpts, DoOpts, Env, Outcome, PriPair, Target},
     todotxt::Priority,
 };
 
@@ -21,7 +18,8 @@ use crate::{
     messages::{self, Tone},
     model::Model,
     press::{Answer, Command, Refusal, changes_due},
-    track::{Place, Touched, Wrote, place_of},
+    prompt::summarize,
+    track::{Moves, Place, Touched, Wrote, place_of},
 };
 
 /// A task an action is about, as the list showed it.
@@ -127,7 +125,11 @@ impl Model {
                 dry: !passes,
                 ..env.clone()
             };
-            self.perform(&env, command, &changing)
+            let mut outcome = self.perform(&env, command, &changing)?;
+            if selected {
+                summarize(&mut outcome, tasks.len());
+            }
+            Ok(outcome)
         });
         // The messages that say where a task went are no line of the count.
         let moves = result.as_ref().map_or(0, |(outcome, _)| {
@@ -138,13 +140,25 @@ impl Model {
             self.cursor = cursor;
             return false;
         };
-        if let Some((did, already)) = command.words().filter(|_| there > 0) {
-            let head = shortened(&said, said.len() - moves, &changing, did);
-            let already = format!("{} {already}", ops::counted(there, "task"));
-            self.message.say(format!("{head}; {already}"));
+        if let Some((did, as_asked)) = command.words().filter(|_| there > 0) {
+            // A selection keeps the whole message.
+            let head = (!selected)
+                .then(|| shortened(&said, said.len() - moves, &changing, did));
+            let tail = format!("{} {as_asked}", ops::counted(there, "task"));
+            self.reword(&said, head, &tail);
         }
         self.scroll();
         true
+    }
+
+    /// Adds `tail`, the count of the tasks that were already as asked, to
+    /// the message of a write, whose lines `head` takes the place of when
+    /// there is one.
+    fn reword(&mut self, said: &[String], head: Option<String>, tail: &str) {
+        let told = said.join("; ");
+        let head = head.unwrap_or_else(|| told.clone());
+        let new = format!("{head}; {tail}");
+        self.message.edit(|m| m.replacen(&told, &new, 1));
     }
 
     /// Takes what an operation did, or shows why it did not run. Gives
@@ -224,7 +238,7 @@ impl Model {
                 };
                 ops::finish(env, &targets, opts)
             }
-            Command::Start => ops::start(env, &targets, StartOpts::default()),
+            Command::Start => ops::start(env, &targets, ClaimOpts::default()),
             Command::Stop => ops::stop(env, &targets, claim),
             Command::Due => {
                 ops::due(env, &targets, &env.clock.today().to_string())
@@ -303,7 +317,8 @@ impl Model {
     /// Shows `read`, the list an operation read under the lock, when it is
     /// not the one shown. Gives the rows its lines had on the screen at the
     /// press, which a message names a task's earlier row by; a line the
-    /// screen did not show has the row it has in `read`.
+    /// screen did not show as that task has none, whatever row it has in
+    /// `read`.
     pub(crate) fn accept_read(
         &mut self,
         read: &Snapshot,
@@ -312,13 +327,11 @@ impl Model {
         if read.serial() == self.snap.serial() {
             return self.lines();
         }
-        let (shown, landing) = (self.lines(), Landing::of(&self.snap, read));
+        let moves = Moves::new(&self.snap, read, None, &[]);
+        let at =
+            |(place, row): (Place, usize)| Some((moves.follow(place)?, row));
+        let was = self.lines().into_iter().filter_map(at).collect();
         self.accept(read.clone(), clock.clone());
-        let mut was = self.lines();
-        for ((source, nr), row) in shown {
-            let to = landing.line(source, nr.index()).and_then(Nr::from_index);
-            was.extend(to.map(|to| ((source, to), row)));
-        }
         was
     }
 

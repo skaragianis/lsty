@@ -11,8 +11,7 @@ use crate::{
     parse::{Opt, needs, usage},
 };
 
-/// The references of `args`: each argument is a comma list, and commas
-/// at its ends (`3,` of `3, 5`) and empty arguments are skipped.
+/// The references of `args`: each argument is a comma list.
 ///
 /// # Errors
 ///
@@ -20,10 +19,7 @@ use crate::{
 pub(crate) fn ref_list(args: &[String]) -> Result<Vec<Target>> {
     let mut targets = Vec::new();
     for arg in args {
-        let arg = arg.trim_matches(',');
-        if !arg.is_empty() {
-            targets.extend(parse_refs(arg)?);
-        }
+        targets.extend(parse_refs(arg)?);
     }
     Ok(targets)
 }
@@ -46,12 +42,24 @@ pub(crate) fn on_refs(
     args: &[String],
     run: impl FnOnce(&ops::Env<'_>, &[Target]) -> Result<Outcome>,
 ) -> Result<Written> {
-    let mut targets = ref_list(args)?;
-    if targets.is_empty() {
-        return Err(needs());
-    }
-    call.bind(&mut targets)?;
+    let targets = call.refs(args)?;
     call.mutate(|env| run(env, &targets))
+}
+
+impl Call<'_> {
+    /// The references of a command: the selected tasks, else those `args`
+    /// give, bound.
+    ///
+    /// # Errors
+    ///
+    /// A usage error for no references, and whatever binding refuses.
+    pub(crate) fn refs(&self, args: &[String]) -> Result<Vec<Target>> {
+        let targets = self.only(ref_list(args)?, [])?;
+        if targets.is_empty() {
+            return Err(needs());
+        }
+        Ok(targets)
+    }
 }
 
 /// The usage error of a command that takes no arguments but got some.

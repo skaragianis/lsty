@@ -54,7 +54,7 @@ x 2026-09-01 Old decided wontdo:true
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
  N  sort(manual)  x filter  <CR> list  <Tab> next  h fold  l unfold                                                         9.9.9
 -- filter_shows_only_wontdo --
-┌[3]─Projects─┐┌[1]─Won't do──────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
+┌[3]─Projects─┐┌[1]─is:wontdo─────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
 │             ││  1 ✗ Decided against wontdo:true                                  1d ago ││ Decided against wontdo:true         │
 │             ││                                                                          ││ ─────────────────────────────────── │
 │             ││                                                                          ││ state      done                     │
@@ -83,9 +83,9 @@ x 2026-09-01 Old decided wontdo:true
 │ No project  ││                                                                          ││                                     │
 │=Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  x reopen  o new  a append  dd delete  u undo  / search  ? help  gD today                             1|1  9.9.9
+ N  sort(manual)  n new  x reopen  gD today  dd delete  u undo  / search  ? help                                       1|1  9.9.9
 -- archive_on --
-┌[3]─Projects─┐┌[1]─Won't do──────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
+┌[3]─Projects─┐┌[1]─is:wontdo─────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
 │             ││  1 ✗ Decided against wontdo:true                                 1d ago  ││ Decided against wontdo:true         │
 │             ││  1 ✗ Old decided wontdo:true                                     28d ago ││ ─────────────────────────────────── │
 │             ││                                                                          ││ state      done                     │
@@ -145,4 +145,4 @@ x 2026-09-01 Old decided wontdo:true
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo  / search  ? help  gD today              2|4  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help                        2|4  9.9.9

@@ -1,15 +1,17 @@
 use std::{cell::Cell, rc::Rc};
 
 use lsty_core::{
-    config::{Config, Filter, Hidden},
+    config::{Config, Filter as ConfigFilter, Hidden},
     keys::{Action, Mods, Named, Stroke},
+    todotxt::Kind as TermKind,
 };
 use ratatui::layout::Position;
 use tempfile::TempDir;
 
 use crate::{
-    connective::{Conn, Term},
+    connective::{self, Conn, Term},
     field::Field,
+    filter::Filter,
     filters::catalog,
     hit::Kind,
     model::Model,
@@ -90,18 +92,13 @@ fn enter_in_a_panel_goes_to_the_list_and_changes_nothing() {
 }
 
 #[test]
-fn space_does_what_x_does_in_the_panels() {
+fn space_leaves_a_panel_entry_as_it_is() {
     for typed in ["<C-w>3", "<C-w>4", "<C-w>5"] {
         let (_dir, mut m) = workdir_model(LIST, plain());
         keys(&mut m, typed);
         let before = state(&m);
-        keys(&mut m, "x");
-        let by_x = state(&m);
-        assert_ne!(by_x, before, "{typed}");
-        let (_dir, mut m) = workdir_model(LIST, plain());
-        keys(&mut m, typed);
         keys(&mut m, "<Space>");
-        assert_eq!(state(&m), by_x, "{typed}");
+        assert_eq!(state(&m), before, "{typed}");
     }
 }
 
@@ -110,7 +107,7 @@ fn a_filter_that_asks_for_a_category_shows_it_without_the_switch() {
     let todo = "a t:2026-10-05\nb\n";
     let config = Config {
         start_filter: Some("Snoozed".to_owned()),
-        filters: vec![Filter {
+        filters: vec![ConfigFilter {
             name: "Snoozed".to_owned(),
             query: "is:later".to_owned(),
         }],
@@ -125,7 +122,7 @@ fn a_filter_that_asks_for_a_category_shows_it_without_the_switch() {
 fn a_saved_filter_with_a_built_in_name_takes_its_place() {
     let config = Config {
         start_filter: Some("Today".to_owned()),
-        filters: vec![Filter {
+        filters: vec![ConfigFilter {
             name: "Today".to_owned(),
             query: "pri:B".to_owned(),
         }],
@@ -136,6 +133,73 @@ fn a_saved_filter_with_a_built_in_name_takes_its_place() {
     let names: Vec<_> =
         model.catalog.iter().filter(|e| e.name == "Today").collect();
     assert_eq!(names.len(), 1);
+}
+
+#[test]
+fn a_filters_entry_is_marked_only_while_all_its_terms_stand() {
+    // A saved filter holding a phrase matches by its parsed term, not by
+    // splitting the saved text on whitespace: the phrase has a space in
+    // it.
+    let config = Config {
+        filters: vec![ConfigFilter {
+            name: "Reach".to_owned(),
+            query: "\"call client\"".to_owned(),
+        }],
+        ..plain()
+    };
+    let (_dir, mut model) = workdir_model(LIST, config);
+    keys(&mut model, "/\"call client\"<CR>");
+    assert_eq!(model.derived_filter_entry(), Some(b"Reach".as_slice()));
+
+    // An overlapping built-in: `Upcoming` needs all three of its terms,
+    // so typing only one of them (`is:open`, which `Waiting` does not
+    // have either) marks no entry.
+    let (_dir, mut model) = workdir_model(LIST, plain());
+    keys(&mut model, "/is:open<CR>");
+    assert_eq!(model.derived_filter_entry(), None);
+
+    // The largest entry that fully stands wins over those whose terms
+    // are a subset of it, earlier or later in the list.
+    let config = Config {
+        filters: vec![
+            ConfigFilter {
+                name: "Today work".to_owned(),
+                query: "due:today|completed:today +work".to_owned(),
+            },
+            ConfigFilter {
+                name: "Work".to_owned(),
+                query: "+work".to_owned(),
+            },
+        ],
+        ..plain()
+    };
+    let (_dir, mut model) = workdir_model(LIST, config);
+    keys(&mut model, "/due:today|completed:today +work<CR>");
+    assert_eq!(model.derived_filter_entry(), Some(b"Today work".as_slice()));
+
+    // A panel step that reshapes a picked entry's own terms unmarks it:
+    // `Urgent`'s `-@email` becomes `-@email|@phone`, which is no longer
+    // the term `Urgent` wrote. Picking `Urgent` again then appends it.
+    let config = Config {
+        filters: vec![ConfigFilter {
+            name: "Urgent".to_owned(),
+            query: "pri:A|pri:B -@email".to_owned(),
+        }],
+        ..plain()
+    };
+    let (_dir, mut model) = workdir_model(LIST, config);
+    keys(&mut model, "<C-w>5Gx");
+    assert_eq!(model.derived_filter_entry(), Some(b"Urgent".as_slice()));
+    assert_eq!(model.search.text(), "pri:A|pri:B -@email");
+    keys(&mut model, "<C-w>4jx");
+    assert_eq!(model.search.text(), "pri:A|pri:B -@email|@phone");
+    assert_eq!(model.derived_filter_entry(), None);
+    keys(&mut model, "<C-w>5Gx");
+    assert_eq!(
+        model.search.text(),
+        "pri:A|pri:B -@email|@phone pri:A|pri:B -@email"
+    );
+    assert_eq!(model.derived_filter_entry(), Some(b"Urgent".as_slice()));
 }
 
 #[test]
@@ -163,20 +227,22 @@ fn the_search_narrows_while_typing_and_enter_keeps_it() {
     assert_eq!(model.mode().as_str(), "normal");
     assert_eq!(nrs(&model), [2]);
     let top = screen(&model, 80, 24)[0].clone();
-    assert!(top.starts_with("┌[1]─/inv─"), "{top}");
+    assert!(top.starts_with("┌[1]─inv─"), "{top}");
 }
 
 #[test]
-fn escape_goes_back_to_the_search_that_was_kept() {
-    let (_dir, mut model) = workdir_model(LIST, alone());
-    keys(&mut model, "/inv<CR>/zzz");
-    assert_eq!(nrs(&model), [] as [u32; 0]);
-    keys(&mut model, "<Esc>");
-    assert_eq!(model.search, "inv");
-    assert_eq!(nrs(&model), [2]);
-    keys(&mut model, "/<C-u><CR>");
-    assert_eq!(model.search, "");
-    assert_eq!(nrs(&model), [1, 2, 4]);
+fn escape_or_c_g_goes_back_to_the_search_that_was_kept() {
+    for cancel in ["<Esc>", "<C-g>"] {
+        let (_dir, mut model) = workdir_model(LIST, alone());
+        keys(&mut model, "/inv<CR>/zzz");
+        assert_eq!(nrs(&model), [] as [u32; 0], "{cancel}");
+        keys(&mut model, cancel);
+        assert_eq!(model.search.text(), "inv", "{cancel}");
+        assert_eq!(nrs(&model), [2], "{cancel}");
+        keys(&mut model, "/<C-u><CR>");
+        assert_eq!(model.search.text(), "", "{cancel}");
+        assert_eq!(nrs(&model), [1, 2, 4], "{cancel}");
+    }
 }
 
 #[test]
@@ -193,24 +259,22 @@ fn the_search_is_smartcase_text_and_a_plus_word_a_project() {
 }
 
 #[test]
-fn enter_puts_the_projects_of_the_search_in_place_of_the_selection() {
+fn enter_keeps_the_typed_filter_text_verbatim() {
     let (_dir, mut model) = home_and_phone();
     assert_eq!(nrs(&model), [] as [u32; 0]);
     keys(&mut model, "/<C-u>+work @phone");
     assert_eq!(nrs(&model), [1]);
     assert_eq!(chip_texts(&model), ["+work", "@phone"]);
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("home")]);
     keys(&mut model, "<CR>");
     assert_eq!(nrs(&model), [1]);
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("work")]);
-    assert_eq!(model.panels[CONTEXTS].active, [Term::and("phone")]);
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "+work @phone");
 }
 
 #[test]
-fn names_move_with_their_connectives_and_the_other_terms_stay() {
+fn every_term_stays_in_the_filter_text_and_the_panels_mark_what_it_holds() {
     let (_dir, mut model) = workdir_model(LIST, alone());
-    keys(&mut model, "/-@phone|@email  -+gone +work|@phone bug");
+    let typed = "-@phone|@email -+gone +work|@phone bug";
+    keys(&mut model, &format!("/{typed}"));
     let typing = nrs(&model);
     assert_eq!(typing, [4]);
     keys(&mut model, "<CR>");
@@ -223,25 +287,72 @@ fn names_move_with_their_connectives_and_the_other_terms_stay() {
         model.panels[CONTEXTS].active,
         [term("phone", Conn::Not), term("email", Conn::Or)]
     );
+    // a mixed-kind term (`+work|@phone`) names no panel at all, and
+    // `gone` has no entry in the Projects panel to mark.
     assert_eq!(model.panels[PROJECTS].active, []);
-    assert_eq!(model.search, "-+gone +work|@phone bug");
+    assert_eq!(model.search.text(), typed);
     assert_eq!(
         chip_texts(&model),
-        ["-@phone|@email", "/-+gone", "/+work|@phone", "/bug"]
+        ["-@phone|@email", "-+gone", "+work|@phone", "bug"]
     );
     keys(&mut model, "/");
     assert_eq!(
         model.line.as_ref().map(|l| l.field.text()).as_deref(),
-        Some("-@phone|@email -+gone +work|@phone bug ")
+        Some(&*format!("{typed} "))
     );
 }
 
 #[test]
-fn a_name_already_moved_stays_in_the_search() {
+fn a_name_repeated_in_the_text_marks_more_than_once() {
     let (_dir, mut model) = workdir_model(LIST, alone());
     keys(&mut model, "/+work|+home +work +work.acme<CR>");
-    assert_eq!(model.panels[PROJECTS].active.len(), 3);
-    assert_eq!(model.search, "+work");
+    let active = &model.panels[PROJECTS].active;
+    assert_eq!(connective::mark(active, b"work"), Some("="));
+    assert_eq!(connective::mark(active, b"home"), Some("|"));
+    assert_eq!(connective::mark(active, b"work.acme"), Some("&"));
+    assert_eq!(model.search.text(), "+work|+home +work +work.acme");
+}
+
+// A name the filter language cannot spell on its own (a `|`, a `"`, or a
+// byte that is not UTF-8) still filters by that exact name: a panel pick
+// and `/` completion write it quoted, and marking the picked entry again
+// negates it, then takes it out.
+#[test]
+fn a_name_the_filter_language_cannot_spell_filters_as_it_is() {
+    const FILE: &[u8] =
+        b"X +a|b\nY +a\nZ +b\nW +a\"b\nV +caf\xe9\nU +caf\xe8\n";
+    // The project panel lists names in byte order: a, a"b, a|b, b, caf
+    // (\xe8), caf (\xe9). `nav` steps the cursor down from the first
+    // entry to the one named.
+    const CASES: [(&str, &str, u32); 3] = [
+        ("jj", "+\"a|b\"", 1),
+        ("j", "+\"a\\\"b\"", 4),
+        ("jjjjj", "+\"caf\\xe9\"", 5),
+    ];
+    for (nav, want, row) in CASES {
+        let dir = workdir(FILE);
+        let mut model = started(deps(dir.path(), alone()));
+        settled(&mut model, &format!("<C-w>3{nav}x"));
+        assert_eq!(model.search.text(), want, "{want}");
+        assert_eq!(nrs(&model), [row], "{want}");
+        settled(&mut model, "x");
+        assert_eq!(model.search.text(), format!("-{want}"), "{want}");
+        settled(&mut model, "x");
+        assert_eq!(model.search.text(), "", "{want}");
+        assert_eq!(nrs(&model), [1, 2, 3, 4, 5, 6], "{want}");
+    }
+    // Two names that read alike, apart from a byte, complete each to
+    // itself.
+    let dir = workdir(FILE);
+    let mut model = started(deps(dir.path(), alone()));
+    for (typed, want, row) in [
+        ("/+caf<Tab>", "+\"caf\\xe8\"", 6),
+        ("<Tab>", "+\"caf\\xe9\"", 5),
+    ] {
+        keys(&mut model, typed);
+        assert_eq!(model.effective_filter().text(), want, "{typed}");
+        assert_eq!(nrs(&model), [row], "{typed}");
+    }
 }
 
 #[test]
@@ -249,7 +360,7 @@ fn enter_on_a_search_that_does_not_parse_does_nothing() {
     let (_dir, mut model) = workdir_model(LIST, alone());
     keys(&mut model, "/inv -");
     assert_eq!(nrs(&model), [2]);
-    assert_eq!(chip_texts(&model), ["/inv"]);
+    assert_eq!(chip_texts(&model), ["inv"]);
     let above = screen(&model, 80, 24).swap_remove(22);
     assert!(
         above.starts_with("filter: \"-\" negates nothing"),
@@ -257,154 +368,167 @@ fn enter_on_a_search_that_does_not_parse_does_nothing() {
     );
     keys(&mut model, "<CR>");
     assert_eq!(model.mode().as_str(), "command");
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "");
     keys(&mut model, "x<BS><BS><CR>");
-    assert_eq!(model.search, "inv");
+    assert_eq!(model.search.text(), "inv");
 }
 
 #[test]
-fn a_recalled_search_moves_its_names_again() {
+fn a_recalled_filter_text_is_committed_again() {
     let (_dir, mut model) = workdir_model(LIST, alone());
     keys(&mut model, "/+work bug<CR>");
-    assert_eq!(model.search, "bug");
+    assert_eq!(model.search.text(), "+work bug");
     keys(&mut model, "<C-l>");
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "");
     assert_eq!(model.panels[PROJECTS].active, []);
     keys(&mut model, "/<Up>");
     keys(&mut model, "<CR>");
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("work")]);
-    assert_eq!(model.search, "bug");
+    assert_eq!(
+        model.panels[PROJECTS].active,
+        [Term {
+            name: b"work".to_vec(),
+            conn: Conn::And
+        }]
+    );
+    assert_eq!(model.search.text(), "+work bug");
     assert_eq!(nrs(&model), [4]);
 }
 
-/// A list where the projects hold `+home` and the contexts `@phone`.
+/// A list filtered by `+home @phone`, with nothing yet to undo.
 fn home_and_phone() -> (TempDir, Model) {
     let (dir, mut model) = workdir_model(LIST, alone());
-    model.panels[PROJECTS].active = vec![Term::and("home")];
-    model.panels[CONTEXTS].active = vec![Term::and("phone")];
+    model.search = Filter::parse("+home @phone").unwrap();
     model.refresh();
     (dir, model)
 }
 
 #[test]
-fn the_search_opens_with_the_selections_and_enter_reads_them_back() {
-    // what is typed, and what `/` then shows: projects, then contexts
-    const SHAPES: [(&str, &str); 6] = [
-        ("+home", "+home"),
-        ("-+work|+home", "-+work|+home"),
-        ("-+home +work|+work.acme", "-+home +work|+work.acme"),
-        ("+work|+home -+work.acme", "+work|+home -+work.acme"),
-        ("-@phone +work|+home", "+work|+home -@phone"),
-        ("@phone|@email +work", "+work @phone|@email"),
+fn the_filter_text_stays_as_typed_and_undo_takes_it_all_back() {
+    const SHAPES: [&str; 8] = [
+        "+home",
+        "-+work|+home",
+        "-+home +work|+work.acme",
+        "+work|+home -+work.acme",
+        "-@phone +work|+home",
+        "@phone|@email +work",
+        "-+\"a|b\"",
+        "+x|+\"a|b\"",
     ];
-    for (typed, shown) in SHAPES {
+    for typed in SHAPES {
         let (_dir, mut model) = workdir_model(LIST, alone());
         keys(&mut model, &format!("/{typed}<CR>"));
-        let panels =
-            [PROJECTS, CONTEXTS].map(|i| model.panels[i].active.clone());
-        let rows = nrs(&model);
+        assert_eq!(model.search.text(), typed, "{typed}");
         keys(&mut model, "/");
         let line = model.line.as_ref().map(|l| l.field.text());
-        assert_eq!(line.as_deref(), Some(&*format!("{shown} ")), "{typed}");
+        assert_eq!(line.as_deref(), Some(&*format!("{typed} ")), "{typed}");
         keys(&mut model, "<CR>");
-        let back =
-            [PROJECTS, CONTEXTS].map(|i| model.panels[i].active.clone());
-        assert_eq!(back, panels, "{typed}");
-        assert_eq!(
-            (nrs(&model), model.search.as_str()),
-            (rows, ""),
-            "{typed}"
-        );
-        // `<Esc>` still takes back the search that moved them
+        assert_eq!(model.search.text(), typed, "{typed}");
         keys(&mut model, "<Esc>");
-        let gone = [PROJECTS, CONTEXTS].map(|i| model.panels[i].active.len());
-        assert_eq!(gone, [0, 0], "{typed}");
-    }
-    // Each panel goes back to before the last search that changed it,
-    // whatever a later search did to the other panel or left alone.
-    for later in ["@phone", "milk", ""] {
-        let (_dir, mut model) = workdir_model(LIST, alone());
-        keys(&mut model, &format!("/+home<CR>/{later}<CR><Esc>"));
-        let gone = [PROJECTS, CONTEXTS].map(|i| model.panels[i].active.len());
-        assert_eq!(gone, [0, 0], "{later}");
+        assert_eq!(model.search.text(), "", "{typed}");
     }
 }
 
 #[test]
-fn clearing_the_search_takes_back_what_its_enter_moved() {
-    let (_dir, mut model) = home_and_phone();
-    let before = nrs(&model);
-    keys(&mut model, "/<C-u>+work milk<CR>");
-    assert_eq!(model.panels[CONTEXTS].active, []);
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("work")]);
-    assert_eq!(model.search, "milk");
-    keys(&mut model, "<Esc>");
-    assert_eq!(model.search, "");
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("home")]);
-    assert_eq!(model.panels[CONTEXTS].active, [Term::and("phone")]);
-    assert_eq!(nrs(&model), before);
+fn escape_takes_back_the_last_committed_filter_text() {
+    for rest in ["milk", ""] {
+        let (_dir, mut model) = home_and_phone();
+        keys(&mut model, &format!("/<C-u>+work {rest}<CR>"));
+        assert_eq!(
+            model.search.text(),
+            format!("+work {rest}").trim(),
+            "{rest}"
+        );
+        keys(&mut model, "<Esc>");
+        assert_eq!(model.search.text(), "+home @phone", "{rest}");
+    }
 }
 
 #[test]
-fn clearing_takes_back_moved_names_with_no_text_left() {
-    let (_dir, mut model) = home_and_phone();
-    keys(&mut model, "/<C-u>+work<CR>");
-    assert_eq!(model.search, "");
-    keys(&mut model, "<Esc>");
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("home")]);
-    assert_eq!(model.panels[CONTEXTS].active, [Term::and("phone")]);
-    model.panels[PROJECTS].active.clear();
-    keys(&mut model, "<Esc>");
-    assert_eq!(model.panels[PROJECTS].active, []);
-}
+fn star_filters_to_the_cursor_tasks_projects_and_contexts() {
+    let text = "A +foo\nB +foo @ctx\nC +bar\nTwice +foo +foo\n";
+    let (_dir, mut model) = workdir_model(text, alone());
+    keys(&mut model, "/+foo<CR>"); // a filter text already there, to replace
+    assert_eq!(nrs(&model), [1, 2, 4]);
+    press(&mut model, "j"); // cursor to B
 
-#[test]
-fn a_panel_changed_after_the_search_keeps_its_change() {
-    let (_dir, mut model) = home_and_phone();
-    keys(&mut model, "/+work milk<CR><C-w>3<Space>");
-    let by_hand = model.panels[PROJECTS].active.clone();
-    assert_ne!(by_hand, [Term::and("work")]);
-    keys(&mut model, "<C-l>");
-    assert_eq!(model.search, "");
-    assert_eq!(model.panels[PROJECTS].active, by_hand);
-    // also when the hand changes end where the search left the panel
-    let (_dir, mut model) = home_and_phone();
-    keys(
-        &mut model,
-        "/<C-u>+work<CR><C-w>3j<Space><Space><Space><Esc><Esc>",
+    press(&mut model, "*");
+    assert_eq!(model.search.text(), "+foo @ctx");
+    // The list narrows to B alone: A has no `@ctx`.
+    assert_eq!(nrs(&model), [2]);
+    // The cursor stays on the task: the same line under it, not nr1.
+    assert_eq!(cursor_text(&model), "B +foo @ctx");
+
+    // One filter change: `<Esc>` takes only it back.
+    keys(&mut model, "<Esc>");
+    assert_eq!(model.search.text(), "+foo");
+
+    // `/` then `<Up>` finds it in the history.
+    keys(&mut model, "/<Up>");
+    keys(&mut model, "<CR>");
+    assert_eq!(model.search.text(), "+foo @ctx");
+
+    // A repeated project is written once, not as often as it is on the
+    // task (todo id:2q2d): `gc` clears the filter, `G` goes to the last
+    // row, Twice.
+    press(&mut model, "gcG*");
+    assert_eq!(model.search.text(), "+foo");
+
+    // No project or context on the cursor task: dim, with a reason.
+    let (_dir2, mut none) = workdir_model("D\n", alone());
+    press(&mut none, "*");
+    assert_eq!(
+        none.message.text(),
+        Some("no projects or contexts to filter by")
     );
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("work")]);
+    assert_eq!(none.search.text(), "");
 }
 
 #[test]
-fn clearing_after_gc_takes_nothing_back() {
+fn a_panel_pick_after_a_search_is_its_own_undo_step() {
     let (_dir, mut model) = home_and_phone();
-    keys(&mut model, "/+work milk<CR>gc");
-    model.panels[PROJECTS].active = vec![Term::and("work")];
-    keys(&mut model, "<Esc>");
-    assert_eq!(model.search, "");
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("work")]);
-    assert_eq!(model.panels[CONTEXTS].active, []);
+    keys(&mut model, "/<C-u>+work milk<CR>");
+    assert_eq!(model.search.text(), "+work milk");
+    keys(&mut model, "<C-w>3x");
+    assert_ne!(model.search.text(), "+work milk");
+    keys(&mut model, "<C-l>");
+    assert_eq!(model.search.text(), "+work milk");
+    keys(&mut model, "<C-l>");
+    assert_eq!(model.search.text(), "+home @phone");
+}
 
-    // With no filter on, `gc` only says so: what the search moved comes back.
+#[test]
+fn undo_after_gc_brings_the_filter_back() {
     let (_dir, mut model) = home_and_phone();
-    model.panels[CONTEXTS].active.clear();
-    keys(&mut model, "/+work<CR>");
-    let moved = std::mem::take(&mut model.panels[PROJECTS].active);
+    keys(&mut model, "/<C-u>+work milk<CR>gc");
+    assert_eq!(model.search.text(), "");
+    keys(&mut model, "<Esc>");
+    assert_eq!(model.search.text(), "+work milk");
+
+    // With no filter on, `gc` only says so.
+    let (_dir, mut model) = workdir_model(LIST, alone());
     keys(&mut model, "gc");
     assert_eq!(model.message.text(), Some("no filters to clear"));
-    model.panels[PROJECTS].active = moved;
-    keys(&mut model, "<Esc>");
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("home")]);
+    assert_eq!(model.search.text(), "");
 }
 
 #[test]
-fn each_panel_goes_back_to_before_the_last_search_that_changed_it() {
+fn undo_steps_back_through_each_filter_change_in_turn() {
     let (_dir, mut model) = home_and_phone();
-    keys(&mut model, "/<C-u>+work<CR>/ @email<CR><Esc>");
-    // projects: the search that changed them is the first one
-    assert_eq!(model.panels[PROJECTS].active, [Term::and("home")]);
-    assert_eq!(model.panels[CONTEXTS].active, []);
+    keys(&mut model, "/<C-u>+work<CR>/@email<CR>");
+    assert_eq!(model.search.text(), "+work @email");
+    keys(&mut model, "<Esc>");
+    assert_eq!(model.search.text(), "+work");
+    keys(&mut model, "<Esc>");
+    assert_eq!(model.search.text(), "+home @phone");
+    // Undo keeps the last 100 steps: with 100 held, one more change drops
+    // the oldest, and undoing past the rest stops at the oldest still held.
+    model.filter_undo = (0..100)
+        .map(|n| Filter::parse(&format!("+f{n}")).unwrap())
+        .collect();
+    keys(&mut model, "/<C-u>+x<CR>");
+    keys(&mut model, &"<Esc>".repeat(101));
+    let top = screen(&model, 80, 24)[0].clone();
+    assert!(top.starts_with("┌[1]─+f1─"), "{top}");
 }
 
 #[test]
@@ -429,7 +553,7 @@ fn a_search_from_a_panel_returns_to_that_panel() {
 }
 
 #[test]
-fn escape_drops_a_count_or_prefix_before_it_clears_the_search() {
+fn escape_drops_a_count_or_prefix_before_it_undoes_the_filter() {
     let (_dir, mut model) = workdir_model(LIST, alone());
     keys(&mut model, "/call<CR>");
     assert_eq!(nrs(&model), [1]);
@@ -450,7 +574,7 @@ fn the_cursor_stays_on_its_task_or_moves_to_the_next_row() {
     let todo = "a +x\nb +y\nc +x\nd +y\n";
     let (_dir, mut model) = workdir_model(todo, alone());
     keys(&mut model, "j");
-    model.panels[PROJECTS].active = vec![Term::and(*b"x")];
+    model.search = Filter::parse("+x").unwrap();
     model.rebuild();
     assert_eq!(nrs(&model), [1, 3]);
     assert_eq!(
@@ -458,11 +582,11 @@ fn the_cursor_stays_on_its_task_or_moves_to_the_next_row() {
         3,
         "next row after line 2"
     );
-    model.panels[PROJECTS].active = vec![Term::and(*b"y")];
+    model.search = Filter::parse("+y").unwrap();
     model.rebuild();
     assert_eq!(model.rows[model.cursor].nr.get(), 4);
     keys(&mut model, "G");
-    model.panels[PROJECTS].active = vec![Term::and(*b"x")];
+    model.search = Filter::parse("+x").unwrap();
     model.rebuild();
     assert_eq!(
         model.rows[model.cursor].nr.get(),
@@ -473,12 +597,12 @@ fn the_cursor_stays_on_its_task_or_moves_to_the_next_row() {
 
 #[test]
 fn an_active_name_that_leaves_the_file_leaves_the_panel_with_its_filter() {
-    for (panel, name, drawn, before, after) in [
-        (PROJECTS, "x.y", "+x", "a +w\nb +x.y\n", "a +w\nb\n"),
-        (CONTEXTS, "bug", "@bug", "a @w\nb @bug\n", "a @w\nb\n"),
+    for (panel, sigil, name, drawn, before, after) in [
+        (PROJECTS, "+", "x.y", "+x", "a +w\nb +x.y\n", "a +w\nb\n"),
+        (CONTEXTS, "@", "bug", "@bug", "a @w\nb @bug\n", "a @w\nb\n"),
     ] {
         let (dir, mut model) = workdir_model(before, plain());
-        model.panels[panel].active = vec![Term::and(name.as_bytes())];
+        model.search = Filter::parse(&format!("{sigil}{name}")).unwrap();
         model.rebuild();
         assert_eq!(model.rows.len(), 1);
         std::fs::write(dir.path().join("todo.txt"), after)
@@ -488,6 +612,9 @@ fn an_active_name_that_leaves_the_file_leaves_the_panel_with_its_filter() {
         assert_eq!(model.rows.len(), 2);
         let text = screen(&model, 80, 24).join("\n");
         assert!(!text.contains(drawn) && !text.contains("0/0"), "{text}");
+        assert_eq!(model.search.text(), "", "{name}");
+        keys(&mut model, "<Esc>");
+        assert_eq!(model.search.text(), format!("{sigil}{name}"), "{name}");
     }
 }
 
@@ -569,7 +696,7 @@ fn a_filter_moves_the_view_by_the_least_step() {
     keys(&mut model, "60j20k");
     assert_eq!(model.rows[model.cursor].nr.get(), 41);
     let top = model.top;
-    model.panels[PROJECTS].active = vec![Term::and(*b"a")];
+    model.search = Filter::parse("+a").unwrap();
     model.refresh();
     assert_eq!(model.rows[model.cursor].nr.get(), 41);
     assert_eq!(model.cursor, 20);
@@ -612,7 +739,7 @@ fn a_filter_that_asks_for_archived_tasks_lists_them() {
         .unwrap_or_else(|e| panic!("{e}"));
     let config = Config {
         start_filter: Some("Arch".to_owned()),
-        filters: vec![Filter {
+        filters: vec![ConfigFilter {
             name: "Arch".to_owned(),
             query: "is:archived +nothing".to_owned(),
         }],
@@ -621,8 +748,7 @@ fn a_filter_that_asks_for_archived_tasks_lists_them() {
     let mut model = started(deps(dir.path(), config));
     let text = screen(&model, 80, 24).join("\n");
     assert!(text.contains("nothing matches"), "{text}");
-    model.panels[FILTERS].active.clear();
-    keys(&mut model, "/is:archived +nothing<CR>");
+    keys(&mut model, "/<C-u>is:archived +nothing<CR>");
     let text = screen(&model, 80, 24).join("\n");
     assert!(text.contains("nothing matches"), "{text}");
 }
@@ -630,7 +756,11 @@ fn a_filter_that_asks_for_archived_tasks_lists_them() {
 const SPREAD: &str = "A +p @a\nB +p @b\nC +q @a @b\nD +q @c\nE +r\n";
 
 fn chip_texts(model: &Model) -> Vec<String> {
-    model.chips().into_iter().map(|c| c.text).collect()
+    model
+        .chips()
+        .into_iter()
+        .map(|c| c.text.to_owned())
+        .collect()
 }
 
 // Each case: the keys in the Contexts panel (the cursor starts on `@a`),
@@ -667,21 +797,6 @@ fn the_two_panels_join_with_a_space() {
     assert_eq!(chip_texts(&model), ["@c"]);
 }
 
-// A chosen name filters by its bytes, whatever the filter language would
-// make of them.
-#[test]
-fn a_name_the_filter_language_cannot_spell_filters_as_it_is() {
-    let todo: &[u8] = b"X +a|b\nY +a\nZ +b\nW +a\"b\nV +caf\xe9\n";
-    let names = [(b"a|b".as_slice(), [1]), (b"a\"b", [4]), (b"caf\xe9", [5])];
-    for (name, rows) in names {
-        let dir = workdir(todo);
-        let mut model = started(deps(dir.path(), plain()));
-        model.panels[PROJECTS].active = vec![Term::and(name)];
-        model.reshow();
-        assert_eq!(nrs(&model), rows, "{}", String::from_utf8_lossy(name));
-    }
-}
-
 #[test]
 fn the_list_holds_what_the_connectives_say() {
     let (_dir, mut model) = workdir_model(SPREAD, plain());
@@ -700,7 +815,8 @@ fn the_list_holds_what_the_connectives_say() {
         (with(&[("a", Conn::And), ("b", Conn::Or)]), vec![1, 2, 3]),
     ];
     for (active, rows) in cases {
-        model.panels[CONTEXTS].active = active;
+        let terms = connective::terms(TermKind::Context, &active);
+        model.search = Filter::default().splice(&[], terms);
         model.reshow();
         assert_eq!(nrs(&model), rows);
     }
@@ -720,7 +836,7 @@ fn a_chip_click_clears_its_whole_term() {
     let (_dir, mut model) = workdir_model(SPREAD, plain());
     keys(&mut model, "<C-w>4xjxjxx");
     assert_eq!(chip_texts(&model), ["@a|@b", "@c"]);
-    model.clear_chip(0);
+    model.drop_filter_term(0);
     assert_eq!(chip_texts(&model), ["@c"]);
     assert_eq!(model.panels[CONTEXTS].active[0].conn, Conn::And);
 }
@@ -806,8 +922,8 @@ fn a_key_before_the_refilter_acts_on_the_rows_as_drawn() {
         ("jjj", "dd", "", "Charlie"),
         ("jjj", "t", "", "Charlie"),
         ("jjj", "T", "", "Charlie"),
-        ("jjj", "gp", "", "Charlie"),
-        ("jjj", "gP", "", "Charlie"),
+        ("jjj", "<C-a>", "", "Charlie"),
+        ("jjj", "<C-x>", "", "Charlie"),
         ("jjj", "gd", "fri<CR>", "Charlie"),
         ("jjj", "a", "Z<CR>", "Charlie"),
         ("jjj", "2x", "", "Charlie Delta"),
@@ -918,7 +1034,7 @@ fn a_bar_with_a_space_beside_it_says_how_to_write_it() {
     let want = format!("filter: \"|b\" has an empty alternative — {hint}");
     assert!(above.starts_with(&want), "{above}");
     let config = Config {
-        filters: vec![Filter {
+        filters: vec![ConfigFilter {
             name: "Either".to_owned(),
             query: "a| b".to_owned(),
         }],

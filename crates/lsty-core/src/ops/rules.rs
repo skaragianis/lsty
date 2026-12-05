@@ -6,7 +6,7 @@ use std::io::Write as _;
 use super::{
     env::{Actor, Env},
     idrules::check_typed_ids,
-    lifecycle::emptied,
+    lifecycle::{BLOCKED_HINT, blocked_refusal, emptied},
     staged::{LineRef, Path, Row},
     tokens::{ENDED_HINT, claim_tokens},
     tx::{Tx, gone, wrong_state},
@@ -156,7 +156,7 @@ impl Tx {
     /// Says each warning of [`repeated_keys`] after `name`.
     pub(super) fn say_repeats(&mut self, name: &Name, old: &Line, new: &[u8]) {
         for tail in repeated_keys(old, new) {
-            self.say(name.clone().then(tail));
+            self.note(name.clone().then(tail));
         }
     }
 
@@ -282,12 +282,8 @@ impl Tx {
                 continue;
             };
             if task.blocked() {
-                return Err(blocked_error(
-                    &after,
-                    task,
-                    self.name(id).then(" is blocked"),
-                    "finish what it waits for first",
-                ));
+                let name = self.name(id);
+                return Err(blocked_refusal(&after, task, name, BLOCKED_HINT));
             }
         }
         Ok(())

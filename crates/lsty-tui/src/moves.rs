@@ -13,6 +13,7 @@ use crate::{
     history::Again,
     model::Model,
     press::{Answer, Summary, decide},
+    prompt::summarize,
 };
 
 /// The rows `lo` to `hi` a move takes and the row it goes past, if any.
@@ -51,6 +52,12 @@ impl Model {
         Some((self.cursor, self.cursor, (to != self.cursor).then_some(to)))
     }
 
+    /// The target of the task at `row`, the one a move goes past.
+    fn anchor_row(&self, row: Option<usize>) -> Option<Target> {
+        let id = self.rows.get(row?)?.id;
+        self.chosen(&[id]).first().map(Chosen::target)
+    }
+
     /// `move_task_down` and `move_task_up`: moves the rows of `move_span`
     /// past its row in one write, unless the rule refuses; it then sets what
     /// `.` repeats. With a count the task
@@ -68,7 +75,8 @@ impl Model {
         let Some((lo, hi, past)) = self.move_span(down, block, count) else {
             return;
         };
-        let again = if block || self.selected_rows().is_some() {
+        let selected = self.selected_rows().is_some();
+        let again = if block || selected {
             Again::Block {
                 action,
                 count: hi - lo + 1,
@@ -84,12 +92,7 @@ impl Model {
             self.refuse(why, &tasks);
             return;
         }
-        let Some(past) = past.and_then(|i| self.rows.get(i)).map(|r| r.id)
-        else {
-            return;
-        };
-        let Some(anchor) = self.chosen(&[past]).first().map(Chosen::target)
-        else {
+        let Some(anchor) = self.anchor_row(past) else {
             return;
         };
         let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
@@ -98,8 +101,14 @@ impl Model {
         } else {
             Placement::Before(anchor)
         };
-        let result = self.attempt(|env| ops::reorder(env, &targets, &place));
-        if self.took(result).is_some() {
+        let result = self.attempt(|env| {
+            let mut outcome = ops::reorder(env, &targets, &place)?;
+            if selected {
+                summarize(&mut outcome, tasks.len());
+            }
+            Ok(outcome)
+        });
+        if self.took(result) {
             self.again = Some(again);
         }
     }

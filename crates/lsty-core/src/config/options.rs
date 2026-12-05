@@ -1,5 +1,7 @@
 //! The scalar options: how each one reads a TOML value.
 
+use std::ops::RangeBounds;
+
 use super::{Config, DetailPosition, Hidden, LineNumbers, Value, quote};
 use crate::{dates, sortfield::SortField, todotxt::Priority};
 
@@ -24,7 +26,9 @@ fn setter(name: &str) -> Option<Setter> {
         "mouse" => |c, v| flag(v).map(|b| c.mouse = b),
         "default_priority" => default_priority,
         "priority_range" => |c, v| letter(v).map(|l| c.priority_range = l),
-        "upcoming_days" => |c, v| number(v, 1).map(|n| c.upcoming_days = n),
+        "upcoming_days" => {
+            |c, v| bounded(v, 1, 9999).map(|n| c.upcoming_days = n)
+        }
         "hidden_tasks" => hidden_tasks,
         "sort" => |c, v| sort(v).map(|f| c.sort = f),
         "show_sidebar" => |c, v| flag(v).map(|b| c.show_sidebar = b),
@@ -117,14 +121,33 @@ fn flag(value: &Value) -> Result<bool, Problems> {
     Ok(*b)
 }
 
-fn number(value: &Value, minimum: u64) -> Result<u64, Problems> {
+/// An integer within `range`, which the message says to be `wanted`.
+fn integer(
+    value: &Value,
+    range: impl RangeBounds<u64>,
+    wanted: &str,
+) -> Result<u64, Problems> {
     let Value::Int(n) = value else {
         return problem("expected integer");
     };
     match u64::try_from(*n) {
-        Ok(n) if n >= minimum => Ok(n),
-        _ => problem(format!("{n} must be {minimum} or more")),
+        Ok(n) if range.contains(&n) => Ok(n),
+        _ => problem(format!("{n} must be {wanted}")),
     }
+}
+
+fn number(value: &Value, minimum: u64) -> Result<u64, Problems> {
+    integer(value, minimum.., &format!("{minimum} or more"))
+}
+
+/// A number from `minimum` to `maximum`, inclusive, one message for the
+/// whole range on either side of it.
+fn bounded(
+    value: &Value,
+    minimum: u64,
+    maximum: u64,
+) -> Result<u64, Problems> {
+    integer(value, minimum..=maximum, &format!("{minimum} to {maximum}"))
 }
 
 /// The one of `all` whose spelling `value` is.

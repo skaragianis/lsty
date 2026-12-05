@@ -123,10 +123,12 @@ fn cases() -> Vec<Case> {
         ("stop", "A started:2026-09-29T0800Z\nB\n", "", alone(), "t"),
         ("dd", LIST, "", alone(), "jdd"),
         ("2dd", LIST, "", alone(), "j2dd"),
-        ("gp", LIST, "", alone(), "jgp"),
-        ("gP", LIST, "", alone(), "jgP"),
+        ("<C-a>", LIST, "", alone(), "j<C-a>"),
+        ("<C-x>", LIST, "", alone(), "j<C-x>"),
         ("2t", LIST, "", alone(), "j2t"),
-        ("3gp", LIST, "", alone(), "j3gp"),
+        ("3<C-a>", LIST, "", alone(), "j3<C-a>"),
+        ("3+", LIST, "", alone(), "j3+"),
+        ("-", LIST, "", alone(), "j-"),
         ("2x", LIST, "", alone(), "j2x"),
         ("restore", LIST, "x 2026-09-01 Old\n", archive, "jjjjjx"),
         ("spawn", spawn, "", alone(), "jx"),
@@ -137,14 +139,14 @@ fn cases() -> Vec<Case> {
 // 34.28
 #[test]
 fn a_write_changes_only_the_lines_it_reports() {
-    for (name, todo, done, config, keys) in cases() {
+    for (name, todo, done, config, strokes) in cases() {
         let dir = workdir(todo);
         if !done.is_empty() {
             fs::write(dir.path().join("done.txt"), done)
                 .unwrap_or_else(|e| panic!("{e}"));
         }
         let mut model = model_of(dir.path(), config);
-        press(&mut model, keys);
+        keys(&mut model, strokes);
         let Some(record) = model.hist.undo.last().map(|s| &s.rec) else {
             panic!("{name}: nothing was written");
         };
@@ -174,7 +176,7 @@ fn the_check_of_reported_lines_sees_an_extra_change() {
 fn a_write_keeps_the_undo_record_and_the_cursor_on_its_task() {
     let dir = workdir(LIST);
     let mut model = model_of(dir.path(), alone());
-    press(&mut model, "jjgp");
+    keys(&mut model, "jj<C-a>");
     assert_eq!(model.hist.undo.len(), 1);
     assert_eq!(model.cursor, 2);
     assert_eq!(model.message.tone, Tone::Notice);
@@ -257,6 +259,12 @@ const DONE_B: &str = "x 2026-09-01 D\nB\n";
 const REFUSED: &[Aimed] = &[
     ("A\nB\nC\n", "gdfri<CR>", "A2\nB\nC\n", "a prompt"),
     ("A\nB\nC\n", "vjx", "A\nB2\nC\n", "a selection"),
+    (
+        "A\nB\nC\n",
+        "vj:show<CR>",
+        "A\nB2\nC\n",
+        "show on a selection",
+    ),
     ("A\nB\nC\n", "vjJ", "A\nB2\nC\n", "a block"),
     (
         "A\nB\nC\n",
@@ -268,7 +276,7 @@ const REFUSED: &[Aimed] = &[
     ("Alpha\nB\n", "dd", ALPHA_TAGGED, "tagged"),
     (
         "Alpha\nB\n",
-        "gi<C-w>2x",
+        "zi<C-w>2x",
         ALPHA_TAGGED,
         "from the detail panel",
     ),
@@ -281,9 +289,15 @@ const REFUSED: &[Aimed] = &[
         "what it goes past",
     ),
     ("Alpha\nB\n", ":do 1<CR>", ALPHA_TAGGED, "by its number"),
+    (
+        "Alpha\nB\n",
+        ":show 1<CR>",
+        ALPHA_TAGGED,
+        "show by its number",
+    ),
     ("Alpha\n", "x", "Alpha  \n", "white space"),
-    ("(B) Alpha\n", "gP", "(A) Alpha\n", "a stale priority"),
-    ("(B) Alpha\n", "gp", "(C) Alpha\n", "a stale priority"),
+    ("(B) Alpha\n", "<C-x>", "(A) Alpha\n", "a stale priority"),
+    ("(B) Alpha\n", "<C-a>", "(C) Alpha\n", "a stale priority"),
     ("caf\u{e9} A\n", "x", "caf\u{e8} A\n", "one byte"),
     ("A\nB\n", "x", "B\n", "gone"),
     ("A\nB\nC\n", "x", "C\nB\nA\n", "reordered"),
@@ -310,7 +324,7 @@ const WRITTEN: &[Aimed] = &[
     ("Alpha\n", "x", "New\nAlpha\n", "New\n{D}Alpha\n"),
     ("Alpha\n", "x", "Alpha\r\n", "{D}Alpha\r\n"),
     ("Alpha\n", ":do 1<CR>", "New\nAlpha\n", "New\n{D}Alpha\n"),
-    ("Alpha\n", "gi<C-w>2x", "New\nAlpha\n", "New\n{D}Alpha\n"),
+    ("Alpha\n", "zi<C-w>2x", "New\nAlpha\n", "New\n{D}Alpha\n"),
     ("Z\nA\nB\n", "jx", "A\nB\n", "{D}A\nB\n"),
     (
         "caf\u{e9} A\n",
@@ -318,7 +332,7 @@ const WRITTEN: &[Aimed] = &[
         "X\ncaf\u{e9} A\n",
         "X\n{D}caf\u{e9} A\n",
     ),
-    ("(B) A\n", "gp", "N\n(B) A\n", "N\n(A) A\n"),
+    ("(B) A\n", "<C-a>", "N\n(B) A\n", "N\n(A) A\n"),
     ("A\nA\nB\n", "x", "Z\nA\nA\nB\n", "Z\n{D}A\nA\nB\n"),
     ("\nA\nB\n", "x", "A\n\nB\n", "{D}A\n\nB\n"),
     ("A\nB\n", "x", "A\nB\nC\n", "{D}A\nB\nC\n"),

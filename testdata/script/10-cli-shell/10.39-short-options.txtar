@@ -26,7 +26,7 @@ env TODO_FILE=$WORK/todo.txt
 # lsp takes them, and the footer stays
 exec lsty --no-config -@+P lsp
 stdout '^1 2026-01-01 pay now$'
-stdout '^-- 1 of 3 shown$'
+stdout '^-- 1 of 3 tasks shown$'
 
 # lsc and lsprj are not affected
 exec lsty --no-config -@+P lsc
@@ -103,35 +103,35 @@ x 2026-01-02 (B) done +bills @home
 mail test@mail.com a+b +x @y trailing + @
 -- odd-no-contexts --
 1 mail test@mail.com a+b +x trailing + @
--- 1 of 1 shown
+-- 1 of 1 task shown
 -- odd-no-projects --
 1 mail test@mail.com a+b @y trailing + @
--- 1 of 1 shown
+-- 1 of 1 task shown
 -- all --
 1 (A) 2026-01-01 pay +bills @home now
 2 x 2026-01-02 (B) done +bills @home
 3 +only
--- 3 of 3 shown
+-- 3 of 3 tasks shown
 -- no-contexts --
 1 (A) 2026-01-01 pay +bills now
 2 x 2026-01-02 (B) done +bills
 3 +only
--- 3 of 3 shown
+-- 3 of 3 tasks shown
 -- no-projects --
 1 (A) 2026-01-01 pay @home now
 2 x 2026-01-02 (B) done @home
 3
--- 3 of 3 shown
+-- 3 of 3 tasks shown
 -- no-priority --
 1 2026-01-01 pay +bills @home now
 2 x 2026-01-02 (B) done +bills @home
 3 +only
--- 3 of 3 shown
+-- 3 of 3 tasks shown
 -- none --
 1 2026-01-01 pay now
 2 x 2026-01-02 (B) done
 3
--- 3 of 3 shown
+-- 3 of 3 tasks shown
 -- contexts --
 @home
 -- projects --

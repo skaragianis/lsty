@@ -67,10 +67,10 @@ exec lsty -d $WORK/lines.cfg --no-config ls
 # what was asked for; 2 and the like are as today; the environment wins
 cp todo.txt.in todo.txt
 exec lsty --human ls
-stdout '^-- 2 of 2 shown$'
+stdout '^-- 2 of 2 tasks shown$'
 env TODOTXT_VERBOSE=2
 exec lsty --human ls
-stdout '^-- 2 of 2 shown$'
+stdout '^-- 2 of 2 tasks shown$'
 ! stderr .
 env TODOTXT_VERBOSE=0
 exec lsty --human ls
@@ -157,6 +157,14 @@ stdout '^1 already there: one$'
 cp empty.txt todo.txt
 exec lsty --human next
 stdout '^nothing ready$'
+# finishing an interrupted move is the report of a change
+cp done.txt done.keep
+cp crash.txt todo.txt
+cp crash.txt done.txt
+exec lsty --human restore done:1
+! stdout .
+cp done.keep done.txt
+cp empty.txt todo.txt
 # and a write that reports a change prints nothing
 cp seed.txt todo.txt
 exec lsty --human tag 1 +q
@@ -216,7 +224,7 @@ exec lsty -d $WORK/quiet.cfg --human ls
 ! stdout 'shown'
 env TODOTXT_VERBOSE=1
 exec lsty -d $WORK/quiet.cfg --human ls
-stdout '^-- 3 of 3 shown$'
+stdout '^-- 3 of 3 tasks shown$'
 env TODOTXT_VERBOSE=
 exec lsty -d $WORK/loud.cfg --human ls
 ! stdout 'shown'
@@ -234,6 +242,8 @@ env TODOTXT_VERBOSE=
 -- config.toml --
 include_creation = false
 auto_archive = false
+-- crash.txt --
+x 2026-09-01 P id:k
 -- dup.txt --
 a id:k due:2026-01-01
 b id:k

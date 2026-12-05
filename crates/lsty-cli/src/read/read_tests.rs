@@ -70,6 +70,10 @@ fn the_parts_a_listing_hides_are_cut_from_its_lines() {
             line.split(' ').chain(["--no-config"]).collect();
         let ran = fake.run(&words);
         assert_eq!((ran.code, ran.err.as_str()), (0, ""), "{line}");
-        assert_eq!(ran.out, format!("{want}-- 2 of 2 shown\n"), "{line}");
+        assert_eq!(
+            ran.out,
+            format!("{want}-- 2 of 2 tasks shown\n"),
+            "{line}"
+        );
     }
 }

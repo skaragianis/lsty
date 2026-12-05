@@ -8,7 +8,7 @@ use super::{
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Error, Msg, Result},
+    errs::{Error, Msg, Name, Result},
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, TokenView},
 };
@@ -18,15 +18,6 @@ use crate::{
 pub struct ClaimOpts {
     /// Take the task over from whoever holds it.
     pub takeover: bool,
-}
-
-/// The flags of `start`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StartOpts {
-    /// The claim flags.
-    pub claim: ClaimOpts,
-    /// Start a task that waits for another.
-    pub ignore_blocked: bool,
 }
 
 /// The flags of `do` and `wontdo`.
@@ -43,8 +34,8 @@ pub struct DoOpts {
     pub wontdo: bool,
 }
 
-const BLOCKED_HINT: &str =
-    "finish what it waits for first, or use --ignore-blocked";
+/// What a refusal of a blocked task tells to do.
+pub(super) const BLOCKED_HINT: &str = "finish what it waits for first";
 
 /// Whether `tok` is a `pri:` tag.
 pub(super) fn is_pri_tag(tok: &TokenView<'_>) -> bool {
@@ -70,18 +61,32 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
     )
 }
 
-/// Refuses a task that waits for another open task.
-pub(super) fn refuse_blocked(tx: &Tx, id: TaskId, task: &Task) -> Result<()> {
+/// Refuses a task that waits for another open task, with `hint`.
+pub(super) fn refuse_blocked(
+    tx: &Tx,
+    id: TaskId,
+    task: &Task,
+    hint: &str,
+) -> Result<()> {
     if !task.blocked() {
         return Ok(());
     }
-    let snap = tx.snapshot();
-    let said = Msg::from("task ").and(tx.name(id)).then(" is blocked by ");
+    Err(blocked_refusal(tx.snapshot(), task, tx.name(id), hint))
+}
+
+/// The refusal that `task`, named `name`, is blocked as `snap` has it.
+pub(super) fn blocked_refusal(
+    snap: &Snapshot,
+    task: &Task,
+    name: Name,
+    hint: &str,
+) -> Error {
+    let said = Msg::from("task ").and(name).then(" is blocked by ");
     let mut said = and_blockers(snap, task, said);
     if task.cycle() {
         said = said.then(" (dependency cycle)");
     }
-    Err(blocked_error(snap, task, said, BLOCKED_HINT))
+    blocked_error(snap, task, said, hint)
 }
 
 /// `said` and the blockers of `task`, each with its text.
@@ -162,5 +167,5 @@ pub(super) fn say_was_blocked(tx: &mut Tx, id: TaskId) {
     let blockers = task.blockers().iter().filter_map(|b| snap.task(*b));
     let nrs = blockers.map(|b| snap.name(b, b.nr().to_string()));
     let said = tx.name(id).then(" was blocked by ").and_list(nrs);
-    tx.say(said);
+    tx.note(said);
 }

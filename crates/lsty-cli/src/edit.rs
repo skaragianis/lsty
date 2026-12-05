@@ -4,27 +4,38 @@
 
 use lsty_core::{
     errs::Result,
-    ops::{self, PriPair, parse_refs},
+    ops::{self, PriPair, parse_some},
 };
 
 use crate::{
     commands::{Call, Written},
+    expect::selected_only,
     parse::{needs, too_many},
     reflist::{claim, on_refs},
 };
 
 /// `lsty pri`: sets the priority of each reference.
 pub(crate) fn pri(call: &Call<'_>) -> Result<Written> {
-    let (chunks @ [_, ..], []) = call.parsed.args.as_chunks::<2>() else {
-        return Err(needs());
-    };
     let mut pairs = Vec::new();
-    for [refs, letter] in chunks {
-        for target in parse_refs(refs)? {
-            pairs.push((target, letter));
+    match (call.tasks, call.parsed.args.as_slice()) {
+        (Some(tasks), [letter]) => {
+            call.bind([])?;
+            pairs.extend(tasks.iter().map(|t| (t.clone(), letter)));
+        }
+        (Some(_), []) => return Err(needs()),
+        (Some(_), _) => return Err(selected_only()),
+        (None, args) => {
+            let (chunks @ [_, ..], []) = args.as_chunks::<2>() else {
+                return Err(needs());
+            };
+            for [refs, letter] in chunks {
+                for target in parse_some(refs)? {
+                    pairs.push((target, letter));
+                }
+            }
+            call.bind(pairs.iter_mut().map(|(t, _)| t))?;
         }
     }
-    call.bind(pairs.iter_mut().map(|(t, _)| t))?;
     let pairs = pairs
         .into_iter()
         .map(|(target, letter)| {

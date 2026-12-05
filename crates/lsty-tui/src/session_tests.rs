@@ -336,14 +336,15 @@ fn the_prompts_of_tasks_have_no_history() {
 }
 
 #[test]
-fn a_search_is_kept_in_the_history_only_when_changed_from_what_was_filled_in()
-{
+fn a_filter_text_is_kept_in_the_history_only_when_changed_from_filled_in() {
     let dir = workdir(LIST);
     let mut model = model_in(dir.path(), alone());
-    keys(&mut model, "<C-w>3<Space>/<CR>/A<CR>/<CR>");
+    // the panel pick and the typed change each commit a filter text that
+    // goes into the history; reopening `/` with no change commits nothing.
+    keys(&mut model, "<C-w>3x/<CR>/A<CR>/<CR>");
     assert_eq!(
         history_file(dir.path()),
-        "command = []\nsearch = [\"+home A\"]\n"
+        "command = []\nsearch = [\"+home\", \"+home A\"]\n"
     );
 }
 

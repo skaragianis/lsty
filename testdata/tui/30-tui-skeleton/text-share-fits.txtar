@@ -16,7 +16,7 @@ E...............................................................................
 E......................................................................................................................E
 E......................................................................................................................E
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-NNN.mmmmmmmmmmmm..gggggggggggg..k.yyyy..k.yyyy..k.yyyy..k.yyy..k.yyyyyy..kk.yyyyyy..D.DDDD..k.yyyyyy........NNNNN.mmmmm.
+NNN.mmmmmmmmmmmm..ggggggggg..k.yyy..k.yyyy..k.yyyy..k.yyyy..kk.yyyyy..kk.yyyyyy..D.DDDD..k.yyyyyy..k.yyyy...NNNNN.mmmmm.
 -- wide --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │  1 ▶ (B) Prepare the quarterly planning review +work @phone                                             tomorrow  2h │
@@ -25,4 +25,4 @@ NNN.mmmmmmmmmmmm..gggggggggggg..k.yyyy..k.yyyy..k.yyyy..k.yyy..k.yyyyyy..kk.yyyy
 │                                                                                                                      │
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  x done  t stop  T wont  o new  a append  dd delete  u undo  / search         1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  n new  x done  t stop  T wont  gD today  dd delete  u undo  / search  ? help    1|2  9.9.9

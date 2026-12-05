@@ -99,10 +99,10 @@ impl Model {
             || self.output.as_ref().is_some_and(|o| o.help.is_none())
         {
             &[Action::Search]
-        } else if self.search_in_effect() {
+        } else if !self.filter_undo.is_empty() {
             &[]
         } else {
-            &[Action::ClearSearch]
+            &[Action::UndoFilter]
         }
     }
 
@@ -246,7 +246,7 @@ impl Model {
             return None;
         }
         let mut out = vec![Span::new(
-            format!("{MARKER_DOING} {doing} in doing"),
+            format!("{MARKER_DOING} {doing} doing"),
             Some(Slot::Doing),
         )];
         if stale > 0 {

@@ -1,110 +1,85 @@
-//! The text line of the status line: the search, whose list follows the
-//! text as it changes, and the prompts that share its keys.
+//! The text line of the status line: the one filter text, whose list
+//! follows it, or the last text typed that parsed, and the prompts that
+//! share its keys.
 
-use std::{borrow::Cow, mem::replace};
+use std::borrow::Cow;
 
 use lsty_core::{
     case::lower,
-    errs::Error,
     keys::{Action, Fed, Outcome},
-    query::{Query, state_words},
-    todotxt::Kind,
+    query::{in_open_quote, split_sigil, state_words},
 };
 
 use crate::{
-    connective::{Conn, Term, terms},
     field::Field,
+    filter::Filter,
     line::{Line, LineKind},
     model::Model,
     msg::Cmd,
-    panel::Panel,
-    sidebar::{CONTEXTS, PROJECTS},
     text::{width, width_of},
 };
 
-/// A panel's selection from before a kept search moved names into it,
-/// with what the search put there.
-pub(crate) type Taken = Option<(Vec<Term>, Vec<Term>)>;
-
-/// What a search does to the view.
-#[derive(Default)]
-pub(crate) struct Split {
-    /// The projects and the contexts the search puts in place of the
-    /// selection of their panel; `None` leaves the panel as it is.
-    moved: [Option<Vec<Term>>; 2],
-    /// The terms that stay in the search, as written, with their queries.
-    pub(crate) stays: Vec<(String, Query)>,
-}
-
-impl Split {
-    /// The projects or contexts that filter the list for panel `i` of
-    /// `panels`: those the search moved there, or those selected.
-    pub(crate) fn active<'a>(
-        &'a self,
-        panels: &'a [Panel],
-        i: usize,
-    ) -> &'a [Term] {
-        let moved = self.moved.get(i).and_then(Option::as_deref);
-        moved.unwrap_or(&panels[i].active)
-    }
-
-    /// The terms that stay, as the text of a search.
-    fn text(self) -> String {
-        let terms: Vec<String> =
-            self.stays.into_iter().map(|(t, _)| t).collect();
-        terms.join(" ")
-    }
-}
+/// The most steps `undo_filter` takes back: enough for any one session,
+/// without growing without bound.
+const FILTER_UNDO_LIMIT: usize = 100;
 
 impl Model {
-    /// `search`: opens the prompt with the selected projects and
-    /// contexts and then the kept search filled in.
+    /// `search`: opens the prompt with the filter text, a space after it
+    /// so that the next word typed is a term of its own.
     pub(crate) fn open_search(&mut self) {
         let text = self.search_fill();
-        let kind = LineKind::Search(text.clone());
+        let kind = LineKind::Search(self.search.clone(), None);
         self.line = Some(Line::new(kind, &text));
         self.session.prefill(!text.is_empty());
     }
 
-    /// What the search prompt opens with: each word ends in a space, so
-    /// that the next word typed is a term of its own.
+    /// What the search prompt opens with: the filter text, with a
+    /// trailing space when it is not empty.
     fn search_fill(&self) -> String {
-        let panels = [PROJECTS, CONTEXTS]
-            .into_iter()
-            .flat_map(|i| terms(self.panels[i].sigil, &self.panels[i].active))
-            .map(|(_, word)| word);
-        let kept = Some(self.search.clone()).filter(|s| !s.is_empty());
-        panels.chain(kept).map(|word| word + " ").collect()
-    }
-
-    /// Drops the kept search and gives each panel the last search moved,
-    /// and that has not changed since, its selection from before, then
-    /// rebuilds the list. With nothing to undo it does nothing.
-    pub(crate) fn clear_search(&mut self) {
-        let changed = self.search_in_effect();
-        self.search.clear();
-        for (panel, taken) in self.panels.iter_mut().zip(&mut self.taken) {
-            if let Some((before, _)) =
-                taken.take().filter(|(_, after)| panel.active == *after)
-            {
-                panel.active = before;
-            }
-        }
-        if changed {
-            self.refresh();
+        if self.search.is_empty() {
+            String::new()
+        } else {
+            format!("{} ", self.search.text())
         }
     }
 
-    /// Whether `clear_search` would change anything: text is kept, or a
-    /// panel still holds what the last search put there in place of
-    /// something else.
-    pub(crate) fn search_in_effect(&self) -> bool {
-        !self.search.is_empty()
-            || self.panels.iter().zip(&self.taken).any(|(panel, taken)| {
-                taken.as_ref().is_some_and(|(before, after)| {
-                    panel.active == *after && before != after
-                })
-            })
+    /// The filter text as the view reads it now: the last text typed
+    /// into an open search that parsed, else the filter text kept.
+    pub(crate) fn effective_filter(&self) -> &Filter {
+        match &self.line {
+            Some(Line {
+                kind: LineKind::Search(parsed, _),
+                ..
+            }) => parsed,
+            _ => &self.search,
+        }
+    }
+
+    /// Replaces the filter text, remembering the old one so `undo_filter`
+    /// can bring it back, and keeping the new one in the `/` history.
+    /// Does nothing when `filter` is no different.
+    pub(crate) fn set_filter(&mut self, filter: Filter) {
+        if filter.text() == self.search.text() {
+            return;
+        }
+        self.filter_undo
+            .push(std::mem::replace(&mut self.search, filter));
+        if self.filter_undo.len() > FILTER_UNDO_LIMIT {
+            self.filter_undo.remove(0);
+        }
+        let text = self.search.text().to_owned();
+        self.remember_search(&text);
+    }
+
+    /// `undo_filter` (`<Esc>`, `<C-l>`): takes back the last change to the
+    /// filter text, whatever made it. With nothing to take back it does
+    /// nothing.
+    pub(crate) fn undo_filter(&mut self) {
+        let Some(before) = self.filter_undo.pop() else {
+            return;
+        };
+        self.search = before;
+        self.refresh();
     }
 
     /// Closes the text line, whichever it is.
@@ -117,102 +92,25 @@ impl Model {
         self.reset_keys();
     }
 
-    /// Drops term `at` of the kept search, which chip clicks come to.
-    pub(crate) fn clear_search_term(&mut self, at: usize) {
-        let mut split = self.searched();
-        if at < split.stays.len() {
-            split.stays.remove(at);
-            self.search = split.text();
-            self.refresh();
+    /// Drops term `at` of the filter text, which a chip click comes to.
+    pub(crate) fn drop_filter_term(&mut self, at: usize) {
+        if at >= self.search.terms().len() {
+            return;
         }
+        self.set_filter(self.search.splice(&[at], Vec::new()));
+        self.refresh();
     }
 
-    /// What the search does now. While it is typed, the last text that
-    /// parsed moves its projects and contexts into their panels; the
-    /// kept search only stays.
-    pub(crate) fn searched(&self) -> Split {
-        let split = match &self.line {
-            Some(Line {
-                kind: LineKind::Search(parsed),
-                ..
-            }) => self.split(parsed, true),
-            _ => self.split(&self.search, false),
-        };
-        split.unwrap_or_default()
-    }
-
-    /// The terms of `text`; when `moving`, those that [`Model::take`]
-    /// moves into a panel do not stay, and a panel with a selection that
-    /// the text names nothing for is cleared.
-    fn split(&self, text: &str, moving: bool) -> Result<Split, Error> {
-        let mut split = Split {
-            moved: [moving; 2].map(|m| m.then(Vec::new)),
-            ..Split::default()
-        };
-        for (written, query) in Query::parse_terms(text)? {
-            if !(moving && self.take(&query, &mut split.moved)) {
-                split.stays.push((written.to_owned(), query));
-            }
-        }
-        Ok(split)
-    }
-
-    /// Moves a term of only projects, or only contexts, into `moved`, with
-    /// the connectives it was written with, when each of them has an
-    /// entry in its panel and is not in `moved` yet. Whether it did.
-    fn take(&self, query: &Query, moved: &mut [Option<Vec<Term>>; 2]) -> bool {
-        let kinds = [(PROJECTS, Kind::Project), (CONTEXTS, Kind::Context)];
-        let found = kinds.into_iter().find_map(|(i, kind)| {
-            query
-                .names_of(kind)
-                .map(|(negated, names)| (i, negated, names))
-        });
-        let Some((i, negated, names)) = found else {
-            return false;
-        };
-        let taken = moved[i].as_deref().unwrap_or_default();
-        let fresh = names.iter().enumerate().all(|(j, &name)| {
-            self.panels[i].has(name)
-                && !names[..j].contains(&name)
-                && !taken.iter().any(|t| t.name == name)
-        });
-        if !fresh {
-            return false;
-        }
-        let terms = moved[i].get_or_insert_default();
-        for (j, name) in names.into_iter().enumerate() {
-            let conn = match (j, negated) {
-                (0, false) => Conn::And,
-                (0, true) => Conn::Not,
-                _ => Conn::Or,
-            };
-            let name = name.to_vec();
-            terms.push(Term { name, conn });
-        }
-        true
-    }
-
-    /// `Enter` on the search: its projects and contexts move into their
-    /// panels and the other terms are kept. Text that does not parse
-    /// leaves the prompt open.
+    /// `Enter` on the search: the typed text becomes the filter text.
+    /// Text that does not parse leaves the prompt open. The field is
+    /// parsed here, not taken from the line's last parse, which runs
+    /// after the key's action and so lags text that came with the Enter.
     fn keep_search(&mut self) {
         let typed = self.line.as_ref().map_or_default(|l| l.field.text());
-        let Ok(mut split) = self.split(&typed, true) else {
+        let Ok(filter) = Filter::parse(&typed) else {
             return;
         };
-        if typed != self.search_fill() {
-            self.remember_search(&typed);
-        }
-        let moved = std::mem::take(&mut split.moved);
-        let panels = self.panels.iter_mut().zip(moved).zip(&mut self.taken);
-        for ((panel, moved), taken) in panels {
-            // a panel the search leaves as it is keeps what is taken back
-            if moved.as_ref() != Some(&panel.active) {
-                *taken =
-                    moved.map(|m| (replace(&mut panel.active, m.clone()), m));
-            }
-        }
-        self.search = split.text();
+        self.set_filter(filter);
         self.close_input();
         self.rebuild_panels();
         self.scroll_panels();
@@ -225,14 +123,14 @@ impl Model {
         let searching = self
             .line
             .as_ref()
-            .is_some_and(|l| matches!(l.kind, LineKind::Search(_)));
+            .is_some_and(|l| matches!(l.kind, LineKind::Search(..)));
         let action = self.prompt_action_of(fed.outcome);
         let completing = matches!(
             action,
             Some(Action::CompleteNext | Action::CompletePrev)
         );
         if !completing && let Some(line) = &mut self.line {
-            line.comp = None;
+            line.close_strip(action == Some(Action::Close));
             self.preview_completed();
         }
         if !fed.text.is_empty() {
@@ -248,14 +146,17 @@ impl Model {
             cmds = self.prompt_action(action);
         }
         if let Some(Line {
-            kind: LineKind::Search(parsed),
+            kind: LineKind::Search(parsed, error),
             field,
             ..
         }) = &mut self.line
         {
-            let text = field.text();
-            if Query::parse(&text).is_ok() {
-                *parsed = text;
+            match Filter::parse(&field.text()) {
+                Ok(filter) => {
+                    *parsed = filter;
+                    *error = None;
+                }
+                Err(e) => *error = Some(e),
             }
         }
         if searching {
@@ -300,7 +201,15 @@ impl Model {
                 Some(LineKind::Tasks(_)) => self.execute_prompt(),
                 _ => self.keep_search(),
             },
-            Action::Cancel => self.close_input(),
+            Action::Cancel => {
+                if matches!(
+                    self.line.as_ref().map(|l| &l.kind),
+                    Some(LineKind::Command)
+                ) {
+                    self.exit_visual();
+                }
+                self.close_input();
+            }
             Action::CompleteNext | Action::CompletePrev => {
                 self.complete(action);
             }
@@ -314,25 +223,22 @@ impl Model {
     }
 
     /// What completes `word` in a filter term: nothing inside a quoted
-    /// phrase (a `"` open in `before`), the projects or the contexts for
-    /// a word with a sigil, the paths for `file:`, the states for a word
-    /// that starts `is:` or one of its starts, the values of the key for
-    /// any other `key:`.
+    /// phrase or name left open in `before`, the projects or the contexts
+    /// for a word with a sigil, the paths for `file:`, the states for a
+    /// word that starts `is:` or one of its starts, the values of the key
+    /// for any other `key:`.
     pub(crate) fn search_pool(
         &mut self,
         word: &str,
         before: &str,
     ) -> Cow<'_, [String]> {
-        let low = lower(word);
-        if before.matches('"').count() % 2 == 1 {
+        if in_open_quote(before) {
             Cow::default()
-        } else if word.starts_with(['+', '@']) {
-            self.name_pool(word).into()
+        } else if let Some((kind, _)) = split_sigil(word) {
+            self.name_pool(kind).spelled.as_slice().into()
         } else if word.starts_with("file:") {
             self.file_pool(word).into()
-        } else if !word.is_empty()
-            && ("is:".starts_with(&low) || low.starts_with("is:"))
-        {
+        } else if starts_state(word) {
             Cow::Owned(state_words().map(|w| format!("is:{w}")).collect())
         } else if let Some((key, _)) = word.split_once(':') {
             self.value_pool(key).into()
@@ -359,6 +265,12 @@ impl Model {
         let y = self.height.checked_sub(1)?;
         Some((u16::try_from(x).ok()?.min(self.width.saturating_sub(1)), y))
     }
+}
+
+/// Whether `word` is `is:` or a start of it, or starts with it, in any case.
+fn starts_state(word: &str) -> bool {
+    let low = lower(word);
+    !word.is_empty() && ("is:".starts_with(&low) || low.starts_with("is:"))
 }
 
 /// What a key does while candidates are shown: the arrows move through

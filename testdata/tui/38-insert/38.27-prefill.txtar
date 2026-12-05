@@ -27,7 +27,7 @@ C +work @phone
 │ [x] Done    ││                                                                                   │
 │ [ ] Later   ││                                                                                   │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo            1|2  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            1|2  9.9.9
 -- b-frame --
 ┌[3]─Projects─┐┌[1]─+work  @phone──────────────────────────────────────────────────────────────────┐
 │ +home    1/1││  1   A +work @phone                                                               │
@@ -38,7 +38,7 @@ C +work @phone
 │ [x] Done    ││                                                                                   │
 │ [ ] Later   ││                                                                                   │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- I  sort(manual)  <CR> commit  <C-w> del word  <C-u> del to start                    2|3│1|6  9.9.9
+ I  sort(manual)  <CR> commit  <C-g> cancel  <C-w> del word  <C-u> del to start      2|3│1|6  9.9.9
 -- b-cursor --
 │=+work    2/2││  2  +work                                                                         │
                     ^

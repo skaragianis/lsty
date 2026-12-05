@@ -1,6 +1,8 @@
+use lsty_core::{query::Query, todotxt::Kind};
+
 use crate::connective::{
     Conn::{self, And, Not, Or},
-    Term, clear_term, cycle, mark, step, terms,
+    Term, cycle, mark, step, terms,
 };
 
 /// The active names after each step of `names`, written as in the panel:
@@ -23,10 +25,21 @@ fn of(terms: &[(&str, Conn)]) -> Vec<Term> {
         .collect()
 }
 
-fn text(active: &[Term]) -> String {
-    let all: Vec<String> =
-        terms("@", active).into_iter().map(|(_, t)| t).collect();
+/// The filter text `active` reads as, each term's query checked to be
+/// what its text parses to.
+fn text_of(kind: Kind, active: &[Term]) -> String {
+    let all: Vec<String> = terms(kind, active)
+        .into_iter()
+        .map(|(t, q)| {
+            assert_eq!(Query::parse(&t).ok(), Some(q), "{t}");
+            t
+        })
+        .collect();
     all.join(" ")
+}
+
+fn text(active: &[Term]) -> String {
+    text_of(Kind::Context, active)
 }
 
 #[test]
@@ -85,17 +98,9 @@ fn an_alternative_after_a_not_widens_what_is_excluded() {
 }
 
 #[test]
-fn a_chip_starts_where_its_first_name_is() {
-    let active = of(&[("a", And), ("b", Or), ("c", And), ("d", Not)]);
-    let at: Vec<usize> = terms("@", &active).iter().map(|t| t.0).collect();
-    assert_eq!(at, [0, 2, 3]);
-}
-
-#[test]
 fn the_sigil_stands_before_every_name() {
     let active = of(&[("a", And), ("b.c", Or)]);
-    let all = terms("+", &active);
-    assert_eq!(all, [(0, "+a|+b.c".to_owned())]);
+    assert_eq!(text_of(Kind::Project, &active), "+a|+b.c");
 }
 
 #[test]
@@ -133,18 +138,5 @@ fn a_name_off_hands_its_connective_to_the_alternative_after_it() {
         assert_eq!(text(&active), shown, "{shown}");
         let head = active[0].name.clone();
         assert_eq!(mark(&active, &head), Some(first), "{shown}");
-    }
-}
-
-#[test]
-fn a_term_clears_with_its_alternatives() {
-    let mut active = of(&[("a", And), ("b", Or), ("c", And), ("d", Or)]);
-    clear_term(&mut active, 0);
-    assert_eq!(active, of(&[("c", And), ("d", Or)]));
-    clear_term(&mut active, 1);
-    assert_eq!(active, of(&[("c", And)]));
-    for at in [1, 5] {
-        clear_term(&mut active, at);
-        assert_eq!(active, of(&[("c", And)]));
     }
 }

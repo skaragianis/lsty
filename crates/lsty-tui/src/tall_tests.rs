@@ -13,7 +13,9 @@ use crate::{
     msg::{Button, Gesture, Mouse, Msg},
     rows::{Inline, Shape},
     tall::{Entry, lay_out},
-    test_util::{alone, deps, keys, screen, started, workdir, workdir_model},
+    test_util::{
+        alone, bound, deps, keys, screen, started, workdir, workdir_model,
+    },
     text::Span,
     wrap::wrap_words,
 };
@@ -48,7 +50,9 @@ fn tall(h: u16, list_rows: u64) -> (TempDir, Model) {
         list_rows,
         ..alone()
     };
-    let (dir, mut model) = workdir_model(&todo(), config);
+    let rows = "[normal]\nmore_rows = [\"+\"]\nfewer_rows = [\"-\"]\n";
+    let dir = bound(&todo(), rows);
+    let mut model = started(deps(dir.path(), config));
     model.update(Msg::Resize(40, h));
     (dir, model)
 }

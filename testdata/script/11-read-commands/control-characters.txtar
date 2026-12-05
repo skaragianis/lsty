@@ -34,7 +34,7 @@ Gap	+proj@ctxtail
 2 Visit https://a.test/�31m?x␡ now @phone
 3 Open https://b.test/�z now
 4 Gap␉+proj␋@ctx␜tail
--- 4 of 4 shown
+-- 4 of 4 tasks shown
 -- want-show --
 3 Open https://b.test/�z now
   text: Open https://b.test/�z now

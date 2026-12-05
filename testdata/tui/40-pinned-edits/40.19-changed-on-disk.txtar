@@ -28,7 +28,7 @@ show_detail = false
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  the list changed — look again  sort(manual)  <CR> commit  <C-w> del word       1|2│35|40  9.9.9
+ I  the list changed — look again  sort(manual)  <CR> commit  <C-g> cancel         1|2│35|40  9.9.9
 -- a-cursor --
 │  1 (A) 2026-09-20 Call client +work ! id:c1                                                      │
                                        ^
@@ -53,6 +53,6 @@ show_detail = false
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo            1|1  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            1|1  9.9.9
 -- c-file --
 (A) 2026-09-20 Call client +work id:c1 @phone

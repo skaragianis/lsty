@@ -6,13 +6,16 @@ use lsty_core::{
     dates::Clock,
     discover::{self, Found, Input},
     errs::{Code, Nr, Source, lossy},
-    ops::{self, Actor},
+    ops::{self, Actor, Target},
 };
 use tempfile::TempDir;
 
-use crate::inline::{
-    Inline, Places, inline_command, inline_commands, inline_names,
-    inline_options, run_inline,
+use crate::{
+    commands::COMMANDS,
+    inline::{
+        Inline, Places, Shown, inline_command, inline_commands, inline_names,
+        inline_options, run_inline,
+    },
 };
 
 struct Fixture {
@@ -70,7 +73,8 @@ fn options_of_the_process_are_refused() {
     let fx = fixture("A\nB\n");
     let env = ops::Env::new(&fx.found, &fx.config, &fx.clock);
     for (line, want) in REFUSED {
-        let err = run_inline(&env, None, &words(line), &Places::new()).err();
+        let err =
+            run_inline(&env, None, &words(line), &Shown::default()).err();
         let err = err.unwrap_or_else(|| panic!("{line} ran"));
         assert_eq!(err.code(), Code::Usage, "{line}");
         assert_eq!(err.message(), *want, "{line}");
@@ -94,7 +98,8 @@ fn commands_of_the_process_are_unknown() {
     let fx = fixture("A\n");
     let env = ops::Env::new(&fx.found, &fx.config, &fx.clock);
     for (line, name) in OUTSIDE {
-        let err = run_inline(&env, None, &words(line), &Places::new()).err();
+        let err =
+            run_inline(&env, None, &words(line), &Shown::default()).err();
         let err = err.unwrap_or_else(|| panic!("{line} ran"));
         assert_eq!(err.code(), Code::UnknownCommand, "{line}");
         assert_eq!(err.message(), format!("unknown command \"{name}\""));
@@ -106,7 +111,7 @@ fn commands_of_the_process_are_unknown() {
 fn a_missing_argument_hints_the_synopsis() {
     let fx = fixture("A\n");
     let env = ops::Env::new(&fx.found, &fx.config, &fx.clock);
-    let err = run_inline(&env, None, &words("dep 1"), &Places::new()).err();
+    let err = run_inline(&env, None, &words("dep 1"), &Shown::default()).err();
     let err = err.unwrap_or_else(|| panic!("dep 1 ran"));
     assert_eq!(err.hint(), Some("usage: lsty dep REFS on REFS"));
 }
@@ -116,7 +121,8 @@ fn starting_work_needs_an_identity() {
     let fx = fixture("A\n");
     let env = ops::Env::new(&fx.found, &fx.config, &fx.clock);
     let err =
-        run_inline(&env, None, &words("next --start"), &Places::new()).err();
+        run_inline(&env, None, &words("next --start"), &Shown::default())
+            .err();
     let err = err.unwrap_or_else(|| panic!("next --start ran"));
     assert_eq!(err.code(), Code::NoIdentity);
 }
@@ -129,9 +135,12 @@ fn a_write_hands_back_its_outcome_and_a_read_its_lines() {
     let shown = env.load().unwrap_or_else(|e| panic!("{}", e.message()));
     // The list shown holds `C`, `B`, `X` and `D`, not `A`: a number is a
     // place.
-    let places = placed(&[3, 2, 4, 5]);
+    let view = Shown {
+        places: placed(&[3, 2, 4, 5]),
+        tasks: None,
+    };
     let run = |line: &str, env: &ops::Env<'_>| {
-        run_inline(env, None, &words(line), &places)
+        run_inline(env, None, &words(line), &view)
             .unwrap_or_else(|e| panic!("{}", e.message()))
     };
     let Inline::Wrote(mut outcome) = run("do 1", &env) else {
@@ -228,9 +237,159 @@ fn the_human_acts_whoever_the_environment_names() {
     let mut env = ops::Env::new(&fx.found, &fx.config, &fx.clock);
     env.actor =
         Actor::named("agent1").unwrap_or_else(|e| panic!("{}", e.message()));
-    run_inline(&env, None, &words("do id:k3f9"), &Places::new())
+    run_inline(&env, None, &words("do id:k3f9"), &Shown::default())
         .unwrap_or_else(|e| panic!("{}", e.message()));
     let data =
         fs::read_to_string(fx.dir.path().join("todo.txt")).unwrap_or_default();
     assert!(data.starts_with("x 2026-09-29 Call client"), "{data}");
+}
+
+const PLAIN: &str = "A\nB\nC\nD id:k3f9\n";
+const TAGGED: &str = "A\nB +w\nC +w\nD id:k3f9\n";
+const STARTED: &str =
+    "A\nB started:2026-09-29T1000Z\nC started:2026-09-29T1000Z\nD id:k3f9\n";
+const WAITING: &str = "A\nB dep:k3f9\nC dep:k3f9\nD id:k3f9\n";
+
+/// The file the line starts from, the line and what it gives.
+type Selected = (
+    &'static str,
+    &'static str,
+    Result<&'static str, &'static str>,
+);
+
+const NO_GUARD: &str = "1 --expect for 0 NR references";
+const ONLY: &str = "the selected tasks are the only tasks";
+
+/// What each command that takes tasks gives for the tasks B and C a caller
+/// selected, whatever its arguments: the file it wrote, the lines it read
+/// or its refusal; and the refusal of one that takes none.
+const SELECTED: &[Selected] = &[
+    (PLAIN, "append z", Ok("A\nB z\nC z\nD id:k3f9\n")),
+    (PLAIN, "append --expect B z", Err(NO_GUARD)),
+    (PLAIN, "pri A --expect B", Err(NO_GUARD)),
+    (PLAIN, "prepend z", Ok("A\nz B\nz C\nD id:k3f9\n")),
+    (PLAIN, "replace z", Ok("A\nz\nz\nD id:k3f9\n")),
+    (PLAIN, "del", Ok("A\n\n\nD id:k3f9\n")),
+    (
+        PLAIN,
+        "do",
+        Ok("A\nx 2026-09-29 B\nx 2026-09-29 C\nD id:k3f9\n"),
+    ),
+    (
+        PLAIN,
+        "wontdo",
+        Ok(
+            "A\nx 2026-09-29 B wontdo:true\nx 2026-09-29 C wontdo:true\nD id:k3f9\n",
+        ),
+    ),
+    (PLAIN, "pri A", Ok("A\n(A) B\n(A) C\nD id:k3f9\n")),
+    (PLAIN, "pri", Err("missing argument")),
+    (PLAIN, "depri", Ok(PLAIN)),
+    (PLAIN, "archive", Ok(PLAIN)),
+    (PLAIN, "reopen", Ok(PLAIN)),
+    (PLAIN, "id abcd", Err("a chosen id takes one task")),
+    (
+        PLAIN,
+        "due 2026-10-01",
+        Ok("A\nB due:2026-10-01\nC due:2026-10-01\nD id:k3f9\n"),
+    ),
+    (PLAIN, "tag +w", Ok("A\nB +w\nC +w\nD id:k3f9\n")),
+    (TAGGED, "untag +w", Ok(PLAIN)),
+    (PLAIN, "up 1", Ok("B\nC\nA\nD id:k3f9\n")),
+    (PLAIN, "down", Ok("A\nD id:k3f9\nB\nC\n")),
+    (PLAIN, "reorder 1", Ok("B\nC\nA\nD id:k3f9\n")),
+    (PLAIN, "restore", Err("2 is not an archived task")),
+    (
+        PLAIN,
+        "show",
+        Ok("2 B\n  text: B\n  state: todo\n\n3 C\n  text: C\n  state: todo"),
+    ),
+    (PLAIN, "dep on 4", Ok(WAITING)),
+    (PLAIN, "dep on 4 --expect D", Ok(WAITING)),
+    (WAITING, "undep on 4", Ok(PLAIN)),
+    (
+        PLAIN,
+        "start",
+        Ok(
+            "A\nB started:2026-09-29T1000Z\nC started:2026-09-29T1000Z\nD id:k3f9\n",
+        ),
+    ),
+    (STARTED, "stop", Ok(PLAIN)),
+    // Typed tasks beside the selection: none of them writes.
+    (PLAIN, "pri 4 A", Err(ONLY)),
+    (PLAIN, "pri A B", Err(ONLY)),
+    (PLAIN, "do 4", Err(ONLY)),
+    (PLAIN, "do id:k3f9", Err(ONLY)),
+    (PLAIN, "wontdo 4", Err(ONLY)),
+    (PLAIN, "depri 4", Err(ONLY)),
+    (PLAIN, "archive 4", Err(ONLY)),
+    (PLAIN, "reopen 4", Err(ONLY)),
+    (PLAIN, "restore 4", Err(ONLY)),
+    (PLAIN, "start 4", Err(ONLY)),
+    (PLAIN, "stop 4", Err(ONLY)),
+    (PLAIN, "up 4 1", Err(ONLY)),
+    (PLAIN, "down 4 1", Err(ONLY)),
+    (PLAIN, "reorder 3 1", Err(ONLY)),
+    (PLAIN, "show 4", Err(ONLY)),
+    (PLAIN, "dep 4 on 1", Err(ONLY)),
+    (PLAIN, "undep 4 on 1", Err(ONLY)),
+    (PLAIN, "report", Err("report takes no selected tasks")),
+    (PLAIN, "add x", Err("add takes no selected tasks")),
+];
+
+#[test]
+fn selected_tasks_are_the_only_tasks() {
+    let named: Vec<_> = SELECTED
+        .iter()
+        .filter_map(|(_, line, _)| line.split(' ').next())
+        .collect();
+    for command in COMMANDS.iter().filter(|c| c.tasks) {
+        assert!(named.contains(&command.name), "{}", command.name);
+    }
+    for (todo, line, want) in SELECTED {
+        let fx = fixture(todo);
+        let env = ops::Env::new(&fx.found, &fx.config, &fx.clock);
+        let tasks = [Target::todo(2), Target::todo(3)];
+        let ran = run_inline(
+            &env,
+            None,
+            &words(line),
+            &Shown {
+                places: placed(&[1, 2, 3, 4]),
+                tasks: Some(&tasks),
+            },
+        );
+        let got = match ran {
+            Ok(Inline::Wrote(_)) => {
+                Ok(fs::read_to_string(fx.dir.path().join("todo.txt"))
+                    .unwrap_or_default())
+            }
+            Ok(Inline::Read(lines)) => Ok(lines
+                .iter()
+                .map(|l| lossy(l))
+                .collect::<Vec<_>>()
+                .join("\n")),
+            Err(e) => Err(e.message().to_owned()),
+        };
+        assert_eq!(got.as_deref().map_err(String::as_str), *want, "{line}");
+        if want.is_err() {
+            let file = fs::read_to_string(fx.dir.path().join("todo.txt"));
+            assert_eq!(file.as_deref().ok(), Some(*todo), "{line}: written");
+        }
+    }
+    // A selection of nothing names nothing: it never archives all.
+    for line in ["archive", "reorder 1", "pri A", "show", "do", "dep on 4"] {
+        let fx = fixture(PLAIN);
+        let env = ops::Env::new(&fx.found, &fx.config, &fx.clock);
+        let ran = run_inline(
+            &env,
+            None,
+            &words(line),
+            &Shown {
+                tasks: Some(&[]),
+                ..Shown::default()
+            },
+        );
+        assert_eq!(ran.err().map(|e| e.code()), Some(Code::Usage), "{line}");
+    }
 }

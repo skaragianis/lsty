@@ -15,20 +15,20 @@ Done task
 ┌[1]─"~/todo.txt"──────────────────────────────────────────┐
 │  1   (A) Call client +work                               │
 │ ┌ Help ────────────────────────────────────────────────┐ │
+│ │    <C-u>  Scroll half a page up                      │ │
+│ │    <C-f> , <PageDown>  Scroll a page down            │ │
+│ │    <C-b> , <PageUp>  Scroll a page up                │ │
+│ │    <C-e>  Scroll the view down a row                 │ │
+│ │    <C-y>  Scroll the view up a row                   │ │
+│ │    zz  Centre the cursor row in the view             │ │
 │ │    zt  Put the cursor row at the top of the view     │ │
 │ │    zb  Put the cursor row at the bottom of the view  │ │
 │ │    H  Go to the top row of the view                  │ │
 │ │    M  Go to the middle row of the view               │ │
 │ │    L  Go to the bottom row of the view               │ │
-│ │    x , <Space>  Select, exclude or deselect the entr…│ │
+│ │    x  Select, exclude or deselect the entry; turn a …│ │
 │ │    <CR>  Go to the list                              │ │
-│ │    h , <Left>  Collapse the tree node                │ │
-│ │    l , <Right>  Expand the tree node                 │ │
-│ │  View                                                │ │
-│ │    /  Search the list                                │ │
-│ │    <C-l>  Clear the search                           │ │
-│ │    gc  Clear the filters                             │ │
-│ └ 169-181 of 379 ──────────────────────────────────────┘ │
+│ └ 169-181 of 391 ──────────────────────────────────────┘ │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close               9.9.9

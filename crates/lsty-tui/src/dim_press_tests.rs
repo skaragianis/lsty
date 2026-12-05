@@ -14,6 +14,7 @@ use lsty_core::{
     keys::{Action, Mode},
 };
 use lsty_scripttest::holds;
+use ratatui::{buffer::Buffer, layout::Rect};
 use tempfile::TempDir;
 
 use crate::{
@@ -25,8 +26,8 @@ use crate::{
     model::Model,
     msg::{Cmd, Msg},
     test_util::{
-        Board, alone, cursor_text, deps, files, held_lock, hint_is, keys,
-        screen, started, todo_of, workdir,
+        Board, alone, bound, cursor_text, deps, files, held_lock, hint_is,
+        keys, started, todo_of, workdir,
     },
 };
 
@@ -73,22 +74,14 @@ const KEYS: [Key; 8] = [
     (Action::ToggleStart, "t", "j", BLOCKS),
     (Action::ToggleStart, "t", "gg", CLOSES),
     (Action::Wontdo, "T", "gg", CLOSES),
-    (Action::CyclePriority, "gp", "gg", CLOSES),
-    (Action::CyclePriorityBack, "gP", "gg", CLOSES),
+    (Action::CyclePriority, "<C-a>", "gg", CLOSES),
+    (Action::CyclePriorityBack, "<C-x>", "gg", CLOSES),
     (Action::Stop, "<F9>", "gg", CLAIMS),
     (Action::DueToday, "gD", "gg", DATED),
 ];
 
 /// The keys of a selection, over an archived task, that no other row presses.
 const OVER_ARCHIVED: [&str; 6] = ["J", "K", "gd", "gD", "gt", "gT"];
-
-/// A folder with `todo` and the key bindings `toml`.
-fn bound(todo: &str, toml: &str) -> TempDir {
-    let dir = workdir(todo);
-    fs::write(dir.path().join("keys.toml"), toml)
-        .unwrap_or_else(|e| panic!("{e}"));
-    dir
-}
 
 /// A list of `shown` after the keys `first`.
 fn opened(shown: &str, first: &str) -> (TempDir, Model) {
@@ -153,17 +146,17 @@ fn a_dim_press_leaves_the_selection_and_the_repeat_alone() {
     for (_, key, first, (shown, ..)) in KEYS {
         let selection = format!("gg{first}Vj");
         let list = format!("{shown}Mine\n");
-        check(&list, "GkgP", (&selection, key), "<Esc>Gk.");
+        check(&list, "Gk<C-x>", (&selection, key), "<Esc>Gk.");
     }
     for key in OVER_ARCHIVED {
-        check("A\nMine\n", "gggP", ("jVj", key), "<Esc>gg.");
+        check("A\nMine\n", "gg<C-x>", ("jVj", key), "<Esc>gg.");
     }
-    for real in ["gggP", "ggVjJ<Esc>", "gggd2030-01-01<CR>"] {
+    for real in ["gg<C-x>", "ggVjJ<Esc>", "gggd2030-01-01<CR>"] {
         check("A\nB\nC\nD\n", real, ("G", "3."), "ggj.");
     }
     check("A\nB\nC\nD\n", "gg2gd2030-01-01<CR>", ("gg", "1."), "jj.");
     // A prompt's <CR> that changes nothing, over a count or a selection.
-    let real = "gg3gt+x<CR>gg3gd2030-01-01<CR>GkgP";
+    let real = "gg3gt+x<CR>gg3gd2030-01-01<CR>Gk<C-x>";
     for way in [
         ("gg", "3gd2030-01-01<CR>"),
         ("ggVjj", "gt+x<CR>"),
@@ -178,12 +171,12 @@ fn a_dim_press_leaves_the_selection_and_the_repeat_alone() {
 #[test]
 fn the_press_after_a_look_again_is_on_the_task_under_the_cursor() {
     let rows = [
-        // It changed: the row stays, on the task now there.
+        // It changed: the cursor stays on it, replaced in place.
         (
             "j",
             "New\nBlocker id:b\nA +p\nB\n",
-            "Blocker id:b",
-            "New\nx 2026-09-29 Blocker id:b\nA +p\nB\n",
+            "A +p",
+            "New\nBlocker id:b\nx 2026-09-29 A +p\nB\n",
         ),
         // A counted row below it changed: the count is gone.
         (
@@ -328,8 +321,8 @@ fn a_refused_press_does_not_wait_for_a_held_lock() {
         (BLOCKED, "jVj", NO_BLOCKER, "x", blocked),
         (BLOCKED, "j", FREED, "t", blocked),
         (REOPENED, "ggVj", CLAIMS.1, "<F9>", Some(NOT_UNDERWAY)),
-        (CLOSED, "gg", REOPENED, "gp", reopen),
-        (CLOSED, "gg", REOPENED, "gP", reopen),
+        (CLOSED, "gg", REOPENED, "<C-a>", reopen),
+        (CLOSED, "gg", REOPENED, "<C-x>", reopen),
     ] {
         let dir = bound(shown, STOP_BOUND);
         let config = Config {
@@ -353,13 +346,15 @@ fn a_refused_press_does_not_wait_for_a_held_lock() {
 }
 
 /// All a press can change, but for what it says, taken off before this.
-type Seen = ([Vec<u8>; 2], Vec<String>, Focus, Mode, String, bool, usize);
+type Seen = ([Vec<u8>; 2], Buffer, Focus, Mode, String, bool, usize);
 
 fn seen(dir: &Path, model: &Model, size: (u16, u16), opened: usize) -> Seen {
     let field = model.edit.is_some() || model.line.is_some();
+    let mut drawn = Buffer::empty(Rect::new(0, 0, size.0, size.1));
+    model.draw(&mut drawn);
     (
         files(dir),
-        screen(model, size.0, size.1),
+        drawn,
         model.focus,
         model.key_mode(),
         format!("{:?}", model.clip),
@@ -417,13 +412,16 @@ fn the_panels() -> Vec<Place> {
     ]
 }
 
-/// A model of `place` with `action` bound to `<F9>` in every mode.
-fn walked(place: &Place, action: Action) -> (TempDir, Model, Rc<Cell<usize>>) {
+/// Actions that have no default key, by mode.
+const UNBOUND: &str = "[normal]\nstop = [\"<F9>\"]\n\
+    more_rows = [\"<F7>\"]\nfewer_rows = [\"<F8>\"]\n[detail]\n\
+    cycle_sort = [\"<F10>\"]\n\
+    enter_visual = [\"<F11>\"]\nfocus_right = [\"<F12>\"]\n";
+
+/// A model of `place`, and the folder it is of.
+fn walked(place: &Place) -> (TempDir, Model, Rc<Cell<usize>>) {
     let (config, width, todo, first) = place.clone();
-    let toml = Mode::ALL.iter().fold(String::new(), |toml, mode| {
-        format!("{toml}[{}]\n{action} = [\"<F9>\"]\n", mode.as_str())
-    });
-    let dir = bound(todo, &toml);
+    let dir = bound(todo, UNBOUND);
     let opened = Rc::new(Cell::new(0));
     let runs = Rc::clone(&opened);
     let deps = Deps {
@@ -440,19 +438,18 @@ fn walked(place: &Place, action: Action) -> (TempDir, Model, Rc<Cell<usize>>) {
     (dir, model, opened)
 }
 
-/// Each action as its hint would show over `place`, pressed, with what it
-/// did. `None` for an action that has no key where the place is.
+/// Each action as its hint would show over `place`, pressed by its first
+/// key, with what it did. `None` for an action that has no key where the
+/// place is.
 fn walk(place: &Place, action: Action) -> Option<(bool, bool, bool)> {
-    let (dir, mut model, opened) = walked(place, action);
-    let mode = model.key_mode();
-    if !model.deps.keys.keys(mode, action).contains(&"<F9>") {
-        return None;
-    }
+    let (dir, mut model, opened) = walked(place);
+    let key =
+        (*model.deps.keys.keys(model.key_mode(), action).first()?).to_owned();
     let size = (place.1, 24);
     let is_dim = dim(model.answers()(action));
     model.message.put(None);
     let before = seen(dir.path(), &model, size, opened.get());
-    let cmds = keys(&mut model, "<F9>");
+    let cmds = keys(&mut model, &key);
     let said = model.message.text().is_some();
     model.message.put(None);
     let after = seen(dir.path(), &model, size, opened.get());
@@ -469,8 +466,8 @@ fn walk(place: &Place, action: Action) -> Option<(bool, bool, bool)> {
 }
 
 /// Lit on an empty list, and pressing shows nothing: `<Esc>` has a hint only
-/// while it clears a search.
-const LIT_AND_UNSEEN: [Action; 1] = [Action::ClearSearch];
+/// while a filter step can be taken back.
+const LIT_AND_UNSEEN: [Action; 1] = [Action::UndoFilter];
 
 /// Lit on an empty list, and pressing only says why not.
 const SAYS_WHY_NOT: [Action; 3] =
@@ -500,7 +497,7 @@ fn on_an_empty_list_a_key_is_dim_when_it_does_nothing() {
             }
         }
     }
-    assert!(pressed > 600, "{pressed}");
+    assert!(pressed > 720, "{pressed}");
     assert_eq!(wrong, Vec::<String>::new());
 }
 

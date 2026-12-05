@@ -26,7 +26,7 @@ c
 │ ┌ Help ────────────────────────────────────────────────────────────────────┐ │
 │ │completion                                                                │ │
 │ │  General                                                                 │ │
-│ │    <Tab> , <CR>  Accept the choice                                       │ │
+│ │    <Tab> , <CR> , <C-y>  Accept the choice                               │ │
 │ │picker                                                                    │ │
 │ │  General                                                                 │ │
 │ │    <CR>  Accept the choice                                               │ │

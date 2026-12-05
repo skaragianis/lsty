@@ -39,7 +39,7 @@ Fresh row
 │ │    zb  Put the cursor row at the bottom of the view                      │ │
 │ │    H  Go to the top row of the view                                      │ │
 │ │    M  Go to the middle row of the view                                   │ │
-│ └ 1-17 of 379 ─────────────────────────────────────────────────────────────┘ │
+│ └ 1-17 of 391 ─────────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                   9.9.9
@@ -67,4 +67,4 @@ Fresh row
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append           1|4  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today           1|4  9.9.9

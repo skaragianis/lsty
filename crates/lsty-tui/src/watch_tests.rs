@@ -260,7 +260,7 @@ fn failures_of_the_watch_are_worded_like_io_errors() {
 }
 
 #[test]
-fn an_overflow_of_the_queue_is_a_failure() {
+fn an_overflow_of_the_queue_is_a_change_and_an_error_a_failure() {
     let dir = workdir("");
     let found = start(dir.path()).found;
     let targets = Targets::of(&found);
@@ -269,10 +269,7 @@ fn an_overflow_of_the_queue_is_a_failure() {
     let overflow =
         Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
     forward(&targets, &sink, Ok(overflow));
-    assert_eq!(
-        rx.try_recv(),
-        Ok(Notice::Failed("queue or buffer overflow".to_owned()))
-    );
+    assert_eq!(rx.try_recv(), Ok(Notice::Changed));
     forward(&targets, &sink, Err(notify::Error::generic("boom")));
     assert_eq!(rx.try_recv(), Ok(Notice::Failed("boom".to_owned())));
 }

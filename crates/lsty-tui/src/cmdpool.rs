@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use lsty_cli::{inline_names, inline_options};
-use lsty_core::{case::lower, list::SortField, theme};
+use lsty_core::{case::lower, list::SortField, query::split_sigil, theme};
 
 use crate::{
     cmdline::{full_name, own_names},
@@ -35,8 +35,8 @@ impl Model {
         let command = lower(&command);
         if word.starts_with("--") {
             inline_options(&command).into()
-        } else if word.starts_with(['+', '@']) {
-            self.name_pool(word).into()
+        } else if let Some((kind, _)) = split_sigil(word) {
+            self.name_pool(kind).written.as_slice().into()
         } else if word.starts_with("file:") {
             self.file_pool(word).into()
         } else {
@@ -83,9 +83,12 @@ fn command_names() -> Vec<String> {
 /// The filter term under the cursor of the `:` line, when its command
 /// reads one there: a word that is no option, or the value of
 /// `--filter=`. `None` too after an open quote.
-pub(crate) fn filter_span(field: &Field) -> Option<(usize, usize)> {
-    let (from, to) = field.word_span();
-    let given = split_words(&field.slice(0, from))?;
+pub(crate) fn filter_span(
+    field: &Field,
+    skip: usize,
+) -> Option<(usize, usize)> {
+    let (from, to) = field.word_span_after(skip);
+    let given = split_words(&field.slice(skip, from))?;
     let command = lower(&full_name(given.first()?).ok()?);
     if !inline_options(&command).iter().any(|o| o == "--filter") {
         return None;

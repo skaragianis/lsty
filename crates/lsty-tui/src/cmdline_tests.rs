@@ -18,7 +18,6 @@ use crate::{
     output::Output,
     setform::{Form, OPTIONS, Op, parse},
     setshow::{duration_text, value_text},
-    sidebar::FILTERS,
     test_util::{
         SAMPLE, alone, deps, keys, press, screen, started, todo_of, workdir,
         workdir_model,
@@ -183,10 +182,10 @@ fn a_set_word_that_is_refused_changes_nothing() {
         "{}",
         status(&model)
     );
-    keys(&mut model, "<Esc>");
+    keys(&mut model, "<C-g>");
     line(&mut model, "set start_filter=Nope");
     assert!(above(&model).contains("start_filter: no filter \"Nope\""));
-    assert_eq!(model.panels[FILTERS].active.len(), 0);
+    assert!(model.derived_filter_entry().is_none());
 }
 
 #[test]
@@ -366,10 +365,10 @@ fn set_rebuilds_the_list_for_the_options_that_change_it() {
     assert!(status(&model).contains("(1 stale)"), "{}", status(&model));
     line(&mut model, "set start_filter=Doing");
     assert_eq!(model.rows.len(), 1);
-    assert_eq!(model.panels[FILTERS].active.len(), 1);
+    assert!(model.derived_filter_entry().is_some());
     line(&mut model, "set nostart_filter");
     assert_eq!(model.rows.len(), 3);
-    assert_eq!(model.panels[FILTERS].active.len(), 0);
+    assert!(model.derived_filter_entry().is_none());
 }
 
 #[test]
@@ -465,15 +464,19 @@ const POOLS: &[Pool] = &[
 fn the_line_completes_a_name_that_holds_the_typed_text() {
     let dir = workdir("(A) Call client +work @phone\nBuy milk +home\n");
     let mut model = started(deps(dir.path(), alone()));
-    press(&mut model, ":add +ork");
-    keys(&mut model, "<Tab>");
-    let text = model.line.as_ref().map(|l| l.field.text());
-    assert_eq!(text.as_deref(), Some("add +work"));
-    keys(&mut model, "<Esc>");
-    press(&mut model, ":theme ord");
-    keys(&mut model, "<Tab>");
-    let text = model.line.as_ref().map(|l| l.field.text());
-    assert_eq!(text.as_deref(), Some("theme nord"));
+    // The range of a recalled line is left alone.
+    for (typed, want) in [
+        ("add +ork", "add +work"),
+        ("theme ord", "theme nord"),
+        ("'<,'>add +ork", "'<,'>add +work"),
+        ("'<,'>arch", "'<,'>archive"),
+    ] {
+        press(&mut model, &format!(":{typed}"));
+        keys(&mut model, "<Tab>");
+        let text = model.line.as_ref().map(|l| l.field.text());
+        assert_eq!(text.as_deref(), Some(want), "{typed}");
+        keys(&mut model, "<Esc>");
+    }
 }
 
 #[test]

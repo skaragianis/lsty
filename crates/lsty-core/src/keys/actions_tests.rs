@@ -99,7 +99,8 @@ fn want_kind(action: Action) -> Kind {
         Action::GoViewBottom,
     ];
     const MOVE: &[Action] = &[Action::MoveTaskDown, Action::MoveTaskUp];
-    const OWN: &[Action] = &[Action::Repeat, Action::OpenLink];
+    const OWN: &[Action] =
+        &[Action::Repeat, Action::OpenLink, Action::JumpBack];
     let table = [
         (JUMP, Kind::Jump),
         (MOVE, Kind::Move),

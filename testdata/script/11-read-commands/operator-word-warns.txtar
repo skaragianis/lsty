@@ -1,6 +1,6 @@
 env TODO_FILE=$WORK/todo.txt
 exec lsty ls +work or +home --no-config
-stdout '^-- 0 of 2 shown$'
+stdout '^-- 0 of 2 tasks shown$'
 stdout '^filter: "or" is read as a word; use a\|b for either, --filter -a for not$'
 exec lsty ls --filter 'Not +work' --json --no-config
 stdout '"tasks":\[\],"messages":\["filter: \\"Not\\" is read as a word; use --filter -a for not"\]'

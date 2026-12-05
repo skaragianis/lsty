@@ -12,8 +12,8 @@ use lsty_core::{
     case::lower,
     errs::{self, Nr, Source},
     list::{Snapshot, Task, TaskId},
-    query::is_upper,
-    todotxt::{FileLink, Kind, Line},
+    query::{is_upper, split_sigil, write_name},
+    todotxt::{FileLink, Kind, Line, sigil},
 };
 
 use crate::{
@@ -43,12 +43,34 @@ struct Open {
     tail: String,
 }
 
+/// The projects or the contexts, each once, sigil and all: as a task's
+/// text writes them, and as a filter term spells them, quoted when the
+/// plain form would not read back as the name.
+#[derive(Debug)]
+pub(crate) struct Names {
+    pub(crate) written: Vec<String>,
+    pub(crate) spelled: Vec<String>,
+}
+
+impl Names {
+    fn of(kind: Kind, names: &BTreeSet<&[u8]>) -> Self {
+        let sigil = sigil(kind);
+        Self {
+            written: names
+                .iter()
+                .map(|n| format!("{sigil}{}", errs::lossy(n)))
+                .collect(),
+            spelled: names.iter().map(|n| write_name(kind, n)).collect(),
+        }
+    }
+}
+
 /// What the candidates are made of, for one reading and one day.
 #[derive(Debug)]
 pub(crate) struct Sources {
     serial: u32,
-    projects: Vec<String>,
-    contexts: Vec<String>,
+    projects: Names,
+    contexts: Names,
     open: Vec<Open>,
 }
 
@@ -59,19 +81,26 @@ impl Sources {
         let mut open = Vec::new();
         for task in snap.tasks() {
             let line = snap.line(task);
-            projects.extend(tokens_of(line, Kind::Project));
-            contexts.extend(tokens_of(line, Kind::Context));
+            projects.extend(names_of(line, Kind::Project));
+            contexts.extend(names_of(line, Kind::Context));
             if task.source() == Source::Todo && task.is_open() {
                 open.push(open_task(snap, task, line, today));
             }
         }
         Self {
             serial: snap.serial(),
-            projects: projects.into_iter().map(errs::lossy).collect(),
-            contexts: contexts.into_iter().map(errs::lossy).collect(),
+            projects: Names::of(Kind::Project, &projects),
+            contexts: Names::of(Kind::Context, &contexts),
             open,
         }
     }
+}
+
+/// The names of the projects or contexts of the line, without sigil.
+fn names_of(line: &Line, kind: Kind) -> impl Iterator<Item = &[u8]> {
+    line.tokens()
+        .filter(move |t| t.kind == kind)
+        .map(|t| t.value)
 }
 
 /// The tokens of `kind` of the line, as written.
@@ -134,8 +163,8 @@ impl Model {
         if let Some(typed) = word.strip_prefix("file:") {
             return self.file_candidates(typed);
         }
-        if word.starts_with(['+', '@']) {
-            return self.name_candidates(word);
+        if let Some((kind, _)) = split_sigil(word) {
+            return self.name_candidates(kind, word);
         }
         if word.chars().count() >= MIN_KEY_WORD && !word.contains(':') {
             return key_candidates(word);
@@ -145,24 +174,25 @@ impl Model {
 
     /// The projects or the contexts that match `word`, sigil and all:
     /// those that start with it, then those with a part that does, then
-    /// those that hold it.
-    fn name_candidates(&mut self, word: &str) -> Vec<Candidate> {
-        matching(self.name_pool(word), word)
+    /// those that hold it. Inserted as written: task text never quotes
+    /// a name.
+    fn name_candidates(&mut self, kind: Kind, word: &str) -> Vec<Candidate> {
+        matching(&self.name_pool(kind).written, word)
             .into_iter()
             .map(Candidate::plain)
             .collect()
     }
 
-    /// The projects (for a word starting with `+`) or the contexts of
-    /// both files, as written, each once.
-    pub(crate) fn name_pool(&mut self, word: &str) -> &[String] {
+    /// The projects or the contexts of both files, each once.
+    pub(crate) fn name_pool(&mut self, kind: Kind) -> &Names {
+        static NONE: Names = Names {
+            written: Vec::new(),
+            spelled: Vec::new(),
+        };
         self.refresh_sources();
-        self.sources.as_ref().map_or_default(|s| {
-            if word.starts_with('+') {
-                s.projects.as_slice()
-            } else {
-                s.contexts.as_slice()
-            }
+        self.sources.as_ref().map_or(&NONE, |s| match kind {
+            Kind::Context => &s.contexts,
+            Kind::Project | Kind::Word | Kind::Tag => &s.projects,
         })
     }
 

@@ -26,16 +26,16 @@ Done task
 │ │    H  Go to the top row of the view                                      │ │
 │ │    M  Go to the middle row of the view                                   │ │
 │ │    L  Go to the bottom row of the view                                   │ │
+│ │    <C-o>  Go back to the task the cursor was on before the last jump     │ │
 │ │  Editing                                                                 │ │
 │ │    i , <F2>  Edit at the description                                     │ │
 │ │    a , A , <CR>  Edit at the end of the line, before an id that ends it  │ │
 │ │    I  Edit at the priority                                               │ │
 │ │    cc , S  Replace the description                                       │ │
-│ │    o  Add a task below                                                   │ │
+│ │    n , o  Add a task below                                               │ │
 │ │    O  Add a task above                                                   │ │
 │ │    go  Add a task below that waits for this one                          │ │
-│ │    gO  Add a task above that this one waits for                          │ │
-│ └ 11-27 of 379 ────────────────────────────────────────────────────────────┘ │
+│ └ 11-27 of 391 ────────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                   9.9.9
@@ -43,24 +43,24 @@ Done task
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
 │  1   (A) Call client +work                                                   │
 │ ┌ Help ────────────────────────────────────────────────────────────────────┐ │
+│ │    <C-o>  Go back to the task the cursor was on before the last jump     │ │
 │ │  Editing                                                                 │ │
 │ │    i , <F2>  Edit at the description                                     │ │
 │ │    a , A , <CR>  Edit at the end of the line, before an id that ends it  │ │
 │ │    I  Edit at the priority                                               │ │
 │ │    cc , S  Replace the description                                       │ │
-│ │    o  Add a task below                                                   │ │
+│ │    n , o  Add a task below                                               │ │
 │ │    O  Add a task above                                                   │ │
 │ │    go  Add a task below that waits for this one                          │ │
 │ │    gO  Add a task above that this one waits for                          │ │
 │ │  Tasks                                                                   │ │
 │ │    t  Start or stop a task                                               │ │
 │ │    T  Mark a task won't do                                               │ │
-│ │    x , <Space>  Complete or reopen a task                                │ │
+│ │    x  Complete or reopen a task                                          │ │
 │ │    dd , <Del>  Delete a task                                             │ │
-│ │    yy  Copy a task                                                       │ │
+│ │    yy , Y  Copy a task                                                   │ │
 │ │    p  Paste below the cursor                                             │ │
-│ │    P  Paste above the cursor                                             │ │
-│ └ 19-35 of 379 ────────────────────────────────────────────────────────────┘ │
+│ └ 19-35 of 391 ────────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                   9.9.9
@@ -76,16 +76,16 @@ Done task
 │ │    H  Go to the top row of the view                                      │ │
 │ │    M  Go to the middle row of the view                                   │ │
 │ │    L  Go to the bottom row of the view                                   │ │
+│ │    <C-o>  Go back to the task the cursor was on before the last jump     │ │
 │ │  Editing                                                                 │ │
 │ │    i , <F2>  Edit at the description                                     │ │
 │ │    a , A , <CR>  Edit at the end of the line, before an id that ends it  │ │
 │ │    I  Edit at the priority                                               │ │
 │ │    cc , S  Replace the description                                       │ │
-│ │    o  Add a task below                                                   │ │
+│ │    n , o  Add a task below                                               │ │
 │ │    O  Add a task above                                                   │ │
 │ │    go  Add a task below that waits for this one                          │ │
-│ │    gO  Add a task above that this one waits for                          │ │
-│ └ 11-27 of 379 ────────────────────────────────────────────────────────────┘ │
+│ └ 11-27 of 391 ────────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                   9.9.9

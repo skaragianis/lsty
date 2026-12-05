@@ -68,7 +68,7 @@ fn repeat_keeps_the_count_of_the_change() {
         .concat();
     let rows = [
         ("2ddj.", "\n\nC\n\n\n"),
-        ("gPj2.jj.", "(A) A\n(A) B\n(A) C\n(A) D\n(A) E\n"),
+        ("<C-x>j2.jj.", "(A) A\n(A) B\n(A) C\n(A) D\n(A) E\n"),
         ("J2.gg.", "C\nD\nB\nA\nE\n"),
         ("VjJ<Esc>gg3.gg.", "B\nD\nC\nA\nE\n"),
         ("gd2026-10-02<CR>j2.j.", &dated),
@@ -118,7 +118,7 @@ fn nothing_to_undo_or_redo() {
     assert_eq!(model.message.text(), Some("nothing to undo"));
     press(&mut model, "xu");
     assert_eq!(kept(&model), (0, 1));
-    press(&mut model, "gp");
+    keys(&mut model, "<C-a>");
     assert_eq!(kept(&model), (1, 0));
     keys(&mut model, "<C-r>");
     assert_eq!(todo_of(dir.path()), "(D) A\nB\nC\nD\nE\n");
@@ -135,9 +135,11 @@ fn a_busy_lock_keeps_the_record_and_a_changed_line_drops_it() {
     let (dir, mut model) = workdir_model(LIST, config);
     press(&mut model, "x");
     let mut held = held_lock(dir.path());
-    keys(&mut model, ":undo<CR>");
+    // From VISUAL too: the step did not run, so the selection stays.
+    keys(&mut model, "V:<C-u>undo<CR>");
     assert_eq!(kept(&model), (1, 0));
     assert!(model.line.is_some(), "the line stays to try again");
+    assert!(model.visual.is_some(), "the selection stays");
     held.release().unwrap_or_else(|e| panic!("{}", e.message()));
     fs::write(dir.path().join("todo.txt"), "x 2026-09-29 A +t\nB\n")
         .unwrap_or_else(|e| panic!("{e}"));
@@ -444,7 +446,7 @@ fn undo_and_redo_put_the_cursor_on_the_changed_task() {
             "jVjjxGu<C-r>",
             &format!("{done} B"),
         ),
-        ("undo of a priority", LIST, "jjgpGu", "C"),
+        ("undo of a priority", LIST, "jj<C-a>Gu", "C"),
         ("undo of an add", LIST, "jjoN<CR>Gu", "D"),
         (
             "redo of an add",

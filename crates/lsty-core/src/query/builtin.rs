@@ -1,7 +1,8 @@
-use super::model::{Alt, Field, Op, Query, StateTest, Term, Test, When};
+use super::model::{Query, Term, Test};
 
-/// The narrowing filter that the doing count of the status line selects.
-pub const DOING: &str = "Doing";
+/// The text of the built-in `Doing` filter, which a click on the doing
+/// count of the status line sets.
+pub const DOING_FILTER: &str = "is:doing";
 
 /// Whether a term of names excludes them, and the names.
 pub type Names<'a> = (bool, Vec<&'a [u8]>);
@@ -9,15 +10,19 @@ pub type Names<'a> = (bool, Vec<&'a [u8]>);
 impl Query {
     /// The narrowing filters, in the order the Filters panel lists them:
     /// `Today`, `Overdue`, `Upcoming`, `Doing`, `Waiting`, `No project` and
-    /// `Won't do`. `upcoming_days` is how far `Upcoming` looks ahead.
+    /// `Won't do`, each with the filter text it stands for. `upcoming_days`
+    /// (1 to 9999) is how far `Upcoming` looks ahead.
     #[must_use]
-    pub fn builtins(upcoming_days: u64) -> [(&'static str, Self); 7] {
-        let text = |text| Self::parse(text).unwrap_or_default();
+    pub fn builtins(upcoming_days: u64) -> [(&'static str, String); 7] {
+        let text = |text: &str| text.to_owned();
         [
             ("Today", text("due:today|completed:today")),
             ("Overdue", text("is:overdue")),
-            ("Upcoming", upcoming(upcoming_days)),
-            (DOING, text("is:doing")),
+            (
+                "Upcoming",
+                format!("due:>=today due:<=+{upcoming_days}d is:open"),
+            ),
+            ("Doing", text(DOING_FILTER)),
             ("Waiting", text("is:blocked")),
             ("No project", text("-+")),
             ("Won't do", text("is:wontdo")),
@@ -66,30 +71,4 @@ impl Query {
         let names = names.collect::<Option<_>>()?;
         Some((term.negated, names))
     }
-
-    fn single(alt: Alt) -> Self {
-        Self {
-            terms: vec![Term {
-                negated: false,
-                alts: vec![alt],
-            }],
-            warnings: Vec::new(),
-        }
-    }
-}
-
-/// `due:>=today due:<=+<days>d is:open`, for any number of days.
-fn upcoming(days: u64) -> Query {
-    let due = |op, when| {
-        Query::single(Alt::new(Test::Date {
-            field: Field::Due,
-            op,
-            when,
-        }))
-    };
-    Query::and([
-        due(Op::Ge, When::DaysAhead(0)),
-        due(Op::Le, When::DaysAhead(days)),
-        Query::single(Alt::new(Test::State(StateTest::Open))),
-    ])
 }

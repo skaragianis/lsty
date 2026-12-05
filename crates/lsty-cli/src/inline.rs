@@ -6,7 +6,7 @@ use std::{collections::HashMap, io::BufRead, path::Path};
 
 use lsty_core::{
     errs::{Code, Error, Field, Nr, Result, Source, quote},
-    ops::{self, Actor, Outcome},
+    ops::{self, Actor, Outcome, Target},
 };
 
 use crate::{
@@ -36,6 +36,17 @@ const REFUSED: [Opt; 11] = [
 /// The place each task a caller shows has in its list, by its line: what
 /// its numbers mean, in place of file lines.
 pub type Places = HashMap<(Source, Nr), usize>;
+
+/// What the caller shows.
+#[derive(Debug, Default)]
+pub struct Shown<'a> {
+    /// The place of each task.
+    pub places: Places,
+    /// The tasks it selected, never none of them: a command that takes
+    /// tasks acts on these alone, and a command that takes none refuses
+    /// them.
+    pub tasks: Option<&'a [Target]>,
+}
 
 /// What a command run inline did.
 #[derive(Debug)]
@@ -84,10 +95,16 @@ pub fn inline_options(name: &str) -> Vec<String> {
         .collect()
 }
 
+/// The refusal of selected tasks by a command that takes none.
+pub fn takes_no_tasks(name: &str) -> Error {
+    Error::new(Code::Usage, format!("{name} takes no selected tasks"))
+}
+
 /// Runs the command given as `words` as the human, with the files, the
 /// configuration, the clock and the way to wait for the lock of `env`.
 /// It prints nothing. A bare number it is given is the place of a task in
-/// `places`, and the tasks it shows are numbered by their place.
+/// `shown.places`, and the tasks it shows are numbered by their place. The
+/// `shown.tasks` are the only tasks of a command that takes tasks.
 ///
 /// # Errors
 ///
@@ -97,7 +114,7 @@ pub fn run_inline(
     env: &ops::Env<'_>,
     home: Option<&Path>,
     words: &[String],
-    places: &Places,
+    shown: &Shown<'_>,
 ) -> Result<Inline> {
     let (parsed, parsing) = parse::parse(words);
     refuse_options(&parsed.opts)?;
@@ -106,6 +123,11 @@ pub fn run_inline(
         return Err(unknown_first(&parsed.args));
     };
     identity::refuse_start(&parsed.opts)?;
+    match shown.tasks {
+        Some([]) => return Err(parse::needs()),
+        Some(_) if !command.tasks => return Err(takes_no_tasks(command.name)),
+        _ => {}
+    }
     let call = Call {
         command,
         home,
@@ -115,7 +137,8 @@ pub fn run_inline(
             ..env.clone()
         },
         paint: Painter::off(),
-        places: Some(places),
+        places: Some(&shown.places),
+        tasks: shown.tasks,
         quiet: false,
     };
     let result = match command.handler {

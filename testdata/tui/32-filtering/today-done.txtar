@@ -18,7 +18,7 @@ Plan offsite due:2026-10-03
 -- done.txt --
 x 2026-09-29 Archived job
 -- shown --
-┌[3]─Projects─┐┌[1]─Today──────────────────────────────────────────────────────────────────────────┐
+┌[3]─Projects─┐┌[1]─due:today|completed:today──────────────────────────────────────────────────────┐
 │             ││  1   Call client                                                            today │
 │             ││  1 ✓ Ship parcel                                                                  │
 │             ││                                                                                   │
@@ -39,9 +39,9 @@ x 2026-09-29 Archived job
 │ No project  ││ state  todo                                                                       │
 │ Won't do    ││ …                                                                                 │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo            1|2  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            1|2  9.9.9
 -- hidden --
-┌[3]─Projects─┐┌[1]─Today──────────────────────────────────────────────────────────────────────────┐
+┌[3]─Projects─┐┌[1]─due:today|completed:today──────────────────────────────────────────────────────┐
 │             ││  1   Call client                                                            today │
 │             ││                                                                                   │
 │             ││                                                                                   │

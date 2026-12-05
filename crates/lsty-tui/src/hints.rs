@@ -18,17 +18,15 @@ use crate::{
 pub(crate) fn defaults(mode: Mode) -> &'static [Action] {
     match mode {
         Mode::Normal => &[
-            Action::ClearSearch,
+            Action::InsertBelow,
             Action::ToggleComplete,
             Action::ToggleStart,
             Action::Wontdo,
-            Action::InsertBelow,
-            Action::EditAppend,
+            Action::DueToday,
             Action::Delete,
             Action::Undo,
             Action::Search,
             Action::Help,
-            Action::DueToday,
         ],
         Mode::Visual => &[
             Action::ToggleComplete,

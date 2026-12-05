@@ -33,7 +33,7 @@ x 2026-09-01 Decided wontdo:true
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  Plain is done — x reopens it  sort(manual)  x reopen  o new  a append  dd delete     2|3  9.9.9
+ N  Plain is done — x reopens it  sort(manual)  n new  x reopen  gD today  dd delete     2|3  9.9.9
 -- wontdo-refused --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  2   Open                                                                                        │
@@ -44,7 +44,7 @@ x 2026-09-01 Decided wontdo:true
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  Decided is done — x reopens it  sort(manual)  x reopen  o new  a append  dd delete   3|3  9.9.9
+ N  Decided is done — x reopens it  sort(manual)  n new  x reopen  gD today  dd delete   3|3  9.9.9
 -- count-refused --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   Open                                                                                        │
@@ -55,7 +55,7 @@ x 2026-09-01 Decided wontdo:true
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  all are done — x reopens them  sort(manual)  x reopen  o new  a append  dd delete    2|3  9.9.9
+ N  all are done — x reopens them  sort(manual)  n new  x reopen  gD today  dd delete    2|3  9.9.9
 -- selection-refused --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  2   Open                                                                                        │
@@ -92,7 +92,7 @@ x 2026-09-01 Decided wontdo:true
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  nothing to undo  sort(manual)  x reopen  o new  a append  dd delete  u undo          2|3  9.9.9
+ N  nothing to undo  sort(manual)  n new  x reopen  gD today  dd delete  u undo          2|3  9.9.9
 -- repeat-refused --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ▷ Open                                                                                     0m │
@@ -103,7 +103,7 @@ x 2026-09-01 Decided wontdo:true
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  Plain is done — x reopens it  sort(manual)  ▶ 1 in doing  x reopen  o new            2|3  9.9.9
+ N  Plain is done — x reopens it  sort(manual)  ▶ 1 doing  n new  x reopen  gD today     2|3  9.9.9
 -- started-file --
 Open started:2026-09-29T0900Z
 x 2026-09-01 Plain

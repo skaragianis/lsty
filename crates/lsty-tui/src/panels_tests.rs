@@ -7,6 +7,7 @@ use lsty_core::{
         Filter,
     },
     errs::Source,
+    keys::Action,
     theme::Slot,
 };
 use ratatui::{
@@ -18,6 +19,7 @@ use tempfile::TempDir;
 
 use crate::{
     focus::Focus,
+    hints::dim,
     hit::Kind,
     layout::Size,
     model::Model,
@@ -153,19 +155,132 @@ fn a_top_level_leaf_does_not_fold() {
     assert_eq!(m.panels[2].cursor, 0);
 }
 
+/// A key press, the focus it leaves, the message it leaves (`None` for
+/// unchecked) and why, walked over one model in sequence.
+type FocusStep = (&'static str, Focus, Option<&'static str>, &'static str);
+const FOCUS_STEPS: &[FocusStep] = &[
+    (
+        "<C-w>p",
+        Focus::List,
+        Some("no box to go back to"),
+        "nothing to go back to yet",
+    ),
+    ("<C-w>j", Focus::List, None, "nothing below the list"),
+    (
+        "<S-Tab>",
+        Focus::Filters,
+        None,
+        "<S-Tab> reaches the last panel",
+    ),
+    ("<C-w>j", Focus::Filters, None, "the last panel stays"),
+    (
+        "<C-w>k<C-w>k<C-w>k",
+        Focus::Projects,
+        None,
+        "k three times stops at the top",
+    ),
+    ("<C-w>l", Focus::List, None, "l returns to the list"),
+    ("<C-w>w", Focus::Detail, None, "<C-w>w is <Tab>"),
+    ("<C-w>W<C-w>W", Focus::Filters, None, "<C-w>W is <S-Tab>"),
+    ("<C-w>p", Focus::List, None, "back to the box last focused"),
+    ("<C-w>p", Focus::Filters, None, "and back again"),
+    (
+        "<C-w>1zs<C-w>p",
+        Focus::List,
+        None,
+        "a box hidden since counts as none",
+    ),
+    (
+        "<C-w>3zs<C-w>p",
+        Focus::List,
+        Some("no box to go back to"),
+        "a box hidden since is refused",
+    ),
+    (
+        "<C-w>wzizi<C-w>p",
+        Focus::List,
+        Some("no box to go back to"),
+        "the detail panel is hidden: the one the list took the focus from",
+    ),
+    (
+        "zi<C-w>p",
+        Focus::Detail,
+        None,
+        "back to it once it is shown again",
+    ),
+];
+
 #[test]
-fn focus_moves_in_both_directions_and_the_sidebar_follows() {
+fn focus_moves_in_both_directions_and_back_to_the_last_one() {
     let (_dir, mut m) = model(plain(), (130, 30), LIST);
-    keys(&mut m, "<C-w>j");
-    assert_eq!(m.focus, Focus::List, "nothing below the list");
-    keys(&mut m, "<S-Tab>");
-    assert_eq!(m.focus, Focus::Filters);
-    keys(&mut m, "<C-w>j");
-    assert_eq!(m.focus, Focus::Filters, "the last panel stays");
-    keys(&mut m, "<C-w>k<C-w>k<C-w>k");
-    assert_eq!(m.focus, Focus::Projects);
-    keys(&mut m, "<C-w>l");
-    assert_eq!(m.focus, Focus::List);
+    for (step, want, message, why) in FOCUS_STEPS {
+        keys(&mut m, step);
+        assert_eq!(m.focus, *want, "{why}");
+        if let Some(text) = message {
+            assert_eq!(m.message.text(), Some(*text), "{why}");
+        }
+    }
+}
+
+/// What a `<C-w>o` scenario leaves: the focus, whether the sidebar is
+/// shown, where the detail panel is drawn and whether `<C-w>o` is lit.
+type Want = (Focus, bool, char, bool);
+type WindowOnlyCase = (&'static str, (u16, u16), &'static str, Want);
+const WINDOW_ONLY_CASES: &[WindowOnlyCase] = &[
+    (
+        "only the list is left",
+        (130, 30),
+        "zi<C-w>3<C-w>o",
+        (Focus::List, false, '-', true),
+    ),
+    (
+        "back to what it hid, in the same place",
+        (130, 30),
+        "zi<C-w>3<C-w>o<C-w>o",
+        (Focus::List, true, 'B', true),
+    ),
+    (
+        "only what it hid: the detail panel was already hidden",
+        (130, 30),
+        "zizi<C-w>o<C-w>o",
+        (Focus::List, true, '-', true),
+    ),
+    (
+        "the overlay sidebar comes back as an overlay, not docked",
+        (70, 24),
+        "<C-w>3<C-w>o<C-w>o",
+        (Focus::List, true, 'B', true),
+    ),
+    (
+        "only what it hid: the sidebar stays off as it was before",
+        (130, 30),
+        "zs<C-w>o<C-w>o",
+        (Focus::List, false, 'R', true),
+    ),
+    (
+        "zs made <C-w>o forget: a fresh hide, not the old restore",
+        (130, 30),
+        "<C-w>ozs<C-w>o",
+        (Focus::List, false, '-', true),
+    ),
+    (
+        "zi made <C-w>o forget: a fresh hide, not the old restore",
+        (130, 30),
+        "<C-w>ozi<C-w>o",
+        (Focus::List, false, '-', true),
+    ),
+];
+
+#[test]
+fn c_w_o_keeps_or_restores_only_what_it_hid() {
+    for (why, size, steps, (focus, sidebar, place, lit)) in WINDOW_ONLY_CASES {
+        let (_dir, mut m) = model(plain(), *size, LIST);
+        keys(&mut m, steps);
+        assert_eq!(m.focus, *focus, "{why}");
+        assert_eq!(m.sidebar_shown(), *sidebar, "{why}");
+        assert_eq!(place_letter(&m), *place, "{why}");
+        assert_eq!(!dim(m.answers()(Action::ToggleWindowOnly)), *lit, "{why}");
+    }
 }
 
 #[test]
@@ -177,10 +292,19 @@ fn an_overlay_opened_by_focus_closes_with_the_focus() {
     keys(&mut m, "<C-w>5<Tab>");
     assert_eq!(m.focus, Focus::List);
     assert!(!m.sidebar_shown());
-    keys(&mut m, "gs");
+    keys(&mut m, "zs");
     assert!(m.overlay);
     m.update(Msg::Resize(100, 24));
     assert!(!m.overlay && m.docked(), "docked once there is room");
+}
+
+#[test]
+fn gi_and_gs_leave_the_layout_as_it_is() {
+    let (_dir, mut m) = model(plain(), (130, 30), LIST);
+    let (place, sidebar) = (place_letter(&m), m.sidebar_shown());
+    keys(&mut m, "gigs");
+    assert_eq!(place_letter(&m), place);
+    assert_eq!(m.sidebar_shown(), sidebar);
 }
 
 #[test]
@@ -324,7 +448,7 @@ fn place_letter(m: &Model) -> char {
 }
 
 /// (what, `detail_position`, size, steps, the place at the start and
-/// after each step): a step is a `gi` (`None`) or a resize
+/// after each step): a step is a `zi` (`None`) or a resize
 type Place = (
     &'static str,
     DetailPosition,
@@ -332,36 +456,36 @@ type Place = (
     &'static [Option<(u16, u16)>],
     &'static str,
 );
-const GI: Option<(u16, u16)> = None;
+const ZI: Option<(u16, u16)> = None;
 const NARROW: Option<(u16, u16)> = Some((100, 30));
 const WIDE: Option<(u16, u16)> = Some((130, 30));
 const TINY: Option<(u16, u16)> = Some((60, 6));
 const PLACES: [Place; 11] = [
-    ("wide", Right, (130, 30), &[GI; 4], "RB-RB"),
+    ("wide", Right, (130, 30), &[ZI; 4], "RB-RB"),
     (
         "narrow: right is skipped",
         Right,
         (100, 30),
-        &[GI; 4],
+        &[ZI; 4],
         "B-B-B",
     ),
-    ("too short for any place", Right, (60, 6), &[GI; 4], "-----"),
+    ("too short for any place", Right, (60, 6), &[ZI; 4], "-----"),
     (
         "too short for below, right first",
         Right,
         (130, 6),
-        &[GI; 4],
+        &[ZI; 4],
         "R-R-R",
     ),
     (
         "too short for below, bottom first",
         Bottom,
         (130, 6),
-        &[GI; 4],
+        &[ZI; 4],
         "-R-R-",
     ),
-    ("bottom first, wide", Bottom, (130, 30), &[GI; 4], "BR-BR"),
-    ("bottom first, narrow", Bottom, (100, 30), &[GI; 4], "B-B-B"),
+    ("bottom first, wide", Bottom, (130, 30), &[ZI; 4], "BR-BR"),
+    ("bottom first, narrow", Bottom, (100, 30), &[ZI; 4], "B-B-B"),
     (
         "right falls to below and back",
         Right,
@@ -373,7 +497,7 @@ const PLACES: [Place; 11] = [
         "below stays below",
         Right,
         (130, 30),
-        &[GI, NARROW, WIDE, TINY],
+        &[ZI, NARROW, WIDE, TINY],
         "RBBB-",
     ),
     (
@@ -387,13 +511,13 @@ const PLACES: [Place; 11] = [
         "chosen right falls to below",
         Bottom,
         (130, 30),
-        &[GI, NARROW, WIDE, TINY],
+        &[ZI, NARROW, WIDE, TINY],
         "BRBR-",
     ),
 ];
 
 #[test]
-fn gi_cycles_the_detail_panel_and_a_resize_keeps_the_place_while_it_fits() {
+fn zi_cycles_the_detail_panel_and_a_resize_keeps_the_place_while_it_fits() {
     for (what, position, size, steps, want) in PLACES {
         let config = Config {
             detail_position: position,
@@ -405,7 +529,7 @@ fn gi_cycles_the_detail_panel_and_a_resize_keeps_the_place_while_it_fits() {
         for step in steps {
             match step {
                 None => {
-                    keys(&mut m, "gi");
+                    keys(&mut m, "zi");
                 }
                 Some((w, h)) => {
                     m.update(Msg::Resize(*w, *h));
@@ -425,7 +549,7 @@ fn gi_cycles_the_detail_panel_and_a_resize_keeps_the_place_while_it_fits() {
     fs::write(themes.join("mine.toml"), theme)
         .unwrap_or_else(|e| panic!("{e}"));
     m.show_theme("mine");
-    keys(&mut m, "<C-w>2gi");
+    keys(&mut m, "<C-w>2zi");
     assert_eq!(m.focus, Focus::Detail);
     let mut buf = Buffer::empty(Rect::new(0, 0, 130, 20));
     m.draw(&mut buf);
@@ -481,8 +605,8 @@ fn the_detail_panel_acts_on_the_task_shown_as_the_list_does() {
         "dd",
         "J",
         "K",
-        "gp",
-        "gP",
+        "<C-a>",
+        "<C-x>",
         "gd2026-10-05<CR>",
         "gtk:v<CR>",
         "gTdue:2026-10-01<CR>",
@@ -633,7 +757,7 @@ fn the_overlay_closes_when_the_detail_panel_takes_the_focus() {
 /// The metadata lines, their white space squeezed.
 fn fields(m: &Model) -> Vec<String> {
     let doc = m.detail_doc(40, 20);
-    doc.lines[doc.desc + 1..]
+    doc.lines[doc.places.len() + 1..]
         .iter()
         .map(|l| {
             let line: String = l.iter().map(|s| s.text.as_ref()).collect();
@@ -783,6 +907,10 @@ fn gone_cases() -> Vec<(&'static str, Gone)> {
         ("done hidden", (hidden_done, one, "x", &["{s}solo 0/1"])),
         ("archive", (auto, one, "x", &[])),
         ("add", sole("B keep\n", "oC {s}solo<CR>", &["{s}solo 1/1"])),
+        (
+            "typed, then added",
+            sole("B keep\n", "/{s}solo<CR>oC {s}solo<CR>", &["={s}solo 1/1"]),
+        ),
         ("undo add", sole("B keep\n", "oC {s}solo<CR>u", &[])),
         ("undo delete", sole(one, "ddu", &["{s}solo 1/1"])),
         ("redo delete", sole(one, "ddu<C-r>", &[])),
@@ -814,14 +942,19 @@ fn a_name_with_no_use_left_leaves_its_panel() {
     }
 }
 
-// Another program rewriting the file.
+// Another program rewriting the file. The gone name leaves the filter
+// text, and the rest of the text stays in the order it was typed.
 #[test]
 fn a_rewrite_that_drops_the_last_use_drops_the_name() {
-    let (dir, mut m) = model(plain(), (130, 30), "A +solo @solo\n");
-    fs::write(dir.path().join("todo.txt"), "B keep\n")
+    let (dir, mut m) =
+        model(plain(), (130, 30), "A +solo @solo\nB +a +c @b\n");
+    keys(&mut m, "/+c @b due:today +a|+solo<CR>");
+    fs::write(dir.path().join("todo.txt"), "B +a +c @b\n")
         .unwrap_or_else(|e| panic!("{e}"));
     reload(&mut m);
-    assert!(shown(&m, 0).is_empty() && shown(&m, 1).is_empty());
+    assert_eq!(shown(&m, 0), ["&+a 1/1", "=+c 1/1"]);
+    assert_eq!(shown(&m, 1), ["=@b 1/1"]);
+    assert_eq!(m.search.text(), "+c @b due:today +a");
 }
 
 /// Clicks the show switch whose row of the screen holds `word`.

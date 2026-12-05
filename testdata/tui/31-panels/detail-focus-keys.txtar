@@ -6,7 +6,7 @@ keys <C-w>2 <C-w>5
 frame filters
 keys <C-w>l
 frame list
-keys <C-w>2 gi gi
+keys <C-w>2 zi zi
 frame detail-hidden
 -- todo.txt --
 Read docs file:a.md +home @phone
@@ -56,7 +56,7 @@ a
 │ Today       ││                                                                          ││                                     │
 │ Overdue     ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo  / search  ? help  gD today              1|1  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help                        1|1  9.9.9
 -- detail-hidden --
 ┌[3]─Projects─┐┌[1]─"~/todo.txt"─────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ +home    1/1││  1   Read docs file:a.md +home @phone                                                                           │
@@ -71,4 +71,4 @@ a
 │ Today       ││                                                                                                                 │
 │ Overdue     ││                                                                                                                 │
 └─────────────┘└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo  / search  ? help  gD today              1|1  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help                        1|1  9.9.9

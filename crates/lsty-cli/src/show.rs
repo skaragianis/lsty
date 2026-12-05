@@ -6,16 +6,15 @@ use lsty_core::{
     errs::Result,
     links::{Link, LinkedFile, links},
     list::{Snapshot, State, Task, TaskId},
-    ops::resolve,
+    ops::{Landing, Target, resolve},
     todotxt::{Kind, is_structural},
 };
 
 use crate::{
     commands::Call,
     output::{Field, Output},
-    parse::{Hide, Opt, needs},
+    parse::{Hide, Opt},
     read::{Numbers, list_line, text_lines},
-    reflist::ref_list,
     task_json::rec_text,
 };
 
@@ -23,20 +22,18 @@ use crate::{
 /// the warnings, with a blank line between them; a reference that fails
 /// shows nothing.
 pub(crate) fn show(call: &Call<'_>) -> Result<Output> {
-    let mut targets = ref_list(&call.parsed.args)?;
-    if targets.is_empty() {
-        return Err(needs());
-    }
-    call.bind(&mut targets)?;
+    let targets = call.refs(&call.parsed.args)?;
     let snap = call.load()?;
     let numbers = call.numbers(&snap);
-    let mut tasks: Vec<&Task> = Vec::new();
-    for target in &targets {
-        let task = resolve(&snap, target)?;
-        if !tasks.iter().any(|t| t.task_id() == task.task_id()) {
-            tasks.push(task);
+    let landing = call.ops.aim.map(|from| Landing::of(from, &snap));
+    let tasks = match named(&snap, landing.as_ref(), &targets) {
+        Ok(tasks) => tasks,
+        Err(e) => {
+            // What is there now is what the error names.
+            call.ops.give_back(snap);
+            return Err(e);
         }
-    }
+    };
     let messages = snap.warnings_for(tasks.iter().copied());
     Ok(Output::either(
         call.json(),
@@ -72,6 +69,22 @@ pub(crate) fn show(call: &Call<'_>) -> Result<Output> {
             blocks.join(&Vec::new())
         },
     ))
+}
+
+/// The tasks the `targets` name, each once, in the order named.
+fn named<'s>(
+    snap: &'s Snapshot,
+    landing: Option<&Landing>,
+    targets: &[Target],
+) -> Result<Vec<&'s Task>> {
+    let mut tasks: Vec<&Task> = Vec::new();
+    for target in targets {
+        let task = resolve(snap, &target.landed(landing)?)?;
+        if !tasks.iter().any(|t| t.task_id() == task.task_id()) {
+            tasks.push(task);
+        }
+    }
+    Ok(tasks)
 }
 
 /// A fact as an indented line made of `parts`.

@@ -14,7 +14,7 @@ x 2026-09-01 Old task +work
 -- config.toml --
 start_filter = "Upcoming"
 -- upcoming --
-┌[3]─Projects─┐┌[1]─Upcoming──────────────────────────────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
+┌[3]─Projects─┐┌[1]─due:>=today  due:<=+7d  is:open───────────────────────────────────────┐┌[2]─Detail───────────────────────────┐
 │ +home    0/1││  1   (A) Call client +work @phone                                  today ││ Call client +work @phone            │
 │ +spec01  2/2││  1       Plan offsite                                              sat   ││ due:2026-09-29                      │
 │ ▾+work   2/4││                                                                          ││ ─────────────────────────────────── │
@@ -43,4 +43,4 @@ start_filter = "Upcoming"
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  x done  t start  T wont  o new  a append  dd delete  u undo  / search  ? help          1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help             1|2  9.9.9

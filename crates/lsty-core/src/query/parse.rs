@@ -2,12 +2,16 @@ use super::{
     atom,
     model::{Alt, Query, Term},
 };
-use crate::errs::{Error, Field, quote};
+use crate::{
+    errs::{Error, Field, quote},
+    todotxt::{Kind, holds_name},
+};
 
-const TERM_FORMS: [&str; 3] = [
+const TERM_FORMS: [&str; 4] = [
     "a word: invoice, or a phrase: \"two words\"",
     "alternatives: +work|@phone",
     "negation of a whole term: -@waiting",
+    "a quoted name: +\"a|b\", with \\\", \\\\ and \\xNN as escapes",
 ];
 
 /// The hint of a term that starts or ends with a bar, which a space
@@ -51,7 +55,8 @@ impl Query {
     }
 
     /// Parses command line arguments, one term each. An argument with a
-    /// space is a phrase, and a leading `-` still negates it.
+    /// space is a phrase, and a leading `-` still negates it, unless its
+    /// spaces are all inside quotes and it reads as one filter term.
     pub fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Self, Error> {
         let terms: Result<Vec<Term>, Error> =
             args.iter().map(|a| arg_term(a.as_ref())).collect();
@@ -63,7 +68,7 @@ impl Query {
 }
 
 /// The terms of a filter string as written.
-fn term_texts(s: &str) -> Result<Vec<&str>, Error> {
+pub(super) fn term_texts(s: &str) -> Result<Vec<&str>, Error> {
     let (parts, closed) = split_outside(s, b' ');
     let texts: Vec<&str> =
         parts.into_iter().filter(|p| !p.is_empty()).collect();
@@ -100,6 +105,11 @@ fn operator_warnings<S: AsRef<str>>(terms: &[S]) -> Vec<String> {
 fn arg_term(arg: &str) -> Result<Term, Error> {
     if !arg.contains(' ') {
         return parse_term(arg);
+    }
+    let (parts, closed) = split_outside(arg, b' ');
+    let whole = closed && parts.len() == 1;
+    if whole && let Ok(term) = parse_term(arg) {
+        return Ok(term);
     }
     let (negated, body) = cut_negation(arg);
     Ok(Term {
@@ -149,15 +159,38 @@ fn parse_alt(
     if part.starts_with('"') {
         return parse_phrase(part, text);
     }
-    if later && part.starts_with('-') {
-        let problem = "negates inside an alternative";
-        return Err(invalid(text, problem, &TERM_FORMS));
+    if let Some((kind, rest)) = atom::split_sigil(part)
+        && let Some(body) = rest.strip_prefix('"')
+    {
+        return quoted_name(kind, body, text);
     }
-    if part.contains('"') {
-        let problem = "has a quote inside a word";
+    if let Some(problem) = bad_word(part, later) {
         return Err(invalid(text, problem, &TERM_FORMS));
     }
     atom::compile(part)
+}
+
+/// The alternative that names a project or context in quotes; `body` is
+/// what follows the opening quote.
+fn quoted_name(kind: Kind, body: &str, text: &str) -> Result<Alt, Error> {
+    atom::decode_quoted_name(body)
+        .and_then(|name| {
+            holds_name(kind, &name)
+                .then(|| atom::named(kind, &name))
+                .ok_or("names nothing a task can hold")
+        })
+        .map_err(|problem| invalid(text, problem, &TERM_FORMS))
+}
+
+/// What is wrong with an unquoted word of an alternative, if anything.
+fn bad_word(part: &str, later: bool) -> Option<&'static str> {
+    if later && part.starts_with('-') {
+        Some("negates inside an alternative")
+    } else if part.contains('"') {
+        Some("has a quote inside a word")
+    } else {
+        None
+    }
 }
 
 fn parse_phrase(part: &str, text: &str) -> Result<Alt, Error> {
@@ -172,18 +205,34 @@ fn parse_phrase(part: &str, text: &str) -> Result<Alt, Error> {
 }
 
 /// Splits `s` at every `sep` that is outside quotes, and says whether
-/// every quote was closed. `sep` is an ASCII byte.
-fn split_outside(s: &str, sep: u8) -> (Vec<&str>, bool) {
+/// every quote was closed. `sep` is an ASCII byte. A quote right after
+/// `+` or `@` is a quoted name, where `\` escapes the byte after it (so
+/// an escaped quote does not close it); any other quote is a plain
+/// phrase, where `\` is not an escape.
+pub(super) fn split_outside(s: &str, sep: u8) -> (Vec<&str>, bool) {
+    let bytes = s.as_bytes();
     let mut parts = Vec::new();
     let mut start = 0;
     let mut quoted = false;
-    for (i, b) in s.bytes().enumerate() {
-        if b == b'"' {
-            quoted = !quoted;
-        } else if b == sep && !quoted {
+    let mut escaping = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if quoted {
+            if escaping && b == b'\\' {
+                i += 2;
+                continue;
+            }
+            quoted = b != b'"';
+        } else if b == b'"' {
+            quoted = true;
+            let before = i.checked_sub(1).map(|at| bytes[at]);
+            escaping = matches!(before, Some(b'+' | b'@'));
+        } else if b == sep {
             parts.push(&s[start..i]);
             start = i + 1;
         }
+        i += 1;
     }
     parts.push(&s[start..]);
     (parts, !quoted)

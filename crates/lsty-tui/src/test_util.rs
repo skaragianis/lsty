@@ -100,26 +100,18 @@ pub(crate) fn workdir(todo: impl AsRef<[u8]>) -> TempDir {
     dir
 }
 
+/// A folder with `todo` and the key bindings `toml`.
+pub(crate) fn bound(todo: &str, toml: &str) -> TempDir {
+    let dir = workdir(todo);
+    fs::write(dir.path().join("keys.toml"), toml)
+        .unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
 /// A started model of a new folder holding `todo`, and the folder, which
 /// must outlive the model: keys that save session state write there.
 pub(crate) fn workdir_model(todo: &str, config: Config) -> (TempDir, Model) {
     let dir = workdir(todo);
-    let model = started(deps(dir.path(), config));
-    (dir, model)
-}
-
-/// Like `workdir_model`, with `<C-x>` bound to `cancel` in INSERT mode,
-/// which no default key does.
-pub(crate) fn workdir_cancelling(
-    todo: &str,
-    config: Config,
-) -> (TempDir, Model) {
-    let dir = workdir(todo);
-    fs::write(
-        dir.path().join("keys.toml"),
-        "[insert]\ncancel = [\"<C-x>\"]\n",
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
     let model = started(deps(dir.path(), config));
     (dir, model)
 }

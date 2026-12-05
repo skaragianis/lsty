@@ -10,7 +10,7 @@ use lsty_core::{
     conflicts,
     dates::Clock,
     discover::{self, FileState, Found},
-    errs::{self, Code},
+    errs::{self, Code, Nr},
     list::{self, Params, Snapshot},
     lock::Cancel,
     ops::{Change, UndoRecord},
@@ -25,7 +25,7 @@ use crate::{
     motion::View,
     msg::{Cmd, Msg},
     rows::Row,
-    track::{Moves, Place, Wrote},
+    track::{Moves, Place, Went, Wrote},
     watch::{Notice, Sink, Watch, Watcher},
 };
 
@@ -353,11 +353,7 @@ impl Model {
         self.live.serial += 1;
         self.live.wrote |= wrote.is_some();
         self.clock = clock;
-        self.hist.follow(&moves.remap);
-        self.remap_clip(&moves);
-        self.sticky.remap(&moves.remap);
-        self.remap_peek(&moves.remap);
-        self.remap_pointer(&moves.remap);
+        self.remap_places(&moves);
         self.land_prompt(&old);
         self.remap_drafts(&moves);
         if let Some(w) = wrote {
@@ -373,8 +369,10 @@ impl Model {
         self.refresh_popup(&moves);
         self.rebuild_panels();
         let aim = spot.or_else(|| {
-            let aim = place.and_then(|at| moves.aim(at));
-            aim.filter(|at| !moves.outside() || self.row_at(*at).is_some())
+            if moves.outside() {
+                return self.followed(&old_rows, self.cursor, &moves);
+            }
+            place.map(|at| moves.remap.place(at))
         });
         let landed = wrote.and_then(|wrote| {
             self.landing(&AfterWrite {
@@ -395,7 +393,8 @@ impl Model {
             Some(_) => self.follow(aim, offset),
             None => self.stay_on_row(),
         }
-        self.resume(ends, &old_rows, |at| moves.kept(at));
+        let end = |i: usize| (i, self.followed(&old_rows, i, &moves));
+        self.resume(ends.map(|(a, c)| (end(a), end(c))));
         self.check_typed(typed, &moves);
         if ends.is_some() && self.visual.is_none() {
             self.reset_keys();
@@ -406,11 +405,57 @@ impl Model {
         chose
     }
 
+    /// Where the line at row `from` of `old` is now, to put the cursor or an
+    /// end of a selection there. After an outside edit that is where its
+    /// task went, or where the line stands in the run it was replaced in,
+    /// when that is shown; when it is gone, or hidden, or on a blank line,
+    /// the nearest row still shown: the one below, else the one above. A
+    /// line that moved without an id has none.
+    fn followed(
+        &self,
+        old: &[Row],
+        from: usize,
+        moves: &Moves<'_>,
+    ) -> Option<Place> {
+        let at = old.get(from)?.place();
+        if !moves.outside() {
+            return moves.follow(at);
+        }
+        let aim = |at: Place| {
+            let (Went::To(j) | Went::Near(j)) = moves.went(at) else {
+                return None;
+            };
+            let to = (at.0, Nr::from_index(j)?);
+            self.row_at(to).map(|_| to)
+        };
+        if moves.went(at) == Went::Unknown {
+            return None;
+        }
+        aim(at).or_else(|| {
+            let near = |r: &Row| aim(r.place()).is_some();
+            aim(nearest(old, from, true, near)?.place())
+        })
+    }
+
     /// The lines the keys typed so far are about, when any wait for more.
     fn typed_lines(&self) -> Option<Vec<Place>> {
+        if let Some(range) = self.open_range() {
+            return Some(range);
+        }
         let matcher = self.matchers.get(&self.key_mode())?;
         (matcher.waits() || self.visual.is_some())
             .then(|| self.lines_under(matcher.count()))
+    }
+
+    /// The lines of the last selection, which an open command line may name
+    /// as its range.
+    fn open_range(&self) -> Option<Vec<Place>> {
+        let open = self.line.is_some() && self.visual.is_none();
+        let (a, c) = self.last_visual_rows().filter(|_| open)?;
+        Some(places(
+            &self.snap,
+            &ids_of(self.rows_between(a.min(c), a.max(c))),
+        ))
     }
 
     /// The lines of the `count` rows from the cursor.
@@ -425,7 +470,9 @@ impl Model {
         let Some(typed) = typed.filter(|_| moves.outside()) else {
             return;
         };
-        let now = self.lines_under(self.typed_count());
+        let now = self
+            .open_range()
+            .unwrap_or_else(|| self.lines_under(self.typed_count()));
         let same = typed
             .iter()
             .map(|at| moves.kept(*at))
@@ -524,16 +571,29 @@ impl AfterWrite<'_> {
     /// completion that leaves no row below stays on its task.
     fn beside(&self, acted: &HashSet<Place>, from: usize) -> Option<Place> {
         let (wrote, remap) = (self.wrote, &self.moves.remap);
-        let left = |r: &&Row| {
+        let left = |r: &Row| {
             remap.track(r.place()).is_some() && !acted.contains(&r.place())
         };
-        let below = self.old.iter().skip(from + 1).find(left);
         let up = wrote.undone || wrote.record.action == "del";
-        let above = self.old.iter().take(from).rev().find(left).filter(|_| up);
         let stay = wrote.touched.iter().find(|t| !up && t.was == self.cursor);
-        let at = below.or(above).map(|r| remap.place(r.place()));
+        let at =
+            nearest(self.old, from, up, left).map(|r| remap.place(r.place()));
         at.or_else(|| stay.map(|t| t.now))
     }
+}
+
+/// The nearest row of `old` that `left` accepts: the first below `from`,
+/// else, when `up`, the first above it.
+fn nearest(
+    old: &[Row],
+    from: usize,
+    up: bool,
+    left: impl Fn(&Row) -> bool,
+) -> Option<&Row> {
+    let below = old.iter().skip(from + 1).find(|r| left(r));
+    below.or_else(|| {
+        old.iter().take(from).rev().find(|r| left(r)).filter(|_| up)
+    })
 }
 
 /// The places of the lines that the own changes of a write acted on.

@@ -1,7 +1,10 @@
 //! Where the keyboard is, and what shows the sidebar.
 
 use lsty_core::{
-    config::DetailPosition::{Bottom, Right},
+    config::{
+        DetailPosition,
+        DetailPosition::{Bottom, Right},
+    },
     keys::{Action, Mode},
 };
 
@@ -34,6 +37,14 @@ const RING: [Focus; 5] = [
     Focus::Contexts,
     Focus::Filters,
 ];
+
+/// What `<C-w>o` hid, to bring back exactly on its second press.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WindowOnly {
+    sidebar_on: bool,
+    overlay: bool,
+    detail: Option<DetailPosition>,
+}
 
 impl Focus {
     fn position(self) -> usize {
@@ -130,6 +141,10 @@ impl Model {
         match action {
             Action::FocusNext => self.ring_step(false),
             Action::FocusPrev => self.ring_step(true),
+            Action::FocusLast if self.focus_after(action).is_none() => {
+                self.refused(action, 1);
+            }
+            Action::ToggleWindowOnly => self.toggle_window_only(),
             other => {
                 if let Some(to) = self.focus_after(other) {
                     self.set_focus(to);
@@ -144,6 +159,12 @@ impl Model {
         reason = "only the focus actions get here"
     )]
     pub(crate) fn focus_after(&self, action: Action) -> Option<Focus> {
+        if action == Action::FocusLast {
+            return self
+                .windows
+                .previous
+                .filter(|&f| f != self.focus && self.is_shown(f));
+        }
         let to = match action {
             Action::FocusLeft
                 if self.focus == Focus::Detail && !self.detail_below() =>
@@ -209,10 +230,23 @@ impl Model {
         to != self.focus && (to != Focus::Detail || self.detail_shown())
     }
 
+    /// Whether `to` is on the screen now: the list always is, the detail
+    /// panel and the sidebar panels only while shown.
+    fn is_shown(&self, to: Focus) -> bool {
+        match to {
+            Focus::List => true,
+            Focus::Detail => self.detail_shown(),
+            Focus::Projects | Focus::Contexts | Focus::Filters => {
+                self.sidebar_shown()
+            }
+        }
+    }
+
     pub(crate) fn set_focus(&mut self, to: Focus) {
         if !self.can_focus(to) {
             return;
         }
+        self.windows.previous = Some(self.focus);
         match to {
             Focus::List | Focus::Detail => self.overlay = false,
             Focus::Projects | Focus::Contexts | Focus::Filters => {
@@ -224,7 +258,7 @@ impl Model {
         self.relayout();
     }
 
-    /// `gs`: hides the sidebar, or shows it beside the list, or over it
+    /// `zs`: hides the sidebar, or shows it beside the list, or over it
     /// where it does not fit.
     pub(crate) fn toggle_sidebar(&mut self) {
         if self.sidebar_shown() {
@@ -236,9 +270,12 @@ impl Model {
             self.overlay = true;
         }
         self.relayout();
+        if self.sidebar_shown() {
+            self.windows.only = None;
+        }
     }
 
-    /// `gi`: moves the detail panel from the place it is drawn at to the
+    /// `zi`: moves the detail panel from the place it is drawn at to the
     /// next one that has room, starting at `detail_position` and ending
     /// hidden.
     pub(crate) fn toggle_detail(&mut self) {
@@ -252,6 +289,41 @@ impl Model {
             self.detail_place() == Some(place)
         });
         self.relayout();
+        if self.detail_shown() {
+            self.windows.only = None;
+        }
+    }
+
+    /// `<C-w>o`: hides the sidebar and the detail panel, keeping the list,
+    /// and focuses it; a second press brings back exactly what it hid.
+    /// Showing either box again by its own key (`zs`, `zi`) forgets what
+    /// `<C-w>o` hid.
+    pub(crate) fn toggle_window_only(&mut self) {
+        if let Some(hidden) = self.windows.only.take() {
+            self.sidebar_on = hidden.sidebar_on;
+            self.overlay = hidden.overlay;
+            self.detail = hidden.detail;
+        } else if self.sidebar_shown() || self.detail_shown() {
+            self.windows.only = Some(WindowOnly {
+                sidebar_on: self.sidebar_on,
+                overlay: self.overlay,
+                detail: self.detail,
+            });
+            self.sidebar_on = false;
+            self.overlay = false;
+            self.detail = None;
+            self.set_focus(Focus::List);
+        } else {
+            return;
+        }
+        self.relayout();
+    }
+
+    /// Whether `<C-w>o` would hide a box, or bring one back.
+    pub(crate) fn can_window_only(&self) -> bool {
+        self.sidebar_shown()
+            || self.detail_shown()
+            || self.windows.only.is_some()
     }
 
     /// The rows a task may take in the list: `set`, or fewer when the
@@ -308,7 +380,7 @@ impl Model {
         }
     }
 
-    /// `+`: a task may take one more row, while one needs it.
+    /// `more_rows`: a task may take one more row, while one needs it.
     pub(crate) fn more_rows(&mut self) {
         if self.can_add_row() {
             self.set_list_rows(self.deps.config.list_rows + 1);
@@ -322,7 +394,7 @@ impl Model {
         }
     }
 
-    /// `-`: a task may take one row fewer than the longest takes.
+    /// `fewer_rows`: a task may take one row fewer than the longest takes.
     pub(crate) fn fewer_rows(&mut self) {
         let shown = self.rows_shown();
         if shown > 1 {
@@ -377,6 +449,7 @@ impl Model {
             }
         };
         if gone {
+            self.windows.previous = Some(self.focus);
             self.focus = Focus::List;
         }
     }

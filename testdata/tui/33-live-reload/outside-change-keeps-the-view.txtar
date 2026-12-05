@@ -72,73 +72,6 @@ Task 027 +p
 Task 028 +p
 Task 029 +p
 Task 030 +p
--- config.toml --
-show_sidebar = false
-show_detail = true
--- todo.txt --
-Task 001 +p
-Task 002 +p
-Task 003 +p
-Task 004 +p
-Task 005 +p
-Task 006 +p
-Task 007 +p
-Task 008 +p
-Task 009 +p
-Task 010 +p
-Task 011 +p
-Task 012 +p
-Task 013 +p
-Task 014 +p
-Task 015 +p
-Task 016 +p
-Task 017 +p
-Task 018 +p
-Task 019 +p
-Task 020 +p
-Task 021 +p
-Task 022 +p
-Task 023 +p
-Task 024 +p
-Task 025 +p
-Task 026 +p
-Task 027 +p
-Task 028 +p
-Task 029 +p
-Task 030 +p
--- changed --
-Added +p
-Added too +p
-Task 001 +p
-Task 002 +p
-Task 003 +p
-Task 004 +p
-Task 005 +p
-Task 006 +p
-Task 007 +p
-Task 008 +p
-Task 009 +p
-Task 010 +p
-Task 011 +p
-Task 012 +p
-Task 013 +p
-Task 014 +p
-Task 015 +p
-Task 016 +p
-Task 017 +p
-Task 018 +p
-Task 019 +p
-Task 020 +p
-Task 021 +p
-Task 022 +p
-Task 023 +p
-Task 024 +p
-Task 025 +p
-Task 026 +p
-Task 027 +p
-Task 028 +p
-Task 029 +p
-Task 030 +p
 -- away --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
 │  2   Task 005 +p                                                             │
@@ -151,4 +84,4 @@ Task 030 +p
 │ state  todo                                                                  │
 │ nr     5                                                                     │
 └──────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append          5|32  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today          5|32  9.9.9

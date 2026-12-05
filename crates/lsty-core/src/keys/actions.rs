@@ -211,6 +211,12 @@ macro_rules! actions {
                 matches!(self.kind(), Kind::Motion | Kind::Jump)
             }
 
+            /// Whether the action is one of the jumps `<C-o>` remembers
+            /// the cursor's place before.
+            pub const fn is_jump(self) -> bool {
+                matches!(self.kind(), Kind::Jump)
+            }
+
             /// Whether a count before the action is its own to read, or a
             /// number of tasks; not a distance, a line or dropped.
             pub const fn reads_count(self) -> bool {
@@ -282,6 +288,11 @@ actions! {
     GoViewBottom => (
         "go_view_bottom", Navigation, "Go to the bottom row of the view",
         "view bottom", Jump
+    );
+    JumpBack => (
+        "jump_back", Navigation,
+        "Go back to the task the cursor was on before the last jump",
+        "jump back", Own
     );
     EditDescription => (
         "edit_description", Editing, "Edit at the description", "edit", Other
@@ -361,11 +372,17 @@ actions! {
     Redo => ("redo", History, "Redo the undone change", "redo", Other);
     Repeat => ("repeat", History, "Repeat the last change", "repeat", Own);
     Search => ("search", View, "Search the list", "search", Other);
-    ClearSearch => (
-        "clear_search", View, "Clear the search", "clear search", Other
+    UndoFilter => (
+        "undo_filter", View, "Undo the last filter change", "undo filter",
+        Other
     );
     ClearFilters => (
         "clear_filters", View, "Clear the filters", "clear filters", Other
+    );
+    FilterLikeCursor => (
+        "filter_like_cursor", View,
+        "Filter to tasks with the cursor task's projects and contexts",
+        "like", Other
     );
     CycleSort => ("cycle_sort", View, "Cycle the sort order", "sort", Other);
     ToggleSidebar => (
@@ -388,6 +405,14 @@ actions! {
     );
     EnterVisual => ("enter_visual", View, "Select tasks", "select", Other);
     ExitVisual => ("exit_visual", View, "Leave the selection", "exit", Other);
+    SwapVisual => (
+        "swap_visual", View, "Move the cursor to the other end of the selection",
+        "swap", Other
+    );
+    ReselectVisual => (
+        "reselect_visual", View, "Select the last selection's tasks again",
+        "reselect", Other
+    );
     FocusLeft => (
         "focus_left", Windows, "Focus the box to the left", "left", Other
     );
@@ -416,6 +441,14 @@ actions! {
     );
     FocusFilters => (
         "focus_filters", Windows, "Focus the Filters panel", "filters", Other
+    );
+    FocusLast => (
+        "focus_last", Windows, "Focus the box last focused", "last", Other
+    );
+    ToggleWindowOnly => (
+        "toggle_window_only", Windows,
+        "Show only the list, hiding the sidebar and the detail panel",
+        "only", Other
     );
     CommandLine => (
         "command_line", General, "Open the command line", "command", Other

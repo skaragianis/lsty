@@ -24,7 +24,7 @@ const LIST: &str = "A\nB\nC\nD\nE\n";
 /// The keys, the rows selected, as `(first, last)`.
 type Case = (&'static str, &'static str, Option<(usize, usize)>);
 
-const SELECTIONS: [Case; 7] = [
+const SELECTIONS: [Case; 11] = [
     // 37.1
     ("jv", "start", Some((1, 1))),
     // 37.2
@@ -38,14 +38,18 @@ const SELECTIONS: [Case; 7] = [
     // 37.6
     ("vv", "v leaves", None),
     ("vV", "V leaves", None),
+    ("jvjjok", "o: k moves the other end", Some((0, 3))),
+    ("jvjjoOj", "O swaps back", Some((1, 4))),
+    ("jvjj?<Esc>", "help keeps the selection", Some((1, 3))),
+    ("jvjj<F1><Esc>", "F1 too", Some((1, 3))),
 ];
 
 #[test]
 fn a_selection_runs_from_the_anchor_to_the_cursor() {
-    for (keys, name, want) in SELECTIONS {
+    for (strokes, name, want) in SELECTIONS {
         let dir = workdir(LIST);
         let mut model = model_of(dir.path());
-        press(&mut model, keys);
+        keys(&mut model, strokes);
         assert_eq!(model.selected_rows(), want, "{name}");
         let mode = if want.is_some() {
             Mode::Visual
@@ -66,6 +70,64 @@ fn escape_leaves_and_the_cursor_stays() {
 }
 
 #[test]
+fn gv_follows_the_last_selection_across_a_reading() {
+    // No selection ever made.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    press(&mut model, "gv");
+    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
+
+    // A write that keeps the tasks: gv selects them again, the cursor
+    // on the end it was on, not the end a write happened to land on.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjjt");
+    assert_eq!(model.mode(), Mode::Normal);
+    keys(&mut model, "gv");
+    assert_eq!(model.selection_ends(), Some((1, 3)));
+    keys(&mut model, "j");
+    assert_eq!(model.selected_rows(), Some((1, 4)));
+
+    // An outside edit that moves the lines: gv follows them, not the
+    // rows they were on.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjj<Esc>");
+    fs::write(dir.path().join("todo.txt"), "Z\nA\nB\nC\nD\nE\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    press(&mut model, "gv");
+    assert_eq!(model.selection_ends(), Some((2, 4)));
+
+    // An outside edit that changes the line of an end: gv follows it too.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjj<Esc>");
+    fs::write(dir.path().join("todo.txt"), "Z\nA\nB +k\nC\nD\nE\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    press(&mut model, "gv");
+    assert_eq!(model.selection_ends(), Some((2, 4)));
+
+    // A filter that hides one of the two tasks without deleting its
+    // line: dim, with the reason that it is not shown.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjj<Esc>");
+    keys(&mut model, "/D<CR>");
+    press(&mut model, "gv");
+    assert_eq!(model.message.text(), Some(messages::VISUAL_NOT_SHOWN));
+
+    // A write that removes the tasks: the lines are gone, not merely
+    // unshown, so gv says there is nothing to select again.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjjd");
+    press(&mut model, "gv");
+    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
+}
+
+#[test]
 fn v_does_nothing_on_an_empty_list() {
     let dir = workdir("");
     let mut model = model_of(dir.path());
@@ -77,7 +139,7 @@ fn v_does_nothing_on_an_empty_list() {
 fn only_the_visual_keys_act() {
     let dir = workdir(LIST);
     let mut model = model_of(dir.path());
-    press(&mut model, "v:/sjuo");
+    press(&mut model, "v/sju");
     assert_eq!(model.mode(), Mode::Visual);
     assert!(model.line.is_none());
     assert_eq!(todo_of(dir.path()), LIST);
@@ -120,14 +182,14 @@ fn a_refused_action_keeps_the_selection() {
 #[test]
 fn a_delete_or_a_priority_takes_tasks_of_any_state() {
     const DOING: &str = "B started:2026-09-28T0700Z owner:me";
-    for (keys, want) in [
+    for (strokes, want) in [
         ("vjd", "\n\nC\n".to_owned()),
-        ("vjgP", format!("(A) A\n(A) {DOING}\nC\n")),
+        ("vj<C-x>", format!("(A) A\n(A) {DOING}\nC\n")),
     ] {
         let dir = workdir(format!("A\n{DOING}\nC\n"));
         let mut model = model_of(dir.path());
-        press(&mut model, keys);
-        assert_eq!(todo_of(dir.path()), want, "{keys}");
+        keys(&mut model, strokes);
+        assert_eq!(todo_of(dir.path()), want, "{strokes}");
     }
 }
 
@@ -202,10 +264,12 @@ fn a_reload_that_empties_the_list_ends_the_selection() {
 }
 
 #[test]
-fn a_reload_that_swaps_selected_lines_keeps_the_rows_lit() {
+fn a_reload_that_swaps_or_takes_selected_lines_keeps_the_rows_lit() {
     let cases = [
         ("jvj", "A\nE\nC\nD\nB\n", (1, 2)),
         ("Gvkk", "A\nB\nC\nD\n", (2, 3)),
+        // Both ends gone: each on the nearest row below, as the cursor is.
+        ("jvjj", "C\nE\n", (0, 1)),
     ];
     for (typed, now, lit) in cases {
         let dir = workdir(LIST);
@@ -335,8 +399,8 @@ const UNDER_WAY: &[Under] = &[
     (ABC, "j", "g", "A\nB +k\nC\n", "g", "A\nB +k\nC\n", None),
     (ABC, "j", "2", "A\nB +k\nC\n", "j", "A\nB +k\nC\n", None),
     (ABC, "j", "2", "A\nB +k\nC\n", "J", "A\nB +k\nC\n", LOOK),
-    (CLOSED, "gg", "2", CLOSED_K, "gP", CLOSED_K, None),
-    (CLOSED, "gg", "vj", CLOSED_K, "gP", CLOSED_K, None),
+    (CLOSED, "gg", "2", CLOSED_K, "<C-x>", CLOSED_K, None),
+    (CLOSED, "gg", "vj", CLOSED_K, "<C-x>", CLOSED_K, None),
     (
         "A due:2030-01-01\nB\nC\n",
         "Ggd2030-01-01<CR>|gg",
@@ -349,7 +413,7 @@ const UNDER_WAY: &[Under] = &[
     (ABC, "j", "g", "A\nB +k\nC\n", "o", "A\nB +k\nC\n", LOOK),
     (
         ABC,
-        "gpj",
+        "<C-a>j",
         "2",
         "(A) A\nB +k\nC\n",
         ".",
@@ -533,5 +597,184 @@ fn a_reading_taking_the_line_from_under_the_keys_typed_refuses_the_last() {
         } else {
             assert_ne!(said, LOOK, "{name}");
         }
+    }
+}
+
+/// The text of the `:` line open, if one is.
+fn typed(model: &Model) -> Option<String> {
+    model.line.as_ref().map(|l| l.field.text())
+}
+
+/// What keys after the range of the selection of B and C leave: the file,
+/// the `:` line open, the rows selected and the message.
+struct Ranged {
+    list: &'static str,
+    keys: &'static str,
+    file: &'static str,
+    line: Option<&'static str>,
+    rows: Option<(usize, usize)>,
+    says: Option<&'static str>,
+    cursor: Option<usize>,
+}
+
+const ONLY: &str = "the selected tasks are the only tasks \u{2014} leave out the task numbers or ids";
+
+const B_AND_C: Option<(usize, usize)> = Some((1, 2));
+
+const fn ran(keys: &'static str, file: &'static str) -> Ranged {
+    Ranged {
+        list: LIST,
+        keys,
+        file,
+        line: None,
+        rows: None,
+        says: None,
+        cursor: None,
+    }
+}
+
+/// A refusal: the file as it was, the line and the selection kept.
+const fn kept(
+    keys: &'static str,
+    line: &'static str,
+    says: &'static str,
+) -> Ranged {
+    Ranged {
+        list: LIST,
+        keys,
+        file: LIST,
+        line: Some(line),
+        rows: B_AND_C,
+        says: Some(says),
+        cursor: None,
+    }
+}
+
+const RANGED: &[Ranged] = &[
+    // The cursor goes to the first selected task, and stays without a range.
+    Ranged {
+        cursor: Some(1),
+        ..ran("jvj:append z<CR>", "A\nB z\nC z\nD\nE\n")
+    },
+    ran("jvj:pri A<CR>", "A\n(A) B\n(A) C\nD\nE\n"),
+    ran("jvj: prepe z<CR>", "A\nz B\nz C\nD\nE\n"),
+    ran("jvj:down<CR>", "A\nD\nB\nC\nE\n"),
+    ran("jvj:reorder --after 5<CR>", "A\nD\nE\nB\nC\n"),
+    ran("jvj:del<CR>", "A\n\n\nD\nE\n"),
+    ran("jvj:show<CR>", LIST),
+    // The range deleted: the line runs as usual, and ends VISUAL.
+    ran("jvj:<C-u>append 3 z<CR>", "A\nB\nC z\nD\nE\n"),
+    ran("jvj:<C-u>sort<CR>", LIST),
+    ran("jvj:<C-u>undo<CR>", LIST),
+    Ranged {
+        cursor: Some(2),
+        ..ran("jvj:<C-u>help<CR>", LIST)
+    },
+    ran("jvj:<C-u>4<CR>x", "A\nB\nC\nx 2026-09-29 D\nE\n"),
+    // Leaving, and coming back with `gv`; an empty range runs nothing.
+    ran("jvj:<Esc>", LIST),
+    Ranged {
+        rows: B_AND_C,
+        ..ran("jvj:<Esc>gv", LIST)
+    },
+    ran("jvj:<C-c>", LIST),
+    ran("jvj:<CR>", LIST),
+    // A recalled range takes the last selection.
+    ran("jvj:<Esc>:'<lt>,'>append z<CR>", "A\nB z\nC z\nD\nE\n"),
+    // The done ones move and the rest is counted.
+    Ranged {
+        list: "A\nx B\nC\nx D\n",
+        says: Some(
+            "archived 2 tasks to done.txt; 1 task not done; hidden by current \
+                 filters in 2 seconds or at the next key",
+        ),
+        ..ran("jvjj:arch<CR>", "A\n\nC\n\n")
+    },
+    // The selection stays lit, the line open, when the line is refused.
+    kept("jvj:sort<CR>", "'<,'>sort", "sort takes no selected tasks"),
+    kept("jvj:undo<CR>", "'<,'>undo", "undo takes no selected tasks"),
+    kept("jvj:help<CR>", "'<,'>help", "help takes no selected tasks"),
+    kept("jvj:add x<CR>", "'<,'>add x", "add takes no selected tasks"),
+    kept(
+        "jvj:report<CR>",
+        "'<,'>report",
+        "report takes no selected tasks",
+    ),
+    kept("jvj:5<CR>", "'<,'>5", "unknown command \"5\""),
+    kept("jvj:nope<CR>", "'<,'>nope", "unknown command \"nope\""),
+    // Typed tasks beside the range: refused, nothing written.
+    kept("jvj:pri 5 A<CR>", "'<,'>pri 5 A", ONLY),
+    kept("jvj:do 5<CR>", "'<,'>do 5", ONLY),
+    kept("jvj:show 5<CR>", "'<,'>show 5", ONLY),
+    kept("jvj:archive 5<CR>", "'<,'>archive 5", ONLY),
+    kept("jvj:reorder 3 5<CR>", "'<,'>reorder 3 5", ONLY),
+    kept("jvj:dep 3 on 5<CR>", "'<,'>dep 3 on 5", ONLY),
+    // No selection was ever made: the line stays, with gv's reason.
+    Ranged {
+        rows: None,
+        ..kept(
+            ":'<lt>,'>append z<CR>",
+            "'<,'>append z",
+            messages::NO_LAST_VISUAL,
+        )
+    },
+];
+
+#[test]
+fn a_range_runs_the_command_on_the_selected_tasks() {
+    for &Ranged {
+        list,
+        keys: strokes,
+        file,
+        line,
+        rows,
+        says,
+        cursor,
+    } in RANGED
+    {
+        let dir = workdir(list);
+        let mut model = model_of(dir.path());
+        keys(&mut model, strokes);
+        let name = strokes;
+        assert_eq!(todo_of(dir.path()), file, "{name}");
+        assert_eq!(typed(&model).as_deref(), line, "{name}");
+        assert_eq!(model.selected_rows(), rows, "{name}");
+        // A row or a message the table leaves out is not checked.
+        let (said, at) = (model.message.text(), model.cursor);
+        assert_eq!(says.or(said), said, "{name}");
+        assert_eq!(cursor.unwrap_or(at), at, "{name}: cursor");
+        if file != list {
+            press(&mut model, "u");
+            assert_eq!(todo_of(dir.path()), list, "{name}: one undo step");
+        }
+    }
+}
+
+/// The range of an open command line is the very lines it was typed over:
+/// the live selection or the one `'<,'>` names, any of its lines.
+#[test]
+fn a_range_after_an_outside_edit_says_the_list_changed() {
+    let rows = [
+        ("jvj:", "", "A\nC\nD\nE\n"),
+        ("jvjj:", "", "A\nB\nC more\nD\nE\n"),
+        ("jvjj:", "", "A\nB\nC\nD more\nE\n"),
+        // An older range does not stand for a live selection.
+        ("vj<Esc>jjvj:", "", "A\nB\nC\nD\nE more\n"),
+        ("jvjj<Esc>:", "'<,'>", "A\nB more\nC\nD\nE\n"),
+        ("jvjj<Esc>:", "'<,'>", "A\nB\nC more\nD\nE\n"),
+        ("jvjj<Esc>:", "'<,'>", "A\nB\nC\nD more\nE\n"),
+    ];
+    for (open, range, text) in rows {
+        let dir = workdir(LIST);
+        let mut model = model_of(dir.path());
+        keys(&mut model, open);
+        fs::write(dir.path().join("todo.txt"), text)
+            .unwrap_or_else(|e| panic!("{e}"));
+        reload(&mut model);
+        press(&mut model, &format!("{range}append z"));
+        keys(&mut model, "<CR>");
+        assert_eq!(todo_of(dir.path()), text, "{open} {text:?}");
+        assert_eq!(model.message.text(), Some(LIST_CHANGED), "{text:?}");
+        assert_eq!(model.visual, None);
     }
 }

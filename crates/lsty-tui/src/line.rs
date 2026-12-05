@@ -1,7 +1,11 @@
 //! The text line of the status line, whichever kind is open.
 
+use lsty_core::errs::Error;
+
 use crate::{
+    cmdline::split_line,
     field::Field,
+    filter::Filter,
     prompt::{Completion, Prompt},
 };
 
@@ -24,8 +28,9 @@ pub(crate) struct Line {
 #[derive(Debug)]
 pub(crate) enum LineKind {
     /// The search; the list follows its text, or the last text that
-    /// parsed, which it holds.
-    Search(String),
+    /// parsed, which it holds, already parsed, beside the error of the
+    /// text now, when it does not parse.
+    Search(Filter, Option<Error>),
     /// The `:` line, whose commands write through themselves.
     Command,
     /// A prompt that writes to tasks fixed when it opened.
@@ -33,6 +38,25 @@ pub(crate) enum LineKind {
 }
 
 impl Line {
+    /// Closes the candidates; with `undo`, puts back the word and the
+    /// cursor as they were typed before the first `<Tab>`.
+    pub(crate) fn close_strip(&mut self, undo: bool) {
+        if let Some(comp) = self.comp.take()
+            && undo
+        {
+            comp.restore(&mut self.field);
+        }
+    }
+
+    /// Where the command starts: after the range of a `:` line, else
+    /// at the start.
+    pub(crate) fn command_start(&self) -> usize {
+        match self.kind {
+            LineKind::Command => split_line(&self.field.text()).0.unwrap_or(0),
+            LineKind::Search(..) | LineKind::Tasks(_) => 0,
+        }
+    }
+
     /// A line of `kind` with `text` typed.
     pub(crate) fn new(kind: LineKind, text: &str) -> Self {
         Self {

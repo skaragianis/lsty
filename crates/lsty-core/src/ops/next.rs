@@ -11,6 +11,7 @@ use super::{
     result::Outcome,
     run::run,
     staged::Path,
+    tally,
     tx::{Tx, gone},
 };
 use crate::{
@@ -22,15 +23,11 @@ use crate::{
 /// What the caller is told when nothing is ready: the reasons matching
 /// tasks were skipped, in the order blocked, later, claimed.
 fn nothing_ready(chosen: &Chosen) -> String {
-    let reasons: Vec<String> = [
+    let reasons = tally(&[
         (chosen.seen.blocked, "blocked"),
         (chosen.seen.later, "later"),
         (chosen.seen.claimed, "claimed"),
-    ]
-    .into_iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(n, what)| format!("{} {what}", counted(n, "task")))
-    .collect();
+    ]);
     if reasons.is_empty() {
         "nothing ready".to_owned()
     } else {

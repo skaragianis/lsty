@@ -7,7 +7,7 @@ use lsty_core::{
 
 use crate::{
     test_util::{at, snapshot},
-    track::{Place, Remap},
+    track::{Moves, Place, Remap, Went},
 };
 
 const NOW: &str = "2026-09-29T0900Z";
@@ -62,6 +62,139 @@ fn the_two_files_are_followed_apart() {
     assert_eq!(map.place(at(Source::Todo, 2)), at(Source::Todo, 1));
     assert_eq!(map.place(at(Source::Done, 2)), at(Source::Done, 1));
     assert_eq!(map.place(at(Source::Done, 1)), at(Source::Done, 1));
+}
+
+/// (old todo, old done, new todo, new done, line before, how it went); the
+/// lines are of the todo file, from 1, and `To` is from 0.
+type Pairing = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    u32,
+    Went,
+);
+
+const PAIRING: [Pairing; 30] = [
+    // An unchanged line, beside lines that came, changed or went.
+    ("A\nB\nC\n", "", "A\nB\nC\n", "", 2, Went::To(1)),
+    ("A\nB\nC\n", "", "X\nA\nB\nC\n", "", 2, Went::To(2)),
+    ("A\nB\nC\n", "", "A\nB1\nC\n", "", 3, Went::To(2)),
+    ("A\nB\nC\n", "", "A\nC\n", "", 3, Went::To(1)),
+    // A line replaced one for one in place, alone or in a run.
+    ("A\nB\nC\n", "", "A\nB more\nC\n", "", 2, Went::To(1)),
+    ("A\nB\nC\nD\n", "", "A\nB1\nC1\nD\n", "", 3, Went::To(2)),
+    ("A\nB\nC\n", "", "X\nA\nB more\nC\n", "", 2, Went::To(2)),
+    ("A\n\nB\n", "", "A\n\nB1\n", "", 3, Went::To(2)),
+    // A run that is not as long on both sides pairs nothing, and is not
+    // gone while the other side holds a task; a line taken out is gone.
+    ("A\nB\nC\nD\n", "", "A\nB1\nD\n", "", 2, Went::Near(1)),
+    ("A\nB\nC\nD\n", "", "A\nB1\nD\n", "", 3, Went::Near(1)),
+    ("A\nB\nC\n", "", "A\nC\n", "", 2, Went::Gone),
+    ("A\nB\nC\n", "", "A\nB more\nX\nY\n", "", 3, Went::Near(2)),
+    // Blank lines count in a run, but are no task: a line taken out leaves
+    // one, which is neither paired nor shifts the pairs.
+    ("A\nB\nC\n", "", "A\n\nC more\nX\n", "", 3, Went::Near(2)),
+    ("A\nB\nC\n", "", "A\n\nC more\nX\n", "", 2, Went::Near(1)),
+    ("A\nB\nC\nD\n", "", "A\n\nC more\nD\n", "", 3, Went::To(2)),
+    ("A\nB\nC\nD\n", "", "A\n\nC more\nD\n", "", 2, Went::Near(1)),
+    ("A\n\nB\nC\n", "", "A\nX\nB\nC\n", "", 2, Went::Near(1)),
+    // The same id follows its task, to another place and another text.
+    (
+        "A id:a\nB id:b\nC\n",
+        "",
+        "C\nB2 id:b\nA id:a\n",
+        "",
+        2,
+        Went::To(1),
+    ),
+    (
+        "A id:a\nB id:b\nC\n",
+        "",
+        "C\nB2 id:b\nA id:a\n",
+        "",
+        1,
+        Went::To(2),
+    ),
+    // A line that moved without an id, or has a twin id, pairs nothing and
+    // is not shown gone.
+    ("A\nB\nC\n", "", "C\nA\nB\n", "", 1, Went::Unknown),
+    (
+        "A id:a\nB id:a\nC\n",
+        "",
+        "C\nA2 id:a\nB id:a\n",
+        "",
+        1,
+        Went::Unknown,
+    ),
+    // Ids that differ say it is another task, and a line that lost its id
+    // is the same one unless the id stands on other lines now.
+    ("A id:a\nB\n", "", "A2 id:z\nB\n", "", 1, Went::Near(0)),
+    ("A id:a\nB\n", "", "New\nB\n", "", 1, Went::To(0)),
+    (
+        "A id:a\nB\n",
+        "",
+        "New\nB\nD id:a\nE id:a\n",
+        "",
+        1,
+        Went::Near(0),
+    ),
+    // An id moved into a run leaves the line it left gone, though the run
+    // holds a task.
+    (
+        "S\nA\nC id:c\nT\n",
+        "",
+        "S\nC2 id:c\n\nT\n",
+        "",
+        2,
+        Went::Gone,
+    ),
+    // The offset in a run counts the lines no id gave to another task.
+    (
+        "S\nA\nB id:b\nC\nT\n",
+        "",
+        "S\nB2 id:b\nX\nY\nZ\nT\n",
+        "",
+        2,
+        Went::Near(2),
+    ),
+    // A line taken out leaves a blank one, and is gone.
+    ("A\nB\nC\n", "", "A\n\nC\n", "", 2, Went::Gone),
+    // A task that went to the done file is gone from the todo file, and its
+    // id there is no pair for the line that took its place.
+    ("A\nB\nC\n", "", "A\nC\n", "x B\n", 2, Went::Gone),
+    ("A id:a\nB\n", "", "N\nB\n", "x A id:a\n", 1, Went::Near(0)),
+    // A task moved in from the done file does not take the place of a line
+    // that had no id: its id was another task's.
+    (
+        "A\nTail\n",
+        "x B id:b\n",
+        "B id:b\nTail\n",
+        "",
+        1,
+        Went::Near(0),
+    ),
+];
+
+#[test]
+fn a_task_is_paired_after_an_outside_edit() {
+    for (old, old_done, new, new_done, before, went) in PAIRING {
+        let (old_snap, new_snap) =
+            (snapshot(old, old_done, NOW), snapshot(new, new_done, NOW));
+        let moves = Moves::new(&old_snap, &new_snap, None, &[]);
+        let place = at(Source::Todo, before);
+        let name = format!("{old:?} to {new:?}, line {before}");
+        let to = match went {
+            Went::To(j) => Nr::from_index(j).map(|nr| (Source::Todo, nr)),
+            Went::Near(_) | Went::Gone | Went::Unknown => None,
+        };
+        assert_eq!(moves.follow(place), to, "{name}");
+        assert_eq!(moves.went(place), went, "{name}");
+    }
+    // The other file does not change a line of this one.
+    let snap = snapshot("A\nB\n", "x C\n", NOW);
+    let moves = Moves::new(&snap, &snap, None, &[]);
+    assert_eq!(moves.follow(at(Source::Todo, 2)), Some(at(Source::Todo, 2)));
 }
 
 fn lines(text: &str) -> Vec<Arc<[u8]>> {

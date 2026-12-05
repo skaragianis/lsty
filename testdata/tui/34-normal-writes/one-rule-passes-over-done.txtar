@@ -1,13 +1,13 @@
 size 100 16
 start
 keys v G x
-status 1 task done; 9 tasks already done\b
+status 1 task changed; 9 tasks already done\b
 frame selection
 file todo.txt selection-file
 keys u
-status undid: 1 done: Open
+status undid: 1 task changed
 keys <C-r>
-status redid: 1 done: Open
+status redid: 1 task changed
 keys u g g
 keys 1 0 x
 status 1 task done; 9 tasks already done\b
@@ -42,7 +42,7 @@ x 2026-09-09 Done nine
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 task done; 9 tasks already done  x reopen  o new  a append         10|10  9.9.9
+ N  sort(manual)  1 task changed; 9 tasks already done  n new  x reopen  gD today      10|10  9.9.9
 -- selection-file --
 x 2026-09-29 Open
 x 2026-09-01 Done one

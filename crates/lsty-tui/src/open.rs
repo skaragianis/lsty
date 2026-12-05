@@ -116,11 +116,6 @@ impl Model {
     /// Opens the link that a click on the detail panel shows.
     pub(crate) fn click_link(&mut self, t: &Target) -> Vec<Cmd> {
         let links = self.cursor_links();
-        let found = if t.name.is_empty() {
-            links.get(t.link)
-        } else {
-            links.iter().find(|l| l.shown() == t.name)
-        };
-        found.map_or_default(|link| self.launch(link))
+        links.get(t.link).map_or_default(|link| self.launch(link))
     }
 }

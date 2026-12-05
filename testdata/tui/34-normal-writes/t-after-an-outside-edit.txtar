@@ -57,7 +57,7 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  the list changed — look again  sort(manual)  x done  t start  T wont  o new          1|2  9.9.9
+ N  the list changed — look again  sort(manual)  n new  x done  t start  T wont          1|2  9.9.9
 -- task-changed-not-seen --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   Call +outside                                                                               │
@@ -65,7 +65,7 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  the list changed — look again  sort(manual)  x done  t start  T wont  o new          1|2  9.9.9
+ N  the list changed — look again  sort(manual)  n new  x done  t start  T wont          1|2  9.9.9
 -- only-another-line-changed --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   New line                                                                                    │
@@ -73,4 +73,4 @@ Other
 │  1   Other                                                                                       │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  put back as it was  x done  t stop  T wont  o new        2|3  9.9.9
+ N  sort(manual)  ▶ 1 doing  put back as it was  n new  x done  t stop  T wont           2|3  9.9.9

@@ -1,10 +1,10 @@
 size 100 8
 start
-keys g P
+keys <C-x>
 frame a-frame
 file todo.txt a-file
 keys j
-keys g P
+keys <C-x>
 frame b-frame
 file todo.txt b-file
 -- config.toml --
@@ -22,7 +22,7 @@ Buy
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 prioritized (A)  x done  t start  T wont  o new  a append            1|2  9.9.9
+ N  sort(manual)  1 prioritized (A)  n new  x done  t start  T wont  gD today            1|2  9.9.9
 -- a-file --
 (A) Buy
 (A) Buy
@@ -34,7 +34,7 @@ Buy
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  2 re-prioritized from (A) to (B)  x done  t start  T wont  o new       2|2  9.9.9
+ N  sort(manual)  2 re-prioritized from (A) to (B)  n new  x done  t start  T wont       2|2  9.9.9
 -- b-file --
 (A) Buy
 (B) Buy

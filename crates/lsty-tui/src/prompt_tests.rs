@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-const LIST: &str = "A +home @phone\nB +work\nC +work.acme @email\nD owner:bob dep:a1\nE id:a1 owner:amy dep:a1\n";
+const LIST: &str = "A +home @phone\nB +work\nC +work.acme @email\nD owner:bob dep:a1\nE id:a1 owner:amy dep:a1\nF +a|b\n";
 
 fn model_of(dir: &Path) -> Model {
     started(deps(dir, alone()))
@@ -108,13 +108,15 @@ fn the_cursor_sits_after_the_label_and_the_text() {
 }
 
 #[test]
-fn escape_closes_the_prompt_and_writes_nothing() {
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "gtx<Esc>");
-    assert!(model.line.is_none());
-    assert_eq!(model.mode().as_str(), "normal");
-    assert_eq!(todo_of(dir.path()), LIST);
+fn escape_or_c_g_closes_the_prompt_and_writes_nothing() {
+    for cancel in ["<Esc>", "<C-g>"] {
+        let dir = workdir(LIST);
+        let mut model = model_of(dir.path());
+        keys(&mut model, &format!("gtx{cancel}"));
+        assert!(model.line.is_none(), "{cancel}");
+        assert_eq!(model.mode().as_str(), "normal", "{cancel}");
+        assert_eq!(todo_of(dir.path()), LIST, "{cancel}");
+    }
 }
 
 #[test]
@@ -269,25 +271,188 @@ fn the_candidates_offered_start_where_the_one_in_the_text_still_fits() {
 
 /// The message after `keys` over the tasks `A` and `B` in `w` cells.
 fn said(w: u16, keys_typed: &str) -> Option<String> {
-    let dir = workdir("A\nB\n");
+    said_of("A\nB\n", w, keys_typed)
+}
+
+/// `list` is the todo file, then `|` and the done file when there is one.
+fn said_of(list: &str, w: u16, keys_typed: &str) -> Option<String> {
+    let (todo, done) = list.split_once('|').unwrap_or((list, ""));
+    let dir = workdir(todo);
+    if !done.is_empty() {
+        fs::write(dir.path().join("done.txt"), done)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
     let mut model = model_of(dir.path());
     model.update(Msg::Resize(w, 24));
     keys(&mut model, keys_typed);
     model.message.text().map(str::to_owned)
 }
 
+const HIDDEN: &str = "2 tasks changed; hidden by current filters in 2 seconds or at the next key";
+const CLAIMED: &str = "A\nB started:2026-09-29T0800Z owner:agent1\n";
+
+const FIVE: &str = "A\nB\nC\nD\nE\n";
+const HALF_DONE: &str = "A\nx 2026-09-29 B\nC\n";
+const ALL_DONE: &str =
+    "x 2026-09-29 A\nx 2026-09-29 B\nx 2026-09-29 C id:cccc\n";
+
+type Counted = (&'static str, &'static str, &'static str);
+
+/// The list, the keys and the message they leave, in a narrow window.
+const COUNTED: &[Counted] = &[
+    ("A\nB\n", "Vjgt+x<CR>", "2 tasks changed"),
+    (
+        "A\nB\n",
+        "gt+x<CR>Vjgt+x<CR>",
+        "1 task changed; 1 task unchanged",
+    ),
+    // A command over a range counts the same way: the tasks of the outcome
+    // are the selected ones, changed or not; typed ones are refused.
+    (HALF_DONE, "Vj:do<CR>", "1 task changed; 1 task unchanged"),
+    (
+        ALL_DONE,
+        "Vj:do<CR>",
+        "1 is already done; 2 is already done",
+    ),
+    (
+        FIVE,
+        "Vj:do 3<CR>",
+        "the selected tasks are the only tasks \u{2014} leave out the task numbers or ids",
+    ),
+    // A move is counted as moved, and only the tasks that moved.
+    (FIVE, "Vj:down<CR>", "2 tasks moved"),
+    (FIVE, "jVj:reorder --after 5<CR>", "2 tasks moved"),
+    // A gap in the list: one moves, the other is where it was.
+    (
+        "A\n\nB\nC\n",
+        "Vj:reorder 1<CR>",
+        "1 task moved; 1 task unchanged",
+    ),
+    // The next copy of a repeat shifts a line; that task is not changed.
+    (
+        "A due:2026-10-01 rec:1d\nx 2026-09-29 B\nC\n",
+        "Vj:do<CR>",
+        "1 task changed; 1 task unchanged",
+    ),
+    // Back from the done file is a change.
+    // The note of the screen stays after the count.
+    (
+        "A|x 2026-09-01 P\nx 2026-09-01 Q\n",
+        "/is:archived<CR>Vj:restore<CR>",
+        HIDDEN,
+    ),
+    ("A|P\nQ\n", "/is:archived<CR>Vj:restore<CR>", HIDDEN),
+    // What a count cannot say stays after it.
+    (
+        CLAIMED,
+        "Vj:append z<CR>",
+        "2 tasks changed; 2 is claimed by agent1",
+    ),
+    (
+        CLAIMED,
+        "Vj:do<CR>",
+        "2 tasks changed; 2 was claimed by agent1",
+    ),
+    (
+        "x 2026-09-01 P id:k\n|x 2026-09-01 P id:k\nx 2026-09-01 Q\n",
+        "/is:archived<CR>Vj:restore<CR>",
+        "2 tasks changed; finished an interrupted move of id:k; hidden by current filters in 2 seconds or at the next key",
+    ),
+    (
+        CLAIMED,
+        "Vj:start<CR>",
+        "2 tasks changed; 2 was claimed by agent1; now yours",
+    ),
+    (
+        "A dep:c\nB\nC id:c\n",
+        "Vj:do --ignore-blocked<CR>",
+        "2 tasks changed; 1 was blocked by 3",
+    ),
+    (
+        "x 2026-09-29 A rec:1d\nx 2026-09-29 B\n",
+        "Vj:reopen<CR>",
+        "2 tasks changed; 1 has rec:; its next occurrence stays in the list",
+    ),
+    (
+        "A pri:B\nB\n",
+        "Vj:append pri:C<CR>",
+        "2 tasks changed; 1 already has pri:B; the first one counts",
+    ),
+    (
+        "A id:a\nB id:a\n",
+        "Vjgt+x<CR>",
+        "2 tasks changed; id:a is on 2 lines of todo.txt",
+    ),
+    (
+        "A rec:zz\nB\n",
+        "Vj:do<CR>",
+        "2 tasks changed; 1 has a bad rec: value; no next occurrence",
+    ),
+    (
+        "A rec:1d due:2026-10-01\nB\n",
+        "Vj:wontdo<CR>",
+        "2 tasks changed; 1 has rec:; the series ended",
+    ),
+    (
+        "A id:k\nB\nC dep:k\n",
+        "Vj:del<CR>",
+        "2 tasks changed; unblocked 1",
+    ),
+    (
+        FIVE,
+        "jjVjj:down<CR>",
+        "3 is already at the end; 4 is already at the end; 5 is already at the end",
+    ),
+    // A key over a selection says what the command says.
+    (HALF_DONE, "Vjx", "1 task changed; 1 task already done"),
+    (
+        "A\nB started:2026-09-29T0800Z\nC\n",
+        "Vjt",
+        "1 task changed; 1 task already underway",
+    ),
+    // What a key passes over comes before the notice of the screen.
+    (
+        "A\nx 2026-09-29 B +k\nC\n",
+        "/+k|is:open<CR>Vjx",
+        "1 task changed; 1 task already done; hidden by current filters in 2 seconds or at the next key",
+    ),
+    (
+        "A\nx 2026-09-29 B +k\nC\n",
+        "/+k|is:open<CR>2x",
+        "1 task done; 1 task already done; hidden by current filters in 2 seconds or at the next key",
+    ),
+    // `.` repeats a block as it did, a message for each.
+    (FIVE, "Vjxj.", "4 done: D; 5 done: E"),
+    (CLAIMED, "Vjx", "2 tasks changed; 2 was claimed by agent1"),
+    (
+        "A rec:zz\nB\n",
+        "Vjx",
+        "2 tasks changed; 1 has a bad rec: value; no next occurrence",
+    ),
+    (
+        "A id:k\nB\nC dep:k\n",
+        "Vjd",
+        "2 tasks changed; unblocked 1",
+    ),
+    // Changing none, they say why, and so does `.`.
+    (
+        "A\nB\n",
+        "Vjgt+x<CR>Vjgt+x<CR>",
+        "1 already has +x; 2 already has +x",
+    ),
+    (
+        "A\nB\n",
+        "Vjgt+x<CR>.",
+        "1 already has +x; 2 already has +x",
+    ),
+];
+
 #[test]
-fn many_tasks_are_counted_when_their_messages_do_not_fit_the_status_line() {
-    // The message is 24 cells; the status line keeps 25 and two spare.
-    let message = "1 tagged +x; 2 tagged +x";
-    assert_eq!(said(42, "Vjgt+x<CR>").as_deref(), Some(message));
-    assert_eq!(said(41, "Vjgt+x<CR>").as_deref(), Some("2 tasks changed"));
-    let some = said(41, "gt+x<CR>Vjgt+x<CR>");
-    assert_eq!(some.as_deref(), Some("1 task changed; 1 task unchanged"));
-    // Changing none, they say why, whatever the room, and so does `.`.
-    let none = "1 already has +x; 2 already has +x";
-    assert_eq!(said(41, "Vjgt+x<CR>Vjgt+x<CR>").as_deref(), Some(none));
-    assert_eq!(said(41, "Vjgt+x<CR>.").as_deref(), Some(none));
+fn several_tasks_are_counted() {
+    for &(list, typed, want) in COUNTED {
+        let got = said_of(list, 41, typed);
+        assert_eq!(got.as_deref(), Some(want), "{typed}");
+    }
 }
 
 #[test]
@@ -298,8 +463,9 @@ fn one_task_keeps_its_message_however_long() {
 }
 
 /// The keys typed in the search, and its text after them.
-const SEARCH_COMPLETES: [(&str, &str); 26] = [
+const SEARCH_COMPLETES: [(&str, &str); 29] = [
     ("/-file:to<Tab>", "-file:todo.txt"),
+    ("/+a<Tab>", "+\"a|b\""),
     ("/+a|file:to<Tab>", "+a|file:todo.txt"),
     ("/+w<Tab>", "+work"),
     ("/+w<Tab><Tab>", "+work.acme"),
@@ -321,11 +487,70 @@ const SEARCH_COMPLETES: [(&str, &str); 26] = [
     ("/-<Tab>", "-"),
     ("/\"fix lo<Tab>", "\"fix lo"),
     ("/\"fix\" +h<Tab>", "\"fix\" +home"),
+    // an escaped quote does not close a quoted name, nor open a phrase
+    ("/+\"a\\\"b\" @e<Tab>", "+\"a\\\"b\" @email"),
+    ("/+\"a\\\"b @e<Tab>", "+\"a\\\"b @e"),
     ("/+home|+w<Tab>", "+home|+work"),
     ("/is:done|is:la<Tab>", "is:done|is:later"),
     ("/+h|+w<Left><Left><Left><Tab>", "+home|+w"),
     ("/+ho|+w<Left><Left><Left><Left><Tab>", "+home|+w"),
 ];
+
+fn shown(model: &Model) -> bool {
+    model.line.as_ref().is_some_and(|l| l.comp.is_some())
+}
+
+fn cursor_of(model: &Model) -> Option<usize> {
+    model.line.as_ref().map(|l| l.field.cursor)
+}
+
+/// After `typed`, which ends in `<Tab>`s: with candidates shown `<C-y>`
+/// keeps the line as it stands and closes them, `<C-e>` closes them and
+/// puts back the text and the cursor from before the `<Tab>`; with none
+/// the keys are the line's own, `<C-e>` goes to the line end.
+fn strip_keys_act(dir: &Path, typed: &str, want: &str) {
+    let before = typed.split("<Tab>").next().unwrap();
+    let mut plain = model_of(dir);
+    keys(&mut plain, before);
+    let mut tabbed = model_of(dir);
+    keys(&mut tabbed, typed);
+    let strip = shown(&tabbed);
+    let mut kept = model_of(dir);
+    keys(&mut kept, &format!("{typed}<C-y>"));
+    assert_eq!(text_of(&kept), want, "{typed} <C-y>");
+    assert_eq!(cursor_of(&kept), cursor_of(&tabbed), "{typed} <C-y>");
+    assert!(!shown(&kept), "{typed} <C-y>");
+    let mut closed = model_of(dir);
+    keys(&mut closed, &format!("{typed}<C-e>"));
+    assert!(!shown(&closed), "{typed} <C-e>");
+    if strip {
+        assert_eq!(text_of(&closed), text_of(&plain), "{typed} <C-e>");
+        assert_eq!(cursor_of(&closed), cursor_of(&plain), "{typed} <C-e>");
+        assert_eq!(closed.rows.len(), plain.rows.len(), "{typed} <C-e>");
+    } else {
+        assert_eq!(cursor_of(&closed), Some(text_of(&closed).chars().count()));
+    }
+}
+
+/// One row per kind of word the strip completes, and one with no strip.
+#[test]
+fn the_strip_keys_act_on_each_kind_of_word() {
+    let dir = workdir(LIST);
+    for (typed, want) in [
+        ("/+w<Tab>", "+work"),
+        ("/+a<Tab>", "+\"a|b\""),
+        ("/+a|file:to<Tab>", "+a|file:todo.txt"),
+        ("/dep:<Tab>", "dep:a1"),
+        ("gt+w<Tab>", "+work"),
+        (":ls +w<Tab>", "ls +work"),
+        ("V:ls +w<Tab>", "'<,'>ls +work"),
+        ("/+w|+a<Left><Left><Left><Tab>", "+work|+a"),
+        ("/+wo<Left><Tab>", "+work"),
+        (":ls ope<Left><Tab>", "ls ope"),
+    ] {
+        strip_keys_act(dir.path(), typed, want);
+    }
+}
 
 #[test]
 fn the_search_completes_the_alternative_under_the_cursor() {
@@ -338,7 +563,7 @@ fn the_search_completes_the_alternative_under_the_cursor() {
 }
 
 /// The keys typed on the `:` line, and its text after them.
-const COMMAND_COMPLETES: [(&str, &str); 26] = [
+const COMMAND_COMPLETES: [(&str, &str); 29] = [
     (":ls file:to<Tab>", "ls file:todo.txt"),
     (":ls --filter=-file:to<Tab>", "ls --filter=-file:todo.txt"),
     (":ls +a|file:to<Tab>", "ls +a|file:todo.txt"),
@@ -351,6 +576,7 @@ const COMMAND_COMPLETES: [(&str, &str); 26] = [
     (":ls --filter=+a|owner:b<Tab>", "ls --filter=+a|owner:bob"),
     (":ls --filter='x owner:b<Tab>", "ls --filter='x owner:b"),
     (":ls ope<Tab>", "ls ope"),
+    (":ls ope<Left><Tab>", "ls ope"),
     (":ls -+h<Tab>", "ls -+home"),
     (":ls +home|+w<Tab>", "ls +home|+work"),
     (":lsprj is:done|is:la<Tab>", "lsprj is:done|is:later"),
@@ -365,6 +591,8 @@ const COMMAND_COMPLETES: [(&str, &str); 26] = [
     (":add x i<Tab>", "add x i"),
     (":add x -+h<Tab>", "add x -+h"),
     (":add x +h<Tab>", "add x +home"),
+    (":add X +a<Tab>", "add X +a|b"),
+    (":ls +a<Tab>", "ls +\"a|b\""),
 ];
 
 #[test]
@@ -387,4 +615,40 @@ fn the_search_popup_names_places_as_the_list_filters() {
     keys(&mut model, "/dep:<Tab>");
     let popup = |m: &Model| screen(m, 80, 12)[10].clone();
     assert_eq!(popup(&model), "id:p  P  2  Q");
+}
+
+/// Only the user's own keys of the line beat the candidates' `<C-e>`,
+/// whole or as the start of a longer key, with no warning; `<C-y>` keeps
+/// the candidate as it always did.
+#[test]
+fn the_users_keys_of_the_line_win_over_the_candidates_keys() {
+    let own = |action: &str, key: &str| {
+        format!("[command]\n{action} = [\"{key}\"]\n")
+    };
+    let cases = [
+        (String::new(), "<C-e>", "ls +h"),
+        (String::new(), "<C-y>", "ls +home"),
+        (own("line_end", "<C-e>"), "<C-e>", "ls +home"),
+        (own("delete_to_start", "<C-e>"), "<C-e>", ""),
+        (own("cursor_left", "<C-e>x"), "<C-e>x", "ls +home"),
+        (own("line_end", "<c-e>"), "<C-e>", "ls +home"),
+        (
+            "[insert]\nline_end = [\"<C-e>\"]\n".into(),
+            "<C-e>",
+            "ls +h",
+        ),
+        (
+            "[completion]\nclose = [\"<Esc>\"]\n".into(),
+            "<C-e>",
+            "ls +h",
+        ),
+    ];
+    for (toml, pressed, want) in cases {
+        let dir = workdir(LIST);
+        fs::write(dir.path().join("keys.toml"), &toml).unwrap();
+        let mut model = model_of(dir.path());
+        keys(&mut model, &format!(":ls +h<Tab>{pressed}"));
+        assert_eq!(text_of(&model), want, "{toml} {pressed}");
+        assert!(model.message.text().is_none(), "{toml} {pressed}");
+    }
 }

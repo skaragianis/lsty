@@ -5,6 +5,9 @@ exec lsty do 3,4 --human --no-config
 cmp todo.txt want2
 exec lsty do 3 4 --human --no-config
 cmp todo.txt want2
+# a comma at the end of a list is skipped, as in `3, 5`
+exec lsty tag 1, +x --human --no-config
+cmp todo.txt want3
 
 -- todo.txt --
 One
@@ -20,6 +23,12 @@ Four
 Five
 -- want2 --
 One
+Two
+x 2026-09-29 Three
+x 2026-09-29 Four
+Five
+-- want3 --
+One +x
 Two
 x 2026-09-29 Three
 x 2026-09-29 Four

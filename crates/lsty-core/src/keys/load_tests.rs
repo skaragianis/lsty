@@ -82,8 +82,8 @@ fn the_plain_keys_are_bound_by_default() {
         (Normal, MoveTaskUp, "<A-Up>"),
         (Visual, MoveTaskDown, "<A-Down>"),
         (Visual, MoveTaskUp, "<A-Up>"),
-        (Normal, ClearSearch, "<Esc>"),
-        (Normal, ClearSearch, "<C-c>"),
+        (Normal, UndoFilter, "<Esc>"),
+        (Normal, UndoFilter, "<C-c>"),
         (Normal, EditDescription, "<F2>"),
         (Normal, Help, "<F1>"),
         (Panel, Help, "<F1>"),
@@ -194,6 +194,8 @@ const X_WARNING: &str =
 const Y_WARNING: &str =
     r#"[normal] "Y" is bound to yank and delete; delete wins"#;
 const G_WARNING: &str = r#"[normal] "g" is hidden by "gg""#;
+const HELP_WARNING: &str =
+    r#"[normal] "?" is bound to help and delete; delete wins"#;
 
 const ROWS: &[Row] = &[
     Row {
@@ -206,7 +208,7 @@ const ROWS: &[Row] = &[
         case: "28.10 others keep",
         text: "[normal]\ndelete = [\"X\"]",
         action: Action::Yank,
-        want: &["yy"],
+        want: &["yy", "Y"],
         ..BASE
     },
     Row {
@@ -217,88 +219,102 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "28.12 default loses",
-        text: "[normal]\ndelete = [\"x\"]",
+        text: "[normal]\ndelete = [\"x\", \"?\"]",
         action: Action::ToggleComplete,
-        want: &["<Space>"],
-        warnings: &[X_WARNING],
+        want: &[],
+        warnings: &[X_WARNING, HELP_WARNING],
         ..BASE
     },
     Row {
         case: "28.12 user wins",
-        text: "[normal]\ndelete = [\"x\"]",
-        want: &["x"],
-        warnings: &[X_WARNING],
+        text: "[normal]\ndelete = [\"x\", \"?\"]",
+        want: &["x", "?"],
+        warnings: &[X_WARNING, HELP_WARNING],
         ..BASE
     },
     Row {
-        case: "an arrow or h taken from the priority is no conflict",
-        text: "[normal]\nyank = [\"<Left>\", \"h\"]",
+        case: "a leader of <Space> hides no default",
+        text: "[normal]\ncycle_sort = [\"<leader>x\"]",
+        action: Action::CycleSort,
+        want: &["<leader>x"],
+        ..BASE
+    },
+    Row {
+        case: "a late default the user takes is no conflict",
+        text: "[normal]\nyank = [\"<C-a>\", \"<C-x>\", \"+\", \"-\", \"<C-w>w\", \"<C-w>W\", \"<C-w>p\", \"<C-w>o\", \"gv\", \"n\"]\n\
+               [visual]\nyank = [\"o\", \"O\", \"?\", \"<F1>\", \":\"]\n\
+               [insert]\ncommit = [\"<C-g>\"]\n\
+               [command]\nexecute = [\"<C-g>\"]\n\
+               [completion]\naccept = [\"<C-g>\"]",
         action: Action::CyclePriorityBack,
-        want: &["gP"],
         ..BASE
     },
     Row {
-        case: "a sequence starting with h hides no priority key with a warning",
-        text: "[normal]\nyank = [\"hy\"]",
+        case: "Y taken by another action is no conflict",
+        text: "[normal]\nredo = [\"Y\"]",
+        action: Action::Yank,
+        want: &["yy"],
+        ..BASE
+    },
+    Row {
+        case: "* taken by another action is no conflict",
+        text: "[normal]\nredo = [\"*\"]",
+        action: Action::FilterLikeCursor,
+        want: &[],
+        ..BASE
+    },
+    Row {
+        case: "<C-o> taken by another action is no conflict",
+        text: "[normal]\nredo = [\"<C-o>\"]",
+        action: Action::JumpBack,
+        want: &[],
+        ..BASE
+    },
+    Row {
+        case: "a sequence starting with <C-x> hides no priority key with a warning",
+        text: "[normal]\nyank = [\"<C-x>y\"]",
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>"],
+        want: &["-"],
         ..BASE
     },
     Row {
-        case: "an arrow or h taken from the priority goes to the user",
-        text: "[normal]\nyank = [\"<Left>\", \"h\"]",
-        action: Action::Yank,
-        want: &["<Left>", "h"],
-        ..BASE
-    },
-    Row {
-        case: "two user bindings of an arrow still conflict",
-        text: "[normal]\ncycle_priority = [\"<Right>\"]\nyank = [\"<Right>\"]",
-        action: Action::Yank,
-        want: &["<Right>"],
-        warnings: &[
-            r#"[normal] "<Right>" is bound to cycle_priority and yank; yank wins"#,
-        ],
-        ..BASE
-    },
-    Row {
-        case: "the arrows, h and l raise and lower the priority in the list",
+        case: "<C-a> and + raise the priority in the list",
         action: Action::CyclePriority,
-        want: &["gp", "<Right>", "l"],
+        want: &["<C-a>", "+"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l lower the priority in the list",
+        case: "<C-x> and - lower the priority in the list",
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>", "h"],
+        want: &["<C-x>", "-"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l raise the priority in a selection",
+        case: "<C-a> and + raise the priority in a selection",
         mode: Mode::Visual,
         action: Action::CyclePriority,
-        want: &["gp", "<Right>", "l"],
+        want: &["<C-a>", "+"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l lower the priority in a selection",
+        case: "<C-x> and - lower the priority in a selection",
         mode: Mode::Visual,
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>", "h"],
+        want: &["<C-x>", "-"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l raise the priority in the detail panel",
+        case: "<C-a> and + raise the priority in the detail panel",
         mode: Mode::Detail,
         action: Action::CyclePriority,
-        want: &["gp", "<Right>", "l"],
+        want: &["<C-a>", "+"],
         ..BASE
     },
     Row {
-        case: "the arrows, h and l lower the priority in the detail panel",
+        case: "<C-x> and - lower the priority in the detail panel",
         mode: Mode::Detail,
         action: Action::CyclePriorityBack,
-        want: &["gP", "<Left>", "h"],
+        want: &["<C-x>", "-"],
         ..BASE
     },
     Row {
@@ -324,9 +340,9 @@ const ROWS: &[Row] = &[
     },
     Row {
         case: "28.14 a key of the user is not late",
-        text: "[normal]\ncycle_priority = [\"l\"]\nyank = [\"ly\"]",
+        text: "[normal]\ncycle_priority = [\"<C-a>\"]\nyank = [\"<C-a>y\"]",
         action: Action::CyclePriority,
-        warnings: &[r#"[normal] "l" is hidden by "ly""#],
+        warnings: &[r#"[normal] "<C-a>" is hidden by "<C-a>y""#],
         ..BASE
     },
     Row {
@@ -344,6 +360,22 @@ const ROWS: &[Row] = &[
         action: Action::Accept,
         want: &["<C-w>"],
         warnings: &[r#"[completion] "<C-w>x" is hidden by "<C-w>""#],
+        ..BASE
+    },
+    Row {
+        case: "<C-y> and <C-e> taken from the popup goes to the user",
+        text: "[completion]\nnext = [\"<C-y>\", \"<C-e>\"]",
+        mode: Mode::Completion,
+        action: Action::Next,
+        want: &["<C-y>", "<C-e>"],
+        ..BASE
+    },
+    Row {
+        case: "an insert rebind of <C-y> reaches the popup quietly",
+        text: "[insert]\nword_back = [\"<C-y>\"]",
+        mode: Mode::Completion,
+        action: Action::Accept,
+        want: &["<Tab>", "<CR>"],
         ..BASE
     },
     Row {
@@ -474,9 +506,20 @@ const ROWS: &[Row] = &[
         text: "[panel]\ntoggle_entry = [\"3\"]",
         mode: Mode::Panel,
         action: Action::ToggleEntry,
-        want: &["x", "<Space>"],
+        want: &["x"],
         warnings: &[
             r#"[panel] toggle_entry: invalid key "3": starts with a digit"#,
+        ],
+        ..BASE
+    },
+    Row {
+        case: "28.12 panel leader conflicts with toggle_entry",
+        text: "[panel]\nfold = [\"<leader>\"]",
+        leader: "x",
+        mode: Mode::Panel,
+        action: Action::ToggleEntry,
+        warnings: &[
+            r#"[panel] "<leader>" is bound to toggle_entry and fold; fold wins"#,
         ],
         ..BASE
     },
@@ -530,17 +573,6 @@ fn merge_rows() {
             .collect();
         assert_eq!(warnings, want, "{}", row.case);
     }
-}
-
-#[test]
-fn panel_leader_conflicts_with_toggle_entry() {
-    let (keymap, warnings) =
-        load_text("[panel]\nfold = [\"<leader>\"]", false, "x");
-    let want = [keys_warning(
-        r#"[panel] "<leader>" is bound to toggle_entry and fold; fold wins"#,
-    )];
-    assert_eq!(warnings, want, "28.12");
-    assert_eq!(keymap.keys(Mode::Panel, Action::ToggleEntry), ["<Space>"]);
 }
 
 #[test]
@@ -669,7 +701,11 @@ fn out_of_range_numbers_give_one_warning_and_the_defaults() {
             ["dd", "<Del>"],
             "{case}"
         );
-        assert_eq!(keymap.keys(Mode::Normal, Action::Yank), ["yy"], "{case}");
+        assert_eq!(
+            keymap.keys(Mode::Normal, Action::Yank),
+            ["yy", "Y"],
+            "{case}"
+        );
     }
 }
 
@@ -742,10 +778,7 @@ fn the_detail_table_adds_to_the_normal_one() {
     assert_eq!(k.keys(Mode::Detail, Action::ToggleComplete), ["X"]);
     let k = done("[detail]\ntoggle_complete = [\"z\"]");
     assert_eq!(k.keys(Mode::Detail, Action::ToggleComplete), ["z"]);
-    assert_eq!(
-        k.keys(Mode::Normal, Action::ToggleComplete),
-        ["x", "<Space>"]
-    );
+    assert_eq!(k.keys(Mode::Normal, Action::ToggleComplete), ["x"]);
     let k = done("[detail]\ndelete = []");
     assert_eq!(k.keys(Mode::Detail, Action::Delete).len(), 0);
     assert_eq!(k.keys(Mode::Normal, Action::Delete), ["dd", "<Del>"]);

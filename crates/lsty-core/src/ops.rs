@@ -51,7 +51,7 @@ mod undo;
 mod undo_apply;
 
 pub use add::{AddParams, IdChoice, Place, add};
-pub use archive::archive;
+pub use archive::{archive, archive_named};
 pub use del::del;
 pub use dep::{dep, undep};
 pub use due::due;
@@ -62,12 +62,12 @@ pub use grant::{DEAD_DEP, Grant};
 pub use id::id;
 pub use ids::{IdSource, OsIds, fresh_id};
 pub use landing::{LIST_CHANGED, Landing};
-pub use lifecycle::{ClaimOpts, DoOpts, StartOpts};
+pub use lifecycle::{ClaimOpts, DoOpts};
 pub use next::{NextParams, Reading, Started, Survey, next_read, next_start};
 pub use order::{Placement, deduplicate, down, reorder, up};
 pub use paste::{PasteLine, paste};
 pub use pri::{PriPair, depri, parse_letter, pri};
-pub use refs::{Target, parse_one, parse_refs, resolve};
+pub use refs::{Target, parse_one, parse_refs, parse_some, resolve};
 pub use relink::Relink;
 pub use reopen::reopen;
 pub use report::report;
@@ -131,6 +131,16 @@ mod text_tests;
 mod undo_apply_tests;
 #[cfg(test)]
 mod wontdo_tests;
+
+/// The non-zero counts of tasks, each followed by its word: `2 tasks
+/// blocked`, `1 task later`.
+#[must_use]
+pub fn tally(counts: &[(usize, &str)]) -> Vec<String> {
+    let said = |&(n, what): &(usize, &str)| {
+        (n > 0).then(|| format!("{} {what}", counted(n, "task")))
+    };
+    counts.iter().filter_map(said).collect()
+}
 
 /// `n` of `what`: `1 task`, `2 tasks`.
 #[must_use]

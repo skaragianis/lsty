@@ -5,10 +5,8 @@ use std::path::Path;
 use lsty_core::{errs::lossy_path, theme::Slot};
 
 use crate::{
-    connective,
     layout::BORDER,
     model::Model,
-    sidebar::{CONTEXTS, FILTERS, PROJECTS},
     text::{ELLIPSIS, Span, ending, framed, width, width_of},
 };
 
@@ -21,16 +19,10 @@ const QUOTE: &str = "\"";
 /// The number of the list, before its title, as the key that focuses it.
 const NUMBER: &str = "[1]─";
 
-/// One active filter in the top border of the list.
+/// One term of the filter text, in the top border of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Chip {
-    /// The panel whose active entry it shows; none for a term of the
-    /// search.
-    pub(crate) panel: Option<usize>,
-    /// Where its first project or context is among the active ones of the
-    /// panel, or where its term is in the search.
-    pub(crate) at: usize,
-    pub(crate) text: String,
+pub(crate) struct Chip<'a> {
+    pub(crate) text: &'a str,
 }
 
 /// The path of `todo` as the title shows it: `~` for `home`, which is
@@ -59,29 +51,14 @@ pub(crate) fn left_cut(path: &str, room: usize) -> String {
 }
 
 impl Model {
-    /// The active filters, in the order of the chip line: project,
-    /// context, narrowing filter, the terms of the search.
-    pub(crate) fn chips(&self) -> Vec<Chip> {
-        let split = self.searched();
-        let mut out = Vec::new();
-        for i in [PROJECTS, CONTEXTS, FILTERS] {
-            let active = split.active(&self.panels, i);
-            for (at, text) in connective::terms(self.panels[i].sigil, active) {
-                out.push(Chip {
-                    panel: Some(i),
-                    at,
-                    text,
-                });
-            }
-        }
-        for (at, (text, _)) in split.stays.iter().enumerate() {
-            out.push(Chip {
-                panel: None,
-                at,
-                text: format!("/{text}"),
-            });
-        }
-        out
+    /// The terms of the filter text, in the order they are written: one
+    /// chip each, whatever put the term there.
+    pub(crate) fn chips(&self) -> Vec<Chip<'_>> {
+        self.effective_filter()
+            .terms()
+            .iter()
+            .map(|(text, _)| Chip { text })
+            .collect()
     }
 
     /// The first cell of each chip and its width, as the top border
@@ -106,7 +83,7 @@ impl Model {
         w: usize,
         title: Option<Slot>,
         line: Option<Slot>,
-    ) -> Vec<Span<'static>> {
+    ) -> Vec<Span<'_>> {
         let title = self.title(title, w.saturating_sub(BORDER));
         framed(("┌", title, "┐"), w, line)
     }
@@ -119,7 +96,7 @@ impl Model {
         &self,
         slot: Option<Slot>,
         room: usize,
-    ) -> Vec<Span<'static>> {
+    ) -> Vec<Span<'_>> {
         let mut out = vec![Span::new(NUMBER, slot)];
         if !self.file_exists() {
             out.push(Span::new(NEW, slot));
@@ -142,14 +119,14 @@ impl Model {
 /// The chips with a gap between, ending on the last one that fits `room`
 /// cells, never in the gap: the ellipsis belongs to that chip.
 fn chip_spans(
-    chips: Vec<Chip>,
+    chips: Vec<Chip<'_>>,
     slot: Option<Slot>,
     room: usize,
-) -> Vec<Span<'static>> {
+) -> Vec<Span<'_>> {
     let mut out = Vec::new();
     let n = chips.len();
     for (i, chip) in chips.into_iter().enumerate() {
-        let more = width_of(GAP) + width_of(&chip.text);
+        let more = width_of(GAP) + width_of(chip.text);
         // Another chip after this one needs a cell for the ellipsis.
         let room = room.saturating_sub(usize::from(i + 1 < n));
         let over = i > 0 && width(&out) + more > room;

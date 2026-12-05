@@ -77,7 +77,7 @@ show_detail = false
 │ [ ] Later   ││ 26   Task +proj26                                                                 │
 │ [x] Blocked ││ 27   Task +proj27                                                                 │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont  o new  a append  dd delete  u undo           1|40  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo           1|40  9.9.9
 -- bottom --
 ┌[3]─Projects─┐┌[1]─"~/todo.txt"───────────────────────────────────────────────────────────────────┐
 │ +proj18  1/1││  1   Task +proj00                                                                 │

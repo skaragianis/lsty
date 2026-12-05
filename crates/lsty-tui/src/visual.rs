@@ -2,7 +2,7 @@
 //! cursor, that an action takes as its tasks.
 
 use lsty_core::{
-    keys::Mode,
+    keys::{Action, Mode},
     list::TaskId,
     ops::{self, Landing},
 };
@@ -11,8 +11,11 @@ use crate::{
     counts::ids_of,
     model::Model,
     rows::Row,
-    track::{Place, landed_at},
+    track::{Moves, Place, landed_at},
 };
+
+/// An end of a selection: its row before a reading, and its line after.
+pub(crate) type End = (usize, Option<Place>);
 
 impl Model {
     /// `enter_visual`: starts a selection at the cursor's row.
@@ -24,10 +27,68 @@ impl Model {
         self.visual = Some(at);
     }
 
-    /// `exit_visual`: ends the selection; the cursor stays.
+    /// `exit_visual`: ends the selection, remembering its lines for `gv`;
+    /// the cursor stays.
     pub(crate) fn exit_visual(&mut self) {
+        if let Some((a, c)) = self
+            .selection_ends()
+            .and_then(|(a, c)| Some((self.rows.get(a)?, self.rows.get(c)?)))
+        {
+            self.last_visual = Some((a.place(), c.place()));
+        }
         self.visual = None;
         self.reset_keys();
+    }
+
+    /// `o`/`O`: moves the cursor to the other end of the selection; the
+    /// rows selected stay the same.
+    pub(crate) fn swap_visual(&mut self) {
+        let Some((anchor, cursor)) = self.selection_ends() else {
+            return;
+        };
+        self.visual = self.rows.get(cursor).map(Row::place);
+        self.cursor = anchor;
+        self.reset_keys();
+        self.scroll();
+    }
+
+    /// `gv`: selects again the tasks of the last selection, the cursor
+    /// back on the end it was on; dim (with a reason) when either task is
+    /// no longer shown or none was ever made.
+    pub(crate) fn reselect_visual(&mut self) {
+        if self.refused(Action::ReselectVisual, 1) {
+            return;
+        }
+        let Some((anchor, cursor)) = self.last_visual_rows() else {
+            return;
+        };
+        self.visual = self.rows.get(anchor).map(Row::place);
+        self.cursor = cursor;
+        self.reset_keys();
+        self.scroll();
+    }
+
+    /// The rows of the last selection's ends, when both lines are still
+    /// shown.
+    pub(crate) fn last_visual_rows(&self) -> Option<(usize, usize)> {
+        let (a, c) = self.last_visual?;
+        Some((self.row_at(a)?, self.row_at(c)?))
+    }
+
+    /// Follows the places remembered across a reading `moves` made: the
+    /// history, the clipboard, the sticky lines, the peek, the pointer, the
+    /// last selection's ends (gone when either line is gone, not merely
+    /// unshown) and the jump list (`jumps.rs`).
+    pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
+        self.hist.follow(&moves.remap);
+        self.remap_clip(moves);
+        self.sticky.remap(&moves.remap);
+        self.remap_peek(&moves.remap);
+        self.remap_pointer(&moves.remap);
+        self.last_visual = self
+            .last_visual
+            .and_then(|(a, c)| Some((moves.follow(a)?, moves.follow(c)?)));
+        self.remap_jumps(moves);
     }
 
     /// Says that the list changed under what was under way, which ends a
@@ -109,10 +170,10 @@ impl Model {
             return run(self);
         };
         let (old, rows) = (self.snap.clone(), self.rows.clone());
+        self.exit_visual();
         if let Some(i) = tasks.first().and_then(|id| self.row_of(*id)) {
             self.cursor = i;
         }
-        self.exit_visual();
         if run(self) {
             return true;
         }
@@ -120,32 +181,26 @@ impl Model {
             self.cursor = ends.1;
         } else {
             let landing = Landing::of(&old, &self.snap);
-            self.resume(Some(ends), &rows, |at| landed_at(&landing, at));
+            let at = |i: usize| landed_at(&landing, rows.get(i)?.place());
+            self.resume(Some(((ends.0, at(ends.0)), (ends.1, at(ends.1)))));
         }
         self.reset_keys();
         self.scroll();
         false
     }
 
-    /// Puts the ends of a selection, lit on the rows `ends` of `old`, back
-    /// after a reading: each on the line that `line` finds, else on the
-    /// same row. Only an empty list ends it.
-    pub(crate) fn resume(
-        &mut self,
-        ends: Option<(usize, usize)>,
-        old: &[Row],
-        line: impl Fn(Place) -> Option<Place>,
-    ) {
-        let Some((anchor, cursor)) = ends else {
+    /// Puts the ends of a selection back after a reading, each as the row
+    /// it was lit on and the line it is found on now: on that line, else on
+    /// the same row. Only an empty list ends it.
+    pub(crate) fn resume(&mut self, ends: Option<(End, End)>) {
+        let Some(((anchor, a), (cursor, c))) = ends else {
             return;
         };
         let last = self.rows.len().saturating_sub(1);
-        let row = |i: usize| {
-            let at = line(old.get(i)?.place())?;
-            self.row_at(at)
+        let row = |i: usize, at: Option<Place>| {
+            at.and_then(|at| self.row_at(at)).unwrap_or(i)
         };
-        let (anchor, cursor) =
-            (row(anchor).unwrap_or(anchor), row(cursor).unwrap_or(cursor));
+        let (anchor, cursor) = (row(anchor, a), row(cursor, c));
         self.visual = self.rows.get(anchor.min(last)).map(Row::place);
         self.cursor = cursor.min(last);
     }

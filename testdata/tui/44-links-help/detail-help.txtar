@@ -30,6 +30,7 @@ a
 │ │    H  Go to the top row of the view                                                                                        │ │
 │ │    M  Go to the middle row of the view                                                                                     │ │
 │ │    L  Go to the bottom row of the view                                                                                     │ │
+│ │    <C-o>  Go back to the task the cursor was on before the last jump                                                       │ │
 │ │    <Tab>  Select the next link, then the next box                                                                          │ │
 │ │    <S-Tab>  Select the previous link, then the previous box                                                                │ │
 │ │  Editing                                                                                                                   │ │
@@ -37,22 +38,22 @@ a
 │ │    a , A  Edit at the end of the line, before an id that ends it                                                           │ │
 │ │    I  Edit at the priority                                                                                                 │ │
 │ │    cc , S  Replace the description                                                                                         │ │
-│ │    o  Add a task below                                                                                                     │ │
+│ │    n , o  Add a task below                                                                                                 │ │
 │ │    O  Add a task above                                                                                                     │ │
 │ │    go  Add a task below that waits for this one                                                                            │ │
 │ │    gO  Add a task above that this one waits for                                                                            │ │
 │ │  Tasks                                                                                                                     │ │
 │ │    t  Start or stop a task                                                                                                 │ │
 │ │    T  Mark a task won't do                                                                                                 │ │
-│ │    x , <Space>  Complete or reopen a task                                                                                  │ │
+│ │    x  Complete or reopen a task                                                                                            │ │
 │ │    dd , <Del>  Delete a task                                                                                               │ │
-│ │    yy  Copy a task                                                                                                         │ │
+│ │    yy , Y  Copy a task                                                                                                     │ │
 │ │    p  Paste below the cursor                                                                                               │ │
 │ │    P  Paste above the cursor                                                                                               │ │
 │ │    J , <A-Down>  Move the task down                                                                                        │ │
 │ │    K , <A-Up>  Move the task up                                                                                            │ │
-│ │    gp , <Right> , l  Raise the priority                                                                                    │ │
-│ │    gP , <Left> , h  Lower the priority                                                                                     │ │
+│ │    <C-a> , +  Raise the priority                                                                                           │ │
+│ │    <C-x> , -  Lower the priority                                                                                           │ │
 │ │    gd  Set the due date                                                                                                    │ │
 │ │    gD  Set the due date to today                                                                                           │ │
 │ │    gt  Add a tag                                                                                                           │ │
@@ -64,8 +65,7 @@ a
 │ │    .  Repeat the last change                                                                                               │ │
 │ │  View                                                                                                                      │ │
 │ │    /  Search the list                                                                                                      │ │
-│ │    <C-l>  Clear the search                                                                                                 │ │
-│ └ 203-255 of 379 ────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+│ └ 209-261 of 391 ────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
 │                                                                                         ││                                     │
 └─────────────────────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                                                                     9.9.9

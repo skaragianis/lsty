@@ -18,11 +18,16 @@ mod model;
 mod parse;
 mod word;
 
-pub use atom::state_words;
-pub use builtin::{DOING, Names};
+pub use atom::{split_sigil, state_words, write_name};
+pub use builtin::{DOING_FILTER, Names};
 pub use model::{Category, Context, Query};
 pub(crate) use word::contains;
 pub use word::is_upper;
+
+/// Whether the end of `text` is inside a quote that is not closed.
+pub fn in_open_quote(text: &str) -> bool {
+    !parse::split_outside(text, b' ').1
+}
 
 #[cfg(test)]
 mod builtin_tests;

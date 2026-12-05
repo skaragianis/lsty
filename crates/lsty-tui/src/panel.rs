@@ -7,7 +7,7 @@ use lsty_core::{
     errs::lossy,
     list::{Count, Snapshot},
     theme::Slot,
-    todotxt::{self, name_levels, name_parent},
+    todotxt::{Kind, name_levels, name_parent, sigil},
 };
 
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// The count of each project or context by name.
-type Counts = BTreeMap<Vec<u8>, Count>;
+pub(crate) type Counts = BTreeMap<Vec<u8>, Count>;
 
 /// The columns of the marker that stands before a label.
 const MARKER: usize = 1;
@@ -34,14 +34,14 @@ const CHEVRON_SHUT: &str = "▸";
 pub(crate) struct Entry {
     label: Vec<Span<'static>>,
     count: String,
-    kind: Kind,
+    kind: RowKind,
     /// What marks the entry when it filters the list.
     mark: Option<&'static str>,
 }
 
 /// What an entry is.
 #[derive(Clone, Debug)]
-enum Kind {
+enum RowKind {
     /// The line between the groups of the Filters panel.
     Rule,
     /// A project or context of a tree; `parent` when it has children.
@@ -58,7 +58,7 @@ impl Entry {
         Self {
             label: Vec::new(),
             count: String::new(),
-            kind: Kind::Rule,
+            kind: RowKind::Rule,
             mark: None,
         }
     }
@@ -69,7 +69,7 @@ impl Entry {
         Self {
             label,
             count: String::new(),
-            kind: Kind::Filter {
+            kind: RowKind::Filter {
                 name: name.as_bytes().to_vec(),
             },
             mark,
@@ -82,7 +82,7 @@ impl Entry {
         Self {
             label,
             count: String::new(),
-            kind: Kind::Toggle(what),
+            kind: RowKind::Toggle(what),
             mark: None,
         }
     }
@@ -91,7 +91,7 @@ impl Entry {
     /// the same switch.
     fn is_same(&self, other: &Self) -> bool {
         match (&self.kind, &other.kind) {
-            (Kind::Toggle(this), Kind::Toggle(that)) => this == that,
+            (RowKind::Toggle(this), RowKind::Toggle(that)) => this == that,
             _ => !self.name().is_empty() && self.name() == other.name(),
         }
     }
@@ -99,19 +99,21 @@ impl Entry {
     /// The show toggle the entry switches, when it is one.
     pub(crate) const fn toggles(&self) -> Option<Hidden> {
         match self.kind {
-            Kind::Toggle(what) => Some(what),
-            Kind::Rule | Kind::Node { .. } | Kind::Filter { .. } => None,
+            RowKind::Toggle(what) => Some(what),
+            RowKind::Rule | RowKind::Node { .. } | RowKind::Filter { .. } => {
+                None
+            }
         }
     }
 
     /// Whether the entry is a line between groups.
     pub(crate) const fn is_rule(&self) -> bool {
-        matches!(self.kind, Kind::Rule)
+        matches!(self.kind, RowKind::Rule)
     }
 
     /// Whether the entry is a project or context with children.
     const fn is_parent(&self) -> bool {
-        matches!(self.kind, Kind::Node { parent: true, .. })
+        matches!(self.kind, RowKind::Node { parent: true, .. })
     }
 
     /// The column of the fold mark of a node, counted from the first
@@ -127,8 +129,8 @@ impl Entry {
     /// The project or context that selecting the entry makes active.
     pub(crate) fn name(&self) -> &[u8] {
         match &self.kind {
-            Kind::Node { name, .. } | Kind::Filter { name } => name,
-            Kind::Rule | Kind::Toggle(_) => &[],
+            RowKind::Node { name, .. } | RowKind::Filter { name } => name,
+            RowKind::Rule | RowKind::Toggle(_) => &[],
         }
     }
 
@@ -188,7 +190,7 @@ type Kids<'a> = BTreeMap<&'a [u8], Vec<&'a [u8]>>;
 
 /// How an entry of a tree is labelled, indented and counted.
 struct Tree<'a> {
-    sigil: &'static str,
+    kind: Kind,
     /// The slot of the names: `project` or `context`.
     slot: Slot,
     active: &'a [Term],
@@ -199,7 +201,7 @@ struct Tree<'a> {
 
 impl<'a> Tree<'a> {
     fn new(
-        sigil: &'static str,
+        kind: Kind,
         active: &'a [Term],
         nodes: &'a Counts,
         folded: &'a BTreeSet<Vec<u8>>,
@@ -208,13 +210,13 @@ impl<'a> Tree<'a> {
         for name in nodes.keys() {
             kids.entry(name_parent(name)).or_default().push(name);
         }
-        let slot = if sigil == "@" {
+        let slot = if matches!(kind, Kind::Context) {
             Slot::Context
         } else {
             Slot::Project
         };
         Self {
-            sigil,
+            kind,
             slot,
             active,
             nodes,
@@ -251,7 +253,7 @@ impl<'a> Tree<'a> {
         let tail = name.get(parent.len()..).unwrap_or_default();
         let text = lossy(tail);
         let label = if parent.is_empty() {
-            format!("{}{text}", self.sigil)
+            format!("{}{text}", sigil(self.kind))
         } else {
             text
         };
@@ -266,7 +268,7 @@ impl<'a> Tree<'a> {
         Entry {
             label: spans,
             count: format!("{}/{}", count.open, count.total),
-            kind: Kind::Node {
+            kind: RowKind::Node {
                 name: name.to_vec(),
                 parent: has_kids,
             },
@@ -289,7 +291,7 @@ fn counted<'a>(
     counted: &'a mut Option<(u32, Shows, Counts)>,
     snap: &Snapshot,
     shows: Shows,
-    kind: todotxt::Kind,
+    kind: Kind,
 ) -> &'a Counts {
     let serial = snap.serial();
     counted.take_if(|c| (c.0, c.1) != (serial, shows));
@@ -302,15 +304,15 @@ fn counted<'a>(
 /// One of the three lists of the sidebar.
 #[derive(Debug)]
 pub(crate) struct Panel {
-    /// What stands before the projects or contexts of the top level.
-    pub(crate) sigil: &'static str,
+    /// The kind of names a tree holds; `None` for a plain list.
+    pub(crate) kind: Option<Kind>,
     nodes: Counts,
     /// The counts the tasks give, with the serial of the reading they
     /// were made on.
     counted: Option<(u32, Shows, Counts)>,
     folded: BTreeSet<Vec<u8>>,
-    /// The projects and contexts that filter the list, in the order they
-    /// were chosen.
+    /// The projects and contexts of the filter text that the tree marks,
+    /// as `set_nodes` last found them.
     pub(crate) active: Vec<Term>,
     pub(crate) entries: Vec<Entry>,
     /// The widest entry, with every tree unfolded.
@@ -320,10 +322,10 @@ pub(crate) struct Panel {
 }
 
 impl Panel {
-    /// A tree whose top level carries `sigil`.
-    pub(crate) fn tree(sigil: &'static str) -> Self {
+    /// A tree whose top level holds names of `kind`.
+    pub(crate) fn tree(kind: Kind) -> Self {
         Self {
-            sigil,
+            kind: Some(kind),
             ..Self::list()
         }
     }
@@ -331,7 +333,7 @@ impl Panel {
     /// A plain list.
     pub(crate) fn list() -> Self {
         Self {
-            sigil: "",
+            kind: None,
             nodes: BTreeMap::new(),
             counted: None,
             folded: BTreeSet::new(),
@@ -343,46 +345,62 @@ impl Panel {
         }
     }
 
-    /// Replaces the projects or contexts of the tree with those of `snap`
-    /// and lays it out again. The counts are made once for each reading.
-    /// The active ones stay listed, with those above them, when no
-    /// task has them.
-    pub(crate) fn set_nodes(
+    /// The counts `snap` gives now, made once for each reading.
+    pub(crate) fn fresh_counts(
         &mut self,
         snap: &Snapshot,
         shows: Shows,
-        kind: todotxt::Kind,
-    ) {
-        let mut nodes = counted(&mut self.counted, snap, shows, kind).clone();
-        for name in self.active.iter().flat_map(|a| name_levels(&a.name)) {
+        kind: Kind,
+    ) -> Counts {
+        counted(&mut self.counted, snap, shows, kind).clone()
+    }
+
+    /// Replaces the projects or contexts of the tree with `nodes`, marks
+    /// the names of `text` (what the filter text holds of this kind)
+    /// that it lists, and lays it out again. A name of `text` that the
+    /// tree listed before stays listed, with what is above it, even
+    /// where `nodes` has no count for it: its row is held.
+    pub(crate) fn set_nodes(&mut self, mut nodes: Counts, text: Vec<Term>) {
+        let Some(kind) = self.kind else { return };
+        let held = text.iter().filter(|t| self.nodes.contains_key(&t.name));
+        for name in held.flat_map(|t| name_levels(&t.name)) {
             nodes.entry(name.to_vec()).or_default();
         }
+        self.active = text
+            .into_iter()
+            .filter(|t| nodes.contains_key(&t.name))
+            .collect();
         self.nodes = nodes;
         let none = BTreeSet::new();
-        let open =
-            Tree::new(self.sigil, &self.active, &self.nodes, &none).entries();
+        let open = Tree::new(kind, &self.active, &self.nodes, &none).entries();
         self.natural = natural_of(&open);
         self.refill();
     }
 
-    /// Takes off the active entries that no task names now, so that the
-    /// filter goes with them; whether there were any.
-    pub(crate) fn drop_unnamed(
+    /// Of `active` (the terms the filter text holds now, freshly parsed,
+    /// not this tree's last-built list), the names that stale: this
+    /// tree's last-built nodes had them, and the fresh counts no longer
+    /// do. A name the tree never had (a sentinel like a saved filter's
+    /// own `+gone`, or a name typed before any task has it) is not
+    /// stale: it was never there to begin with.
+    pub(crate) fn stale_names(
         &mut self,
         snap: &Snapshot,
         shows: Shows,
-        kind: todotxt::Kind,
-    ) -> bool {
+        active: &[Term],
+    ) -> Vec<Vec<u8>> {
+        let Some(kind) = self.kind else {
+            return Vec::new();
+        };
         let counts = counted(&mut self.counted, snap, shows, kind);
-        let before = self.active.len();
-        self.active
-            .retain(|a| counts.contains_key(a.name.as_slice()));
-        self.active.len() != before
-    }
-
-    /// Whether the project or context `name` has an entry in the tree.
-    pub(crate) fn has(&self, name: &[u8]) -> bool {
-        self.nodes.contains_key(name)
+        active
+            .iter()
+            .map(|a| a.name.clone())
+            .filter(|name| {
+                self.nodes.contains_key(name.as_slice())
+                    && !counts.contains_key(name.as_slice())
+            })
+            .collect()
     }
 
     /// Replaces the entries of a plain list.
@@ -392,8 +410,8 @@ impl Panel {
     }
 
     fn refill(&mut self) {
-        let tree =
-            Tree::new(self.sigil, &self.active, &self.nodes, &self.folded);
+        let Some(kind) = self.kind else { return };
+        let tree = Tree::new(kind, &self.active, &self.nodes, &self.folded);
         self.entries = tree.entries();
     }
 
@@ -487,7 +505,7 @@ impl Panel {
     /// of a leaf, when it is not folded yet.
     pub(crate) fn to_fold(&self) -> Option<&[u8]> {
         let entry = self.entries.get(self.cursor)?;
-        let Kind::Node { name, parent } = &entry.kind else {
+        let RowKind::Node { name, parent } = &entry.kind else {
             return None;
         };
         let target = if *parent { name } else { name_parent(name) };

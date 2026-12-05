@@ -15,6 +15,7 @@ use tempfile::TempDir;
 
 use crate::{
     detail::detail_rows,
+    filter::Filter,
     hit::{Kind, Pane, Target},
     model::Model,
     msg::{Button, Gesture, Mouse, Msg},
@@ -378,18 +379,18 @@ fn a_drag_to_the_first_row_of_the_pane_does_not_scroll() {
 #[test]
 fn a_cut_wide_chip_has_no_hit_on_the_blank_after_its_ellipsis() {
     let (_dir, mut model) = workdir_model(SAMPLE, Config::default());
-    model.search = "日本語".to_owned();
-    // "[1]─" and "/日" and "…" leave one blank cell of the nine.
+    model.search = Filter::parse("日本語").unwrap();
+    // "[1]─" and "日" and "…" leave two blank cells of the nine.
     assert_eq!(model.chip_cells(7), vec![(5, 1)]);
-    assert_eq!(model.chip_cells(11), vec![(5, 4)]);
-    assert_eq!(model.chip_cells(30), vec![(5, 7)]);
+    assert_eq!(model.chip_cells(11), vec![(5, 5)]);
+    assert_eq!(model.chip_cells(30), vec![(5, 6)]);
     // A cut that falls in the gap before the next chip ends on the chip,
     // and a click on the ellipsis is a click on that chip.
-    model.search = "日本語 abc".to_owned();
-    assert_eq!(model.chip_cells(15), vec![(5, 8)]);
+    model.search = Filter::parse("日本語 abc").unwrap();
+    assert_eq!(model.chip_cells(15), vec![(5, 7)]);
     // A chip that fills the title, with another after it, gives way too.
-    model.search = "日本語 abc x".to_owned();
-    assert_eq!(model.chip_cells(19), vec![(5, 8)]);
+    model.search = Filter::parse("日本語 abc x").unwrap();
+    assert_eq!(model.chip_cells(17), vec![(5, 7)]);
 }
 
 /// A model of A to E after `typed`, which holds a row, and the timer its
@@ -500,7 +501,7 @@ fn a_click_on_a_name_steps_it_like_x() {
     let (_dir, mut m) = workdir_model(todo, config);
     m.update(Msg::Resize(100, 30));
     let chips = |m: &Model| -> Vec<String> {
-        m.chips().into_iter().map(|c| c.text).collect()
+        m.chips().into_iter().map(|c| c.text.to_owned()).collect()
     };
     click(&mut m, 3, 11);
     assert_eq!(chips(&m), ["@email"]);
@@ -640,7 +641,8 @@ fn a_reload_drops_a_press_on_a_name() {
         at,
         shift,
     }));
-    let chips: Vec<String> = m.chips().into_iter().map(|c| c.text).collect();
+    let chips: Vec<String> =
+        m.chips().into_iter().map(|c| c.text.to_owned()).collect();
     assert_eq!(chips, Vec::<String>::new());
 }
 
@@ -841,15 +843,17 @@ fn hit_map(model: &Model) -> Vec<String> {
 /// A model of 60 by `h` cells with the sidebar, the list and the detail
 /// panel: nested projects, a task with links, and tasks to fill the list.
 fn full_screen(h: u16) -> (TempDir, Model) {
+    screen_of(b"(A) Call +work/api/v1 https://x.org/a file:notes.md\n", h)
+}
+
+fn screen_of(first: &[u8], h: u16) -> (TempDir, Model) {
     let config = Config {
         sidebar_min_width: 20,
         detail_min_width: 20,
         ..Config::default()
     };
-    let mut todo = "(A) Call +work/api/v1 https://x.org/a file:notes.md\n\
-        Buy milk +work/ui\n"
-        .to_owned();
-    todo.push_str(&long_list(20));
+    let todo =
+        [first, b"Buy milk +work/ui\n", long_list(20).as_bytes()].concat();
     let dir = workdir(&todo);
     fs::write(dir.path().join("notes.md"), "x").unwrap();
     let mut model = started(deps(dir.path(), config));
@@ -916,13 +920,7 @@ fn a_cell_hits_the_row_or_entry_it_shows() {
     let row = target(Kind::Row, Pane::List, 0, 0);
     assert_eq!(at(20, 1), row);
     assert_eq!(at(20, 3), row);
-    assert_eq!(
-        at(20, 4),
-        Target {
-            at: 1,
-            ..row.clone()
-        }
-    );
+    assert_eq!(at(20, 4), Target { at: 1, ..row });
     assert_eq!(at(20, 13), Target { at: 9, ..row });
     let side = |kind, panel, at| target(kind, Pane::Sidebar, panel, at);
     assert_eq!(at(4, 2), side(Kind::Fold, 0, 1));
@@ -936,26 +934,38 @@ fn a_cell_hits_the_row_or_entry_it_shows() {
 fn a_cell_hits_the_link_it_shows() {
     let (_dir, model) = full_screen(16);
     let at = |x, y| model.hit(Position::new(x, y));
-    let link = |link, name: &str| Target {
+    let link = |link| Target {
         link,
-        name: name.as_bytes().to_vec(),
         ..target(Kind::Link, Pane::Detail, 0, 0)
     };
-    assert_eq!(at(45, 3), link(0, "https://x.org/a"));
-    assert_eq!(at(45, 4), link(0, "notes.md"));
-    assert_eq!(at(45, 10), link(0, ""));
-    assert_eq!(at(45, 11), link(1, ""));
+    assert_eq!(at(45, 3), link(0));
+    assert_eq!(at(45, 4), link(1));
+    assert_eq!(at(45, 10), link(0));
+    assert_eq!(at(45, 11), link(1));
+    // Links drawn alike are told apart; the blank and the word after a
+    // link are not part of it; a link split over lines is not hit.
+    let words = b"http://a b http://c/\xff http://c/\xfe z http://";
+    let todo = [words.as_slice(), "z".repeat(60).as_bytes(), b"\n"].concat();
+    let (_dir, model) = screen_of(&todo, 16);
+    let map = hit_map(&model);
+    let rows: Vec<&str> = map[1..6].iter().map(|r| &r[40..]).collect();
+    let blank = "dddddddddddddddddddd";
+    let (a, b) = ("ddKKKKKKKKdddddddddd", "ddKKKKKKKKKKdddddddd");
+    assert_eq!(rows, [a, b, b, blank, blank]);
+    for (y, n) in [(1, 0), (2, 1), (3, 2)] {
+        assert_eq!(model.hit(Position::new(45, y)), link(n), "{y}");
+    }
 }
 
 #[test]
 fn a_cell_of_the_top_row_hits_the_chip_it_shows() {
     let (_dir, mut model) = full_screen(16);
-    model.search = "Call".to_owned();
+    model.search = Filter::parse("Call").unwrap();
     model.rebuild();
     let chip = target(Kind::Chip, Pane::List, 0, 0);
     assert_eq!(model.hit(Position::new(22, 0)), chip);
     let border =
-        "ssssssssssssssslllllCCCCCllllllllllllllldddddddddddddddddddd";
+        "ssssssssssssssslllllCCCClllllllllllllllldddddddddddddddddddd";
     assert_eq!(hit_map(&model)[0], border);
 }
 
@@ -963,13 +973,14 @@ fn a_cell_of_the_top_row_hits_the_chip_it_shows() {
 fn each_chip_of_the_top_row_is_hit_by_its_place_in_the_line() {
     let (_dir, mut model) = full_screen(16);
     keys(&mut model, "<C-w>3x");
-    model.search = "Call".to_owned();
+    model.search =
+        Filter::parse(&format!("{} Call", model.search.text())).unwrap();
     model.rebuild();
     let border =
-        "ssssssssssssssslllllCCCCCllCCCCClllllllldddddddddddddddddddd";
+        "ssssssssssssssslllllCCCCCllCCCCllllllllldddddddddddddddddddd";
     assert_eq!(hit_map(&model)[0], border);
     let chip = |at| target(Kind::Chip, Pane::List, 0, at);
-    for (x, at) in [(20, 0), (24, 0), (27, 1), (31, 1)] {
+    for (x, at) in [(20, 0), (24, 0), (27, 1), (30, 1)] {
         assert_eq!(model.hit(Position::new(x, 0)), chip(at), "{x}");
     }
 }
@@ -977,12 +988,12 @@ fn each_chip_of_the_top_row_is_hit_by_its_place_in_the_line() {
 #[test]
 fn a_click_on_a_chip_of_the_search_drops_only_its_term() {
     let (_dir, mut model) = full_screen(16);
-    model.search = "Call -milk".to_owned();
+    model.search = Filter::parse("Call -milk").unwrap();
     model.rebuild();
     click(&mut model, 28, 0);
-    assert_eq!(model.search, "Call");
+    assert_eq!(model.search.text(), "Call");
     click(&mut model, 21, 0);
-    assert_eq!(model.search, "");
+    assert_eq!(model.search.text(), "");
 }
 
 #[test]

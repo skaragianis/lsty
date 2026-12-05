@@ -3,7 +3,7 @@
 
 use lsty_core::{
     errs::Result,
-    ops::{self, DoOpts, StartOpts},
+    ops::{self, DoOpts},
 };
 
 use crate::{
@@ -14,10 +14,7 @@ use crate::{
 
 /// `lsty start`: marks tasks as underway.
 pub(crate) fn start(call: &Call<'_>) -> Result<Written> {
-    let opts = StartOpts {
-        claim: claim(call),
-        ignore_blocked: call.has(Opt::IgnoreBlocked),
-    };
+    let opts = claim(call);
     on_refs(call, &call.parsed.args, |env, t| ops::start(env, t, opts))
 }
 
@@ -61,10 +58,13 @@ pub(crate) fn restore(call: &Call<'_>) -> Result<Written> {
     on_refs(call, &call.parsed.args, |env, t| ops::restore(env, t, opts))
 }
 
-/// `lsty archive`: moves completed tasks to the done file.
+/// `lsty archive`: moves completed tasks to the done file, those named or
+/// all of them.
 pub(crate) fn archive(call: &Call<'_>) -> Result<Written> {
-    without_args(call)?;
-    call.mutate(ops::archive)
+    if call.parsed.args.is_empty() && call.tasks.is_none() {
+        return call.mutate(ops::archive);
+    }
+    on_refs(call, &call.parsed.args, ops::archive_named)
 }
 
 /// `lsty report`: archives, then logs how many tasks the files hold.

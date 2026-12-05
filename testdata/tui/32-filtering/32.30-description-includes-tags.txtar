@@ -15,7 +15,7 @@ Plan offsite due:2026-10-03
 -- done.txt --
 x 2026-09-01 Old task +work
 -- parser --
-┌[3]─Projects─┐┌[1]─/parser───────────────────────────────────────────────────────────────┐┌[2]─Detail "id:parser"───────────────┐
+┌[3]─Projects─┐┌[1]─parser────────────────────────────────────────────────────────────────┐┌[2]─Detail "id:parser"───────────────┐
 │ +home    0/1││  1   Write parser +spec01                                     parser     ││ Write parser +spec01 id:parser      │
 │ +spec01  2/2││  1 ⧗ Add CLI ls +spec01 dep:parser                                    1h ││ ─────────────────────────────────── │
 │ ▾+work   2/4││                                                                          ││ state  todo                         │
@@ -44,4 +44,4 @@ x 2026-09-01 Old task +work
 │ No project  ││                                                                          ││                                     │
 │ Won't do    ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing  <Esc> clear search  x done  t start  T wont  o new  a append  dd delete  u undo        1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help             1|2  9.9.9

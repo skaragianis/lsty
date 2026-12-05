@@ -22,7 +22,7 @@ Low task
 │                                      │
 │                                      │
 └──────────────────────────────────────┘
- N  sort(priority)  x done   1|3  9.9.9
+ N  sort(priority)  n new    1|3  9.9.9
 -- mid --
 ┌[1]─"~/todo.txt"──────────────────────┐
 │  1   (A) Top task                    │
@@ -31,4 +31,4 @@ Low task
 │                                      │
 │                                      │
 └──────────────────────────────────────┘
- N  sort(priority)  x done   2|3  9.9.9
+ N  sort(priority)  n new    2|3  9.9.9

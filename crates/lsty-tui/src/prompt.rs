@@ -6,13 +6,13 @@ use std::borrow::Cow;
 use lsty_core::{
     case::lower,
     dates::Clock,
-    errs::{self, Code},
+    errs::{self, Code, Source},
     keys::Action,
     list::{Snapshot, Task, TaskId},
     ops::{self, Env, Landing, Outcome, Target},
-    query::Query,
+    query::split_sigil,
     theme::{Parts, Slot},
-    todotxt::{Kind as TokenKind, SEPARATORS},
+    todotxt::{Kind as TokenKind, SEPARATORS, sigil},
 };
 use ratatui::layout::Rect;
 
@@ -28,7 +28,7 @@ use crate::{
     model::Model,
     press::{Answer, Summary, decide},
     search::alternative,
-    text::{Span, fit, pad, put, width, width_of},
+    text::{Span, fit, pad, put, width_of},
     track::{Place, landed_at},
 };
 
@@ -93,6 +93,8 @@ pub(crate) struct Completion {
     typed: String,
     cands: Vec<Candidate>,
     at: usize,
+    /// Where the cursor was when the candidates started.
+    cursor: usize,
 }
 
 impl Completion {
@@ -102,6 +104,12 @@ impl Completion {
         let word = self.chosen().unwrap_or(self.typed.as_str());
         field.replace(self.from, self.to, word);
         self.to = field.cursor;
+    }
+
+    /// Puts back the word and the cursor as they were typed.
+    pub(super) fn restore(&self, field: &mut Field) {
+        field.replace(self.from, self.to, &self.typed);
+        field.cursor = self.cursor;
     }
 
     /// The candidate in the text, if one is.
@@ -175,7 +183,7 @@ impl LineKind {
     /// What the status line shows before the text of the line.
     pub(crate) const fn label(&self) -> &'static str {
         match self {
-            Self::Search(_) => "/",
+            Self::Search(..) => "/",
             Self::Command => ":",
             Self::Tasks(prompt) => prompt.kind.label(),
         }
@@ -184,7 +192,7 @@ impl LineKind {
     /// What `<CR>` does on the line, for its hint.
     pub(crate) const fn enter(&self) -> &'static str {
         match self {
-            Self::Search(_) => "keep",
+            Self::Search(..) => "keep",
             Self::Command => Action::Execute.hint(),
             Self::Tasks(prompt) => prompt.kind.enter(),
         }
@@ -271,7 +279,7 @@ impl Model {
             return;
         }
         let chosen = self.chosen(&tasks);
-        let mut kept = None;
+        let mut ran = false;
         self.ending(&tasks, |m| {
             let result = m.attempt(|env| write(env, kind, &chosen, &text));
             if !result
@@ -280,12 +288,11 @@ impl Model {
             {
                 m.close_input();
             }
-            kept = m.took(result);
-            kept.is_some()
+            ran = m.took(result);
+            ran
         });
-        if let Some(kept) = kept {
+        if ran {
             self.again = Some(Again::Prompt { kind, count, text });
-            self.summarize(chosen.len(), kept);
         }
     }
 
@@ -307,55 +314,29 @@ impl Model {
             return;
         }
         let result = self.attempt(|env| write(env, kind, &chosen, &text));
-        let Some(kept) = self.took(result) else {
-            return;
-        };
-        self.again = Some(Again::Prompt { kind, count, text });
-        self.summarize(chosen.len(), kept);
+        if self.took(result) {
+            self.again = Some(Again::Prompt { kind, count, text });
+        }
     }
 
     /// Takes what a prompt's action or a move did: one that changed nothing
     /// says why in the alert tone, with what to do about it when it was typed
-    /// wrong. Once it wrote, the number of its tasks it left as they were.
+    /// wrong. Tells whether it wrote.
     pub(crate) fn took(
         &mut self,
         result: errs::Result<(Outcome, Clock)>,
-    ) -> Option<usize> {
-        let kept = match &result {
-            Ok((outcome, _)) if !outcome.no_op() => Some(unchanged(outcome)),
-            Err(e) if matches!(e.code(), Code::Usage | Code::InvalidValue) => {
-                self.fail_hinted(e);
-                return None;
-            }
-            Ok(_) | Err(_) => None,
-        };
-        if self.settle(result).is_some() && kept.is_none() {
+    ) -> bool {
+        if let Err(e) = &result
+            && matches!(e.code(), Code::Usage | Code::InvalidValue)
+        {
+            self.fail_hinted(e);
+            return false;
+        }
+        let wrote = result.as_ref().is_ok_and(|(o, _)| !o.no_op());
+        if self.settle(result).is_some() && !wrote {
             self.message.tone = messages::Tone::Alert;
         }
-        kept
-    }
-
-    /// Replaces the messages of several tasks, `kept` of them left as
-    /// they were, by a count when they do not fit the status line.
-    fn summarize(&mut self, n: usize, kept: usize) {
-        let Some(shown) = self.message.text().map(str::to_owned) else {
-            return;
-        };
-        self.message.put(None);
-        let used = width(&self.status_base());
-        let room = usize::from(self.width).saturating_sub(used + 2);
-        let long = width_of(&shown) > room;
-        self.message.say(if n > 1 && long {
-            let changed =
-                format!("{} changed", ops::counted(n - kept, "task"));
-            if kept == 0 {
-                changed
-            } else {
-                format!("{changed}; {} unchanged", ops::counted(kept, "task"))
-            }
-        } else {
-            shown
-        });
+        wrote
     }
 
     /// `complete_next` and `complete_prev`: the word under the cursor
@@ -406,23 +387,25 @@ impl Model {
     fn start_completion(&mut self) -> Option<Completion> {
         let line = self.line.as_ref()?;
         let field = &line.field;
+        let cursor = field.cursor;
+        let skip = line.command_start();
         let terms = match &line.kind {
-            LineKind::Search(_) => Some(field.word_span()),
-            LineKind::Command => filter_span(field),
+            LineKind::Search(..) => Some(field.word_span()),
+            LineKind::Command => filter_span(field, skip),
             LineKind::Tasks(_) => None,
         };
         let (from, to) = terms.map_or_else(
-            || field.word_span(),
+            || field.word_span_after(skip),
             |span| alternative(field, span),
         );
         let typed = field.slice(from, to);
-        let before = field.slice(0, from);
+        let before = field.slice(skip, from);
         let pool = match (&line.kind, terms) {
             (LineKind::Command, Some((start, _))) => {
                 let quoted = field.slice(start, from);
                 self.search_pool(&typed, &quoted)
             }
-            (LineKind::Search(_), _) => self.search_pool(&typed, &before),
+            (LineKind::Search(..), _) => self.search_pool(&typed, &before),
             (LineKind::Tasks(prompt), _) => {
                 let kind = prompt.kind;
                 self.pool(kind, &typed)
@@ -437,6 +420,7 @@ impl Model {
             typed,
             cands,
             at: 0,
+            cursor,
         })
     }
 
@@ -465,9 +449,11 @@ impl Model {
     fn pool(&mut self, kind: Kind, word: &str) -> Cow<'_, [String]> {
         match kind {
             Kind::SetDue => Cow::default(),
-            Kind::AddTag => match word.chars().next() {
-                Some('+' | '@') => self.name_pool(word).into(),
-                _ => Cow::Owned(KNOWN_KEYS.map(String::from).into()),
+            Kind::AddTag => match split_sigil(word) {
+                Some((kind, _)) => {
+                    self.name_pool(kind).written.as_slice().into()
+                }
+                None => Cow::Owned(KNOWN_KEYS.map(String::from).into()),
             },
             Kind::RemoveTag => self.tokens_of_tasks().into(),
         }
@@ -491,9 +477,8 @@ impl Model {
         if let Some(comp) = &line.comp {
             return Some(comp.spans(usize::from(self.width)));
         }
-        if matches!(line.kind, LineKind::Search(_)) {
-            let error = Query::parse(&line.field.text()).err()?;
-            let message = messages::hinted(&error);
+        if let LineKind::Search(_, Some(error)) = &line.kind {
+            let message = messages::hinted(error);
             return Some(vec![Span::new(message, Some(Slot::Error))]);
         }
         let message = self.message.text()?;
@@ -553,14 +538,17 @@ enum Rank {
 /// How `candidate` matches `word`, both in lower case; `None` when it
 /// does not.
 fn rank(candidate: &str, word: &str) -> Option<Rank> {
-    if candidate.starts_with(word) {
-        return Some(Rank::Start);
-    }
-    let mut chars = word.chars();
-    let (name, rest) = match chars.next().filter(|c| matches!(c, '+' | '@')) {
-        Some(sigil) => (candidate.strip_prefix(sigil)?, chars.as_str()),
+    let (name, rest) = match split_sigil(word) {
+        // A quoted name, typed or offered, ranks by what is inside.
+        Some((kind, rest)) => (
+            unquoted(candidate.strip_prefix(sigil(kind))?),
+            unquoted(rest),
+        ),
         None => (candidate, word),
     };
+    if name.starts_with(rest) {
+        return Some(Rank::Start);
+    }
     if name
         .match_indices(SEPARATORS)
         .any(|(i, _)| name[i + 1..].starts_with(rest))
@@ -568,6 +556,11 @@ fn rank(candidate: &str, word: &str) -> Option<Rank> {
         return Some(Rank::Part);
     }
     name.contains(rest).then_some(Rank::Anywhere)
+}
+
+/// `name` without the quote that opens it, when one does.
+fn unquoted(name: &str) -> &str {
+    name.strip_prefix('"').unwrap_or(name)
 }
 
 /// The operation of the prompt over the tasks.
@@ -578,25 +571,55 @@ fn write(
     text: &str,
 ) -> errs::Result<Outcome> {
     let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
-    match kind {
+    let mut outcome = match kind {
         Kind::SetDue => ops::due(env, &targets, text),
         Kind::AddTag => ops::tag(env, &targets, &words(text)),
         Kind::RemoveTag => ops::untag(env, &targets, &words(text)),
-    }
+    }?;
+    let chosen = outcome.before().len();
+    summarize(&mut outcome, chosen);
+    Ok(outcome)
 }
 
-/// How many of the tasks `outcome` is about it left as they were.
-fn unchanged(outcome: &Outcome) -> usize {
-    fn line(snap: &Snapshot, id: TaskId) -> Option<&[u8]> {
-        snap.task(id).map(|t| snap.line(t).raw())
+/// Says a count in place of the messages of several tasks, when `outcome`
+/// wrote: `2 tasks changed`, `2 tasks moved`, with those it left as they
+/// were after `; `. The notes stay. Text that changed is what counts: a
+/// task that only moved in its file is left as it was, unless no task
+/// changed its text, and so is one that went to the done file. `chosen` is
+/// how many tasks the line or key was about, those it passed over too: one
+/// is said in its own words.
+pub(crate) fn summarize(outcome: &mut Outcome, chosen: usize) {
+    if chosen < 2 {
+        return;
     }
     let (read, after) = (outcome.read(), outcome.after());
-    outcome
-        .before()
-        .iter()
-        .zip(outcome.tasks())
-        .filter(|&(&was, &now)| line(read, was) == line(after, now))
-        .count()
+    let (was, now) = (outcome.before().iter(), outcome.tasks());
+    let same: Vec<_> = was
+        .zip(now)
+        .filter_map(|(&was, &now)| Some((read.task(was)?, after.task(now)?)))
+        .filter(|(was, now)| read.line(was).raw() == after.line(now).raw())
+        .filter(|(was, now)| {
+            now.source() == Source::Done || was.source() == Source::Todo
+        })
+        .collect();
+    let n = outcome.before().len();
+    let (kept, verb) = if same.len() < n {
+        (same.len(), "changed")
+    } else {
+        let moved = |(was, now): &&(&Task, &Task)| {
+            was.source() == now.source() && was.nr() != now.nr()
+        };
+        (n - same.iter().filter(moved).count(), "moved")
+    };
+    if kept == n || outcome.no_op() {
+        return;
+    }
+    let done = format!("{} {verb}", ops::counted(n - kept, "task"));
+    outcome.count(if kept == 0 {
+        done
+    } else {
+        format!("{done}; {} unchanged", ops::counted(kept, "task"))
+    });
 }
 
 /// The tags of a prompt's text.

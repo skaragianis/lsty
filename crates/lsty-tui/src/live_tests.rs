@@ -8,6 +8,7 @@ use std::{
 
 use lsty_core::{
     config::{Config, Hidden},
+    list::SortField,
     lock::Cancel,
 };
 
@@ -174,7 +175,7 @@ fn an_outside_write_within_the_debounce_of_the_models_own_is_shown() {
     let dir = workdir(LIST);
     let (mut model, _) = watched(dir.path(), alone());
     let path = dir.path().join("todo.txt");
-    press(&mut model, "gp");
+    keys(&mut model, "<C-a>");
     changed(&mut model);
     let load = load_of(model.update(Msg::Reload));
     let outside = "A +p\nOUTSIDE +p\n";
@@ -201,7 +202,7 @@ fn a_reload_that_finds_the_same_content_changes_nothing() {
 fn an_own_write_read_back_builds_nothing() {
     let dir = workdir(LIST);
     let (mut model, _) = watched(dir.path(), alone());
-    press(&mut model, "gp");
+    keys(&mut model, "<C-a>");
     let wrote = model.snap.todo().to_bytes();
     assert_ne!(wrote, LIST.as_bytes(), "the key wrote");
     let before = first_task(&model);
@@ -326,38 +327,149 @@ fn a_busy_lock_is_tried_again_at_the_next_minute_or_key() {
     }
 }
 
-/// After an outside edit the cursor stays on a task whose line did not change
-/// and is still shown, and otherwise on its row: the same row of the screen.
+/// (keys, edits, task under the cursor, rows the end of the list moves the
+/// cursor on the screen)
+type Outside = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+    isize,
+);
+
+const OUTSIDE_EDITS: [Outside; 18] = [
+    ("20j", &[("T02", "T02\nNew")], "T21 dep:b", 0),
+    ("20j", &[("T02\n", "")], "T21 dep:b", 0),
+    ("20j", &[("T21", "T21 +agent")], "T21 +agent dep:b", 0),
+    ("20j", &[("T21 dep:b\n", "")], "T22", 0),
+    ("Gk", &[("T29\n", "")], "T30", 1),
+    ("G", &[("T30\n", "")], "T29", 0),
+    // Changed, with a line added after it: the end of the list moves up a row.
+    ("G", &[("T30", "T30 b\nN1")], "T30 b", -1),
+    // It is unchanged and hidden now, as the new task blocks it.
+    ("20j", &[("T01", "New id:b\nT01")], "T22", 0),
+    // It is done, and so hidden.
+    (
+        "20j",
+        &[("T21", "T21 +a"), ("T21 +a dep:b", "x 2026-12-03 T21")],
+        "T22",
+        0,
+    ),
+    // It changed, above and below it too, and it did not move.
+    (
+        "20j",
+        &[("T20", "T20 a"), ("T21", "T21 b"), ("T22", "T22 c")],
+        "T21 b dep:b",
+        0,
+    ),
+    // One above is done, and hidden, and it changed.
+    (
+        "20j",
+        &[("T20", "x 2026-12-03 T20"), ("T21", "T21 b")],
+        "T21 b dep:b",
+        0,
+    ),
+    // Two are swapped: no line is the same, and one below has an id.
+    ("20j", &[("T21 dep:b\nT22", "T22\nT21 dep:b")], "T22", 0),
+    // Replaced one for one, with a line added and one taken out.
+    (
+        "20j",
+        &[("T21", "T21 b"), ("T01\n", ""), ("T30", "T30\nT31")],
+        "T21 b dep:b",
+        0,
+    ),
+    // Two changed and one taken out in a run: none is paired, and the row
+    // stays, as the run still holds tasks.
+    (
+        "20j",
+        &[("T21 dep:b\nT22\nT23", "T21 b\nT23 c")],
+        "T21 b",
+        0,
+    ),
+    // Gone from the file, and a line added where it stood.
+    ("20j", &[("T21 dep:b", "New")], "New", 0),
+    // One above is done and hidden, it changed, and a line was added after.
+    (
+        "20j",
+        &[("T20\nT21 dep:b", "x 2026-12-03 T20\nT21 b dep:b\nNew")],
+        "T21 b dep:b",
+        0,
+    ),
+    // It is taken out, and the line below it changed, with one added.
+    (
+        "20j",
+        &[("T21 dep:b\nT22", "\nT22 more\nNew")],
+        "T22 more",
+        0,
+    ),
+    // A line before it was taken out, it changed, and a line was added.
+    ("22j", &[("T22\nT23", "\nT23 more\nNew")], "T23 more", 0),
+];
+
+/// After an outside edit the cursor stays on its task: the line unchanged,
+/// or replaced in place. A task gone or no longer shown sends it to the
+/// nearest row still shown, the one below, else the one above.
 #[test]
 fn an_outside_edit_keeps_the_cursor_on_its_task_or_its_row() {
     let list: Vec<String> = (1..=30).map(|n| format!("T{n:02}\n")).collect();
-    let list = list.concat().replace("T21", "T21 dep:b");
-    let rows = [
-        ("20j", "T02", "T02\nNew", "T21 dep:b"),
-        ("20j", "T02\n", "", "T21 dep:b"),
-        ("20j", "T21", "T21 +agent", "T21 +agent dep:b"),
-        ("20j", "T21 dep:b\n", "", "T22"),
-        ("Gk", "T29\n", "", "T28"),
-        ("G", "T30\n", "", "T29"),
-        // It is unchanged and hidden now, as the new task blocks it.
-        ("20j", "T01", "New id:b\nT01", "T20"),
-    ];
-    for (typed, from, to, under) in rows {
+    let list = list
+        .concat()
+        .replace("T21", "T21 dep:b")
+        .replace("T25", "T25 id:x");
+    for (typed, edits, under, shift) in OUTSIDE_EDITS {
         let dir = workdir(&list);
         let config = Config {
-            hidden_tasks: vec![Hidden::Blocked],
+            hidden_tasks: vec![Hidden::Blocked, Hidden::Done],
             ..alone()
         };
         let (mut model, _) = watched(dir.path(), config);
         model.update(Msg::Resize(80, 12));
         keys(&mut model, typed);
         let row = model.cursor - model.top;
+        let text = edits
+            .iter()
+            .fold(list.clone(), |t, (from, to)| t.replacen(from, to, 1));
+        fs::write(dir.path().join("todo.txt"), text)
+            .unwrap_or_else(|e| panic!("{e}"));
+        changed(&mut model);
+        reload(&mut model);
+        let name = format!("{typed} {edits:?}");
+        assert_eq!(cursor_text(&model), under, "{name}");
+        assert_eq!(
+            (model.cursor - model.top).checked_add_signed(-shift),
+            Some(row),
+            "{name}"
+        );
+    }
+}
+
+/// The cursor follows its task through a sorted list, whichever row the
+/// task changed to, and goes to the row below it in the sorted order when
+/// the task is gone or hidden.
+#[test]
+fn an_outside_edit_follows_the_task_through_a_sorted_list() {
+    let list = "(C) c\n(A) a\n(B) b\nz\n";
+    let rows = [
+        ("(B) b", "(B) b +k", "(B) b +k"),
+        ("(B) b", "(A) b", "(A) b"),
+        ("(A) a\n", "", "(B) b"),
+        ("(B) b\n", "", "(C) c"),
+        ("(B) b", "x 2026-12-03 b", "(C) c"),
+    ];
+    for (from, to, under) in rows {
+        let dir = workdir(list);
+        let config = Config {
+            sort: SortField::Priority,
+            hidden_tasks: vec![Hidden::Done],
+            ..alone()
+        };
+        let (mut model, _) = watched(dir.path(), config);
+        keys(&mut model, "j");
+        assert_eq!(cursor_text(&model), "(B) b");
         fs::write(dir.path().join("todo.txt"), list.replacen(from, to, 1))
             .unwrap_or_else(|e| panic!("{e}"));
         changed(&mut model);
         reload(&mut model);
-        assert_eq!(cursor_text(&model), under, "{typed} {from}");
-        assert_eq!(model.cursor - model.top, row, "{typed} {from}");
+        assert_eq!(cursor_text(&model), under, "{from:?} to {to:?}");
     }
 }
 

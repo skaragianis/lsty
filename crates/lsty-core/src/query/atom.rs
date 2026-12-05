@@ -1,11 +1,13 @@
+use std::fmt::Write as _;
+
 use super::{
-    model::{Alt, Category, Field, Op, StateTest, Test, When, Word},
+    model::{Alt, Category, Field, Op, StateTest, Test, Word},
     parse::invalid,
 };
 use crate::{
     dates::Fuzzy,
     errs::Error,
-    todotxt::{Kind, Line, trim_name},
+    todotxt::{Kind, holds_name, sigil, trim_name},
 };
 
 const OPERATORS: [(&str, Op); 5] = [
@@ -80,17 +82,100 @@ pub(super) fn named(kind: Kind, name: &[u8]) -> Alt {
 }
 
 fn token(text: &str) -> Option<Alt> {
-    // A word that holds more than one name is searched for as written.
-    if Line::parse(text).tokens().len() > 1 {
-        return None;
-    }
-    let (kind, name) = if let Some(name) = text.strip_prefix('+') {
-        (Kind::Project, name)
-    } else {
-        (Kind::Context, text.strip_prefix('@')?)
-    };
+    let (kind, name) = split_sigil(text)?;
     let trimmed = trim_name(name.as_bytes());
-    (trimmed.is_empty() == name.is_empty()).then(|| named(kind, trimmed))
+    // A sigil alone is any name; a word that holds no one name a task can
+    // hold is searched for as written.
+    (name.is_empty() || holds_name(kind, trimmed))
+        .then(|| named(kind, trimmed))
+}
+
+/// The kind of name `text` opens as, a project for `+` and a context for
+/// `@`, and what follows the sigil.
+pub fn split_sigil(text: &str) -> Option<(Kind, &str)> {
+    if let Some(rest) = text.strip_prefix('+') {
+        return Some((Kind::Project, rest));
+    }
+    text.strip_prefix('@').map(|rest| (Kind::Context, rest))
+}
+
+/// Decodes the content of a quoted name, everything after the opening
+/// `"`: `\"`, `\\` and `\xNN` (one byte that is not UTF-8) are escapes,
+/// up to the closing `"`, which must end `body`.
+pub(super) fn decode_quoted_name(body: &str) -> Result<Vec<u8>, &'static str> {
+    let bytes = body.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' if i + 1 == bytes.len() && !out.is_empty() => return Ok(out),
+            b'"' if i + 1 == bytes.len() => return Err("has an empty name"),
+            b'"' => return Err("has text after a quoted name"),
+            b'\\' => {
+                let (byte, used) =
+                    escape(&bytes[i + 1..]).ok_or("has a bad escape")?;
+                out.push(byte);
+                i += 1 + used;
+            }
+            _ => {
+                let len = body[i..].chars().next().map_or(1, char::len_utf8);
+                out.extend_from_slice(&bytes[i..i + len]);
+                i += len;
+            }
+        }
+    }
+    Err("has a quote that is not closed")
+}
+
+/// The escape right after a `\`: the byte it stands for, and how many
+/// bytes after the `\` it took. `\xNN` is only an escape for a byte that
+/// is not ASCII: an ASCII byte already has a plain spelling.
+fn escape(rest: &[u8]) -> Option<(u8, usize)> {
+    match rest {
+        [b'"', ..] => Some((b'"', 1)),
+        [b'\\', ..] => Some((b'\\', 1)),
+        [b'x', hi, lo, ..] => {
+            let digit = |b: u8| (b as char).to_digit(16);
+            let byte = u8::try_from(digit(*hi)? * 16 + digit(*lo)?).ok()?;
+            (byte >= 0x80).then_some((byte, 3))
+        }
+        _ => None,
+    }
+}
+
+/// What a project or context's `name` under `kind` is written as in the
+/// filter text: the plain form when it reads back as the same name, the
+/// quoted form otherwise.
+pub fn write_name(kind: Kind, name: &[u8]) -> String {
+    let sigil = sigil(kind);
+    let plain = format!("{sigil}{}", crate::errs::lossy(name));
+    let round_trips = match super::Query::parse(&plain) {
+        Ok(q) => q.names_of(kind) == Some((false, vec![name])),
+        Err(_) => false,
+    };
+    if round_trips {
+        plain
+    } else {
+        format!("{sigil}\"{}\"", quote_name(name))
+    }
+}
+
+/// `name` as the content of a quoted name: `"` and `\` escaped, a byte
+/// that is not valid UTF-8 as `\xNN`.
+fn quote_name(name: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in name.utf8_chunks() {
+        for ch in chunk.valid().chars() {
+            if matches!(ch, '"' | '\\') {
+                out.push('\\');
+            }
+            out.push(ch);
+        }
+        for &byte in chunk.invalid() {
+            write!(out, "\\x{byte:02x}").ok();
+        }
+    }
+    out
 }
 
 /// The key and value of an atom with exactly one colon and a key.
@@ -194,6 +279,6 @@ fn date(text: &str, field: Field, form: &str) -> Result<Alt, Error> {
     Ok(Alt::new(Test::Date {
         field,
         op,
-        when: When::Fuzzy(fuzzy),
+        when: fuzzy,
     }))
 }

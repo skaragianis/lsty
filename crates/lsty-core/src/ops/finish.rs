@@ -23,6 +23,10 @@ use crate::{
     todotxt::{Line, Parts, build},
 };
 
+/// What the refusal of a blocked task tells to do.
+const DO_BLOCKED_HINT: &str =
+    "finish what it waits for first, or use --ignore-blocked";
+
 /// Completes each target. A task of the done file is accepted, and is a
 /// no-op.
 ///
@@ -120,7 +124,7 @@ fn refuse_unready(
     let waits =
         task.cycle() || task.blockers().iter().any(|b| !call.contains(b));
     if waits && !opts.ignore_blocked {
-        refuse_blocked(tx, id, task)?;
+        refuse_blocked(tx, id, task, DO_BLOCKED_HINT)?;
     }
     Ok(())
 }

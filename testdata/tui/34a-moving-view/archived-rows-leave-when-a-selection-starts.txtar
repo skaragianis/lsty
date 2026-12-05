@@ -23,7 +23,7 @@ S
 │  4   Q                                                                                           │
 │  1   R                                                                                           │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 done: A; archived to done.txt; 2 done: B; archived to done.txt; 3 done: C; archi
+ N  sort(manual)  3 tasks changed; hidden by current filters in 2 seconds or at the next key   4|6
 -- selecting --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   Q                                                                                           │

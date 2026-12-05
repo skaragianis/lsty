@@ -20,19 +20,19 @@ Done task
 │ │  History                                                                 │ │
 │ │    u  Undo the last change                                               │ │
 │ │    <C-r>  Redo the undone change                                         │ │
+│ │  View                                                                    │ │
+│ │    <Esc> , <C-l> , <C-c>  Undo the last filter change                    │ │
+│ │panel                                                                     │ │
+│ │  View                                                                    │ │
+│ │    <C-l>  Undo the last filter change                                    │ │
 │ │detail                                                                    │ │
 │ │  History                                                                 │ │
 │ │    u  Undo the last change                                               │ │
 │ │    <C-r>  Redo the undone change                                         │ │
+│ │  View                                                                    │ │
+│ │    <C-l>  Undo the last filter change                                    │ │
 │ │Command line                                                              │ │
 │ │    :undo, :redo  Undo or redo a change                                   │ │
-│ │                                                                          │ │
-│ │                                                                          │ │
-│ │                                                                          │ │
-│ │                                                                          │ │
-│ │                                                                          │ │
-│ │                                                                          │ │
-│ │                                                                          │ │
 │ └ /undo ───────────────────────────────────────────────────────────────────┘ │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘

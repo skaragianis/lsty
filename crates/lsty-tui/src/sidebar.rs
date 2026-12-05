@@ -7,6 +7,7 @@ use ratatui::{buffer::Buffer, layout::Rect};
 
 use crate::{
     connective,
+    filters::drop_in_place,
     focus::Focus,
     layout::{BORDER, cells},
     model::Model,
@@ -144,7 +145,11 @@ fn panel_rows_in(h: usize, entries: [usize; PANELS]) -> [usize; PANELS] {
 
 impl Model {
     pub(crate) fn new_panels() -> [Panel; PANELS] {
-        [Panel::tree("+"), Panel::tree("@"), Panel::list()]
+        [
+            Panel::tree(Kind::Project),
+            Panel::tree(Kind::Context),
+            Panel::list(),
+        ]
     }
 
     /// Lists the projects, contexts and filters again after the tasks
@@ -155,8 +160,20 @@ impl Model {
         let before: Vec<_> = (self.panels.iter_mut().zip(rows))
             .map(|(p, rows)| (p.seen(rows), std::mem::take(&mut p.entries)))
             .collect();
-        self.panels[PROJECTS].set_nodes(&self.snap, self.shows, Kind::Project);
-        self.panels[CONTEXTS].set_nodes(&self.snap, self.shows, Kind::Context);
+        let counts = self.panels[PROJECTS].fresh_counts(
+            &self.snap,
+            self.shows,
+            Kind::Project,
+        );
+        let active = self.derived_active(Kind::Project);
+        self.panels[PROJECTS].set_nodes(counts, active);
+        let counts = self.panels[CONTEXTS].fresh_counts(
+            &self.snap,
+            self.shows,
+            Kind::Context,
+        );
+        let active = self.derived_active(Kind::Context);
+        self.panels[CONTEXTS].set_nodes(counts, active);
         let entries = self.filter_entries();
         self.panels[FILTERS].set_entries(entries);
         let rows = self.panel_rows();
@@ -167,24 +184,33 @@ impl Model {
         }
     }
 
-    /// Lets go of the selected projects and contexts that no task has
-    /// now, and their filters; whether there were any. After the person's
-    /// own key (`own`) it waits while a row is held.
+    /// Drops the projects and contexts that no task names now (stale
+    /// against a fresh count, not the tree's last-built active list,
+    /// which can still lag the filter text) out of the filter text, with
+    /// their filters; whether there were any. After the person's own
+    /// key (`own`) it waits while a row is held.
     pub(crate) fn drop_unnamed(&mut self, own: bool) -> bool {
         if own && !self.sticky.is_empty() {
             return false;
         }
-        let projects = self.panels[PROJECTS].drop_unnamed(
-            &self.snap,
-            self.shows,
-            Kind::Project,
-        );
-        let contexts = self.panels[CONTEXTS].drop_unnamed(
-            &self.snap,
-            self.shows,
-            Kind::Context,
-        );
-        projects | contexts
+        let mut filter = self.search.clone();
+        let mut changed = false;
+        for (kind, panel) in
+            [(Kind::Project, PROJECTS), (Kind::Context, CONTEXTS)]
+        {
+            let held = connective::written(filter.terms(), kind).1;
+            let stale =
+                self.panels[panel].stale_names(&self.snap, self.shows, &held);
+            if stale.is_empty() {
+                continue;
+            }
+            changed = true;
+            filter = drop_in_place(filter, kind, &stale);
+        }
+        if changed {
+            self.set_filter(filter);
+        }
+        changed
     }
 
     fn filter_entries(&self) -> Vec<Entry> {
@@ -198,9 +224,10 @@ impl Model {
             entries.push(Entry::toggle(what, format!("{box_}{label}")));
         }
         entries.push(Entry::rule());
-        let active = &self.panels[FILTERS].active;
+        let active = self.derived_filter_entry();
         entries.extend(self.catalog.iter().map(|e| {
-            Entry::filter(&e.name, connective::mark(active, e.name.as_bytes()))
+            let mark = (active == Some(e.name.as_bytes())).then_some("=");
+            Entry::filter(&e.name, mark)
         }));
         entries
     }

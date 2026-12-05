@@ -7,7 +7,7 @@ use lsty_core::{
     dates::Clock,
     discover::FileState,
     errs,
-    keys::{Action, Category, Matcher, Mode, Outcome, Stroke},
+    keys::{Action, Category, Fed, Matcher, Mode, Mods, Outcome, Stroke},
     list::{Params, Snapshot, SortField},
     lock::Cancel,
     ops,
@@ -20,9 +20,10 @@ use crate::{
     chips::title_path,
     columns::Natural,
     deps::{Deps, Start},
+    filter::Filter,
     filters,
     filters::Refilter,
-    focus::{Focus, Keys},
+    focus::{Focus, Keys, WindowOnly},
     hints,
     history::{Again, History},
     insert::Draft,
@@ -39,7 +40,6 @@ use crate::{
     reldate::Today,
     rows::{self, Context, Inline, Row, Shows},
     said::Said,
-    search::Taken,
     session::Session,
     sticky::Sticky,
     store::Store,
@@ -54,6 +54,16 @@ const NANOS_PER_MINUTE: i128 = 60_000_000_000;
 
 /// How long a message stays in the status line.
 pub(crate) const MESSAGE_LIFE: Duration = Duration::from_secs(2);
+
+/// What the window keys go back to.
+#[derive(Default)]
+pub(crate) struct Windows {
+    /// The box focused before this one, by any means, for `<C-w>p`; `None`
+    /// at the start. A box hidden since counts as none, read at `<C-w>p`.
+    pub(crate) previous: Option<Focus>,
+    /// What `<C-w>o` hid, to bring back on its second press.
+    pub(crate) only: Option<WindowOnly>,
+}
 
 /// The screen of the list, and what it holds between key presses.
 #[expect(
@@ -81,8 +91,15 @@ pub(crate) struct Model {
     pub(crate) cursor: usize,
     /// The line the selection started on, in VISUAL mode.
     pub(crate) visual: Option<Place>,
-    /// A reading took the lines from under the keys typed so far, or the
-    /// selection.
+    /// The lines of the ends of the last selection; `gv` selects them
+    /// again, followed from one reading to the next, not by row.
+    pub(crate) last_visual: Option<(Place, Place)>,
+    /// The line the cursor was on before each jump, oldest first,
+    /// followed from one reading to the next, not by row; `<C-o>` goes
+    /// back through them.
+    pub(crate) jumps: Vec<Place>,
+    /// A reading took the lines from under the keys typed so far, the
+    /// selection or the range of an open command line.
     pub(crate) keys_lost: bool,
     pub(crate) top: usize,
     /// The task at the top of the list and the rows of it the list cuts at
@@ -108,14 +125,17 @@ pub(crate) struct Model {
     /// The terminal reported that it lost focus.
     pub(crate) unfocused: bool,
     pub(crate) last: Focus,
+    /// What the window keys go back to.
+    pub(crate) windows: Windows,
     pub(crate) panels: [Panel; 3],
     pub(crate) catalog: Vec<filters::Entry>,
     /// The search that was kept.
-    pub(crate) search: String,
+    pub(crate) search: Filter,
     /// The `list_rows` the config gave, which `0` goes back to.
     pub(crate) configured_rows: u64,
-    /// What the last kept search did to the projects and the contexts.
-    pub(crate) taken: [Taken; 2],
+    /// The filter texts before each change to `search`, oldest first, for
+    /// `undo_filter` to bring back one at a time.
+    pub(crate) filter_undo: Vec<Filter>,
     /// The text line of the status line while it is open.
     pub(crate) line: Option<Line>,
     /// What a command of the `:` line showed, over the list.
@@ -161,6 +181,7 @@ impl Model {
     ///
     /// The clock that is out of range, a lock that is not free in time or
     /// a file that cannot be read.
+    #[expect(clippy::too_many_lines, reason = "every field is listed")]
     pub(crate) fn with_sink(
         start: Start,
         deps: Deps,
@@ -181,11 +202,12 @@ impl Model {
             focus: Focus::List,
             unfocused: false,
             last: Focus::Projects,
+            windows: Windows::default(),
             panels: Self::new_panels(),
             catalog,
-            search: String::new(),
+            search: Filter::default(),
             configured_rows: deps.config.list_rows,
-            taken: Default::default(),
+            filter_undo: Vec::new(),
             line: None,
             output: None,
             opening: None,
@@ -211,6 +233,8 @@ impl Model {
             natural: Natural::default(),
             cursor: 0,
             visual: None,
+            last_visual: None,
+            jumps: Vec::new(),
             keys_lost: false,
             top: 0,
             cut: (0, 0),
@@ -421,16 +445,9 @@ impl Model {
             self.edit_press(stroke);
             return Vec::new();
         }
-        let Some(matcher) = self.matchers.get_mut(&self.mode_of(keys)) else {
+        let Some(fed) = self.fed(keys, stroke) else {
             return Vec::new();
         };
-        let fed = matcher.feed(stroke);
-        self.keep_stop_window(fed.outcome);
-        let on_view = matches!(fed.outcome, Outcome::Matched { action, .. }
-            if Step::of(action, 0, 0).is_some_and(Step::works_on_view));
-        if !on_view {
-            self.reveal();
-        }
         if let Outcome::Matched {
             action: Action::Quit,
             ..
@@ -438,6 +455,11 @@ impl Model {
         {
             return vec![Cmd::Quit];
         }
+        self.route(keys, stroke, fed)
+    }
+
+    /// Hands the matched press to what `keys` go to.
+    fn route(&mut self, keys: Keys, stroke: Stroke, fed: Fed) -> Vec<Cmd> {
         let lost = self.lost_keys(fed.outcome);
         match keys {
             Keys::Picker => self.picker_keys(stroke, &fed),
@@ -455,15 +477,42 @@ impl Model {
         }
     }
 
+    /// Feeds `stroke` to the matcher of `keys`; the keys that close a
+    /// candidate strip are matched as [`Action::Close`]. Reveals the
+    /// cursor unless the press works on the view.
+    fn fed(&mut self, keys: Keys, stroke: Stroke) -> Option<Fed> {
+        let mut fed = self.matchers.get_mut(&self.mode_of(keys))?.feed(stroke);
+        if self.closes_strip(stroke) {
+            let action = Action::Close;
+            fed.outcome = Outcome::Matched { action, count: 0 };
+        }
+        self.keep_stop_window(fed.outcome);
+        let on_view = matches!(fed.outcome, Outcome::Matched { action, .. }
+            if Step::of(action, 0, 0).is_some_and(Step::works_on_view));
+        if !on_view {
+            self.reveal();
+        }
+        Some(fed)
+    }
+
+    /// Whether `stroke` is `<C-e>`, which the user did not bind in the
+    /// command line, over a command line with candidates.
+    fn closes_strip(&self, stroke: Stroke) -> bool {
+        stroke == Stroke::char('e').with_mods(Mods::CTRL)
+            && self.line.as_ref().is_some_and(|l| l.comp.is_some())
+            && !self.deps.keys.users_key(Mode::Command, stroke)
+    }
+
     /// Whether the keys typed before this press were lost: the lines they
     /// were about changed. A press that ends the keys ends that, but a
-    /// selection carries it on.
+    /// selection or an open command line carries it on.
     fn lost_keys(&mut self, outcome: Outcome) -> bool {
         if matches!(outcome, Outcome::Pending) {
             return false;
         }
         let lost = std::mem::take(&mut self.keys_lost);
-        self.keys_lost = lost && self.visual.is_some();
+        self.keys_lost =
+            lost && (self.visual.is_some() || self.line.is_some());
         lost
     }
 
@@ -488,6 +537,7 @@ impl Model {
         clippy::wildcard_enum_match_arm,
         reason = "the actions of the other modes have no effect here"
     )]
+    #[expect(clippy::too_many_lines, reason = "every action is listed")]
     pub(crate) fn run(&mut self, action: Action, count: usize) -> Vec<Cmd> {
         match action {
             motion if motion.is_motion() => self.motion(motion, count),
@@ -505,9 +555,13 @@ impl Model {
             Action::SelectAndJump => self.select_and_jump(),
             Action::EnterVisual => self.enter_visual(),
             Action::ExitVisual => self.exit_visual(),
+            Action::SwapVisual => self.swap_visual(),
+            Action::ReselectVisual => self.reselect_visual(),
+            Action::JumpBack => self.jump_back(count),
             Action::Search => self.open_search(),
-            Action::ClearSearch => self.clear_search(),
+            Action::UndoFilter => self.undo_filter(),
             Action::ClearFilters => self.clear_filters(),
+            Action::FilterLikeCursor => self.filter_like_cursor(),
             Action::CommandLine => self.open_command_line(),
             Action::EditDescription
             | Action::EditAppend
@@ -622,8 +676,9 @@ impl Model {
         self.settle_cursor(place);
     }
 
-    /// Lists the rows again. The selected projects and contexts that no
-    /// task has now go, with their filters, unless a row is held.
+    /// Lists the rows again. The projects and contexts the filter text
+    /// names that no task has now go, with their filters, unless a row
+    /// is held.
     pub(crate) fn rebuild_rows(&mut self) {
         let dropped = self.drop_unnamed(true);
         self.cut = (0, 0);

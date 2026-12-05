@@ -13,7 +13,7 @@ use crate::{
     model::Model,
     test_util::{
         alone, deps, keys, press, reload, started, todo_of, workdir,
-        workdir_cancelling,
+        workdir_model,
     },
 };
 
@@ -257,12 +257,12 @@ fn archive_rows_stay_last_in_every_sort_but_done() {
     }
 }
 
-/// `typed` after completing the last of three tasks with done tasks hidden
-/// and `<C-x>` bound to cancel: the rows, the file, and the cursor on the
-/// row that is held, if the last is.
+/// `typed` after completing the last of three tasks with done tasks hidden:
+/// the rows, the file, and the cursor on the row that is held, if the last
+/// is.
 fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
     let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let (dir, mut model) = workdir_cancelling("A\nB\nC\n", config(&hidden));
+    let (dir, mut model) = workdir_model("A\nB\nC\n", config(&hidden));
     press(&mut model, "Gx");
     keys(&mut model, typed);
     assert_eq!(rows_of(&model).join("|"), rows, "{typed}");
@@ -312,10 +312,10 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
         ("gd<Esc>", GONE, FILE),
         ("go", HELD, FILE),
         ("go<Esc>", GONE, FILE),
-        ("az<C-x>", GONE, FILE),
-        ("az<C-x>u", HELD, FILE),
-        ("az<C-x>u<CR>", CZ, "A\nB\nx 2026-09-29 Cz\n"),
-        ("goN<C-x>u", HELD, FILE),
+        ("az<C-g>", GONE, FILE),
+        ("az<C-g>u", HELD, FILE),
+        ("az<C-g>u<CR>", CZ, "A\nB\nx 2026-09-29 Cz\n"),
+        ("goN<C-g>u", HELD, FILE),
     ];
     for (typed, rows, file) in cases {
         check_after_completing_the_last(typed, rows, file);
@@ -334,8 +334,8 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
 #[test]
 fn a_press_over_a_done_row_is_the_same_with_auto_archive() {
     let rows = [
-        ("x", "1 task done; 1 task already done"),
-        ("T", "1 task won't do; 1 task already done"),
+        ("x", "1 task changed; 1 task already done"),
+        ("T", "1 task changed; 1 task already done"),
     ];
     for (key, said) in rows {
         for auto_archive in [true, false] {
@@ -383,7 +383,7 @@ fn a_held_row_has_no_duration() {
     };
     let mut model = model_of(dir.path(), config);
     assert_ne!(model.rows[0].duration.text, "");
-    press(&mut model, "gp");
+    keys(&mut model, "<C-a>");
     let row = &model.rows[0];
     assert!(row.sticky);
     assert_eq!(row.date.text, "filtered");
@@ -464,16 +464,16 @@ fn a_priority_that_leaves_the_filter_stays() {
         ..alone()
     };
     let mut model = model_of(dir.path(), config);
-    press(&mut model, "gP");
+    keys(&mut model, "<C-x>");
     assert_eq!(rows_of(&model), ["(B) X*"]);
     // Changed outside, it stays through a press that says to look again,
     // and the next press is on it.
     fs::write(dir.path().join("todo.txt"), "(B) X +r\nY\n").unwrap();
-    press(&mut model, "gp");
+    keys(&mut model, "<C-a>");
     assert_eq!(model.message.text(), Some(LIST_CHANGED));
     reload(&mut model);
     assert_eq!(rows_of(&model), ["(B) X +r*"]);
-    press(&mut model, "gP");
+    keys(&mut model, "<C-x>");
     assert_eq!(todo_of(dir.path()), "(C) X +r\nY\n");
 }
 

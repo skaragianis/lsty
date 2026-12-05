@@ -167,6 +167,7 @@ fn frobnicate() -> (Command, Row) {
         name: "frobnicate",
         aliases: &[],
         writes: true,
+        tasks: true,
         synopsis: "frobnicate REF",
         about: "Frobs.",
         opts: &[],
@@ -283,7 +284,7 @@ const PARTS: [&str; 10] = [
 fn the_agent_guide_has_its_parts_in_order_within_its_size() {
     let text = help_text(&["help", "--agent"]);
     let lines: Vec<_> = text.lines().collect();
-    assert!(lines.len() <= 70, "{} lines", lines.len());
+    assert!(lines.len() <= 71, "{} lines", lines.len());
     for line in &lines {
         assert!(line.len() <= 80, "{} bytes: {line}", line.len());
     }

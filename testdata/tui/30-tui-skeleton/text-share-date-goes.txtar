@@ -17,7 +17,7 @@ E..................................E
 E..................................E
 E..................................E
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-NNN.mmmmmmmmmmmm..gggggggggggg......
+NNN.mmmmmmmmmmmm..ggggggggg...NNNNN.
 -- date-gone --
 ┌[1]─"~/todo.txt"──────────────────┐
 │  1 ▶ (B) Prepare t… @phone +work │
@@ -26,4 +26,4 @@ NNN.mmmmmmmmmmmm..gggggggggggg......
 │                                  │
 │                                  │
 └──────────────────────────────────┘
- N  sort(manual)  ▶ 1 in doing
+ N  sort(manual)  ▶ 1 doing    1|2

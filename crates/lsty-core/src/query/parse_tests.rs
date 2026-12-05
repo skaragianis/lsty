@@ -7,6 +7,9 @@ use crate::errs::{Code, Field};
 /// Arguments, line, expected.
 type ArgRow<'a> = (&'a [&'a str], &'a str, bool);
 
+/// Text, kind, negated, names, for the quoted-name table.
+type QuotedRow<'a> = (&'a str, crate::todotxt::Kind, bool, &'a [&'a [u8]]);
+
 const BAD: &[&str] = &[
     "a|-b",
     "-",
@@ -28,6 +31,21 @@ const BAD: &[&str] = &[
     "due:<=",
     "pri:<=",
     "pri:AB",
+    "+\"a",
+    "+\"a\"b",
+    "+\"a\\",
+    "+\"a\\q\"",
+    "+\"a\\x\"",
+    "+\"a\\xg0\"",
+    "@\"",
+    "+\"\"",
+    "+\"\\x41\"",
+    "+\"a b\"",
+    "@\"x\ty\"",
+    "+\"a\nb\"",
+    "+\"a.\"",
+    "+\"a)\"",
+    "+\"a+b\"",
 ];
 
 #[test]
@@ -119,6 +137,13 @@ fn arguments_are_one_term_each() {
         (&["pri:A|pri:B"], "(B) X", true),
         (&["-two words"], "two words", false),
         (&["a \"b\" | c"], "a \"b\" | c", true),
+        (&["it\"s a test"], "it\"s a test", true),
+        (&["x=\"a b\""], "x=\"a b\"", true),
+        (&["a\"b c\""], "a\"b c\"", true),
+        (&["title:\"two words\""], "title:\"two words\"", true),
+        (&["\"a b\"c"], "\"a b\"c", true),
+        (&["+\"a b\""], "+\"a b\"", true),
+        (&["-+\"a b\""], "X +\"a b\"", false),
         (&[], "X", true),
     ];
     for &(args, line, want) in rows {
@@ -129,8 +154,15 @@ fn arguments_are_one_term_each() {
 
 #[test]
 fn an_argument_parses_as_the_same_term_in_a_filter() {
-    let lines = ["(A) X @waiting", "(B) X", "X"];
-    for arg in ["-@waiting", "pri:A|pri:B"] {
+    let lines = ["(A) X @waiting", "(B) X", "X", "Y +x", "Y +a|b", "a b"];
+    let args = [
+        "-@waiting",
+        "pri:A|pri:B",
+        "+x|+\"a|b\"",
+        "-+\"a|b\"",
+        "\"a b\"",
+    ];
+    for arg in args {
         let from_args = Query::parse_args(&[arg]).expect("args");
         let from_parse = parse(arg);
         for line in lines {
@@ -145,7 +177,7 @@ fn an_argument_parses_as_the_same_term_in_a_filter() {
 
 #[test]
 fn a_bad_argument_is_an_error() {
-    for arg in ["", "-", "is:x"] {
+    for arg in ["", "-", "is:x", "+\"a.\""] {
         let err = Query::parse_args(&[arg]).expect_err(arg);
         assert_eq!(err.code(), Code::InvalidValue, "{arg}");
     }
@@ -244,5 +276,19 @@ fn a_term_of_only_projects_or_only_contexts_reads_as_names() {
     let mixed = ["+a|@b", "+a|milk", "+", "+a +b", "milk", "is:done", ""];
     for text in mixed {
         assert_eq!(names(text, Kind::Project), None, "{text}");
+    }
+    // A quoted name means exactly that name, byte for byte, never an
+    // alternative split on the `|` or `"` inside it.
+    let quoted: &[QuotedRow<'_>] = &[
+        (r#"-+"a|b""#, Kind::Project, true, &[b"a|b"]),
+        (r#"+x|+"a|b""#, Kind::Project, false, &[b"x", b"a|b"]),
+    ];
+    for &(text, kind, negated, wanted) in quoted {
+        let query = parse(text);
+        assert_eq!(
+            query.names_of(kind),
+            Some((negated, wanted.to_vec())),
+            "{text}"
+        );
     }
 }

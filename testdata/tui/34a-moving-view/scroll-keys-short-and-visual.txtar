@@ -36,7 +36,7 @@ a05
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont        3|5  9.9.9
+ N  sort(manual)  n new  x done  t start         3|5  9.9.9
 -- bottom-of-rows-shown --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────┐
 │  4   a01                                                 │
@@ -49,7 +49,7 @@ a05
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont        5|5  9.9.9
+ N  sort(manual)  n new  x done  t start         5|5  9.9.9
 -- top --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────┐
 │  1   a01                                                 │
@@ -62,7 +62,7 @@ a05
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- N  sort(manual)  x done  t start  T wont        1|5  9.9.9
+ N  sort(manual)  n new  x done  t start         1|5  9.9.9
 -- visual-to-bottom --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────┐
 │  4   a01                                                 │
