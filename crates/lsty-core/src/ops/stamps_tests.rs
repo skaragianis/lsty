@@ -24,7 +24,8 @@ fn set_text(dir: &Dir, raw: &str) -> Result<()> {
 const ID_HINT: &str =
     "an id is never changed; lsty untag 1 id:k3f9 removes it";
 const REOPEN: &str = "use lsty reopen 1";
-const DONE_MSG: &str = "1 is done; reopen it first";
+const REOPEN_FIRST: &str = "use lsty reopen 1 first";
+const DONE_MSG: &str = "1 is done";
 const STAMP_MSG: &str = "1: a text edit can't change a stamp";
 
 /// Name, the file, the text set, and the hint of the refusal; empty when
@@ -88,14 +89,14 @@ const STAMPS: &[StampRow] = &[
         "12.32 other letter",
         "x 2026-09-28 Fix pri:B\n",
         "x 2026-09-28 Fix pri:A",
-        REOPEN,
+        REOPEN_FIRST,
         DONE_MSG,
     ),
     (
         "12.32 none",
         "x 2026-09-28 Fix pri:B\n",
         "x 2026-09-28 Fix",
-        REOPEN,
+        REOPEN_FIRST,
         DONE_MSG,
     ),
     (

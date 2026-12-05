@@ -48,7 +48,7 @@ fn start_task(
     match task.state() {
         State::Done => {
             let said = (name, &*tx.given(id));
-            return Err(closed(tx.snapshot(), task, said, false));
+            return Err(closed(tx.snapshot(), task, said));
         }
         State::Doing => {
             return restart_task(tx, env, (id, &line), stamp, opts);

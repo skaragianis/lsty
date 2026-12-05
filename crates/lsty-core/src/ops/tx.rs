@@ -243,8 +243,8 @@ impl Tx {
             return Ok(Picked::Gone(name.then(format!(" already {word}"))));
         };
         if task.source() == Source::Done && !target.archived {
-            let name = self.snap.name(task, handle.clone());
-            return Err(closed(&self.snap, task, (name, &handle), false));
+            let name = self.snap.name(task, handle);
+            return Err(closed(&self.snap, task, (name, &target.reference())));
         }
         let (source, index, id) =
             (task.source(), task.nr().index(), task.task_id());
@@ -252,7 +252,7 @@ impl Tx {
             && row.handle.is_none()
         {
             row.handle = Some(handle);
-            row.given = target.given().map(str::to_owned);
+            row.given = Some(target.reference());
         }
         Ok(Picked::Task(id))
     }
@@ -475,27 +475,21 @@ pub(super) fn way_back(source: Source) -> &'static str {
 }
 
 /// The refusal of a change to a done or archived `task`, which `name` and
-/// `given` call as the caller did; `sentence` puts the way back in the
-/// message of a done task, not only in the hint.
+/// `given` call as the caller did.
 pub(super) fn closed(
     snap: &Snapshot,
     task: &Task,
     (name, given): (Name, &str),
-    sentence: bool,
 ) -> Error {
-    let (said, hint) = match (task.source(), sentence) {
-        (Source::Done, _) => (
+    let (said, hint) = match task.source() {
+        Source::Done => (
             " is read-only history",
             format!("{given} is archived; use restore"),
         ),
-        (Source::Todo, false) => {
+        Source::Todo => {
             let verb = way_back(Source::Todo);
             (" is done", format!("use lsty {verb} {given} first"))
         }
-        (Source::Todo, true) => (
-            " is done; reopen it first",
-            format!("use lsty reopen {given}"),
-        ),
     };
     wrong_state(snap, task, State::Done, name.then(said), hint)
 }

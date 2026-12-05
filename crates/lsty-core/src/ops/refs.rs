@@ -185,11 +185,21 @@ impl Target {
     /// `id:`, or its id, or its number, with `done:` before a number in
     /// the done file.
     pub fn handle(&self) -> String {
+        let text = self.reference();
+        match text.strip_prefix("id:") {
+            Some(id) => id.to_owned(),
+            None => text,
+        }
+    }
+
+    /// The reference as written, or as it would be written for the key:
+    /// text that a command takes again.
+    pub fn reference(&self) -> String {
         if let Some(given) = &self.given {
-            return given.strip_prefix("id:").unwrap_or(given).to_owned();
+            return given.clone();
         }
         match &self.key {
-            Key::Id(id) => id.to_string(),
+            Key::Id(id) => format!("id:{id}"),
             Key::Line { source, nr, .. } => source.numbered(nr),
         }
     }

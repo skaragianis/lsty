@@ -627,11 +627,7 @@ const REPLACE: &[Case] = &[
             (
                 "1",
                 Op::Replace("(A) Mend"),
-                Want::Refused(
-                    WS,
-                    "1 is done; reopen it first",
-                    "use lsty reopen 1",
-                ),
+                Want::Refused(WS, "1 is done", "use lsty reopen 1 first"),
             ),
         ],
     ),
@@ -1042,20 +1038,12 @@ const TAG: &[Case] = &[
             (
                 "1",
                 Op::Tag(&["pri:A"]),
-                Want::Refused(
-                    WS,
-                    "1 is done; reopen it first",
-                    "use lsty reopen 1",
-                ),
+                Want::Refused(WS, "1 is done", "use lsty reopen 1 first"),
             ),
             (
                 "1",
                 Op::Untag(&["pri:"]),
-                Want::Refused(
-                    WS,
-                    "1 is done; reopen it first",
-                    "use lsty reopen 1",
-                ),
+                Want::Refused(WS, "1 is done", "use lsty reopen 1 first"),
             ),
             (
                 "1",

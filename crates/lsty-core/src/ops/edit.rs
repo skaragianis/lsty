@@ -62,8 +62,8 @@ pub fn prepare_edit(
     let task = resolve(snap, target)?;
     let handle = target.handle();
     if task.source() == Source::Done {
-        let name = snap.name(task, handle.clone());
-        return Err(closed(snap, task, (name, &handle), false));
+        let name = snap.name(task, handle);
+        return Err(closed(snap, task, (name, &target.reference())));
     }
     check_task_claim(snap, actor, task, &handle, opts)?;
     let before = snap
@@ -72,9 +72,8 @@ pub fn prepare_edit(
         .iter()
         .map(|line| line.raw().to_vec())
         .collect();
-    let given = target.given().map_or_else(|| handle.clone(), str::to_owned);
     Ok(EditPlan {
-        given,
+        given: target.reference(),
         name: Name {
             place: None,
             ..snap.name(task, handle)

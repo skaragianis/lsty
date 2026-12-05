@@ -160,11 +160,7 @@ fn depri_done() {
     let err = depri(&dir.env(), &[Target::todo(1)]).unwrap_err();
     assert_eq!(
         parts(&err),
-        (
-            Code::WrongState,
-            "1 is done; reopen it first",
-            "use lsty reopen 1"
-        )
+        (Code::WrongState, "1 is done", "use lsty reopen 1 first")
     );
     assert_eq!(err.text("state"), Some("done"));
 }
@@ -239,8 +235,8 @@ const ERRORS: &[ErrRow] = &[
         (Source::Todo, 1),
         Some(Priority::A),
         Code::WrongState,
-        "1 is done; reopen it first",
-        "use lsty reopen 1",
+        "1 is done",
+        "use lsty reopen 1 first",
         Some("done"),
     ),
     (
