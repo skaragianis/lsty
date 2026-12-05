@@ -317,7 +317,7 @@ fn resolve_conflicts(
 
 /// Whether `text` came to `action` after users could bind it: losing it is
 /// no news.
-fn late(mode: Mode, action: Action, text: &str) -> bool {
+pub(super) fn late(mode: Mode, action: Action, text: &str) -> bool {
     matches!(
         (action, text),
         (
