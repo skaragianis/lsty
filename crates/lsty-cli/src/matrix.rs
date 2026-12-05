@@ -183,10 +183,7 @@ pub(crate) const MATRIX: &[Row] = &[
         retry: when(RetryKind::NoOp, "due:/t: values: same day"),
         checks: &[RULES, WARN],
         files: TODO,
-        effects: &[
-            "structural tags behave as their dedicated commands",
-            "started:, ended: and owner: can't be changed by an agent",
-        ],
+        effects: &["started:, ended: and owner: can't be changed by an agent"],
         renumbers: false,
         changes: false,
     },
@@ -196,9 +193,9 @@ pub(crate) const MATRIX: &[Row] = &[
         retry: retry(RetryKind::NoOp),
         checks: &[RULES, WARN],
         files: TODO,
-        effects: &["untag id:\u{2026} cascades"],
+        effects: &[],
         renumbers: false,
-        changes: true,
+        changes: false,
     },
     Row {
         command: "id",

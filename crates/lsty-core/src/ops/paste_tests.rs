@@ -54,7 +54,7 @@ struct Case {
     said: &'static [&'static str],
 }
 
-const CASES: [Case; 16] = [
+const CASES: [Case; 19] = [
     Case {
         name: "43.6 a copy goes below the task",
         todo: "A\nB\n",
@@ -190,6 +190,30 @@ const CASES: [Case; 16] = [
         below: Some("1"),
         file: "(A) Call +work\n(A) 2026-09-29 Call +work\n",
         said: &["pasted 1 task"],
+    },
+    Case {
+        name: "a copy of a line with a dangling dep is kept",
+        todo: "A id:x dep:zz\n",
+        lines: &[("A id:x dep:zz", true)],
+        below: Some("1"),
+        file: "A id:x dep:zz\n2026-09-29 A dep:zz\n",
+        said: &["pasted 1 task"],
+    },
+    Case {
+        name: "a copy of a line with a pri tag is kept",
+        todo: "A pri:B\n",
+        lines: &[("A pri:B", true)],
+        below: Some("1"),
+        file: "A pri:B\n2026-09-29 A pri:B\n",
+        said: &["pasted 1 task"],
+    },
+    Case {
+        name: "a block cut together keeps the dep it carries",
+        todo: "C\n",
+        lines: &[("B id:b dep:a", true), ("A id:a", true)],
+        below: None,
+        file: "C\nB id:b dep:a\nA id:a\n",
+        said: &["moved 2 tasks"],
     },
 ];
 
@@ -459,4 +483,16 @@ fn an_id_held_in_the_done_file_makes_a_copy() {
     let dir = folder("B\n", Some("x 2026-09-01 A id:ab\n"));
     let out = paste_at(&dir, &[own("A id:ab")], &Place::End).expect("paste");
     assert_eq!(messages(&out), ["pasted 1 task"]);
+}
+
+#[test]
+fn a_pasted_dep_must_name_a_task() {
+    // A stale copy, and a cut line whose target went while it was held.
+    for todo in ["B id:b\n", "C\n"] {
+        let dir = folder(todo, None);
+        let lines = [own("B id:b dep:a")];
+        let err = paste_at(&dir, &lines, &Place::End).expect_err("refused");
+        assert_eq!(err.code(), Code::NoTask);
+        assert_eq!(dir.todo(), todo);
+    }
 }

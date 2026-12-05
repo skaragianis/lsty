@@ -483,8 +483,6 @@ fn side_effects_never_take_the_cursor_on_undo_or_redo() {
         ("redo of it", dep, "jddGu<C-r>", "C"),
         ("undo with a search", dep, "jdd/D<CR>u", "A id:a"),
         ("redo with a search", dep, "jdd/D<CR>u<C-r>", "D"),
-        ("untag an id", dep, "jgTid:<CR>u", "A id:a"),
-        ("redo of it", dep, "jgTid:<CR>u<C-r>", "A"),
         ("undo of a dep edit alone", dep, "gTdep:<CR>Gu", "B dep:a"),
         ("redo of it", dep, "gTdep:<CR>Gu<C-r>", "B"),
         ("undo of a paste with a dependent", link, "ddjpu", "C"),
@@ -529,11 +527,8 @@ fn a_dep_typed_in_keeps_the_cursor_on_its_task_through_undo_and_redo() {
 #[test]
 fn side_effects_never_take_the_cursor_on_the_forward_action() {
     let both = "B dep:a\nA id:a\nC dep:a\nD\n";
-    let above = "D\nB dep:a\nA id:a\n";
     let pay = "M\nPay rec:1w due:2026-09-30\nZ\n";
     lands_on(&[
-        ("untag an id, dependents around", both, "jgTid:<CR>", "A"),
-        ("untag an id, dependents above", above, "jjgTid:<CR>", "A"),
         ("delete a prerequisite", both, "jdd", "C"),
         ("done a prerequisite", both, "jx", "C dep:a"),
         ("recurring done", pay, "jx", "Z"),

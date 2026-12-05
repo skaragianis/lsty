@@ -173,13 +173,19 @@ impl Snapshot {
                 id: Some(text.clone()),
             })
             .collect();
-        Error::new(
-            Code::Ambiguous,
-            format!("id:{text} is on {} lines", group.len()),
-        )
-        .with_field("id", Field::Str(text))
-        .with_field("refs", Field::Refs(refs))
+        ambiguous(id, refs)
     }
+}
+
+/// The `ambiguous` error for an id on the lines `refs`.
+pub(crate) fn ambiguous(id: &[u8], refs: Vec<Ref>) -> Error {
+    let text = lossy(id);
+    Error::new(
+        Code::Ambiguous,
+        format!("id:{text} is on {} lines", refs.len()),
+    )
+    .with_field("id", Field::Str(text))
+    .with_field("refs", Field::Refs(refs))
 }
 
 pub(crate) fn no_task(id: &[u8]) -> Error {

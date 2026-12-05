@@ -374,9 +374,9 @@ const COUNTED: &[Counted] = &[
         "2 tasks changed; 1 has rec:; its next occurrence stays in the list",
     ),
     (
-        "A pri:B\nB\n",
-        "Vj:append pri:C<CR>",
-        "2 tasks changed; 1 already has pri:B; the first one counts",
+        "A due:2026-09-30\nB\n",
+        "Vj:append due:2026-10-01<CR>",
+        "2 tasks changed; 1 already has due:2026-09-30; the first one counts",
     ),
     (
         "A id:a\nB id:a\n",

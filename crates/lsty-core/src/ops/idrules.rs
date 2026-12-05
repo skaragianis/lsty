@@ -13,7 +13,7 @@ use crate::{
     errs::{
         Code, Error, Field, Msg, Name, Nr, Place, Ref, Result, Source, lossy,
     },
-    list::{State, Task, TaskId},
+    list::{State, Task, TaskId, ambiguous, no_task},
     todotxt::{Id, Line, Tags},
 };
 
@@ -200,6 +200,29 @@ impl Tx {
             Name::new(typed.unwrap_or_default(), id, at.source, place);
         name.row = Some((at.source, at.index));
         name
+    }
+
+    /// Refuses an id that no line to be written carries, as `no_task`,
+    /// and one that several lines of a file carry, as `ambiguous`.
+    pub(super) fn check_dep_target(&self, id: &[u8]) -> Result<()> {
+        let held: Vec<LineRef> = self
+            .live_ids()
+            .filter(|(_, held)| *held == id)
+            .map(|(at, _)| at)
+            .collect();
+        if held.is_empty() {
+            return Err(no_task(id));
+        }
+        for source in [Source::Todo, Source::Done] {
+            let here = held.iter().filter(|at| at.source == source);
+            if here.clone().count() > 1 {
+                let refs = here
+                    .filter_map(|&at| self.row_ref(at, Some(id)))
+                    .collect();
+                return Err(ambiguous(id, refs));
+            }
+        }
+        Ok(())
     }
 
     /// Whether a line of either file that will be written carries `id`.

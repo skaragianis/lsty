@@ -89,7 +89,7 @@ const CASES: &[Row] = &[
     ("tag", &[&["tag", "id:k3f9", "+work"]]),
     (
         "untag",
-        &[&["untag", "1", "+work"], &["untag", "id:k3f9", "id:k3f9"]],
+        &[&["untag", "1", "+work"], &["untag", "id:k3f9", "+spec02"]],
     ),
     ("id", &[&["id", "1"]]),
     ("del REF", &[&["del", "2"], &["del", "1,3"]]),

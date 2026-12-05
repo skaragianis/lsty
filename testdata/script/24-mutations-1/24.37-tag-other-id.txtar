@@ -4,7 +4,20 @@ exit 3 lsty tag id:k3f9 id:other --json --human --no-config
 stdout '"code":"wrong_state"'
 cmp todo.txt before
 
+# A dep: names one line: an id on two lines of a file is ambiguous, and an
+# id on one line of each file is not.
+exit 3 lsty tag 1 dep:tw --human --no-config
+stderr '^lsty: id:tw is on 2 lines$'
+cmp todo.txt before
+exec lsty tag 1 dep:mate --human --no-config
+stdout '^1 tagged dep:mate$'
+
 -- todo.txt --
 Call client +work
 Add CLI ls +spec02 id:k3f9
 Write docs
+Twin id:tw
+Twin again id:tw
+Mate id:mate
+-- done.txt --
+x 2026-09-28 Mate id:mate

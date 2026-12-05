@@ -21,16 +21,14 @@ fn set_text(dir: &Dir, raw: &str) -> Result<()> {
     .map(drop)
 }
 
-const ID_HINT: &str =
-    "an id is never changed; lsty untag 1 id:k3f9 removes it";
+const ID_MSG: &str = "1: an id is never changed";
 const REOPEN: &str = "use lsty reopen 1";
 const REOPEN_FIRST: &str = "use lsty reopen 1 first";
 const DONE_MSG: &str = "1 is done";
 const STAMP_MSG: &str = "1: a text edit can't change a stamp";
 
-/// Name, the file, the text set, and the hint of the refusal; empty when
-/// the edit is accepted. The message is the one of a stamp unless it is
-/// `DONE_MSG`.
+/// Name, the file, the text set, the hint and the message of the refusal;
+/// the message is empty when the edit is accepted.
 type StampRow = (
     &'static str,
     &'static str,
@@ -76,14 +74,8 @@ const STAMPS: &[StampRow] = &[
         "the creation date is stamped",
         STAMP_MSG,
     ),
-    (
-        "12.18 changed",
-        "Buy id:k3f9\n",
-        "Buy id:zzzz",
-        ID_HINT,
-        STAMP_MSG,
-    ),
-    ("12.18 removed", "Buy id:k3f9\n", "Buy", ID_HINT, STAMP_MSG),
+    ("12.18 changed", "Buy id:k3f9\n", "Buy id:zzzz", "", ID_MSG),
+    ("12.18 removed", "Buy id:k3f9\n", "Buy", "", ID_MSG),
     ("12.19", "(A) Buy id:k3f9\n", "(B) Buy milk id:k3f9", "", ""),
     (
         "12.32 other letter",
@@ -106,6 +98,13 @@ const STAMPS: &[StampRow] = &[
         "",
         "",
     ),
+    (
+        "a pri tag of the same value is kept",
+        "Buy pri:A\n",
+        "Buy milk pri:A",
+        "",
+        "",
+    ),
     ("blank accepted", "Buy\n", "", "", ""),
 ];
 
@@ -114,7 +113,7 @@ fn text_edits() {
     for (name, todo, set, hint, msg) in STAMPS {
         let dir = folder(todo, None);
         let result = set_text(&dir, set);
-        if hint.is_empty() {
+        if msg.is_empty() {
             result.expect(name);
             assert_eq!(dir.todo(), format!("{set}\n"), "{name}");
             continue;
