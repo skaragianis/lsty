@@ -163,10 +163,8 @@ fn relation_facts(
     numbers: Option<&Numbers>,
 ) -> Vec<Vec<u8>> {
     let mut facts = Vec::new();
-    let blockers: Vec<Vec<u8>> = task
-        .blockers()
-        .iter()
-        .filter_map(|&b| snap.task(b))
+    let blockers: Vec<Vec<u8>> = snap
+        .blockers_of(task)
         .map(|b| blocker_text(snap, b, numbers))
         .collect();
     if !blockers.is_empty() {

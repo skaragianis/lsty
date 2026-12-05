@@ -354,10 +354,7 @@ impl Model {
 
     fn relation_fields<'a>(&self, task: &Task) -> Vec<Field<'a>> {
         let mut out = Vec::new();
-        for blocker in task.blockers() {
-            let Some(other) = self.snap.task(*blocker) else {
-                continue;
-            };
+        for other in self.snap.blockers_of(task) {
             let parts = Parts::of(other, Some(self.today()));
             let mut words: Vec<_> = self
                 .snap

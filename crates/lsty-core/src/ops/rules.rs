@@ -124,12 +124,7 @@ pub(super) fn blocked_error(
     said: Msg,
     hint: &str,
 ) -> Error {
-    let blockers = task
-        .blockers()
-        .iter()
-        .filter_map(|id| after.task(*id))
-        .map(|b| after.ref_of(b))
-        .collect();
+    let blockers = after.blockers_of(task).map(|b| after.ref_of(b)).collect();
     Error::named(Code::Blocked, said)
         .with_hint(hint)
         .with_field("blockers", Field::Refs(blockers))

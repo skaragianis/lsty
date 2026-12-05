@@ -372,6 +372,15 @@ impl Snapshot {
         self.tasks.get(id.index())
     }
 
+    /// The tasks `task` waits for, in order; an id that names no task is
+    /// skipped.
+    pub fn blockers_of<'a>(
+        &'a self,
+        task: &'a Task,
+    ) -> impl Iterator<Item = &'a Task> {
+        task.blockers().iter().filter_map(|&id| self.task(id))
+    }
+
     /// The task on line `nr` of `source`; `None` for a blank or missing
     /// line.
     pub fn at(&self, source: Source, nr: Nr) -> Option<&Task> {

@@ -158,11 +158,8 @@ impl Tx {
         holder: Option<&[u8]>,
     ) -> (Msg, Option<Msg>) {
         let name = self.name_written(after, task);
-        let waits = task
-            .blockers()
-            .iter()
-            .filter_map(|id| after.task(*id))
-            .map(|b| self.name_written(after, b));
+        let waits =
+            after.blockers_of(task).map(|b| self.name_written(after, b));
         let said = name.clone().then(" stopped: waits for ").and_list(waits);
         let Some(holder) = holder else {
             return (said, None);
