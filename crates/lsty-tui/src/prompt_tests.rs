@@ -463,7 +463,7 @@ fn one_task_keeps_its_message_however_long() {
 }
 
 /// The keys typed in the search, and its text after them.
-const SEARCH_COMPLETES: [(&str, &str); 27] = [
+const SEARCH_COMPLETES: [(&str, &str); 29] = [
     ("/-file:to<Tab>", "-file:todo.txt"),
     ("/+a<Tab>", "+\"a|b\""),
     ("/+a|file:to<Tab>", "+a|file:todo.txt"),
@@ -487,6 +487,9 @@ const SEARCH_COMPLETES: [(&str, &str); 27] = [
     ("/-<Tab>", "-"),
     ("/\"fix lo<Tab>", "\"fix lo"),
     ("/\"fix\" +h<Tab>", "\"fix\" +home"),
+    // an escaped quote does not close a quoted name, nor open a phrase
+    ("/+\"a\\\"b\" @e<Tab>", "+\"a\\\"b\" @email"),
+    ("/+\"a\\\"b @e<Tab>", "+\"a\\\"b @e"),
     ("/+home|+w<Tab>", "+home|+work"),
     ("/is:done|is:la<Tab>", "is:done|is:later"),
     ("/+h|+w<Left><Left><Left><Tab>", "+home|+w"),
