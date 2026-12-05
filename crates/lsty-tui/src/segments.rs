@@ -1,12 +1,14 @@
 //! The parts of a raw line that a person cannot change in INSERT mode,
 //! and where editing starts. Positions count characters.
 
+use std::ops::Range;
+
 use lsty_core::{
     errs::lossy,
     todotxt::{Kind, Line},
 };
 
-use crate::field::{Field, Range};
+use crate::field::Field;
 
 /// Characters of the done mark and its space.
 const DONE_MARK: usize = 2;
@@ -15,7 +17,7 @@ const DONE_MARK: usize = 2;
 /// take, and where the description begins.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Segments {
-    pub(crate) ro: Vec<Range>,
+    pub(crate) ro: Vec<Range<usize>>,
     pub(crate) floor: usize,
     pub(crate) desc: usize,
 }
@@ -33,13 +35,13 @@ impl Segments {
         let mut ro = Vec::new();
         let mut floor = 0;
         if line.is_done() {
-            ro.push((0, DONE_MARK));
+            ro.push(0..DONE_MARK);
             floor = DONE_MARK;
         }
         if let Some(tok) = line.tokens().find(|t| t.is_tag(b"id")) {
             let from = chars_before(text, tok.start);
             let len = lossy(tok.text).chars().count();
-            ro.push((from, from + len));
+            ro.push(from..from + len);
         }
         Self {
             ro,

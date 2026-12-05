@@ -14,6 +14,7 @@ use crate::{
     motion::Step,
     msg::Cmd,
     open::exists_mark,
+    sizes::Sizes,
     text::{Span, fit, pad, titled_spans, width_of, window},
 };
 
@@ -92,7 +93,7 @@ impl Model {
                 return Vec::new();
             }
             _ => {
-                let pane = (p.links.len(), rows);
+                let pane = Sizes::flat(p.links.len(), rows);
                 if let Some(step) = Step::of(action, count, rows) {
                     (p.at, p.top) = step.to(pane, Some(p.at), p.top);
                 }

@@ -1,7 +1,7 @@
 //! What the word under the text cursor of the `:` line can be completed
 //! to.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 use lsty_cli::{inline_names, inline_options};
 use lsty_core::{case::lower, list::SortField, query::split_sigil, theme};
@@ -83,11 +83,9 @@ fn command_names() -> Vec<String> {
 /// The filter term under the cursor of the `:` line, when its command
 /// reads one there: a word that is no option, or the value of
 /// `--filter=`. `None` too after an open quote.
-pub(crate) fn filter_span(
-    field: &Field,
-    skip: usize,
-) -> Option<(usize, usize)> {
-    let (from, to) = field.word_span_after(skip);
+pub(crate) fn filter_span(field: &Field, skip: usize) -> Option<Range<usize>> {
+    let span = field.word_span_after(skip);
+    let (from, to) = (span.start, span.end);
     let given = split_words(&field.slice(skip, from))?;
     let command = lower(&full_name(given.first()?).ok()?);
     if !inline_options(&command).iter().any(|o| o == "--filter") {
@@ -96,7 +94,7 @@ pub(crate) fn filter_span(
     let word = field.slice(from, to);
     if let Some(value) = word.strip_prefix("--filter=") {
         let start = to - value.chars().count();
-        return (field.cursor >= start).then_some((start, to));
+        return (field.cursor >= start).then_some(start..to);
     }
-    (!word.starts_with("--")).then_some((from, to))
+    (!word.starts_with("--")).then_some(from..to)
 }

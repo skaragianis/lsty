@@ -56,14 +56,15 @@ pub(super) struct Pending {
 /// and stages it: directly below the task, or at the end of the todo file
 /// for a task of the done file. A task without a valid `rec:` says why
 /// it makes none, and so does one that `done` shows finished as won't do,
-/// which ends the series.
+/// which ends the series. The spawn it makes is returned, to be said once
+/// its line number is final.
 pub(super) fn spawn_next(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
     done: &Line,
-    (pending, taken): (&mut Vec<Pending>, &mut Taken),
-) -> Result<()> {
+    taken: &mut Taken,
+) -> Result<Option<Pending>> {
     let task = tx.task(id).ok_or_else(gone)?;
     let line = tx.snapshot().line(task);
     let Some(rec) = line.tags().rec else {
@@ -71,11 +72,11 @@ pub(super) fn spawn_next(
             let said = " has a bad rec: value; no next occurrence";
             tx.note(tx.name(id).then(said));
         }
-        return Ok(());
+        return Ok(None);
     };
     if done.has_wontdo() {
         tx.note(tx.name(id).then(" has rec:; the series ended"));
-        return Ok(());
+        return Ok(None);
     }
     let (source, after) = (task.source(), task.nr().index() + 1);
     let origin = tx.snapshot().ref_of(task);
@@ -89,13 +90,13 @@ pub(super) fn spawn_next(
         Source::Todo => tx.insert(source, after, raw, Path::Action),
     };
     tx.spawned.push(at);
-    pending.push(Pending {
+    let pending = Pending {
         at: tx.messages.len(),
         line: at,
         next,
-    });
+    };
     tx.did(Msg::default());
-    Ok(())
+    Ok(Some(pending))
 }
 
 /// Writes the messages of the spawns, now that their line numbers are

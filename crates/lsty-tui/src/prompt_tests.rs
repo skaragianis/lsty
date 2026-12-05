@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::{fs, ops::Range, path::Path};
 
 use lsty_core::{
     config::{Config, Hidden},
@@ -85,11 +85,14 @@ fn the_word_under_the_cursor_is_found_and_replaced() {
     for _ in 0..4 {
         field.act(lsty_core::keys::Action::CursorLeft);
     }
-    let (from, to) = field.word_span();
+    let Range {
+        start: from,
+        end: to,
+    } = field.word_span();
     assert_eq!(field.slice(from, to), "more");
     field.replace(from, to, "+home");
     assert_eq!(field.text(), "+work +h +home");
-    assert_eq!(field.word_span(), (9, 14));
+    assert_eq!(field.word_span(), 9..14);
 }
 
 #[test]

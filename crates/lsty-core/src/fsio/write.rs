@@ -22,7 +22,13 @@ const NEW_FILE_MODE: Mode = Mode::from_bits_truncate(0o666);
 
 /// A resolved path and the mode it was read with; none when it was not
 /// there.
-pub type Kept<'a> = (&'a Path, Option<Mode>);
+#[derive(Clone, Copy)]
+pub struct Kept<'a> {
+    /// The path.
+    pub path: &'a Path,
+    /// The permission bits it was read with.
+    pub mode: Option<Mode>,
+}
 
 /// Replaces `path` with `data` through a synced temp file in the same
 /// folder, a rename and a folder sync. `path` is a resolved path: its
@@ -41,13 +47,14 @@ pub fn write<H: Hooks + ?Sized>(
 
 /// `write`, refusing data over `max` bytes.
 fn write_within<H: Hooks + ?Sized>(
-    (path, mode): Kept<'_>,
+    file: Kept<'_>,
     data: &[u8],
     hooks: &H,
     max: u64,
 ) -> errs::Result<()> {
-    let folder = open_folder(path)?;
-    write_in_within((folder.as_fd(), path, mode), data, hooks, max)
+    let open = open_folder(file.path)?;
+    let folder = open.as_fd();
+    write_in_within(Target { folder, file }, data, hooks, max)
 }
 
 /// Writes each of `files` (a resolved path with the mode it was read with,
@@ -60,7 +67,7 @@ pub(crate) fn write_all<H: Hooks + ?Sized>(
 ) -> errs::Result<()> {
     let mut open: Vec<(&Path, OwnedFd)> = Vec::new();
     let mut slots = Vec::new();
-    for &((path, _), _) in files {
+    for &(Kept { path, .. }, _) in files {
         let dir = folder_of(path);
         let slot = if let Some(at) = open.iter().position(|(d, _)| *d == dir) {
             at
@@ -70,8 +77,9 @@ pub(crate) fn write_all<H: Hooks + ?Sized>(
         };
         slots.push(slot);
     }
-    for (&((path, mode), data), slot) in files.iter().zip(slots) {
-        write_in((open[slot].1.as_fd(), path, mode), data, hooks)?;
+    for (&(file, data), slot) in files.iter().zip(slots) {
+        let folder = open[slot].1.as_fd();
+        write_in(Target { folder, file }, data, hooks)?;
     }
     Ok(())
 }
@@ -85,7 +93,13 @@ fn open_folder(path: &Path) -> errs::Result<OwnedFd> {
 
 /// A file to write: the open folder it is in, the path that stands for it
 /// in hooks and errors, and its permission bits, none when it is new.
-pub type Target<'a> = (BorrowedFd<'a>, &'a Path, Option<Mode>);
+#[derive(Clone, Copy)]
+pub struct Target<'a> {
+    /// The open folder.
+    pub folder: BorrowedFd<'a>,
+    /// The file in it.
+    pub file: Kept<'a>,
+}
 
 /// `write` for `target`, with the mode its caller read it with. Nothing
 /// here follows a path, so a link put at its name since is replaced, not
@@ -104,7 +118,7 @@ fn write_in_within<H: Hooks + ?Sized>(
     hooks: &H,
     max: u64,
 ) -> errs::Result<()> {
-    let (dir, shown, _) = target;
+    let (dir, shown) = (target.folder, target.file.path);
     let name = base_name(shown);
     if data.len() as u64 > max {
         let err = io::ErrorKind::FileTooLarge.into();
@@ -167,7 +181,7 @@ fn write_temp<H: Hooks + ?Sized>(
     data: &[u8],
     hooks: &H,
 ) -> errs::Result<()> {
-    let (dir, shown, _) = target;
+    let (dir, shown) = (target.folder, target.file.path);
     fill_temp(target, data, hooks).inspect_err(|_| {
         remove_quietly(dir, &temp_name(base_name(shown)));
     })
@@ -178,7 +192,7 @@ fn fill_temp<H: Hooks + ?Sized>(
     data: &[u8],
     hooks: &H,
 ) -> errs::Result<()> {
-    let shown = target.1;
+    let shown = target.file.path;
     let temp = temp_path(shown);
     let at = |op: &'static str| |e| io_at("write", shown, op, &temp, e);
     let mut file = create_temp(target)?;
@@ -190,7 +204,8 @@ fn fill_temp<H: Hooks + ?Sized>(
 }
 
 fn create_temp(target: Target<'_>) -> errs::Result<File> {
-    let (dir, shown, mode) = target;
+    let (dir, shown) = (target.folder, target.file.path);
+    let mode = target.file.mode;
     let name = base_name(shown);
     let (temp, at) = (temp_name(name), temp_path(shown));
     let fail = |op, e: Errno| io_at("write", shown, op, &at, e.into());

@@ -1,6 +1,7 @@
 //! `reopen`: un-complete done tasks.
 
 use super::{
+    claim::HUMAN_NAME,
     env::{Actor, Env},
     lifecycle::{ClaimOpts, emptied, hollowed, is_pri_tag, with_claim},
     refs::Target,
@@ -110,7 +111,7 @@ fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
         _ if !tags.underway => Vec::new(),
         Some(owner) => [b"; back to ", owner].concat(),
         None if actor.is_human() => b"; yours again".to_vec(),
-        None => b"; back to the human".to_vec(),
+        None => [b"; back to ", HUMAN_NAME].concat(),
     }
 }
 

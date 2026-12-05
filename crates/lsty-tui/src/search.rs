@@ -2,7 +2,7 @@
 //! follows it, or the last text typed that parsed, and the prompts that
 //! share its keys.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 use lsty_core::{
     case::lower,
@@ -287,11 +287,9 @@ const fn menu(action: Action) -> Action {
 /// Where the alternative under the cursor of a filter term starts and
 /// ends: within the term from `from` to `to`, after a leading `-` and
 /// the last `|` before the cursor, up to the next `|`.
-pub(crate) fn alternative(
-    field: &Field,
-    (from, to): (usize, usize),
-) -> (usize, usize) {
-    let word = field.text.get(from..to).unwrap_or_default();
+pub(crate) fn alternative(field: &Field, term: &Range<usize>) -> Range<usize> {
+    let from = term.start;
+    let word = field.text.get(term.clone()).unwrap_or_default();
     let at = field.cursor - from;
     let (before, after) = word.split_at(at);
     let start = before
@@ -302,5 +300,5 @@ pub(crate) fn alternative(
         .iter()
         .position(|&c| c == '|')
         .map_or(word.len(), |i| at + i);
-    (from + start, from + end)
+    from + start..from + end
 }
