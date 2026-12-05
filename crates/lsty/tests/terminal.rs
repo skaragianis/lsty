@@ -87,13 +87,16 @@ impl Screen {
 
     /// Waits for the program to end, reading what it writes meanwhile: an
     /// unread terminal blocks the program once it is full, and macOS drops
-    /// what is unread when the program closes it.
+    /// what is unread when the program closes it. What it wrote last is read
+    /// before this returns.
     fn ends_with(&mut self, child: &mut Child, want: i32) -> Check {
         ended(child, want, || {
             if !self.pull() {
                 thread::sleep(PAUSE);
             }
-        })
+        })?;
+        self.finish();
+        Ok(())
     }
 
     /// Reads until the terminal is closed.
@@ -324,7 +327,6 @@ fn busy_list_never_opens_the_screen() -> Check {
     folder.lock()?;
     let (mut child, mut screen) = start(&work.root)?;
     screen.ends_with(&mut child, 4)?;
-    screen.finish();
     let text = screen.text();
     if !text.contains("busy") {
         return Err(format!("no error in {text:?}").into());
@@ -341,7 +343,6 @@ fn stop_by(sig: Signal) -> Check {
     screen.wait_for("sort(manual)")?;
     signal(&child, sig)?;
     screen.ends_with(&mut child, 0)?;
-    screen.finish();
     let text = screen.text();
     if !text.contains(&format!(
         "\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l{LEAVE}"
@@ -390,7 +391,6 @@ fn stop_while_locked(
     thread::sleep(Duration::from_millis(400));
     signal(&child, Signal::TERM)?;
     screen.ends_with(&mut child, 0)?;
-    screen.finish();
     if !screen.text().contains(LEAVE) {
         return Err("the terminal was not given back".into());
     }
@@ -498,7 +498,6 @@ fn q_quits_and_restores() -> Check {
     screen.wait_for(env!("CARGO_PKG_VERSION"))?;
     screen.type_keys(b"q")?;
     screen.ends_with(&mut child, 0)?;
-    screen.finish();
     let text = screen.text();
     if !text.contains(LEAVE) {
         return Err(format!("not restored: {text:?}").into());
@@ -560,7 +559,6 @@ fn mouse_reports_follow_the_option() -> Check {
     screen.wait_for(ON)?;
     screen.type_keys(b"q")?;
     screen.ends_with(&mut child, 0)?;
-    screen.finish();
     let text = screen.text();
     if text.find("sort(manual)") > text.find(ON) {
         return Err(format!("reports asked too early: {text:?}").into());
