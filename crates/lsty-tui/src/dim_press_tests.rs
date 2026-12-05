@@ -26,8 +26,8 @@ use crate::{
     model::Model,
     msg::{Cmd, Msg},
     test_util::{
-        Board, alone, cursor_text, deps, files, held_lock, hint_is, keys,
-        started, todo_of, workdir,
+        Board, alone, bound, cursor_text, deps, files, held_lock, hint_is,
+        keys, started, todo_of, workdir,
     },
 };
 
@@ -82,14 +82,6 @@ const KEYS: [Key; 8] = [
 
 /// The keys of a selection, over an archived task, that no other row presses.
 const OVER_ARCHIVED: [&str; 6] = ["J", "K", "gd", "gD", "gt", "gT"];
-
-/// A folder with `todo` and the key bindings `toml`.
-fn bound(todo: &str, toml: &str) -> TempDir {
-    let dir = workdir(todo);
-    fs::write(dir.path().join("keys.toml"), toml)
-        .unwrap_or_else(|e| panic!("{e}"));
-    dir
-}
 
 /// A list of `shown` after the keys `first`.
 fn opened(shown: &str, first: &str) -> (TempDir, Model) {
@@ -421,7 +413,8 @@ fn the_panels() -> Vec<Place> {
 }
 
 /// Actions that have no default key, by mode.
-const UNBOUND: &str = "[normal]\nstop = [\"<F9>\"]\n[detail]\n\
+const UNBOUND: &str = "[normal]\nstop = [\"<F9>\"]\n\
+    more_rows = [\"<F7>\"]\nfewer_rows = [\"<F8>\"]\n[detail]\n\
     cycle_sort = [\"<F10>\"]\n\
     enter_visual = [\"<F11>\"]\nfocus_right = [\"<F12>\"]\n";
 

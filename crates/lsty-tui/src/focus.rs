@@ -380,7 +380,7 @@ impl Model {
         }
     }
 
-    /// `+`: a task may take one more row, while one needs it.
+    /// `more_rows`: a task may take one more row, while one needs it.
     pub(crate) fn more_rows(&mut self) {
         if self.can_add_row() {
             self.set_list_rows(self.deps.config.list_rows + 1);
@@ -394,7 +394,7 @@ impl Model {
         }
     }
 
-    /// `-`: a task may take one row fewer than the longest takes.
+    /// `fewer_rows`: a task may take one row fewer than the longest takes.
     pub(crate) fn fewer_rows(&mut self) {
         let shown = self.rows_shown();
         if shown > 1 {

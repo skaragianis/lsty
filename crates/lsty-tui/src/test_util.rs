@@ -100,6 +100,14 @@ pub(crate) fn workdir(todo: impl AsRef<[u8]>) -> TempDir {
     dir
 }
 
+/// A folder with `todo` and the key bindings `toml`.
+pub(crate) fn bound(todo: &str, toml: &str) -> TempDir {
+    let dir = workdir(todo);
+    fs::write(dir.path().join("keys.toml"), toml)
+        .unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
 /// A started model of a new folder holding `todo`, and the folder, which
 /// must outlive the model: keys that save session state write there.
 pub(crate) fn workdir_model(todo: &str, config: Config) -> (TempDir, Model) {

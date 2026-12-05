@@ -52,8 +52,8 @@ a
 │ │    P  Paste above the cursor                                                                                               │ │
 │ │    J , <A-Down>  Move the task down                                                                                        │ │
 │ │    K , <A-Up>  Move the task up                                                                                            │ │
-│ │    <C-a>  Raise the priority                                                                                               │ │
-│ │    <C-x>  Lower the priority                                                                                               │ │
+│ │    <C-a> , +  Raise the priority                                                                                           │ │
+│ │    <C-x> , -  Lower the priority                                                                                           │ │
 │ │    gd  Set the due date                                                                                                    │ │
 │ │    gD  Set the due date to today                                                                                           │ │
 │ │    gt  Add a tag                                                                                                           │ │
@@ -65,7 +65,7 @@ a
 │ │    .  Repeat the last change                                                                                               │ │
 │ │  View                                                                                                                      │ │
 │ │    /  Search the list                                                                                                      │ │
-│ └ 215-267 of 399 ────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+│ └ 209-261 of 391 ────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
 │                                                                                         ││                                     │
 └─────────────────────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
  N  sort(manual)  / search  <Esc> close                                                                                     9.9.9
