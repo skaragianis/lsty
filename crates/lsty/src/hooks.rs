@@ -67,19 +67,25 @@ pub(crate) fn edit_on_terminal(words: &[OsString]) -> HookResult {
 
 /// Starts the system's opener for `path` and does not wait for it.
 pub(crate) fn start_opener(path: &Path) -> HookResult {
-    open_reason(path)
+    open_reason(path, crate::var)
         .map_err(|why| format!("open {}: {why}", lossy_path(path)))
 }
 
-/// Starts the system's opener for `path` and does not wait for it. The
-/// error is why it could not be started.
-pub(crate) fn open_reason(path: &Path) -> HookResult {
+/// Starts the system's opener for `path` and does not wait for it. It is a
+/// group of its own, so closing the terminal or an interrupt there does not
+/// end it. `var` reads the environment. The error is why it could not be
+/// started.
+pub(crate) fn open_reason(
+    path: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> HookResult {
     let program = launcher();
-    if !can_show(program, crate::var) {
+    if !can_show(program, &var) {
         return Err("no display".to_owned());
     }
-    command(OsStr::new(program))?
+    command_on(OsStr::new(program), &var("PATH").unwrap_or_default())?
         .arg(path)
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
