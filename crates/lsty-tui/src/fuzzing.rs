@@ -417,56 +417,58 @@ impl Side {
     fn claims_held(
         &self,
         press: &Press<'_>,
-        (before, after): (&Files, &Files),
+        files: (&Files, &Files),
         now: &HashMap<usize, (usize, usize)>,
         body: &str,
     ) {
-        for c in body.split("; ") {
-            let Some((n, holder)) =
-                CLAIMS.iter().find_map(|w| c.split_once(w))
-            else {
+        for note in body.split("; ") {
+            let Some(claim) = Claim::of(press, now, body, note) else {
                 continue;
             };
-            let kept = c.contains(CLAIMS[0]);
-            // A field edit may change the owner it noted the claim of.
-            let early = !kept || !self.opened.is_empty();
-            let owner = format!("owner:{holder}");
-            let has = |files: &Files, (f, at): (usize, usize)| {
-                let mut lines = files[f].split(|b| *b == b'\n');
-                let line = lines.nth(at).unwrap_or_default();
-                String::from_utf8_lossy(line)
-                    .split_whitespace()
-                    .any(|w| w == owner)
-            };
-            let n = n.trim();
-            let (at, row) = (line_of(n, now), n.parse().ok());
-            let was = row.and_then(|n| press.was.get(&n));
-            // The product names a task the write deleted by its row before
-            // the key, any other by its row now (one no row shows, by its
-            // line). A count in place of `N deleted` leaves the notes.
-            let gone = press.way.is_none()
-                && row.is_some()
-                && (press.cut || deleted(Some(body)).iter().any(|d| d == n));
-            let held = |at| {
-                let to = self.follow(at);
-                to.is_empty() || to.iter().any(|&l| has(before, l))
-            };
-            let ok = if gone {
-                was.is_some_and(|&at| held(at))
-            } else {
-                at.is_some_and(|at| has(after, at) || early && has(before, at))
-            };
-            assert!(ok, "{c} not held: {}", press.name);
-            // The task is one the key acted on: its line now, its row before
-            // the key, or the row it moved to.
-            let acted = press.seen.is_empty()
-                || !gone && at.is_some_and(|at| press.seen.contains(&at))
-                || was.is_some_and(|&at| self.acted(press.seen, at, false))
-                || moves(body)
-                    .iter()
-                    .any(|m| row.is_some_and(|r| m.1 == r.to_string()));
-            assert!(acted, "{c} not acted on: {}", press.name);
+            let held = self.claim_held(press, files, &claim);
+            assert!(held, "{note} not held: {}", press.name);
+            let acted = self.claim_acted(press, body, &claim);
+            assert!(acted, "{note} not acted on: {}", press.name);
         }
+    }
+
+    /// Whether the line of the task of `claim` holds the owner it names.
+    fn claim_held(
+        &self,
+        press: &Press<'_>,
+        (before, after): (&Files, &Files),
+        claim: &Claim<'_>,
+    ) -> bool {
+        // A field edit may change the owner it noted the claim of.
+        let early = !claim.kept || !self.opened.is_empty();
+        if claim.gone {
+            let was = claim.row.and_then(|n| press.was.get(&n));
+            return was.is_some_and(|&at| {
+                let to = self.follow(at);
+                to.is_empty() || to.iter().any(|&l| claim.owns(before, l))
+            });
+        }
+        claim.at.is_some_and(|at| {
+            claim.owns(after, at) || early && claim.owns(before, at)
+        })
+    }
+
+    /// Whether the task of `claim` is one the key acted on: its line now,
+    /// its row before the key, or the row it moved to.
+    fn claim_acted(
+        &self,
+        press: &Press<'_>,
+        body: &str,
+        claim: &Claim<'_>,
+    ) -> bool {
+        let at = claim.at;
+        let was = claim.row.and_then(|n| press.was.get(&n));
+        press.seen.is_empty()
+            || !claim.gone && at.is_some_and(|at| press.seen.contains(&at))
+            || was.is_some_and(|&at| self.acted(press.seen, at, false))
+            || claim.row.is_some_and(|r| {
+                moves(body).iter().any(|m| m.1 == r.to_string())
+            })
     }
 
     /// Whether the line `at` of a list, as it stood before another writer
@@ -742,6 +744,49 @@ const REOPENED_AS: &str = " reopened as ";
 const CLAIMS: [&str; 3] =
     [" is claimed by ", " was claimed by ", " taken over from "];
 
+/// A note of a claim in a message: the task it names, the owner, and
+/// whether the product names the task by its row before the key.
+struct Claim<'a> {
+    holder: &'a str,
+    row: Option<usize>,
+    /// The line of the task in the list shown now, if it is one.
+    at: Option<(usize, usize)>,
+    /// The note is of a claim kept, not ended or taken over.
+    kept: bool,
+    gone: bool,
+}
+
+impl<'a> Claim<'a> {
+    fn of(
+        press: &Press<'_>,
+        now: &HashMap<usize, (usize, usize)>,
+        body: &str,
+        note: &'a str,
+    ) -> Option<Self> {
+        let (n, holder) = CLAIMS.iter().find_map(|w| note.split_once(w))?;
+        let (n, row) = (n.trim(), n.trim().parse().ok());
+        // A count in place of `N deleted` leaves the notes.
+        let gone = press.way.is_none()
+            && row.is_some()
+            && (press.cut || deleted(Some(body)).iter().any(|d| d == n));
+        Some(Self {
+            holder,
+            row,
+            at: line_of(n, now),
+            kept: note.contains(CLAIMS[0]),
+            gone,
+        })
+    }
+
+    /// Whether the line `at` of `files` holds the owner.
+    fn owns(&self, files: &Files, (f, at): (usize, usize)) -> bool {
+        let line = files[f].split(|b| *b == b'\n').nth(at);
+        let owner = format!("owner:{}", self.holder);
+        let line = String::from_utf8_lossy(line.unwrap_or_default());
+        line.split_whitespace().any(|w| w == owner)
+    }
+}
+
 /// What a clause says of a task it names: changed, already as asked, or
 /// left alone by a paste (`changed since`).
 #[derive(Clone, Copy, PartialEq)]
@@ -765,6 +810,25 @@ enum At {
     Placed,
 }
 
+/// What the clause `c` says of the task it names.
+fn said_of(c: &str) -> Said {
+    if c.contains(" already ") {
+        Said::Already
+    } else if c.contains(" changed since") {
+        Said::Left
+    } else {
+        Said::Changed
+    }
+}
+
+/// Whether the clause `c` names its task by the row it had before the key.
+fn turned(c: &str) -> bool {
+    [MOVED_TO, REOPENED_AS].iter().any(|w| c.contains(w))
+        || [" deleted", " moved", " moved back"]
+            .iter()
+            .any(|w| c.ends_with(w))
+}
+
 /// The tasks the clauses of `body` name by their place: the first number of
 /// a clause (`N`, `task N`; not a line, `line N`, or a count, `N task` or
 /// `N tasks`), the tasks after `unblocked `, `relinked `, ` moved to ` and
@@ -786,17 +850,8 @@ fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
         if CLAIMS.iter().any(|w| c.contains(w)) {
             return Vec::new();
         }
-        let said = if c.contains(" already ") {
-            Said::Already
-        } else if c.contains(" changed since") {
-            Said::Left
-        } else {
-            Said::Changed
-        };
-        let turned = [MOVED_TO, REOPENED_AS].iter().any(|w| c.contains(w))
-            || [" deleted", " moved", " moved back"]
-                .iter()
-                .any(|w| c.ends_with(w));
+        let said = said_of(c);
+        let turned = turned(c);
         let side = |at: At| match at {
             At::Before if undo => At::After,
             At::After if undo && turned => At::Before,
