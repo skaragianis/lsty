@@ -51,7 +51,10 @@ pub fn run(env: Env<'_>) -> u8 {
 
 /// The config, and the todo file: its error waits until the warnings are
 /// printed.
-type Loaded = (Config, Result<Found>);
+struct Loaded {
+    config: Config,
+    found: Result<Found>,
+}
 
 struct Session<'a> {
     env: Env<'a>,
@@ -221,7 +224,7 @@ impl<'a> Session<'a> {
         &mut self,
         command: &Command,
     ) -> Result<(Config, Clock, Actor, Found)> {
-        let (config, found) = self.load_config(None)?;
+        let Loaded { config, found } = self.load_config(None)?;
         let clock = self.clock()?;
         let stdin_tty = self.terminals.is_tty(Stream::Stdin);
         let actor = identity::identify(
@@ -294,7 +297,7 @@ impl<'a> Session<'a> {
             self.terminals.plain();
         }
         self.quiet = printing.quiet;
-        Ok(((config, found), warnings))
+        Ok((Loaded { config, found }, warnings))
     }
 
     /// The project's `.lsty/config.toml` for the todo file. A named config
@@ -317,8 +320,8 @@ impl<'a> Session<'a> {
     /// copies' printed, and the todo file.
     fn load_config(&mut self, explicit: Option<&str>) -> Result<Loaded> {
         let (loaded, mut warnings) = self.read_settings(explicit)?;
-        warnings.extend(self.set_theme(&loaded.0));
-        if let Ok(found) = &loaded.1 {
+        warnings.extend(self.set_theme(&loaded.config));
+        if let Ok(found) = &loaded.found {
             warnings.extend(conflicts::warnings(found));
         }
         self.print_warnings(&warnings)?;
@@ -481,7 +484,7 @@ impl<'a> Session<'a> {
             return Err(Error::new(Code::Io, "the TUI is not built yet"));
         };
         let explicit = explicit.filter(|f| !f.is_empty());
-        let (config, found) = self.load_tui_config(explicit)?;
+        let Loaded { config, found } = self.load_tui_config(explicit)?;
         Ok(run_tui(TuiArgs {
             found: found?,
             config,

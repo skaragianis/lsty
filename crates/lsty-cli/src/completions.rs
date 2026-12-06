@@ -177,8 +177,12 @@ fn tilde_ends(rest: &str) -> bool {
     next.is_none_or(|n| n == '/' || n.is_whitespace())
 }
 
-/// A word of shell text, and the length of its `NAME` when it is `NAME=…`.
-type Tok = (String, Option<usize>);
+/// A word of shell text, and the variable it sets when it is `NAME=…`.
+#[derive(Default)]
+struct Tok {
+    word: String,
+    var: Option<Var>,
+}
 
 /// `word` with its `~` at `mark` (the offset of the first unquoted `~` that
 /// ends the word or is followed by `/`, and whether it began the word)
@@ -198,7 +202,11 @@ fn expand(
         }
         _ => word,
     };
-    (word, name)
+    let var = name.map(|n| Var {
+        name: word[..n].to_owned(),
+        value: word[n + 1..].to_owned(),
+    });
+    Tok { word, var }
 }
 
 /// `NAME` and the value of a word that is `NAME=value`, its name and `=`
@@ -230,8 +238,9 @@ fn tilde(home: Option<&str>, word: &str) -> String {
 fn run_lines(env: &Env<'_>, set: &[Var], args: Vec<OsString>) -> Rows {
     let (mut stdout, mut stderr) = (Vec::new(), io::sink());
     let vars = |name: &str| {
-        let set = set.iter().rfind(|(k, _)| k == name);
-        set.map(|(_, v)| v.into()).or_else(|| (env.vars)(name))
+        let set = set.iter().rfind(|v| v.name == name);
+        set.map(|v| v.value.as_str().into())
+            .or_else(|| (env.vars)(name))
     };
     let sub = Env {
         args,
@@ -293,7 +302,11 @@ fn described<'a>(names: impl IntoIterator<Item = (String, &'a str)>) -> Rows {
 }
 
 /// A variable the shell sets for one command: `NAME=value`.
-type Var = (String, String);
+#[derive(Clone)]
+struct Var {
+    name: String,
+    value: String,
+}
 
 /// A line as the parser reads it, with the variables its alias sets.
 struct Line {
@@ -313,20 +326,18 @@ fn read_line(
 ) -> Line {
     let (words, open) = lex(alias, home);
     let aliased: Vec<Tok> = words.into_iter().chain(open).collect();
-    let var = |(w, name): &Tok| {
-        name.map(|n| (w[..n].to_owned(), w[n + 1..].to_owned()))
-    };
     // the words that run the program, `command lsty` or `env NAME=x lsty`,
     // are not its arguments
-    let lead = |t: &Tok| t.1.is_some() || t.0 == "command" || t.0 == "env";
+    let lead =
+        |t: &Tok| t.var.is_some() || t.word == "command" || t.word == "env";
     let set: Vec<Var> = aliased
         .iter()
         .take_while(|t| lead(t))
-        .filter_map(var)
+        .filter_map(|t| t.var.clone())
         .collect();
     let typed = before.iter().cloned();
     let program = aliased.into_iter().skip_while(lead);
-    let rest = program.skip(1).map(|t| t.0);
+    let rest = program.skip(1).map(|t| t.word);
     let mut tokens: Vec<String> = rest.chain(typed).collect();
     tokens.push(current.to_owned());
     Line {
@@ -530,7 +541,7 @@ fn answer(env: &Env<'_>, args: &[String]) -> Option<Rows> {
             // from a bare one: every `~` is expanded
             let typed: Vec<String> =
                 before.iter().map(|w| tilde(home, w)).collect();
-            let current = lex(current, home).1.unwrap_or_default().0;
+            let current = lex(current, home).1.unwrap_or_default().word;
             let line = read_line(home, alias, &typed, &current);
             Some(offers(env, &line, &current, false))
         }
@@ -538,8 +549,8 @@ fn answer(env: &Env<'_>, args: &[String]) -> Option<Rows> {
         [ask, alias, line] if [ASK_LINE, ASK_TEXT].contains(&ask.as_str()) => {
             let (before, open) = lex(line, home);
             let before: Vec<String> =
-                before.into_iter().skip(1).map(|t| t.0).collect();
-            let current = open.unwrap_or_default().0;
+                before.into_iter().skip(1).map(|t| t.word).collect();
+            let current = open.unwrap_or_default().word;
             let line = read_line(home, alias, &before, &current);
             Some(offers(env, &line, &current, ask == ASK_LINE))
         }
