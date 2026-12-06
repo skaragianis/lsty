@@ -7,7 +7,7 @@ use super::{
     env::Env,
     lifecycle::{BLOCKED_HINT, ClaimOpts, refuse_blocked, with_claim},
     refs::Target,
-    result::Outcome,
+    result::{Outcome, Pass},
     run::run,
     staged::Path,
     tx::{Tx, closed, gone},
@@ -79,7 +79,7 @@ fn restart_task(
     let task = tx.task(id).ok_or_else(gone)?;
     let snap = tx.snapshot();
     if !held_by_other(snap, &env.actor, task) {
-        tx.say(name.then(" is already underway"));
+        tx.pass(id, Pass::Underway, name.then(" is already underway"));
         return Ok(());
     }
     check_task_claim(snap, &env.actor, task, &name.typed, opts)?;

@@ -98,6 +98,16 @@ const BASE: Case = Case {
     refused: None,
 };
 
+/// The tasks passed over leave both lists, and their messages.
+fn passes_leave(got: &mut Outcome, case: &Case) {
+    let (before, tasks) = (got.before().len(), got.tasks().len());
+    let passes = got.take_passes().len();
+    let name = case.name;
+    assert_eq!(got.before().len(), before - passes, "{name}");
+    assert_eq!(got.tasks().len(), tasks - passes, "{name}");
+    assert_eq!(got.messages().len(), case.msgs.len() - passes, "{name}");
+}
+
 fn check(case: &Case) {
     let mut dir = folder(case.todo, Some(case.done));
     dir.config.auto_archive = case.auto_archive;
@@ -112,8 +122,9 @@ fn check(case: &Case) {
         assert_eq!(dir.done(), case.done, "{name}");
         return;
     }
-    let got = got.expect(name);
+    let mut got = got.expect(name);
     assert_eq!(got.messages(), said(case.msgs), "{name}");
+    passes_leave(&mut got, case);
     assert_eq!(dir.todo(), case.want, "{name}");
     assert_eq!(dir.done(), case.want_done, "{name}");
 }

@@ -4,7 +4,7 @@ use super::{
     env::Env,
     finish::already_done,
     refs::Target,
-    result::Outcome,
+    result::{Outcome, Pass},
     run::run,
     tag::{Applied, Tag, apply_tag},
     tokens::first_of_key,
@@ -31,7 +31,8 @@ pub fn due(env: &Env<'_>, targets: &[Target], input: &str) -> Result<Outcome> {
             // A task that is finished keeps its due date.
             let line = tx.line_of(id)?.clone();
             if tx.task(id).is_some_and(|t| t.state() == State::Done) {
-                tx.say(already_done(tx, id, &line, false));
+                let (why, said) = already_done(tx, id, &line, false);
+                tx.pass(id, why, said);
                 return Ok(());
             }
             match resolved {
@@ -52,7 +53,11 @@ fn set_due(tx: &mut Tx, env: &Env<'_>, id: TaskId, date: &str) -> Result<()> {
     };
     let next = match apply_tag(tx, id, &line, &tag)? {
         Applied::Kept => {
-            tx.say(name.then(format!(" is already due {date}")));
+            tx.pass(
+                id,
+                Pass::AlreadyDue,
+                name.then(format!(" is already due {date}")),
+            );
             return Ok(());
         }
         Applied::Added(next) | Applied::Set(next, _) => next,
