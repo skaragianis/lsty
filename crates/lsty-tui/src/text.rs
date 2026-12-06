@@ -84,6 +84,25 @@ pub(crate) fn width(spans: &[Span<'_>]) -> usize {
     spans.iter().map(Span::cells).sum()
 }
 
+/// Where each grapheme cluster of `s` starts, and then where `s` ends, as
+/// numbers of characters: the places a cursor may rest at.
+pub(crate) fn edges(s: &str) -> Vec<usize> {
+    let mut at = 0;
+    let mut edges = Vec::new();
+    for g in s.graphemes(true) {
+        edges.push(at);
+        at += g.chars().count();
+    }
+    edges.push(at);
+    edges
+}
+
+/// The place, as a number of characters, where the cluster of `s` that
+/// character `at` is in starts.
+pub(crate) fn snap(s: &str, at: usize) -> usize {
+    edges(s).into_iter().rev().find(|&e| e <= at).unwrap_or(0)
+}
+
 /// The longest start of `s` made of whole grapheme clusters that fits in
 /// `w` cells.
 pub(crate) fn prefix(s: &str, w: usize) -> &str {

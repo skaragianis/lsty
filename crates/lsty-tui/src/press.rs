@@ -43,14 +43,14 @@ pub(crate) enum Command {
 
 impl Command {
     /// How the short form of a press that passed tasks over says what it
-    /// did and what it passed over, for the commands that can.
-    pub(crate) const fn words(self) -> Option<(&'static str, &'static str)> {
+    /// did, for the commands that can.
+    pub(crate) const fn did(self) -> Option<&'static str> {
         match self {
-            Self::Do => Some(("done", "already done")),
-            Self::Wontdo => Some(("won't do", "already done")),
-            Self::Start => Some(("started", "already underway")),
-            Self::Stop => Some(("stopped", "not underway")),
-            Self::Due => Some(("due today", messages::ALREADY_DUE_TODAY)),
+            Self::Do => Some("done"),
+            Self::Wontdo => Some("won't do"),
+            Self::Start => Some("started"),
+            Self::Stop => Some("stopped"),
+            Self::Due => Some("due today"),
             Self::Reopen | Self::Delete | Self::Step { .. } => None,
         }
     }
@@ -310,7 +310,7 @@ const fn stop(s: &Summary) -> Answer {
     }
 }
 
-/// `T`: any open task, `lsty do --wontdo`.
+/// `T`: any open task, `lsty wontdo`.
 const fn wontdo(s: &Summary) -> Answer {
     if s.todo + s.doing > 0 {
         Answer::Resolved(Command::Wontdo)

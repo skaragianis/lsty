@@ -19,7 +19,7 @@ use lsty_core::{
     keys::{self, Action, Keymap, Stroke, parse_keys},
     list::{Params, Snapshot},
     lock,
-    ops::IdSource,
+    ops::{self, IdSource, Outcome},
     theme::{self, Profile, Theme},
     todotxt::File,
 };
@@ -31,11 +31,12 @@ use tempfile::TempDir;
 
 use crate::{
     Deps, Start,
+    actions::Chosen,
     hints::dim,
     live::Load,
     model::Model,
     msg::{Button, Cmd, Gesture, Mouse, Msg},
-    press::Answer,
+    press::{Answer, Command},
     track::Place,
 };
 
@@ -393,7 +394,7 @@ impl Pasteboard for Board {
 /// The place of line `nr` of a file.
 pub(crate) fn at(source: Source, nr: u32) -> Place {
     let nr = Nr::new(nr).unwrap_or_else(|| panic!("line 0"));
-    (source, nr)
+    Place { source, nr }
 }
 
 /// The reading that the commands ask for. Panics when there is none.
@@ -457,4 +458,43 @@ pub(crate) fn settled(model: &mut Model, notation: &str) {
     if let Some(msg) = refiltering(&cmds) {
         model.update(msg);
     }
+}
+
+pub(crate) type Ran = errs::Result<(Outcome, Clock)>;
+
+/// Runs `command` over `tasks` of `model`, as a press does.
+pub(crate) fn named(model: &Model, command: Command, tasks: &[Chosen]) -> Ran {
+    model.attempt(|env| model.perform(env, command, tasks))
+}
+
+/// What a press says of the tasks it passed over, the `lines` of them: a
+/// count for each reason, none when it passed over none or cannot.
+pub(crate) fn already_tail(
+    command: Command,
+    lines: &[&str],
+) -> Option<String> {
+    let (splits, rest) = match command {
+        Command::Do | Command::Wontdo => (true, "already done"),
+        Command::Due => (true, "already due today"),
+        Command::Start => (false, "already underway"),
+        Command::Stop => (false, "not underway"),
+        Command::Reopen | Command::Delete | Command::Step { .. } => {
+            return None;
+        }
+    };
+    // `x`, `T` and `gD` call a done task done, a won't do task so.
+    let count = |wont: bool| {
+        let is =
+            |l: &&&str| l.starts_with("x ") && l.contains("wontdo") == wont;
+        lines.iter().filter(is).count() * usize::from(splits)
+    };
+    let (done, wont) = (count(false), count(true));
+    let part = |(n, w): (usize, &str)| match n {
+        0 => String::new(),
+        n => format!("; {} {w}", ops::counted(n, "task")),
+    };
+    let tail = part((done, "already done"))
+        + &part((wont, "already won't do"))
+        + &part((lines.len() - done - wont, rest));
+    (!lines.is_empty()).then_some(tail)
 }

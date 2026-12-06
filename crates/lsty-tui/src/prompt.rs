@@ -250,7 +250,7 @@ impl Model {
         prompt
             .places
             .iter()
-            .filter_map(|&(source, nr)| self.snap.at(source, nr))
+            .filter_map(|at| self.snap.at(at.source, at.nr))
             .map(Task::task_id)
             .collect()
     }

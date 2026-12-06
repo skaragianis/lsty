@@ -204,6 +204,10 @@ impl Side {
             name: &name,
         };
         let written = self.named(&press, &before.0);
+        let seen =
+            [&seen, &self.finished(said, &before.0, &seen)[..]].concat();
+        let (now, said) = (shown(&self.model), said.unwrap_or_default());
+        archived_as(&now, said, (&before.0, &wrote), &seen);
         assert!(
             history || kept_lines(&before.0, &wrote, &seen, &written, !moves),
             "wrote on lines not seen: {name}"
@@ -250,9 +254,47 @@ impl Side {
         let count = again.map_or(typed, |a| repeats_over(a, typed));
         let rows = m.rows_of(count).iter();
         rows.flat_map(|r| {
-            self.follow((usize::from(r.source == Source::Done), r.nr.index()))
+            let at = (usize::from(r.source == Source::Done), r.nr.index());
+            self.follow(at)
         })
         .collect()
+    }
+
+    /// The lines of the done file that carry the `id:` of a move `said`
+    /// finished: the copy an interrupted move left there, which finishing it
+    /// writes over. After, no more lines carry it than the lines the key
+    /// acted on (`seen`) did.
+    fn finished(
+        &self,
+        said: Option<&str>,
+        before: &Files,
+        seen: &[(usize, usize)],
+    ) -> Vec<(usize, usize)> {
+        let ids = after(said, "finished an interrupted move of ");
+        let carries = |l: &[u8]| {
+            l.split(|b| *b == b' ')
+                .any(|w| ids.iter().any(|i| i.as_bytes() == w))
+        };
+        let done = |files: &Files| -> Vec<(usize, usize)> {
+            let lines = files[1].split(|b| *b == b'\n').enumerate();
+            lines
+                .filter(|(_, l)| carries(l))
+                .map(|(at, _)| (1, at))
+                .collect()
+        };
+        let line = |(file, at): &(usize, usize)| {
+            before[*file]
+                .split(|b| *b == b'\n')
+                .nth(*at)
+                .unwrap_or_default()
+        };
+        let acted = seen.iter().filter(|at| carries(line(at))).count();
+        let twins = done(&self.files());
+        assert!(
+            twins.len() <= acted.max(1),
+            "{said:?} left a twin: {twins:?}"
+        );
+        done(before)
     }
 
     /// Where the line `at` (a file and a line) of the files the list shows
@@ -359,11 +401,7 @@ impl Side {
             .flat_map(|m| [m.0, m.1])
             .collect();
         for (n, said, at) in named_places(body, undo) {
-            let lists = match at {
-                At::Before => vec![press.was],
-                At::After => vec![&now],
-                At::Placed => vec![&now, press.was],
-            };
+            let lists = at.lists(&now, press.was);
             let rows: Vec<_> =
                 lists.iter().filter_map(|r| r.get(&n)).collect();
             assert!(!rows.is_empty(), "no row {n}: {}", press.name);
@@ -417,56 +455,77 @@ impl Side {
     fn claims_held(
         &self,
         press: &Press<'_>,
-        (before, after): (&Files, &Files),
+        files: (&Files, &Files),
         now: &HashMap<usize, (usize, usize)>,
         body: &str,
     ) {
-        for c in body.split("; ") {
-            let Some((n, holder)) =
-                CLAIMS.iter().find_map(|w| c.split_once(w))
-            else {
+        for note in body.split("; ") {
+            let Some(mut claim) = Claim::of(press, now, body, note) else {
                 continue;
             };
-            let kept = c.contains(CLAIMS[0]);
-            // A field edit may change the owner it noted the claim of.
-            let early = !kept || !self.opened.is_empty();
-            let owner = format!("owner:{holder}");
-            let has = |files: &Files, (f, at): (usize, usize)| {
-                let mut lines = files[f].split(|b| *b == b'\n');
-                let line = lines.nth(at).unwrap_or_default();
-                String::from_utf8_lossy(line)
-                    .split_whitespace()
-                    .any(|w| w == owner)
-            };
-            let n = n.trim();
-            let (at, row) = (line_of(n, now), n.parse().ok());
-            let was = row.and_then(|n| press.was.get(&n));
-            // The product names a task the write deleted by its row before
-            // the key, any other by its row now (one no row shows, by its
-            // line). A count in place of `N deleted` leaves the notes.
-            let gone = press.way.is_none()
-                && row.is_some()
-                && (press.cut || deleted(Some(body)).iter().any(|d| d == n));
-            let held = |at| {
-                let to = self.follow(at);
-                to.is_empty() || to.iter().any(|&l| has(before, l))
-            };
-            let ok = if gone {
-                was.is_some_and(|&at| held(at))
-            } else {
-                at.is_some_and(|at| has(after, at) || early && has(before, at))
-            };
-            assert!(ok, "{c} not held: {}", press.name);
-            // The task is one the key acted on: its line now, its row before
-            // the key, or the row it moved to.
-            let acted = press.seen.is_empty()
-                || !gone && at.is_some_and(|at| press.seen.contains(&at))
-                || was.is_some_and(|&at| self.acted(press.seen, at, false))
-                || moves(body)
-                    .iter()
-                    .any(|m| row.is_some_and(|r| m.1 == r.to_string()));
-            assert!(acted, "{c} not acted on: {}", press.name);
+            claim.gone = claim.gone || self.left_blank(press, files.1, &claim);
+            let held = self.claim_held(press, files, &claim);
+            assert!(held, "{note} not held: {}", press.name);
+            let acted = self.claim_acted(press, body, &claim);
+            assert!(acted, "{note} not acted on: {}", press.name);
         }
+    }
+
+    /// Whether the line the task of `claim` stood on before the key, while
+    /// no history is pressed, is blank after it: a task deleted or archived
+    /// is named by that row, whatever the message says of the others.
+    fn left_blank(
+        &self,
+        press: &Press<'_>,
+        after: &Files,
+        claim: &Claim<'_>,
+    ) -> bool {
+        let was = claim.row.and_then(|n| press.was.get(&n));
+        let to = was.map_or_else(Vec::new, |&at| self.follow(at));
+        let blank = |&(file, at): &(usize, usize)| {
+            let line = after[file].split(|b| *b == b'\n').nth(at);
+            line.is_some_and(<[u8]>::is_empty)
+        };
+        press.way.is_none() && !to.is_empty() && to.iter().all(blank)
+    }
+
+    /// Whether the line of the task of `claim` holds the owner it names.
+    fn claim_held(
+        &self,
+        press: &Press<'_>,
+        (before, after): (&Files, &Files),
+        claim: &Claim<'_>,
+    ) -> bool {
+        // A field edit may change the owner it noted the claim of.
+        let early = !claim.kept || !self.opened.is_empty();
+        if claim.gone {
+            let was = claim.row.and_then(|n| press.was.get(&n));
+            return was.is_some_and(|&at| {
+                let to = self.follow(at);
+                to.is_empty() || to.iter().any(|&l| claim.owns(before, l))
+            });
+        }
+        claim.at.is_some_and(|at| {
+            claim.owns(after, at) || early && claim.owns(before, at)
+        })
+    }
+
+    /// Whether the task of `claim` is one the key acted on: its line now,
+    /// its row before the key, or the row it moved to.
+    fn claim_acted(
+        &self,
+        press: &Press<'_>,
+        body: &str,
+        claim: &Claim<'_>,
+    ) -> bool {
+        let at = claim.at;
+        let was = claim.row.and_then(|n| press.was.get(&n));
+        press.seen.is_empty()
+            || !claim.gone && at.is_some_and(|at| press.seen.contains(&at))
+            || was.is_some_and(|&at| self.acted(press.seen, at, false))
+            || claim.row.is_some_and(|r| {
+                moves(body).iter().any(|m| m.1 == r.to_string())
+            })
     }
 
     /// Whether the line `at` of a list, as it stood before another writer
@@ -515,7 +574,7 @@ type Files = [Vec<u8>; 2];
 struct Press<'a> {
     said: Option<&'a str>,
     /// The places of the rows before the key.
-    was: &'a HashMap<usize, (usize, usize)>,
+    was: &'a Rows,
     /// The lines the key acts on.
     seen: &'a [(usize, usize)],
     /// Undo or redo, when the key is one.
@@ -670,7 +729,7 @@ fn kept_lines(
 }
 
 /// The file and line of each row shown, by its place.
-fn shown(model: &Model) -> HashMap<usize, (usize, usize)> {
+fn shown(model: &Model) -> Rows {
     let rows = model.rows.iter().enumerate();
     rows.map(|(i, r)| {
         let file = usize::from(r.source == Source::Done);
@@ -737,10 +796,56 @@ const MOVES: [&str; 3] = [MOVED_TO, MOVED_BACK, REOPENED_AS];
 const MOVED_TO: &str = " moved to ";
 const MOVED_BACK: &str = " moved back from ";
 const REOPENED_AS: &str = " reopened as ";
+/// The clause of a task a write archived: the task is named by its place
+/// before the key, and is a row of the list no more.
+const ARCHIVED_TO: &str = "archived to ";
 
 /// The words of a note of a claim: kept, ended or taken over.
 const CLAIMS: [&str; 3] =
     [" is claimed by ", " was claimed by ", " taken over from "];
+
+/// A note of a claim in a message: the task it names, the owner, and
+/// whether the product names the task by its row before the key.
+struct Claim<'a> {
+    holder: &'a str,
+    row: Option<usize>,
+    /// The line of the task in the list shown now, if it is one.
+    at: Option<(usize, usize)>,
+    /// The note is of a claim kept, not ended or taken over.
+    kept: bool,
+    gone: bool,
+}
+
+impl<'a> Claim<'a> {
+    fn of(
+        press: &Press<'_>,
+        now: &HashMap<usize, (usize, usize)>,
+        body: &str,
+        note: &'a str,
+    ) -> Option<Self> {
+        let (n, holder) = CLAIMS.iter().find_map(|w| note.split_once(w))?;
+        let (n, row) = (n.trim(), n.trim().parse().ok());
+        // A count in place of `N deleted` leaves the notes.
+        let gone = press.way.is_none()
+            && row.is_some()
+            && (press.cut || deleted(Some(body)).iter().any(|d| d == n));
+        Some(Self {
+            holder,
+            row,
+            at: line_of(n, now),
+            kept: note.contains(CLAIMS[0]),
+            gone,
+        })
+    }
+
+    /// Whether the line `at` of `files` holds the owner.
+    fn owns(&self, files: &Files, (f, at): (usize, usize)) -> bool {
+        let line = files[f].split(|b| *b == b'\n').nth(at);
+        let owner = format!("owner:{}", self.holder);
+        let line = String::from_utf8_lossy(line.unwrap_or_default());
+        line.split_whitespace().any(|w| w == owner)
+    }
+}
 
 /// What a clause says of a task it names: changed, already as asked, or
 /// left alone by a paste (`changed since`).
@@ -751,11 +856,14 @@ enum Said {
     Left,
 }
 
+/// The place of each row of a list: its file and its line.
+type Rows = HashMap<usize, (usize, usize)>;
+
 /// Which list the row a message names is of.
 #[derive(Clone, Copy, PartialEq)]
 enum At {
     /// The list shown at the press: the row of a task deleted, or the one a
-    /// task moved or was reopened from.
+    /// task moved, was reopened or was archived from.
     Before,
     /// The list left by the write: a task unblocked or relinked, the row
     /// it was reopened as, and any other task named.
@@ -763,6 +871,60 @@ enum At {
     /// Either list: the row a task moved to, or back from, where a line
     /// moved past can leave the same bytes; `moves` checks its line.
     Placed,
+}
+
+impl At {
+    /// The lists a row of this kind may be of.
+    fn lists<'a>(self, now: &'a Rows, was: &'a Rows) -> Vec<&'a Rows> {
+        match self {
+            Self::Before => vec![was],
+            Self::After => vec![now],
+            Self::Placed => vec![now, was],
+        }
+    }
+}
+
+/// What the clause `c` says of the task it names.
+fn said_of(c: &str) -> Said {
+    if c.contains(" already ") {
+        Said::Already
+    } else if c.contains(" changed since") {
+        Said::Left
+    } else {
+        Said::Changed
+    }
+}
+
+/// Whether the clause `c` names its task by the row it had before the key:
+/// the clause of a task archived (`archived`: the next clause says so).
+fn turned(c: &str, archived: bool) -> bool {
+    archived
+        || [MOVED_TO, REOPENED_AS].iter().any(|w| c.contains(w))
+        || [" deleted", " moved", " moved back"]
+            .iter()
+            .any(|w| c.ends_with(w))
+}
+
+/// The row `archived to done.txt as N` names is a row of the done file the
+/// key wrote on: its line is not as it was in `files` (before, after), or is
+/// a line `seen` (a finished move may write the same bytes over its copy).
+fn archived_as(
+    now: &Rows,
+    said: &str,
+    files: (&Files, &Files),
+    seen: &[(usize, usize)],
+) {
+    let wrote_on = |at| touched(files.0, files.1, at) || seen.contains(&at);
+    let clauses = said.split(STICKY).next().unwrap_or(said).split(';');
+    for clause in clauses.filter(|c| c.contains(ARCHIVED_TO)) {
+        for n in after(Some(clause), " as ") {
+            let at = n.parse().ok().and_then(|n: usize| now.get(&n));
+            assert!(
+                at.is_some_and(|at| at.0 == 1 && wrote_on(*at)),
+                "{n} is not the row the key archived to: {said}"
+            );
+        }
+    }
 }
 
 /// The tasks the clauses of `body` name by their place: the first number of
@@ -781,22 +943,13 @@ fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
         let counted = next.is_some_and(|n| ["task", "tasks"].contains(n));
         words[skip].parse().ok().filter(|_| !counted)
     };
-    let clause = |c: &str| {
+    let clause = |(c, archived): (&str, bool)| {
         // `claims_held` checks a note of a claim.
         if CLAIMS.iter().any(|w| c.contains(w)) {
             return Vec::new();
         }
-        let said = if c.contains(" already ") {
-            Said::Already
-        } else if c.contains(" changed since") {
-            Said::Left
-        } else {
-            Said::Changed
-        };
-        let turned = [MOVED_TO, REOPENED_AS].iter().any(|w| c.contains(w))
-            || [" deleted", " moved", " moved back"]
-                .iter()
-                .any(|w| c.ends_with(w));
+        let said = said_of(c);
+        let turned = turned(c, archived);
         let side = |at: At| match at {
             At::Before if undo => At::After,
             At::After if undo && turned => At::Before,
@@ -823,7 +976,16 @@ fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
         named.extend(first(c).map(|n| (n, said, side(own))));
         named
     };
-    body.split(';').flat_map(clause).collect()
+    let clauses: Vec<_> = body.split(';').collect();
+    // A task is archived when the clause after its own says so.
+    let next = clauses.iter().skip(1).map(|c| c.contains(ARCHIVED_TO));
+    let archived = next.chain([false]);
+    clauses
+        .iter()
+        .copied()
+        .zip(archived)
+        .flat_map(clause)
+        .collect()
 }
 
 /// Whether the line `at` (a file and a line) is not as it was: another text
@@ -950,15 +1112,15 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// file behind the list's back.
 ///
 /// The first byte picks the config, one bit each: the sidebar (1), the
-/// archived tasks (2), the width (4) and the detail panel (8). The second,
-/// modulo 7 and capped at the bytes left, is how many bytes follow it, each
-/// picking a line of the file. Each byte after those is a key; one at `0xF0`
-/// and above is, while the list is shown, a rewrite instead, its low bits
-/// picking which (see `rewrite`, `behind`): the next byte picks the
-/// line, the two after it the count and the key pressed then. One in
-/// `AFTER` is the same with an undo or a redo pressed then, and one byte
-/// after it. One in `COLON` is, while the list is shown, a `:` command
-/// instead (see `colon`): the next byte picks its row.
+/// archived tasks (2), the width (4), the detail panel (8) and the automatic
+/// archive (16). The second, modulo 7 and capped at the bytes left, is how
+/// many bytes follow it, each picking a line of the file. Each byte after
+/// those is a key; one at `0xF0` and above is, while the list is shown, a
+/// rewrite instead, its low bits picking which (see `rewrite`, `behind`): the
+/// next byte picks the line, the two after it the count and the key pressed
+/// then. One in `AFTER` is the same with an undo or a redo pressed then, and
+/// one byte after it. One in `COLON` is, while the list is shown, a `:`
+/// command instead (see `colon`): the next byte picks its row.
 ///
 /// # Panics
 ///
@@ -975,6 +1137,7 @@ pub fn hints_property(data: &[u8]) {
     let config = Config {
         show_sidebar: setup & 1 != 0,
         show_detail: setup & 8 != 0,
+        auto_archive: setup & 16 != 0,
         hidden_tasks: if setup & 2 == 0 {
             alone().hidden_tasks
         } else {

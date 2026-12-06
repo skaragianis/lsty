@@ -17,6 +17,43 @@ use crate::{
 /// The message of an operation that changed nothing and said nothing.
 const NOTHING_CHANGED: &str = "nothing changed";
 
+/// Why an operation left a task as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pass {
+    /// `do`, `wontdo` or `due` on a task that is done.
+    AlreadyDone,
+    /// `do`, `wontdo` or `due` on a task that is won't do.
+    AlreadyWontdo,
+    /// `start` on a task that is underway.
+    Underway,
+    /// `stop` on a task that is not underway.
+    NotUnderway,
+    /// `due` on a task that has the date.
+    AlreadyDue,
+}
+
+impl Pass {
+    /// What a count of the tasks passed over says of them, as a key's
+    /// short message does.
+    pub const fn short(self) -> &'static str {
+        match self {
+            Self::AlreadyDone => "already done",
+            Self::AlreadyWontdo => "already won't do",
+            Self::Underway => "already underway",
+            Self::NotUnderway => "not underway",
+            Self::AlreadyDue => "already due today",
+        }
+    }
+}
+
+/// A task an operation left as it was: why, and the place of what it said.
+#[derive(Debug)]
+pub(super) struct Passed {
+    pub(super) id: TaskId,
+    pub(super) why: Pass,
+    pub(super) message_at: usize,
+}
+
 /// What an operation did. The ids in it belong to the list the
 /// operation read (`before`) or to the list it left (all the others), so
 /// a caller can render the tasks from either list.
@@ -30,6 +67,7 @@ pub struct Outcome {
     messages: Vec<Msg>,
     notes: Vec<Msg>,
     reports: Vec<usize>,
+    passes: Vec<Passed>,
     no_op: bool,
     undo: Option<UndoRecord>,
     read: Snapshot,
@@ -84,6 +122,28 @@ impl Outcome {
     /// line as read for a task the write removed.
     pub fn said(&self) -> &[Msg] {
         &self.messages
+    }
+
+    /// Takes out the tasks the operation left as they were: their messages
+    /// and their place in the tasks it read and the tasks it left. Gives
+    /// why each was left, in the order the operation met them.
+    pub fn take_passes(&mut self) -> Vec<Pass> {
+        let passed = std::mem::take(&mut self.passes);
+        let kept: Vec<bool> = (self.before.iter())
+            .map(|id| passed.iter().all(|p| p.id != *id))
+            .collect();
+        let keep_by = |ids: &mut Vec<TaskId>| {
+            let mut kept = kept.iter();
+            ids.retain(|_| kept.next() != Some(&false));
+        };
+        keep_by(&mut self.before);
+        keep_by(&mut self.tasks);
+        let mut at = 0;
+        self.messages.retain(|_| {
+            at += 1;
+            passed.iter().all(|p| p.message_at != at - 1)
+        });
+        passed.iter().map(|p| p.why).collect()
     }
 
     /// Says `said` in place of what the operation said of each task it
@@ -182,6 +242,7 @@ impl Sealed {
             messages,
             notes,
             reports: tx.reports,
+            passes: tx.passes,
             no_op,
             undo,
             read: tx.snap,

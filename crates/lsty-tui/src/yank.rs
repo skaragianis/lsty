@@ -106,10 +106,12 @@ impl Yank {
     /// outside edit moved or twinned is not written on any more.
     fn follow(&mut self, moves: &Moves<'_>) {
         for link in self.lines.iter_mut().flat_map(|l| &mut l.links) {
-            let at = link.nr.map(|nr| (Source::Todo, nr));
+            let at = link.nr.map(|nr| crate::track::Place {
+                source: Source::Todo,
+                nr,
+            });
             link.lost |= at.is_some_and(|at| moves.changed_outside(at));
-            link.nr =
-                at.and_then(|at| moves.remap.track(at)).map(|(_, nr)| nr);
+            link.nr = at.and_then(|at| moves.remap.track(at)).map(|at| at.nr);
         }
     }
 }

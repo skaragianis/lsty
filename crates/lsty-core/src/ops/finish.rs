@@ -11,11 +11,11 @@ use super::{
         with_end,
     },
     refs::{Target, find},
-    result::Outcome,
+    result::{Outcome, Pass},
     run::run,
     spawn::{Pending, say_nexts, spawn_next},
     staged::Path,
-    tx::{Tx, closed, gone},
+    tx::{Tx, gone},
 };
 use crate::{
     errs::{Msg, Result, Source},
@@ -92,7 +92,8 @@ fn finish_task(
     let line = tx.snapshot().line(task).clone();
     // The mark, not the state: an open line of the done file is completed.
     if line.is_done() {
-        tx.say(already_done(tx, id, &line, opts.wontdo)?);
+        let (why, said) = already_done(tx, id, &line, opts.wontdo);
+        tx.pass(id, why, said);
         return Ok(());
     }
     refuse_unready(tx, &env.actor, task, fin)?;
@@ -147,31 +148,26 @@ fn named_tasks(tx: &Tx, targets: &[Target]) -> HashSet<TaskId> {
     targets.iter().filter_map(found).collect()
 }
 
-/// What a command says about a task that is already done. `wontdo` names
-/// the way to change the decision, as the task was given, and refuses to
-/// change that of an archived task.
-///
-/// # Errors
-///
-/// `wrong_state` for `wontdo` on an archived task not decided that way.
-fn already_done(
+/// Why, and what, a command says about a task that is already done, or
+/// won't do: the way to change the decision, as the task was given, unless
+/// a `wontdo` repeats it.
+pub(super) fn already_done(
     tx: &Tx,
     id: TaskId,
     line: &Line,
     wontdo: bool,
-) -> Result<Msg> {
-    let name = tx.name(id);
-    if !wontdo {
-        return Ok(name.then(" is already done"));
-    }
-    if line.has_wontdo() {
-        return Ok(name.then(" is already won't do"));
-    }
-    let given = tx.given(id);
-    if let Some(task) = tx.task(id).filter(|t| t.source() == Source::Done) {
-        return Err(closed(tx.snapshot(), task, (name, &given)));
-    }
-    Ok(name.then(format!(" is already done; use lsty reopen {given} first")))
+) -> (Pass, Msg) {
+    let why = if line.has_wontdo() {
+        Pass::AlreadyWontdo
+    } else {
+        Pass::AlreadyDone
+    };
+    let hint = if line.has_wontdo() == wontdo {
+        String::new()
+    } else {
+        format!("; use lsty reopen {} first", tx.given(id))
+    };
+    (why, tx.name(id).then(format!(" is {}{hint}", why.short())))
 }
 
 /// Whether a target is an open line of the done file that spawns. The

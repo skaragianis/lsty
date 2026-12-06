@@ -8,17 +8,24 @@ use super::{
     env::Env,
     landing::Landing,
     refs::{Target, find, no_task},
+    result::{Pass, Passed},
     staged::{LineRef, Path, Row, StagedFile},
 };
 use crate::{
     discover::FileState,
     errs::{Code, Error, Field, Msg, Name, Nr, Place, Result, Source},
+    fsio,
     list::{Snapshot, State, Task, TaskId},
     todotxt::{Line, share},
 };
 
-/// A file written whole: its path, bytes and the mode it was read with.
-pub(super) type LogFile = (PathBuf, Vec<u8>, Option<Perm>);
+/// A file written whole: its path, and its bytes with the mode it was
+/// read with.
+#[derive(Debug)]
+pub(super) struct LogFile {
+    pub(super) path: PathBuf,
+    pub(super) file: fsio::Fetched,
+}
 
 /// What a target names once it is found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +64,8 @@ pub(super) struct Tx {
     /// The indices of the messages that report a change made, which
     /// `TODOTXT_VERBOSE` not above 0 leaves out, in ascending order.
     pub(super) reports: Vec<usize>,
+    /// The tasks the operation left as they were.
+    pub(super) passes: Vec<Passed>,
     /// Messages about an id the operation may remove: the message's
     /// index and the id.
     pub(super) lost: Vec<(usize, Vec<u8>)>,
@@ -127,6 +136,7 @@ impl Tx {
             messages: Vec::new(),
             notes: Vec::new(),
             reports: Vec::new(),
+            passes: Vec::new(),
             lost: Vec::new(),
             paired: HashSet::new(),
             log: None,
@@ -411,6 +421,22 @@ impl Tx {
     /// Adds a message to the result.
     pub(super) fn say(&mut self, message: impl Into<Msg>) {
         self.messages.push(message.into());
+    }
+
+    /// Adds a message that says why a task was left as it was.
+    pub(super) fn pass(
+        &mut self,
+        id: TaskId,
+        why: Pass,
+        message: impl Into<Msg>,
+    ) {
+        let message_at = self.messages.len();
+        self.passes.push(Passed {
+            id,
+            why,
+            message_at,
+        });
+        self.say(message);
     }
 
     /// Adds a message that is also a note.

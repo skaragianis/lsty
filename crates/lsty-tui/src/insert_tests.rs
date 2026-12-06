@@ -540,10 +540,21 @@ fn an_archived_task_of_only_labels_is_named_by_its_line() {
 }
 
 #[test]
-fn a_replaced_task_shows_its_number_only_with_the_numbers_on() {
-    for (numbers, want) in [
-        (LineNumbers::Off, "│                            │"),
-        (LineNumbers::Absolute, "│  2                         │"),
+fn the_field_shows_its_number_only_with_the_numbers_on() {
+    // a new task's field has no number yet; a replaced task's is 0 away
+    for (numbers, typed, want) in [
+        (LineNumbers::Off, "jcc", "│                            │"),
+        (
+            LineNumbers::Absolute,
+            "jcc",
+            "│  2                         │",
+        ),
+        (
+            LineNumbers::Relative,
+            "jcc",
+            "│  0                         │",
+        ),
+        (LineNumbers::Relative, "o", "│                            │"),
     ] {
         let config = Config {
             line_numbers: numbers,
@@ -551,7 +562,7 @@ fn a_replaced_task_shows_its_number_only_with_the_numbers_on() {
         };
         let (_dir, mut model) = workdir_model("one\ntwo\nthree\n", config);
         model.update(Msg::Resize(30, 8));
-        keys(&mut model, "jcc");
-        assert_eq!(screen(&model, 30, 8)[2], want, "{numbers:?}");
+        keys(&mut model, typed);
+        assert_eq!(screen(&model, 30, 8)[2], want, "{numbers:?} {typed}");
     }
 }

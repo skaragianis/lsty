@@ -21,7 +21,7 @@ use crate::{
     model::Model,
     prompt::{KNOWN_KEYS, matching},
     reldate::{Today, date_cell},
-    track::place_of,
+    track::{Place, place_of},
 };
 
 /// The fewest characters of a word that complete as a key.
@@ -322,7 +322,7 @@ impl Model {
         if !draft.replacing() {
             return None;
         }
-        let (source, nr) = draft.place()?;
+        let Place { source, nr } = draft.place()?;
         self.snap.at(source, nr).map(Task::task_id)
     }
 

@@ -1,5 +1,5 @@
 use super::{
-    Query,
+    Names, Query,
     test_util::{hits, parse},
 };
 use crate::errs::{Code, Field};
@@ -262,7 +262,8 @@ fn a_term_of_only_projects_or_only_contexts_reads_as_names() {
     use crate::todotxt::Kind;
     let names = |text: &str, kind| {
         let query = parse(text);
-        query.names_of(kind).map(|(negated, names)| {
+        query.names_of(kind).map(|found| {
+            let Names { negated, names } = found;
             let names: Vec<String> = names
                 .iter()
                 .map(|n| String::from_utf8_lossy(n).into_owned())
@@ -285,10 +286,10 @@ fn a_term_of_only_projects_or_only_contexts_reads_as_names() {
     ];
     for &(text, kind, negated, wanted) in quoted {
         let query = parse(text);
-        assert_eq!(
-            query.names_of(kind),
-            Some((negated, wanted.to_vec())),
-            "{text}"
-        );
+        let want = Names {
+            negated,
+            names: wanted.to_vec(),
+        };
+        assert_eq!(query.names_of(kind), Some(want), "{text}");
     }
 }

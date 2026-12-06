@@ -12,6 +12,7 @@ use lsty_core::{
 
 use crate::{
     focus::Focus,
+    layout::cells,
     messages::Tone,
     model::Model,
     msg::{Cmd, Msg},
@@ -19,8 +20,8 @@ use crate::{
     setform::{Form, OPTIONS, Op, parse},
     setshow::{duration_text, value_text},
     test_util::{
-        SAMPLE, alone, deps, keys, press, screen, started, todo_of, workdir,
-        workdir_model,
+        SAMPLE, alone, click, deps, keys, press, screen, started, todo_of,
+        workdir, workdir_model,
     },
     words::split_words,
 };
@@ -438,6 +439,12 @@ fn a_read_opens_a_popup_that_scrolls_and_closes() {
     assert_eq!(first(&model, 1).as_deref(), Some("1 B +w"));
     press(&mut model, "j");
     assert_eq!(model.output.as_ref().map(Output::top), Some(1));
+    // a click outside it, on the chip of the search, does nothing
+    let top = &screen(&model, 80, 8)[0];
+    let (before, _) = top.split_once("+w").expect("no +w chip");
+    let x = before.chars().count();
+    click(&mut model, cells(x), 0);
+    assert_eq!(model.chips().len(), 1);
     press(&mut model, "q");
     assert!(model.output.is_none());
     line(&mut model, "show 2");
@@ -611,7 +618,7 @@ fn numbered() -> (tempfile::TempDir, Model) {
 }
 
 fn cursor_nr(model: &Model) -> Option<u32> {
-    model.cursor_place().map(|(_, nr)| nr.get())
+    model.cursor_place().map(|at| at.nr.get())
 }
 
 // `:N` goes to place N of the list as drawn, as `NG` does: the rows are

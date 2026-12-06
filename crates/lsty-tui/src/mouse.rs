@@ -120,7 +120,7 @@ impl Model {
     /// Puts the text cursor of the field at position `at`.
     fn place_text(&mut self, at: usize) {
         if let Some(draft) = &mut self.edit {
-            draft.field.cursor = at;
+            draft.field.put_cursor(at);
             draft.field.col = None;
         }
         self.follow_word(false, false);

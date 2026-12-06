@@ -8,8 +8,8 @@ use lsty_core::{
     dates::Clock,
     errs::{self, Code, Msg, Nr, Part, Source},
     keys::Action,
-    list::{Claim, Snapshot, State, TaskId},
-    ops::{self, ClaimOpts, DoOpts, Env, Outcome, PriPair, Target},
+    list::{Claim, Snapshot, TaskId},
+    ops::{self, ClaimOpts, DoOpts, Env, Outcome, Pass, PriPair, Target},
     todotxt::Priority,
 };
 
@@ -17,7 +17,7 @@ use crate::{
     history::{Again, pairs_of},
     messages::{self, Tone},
     model::Model,
-    press::{Answer, Command, Refusal, changes_due},
+    press::{Answer, Command, Refusal},
     prompt::summarize,
     track::{Moves, Place, Touched, Wrote, place_of},
 };
@@ -26,12 +26,8 @@ use crate::{
 pub(crate) struct Chosen {
     source: Source,
     nr: Nr,
-    state: State,
-    claim: Claim,
     name: String,
     priority: Option<Priority>,
-    /// Whether `gD` changes it.
-    undue: bool,
 }
 
 impl Chosen {
@@ -39,23 +35,6 @@ impl Chosen {
     /// reading the list shows.
     pub(crate) fn target(&self) -> Target {
         Target::at(self.source, i64::from(self.nr.get()))
-    }
-
-    /// Whether `command` changes this task, rather than say it is already
-    /// there.
-    pub(crate) const fn changed_by(&self, command: Command) -> bool {
-        match command {
-            Command::Do | Command::Wontdo => {
-                !matches!(self.state, State::Done)
-            }
-            Command::Start => {
-                matches!(self.state, State::Todo)
-                    || matches!(self.claim, Claim::Agent)
-            }
-            Command::Stop => matches!(self.state, State::Doing),
-            Command::Due => self.undue,
-            Command::Reopen | Command::Delete | Command::Step { .. } => true,
-        }
     }
 }
 
@@ -104,33 +83,34 @@ impl Model {
         let Some((command, passes)) = answer.runs() else {
             return false;
         };
-        let changing: Vec<&Chosen> = tasks
-            .iter()
-            .filter(|task| !passes || task.changed_by(command))
-            .collect();
-        let there = tasks.len() - changing.len();
-        // A completion goes on below its press, not to a task it passed over.
-        let cursor = self.cursor;
-        if there > 0 && matches!(command, Command::Do | Command::Wontdo) {
-            self.cursor = (cursor + tasks.len()).min(self.rows.len() - 1);
-        }
         let aimed: Vec<Target> = tasks
             .iter()
             .filter(|_| selected)
             .map(Chosen::target)
             .collect();
+        let mut left = Left::default();
         let result = self.attempt(|env| {
             let env = Env {
                 aimed: &aimed,
                 dry: !passes,
                 ..env.clone()
             };
-            let mut outcome = self.perform(&env, command, &changing)?;
+            let mut outcome = self.perform(&env, command, tasks)?;
+            if passes {
+                left = Left::of(&mut outcome);
+            }
             if selected {
                 summarize(&mut outcome, tasks.len());
             }
             Ok(outcome)
         });
+        // A completion goes on below its press, not to a task it passed over.
+        let cursor = self.cursor;
+        if !left.why.is_empty()
+            && matches!(command, Command::Do | Command::Wontdo)
+        {
+            self.cursor = (cursor + tasks.len()).min(self.rows.len() - 1);
+        }
         // The messages that say where a task went are no line of the count.
         let moves = result.as_ref().map_or(0, |(outcome, _)| {
             outcome.said().iter().filter(|m| moved(m).is_some()).count()
@@ -140,11 +120,11 @@ impl Model {
             self.cursor = cursor;
             return false;
         };
-        if let Some((did, as_asked)) = command.words().filter(|_| there > 0) {
+        if let Some(did) = command.did().filter(|_| !left.why.is_empty()) {
             // A selection keeps the whole message.
             let head = (!selected)
-                .then(|| shortened(&said, said.len() - moves, &changing, did));
-            let tail = format!("{} {as_asked}", ops::counted(there, "task"));
+                .then(|| shortened(&said, said.len() - moves, &left, did));
+            let tail = left.tail();
             self.reword(&said, head, &tail);
         }
         self.scroll();
@@ -177,7 +157,6 @@ impl Model {
     }
 
     pub(crate) fn chosen(&self, ids: &[TaskId]) -> Vec<Chosen> {
-        let today = self.clock.today();
         ids.iter()
             .filter_map(|id| {
                 let task = self.snap.task(*id)?;
@@ -185,11 +164,8 @@ impl Model {
                 Some(Chosen {
                     source: task.source(),
                     nr: task.nr(),
-                    state: task.state(),
-                    claim: task.claim(),
                     name: messages::name_of(line),
                     priority: line.effective_priority(),
-                    undue: changes_due(task, &self.snap, today),
                 })
             })
             .collect()
@@ -221,13 +197,13 @@ impl Model {
     }
 
     /// Runs `command` over `tasks`.
-    fn perform(
+    pub(crate) fn perform(
         &self,
         env: &Env<'_>,
         command: Command,
-        tasks: &[&Chosen],
+        tasks: &[Chosen],
     ) -> errs::Result<Outcome> {
-        let targets: Vec<Target> = tasks.iter().map(|t| t.target()).collect();
+        let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
         let claim = ClaimOpts::default();
         match command {
             Command::Do => ops::finish(env, &targets, DoOpts::default()),
@@ -306,7 +282,9 @@ impl Model {
         self.keep_sticky(&touched);
         if let Some(record) = record {
             let pairs = pairs_of(&record, &touched);
-            self.hist.record(record, msgs.into_iter().next(), pairs);
+            let went = msgs.get(1).filter(|m| moved(m).is_some()).cloned();
+            let said = (msgs.first().cloned(), went);
+            self.hist.record(record, said, pairs);
         }
         said
     }
@@ -368,8 +346,8 @@ impl Model {
     pub(crate) fn rendered(&self, msgs: &[Msg], was: &Places) -> Vec<String> {
         let now = self.lines();
         let row = |source, place| match place? {
-            errs::Place::Written(nr) => now.get(&(source, nr)),
-            errs::Place::Read(nr) => was.get(&(source, nr)),
+            errs::Place::Written(nr) => now.get(&Place { source, nr }),
+            errs::Place::Read(nr) => was.get(&Place { source, nr }),
         };
         // A task the write only adds is the field open for it.
         let name = |name: &errs::Name| match name.place {
@@ -380,10 +358,13 @@ impl Model {
         let text = |msg: &Msg| errs::lossy(&msg.render(name));
         msgs.iter()
             .map(|msg| match moved(msg) {
-                Some(((source, place), to, said))
-                    if row(source, Some(place)).is_some()
-                        && row(source, Some(place))
-                            == row(to.source, to.place) =>
+                Some(Moved {
+                    from: (source, place),
+                    to,
+                    said,
+                }) if row(source, Some(place)).is_some()
+                    && row(source, Some(place))
+                        == row(to.source, to.place) =>
                 {
                     text(&msg.without_last(2).then(said))
                 }
@@ -472,20 +453,51 @@ impl Model {
     }
 }
 
+/// What a press left of the tasks the core passed over, and of those it
+/// changed.
+#[derive(Default)]
+struct Left {
+    /// Why each task was passed over.
+    why: Vec<Pass>,
+    /// How many tasks it changed.
+    changed: usize,
+    /// Whether none of those was an agent's: taking a claim over has one
+    /// line, which a count would lose.
+    plain: bool,
+}
+
+impl Left {
+    /// Takes the passes out of `outcome`.
+    fn of(outcome: &mut Outcome) -> Self {
+        let why = outcome.take_passes();
+        let read = outcome.read();
+        let tasks = || outcome.before().iter().filter_map(|id| read.task(*id));
+        Self {
+            why,
+            changed: outcome.before().len(),
+            plain: !tasks().any(|t| t.claim() == Claim::Agent),
+        }
+    }
+
+    /// The count of the tasks passed over, for each reason.
+    fn tail(&self) -> String {
+        let mut why = self.why.clone();
+        why.sort();
+        let part = |run: &[Pass]| {
+            format!("{} {}", ops::counted(run.len(), "task"), run[0].short())
+        };
+        let parts: Vec<String> =
+            why.chunk_by(|a, b| a == b).map(part).collect();
+        parts.join("; ")
+    }
+}
+
 /// What `said` becomes when some tasks were already as asked, before the
-/// count of those: a count of the `changing` ones where one line says
-/// each. `did` is how the command says each.
-fn shortened(
-    said: &[String],
-    lines: usize,
-    changing: &[&Chosen],
-    did: &str,
-) -> String {
-    let change = changing.len();
-    // Taking a claim over has one line, which the count would lose.
-    let plain = !changing.iter().any(|t| matches!(t.claim, Claim::Agent));
-    if plain && lines == change {
-        format!("{} {did}", ops::counted(change, "task"))
+/// count of those: a count of the changed ones where one line says each.
+/// `did` is how the command says each.
+fn shortened(said: &[String], lines: usize, left: &Left, did: &str) -> String {
+    if left.plain && lines == left.changed {
+        format!("{} {did}", ops::counted(left.changed, "task"))
     } else {
         said.join("; ")
     }
@@ -498,7 +510,12 @@ fn join(said: &[String]) -> Option<String> {
 /// Where a task went, the name that says it, and what a message says of
 /// the task when it went nowhere: the task before the write, where it is
 /// after.
-type Moved<'a> = ((Source, errs::Place), &'a errs::Name, &'static str);
+struct Moved<'a> {
+    /// The task as the message names it before the write.
+    from: (Source, errs::Place),
+    to: &'a errs::Name,
+    said: &'static str,
+}
 
 /// What a message that says where a task went names: an archived task, or a
 /// move, an undone or redone one too.
@@ -508,11 +525,25 @@ fn moved(msg: &Msg) -> Option<Moved<'_>> {
             let said = match text.as_slice() {
                 errs::MOVED_TO => " moved",
                 errs::MOVED_BACK => " moved back",
-                _ => return Some((to.from?, to, "")),
+                _ => {
+                    return Some(Moved {
+                        from: to.from?,
+                        to,
+                        said: "",
+                    });
+                }
             };
-            Some(((from.source, from.place?), to, said))
+            Some(Moved {
+                from: (from.source, from.place?),
+                to,
+                said,
+            })
         }
-        [.., Part::Name(to)] => Some((to.from?, to, "")),
+        [.., Part::Name(to)] => Some(Moved {
+            from: to.from?,
+            to,
+            said: "",
+        }),
         _ => None,
     }
 }

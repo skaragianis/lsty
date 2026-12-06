@@ -4,11 +4,15 @@ use std::{
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
+    thread,
+    time::{Duration, Instant},
 };
 
 use lsty_core::links::editor_command;
 
-use super::{can_show, command_on, run_editor, run_pager};
+use super::{
+    can_show, command_on, launcher, open_reason, run_editor, run_pager,
+};
 
 /// Held by every test that writes a script and starts it: a program
 /// forked by another test meanwhile would keep the script busy.
@@ -131,4 +135,49 @@ fn the_opener_needs_a_display_or_a_browser() {
         assert!(!can_show("xdg-open", |n| (n == name).then(OsString::new)));
     }
     assert!(can_show("open", |_| None));
+}
+
+/// The opener is started in a group of its own, so that closing the
+/// terminal or an interrupt there does not end it, and it is reaped when
+/// it exits, not left a zombie.
+#[test]
+fn the_opener_runs_in_a_group_of_its_own_and_is_reaped() {
+    let _serial = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let seen = tmp.path().join("seen");
+    let pid = tmp.path().join("pid");
+    let body = format!(
+        "echo $$ > {}; ps -o pgid= -p $$ > {}",
+        pid.display(),
+        seen.display()
+    );
+    script(tmp.path(), launcher(), &body);
+    let path = format!("{}:/usr/bin:/bin", tmp.path().display());
+    let var = |name: &str| match name {
+        "PATH" => Some(path.clone().into()),
+        "DISPLAY" => Some(":0".into()),
+        _ => None,
+    };
+    assert_eq!(open_reason(Path::new("x"), var), Ok(()));
+    let limit = Instant::now() + Duration::from_secs(5);
+    let theirs = loop {
+        let text = fs::read_to_string(&seen).unwrap_or_default();
+        if text.ends_with('\n') || Instant::now() > limit {
+            break text.trim().to_owned();
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let ours = rustix::process::getpgrp().as_raw_nonzero().to_string();
+    assert_ne!(theirs, "");
+    assert_ne!(theirs, ours);
+    // A zombie keeps its entry in /proc until it is waited for.
+    #[cfg(target_os = "linux")]
+    {
+        let entry =
+            format!("/proc/{}", fs::read_to_string(&pid).unwrap().trim());
+        while Path::new(&entry).exists() && Instant::now() < limit {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!Path::new(&entry).exists(), "{entry} is not reaped");
+    }
 }

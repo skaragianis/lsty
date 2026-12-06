@@ -367,6 +367,11 @@ const COUNTED: &[Counted] = &[
         "2 tasks changed; 2 was claimed by agent1; now yours",
     ),
     (
+        "A\nB started:2026-09-29T0800Z\nC started:2026-09-29T0700Z owner:agent1\n",
+        "3t",
+        "1 started; 3 was claimed by agent1; now yours; 1 task already underway",
+    ),
+    (
         "A dep:c\nB\nC id:c\n",
         "Vj:do --ignore-blocked<CR>",
         "2 tasks changed; 1 was blocked by 3",

@@ -277,7 +277,7 @@ impl Model {
     }
 
     fn row_at_or_after(&self, at: Place, last: usize) -> usize {
-        let key = |(source, nr): Place| (source != Source::Todo, nr);
+        let key = |at: Place| (at.source != Source::Todo, at.nr);
         let wanted = key(at);
         let best = self
             .rows

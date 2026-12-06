@@ -201,6 +201,7 @@ fn helper(
         && thread::Builder::new()
             .spawn(move || {
                 let result = block(&queued, mode);
+                drop(queued);
                 helpers.fetch_sub(1, Ordering::SeqCst);
                 drop(taken.send(result));
             })

@@ -109,7 +109,7 @@ fn write_then_read() {
         let (_tmp, d) = dir();
         let path = d.join("todo.txt");
         write(new_file(&path), data.as_bytes(), &OsHooks).unwrap();
-        assert_eq!(read(&path).unwrap().0, data.as_bytes());
+        assert_eq!(read(&path).unwrap().data, data.as_bytes());
     }
 }
 
@@ -118,7 +118,7 @@ fn a_write_over_the_limit_is_refused_and_leaves_nothing() {
     let (_tmp, d) = dir();
     let path = d.join("todo.txt");
     write_within(new_file(&path), b"0123456789", &OsHooks, 10).unwrap();
-    assert_eq!(read(&path).unwrap().0, b"0123456789");
+    assert_eq!(read(&path).unwrap().data, b"0123456789");
     let other = d.join("other.txt");
     let err = write_within(new_file(&other), b"0123456789a", &OsHooks, 10)
         .unwrap_err();
@@ -148,7 +148,7 @@ fn an_existing_file_keeps_its_mode() {
         put(&path, "old", m);
         let file = Kept {
             path: &path,
-            mode: read(&path).unwrap().1,
+            mode: read(&path).unwrap().mode,
         };
         write(file, b"new", &OsHooks).unwrap();
         assert_eq!(mode(&path), m);
@@ -342,7 +342,7 @@ fn hundred_sequential_writes() {
     for i in 0..100 {
         content = format!("{content}line {i}\n");
         write(new_file(&path), content.as_bytes(), &OsHooks).unwrap();
-        assert_eq!(read(&path).unwrap().0, content.as_bytes(), "{i}");
+        assert_eq!(read(&path).unwrap().data, content.as_bytes(), "{i}");
     }
 }
 
@@ -368,7 +368,7 @@ fn a_failed_sync_leaves_the_target_unchanged() {
         assert_eq!(err.message(), want);
         assert_eq!(temps(&d), Vec::<String>::new());
         let got = read(&path).unwrap();
-        assert_eq!(got.0, old.unwrap_or_default().as_bytes());
+        assert_eq!(got.data, old.unwrap_or_default().as_bytes());
         assert_eq!(path.exists(), old.is_some(), "{old:?}");
     }
 }

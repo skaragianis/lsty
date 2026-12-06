@@ -223,9 +223,8 @@ impl Model {
     /// next to the one under the cursor, or at the end of the todo file
     /// when that is archived or there is none.
     pub(crate) fn open_new(&mut self, below: bool) {
-        let anchor = self
-            .cursor_place()
-            .filter(|(source, _)| *source == Source::Todo);
+        let anchor =
+            self.cursor_place().filter(|at| at.source == Source::Todo);
         self.open_new_at(anchor, below);
     }
 
@@ -278,7 +277,7 @@ impl Model {
 
     /// The task at the anchor of the open field.
     fn anchor_task(&self) -> Option<&Task> {
-        let (source, nr) = self.edit.as_ref()?.place()?;
+        let Place { source, nr } = self.edit.as_ref()?.place()?;
         self.snap.at(source, nr)
     }
 
@@ -309,7 +308,7 @@ impl Model {
     /// and then the contexts (with `inherit_context`) of the anchor task.
     fn prefill(&self, anchor: Option<Place>) -> String {
         let Some(line) = anchor
-            .and_then(|(source, nr)| self.snap.at(source, nr))
+            .and_then(|at| self.snap.at(at.source, at.nr))
             .map(|task| self.snap.line(task))
         else {
             return String::new();
@@ -392,7 +391,7 @@ impl Model {
         let Some(draft) = &self.edit else {
             return;
         };
-        let Some((source, nr)) = draft.place() else {
+        let Some(Place { source, nr }) = draft.place() else {
             return self.refuse_field(messages::REFUSED);
         };
         let target = Target::at(source, i64::from(nr.get()));
@@ -410,15 +409,15 @@ impl Model {
         if draft.refuses() {
             return self.refuse_field(messages::REFUSED);
         }
-        let place = draft.at.map_or(Where::End, |(_, nr)| Where::Beside {
+        let place = draft.at.map_or(Where::End, |at| Where::Beside {
             seen: Seen::of(&self.snap),
-            at: nr.index(),
+            at: at.nr.index(),
             below: draft.below(),
         });
         let blocks = draft
             .place()
             .filter(|_| draft.blocks())
-            .map(|(source, nr)| Target::at(source, i64::from(nr.get())));
+            .map(|at| Target::at(at.source, i64::from(at.nr.get())));
         let params = AddParams {
             texts: vec![text.to_owned()],
             place,

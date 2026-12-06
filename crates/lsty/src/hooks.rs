@@ -7,6 +7,7 @@ use std::{
     os::unix::{ffi::OsStrExt as _, process::CommandExt as _},
     path::Path,
     process::{Command, Stdio},
+    thread,
 };
 
 use lsty_core::{
@@ -67,24 +68,34 @@ pub(crate) fn edit_on_terminal(words: &[OsString]) -> HookResult {
 
 /// Starts the system's opener for `path` and does not wait for it.
 pub(crate) fn start_opener(path: &Path) -> HookResult {
-    open_reason(path)
+    open_reason(path, crate::var)
         .map_err(|why| format!("open {}: {why}", lossy_path(path)))
 }
 
-/// Starts the system's opener for `path` and does not wait for it. The
-/// error is why it could not be started.
-pub(crate) fn open_reason(path: &Path) -> HookResult {
+/// Starts the system's opener for `path` and does not wait for it, but
+/// reaps it when it exits. It is a group of its own, so closing the
+/// terminal or an interrupt there does not end it. `var` reads the
+/// environment. The error is why it could not be started.
+pub(crate) fn open_reason(
+    path: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> HookResult {
     let program = launcher();
-    if !can_show(program, crate::var) {
+    if !can_show(program, &var) {
         return Err("no display".to_owned());
     }
-    command(OsStr::new(program))?
+    command_on(OsStr::new(program), &var("PATH").unwrap_or_default())?
         .arg(path)
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(drop)
+        .map(|mut child| {
+            // Waited for on a thread of its own, so it is no zombie.
+            let reaper = thread::Builder::new().name("opener".to_owned());
+            drop(reaper.spawn(move || child.wait()));
+        })
         .map_err(|e| exec_failure(OsStr::new(program), &e))
 }
 

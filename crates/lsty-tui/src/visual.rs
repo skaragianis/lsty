@@ -15,7 +15,31 @@ use crate::{
 };
 
 /// An end of a selection: its row before a reading, and its line after.
-pub(crate) type End = (usize, Option<Place>);
+pub(crate) struct End {
+    pub(crate) row: usize,
+    pub(crate) at: Option<Place>,
+}
+
+/// The ends of a selection.
+pub(crate) struct Ends {
+    pub(crate) anchor: End,
+    pub(crate) cursor: End,
+}
+
+impl Ends {
+    /// The ends at rows `(anchor, cursor)`, each with the line `at` finds
+    /// for its row.
+    pub(crate) fn of(
+        (anchor, cursor): (usize, usize),
+        at: impl Fn(usize) -> Option<Place>,
+    ) -> Self {
+        let end = |row| End { row, at: at(row) };
+        Self {
+            anchor: end(anchor),
+            cursor: end(cursor),
+        }
+    }
+}
 
 impl Model {
     /// `enter_visual`: starts a selection at the cursor's row.
@@ -182,7 +206,7 @@ impl Model {
         } else {
             let landing = Landing::of(&old, &self.snap);
             let at = |i: usize| landed_at(&landing, rows.get(i)?.place());
-            self.resume(Some(((ends.0, at(ends.0)), (ends.1, at(ends.1)))));
+            self.resume(Some(Ends::of(ends, at)));
         }
         self.reset_keys();
         self.scroll();
@@ -192,15 +216,15 @@ impl Model {
     /// Puts the ends of a selection back after a reading, each as the row
     /// it was lit on and the line it is found on now: on that line, else on
     /// the same row. Only an empty list ends it.
-    pub(crate) fn resume(&mut self, ends: Option<(End, End)>) {
-        let Some(((anchor, a), (cursor, c))) = ends else {
+    pub(crate) fn resume(&mut self, ends: Option<Ends>) {
+        let Some(Ends { anchor, cursor }) = ends else {
             return;
         };
         let last = self.rows.len().saturating_sub(1);
-        let row = |i: usize, at: Option<Place>| {
-            at.and_then(|at| self.row_at(at)).unwrap_or(i)
+        let row = |end: End| {
+            end.at.and_then(|at| self.row_at(at)).unwrap_or(end.row)
         };
-        let (anchor, cursor) = (row(anchor, a), row(cursor, c));
+        let (anchor, cursor) = (row(anchor), row(cursor));
         self.visual = self.rows.get(anchor.min(last)).map(Row::place);
         self.cursor = cursor.min(last);
     }

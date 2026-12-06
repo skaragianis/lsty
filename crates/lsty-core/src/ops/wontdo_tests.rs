@@ -1,11 +1,14 @@
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, append, del, del_term,
-    edit, finish, parse_refs, prepare_edit, prepend, reopen, replace, restore,
-    tag,
+    due, edit, finish, parse_refs, prepare_edit, prepend, reopen, replace,
+    restore, tag,
     test_util::{Dir, folder, parts, said, snapshot},
     untag,
 };
-use crate::errs::{Code, Result};
+use crate::{
+    errs::{Code, Result},
+    list::{Snapshot, TaskId},
+};
 
 const STAMP: &str =
     "the text would start with a stamp-like word; reword it first";
@@ -15,6 +18,7 @@ enum Op {
     Wontdo(Toggle),
     WontdoTakeover,
     Do,
+    Due,
     Del,
     Reopen,
     Restore,
@@ -47,6 +51,7 @@ fn call(env: &Env<'_>, dir: &Dir, refs: &str, op: Op) -> Result<Outcome> {
             },
         ),
         Op::Do => finish(env, &targets, DoOpts::default()),
+        Op::Due => due(env, &targets, "2026-10-02"),
         Op::Del => del(env, &targets, claim),
         Op::Reopen => reopen(env, &targets, claim),
         Op::Restore => restore(env, &targets, claim),
@@ -96,6 +101,32 @@ const BASE: Case = Case {
     refused: None,
 };
 
+/// The tasks passed over leave both lists, and their messages: those the
+/// call left as they were, and no other.
+fn passes_leave(got: &mut Outcome, case: &Case) {
+    let line = |snap: &Snapshot, id| {
+        snap.task(id).map(|t| snap.line(t).raw().to_vec())
+    };
+    let (before, tasks) = (got.before().to_vec(), got.tasks().to_vec());
+    let gone: Vec<bool> = (before.iter().zip(&tasks))
+        .map(|(&b, &t)| line(got.read(), b) == line(got.after(), t))
+        .collect();
+    let left = |ids: &[TaskId]| -> Vec<TaskId> {
+        let at = |i: usize| gone.get(i) != Some(&true);
+        (ids.iter().enumerate())
+            .filter_map(|(i, id)| at(i).then_some(*id))
+            .collect()
+    };
+    let count = gone.iter().filter(|p| **p).count();
+    let name = case.name;
+    assert_eq!(got.take_passes().len(), count, "{name}");
+    assert_eq!(got.before(), left(&before), "{name}");
+    assert_eq!(got.tasks(), left(&tasks), "{name}");
+    let kept = case.msgs.iter().filter(|m| !m.contains(" already "));
+    let kept: Vec<_> = kept.copied().collect();
+    assert_eq!(got.messages(), said(&kept), "{name}");
+}
+
 fn check(case: &Case) {
     let mut dir = folder(case.todo, Some(case.done));
     dir.config.auto_archive = case.auto_archive;
@@ -110,8 +141,9 @@ fn check(case: &Case) {
         assert_eq!(dir.done(), case.done, "{name}");
         return;
     }
-    let got = got.expect(name);
+    let mut got = got.expect(name);
     assert_eq!(got.messages(), said(case.msgs), "{name}");
+    passes_leave(&mut got, case);
     assert_eq!(dir.todo(), case.want, "{name}");
     assert_eq!(dir.done(), case.want_done, "{name}");
 }
@@ -231,11 +263,26 @@ const ALREADY: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "a plain done task of the done file is refused",
+        name: "a plain done task of the done file is a no-op",
         done: "\n\nx 2026-09-28 A\n",
         refs: "done:3",
         want_done: "\n\nx 2026-09-28 A\n",
-        refused: Some(("done:3 is archived", "use lsty reopen done:3 first")),
+        msgs: &["done:3 is already done; use lsty reopen done:3 first"],
+        ..BASE
+    },
+    Case {
+        name: "due passes a finished task over and dates the open one",
+        todo: "x 2026-09-28 A\nB\nx 2026-09-28 C wontdo:true\nD\n",
+        refs: "1,2,3,4",
+        op: Op::Due,
+        want: "x 2026-09-28 A\nB due:2026-10-02\n\
+               x 2026-09-28 C wontdo:true\nD due:2026-10-02\n",
+        msgs: &[
+            "1 is already done",
+            "2 due 2026-10-02",
+            "3 is already won't do; use lsty reopen 3 first",
+            "4 due 2026-10-02",
+        ],
         ..BASE
     },
     Case {
@@ -251,15 +298,15 @@ const ALREADY: &[Case] = &[
         done: "x 2026-09-28 A id:a\n",
         refs: "id:a",
         want_done: "x 2026-09-28 A id:a\n",
-        refused: Some(("a is archived", "use lsty reopen id:a first")),
+        msgs: &["a is already done; use lsty reopen id:a first"],
         ..BASE
     },
     Case {
-        name: "do says what it always said",
+        name: "do calls a won't do task won't do",
         op: Op::Do,
         todo: "x 2026-09-28 A wontdo:true\n",
         want: "x 2026-09-28 A wontdo:true\n",
-        msgs: &["1 is already done"],
+        msgs: &["1 is already won't do; use lsty reopen 1 first"],
         ..BASE
     },
 ];

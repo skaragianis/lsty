@@ -2,8 +2,9 @@
 
 use super::{
     env::Env,
+    finish::already_done,
     refs::Target,
-    result::Outcome,
+    result::{Outcome, Pass},
     run::run,
     tag::{Applied, Tag, apply_tag},
     tokens::first_of_key,
@@ -12,7 +13,7 @@ use super::{
 use crate::{
     dates,
     errs::{Field, Result},
-    list::TaskId,
+    list::{State, TaskId},
     todotxt::Kind,
 };
 
@@ -26,9 +27,18 @@ pub fn due(env: &Env<'_>, targets: &[Target], input: &str) -> Result<Outcome> {
     let resolved = dates::resolve(input, env.clock.today())
         .map_err(|e| e.with_field("field", Field::Str("due".to_owned())))?;
     run(env, "due", false, |tx| {
-        tx.each_edit(targets, &env.actor, |tx, id| match resolved {
-            None => clear_due(tx, env, id),
-            Some(date) => set_due(tx, env, id, &date.to_string()),
+        tx.each_edit(targets, &env.actor, |tx, id| {
+            // A task that is finished keeps its due date.
+            let line = tx.line_of(id)?.clone();
+            if tx.task(id).is_some_and(|t| t.state() == State::Done) {
+                let (why, said) = already_done(tx, id, &line, false);
+                tx.pass(id, why, said);
+                return Ok(());
+            }
+            match resolved {
+                None => clear_due(tx, env, id),
+                Some(date) => set_due(tx, env, id, &date.to_string()),
+            }
         })
     })
 }
@@ -43,7 +53,11 @@ fn set_due(tx: &mut Tx, env: &Env<'_>, id: TaskId, date: &str) -> Result<()> {
     };
     let next = match apply_tag(tx, id, &line, &tag)? {
         Applied::Kept => {
-            tx.say(name.then(format!(" is already due {date}")));
+            tx.pass(
+                id,
+                Pass::AlreadyDue,
+                name.then(format!(" is already due {date}")),
+            );
             return Ok(());
         }
         Applied::Added(next) | Applied::Set(next, _) => next,

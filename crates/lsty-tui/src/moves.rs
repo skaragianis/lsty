@@ -17,7 +17,14 @@ use crate::{
 };
 
 /// The rows `lo` to `hi` a move takes and the row it goes past, if any.
-pub(crate) type Span = (usize, usize, Option<usize>);
+pub(crate) struct Span {
+    /// The first row it takes.
+    lo: usize,
+    /// The last row it takes.
+    hi: usize,
+    /// The row it goes past.
+    past: Option<usize>,
+}
 
 impl Model {
     /// What a move takes and goes past; `None` when it takes no rows. The
@@ -38,7 +45,7 @@ impl Model {
         };
         if let Some((lo, hi)) = span {
             let past = down.then_some(hi + 1).or_else(|| lo.checked_sub(1));
-            return Some((lo, hi, past));
+            return Some(Span { lo, hi, past });
         }
         let todo = self.rows[self.cursor..]
             .iter()
@@ -49,7 +56,11 @@ impl Model {
         } else {
             self.cursor.saturating_sub(count.max(1))
         };
-        Some((self.cursor, self.cursor, (to != self.cursor).then_some(to)))
+        Some(Span {
+            lo: self.cursor,
+            hi: self.cursor,
+            past: (to != self.cursor).then_some(to),
+        })
     }
 
     /// The target of the task at `row`, the one a move goes past.
@@ -72,7 +83,8 @@ impl Model {
         count: usize,
     ) {
         let down = action == Action::MoveTaskDown;
-        let Some((lo, hi, past)) = self.move_span(down, block, count) else {
+        let Some(Span { lo, hi, past }) = self.move_span(down, block, count)
+        else {
             return;
         };
         let selected = self.selected_rows().is_some();

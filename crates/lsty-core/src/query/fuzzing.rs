@@ -68,8 +68,9 @@ pub fn query_property(data: &[u8]) {
     if !data.is_empty() {
         let written = write_name(Kind::Project, data);
         let parsed = Query::parse(&written).map(|q| {
-            let (negated, names) = q.names_of(Kind::Project)?;
-            Some((negated, names.into_iter().map(<[u8]>::to_vec).collect()))
+            let found = q.names_of(Kind::Project)?;
+            let names = found.names.into_iter().map(<[u8]>::to_vec);
+            Some((found.negated, names.collect()))
         });
         if holds_name(Kind::Project, data) {
             assert_eq!(

@@ -257,6 +257,12 @@ const ALPHA_TAGGED: &str = "Alpha +outside\nB\n";
 const DONE_B: &str = "x 2026-09-01 D\nB\n";
 
 const REFUSED: &[Aimed] = &[
+    (
+        DONE_B,
+        "2x",
+        "x 2026-09-01 D\nx 2026-09-01 D\nB\n",
+        "identical done twins",
+    ),
     ("A\nB\nC\n", "gdfri<CR>", "A2\nB\nC\n", "a prompt"),
     ("A\nB\nC\n", "vjx", "A\nB2\nC\n", "a selection"),
     (
@@ -369,12 +375,6 @@ const WRITTEN: &[Aimed] = &[
         "/+x<CR>:del 2<CR>",
         "N\nA\nB +x\nC +x\n",
         "N\nA\nB +x\n\n",
-    ),
-    (
-        DONE_B,
-        "2x",
-        "x 2026-09-01 D\nx 2026-09-01 D\nB\n",
-        "x 2026-09-01 D\nx 2026-09-01 D\n{D}B\n",
     ),
     (
         "|x 2026-09-01 Old\n",

@@ -1,8 +1,8 @@
 use lsty_core::{query::Query, todotxt::Kind};
 
 use crate::connective::{
-    Conn::{self, And, Not, Or},
-    Term, cycle, mark, step, terms,
+    Conn::{And, Not, Or},
+    Term, cycle, mark, step, terms, written,
 };
 
 /// The active names after each step of `names`, written as in the panel:
@@ -15,14 +15,12 @@ fn walk(names: &str) -> Vec<Term> {
     active
 }
 
-fn of(terms: &[(&str, Conn)]) -> Vec<Term> {
-    terms
-        .iter()
-        .map(|&(name, conn)| Term {
-            name: name.into(),
-            conn,
-        })
-        .collect()
+/// The active contexts of the filter text `shown`, as the panel reads it.
+fn parsed(shown: &str) -> Vec<Term> {
+    let terms = Query::parse_terms(shown).unwrap_or_else(|e| panic!("{e}"));
+    let terms: Vec<_> =
+        terms.into_iter().map(|(t, q)| (t.into(), q)).collect();
+    written(&terms, Kind::Context).1
 }
 
 /// The filter text `active` reads as, each term's query checked to be
@@ -66,11 +64,11 @@ fn a_later_name_cycles_or_and_not_off() {
 #[test]
 fn stepping_adds_a_name_last_and_keeps_its_place_while_it_cycles() {
     let mut active = walk("a b c");
-    assert_eq!(active, of(&[("a", And), ("b", Or), ("c", Or)]));
+    assert_eq!(active, parsed("@a|@b|@c"));
     step(&mut active, b"b");
-    assert_eq!(active, of(&[("a", And), ("b", And), ("c", Or)]));
+    assert_eq!(active, parsed("@a @b|@c"));
     step(&mut active, b"b");
-    assert_eq!(active, of(&[("a", And), ("b", Not), ("c", Or)]));
+    assert_eq!(active, parsed("@a -@b|@c"));
     step(&mut active, b"d");
     assert_eq!(
         active[3],
@@ -87,28 +85,28 @@ fn the_text_reads_as_the_filter_typed_by_hand() {
     step(&mut active, b"c");
     step(&mut active, b"d");
     step(&mut active, b"d");
-    assert_eq!(active, of(&[("a", And), ("b", Or), ("c", And), ("d", Not)]));
+    assert_eq!(active, parsed("@a|@b @c -@d"));
     assert_eq!(text(&active), "@a|@b @c -@d");
 }
 
 #[test]
 fn an_alternative_after_a_not_widens_what_is_excluded() {
-    let active = of(&[("a", Not), ("b", Or)]);
+    let active = parsed("-@a|@b");
     assert_eq!(text(&active), "-@a|@b");
 }
 
 #[test]
 fn the_sigil_stands_before_every_name() {
-    let active = of(&[("a", And), ("b.c", Or)]);
+    let active = parsed("@a|@b.c");
     assert_eq!(text_of(Kind::Project, &active), "+a|+b.c");
 }
 
 #[test]
 fn the_marks_follow_the_connectives() {
-    let active = of(&[("a", And), ("b", Or), ("c", And), ("d", Not)]);
+    let active = parsed("@a|@b @c -@d");
     let marks: Vec<_> = "abcdz".bytes().map(|n| mark(&active, &[n])).collect();
     assert_eq!(marks, [Some("="), Some("|"), Some("&"), Some("-"), None]);
-    let lone = of(&[("a", Not)]);
+    let lone = parsed("-@a");
     assert_eq!(mark(&lone, b"a"), Some("-"));
 }
 
@@ -117,17 +115,12 @@ fn the_marks_follow_the_connectives() {
 #[test]
 fn a_name_off_hands_its_connective_to_the_alternative_after_it() {
     let table = [
-        (of(&[("a", Not), ("b", Or)]), "a", "-@b", "-"),
-        (of(&[("a", Not), ("b", Or), ("c", Or)]), "a", "-@b|@c", "-"),
-        (of(&[("a", And), ("b", Or), ("c", Or)]), "b", "@a -@c", "="),
-        (of(&[("a", Not), ("b", And)]), "a", "@b", "="),
-        (of(&[("a", And), ("b", Not)]), "a", "-@b", "-"),
-        (
-            of(&[("a", And), ("b", Or), ("c", And), ("d", Not)]),
-            "b",
-            "@a @c -@d",
-            "=",
-        ),
+        (parsed("-@a|@b"), "a", "-@b", "-"),
+        (parsed("-@a|@b|@c"), "a", "-@b|@c", "-"),
+        (parsed("@a|@b|@c"), "b", "@a -@c", "="),
+        (parsed("-@a @b"), "a", "@b", "="),
+        (parsed("@a -@b"), "a", "-@b", "-"),
+        (parsed("@a|@b @c -@d"), "b", "@a @c -@d", "="),
     ];
     for (before, gone, shown, first) in table {
         let mut active = before;

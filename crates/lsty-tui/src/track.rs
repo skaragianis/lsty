@@ -2,6 +2,7 @@
 
 use std::{collections::HashSet, ops::Range, sync::Arc};
 
+pub(crate) use lsty_core::errs::At as Place;
 use lsty_core::{
     errs::{Nr, Source},
     lineid,
@@ -10,19 +11,22 @@ use lsty_core::{
     todotxt::{File, Line},
 };
 
-/// A line of one of the two files: its source and its NR.
-pub(crate) type Place = (Source, Nr);
-
 /// Where a task's line stands in its file.
 pub(crate) fn place_of(task: &Task) -> Place {
-    (task.source(), task.nr())
+    Place {
+        source: task.source(),
+        nr: task.nr(),
+    }
 }
 
 /// Where the line at `at` stands in a later reading; `None` when an action
 /// aimed at it writes nothing.
 pub(crate) fn landed_at(landing: &Landing, at: Place) -> Option<Place> {
-    let index = landing.line(at.0, at.1.index())?;
-    Some((at.0, Nr::from_index(index)?))
+    let index = landing.line(at.source, at.nr.index())?;
+    Some(Place {
+        source: at.source,
+        nr: Nr::from_index(index)?,
+    })
 }
 
 /// Where the lines of the reading `old` went in the one after it, whoever
@@ -85,15 +89,18 @@ impl<'a> Moves<'a> {
         let Went::To(index) = self.went(at) else {
             return None;
         };
-        Some((at.0, Nr::from_index(index)?))
+        Some(Place {
+            source: at.source,
+            nr: Nr::from_index(index)?,
+        })
     }
 
     /// How the line at `at` went after an outside edit.
     pub(crate) fn went(&self, at: Place) -> Went {
         let paired = self.paired.as_ref();
-        let lines = paired.map(|p| at.0.pick(&p[0], &p[1]));
+        let lines = paired.map(|p| at.source.pick(&p[0], &p[1]));
         lines
-            .and_then(|lines| lines.get(at.1.index()))
+            .and_then(|lines| lines.get(at.nr.index()))
             .map_or(Went::Unknown, |&went| went)
     }
 
@@ -409,13 +416,13 @@ impl Remap {
     /// followed, or it changed in place and no other line took its
     /// place. `None` for a line that an operation took out.
     pub(crate) fn track(&self, at: Place) -> Option<Place> {
-        let (source, nr) = at;
+        let Place { source, nr } = at;
         let map = self.of(source);
         let line = nr.index();
         let followed = map.plain.get(line)?.is_some();
         let gone = map.gone.get(line) == Some(&true);
         let now = self.place(at);
-        let free = map.taken.get(now.1.index()) != Some(&true);
+        let free = map.taken.get(now.nr.index()) != Some(&true);
         (!gone && (followed || free)).then_some(now)
     }
 
@@ -424,9 +431,12 @@ impl Remap {
     /// (the first line when there is none). A changed line is thereby
     /// the first line at its old place.
     pub(crate) fn place(&self, at: Place) -> Place {
-        let (source, nr) = at;
+        let Place { source, nr } = at;
         let index = self.of(source).place(nr.index());
-        (source, Nr::from_index(index).unwrap_or(nr))
+        Place {
+            source,
+            nr: Nr::from_index(index).unwrap_or(nr),
+        }
     }
 }
 
@@ -440,8 +450,10 @@ fn twinned(
 ) -> bool {
     let texts: HashSet<&[u8]> = follow
         .iter()
-        .filter(|p| p.0 == source && recorded.get(p.1.index()) != Some(&true))
-        .filter_map(|p| old.lines.get(p.1.index()).map(Line::raw))
+        .filter(|p| {
+            p.source == source && recorded.get(p.nr.index()) != Some(&true)
+        })
+        .filter_map(|p| old.lines.get(p.nr.index()).map(Line::raw))
         .collect();
     old.lines.iter().filter(|l| texts.contains(l.raw())).count() > texts.len()
 }

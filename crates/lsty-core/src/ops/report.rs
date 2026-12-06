@@ -1,6 +1,11 @@
 //! `report`: archive, then log how many tasks the two files hold.
 
-use super::{env::Env, result::Outcome, run::run, tx::Tx};
+use super::{
+    env::Env,
+    result::Outcome,
+    run::run,
+    tx::{LogFile, Tx},
+};
 use crate::{
     discover::report_file,
     errs::{Result, Source},
@@ -23,21 +28,22 @@ pub fn report(env: &Env<'_>) -> Result<Outcome> {
         let counts =
             format!("{} {}", tasks(tx, Source::Todo), tasks(tx, Source::Done));
         let path = report_file(env.found)?;
-        let (mut log, mode) = fsio::read(&path)?;
-        let last = last_line(&log);
+        let mut file = fsio::read(&path)?;
+        let last = last_line(&file.data);
         if last.split_once(' ').is_some_and(|(_, seen)| seen == counts) {
             let line = last.to_owned();
             tx.say(line);
             return Ok(());
         }
         let line = format!("{} {counts}", env.clock.local_stamp());
+        let log = &mut file.data;
         if !log.is_empty() && !log.ends_with(b"\n") {
             log.push(b'\n');
         }
         log.extend_from_slice(line.as_bytes());
         log.push(b'\n');
         tx.say(line);
-        tx.log = Some((path, log, mode));
+        tx.log = Some(LogFile { path, file });
         Ok(())
     })
 }

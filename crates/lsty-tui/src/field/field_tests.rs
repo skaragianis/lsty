@@ -11,6 +11,10 @@ use crate::{
     wrap::Cell,
 };
 
+/// A flag, a skin tone and a family between two letters, then a letter
+/// with an accent: 1, 2, 2, 5, 1 and 2 characters.
+const CLUSTERS: &str = "a\u{1F1E7}\u{1F1EC}\u{1F44D}\u{1F3FD}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}be\u{301}";
+
 const E: &str = "(A) 2026-09-20 Call client +work id:c1 due:2026-10-01";
 
 /// What a row of the editing table does to the field.
@@ -21,6 +25,8 @@ enum Do {
     Act(Action),
     Paste(&'static str),
     Type(char),
+    /// A click at the position.
+    Put(usize),
 }
 
 fn apply(field: &mut Field, what: Do) {
@@ -30,6 +36,7 @@ fn apply(field: &mut Field, what: Do) {
         Do::Act(action) => field.act(action),
         Do::Paste(text) => field.paste(text),
         Do::Type(c) => field.typed(Stroke::char(c)),
+        Do::Put(at) => field.put_cursor(at),
     }
 }
 
@@ -444,6 +451,105 @@ const ROWS: &[Row] = &[
         2,
     ),
     (
+        "left steps over a family",
+        CLUSTERS,
+        10,
+        Do::Act(Action::CursorLeft),
+        1,
+        CLUSTERS,
+        5,
+    ),
+    (
+        "left steps over a skin tone",
+        CLUSTERS,
+        5,
+        Do::Act(Action::CursorLeft),
+        1,
+        CLUSTERS,
+        3,
+    ),
+    (
+        "left steps over a flag",
+        CLUSTERS,
+        3,
+        Do::Act(Action::CursorLeft),
+        1,
+        CLUSTERS,
+        1,
+    ),
+    (
+        "right steps over a flag",
+        CLUSTERS,
+        1,
+        Do::Act(Action::CursorRight),
+        1,
+        CLUSTERS,
+        3,
+    ),
+    (
+        "right steps over a family",
+        CLUSTERS,
+        5,
+        Do::Act(Action::CursorRight),
+        1,
+        CLUSTERS,
+        10,
+    ),
+    (
+        "backspace takes a flag",
+        CLUSTERS,
+        3,
+        Do::Backspace,
+        1,
+        "a\u{1F44D}\u{1F3FD}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}be\u{301}",
+        1,
+    ),
+    (
+        "delete takes a skin tone",
+        CLUSTERS,
+        3,
+        Do::Delete,
+        1,
+        "a\u{1F1E7}\u{1F1EC}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}be\u{301}",
+        3,
+    ),
+    (
+        "backspace takes a family",
+        CLUSTERS,
+        10,
+        Do::Backspace,
+        1,
+        "a\u{1F1E7}\u{1F1EC}\u{1F44D}\u{1F3FD}be\u{301}",
+        5,
+    ),
+    (
+        "a click inside a flag rests before it",
+        CLUSTERS,
+        0,
+        Do::Put(2),
+        1,
+        CLUSTERS,
+        1,
+    ),
+    (
+        "backspace takes a letter and its accent",
+        CLUSTERS,
+        13,
+        Do::Backspace,
+        1,
+        "a\u{1F1E7}\u{1F1EC}\u{1F44D}\u{1F3FD}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}b",
+        11,
+    ),
+    (
+        "a word motion does not rest between a space and its mark",
+        "ab \u{301}cd",
+        6,
+        Do::Act(Action::WordBack),
+        1,
+        "ab \u{301}cd",
+        2,
+    ),
+    (
         "delete at the end changes nothing",
         "abc",
         3,
@@ -594,6 +700,13 @@ const WRAPS: &[Wrap] = &[
         (1, 4),
     ),
     ("a combining mark stays", "abcd\u{301}", 5, 1, (0, 4)),
+    (
+        "a cluster takes the cells it is drawn in",
+        "a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{1F44D}\u{1F3FD}\u{1F1EB}\u{1F1F7}b",
+        20,
+        1,
+        (0, 8),
+    ),
     (
         "a space after a word as wide as the row starts the next",
         "abcdef gh",

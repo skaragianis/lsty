@@ -168,7 +168,7 @@ fn say(text: &str) -> io::Result<()> {
 }
 
 fn bump(path: &Path) -> errs::Result<()> {
-    let (data, mode) = fsio::read(path)?;
+    let fsio::Fetched { data, mode } = fsio::read(path)?;
     let n: u64 = String::from_utf8_lossy(&data).trim().parse().unwrap_or(0);
     let next = format!("{}\n", n + 1);
     fsio::write(fsio::Kept { path, mode }, next.as_bytes(), &fsio::OsHooks)
