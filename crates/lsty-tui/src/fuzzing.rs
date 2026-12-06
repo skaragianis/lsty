@@ -262,8 +262,8 @@ impl Side {
 
     /// The lines of the done file that carry the `id:` of a move `said`
     /// finished: the copy an interrupted move left there, which finishing it
-    /// writes over. After, no more lines carry it than the lines the key
-    /// acted on (`seen`) did.
+    /// writes over. After, no more lines carry each id than the lines the key
+    /// acted on (`seen`) did, or than carried it before.
     fn finished(
         &self,
         said: Option<&str>,
@@ -271,14 +271,13 @@ impl Side {
         seen: &[(usize, usize)],
     ) -> Vec<(usize, usize)> {
         let ids = after(said, "finished an interrupted move of ");
-        let carries = |l: &[u8]| {
-            l.split(|b| *b == b' ')
-                .any(|w| ids.iter().any(|i| i.as_bytes() == w))
+        let carries = |l: &[u8], id: &str| {
+            l.split(|b| *b == b' ').any(|w| w == id.as_bytes())
         };
-        let done = |files: &Files| -> Vec<(usize, usize)> {
+        let done = |files: &Files, id: &str| -> Vec<(usize, usize)> {
             let lines = files[1].split(|b| *b == b'\n').enumerate();
             lines
-                .filter(|(_, l)| carries(l))
+                .filter(|(_, l)| carries(l, id))
                 .map(|(at, _)| (1, at))
                 .collect()
         };
@@ -288,13 +287,17 @@ impl Side {
                 .nth(*at)
                 .unwrap_or_default()
         };
-        let acted = seen.iter().filter(|at| carries(line(at))).count();
-        let twins = done(&self.files());
-        assert!(
-            twins.len() <= acted.max(1),
-            "{said:?} left a twin: {twins:?}"
-        );
-        done(before)
+        let mut had = Vec::new();
+        for id in &ids {
+            let acted = seen.iter().filter(|at| carries(line(at), id)).count();
+            let (twins, before) = (done(&self.files(), id), done(before, id));
+            assert!(
+                twins.len() <= acted.max(before.len()).max(1),
+                "{said:?} left a twin of {id}: {twins:?}"
+            );
+            had.extend(before);
+        }
+        had
     }
 
     /// Where the line `at` (a file and a line) of the files the list shows
