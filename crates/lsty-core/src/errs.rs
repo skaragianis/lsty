@@ -12,7 +12,9 @@ mod quote_table;
 mod said;
 
 pub use quote::{quote, shown};
-pub use said::{MOVED_BACK, MOVED_TO, Msg, Name, Part, Place, unplaced};
+pub use said::{
+    FINISHED_MOVE, MOVED_BACK, MOVED_TO, Msg, Name, Part, Place, unplaced,
+};
 
 #[cfg(test)]
 mod quote_tests;
