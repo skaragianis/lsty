@@ -5,7 +5,10 @@ use super::{
     test_util::{Dir, folder, parts, said, snapshot},
     untag,
 };
-use crate::errs::{Code, Result};
+use crate::{
+    errs::{Code, Result},
+    list::{Snapshot, TaskId},
+};
 
 const STAMP: &str =
     "the text would start with a stamp-like word; reword it first";
@@ -77,6 +80,9 @@ struct Case {
     refs: &'static str,
     op: Op,
     auto_archive: bool,
+    /// The passed copy and its open twin read the same after the call, so
+    /// the first lines of the targets are the ones passed over.
+    twin: bool,
     want: &'static str,
     want_done: &'static str,
     msgs: &'static [&'static str],
@@ -92,20 +98,47 @@ const BASE: Case = Case {
     refs: "1",
     op: Op::Wontdo(Toggle::Config),
     auto_archive: false,
+    twin: false,
     want: "",
     want_done: "",
     msgs: &[],
     refused: None,
 };
 
-/// The tasks passed over leave both lists, and their messages.
+/// The tasks passed over leave both lists, and their messages: those the
+/// call left as they were, and no other.
 fn passes_leave(got: &mut Outcome, case: &Case) {
-    let (before, tasks) = (got.before().len(), got.tasks().len());
-    let passes = got.take_passes().len();
+    let line = |snap: &Snapshot, id| {
+        snap.task(id).map(|t| snap.line(t).raw().to_vec())
+    };
+    let (before, tasks) = (got.before().to_vec(), got.tasks().to_vec());
+    let passed = |m: &&&str| m.contains(" already ");
+    let count = case.msgs.iter().filter(passed).count();
+    let mut gone: Vec<bool> = (before.iter().zip(&tasks))
+        .map(|(&b, &t)| line(got.read(), b) == line(got.after(), t))
+        .collect();
+    if case.twin {
+        gone = (0..before.len()).map(|i| i < count).collect();
+    }
+    let left = |ids: &[TaskId]| -> Vec<TaskId> {
+        let at = |i: usize| gone.get(i) != Some(&true);
+        (ids.iter().enumerate())
+            .filter_map(|(i, id)| at(i).then_some(*id))
+            .collect()
+    };
     let name = case.name;
-    assert_eq!(got.before().len(), before - passes, "{name}");
-    assert_eq!(got.tasks().len(), tasks - passes, "{name}");
-    assert_eq!(got.messages().len(), case.msgs.len() - passes, "{name}");
+    assert_eq!(got.take_passes().len(), count, "{name}");
+    assert_eq!(got.before(), left(&before), "{name}");
+    assert_eq!(got.tasks(), left(&tasks), "{name}");
+    let kept = case.msgs.iter().filter(|m| !m.contains(" already "));
+    let kept: Vec<_> = kept.copied().collect();
+    assert_eq!(got.messages(), said(&kept), "{name}");
+    // What it reports are the lines that remain, not the ones it took out.
+    let lines = got.messages();
+    for at in got.reports() {
+        let text = String::from_utf8_lossy(&lines[*at]);
+        assert!(!text.contains(" already "), "{name}: {text}");
+    }
 }
 
 fn check(case: &Case) {
@@ -124,6 +157,16 @@ fn check(case: &Case) {
     }
     let mut got = got.expect(name);
     assert_eq!(got.messages(), said(case.msgs), "{name}");
+    // The count may come before the passes are taken out, as after.
+    let mut other = folder(case.todo, Some(case.done));
+    other.config.auto_archive = case.auto_archive;
+    let mut env = other.env();
+    env.actor = Actor::named(case.actor).expect("actor");
+    let mut again = call(&env, &other, case.refs, case.op).expect(name);
+    again.count("N".to_owned());
+    again.take_passes();
+    assert_eq!(again.messages().first(), said(&["N"]).first(), "{name}");
+    assert!(again.reports().iter().all(|at| *at == 0), "{name}");
     passes_leave(&mut got, case);
     assert_eq!(dir.todo(), case.want, "{name}");
     assert_eq!(dir.done(), case.want_done, "{name}");
@@ -253,14 +296,16 @@ const ALREADY: &[Case] = &[
     },
     Case {
         name: "due passes a finished task over and dates the open one",
-        todo: "x 2026-09-28 A\nB\nx 2026-09-28 C wontdo:true\n",
-        refs: "1,2,3",
+        todo: "x 2026-09-28 A\nB\nx 2026-09-28 C wontdo:true\nD\n",
+        refs: "1,2,3,4",
         op: Op::Due,
-        want: "x 2026-09-28 A\nB due:2026-10-02\nx 2026-09-28 C wontdo:true\n",
+        want: "x 2026-09-28 A\nB due:2026-10-02\n\
+               x 2026-09-28 C wontdo:true\nD due:2026-10-02\n",
         msgs: &[
             "1 is already done",
             "2 due 2026-10-02",
             "3 is already won't do; use lsty reopen 3 first",
+            "4 due 2026-10-02",
         ],
         ..BASE
     },
@@ -291,6 +336,24 @@ const ALREADY: &[Case] = &[
 ];
 
 const DONE_FILE: &[Case] = &[
+    Case {
+        name: "a copy passed over keeps its place when its open twin goes over it",
+        todo: "A id:a\n",
+        done: "x 2026-09-28 A id:a\n",
+        refs: "done:1,1",
+        op: Op::Do,
+        auto_archive: true,
+        twin: true,
+        want: "\n",
+        want_done: "x 2026-09-29 A id:a\n",
+        msgs: &[
+            "done:1 is already done",
+            "1 done: A",
+            "archived to done.txt as done:1",
+            "finished an interrupted move of id:a",
+        ],
+        ..BASE
+    },
     Case {
         name: "an open line of the done file is completed",
         done: "A\n",
