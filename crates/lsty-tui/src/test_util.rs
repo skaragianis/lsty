@@ -19,7 +19,7 @@ use lsty_core::{
     keys::{self, Action, Keymap, Stroke, parse_keys},
     list::{Params, Snapshot},
     lock,
-    ops::{self, ClaimOpts, DoOpts, IdSource, Outcome, PriPair, Target},
+    ops::{self, IdSource, Outcome},
     theme::{self, Profile, Theme},
     todotxt::File,
 };
@@ -31,7 +31,7 @@ use tempfile::TempDir;
 
 use crate::{
     Deps, Start,
-    actions::{Chosen, stepped},
+    actions::Chosen,
     hints::dim,
     live::Load,
     model::Model,
@@ -462,46 +462,39 @@ pub(crate) fn settled(model: &mut Model, notation: &str) {
 
 pub(crate) type Ran = errs::Result<(Outcome, Clock)>;
 
-/// Runs `command` through the operations over `tasks` of `model`.
+/// Runs `command` over `tasks` of `model`, as a press does.
 pub(crate) fn named(model: &Model, command: Command, tasks: &[Chosen]) -> Ran {
-    let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
-    let claim = ClaimOpts::default();
-    let wontdo = DoOpts {
-        wontdo: true,
-        ..DoOpts::default()
+    model.attempt(|env| model.perform(env, command, tasks))
+}
+
+/// What a press says of the tasks it passed over, the `lines` of them: a
+/// count for each reason, none when it passed over none or cannot.
+pub(crate) fn already_tail(
+    command: Command,
+    lines: &[&str],
+) -> Option<String> {
+    let (splits, rest) = match command {
+        Command::Do | Command::Wontdo => (true, "already done"),
+        Command::Due => (true, "already due"),
+        Command::Start => (false, "already underway"),
+        Command::Stop => (false, "not underway"),
+        Command::Reopen | Command::Delete | Command::Step { .. } => {
+            return None;
+        }
     };
-    model.attempt(|env| match command {
-        Command::Do => ops::finish(env, &targets, DoOpts::default()),
-        Command::Wontdo => ops::finish(env, &targets, wontdo),
-        Command::Start => ops::start(env, &targets, ClaimOpts::default()),
-        Command::Stop => ops::stop(env, &targets, claim),
-        Command::Due => {
-            let aimed: Vec<_> = tasks
-                .iter()
-                .filter(|t| t.changed_by(command))
-                .map(Chosen::target)
-                .collect();
-            ops::due(env, &aimed, &model.clock.today().to_string())
-        }
-        Command::Reopen => ops::reopen(env, &targets, claim),
-        Command::Delete => ops::del(env, &targets, claim),
-        Command::Step { forward } => {
-            let last = model.deps.config.priority_range;
-            let pairs: Vec<PriPair> = model
-                .rows_of(targets.len())
-                .iter()
-                .filter_map(|row| model.snap.task(row.id))
-                .zip(&targets)
-                .map(|(task, target)| PriPair {
-                    target: target.clone(),
-                    priority: stepped(
-                        model.snap.line(task).effective_priority(),
-                        last,
-                        forward,
-                    ),
-                })
-                .collect();
-            ops::pri(env, &pairs)
-        }
-    })
+    // `x`, `T` and `gD` call a done task done, a won't do task so.
+    let count = |wont: bool| {
+        let is =
+            |l: &&&str| l.starts_with("x ") && l.contains("wontdo") == wont;
+        lines.iter().filter(is).count() * usize::from(splits)
+    };
+    let (done, wont) = (count(false), count(true));
+    let part = |(n, w): (usize, &str)| match n {
+        0 => String::new(),
+        n => format!("; {} {w}", ops::counted(n, "task")),
+    };
+    let tail = part((done, "already done"))
+        + &part((wont, "already won't do"))
+        + &part((lines.len() - done - wont, rest));
+    (!lines.is_empty()).then_some(tail)
 }
