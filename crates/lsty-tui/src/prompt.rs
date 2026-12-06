@@ -103,7 +103,7 @@ impl Completion {
         self.at = ring(self.at, by, self.cands.len() + 1);
         let word = self.chosen().unwrap_or(self.typed.as_str());
         field.replace(self.from, self.to, word);
-        self.to = field.cursor;
+        self.to = self.from + word.chars().count();
     }
 
     /// Puts back the word and the cursor as they were typed.

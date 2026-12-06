@@ -11,7 +11,7 @@ use lsty_core::{
     todotxt::is_gap,
 };
 
-use crate::text::width_of;
+use crate::text::{edges, snap, width_of};
 
 /// Feeds `fed` to the prompt of a filter while it is open: the typed text,
 /// then the action. `Execute` closes the prompt and makes its text the
@@ -91,7 +91,7 @@ impl Field {
             floor,
             ..Self::new(text)
         };
-        field.rest_at(cursor);
+        field.cursor = field.rest(cursor);
         field
     }
 
@@ -125,19 +125,18 @@ impl Field {
         self.ro.iter().find(|r| r.start < at && at < r.end).cloned()
     }
 
-    /// Puts the cursor at `at`, or at the nearest place after it where
-    /// it may rest, and never before the floor.
-    fn rest_at(&mut self, at: usize) {
-        let mut cursor = at.min(self.text.len());
-        if let Some(r) = self.within(cursor) {
-            cursor = r.end;
-        }
-        self.cursor = cursor.max(self.floor);
+    /// The places where the cursor may rest: the edges of the grapheme
+    /// clusters, not before the floor and not inside a read-only range.
+    pub(crate) fn rests(&self) -> Vec<usize> {
+        let mut at = edges(&self.text());
+        at.retain(|&e| e >= self.floor && self.within(e).is_none());
+        at
     }
 
-    /// Whether the cursor may rest at `at`.
-    pub(crate) fn valid(&self, at: usize) -> bool {
-        at >= self.floor && self.within(at).is_none()
+    /// The nearest place at or after `at` where the cursor may rest.
+    fn rest(&self, at: usize) -> usize {
+        let end = self.text.len();
+        self.rests().into_iter().find(|&e| e >= at).unwrap_or(end)
     }
 
     /// The position where the cursor can rest that is nearest to the
@@ -151,13 +150,10 @@ impl Field {
                 cell.row == row && cell.col <= col
             })
             .unwrap_or(0);
-        let mut best = self.floor;
-        for p in 0..=self.text.len() {
-            if self.valid(p) && p.abs_diff(raw) < best.abs_diff(raw) {
-                best = p;
-            }
-        }
-        best
+        self.rests()
+            .into_iter()
+            .min_by_key(|p| p.abs_diff(raw))
+            .unwrap_or(self.text.len())
     }
 
     /// Where the editable text around the cursor begins.
@@ -206,8 +202,9 @@ impl Field {
     }
 
     /// Puts `c` at the cursor, with a space between it and a read-only
-    /// token that it would otherwise join.
-    pub(crate) fn insert(&mut self, c: char) {
+    /// token that it would otherwise join. The cursor may be left inside
+    /// a cluster that `c` joined; the caller rests it.
+    fn insert(&mut self, c: char) {
         if is_sep(c) {
             self.put(c);
             return;
@@ -243,54 +240,75 @@ impl Field {
     /// Deletes the characters from `from` up to `to`, keeping one space
     /// where the removal would join text to a read-only token.
     pub(crate) fn cut(&mut self, from: usize, to: usize) {
+        let from = from.max(self.edit_start());
+        let to = to.min(self.edit_end());
+        if from >= to {
+            return;
+        }
         self.replace(from, to, "");
-        let at = self.cursor;
-        if self.glued_at(at) {
-            self.text.insert(at, ' ');
-            self.shift(at, 1, 0);
+        // Where the text met, which may now be inside a cluster.
+        if self.glued_at(from) {
+            self.text.insert(from, ' ');
+            self.shift(from, 1, 0);
+            self.cursor = self.rest(from);
         }
     }
 
+    /// The place of the cluster before `at`, which is past the start.
+    fn before(&self, at: usize) -> usize {
+        snap(&self.text(), at - 1)
+    }
+
+    /// The place after the cluster at `at`, which is the end at the end.
+    fn after(&self, at: usize) -> usize {
+        let end = self.text.len();
+        edges(&self.text())
+            .into_iter()
+            .find(|&e| e > at)
+            .unwrap_or(end)
+    }
+
+    /// Puts the cursor at the start of the cluster `at` is in, or where
+    /// it may rest after that.
+    pub(crate) fn put_cursor(&mut self, at: usize) {
+        self.cursor = self.rest(snap(&self.text(), at));
+    }
+
     fn backspace(&mut self) {
-        let Some(from) = self.cursor.checked_sub(1) else {
-            return;
-        };
-        if self.is_locked(from) {
+        let at = self.cursor;
+        if at == 0 {
             return;
         }
         let before = self.text.len();
-        self.cut(from, self.cursor);
-        if self.text.len() == before && self.joins(from + 1) {
-            self.cursor = from + 1;
+        self.cut(self.before(at), at);
+        if self.text.len() == before && self.joins(at) {
+            self.cursor = at;
         }
     }
 
     fn delete(&mut self) {
-        if !self.is_locked(self.cursor) {
-            self.cut(self.cursor, self.cursor + 1);
-        }
+        self.cut(self.cursor, self.after(self.cursor));
     }
 
     /// The cursor one place to the left, over a read-only token as over
     /// one character.
     fn left(&mut self) {
-        let Some(mut to) = self.cursor.checked_sub(1) else {
+        if self.cursor == 0 {
             return;
-        };
+        }
+        let mut to = self.before(self.cursor);
         if let Some(r) = self.within(to) {
             to = r.start;
         }
-        if to >= self.floor {
-            self.cursor = to;
-        }
+        self.cursor = to;
     }
 
     /// The cursor one place to the right, likewise.
     fn right(&mut self) {
-        let mut to = self.cursor + 1;
-        if to > self.text.len() {
+        if self.cursor >= self.text.len() {
             return;
         }
+        let mut to = self.after(self.cursor);
         if let Some(r) = self.within(to) {
             to = r.end;
         }
@@ -306,7 +324,7 @@ impl Field {
         while at > limit && !self.space_before(at) {
             at -= 1;
         }
-        at
+        snap(&self.text(), at).max(limit)
     }
 
     /// Where the word after the cursor ends, not after `limit`.
@@ -333,6 +351,7 @@ impl Field {
             Key::Named(Named::Del) => self.delete(),
             Key::Char(_) | Key::Named(_) => {}
         }
+        self.cursor = self.rest(self.cursor);
     }
 
     /// Puts pasted text in, with every line break and tab as a space.
@@ -346,6 +365,7 @@ impl Field {
                 self.insert(c);
             }
         }
+        self.cursor = self.rest(self.cursor);
     }
 
     /// Does an editing action of the command table. Others change
@@ -359,11 +379,11 @@ impl Field {
         match action {
             Action::CursorLeft => self.left(),
             Action::CursorRight => self.right(),
-            Action::WordBack => self.cursor = self.word_back(self.floor),
+            Action::WordBack => self.cursor = self.word_back(0),
             Action::WordForward => {
                 self.cursor = self.word_forward(self.text.len());
             }
-            Action::LineStart => self.cursor = self.floor,
+            Action::LineStart => self.cursor = 0,
             Action::LineEnd => self.cursor = self.text.len(),
             Action::DeleteChar => self.delete(),
             Action::DeleteWordBack => {
@@ -376,6 +396,7 @@ impl Field {
             Action::DeleteToEnd => self.cut(self.cursor, self.edit_end()),
             _ => {}
         }
+        self.cursor = self.rest(self.cursor);
     }
 
     /// Whether `action` would change the text or move the cursor.
@@ -426,7 +447,7 @@ impl Field {
             }
             end = start - 1;
         }
-        self.cursor = cursor.min(self.text.len());
+        self.cursor = self.rest(cursor.min(self.text.len()));
     }
 
     /// Puts `to` in place of the word from `start` to `end` when it
@@ -469,7 +490,7 @@ impl Field {
         let end = from + word.len();
         self.text.splice(from..to, word);
         self.shift(to, end - from, to - from);
-        self.cursor = end;
+        self.cursor = self.rest(end);
     }
 }
 
