@@ -310,7 +310,7 @@ const fn stop(s: &Summary) -> Answer {
     }
 }
 
-/// `T`: any open task, `lsty do --wontdo`.
+/// `T`: any open task, `lsty wontdo`.
 const fn wontdo(s: &Summary) -> Answer {
     if s.todo + s.doing > 0 {
         Answer::Resolved(Command::Wontdo)
