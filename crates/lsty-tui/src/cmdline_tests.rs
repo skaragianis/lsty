@@ -611,7 +611,7 @@ fn numbered() -> (tempfile::TempDir, Model) {
 }
 
 fn cursor_nr(model: &Model) -> Option<u32> {
-    model.cursor_place().map(|(_, nr)| nr.get())
+    model.cursor_place().map(|at| at.nr.get())
 }
 
 // `:N` goes to place N of the list as drawn, as `NG` does: the rows are

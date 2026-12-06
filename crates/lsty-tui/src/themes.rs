@@ -51,7 +51,10 @@ const MIN_INNER: usize = 24;
 /// The key of the theme in the config file.
 const KEY: &str = "theme";
 /// A key of the config file and the TOML text of its new value.
-pub(crate) type Edit<'a> = (&'a str, String);
+pub(crate) struct Edit<'a> {
+    pub(crate) key: &'a str,
+    pub(crate) value: String,
+}
 
 /// The themes to choose from, the filter on them and the theme to go
 /// back to.
@@ -359,7 +362,10 @@ impl Model {
         self.choosing = None;
         self.previewed = None;
         self.deps.config.theme.clone_from(&name);
-        match self.save_config(&[(KEY, quoted(&name))]) {
+        match self.save_config(&[Edit {
+            key: KEY,
+            value: quoted(&name),
+        }]) {
             None => self.message.say(format!("theme {name} for this session")),
             Some(Ok(path)) => {
                 self.message.say(format!("theme {name} saved to {path}"));
@@ -483,7 +489,7 @@ fn edited(
     let shown = lossy_path(path);
     let text =
         String::from_utf8(data).map_err(|_| format!("{shown}: not UTF-8"))?;
-    edits.iter().try_fold(text, |text, (key, value)| {
+    edits.iter().try_fold(text, |text, Edit { key, value }| {
         with_option(&text, key, value).map_err(|why| match why {
             Unset::NotToml => format!("{shown}: not valid TOML"),
             Unset::Table => {

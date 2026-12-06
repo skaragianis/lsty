@@ -185,7 +185,10 @@ fn a_task_is_paired_after_an_outside_edit() {
         let place = at(Source::Todo, before);
         let name = format!("{old:?} to {new:?}, line {before}");
         let to = match went {
-            Went::To(j) => Nr::from_index(j).map(|nr| (Source::Todo, nr)),
+            Went::To(j) => Nr::from_index(j).map(|nr| Place {
+                source: Source::Todo,
+                nr,
+            }),
             Went::Near(_) | Went::Gone | Went::Unknown => None,
         };
         assert_eq!(moves.follow(place), to, "{name}");
@@ -314,7 +317,7 @@ fn through_move(follow: &[Place]) -> Vec<Place> {
 #[test]
 fn a_followed_twin_is_paired_by_the_full_diff() {
     let nrs =
-        |at: Vec<Place>| at.iter().map(|p| p.1.get()).collect::<Vec<_>>();
+        |at: Vec<Place>| at.iter().map(|p| p.nr.get()).collect::<Vec<_>>();
     // Lines of unique text go the same way by either diff, and following
     // one keeps the quick diff: the twin pairs with the one that stayed.
     assert_eq!(nrs(through_move(&[at(Source::Todo, 1)])), [1, 4, 2, 3]);

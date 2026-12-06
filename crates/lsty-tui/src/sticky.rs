@@ -80,7 +80,15 @@ impl Sticky {
             };
             next.held.insert(now, fresh);
             if let Some(&was) = self.origin.get(&at) {
-                next.origin.insert(now, moved.place((Source::Todo, was)).1);
+                next.origin.insert(
+                    now,
+                    moved
+                        .place(Place {
+                            source: Source::Todo,
+                            nr: was,
+                        })
+                        .nr,
+                );
             }
         }
         *self = next;
@@ -124,7 +132,7 @@ impl Model {
             touched
                 .iter()
                 .filter(|t| {
-                    let task = self.snap.at(t.now.0, t.now.1);
+                    let task = self.snap.at(t.now.source, t.now.nr);
                     task.is_some_and(|task| !scope.holds(&self.snap, task))
                 })
                 .collect()
@@ -133,10 +141,10 @@ impl Model {
             let at = line.now;
             self.sticky.hold(at);
             if let Some(was) = line.was
-                && at.0 == Source::Done
-                && was.0 == Source::Todo
+                && at.source == Source::Done
+                && was.source == Source::Todo
             {
-                self.sticky.origin.insert(at, moved.place(was).1);
+                self.sticky.origin.insert(at, moved.place(was).nr);
             }
         }
     }
@@ -197,10 +205,10 @@ impl Model {
     /// sticky, where it stood in the todo file.
     pub(crate) fn drawn_cursor(&self) -> Option<Place> {
         self.cursor_place().map(|at| {
-            self.sticky
-                .origin
-                .get(&at)
-                .map_or(at, |&nr| (Source::Todo, nr))
+            self.sticky.origin.get(&at).map_or(at, |&nr| Place {
+                source: Source::Todo,
+                nr,
+            })
         })
     }
 

@@ -613,7 +613,11 @@ fn laid(text: &str, widths: (usize, usize), rows: usize) -> Vec<String> {
         &Line::parse(text.as_bytes()),
         (None, Parts::default()),
         inline,
-        Shape { widths, rows },
+        Shape {
+            first: widths.0,
+            later: widths.1,
+            rows,
+        },
     )
     .iter()
     .map(|row| row.iter().map(|s| s.text.as_ref()).collect())
@@ -778,7 +782,8 @@ fn the_tags_that_follow_the_ellipsis_keep_their_style() {
             (None, Parts::default()),
             inline,
             Shape {
-                widths,
+                first: widths.0,
+                later: widths.1,
                 rows: MAX_ROWS,
             },
         );
@@ -802,7 +807,8 @@ fn a_muted_task_keeps_its_slot_on_the_last_row() {
             (Some(Slot::Muted), Parts::default()),
             inline,
             Shape {
-                widths: (12, 12),
+                first: 12,
+                later: 12,
                 rows: MAX_ROWS,
             },
         );

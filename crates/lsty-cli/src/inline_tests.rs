@@ -5,7 +5,7 @@ use lsty_core::{
     config::Config,
     dates::Clock,
     discover::{self, Found, Input},
-    errs::{Code, Nr, Source, lossy},
+    errs::{At, Code, Nr, Source, lossy},
     ops::{self, Actor, Target},
 };
 use tempfile::TempDir;
@@ -184,7 +184,15 @@ fn a_write_hands_back_its_outcome_and_a_read_its_lines() {
 fn placed(lines: &[u32]) -> Places {
     let nrs = lines.iter().filter_map(|n| Nr::new(*n));
     nrs.zip(1..)
-        .map(|(nr, place)| ((Source::Todo, nr), place))
+        .map(|(nr, place)| {
+            (
+                At {
+                    source: Source::Todo,
+                    nr,
+                },
+                place,
+            )
+        })
         .collect()
 }
 

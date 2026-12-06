@@ -11,7 +11,7 @@ use lsty_core::{
 use crate::{
     columns::Layout,
     model::Model,
-    rows::{Inline, Row, Shape, text_spans},
+    rows::{Inline, Row, Shape, Wrapped, text_spans},
     sizes::Sizes,
     text::{ELLIPSIS, Span, cut, fit},
     wrap::wrap_words,
@@ -92,7 +92,8 @@ impl Model {
             model: self,
             lead: 1 + lead + indent,
             shape: Shape {
-                widths: (layout.text, layout.text.saturating_sub(indent)),
+                first: layout.text,
+                later: layout.text.saturating_sub(indent),
                 rows: self.list_rows(),
             },
         }
@@ -161,7 +162,7 @@ impl Tall<'_> {
         let Some(row) = self.model.rows.get(i) else {
             return 1;
         };
-        if row.text_width <= self.shape.widths.0 {
+        if row.text_width <= self.shape.first {
             return 1;
         }
         self.lines(i).len()
@@ -175,10 +176,13 @@ impl Tall<'_> {
         };
         let mut kept = row.lines.borrow_mut();
         match &*kept {
-            Some((was, lines)) if *was == self.shape => Rc::clone(lines),
+            Some(w) if w.shape == self.shape => Rc::clone(&w.rows),
             Some(_) | None => {
                 let lines = Rc::new(self.wrap(i, self.shape));
-                *kept = Some((self.shape, Rc::clone(&lines)));
+                *kept = Some(Wrapped {
+                    shape: self.shape,
+                    rows: Rc::clone(&lines),
+                });
                 lines
             }
         }
@@ -212,7 +216,7 @@ impl Tall<'_> {
     /// The rows task `i`, shown as `row`, needs for its whole text, up to
     /// the rows of `cap`; worked out once for a shape.
     fn need(&self, i: usize, row: &Row, cap: Shape) -> usize {
-        if row.text_width <= self.shape.widths.0 {
+        if row.text_width <= self.shape.first {
             return 1;
         }
         match row.need.get() {

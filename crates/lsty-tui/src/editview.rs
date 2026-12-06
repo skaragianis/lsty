@@ -42,7 +42,7 @@ impl Model {
         }
         let spot = draft.at;
         match spot.and_then(|at| self.row_at(at)) {
-            None => self.row_beyond(spot.map(|(_, nr)| nr)),
+            None => self.row_beyond(spot.map(|at| at.nr)),
             Some(i) if draft.below() => i + 1,
             Some(i) => i,
         }

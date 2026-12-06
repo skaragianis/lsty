@@ -6,7 +6,7 @@ use lsty_core::{
 };
 use ratatui::{buffer::Buffer, layout::Rect};
 
-use super::{Unset, with_option, write_options};
+use super::{Edit as Set, Unset, with_option, write_options};
 use crate::{
     deps::Deps,
     model::Model,
@@ -23,7 +23,11 @@ fn with_theme(text: &str, name: &str) -> Result<String, Unset> {
 }
 
 fn write_theme(path: &Path, name: &str) -> Result<(), String> {
-    write_options(path, &[("theme", quoted(name))])
+    let edit = Set {
+        key: "theme",
+        value: quoted(name),
+    };
+    write_options(path, &[edit])
 }
 
 /// A config file and what it reads once `theme` is set to `nord`.

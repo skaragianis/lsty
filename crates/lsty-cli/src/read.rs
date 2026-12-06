@@ -6,7 +6,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{Result, Source, lossy, unplaced},
+    errs::{At, Result, Source, lossy, unplaced},
     list::{Snapshot, SortField, Task},
     ops::counted,
     query::{Category, Context, Query},
@@ -36,7 +36,10 @@ pub(crate) struct Numbers {
 impl Numbers {
     /// The number of `task`.
     pub(crate) fn of(&self, snap: &Snapshot, task: &Task) -> String {
-        let place = self.places.get(&(task.source(), task.nr()));
+        let place = self.places.get(&At {
+            source: task.source(),
+            nr: task.nr(),
+        });
         place_name(place.copied().filter(|_| self.same), snap, task)
     }
 }

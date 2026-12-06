@@ -5,7 +5,7 @@
 use std::{collections::HashMap, io::BufRead, path::Path};
 
 use lsty_core::{
-    errs::{Code, Error, Field, Nr, Result, Source, quote},
+    errs::{At, Code, Error, Field, Result, quote},
     ops::{self, Actor, Outcome, Target},
 };
 
@@ -35,7 +35,7 @@ const REFUSED: [Opt; 11] = [
 
 /// The place each task a caller shows has in its list, by its line: what
 /// its numbers mean, in place of file lines.
-pub type Places = HashMap<(Source, Nr), usize>;
+pub type Places = HashMap<At, usize>;
 
 /// What the caller shows.
 #[derive(Debug, Default)]
