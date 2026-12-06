@@ -134,6 +134,20 @@ pub const MOVED_BACK: &[u8] = b" moved back from ";
 /// What a message that says a retry finished an interrupted move starts
 /// with; the task's `id:` follows.
 pub const FINISHED_MOVE: &[u8] = b"finished an interrupted move of ";
+/// What a message that says dependents were linked again starts with; the
+/// lines follow.
+pub const RELINKED: &[u8] = b"relinked ";
+/// What a message that says the next occurrence of a recurring task was
+/// added says between the new task and its text. `spawn` says it with
+/// the same text.
+pub const NEXT_ADDED: &[u8] = b" next: ";
+/// What a message that says whose claim a key touched says between the
+/// task and the holder.
+pub const CLAIMED_BY: &[u8] = b" is claimed by ";
+/// As `CLAIMED_BY`, for a claim an agent took over.
+pub const TAKEN_OVER: &[u8] = b" taken over from ";
+/// As `CLAIMED_BY`, for a claim a human's key ended.
+pub const WAS_CLAIMED: &[u8] = b" was claimed by ";
 
 /// A message: a template of text and the tasks it names, in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

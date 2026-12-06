@@ -442,6 +442,27 @@ const COUNTED: &[Counted] = &[
         "/+k|is:open<CR>2x",
         "1 task done; 1 task already done; hidden by current filters in 2 seconds or at the next key",
     ),
+    // A redo says the claim of the first task only.
+    (
+        CLAIMED,
+        "jxu<C-r>",
+        "redid: 2 done: B; 2 was claimed by agent1",
+    ),
+    (
+        "A\nB rec:1w due:2026-09-29 started:2026-09-29T0800Z owner:agent1\n",
+        "jxu<C-r>",
+        "redid: 2 done: B; 2 was claimed by agent1",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\n",
+        "2tu<C-r>",
+        "redid: 1 started",
+    ),
+    (
+        "G started:2026-09-29T0700Z owner:agent2\nA\n",
+        "2tu<C-r>",
+        "redid: 1 was claimed by agent2; now yours",
+    ),
     // `.` repeats a block as it did, a message for each.
     (FIVE, "Vjxj.", "4 done: D; 5 done: E"),
     (CLAIMED, "Vjx", "2 tasks changed; 2 was claimed by agent1"),

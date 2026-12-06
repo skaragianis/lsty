@@ -291,11 +291,14 @@ impl Model {
         self.keep_sticky(&touched);
         if let Some(record) = record {
             let pairs = pairs_of(&record, &touched);
-            // Where the first task went, and the moves a retry finished.
+            // Where the first task went, and the notes that follow it.
+            let first = msgs.first().and_then(|m| m.parts().first());
             let told = |(i, m): &(usize, &Msg)| {
-                (*i == 0 && moved(m).is_some()) || finished(m)
+                (*i == 0 && moved(m).is_some()) || repeats(m, first)
             };
-            let went = (msgs.iter().skip(1).enumerate().take_while(told))
+            // The spawn of the first task comes before its claim note.
+            let notes = msgs.iter().skip(1).filter(|m| !next_added(m));
+            let went = (notes.enumerate().take_while(told))
                 .map(|(_, m)| m.clone())
                 .collect();
             let said = (msgs.first().cloned(), went);
@@ -543,9 +546,28 @@ struct Moved<'a> {
     said: &'static str,
 }
 
-/// Whether a message says that a retry finished an interrupted move.
-fn finished(msg: &Msg) -> bool {
-    matches!(msg.parts(), [Part::Text(t), ..] if t == errs::FINISHED_MOVE)
+/// Whether a message is a note that a redo says again: a retry finished an
+/// interrupted move, dependents were linked again, or the claim of the
+/// first message's task (`first` is its name) was touched.
+fn repeats(msg: &Msg, first: Option<&Part>) -> bool {
+    match msg.parts() {
+        [Part::Text(t), ..] => {
+            [errs::FINISHED_MOVE, errs::RELINKED].contains(&t.as_slice())
+        }
+        [task @ Part::Name(_), Part::Text(t), ..] if first == Some(task) => {
+            [errs::CLAIMED_BY, errs::TAKEN_OVER, errs::WAS_CLAIMED]
+                .contains(&t.as_slice())
+        }
+        _ => false,
+    }
+}
+
+/// Whether a message says the next occurrence of a recurring task was added.
+fn next_added(msg: &Msg) -> bool {
+    let [Part::Name(_), Part::Text(t), ..] = msg.parts() else {
+        return false;
+    };
+    t == errs::NEXT_ADDED
 }
 
 /// What a message that says where a task went names: an archived task, or a

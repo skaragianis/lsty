@@ -6,14 +6,14 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    claim::{CLAIMED_BY, held_by_other, holder_name},
+    claim::{held_by_other, holder_name},
     env::Env,
     staged::{LineRef, Path},
     tokens::{cut_where, is_claim_tag},
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, Name, Nr, Result, Source},
+    errs::{CLAIMED_BY, Msg, Name, Nr, Result, Source},
     list::{Snapshot, State, Task},
     query::contains,
     todotxt::{Line, TokenView},
