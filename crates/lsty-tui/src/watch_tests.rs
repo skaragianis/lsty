@@ -30,9 +30,13 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// How long counts as nothing happening.
 const QUIET: Duration = Duration::from_millis(300);
 
-fn watch(found: &Found) -> (Box<dyn Watcher>, Receiver<Notice>) {
+fn sink() -> (Sink, Receiver<Notice>) {
     let (tx, rx) = channel();
-    let sink: Sink = Arc::new(move |notice| drop(tx.send(notice)));
+    (Arc::new(move |notice| drop(tx.send(notice))), rx)
+}
+
+fn watch(found: &Found) -> (Box<dyn Watcher>, Receiver<Notice>) {
+    let (sink, rx) = sink();
     let watcher = watch_folders(found, sink).unwrap_or_else(|e| panic!("{e}"));
     (watcher, rx)
 }
@@ -46,8 +50,7 @@ fn folder_watcher(
     let dirs = (targets.dirs.iter())
         .map(|d| (d.clone(), watched))
         .collect();
-    let (tx, rx) = channel();
-    let sink: Sink = Arc::new(move |notice| drop(tx.send(notice)));
+    let (sink, rx) = sink();
     let handler = move |r| forward(&targets, &sink, r);
     let inner = RecommendedWatcher::new(handler, Config::default())
         .unwrap_or_else(|e| panic!("{e}"));
@@ -264,8 +267,7 @@ fn an_overflow_of_the_queue_is_a_change_and_an_error_a_failure() {
     let dir = workdir("");
     let found = start(dir.path()).found;
     let targets = Targets::of(&found);
-    let (tx, rx) = channel();
-    let sink: Sink = Arc::new(move |notice| drop(tx.send(notice)));
+    let (sink, rx) = sink();
     let overflow =
         Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
     forward(&targets, &sink, Ok(overflow));
