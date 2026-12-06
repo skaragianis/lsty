@@ -468,7 +468,8 @@ impl Model {
 /// Sets `edits` in the config file at `path`, which is made when it
 /// is missing; a link at the file is followed.
 fn write_options(path: &Path, edits: &[Edit<'_>]) -> Result<(), String> {
-    let (data, mode) = fsio::read(path).map_err(|e| saved_err(path, &e))?;
+    let fsio::Fetched { data, mode } =
+        fsio::read(path).map_err(|e| saved_err(path, &e))?;
     save(path, mode, edited(data, path, edits)?.as_bytes())
 }
 

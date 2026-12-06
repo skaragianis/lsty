@@ -29,5 +29,5 @@ pub fn load(
 }
 
 fn read_file(path: &std::path::Path) -> errs::Result<File> {
-    Ok(File::parse(&fsio::read(path)?.0))
+    Ok(File::parse(&fsio::read(path)?.data))
 }

@@ -6,7 +6,7 @@ use super::{
     landing::{Landing, list_changed},
 };
 use crate::{
-    errs::{Code, Error, Field, HELP_HINT, Nr, Result, Source, quote},
+    errs::{At, Code, Error, Field, HELP_HINT, Nr, Result, Source, quote},
     list::{self, Snapshot, Task},
     todotxt::Id,
 };
@@ -130,7 +130,7 @@ impl Target {
     /// `no_task` when `line` gives none: no row has that place.
     pub fn placed(
         mut self,
-        line: impl FnOnce(u32) -> Option<(Source, Nr)>,
+        line: impl FnOnce(u32) -> Option<At>,
     ) -> Result<Self> {
         let Key::Line {
             source: Source::Todo,
@@ -140,7 +140,9 @@ impl Target {
         else {
             return Ok(self);
         };
-        let Some((source, to)) = u32::try_from(nr).ok().and_then(line) else {
+        let Some(At { source, nr: to }) =
+            u32::try_from(nr).ok().and_then(line)
+        else {
             return Err(no_task(&self));
         };
         self.key = Key::Line {

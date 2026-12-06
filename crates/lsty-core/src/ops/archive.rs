@@ -52,7 +52,7 @@ pub(super) fn plan(tx: &mut Tx) -> Result<()> {
 /// all of them also remove the blank lines.
 fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
     tx.dest = Some(Source::Done);
-    let (moved, finished) = tx.move_done_lines(named)?;
+    let Moved { moved, finished } = tx.move_done_lines(named)?;
     let blanks = if named.is_none() { tx.blank_lines() } else { 0 };
     if named.is_none() {
         tx.todo.compact();
@@ -93,7 +93,12 @@ fn say_ignored(tx: &mut Tx, named: &HashSet<TaskId>, moved: usize) {
 }
 
 /// How many lines moved, and the ids of those that went over a copy.
-type Moved = (usize, Vec<Vec<u8>>);
+pub(super) struct Moved {
+    /// How many lines moved.
+    pub(super) moved: usize,
+    /// The ids of those that went over a copy.
+    finished: Vec<Vec<u8>>,
+}
 
 impl Tx {
     /// Sends each done line of the todo file, or of `named`, to the done
@@ -120,7 +125,10 @@ impl Tx {
                 finished.extend(self.id_bytes(id));
             }
         }
-        Ok((done.len(), finished))
+        Ok(Moved {
+            moved: done.len(),
+            finished,
+        })
     }
 
     /// How many lines of the todo file were blank when read.

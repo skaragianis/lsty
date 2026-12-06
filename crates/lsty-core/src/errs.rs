@@ -243,6 +243,15 @@ impl Source {
     }
 }
 
+/// A line of one of the two files: its source and its NR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct At {
+    /// The file the line is in.
+    pub source: Source,
+    /// The line's number in that file.
+    pub nr: Nr,
+}
+
 /// A reference to a task, written `{"nr", "source", "id"}` in JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ref {

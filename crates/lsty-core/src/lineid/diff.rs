@@ -21,11 +21,16 @@ where
 
     let middle_a = &a[prefix..a.len() - suffix];
     let middle_b = &b[prefix..b.len() - suffix];
-    let (index_a, lines_a) = shared(middle_a, middle_b, prefix);
-    let (index_b, lines_b) = shared(middle_b, middle_a, prefix);
-    let mut differ = Differ::new(lines_a.len(), lines_b.len());
-    differ.solve(&lines_a, &lines_b, (0, 0));
-    pairs.extend(differ.pairs.iter().map(|&(i, j)| (index_a[i], index_b[j])));
+    let old = shared(middle_a, middle_b, prefix);
+    let new = shared(middle_b, middle_a, prefix);
+    let mut differ = Differ::new(old.lines.len(), new.lines.len());
+    differ.solve(&old.lines, &new.lines, (0, 0));
+    pairs.extend(
+        differ
+            .pairs
+            .iter()
+            .map(|&(i, j)| (old.index[i], new.index[j])),
+    );
 
     let (end_a, end_b) = (a.len() - suffix, b.len() - suffix);
     pairs.extend((0..suffix).map(|i| (end_a + i, end_b + i)));
@@ -33,18 +38,22 @@ where
 }
 
 /// Lines kept for the search, and the index of each in its list.
-type Kept<'a> = (Vec<usize>, Vec<&'a [u8]>);
+struct Kept<'a> {
+    index: Vec<usize>,
+    lines: Vec<&'a [u8]>,
+}
 
 /// The lines of `lines` that `other` also holds, with their indexes
 /// shifted by `from`.
 fn shared<'a>(lines: Lines<'a>, other: Lines<'_>, from: usize) -> Kept<'a> {
     let held: HashSet<&[u8]> = other.iter().copied().collect();
-    lines
+    let (index, lines) = lines
         .iter()
         .enumerate()
         .filter(|(_, line)| held.contains(*line))
         .map(|(i, line)| (from + i, *line))
-        .unzip()
+        .unzip();
+    Kept { index, lines }
 }
 
 type Lines<'a> = &'a [&'a [u8]];
