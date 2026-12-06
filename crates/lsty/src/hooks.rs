@@ -6,7 +6,9 @@ use std::{
     io::Write as _,
     os::unix::{ffi::OsStrExt as _, process::CommandExt as _},
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
 };
 
 use lsty_core::{
@@ -71,10 +73,10 @@ pub(crate) fn start_opener(path: &Path) -> HookResult {
         .map_err(|why| format!("open {}: {why}", lossy_path(path)))
 }
 
-/// Starts the system's opener for `path` and does not wait for it. It is a
-/// group of its own, so closing the terminal or an interrupt there does not
-/// end it. `var` reads the environment. The error is why it could not be
-/// started.
+/// Starts the system's opener for `path` and does not wait for it, but
+/// reaps it when it exits. It is a group of its own, so closing the
+/// terminal or an interrupt there does not end it. `var` reads the
+/// environment. The error is why it could not be started.
 pub(crate) fn open_reason(
     path: &Path,
     var: impl Fn(&str) -> Option<OsString>,
@@ -83,15 +85,26 @@ pub(crate) fn open_reason(
     if !can_show(program, &var) {
         return Err("no display".to_owned());
     }
-    command_on(OsStr::new(program), &var("PATH").unwrap_or_default())?
+    let mut command =
+        command_on(OsStr::new(program), &var("PATH").unwrap_or_default())?;
+    command
         .arg(path)
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    // The thread that waits for it starts first, so a child is never
+    // left without one; it is no zombie when it exits.
+    let (give, take) = mpsc::channel::<Child>();
+    thread::Builder::new()
+        .name("opener".to_owned())
+        .spawn(move || take.recv().map(|mut child| child.wait()))
+        .map_err(|e| format!("{program}: {e}"))?;
+    let child = command
         .spawn()
-        .map(drop)
-        .map_err(|e| exec_failure(OsStr::new(program), &e))
+        .map_err(|e| exec_failure(OsStr::new(program), &e))?;
+    drop(give.send(child));
+    Ok(())
 }
 
 /// Whether `program` can show something: `xdg-open` with no display and
