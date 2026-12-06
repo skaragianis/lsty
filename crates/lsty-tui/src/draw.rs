@@ -400,7 +400,8 @@ impl Model {
                 return text_spans(line, paint, inline);
             }
             let shape = Shape {
-                widths: (layout.text, layout.text),
+                first: layout.text,
+                later: layout.text,
                 rows: 1,
             };
             let mut one = lay_out(line, paint, inline, shape);

@@ -405,9 +405,10 @@ fn turn(
             errs::Place::Read(nr) => errs::Place::Written(to(&lines.pre, nr)?),
             errs::Place::Written(nr) => {
                 let was = to(&lines.post, nr)?;
-                let kept = remap.track((source, was)).filter(|_| !held);
-                kept.map_or(errs::Place::Read(was), |(_, now)| {
-                    errs::Place::Written(now)
+                let kept =
+                    remap.track(Place { source, nr: was }).filter(|_| !held);
+                kept.map_or(errs::Place::Read(was), |now| {
+                    errs::Place::Written(now.nr)
                 })
             }
         })
@@ -451,8 +452,8 @@ fn through(
         let Some(was) = was.and_then(Nr::from_index) else {
             continue;
         };
-        if let Some((_, now)) = remap.track((source, was)) {
-            lines.pre[i] = Some(now.index());
+        if let Some(now) = remap.track(Place { source, nr: was }) {
+            lines.pre[i] = Some(now.nr.index());
         }
     }
     for change in out {
@@ -468,10 +469,10 @@ fn touched_by(rec: &UndoRecord) -> Vec<Place> {
     rec.files
         .iter()
         .flat_map(|f| {
-            f.changes
-                .iter()
-                .filter_map(|c| c.nr_after)
-                .map(|nr| (f.source, nr))
+            f.changes.iter().filter_map(|c| c.nr_after).map(|nr| Place {
+                source: f.source,
+                nr,
+            })
         })
         .collect()
 }
@@ -483,10 +484,10 @@ fn line_at<'a>(
     at: Place,
     side: impl Fn(&'a FileRecord) -> &'a [Arc<[u8]>],
 ) -> &'a [u8] {
-    let Some(file) = rec.files.iter().find(|f| f.source == at.0) else {
+    let Some(file) = rec.files.iter().find(|f| f.source == at.source) else {
         return &[];
     };
-    side(file).get(at.1.index()).map_or(&[], |line| &**line)
+    side(file).get(at.nr.index()).map_or(&[], |line| &**line)
 }
 
 /// The lines a record moved between the files, from the lines it wrote
@@ -495,12 +496,12 @@ pub(crate) fn pairs_of(rec: &UndoRecord, touched: &[Touched]) -> Vec<Pair> {
     touched
         .iter()
         .filter_map(|t| {
-            let was = t.was.filter(|w| w.0 != t.now.0)?;
+            let was = t.was.filter(|w| w.source != t.now.source)?;
             let (now, before) = (
                 line_at(rec, t.now, FileRecord::post),
                 line_at(rec, was, FileRecord::pre),
             );
-            let (todo, done) = t.now.0.pick((now, before), (before, now));
+            let (todo, done) = t.now.source.pick((now, before), (before, now));
             Some(Pair {
                 todo: todo.to_vec(),
                 done: done.to_vec(),
@@ -519,7 +520,7 @@ fn moves_of(rec: &UndoRecord, pairs: &[Pair]) -> Vec<Touched> {
             now,
             was: origins
                 .as_mut()
-                .filter(|_| now.0 == Source::Done)
+                .filter(|_| now.source == Source::Done)
                 .and_then(|o| o.of(line_at(rec, now, FileRecord::post))),
         })
         .collect()
@@ -549,10 +550,10 @@ impl<'a> Origins<'a> {
             if let Some(nr) = change.nr_before
                 && change.after.is_empty()
             {
-                emptied
-                    .entry(&change.before)
-                    .or_default()
-                    .push_back((Source::Todo, nr));
+                emptied.entry(&change.before).or_default().push_back(Place {
+                    source: Source::Todo,
+                    nr,
+                });
             }
         }
         Self { todo_of, emptied }

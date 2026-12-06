@@ -344,8 +344,8 @@ impl Model {
     pub(crate) fn rendered(&self, msgs: &[Msg], was: &Places) -> Vec<String> {
         let now = self.lines();
         let row = |source, place| match place? {
-            errs::Place::Written(nr) => now.get(&(source, nr)),
-            errs::Place::Read(nr) => was.get(&(source, nr)),
+            errs::Place::Written(nr) => now.get(&Place { source, nr }),
+            errs::Place::Read(nr) => was.get(&Place { source, nr }),
         };
         // A task the write only adds is the field open for it.
         let name = |name: &errs::Name| match name.place {
@@ -356,10 +356,13 @@ impl Model {
         let text = |msg: &Msg| errs::lossy(&msg.render(name));
         msgs.iter()
             .map(|msg| match moved(msg) {
-                Some(((source, place), to, said))
-                    if row(source, Some(place)).is_some()
-                        && row(source, Some(place))
-                            == row(to.source, to.place) =>
+                Some(Moved {
+                    from: (source, place),
+                    to,
+                    said,
+                }) if row(source, Some(place)).is_some()
+                    && row(source, Some(place))
+                        == row(to.source, to.place) =>
                 {
                     text(&msg.without_last(2).then(said))
                 }
@@ -505,7 +508,12 @@ fn join(said: &[String]) -> Option<String> {
 /// Where a task went, the name that says it, and what a message says of
 /// the task when it went nowhere: the task before the write, where it is
 /// after.
-type Moved<'a> = ((Source, errs::Place), &'a errs::Name, &'static str);
+struct Moved<'a> {
+    /// The task as the message names it before the write.
+    from: (Source, errs::Place),
+    to: &'a errs::Name,
+    said: &'static str,
+}
 
 /// What a message that says where a task went names: an archived task, or a
 /// move, an undone or redone one too.
@@ -515,11 +523,25 @@ fn moved(msg: &Msg) -> Option<Moved<'_>> {
             let said = match text.as_slice() {
                 errs::MOVED_TO => " moved",
                 errs::MOVED_BACK => " moved back",
-                _ => return Some((to.from?, to, "")),
+                _ => {
+                    return Some(Moved {
+                        from: to.from?,
+                        to,
+                        said: "",
+                    });
+                }
             };
-            Some(((from.source, from.place?), to, said))
+            Some(Moved {
+                from: (from.source, from.place?),
+                to,
+                said,
+            })
         }
-        [.., Part::Name(to)] => Some((to.from?, to, "")),
+        [.., Part::Name(to)] => Some(Moved {
+            from: to.from?,
+            to,
+            said: "",
+        }),
         _ => None,
     }
 }

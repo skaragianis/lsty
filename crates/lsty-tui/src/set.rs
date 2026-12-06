@@ -174,7 +174,7 @@ impl Model {
                 continue;
             };
             let edit = saved(cfg, &f.name, kind);
-            if !edits.iter().any(|e| e.0 == edit.0) {
+            if !edits.iter().any(|e| e.key == edit.key) {
                 edits.push(edit);
             }
         }
@@ -188,7 +188,7 @@ impl Model {
                 self.message.say(format!("{words} saved to {path}"));
             }
             Some(Err(why)) => {
-                let keys: Vec<_> = edits.iter().map(|e| e.0).collect();
+                let keys: Vec<_> = edits.iter().map(|e| e.key).collect();
                 self.alert(format!("can't save {}: {why}", keys.join(",")));
             }
         }
