@@ -8,7 +8,6 @@ use lsty_core::{
     config::{Config, Hidden},
     errs::{self, Code},
     keys::{Action, Mode},
-    ops,
 };
 use tempfile::TempDir;
 
@@ -19,8 +18,8 @@ use crate::{
     model::Model,
     press::{Answer, Command, Refusal, decide},
     test_util::{
-        Board, NOW, Ran, alone, deps, files, instant, keys, named, press,
-        started, workdir,
+        Board, NOW, Ran, alone, already_tail, deps, files, instant, keys,
+        named, press, started, workdir,
     },
 };
 
@@ -129,13 +128,11 @@ struct Pressed<'a> {
 }
 
 impl Pressed<'_> {
-    /// `cmd` on a copy, and the files it left; `passes` sends it only the
-    /// tasks it changes, as a press does.
-    fn on_a_copy(&self, cmd: Command, passes: bool) -> (Ran, [Vec<u8>; 2]) {
+    /// `cmd` on a copy, and the files it left.
+    fn on_a_copy(&self, cmd: Command) -> (Ran, [Vec<u8>; 2]) {
         let (dir, twin, count) = begin(self.way, self.kinds);
-        let mut tasks = twin.chosen(&twin.tasks_of(count));
-        tasks.retain(|task| !passes || task.changed_by(cmd));
-        (named(&twin, cmd, &tasks), files(dir.path()))
+        let tasks = twin.tasks_of(count);
+        (named(&twin, cmd, &twin.chosen(&tasks)), files(dir.path()))
     }
 
     fn refused(&self) {
@@ -154,7 +151,7 @@ impl Pressed<'_> {
     fn refused_by(&self, command: Command) {
         let name = &self.name;
         self.refused();
-        let (Err(e), expected) = self.on_a_copy(command, false) else {
+        let (Err(e), expected) = self.on_a_copy(command) else {
             panic!("{name}: {command:?} did not refuse");
         };
         assert_eq!(self.model.message.text(), Some(e.message()), "{name}");
@@ -162,40 +159,30 @@ impl Pressed<'_> {
     }
 
     /// The kinds whose line the press left as it was, by the files.
-    fn passed_over(&self) -> usize {
-        let left = self.kinds.iter().filter(|k| {
-            let file = self.after.get(usize::from(**k >= IN_DONE_FILE));
+    fn passed_over(&self) -> Vec<usize> {
+        let left = self.kinds.iter().copied().filter(|k| {
+            let file = self.after.get(usize::from(*k >= IN_DONE_FILE));
             file.is_some_and(|file| {
-                let line = KINDS.get(**k).map_or(&b""[..], |l| l.as_bytes());
+                let line = KINDS.get(*k).map_or(&b""[..], |l| l.as_bytes());
                 file.split(|b| *b == b'\n').any(|l| l == line)
             })
         });
-        left.count()
+        left.collect()
     }
 
     fn resolved(&mut self, command: Command) {
         let name = format!("{}: {command:?}", self.name);
-        let (result, expected) = self.on_a_copy(command, true);
+        let (result, expected) = self.on_a_copy(command);
         assert!(result.is_ok(), "{name} refused: {result:?}");
         assert_eq!(self.after, expected, "{name}");
         assert_ne!(self.after, self.before, "{name}: it changed nothing");
-        self.written(command, self.passed_over());
+        self.written(command, &self.passed_over());
     }
 
     /// What a write said of the tasks it passed over, and `u` takes it back.
-    fn written(&mut self, command: Command, there: usize) {
-        if let Some((_, already)) = command.words().filter(|_| there > 0) {
-            // A won't do task is called so by `x` and `T`, all of them passed.
-            let wont = (self.kinds.iter())
-                .filter(|k| KINDS[**k].contains("wontdo"))
-                .count();
-            let wont = wont * usize::from(already == "already done");
-            let part = |(n, w): (usize, &str)| match n {
-                0 => String::new(),
-                n => format!("; {} {w}", ops::counted(n, "task")),
-            };
-            let tail = part((there - wont, already))
-                + &part((wont, "already won't do"));
+    fn written(&mut self, command: Command, passed: &[usize]) {
+        let lines: Vec<&str> = passed.iter().map(|k| KINDS[*k]).collect();
+        if let Some(tail) = already_tail(command, &lines) {
             let said = self.model.message.text().unwrap_or_default();
             assert!(said.ends_with(&tail), "{}: {said}", self.name);
             // Only `gD` names the claim of an agent's task it changed.

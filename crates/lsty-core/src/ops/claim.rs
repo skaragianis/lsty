@@ -116,8 +116,12 @@ impl Tx {
             let task = self.task(id).ok_or_else(gone)?;
             check_task_claim(&self.snap, actor, task, &self.handle(id), opts)?;
         }
+        let passes = self.passes.len();
         act(self)?;
-        self.note_claim(actor, id, mode);
+        // A task left as it was has no claim touched.
+        if self.passes.len() == passes {
+            self.note_claim(actor, id, mode);
+        }
         Ok(())
     }
 

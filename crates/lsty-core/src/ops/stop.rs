@@ -5,7 +5,7 @@ use super::{
     env::Env,
     lifecycle::{ClaimOpts, emptied, hollowed},
     refs::Target,
-    result::Outcome,
+    result::{Outcome, Pass},
     run::run,
     staged::Path,
     tokens::is_claim_tag,
@@ -43,7 +43,7 @@ fn stop_task(tx: &mut Tx, id: TaskId) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
     let (state, line) = (task.state(), tx.snapshot().line(task).clone());
     if state != State::Doing {
-        tx.say(name.then(" is not underway"));
+        tx.pass(id, Pass::NotUnderway, "");
         return Ok(());
     }
     let (stopped, _) = tx.remove_where(id, &line, is_claim_tag)?;

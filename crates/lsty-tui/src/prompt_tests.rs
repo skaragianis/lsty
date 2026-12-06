@@ -285,7 +285,12 @@ fn said_of(list: &str, w: u16, keys_typed: &str) -> Option<String> {
         fs::write(dir.path().join("done.txt"), done)
             .unwrap_or_else(|e| panic!("{e}"));
     }
-    let mut model = model_of(dir.path());
+    let shown = Config {
+        hidden_tasks: vec![Hidden::Later],
+        ..alone()
+    };
+    let config = if done.is_empty() { alone() } else { shown };
+    let mut model = started(deps(dir.path(), config));
     model.update(Msg::Resize(w, 24));
     keys(&mut model, keys_typed);
     model.message.text().map(str::to_owned)
@@ -298,6 +303,9 @@ const FIVE: &str = "A\nB\nC\nD\nE\n";
 const HALF_DONE: &str = "A\nx 2026-09-29 B\nC\n";
 const ALL_DONE: &str =
     "x 2026-09-29 A\nx 2026-09-29 B\nx 2026-09-29 C id:cccc\n";
+
+const DUE_CLAIMED: &str =
+    "A started:2026-09-29T0800Z owner:agent1 due:2026-09-29\nB\n";
 
 type Counted = (&'static str, &'static str, &'static str);
 
@@ -322,6 +330,11 @@ const COUNTED: &[Counted] = &[
         "Vj:do 3<CR>",
         "the selected tasks are the only tasks \u{2014} leave out the task numbers or ids",
     ),
+    // An unmarked line of the done file is passed over, not completed.
+    ("A\n|B\n", "Vjx", "1 task changed; 1 task already done"),
+    // A task passed over has no claim note, in the press or the history.
+    (DUE_CLAIMED, "2gD", "1 task due today; 1 task already due"),
+    (DUE_CLAIMED, "2gDu<C-r>", "redid: 2 due 2026-09-29"),
     // A move is counted as moved, and only the tasks that moved.
     (FIVE, "Vj:down<CR>", "2 tasks moved"),
     (FIVE, "jVj:reorder --after 5<CR>", "2 tasks moved"),
@@ -365,6 +378,11 @@ const COUNTED: &[Counted] = &[
         CLAIMED,
         "Vj:start<CR>",
         "2 tasks changed; 2 was claimed by agent1; now yours",
+    ),
+    (
+        "A\nB started:2026-09-29T0800Z\nC started:2026-09-29T0700Z owner:agent1\n",
+        "3t",
+        "1 started; 3 was claimed by agent1; now yours; 1 task already underway",
     ),
     (
         "A dep:c\nB\nC id:c\n",
@@ -436,6 +454,11 @@ const COUNTED: &[Counted] = &[
         "A id:k\nB\nC dep:k\n",
         "Vjd",
         "2 tasks changed; unblocked 1",
+    ),
+    (
+        "A due:2026-09-29\nB\n",
+        "VjgD",
+        "1 task changed; 1 task already due",
     ),
     // Changing none, they say why, and so does `.`.
     (

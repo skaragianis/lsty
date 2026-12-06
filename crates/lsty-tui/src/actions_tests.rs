@@ -13,8 +13,8 @@ use crate::{
     messages::{self, Tone},
     model::Model,
     test_util::{
-        alone, cursor_text, deps, held_lock, keys, press, started, todo_of,
-        workdir,
+        alone, cursor_text, deps, held_lock, instant, keys, press, started,
+        todo_of, workdir,
     },
 };
 
@@ -257,6 +257,12 @@ const ALPHA_TAGGED: &str = "Alpha +outside\nB\n";
 const DONE_B: &str = "x 2026-09-01 D\nB\n";
 
 const REFUSED: &[Aimed] = &[
+    (
+        DONE_B,
+        "2x",
+        "x 2026-09-01 D\nx 2026-09-01 D\nB\n",
+        "identical done twins",
+    ),
     ("A\nB\nC\n", "gdfri<CR>", "A2\nB\nC\n", "a prompt"),
     ("A\nB\nC\n", "vjx", "A\nB2\nC\n", "a selection"),
     (
@@ -371,12 +377,6 @@ const WRITTEN: &[Aimed] = &[
         "N\nA\nB +x\n\n",
     ),
     (
-        DONE_B,
-        "2x",
-        "x 2026-09-01 D\nx 2026-09-01 D\nB\n",
-        "x 2026-09-01 D\nx 2026-09-01 D\n{D}B\n",
-    ),
-    (
         "|x 2026-09-01 Old\n",
         "x",
         "|x 2026-09-02 New\nx 2026-09-01 Old\n",
@@ -472,6 +472,19 @@ fn latin(text: &str) -> Vec<u8> {
     text.chars()
         .map(|c| u8::try_from(c as u32).unwrap_or(b'?'))
         .collect()
+}
+
+/// `gD` over a task drawn due tomorrow, pressed once the day changed: the
+/// core passes it over, and the key says why.
+#[test]
+fn a_due_today_on_a_new_day_says_why_it_changed_nothing() {
+    let dir = workdir("Rent due:2026-09-30\n");
+    let mut model = model_of(dir.path(), alone());
+    keys(&mut model, "g");
+    let then = instant("2026-09-30T09:00:00Z");
+    model.deps.now = Box::new(move || then);
+    keys(&mut model, "D");
+    assert_eq!(model.message.text(), Some("1 task already due"));
 }
 
 #[test]
