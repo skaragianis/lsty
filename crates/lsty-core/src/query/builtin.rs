@@ -5,7 +5,13 @@ use super::model::{Query, Term, Test};
 pub const DOING_FILTER: &str = "is:doing";
 
 /// Whether a term of names excludes them, and the names.
-pub type Names<'a> = (bool, Vec<&'a [u8]>);
+#[derive(Debug, PartialEq, Eq)]
+pub struct Names<'a> {
+    /// Whether the term excludes the names.
+    pub negated: bool,
+    /// The names.
+    pub names: Vec<&'a [u8]>,
+}
 
 impl Query {
     /// The narrowing filters, in the order the Filters panel lists them:
@@ -69,6 +75,9 @@ impl Query {
             }
         });
         let names = names.collect::<Option<_>>()?;
-        Some((term.negated, names))
+        Some(Names {
+            negated: term.negated,
+            names,
+        })
     }
 }

@@ -84,14 +84,14 @@ impl FileRecord {
     #[must_use]
     pub fn diff_pre_to_post(&self) -> &[Option<usize>] {
         self.diff.get_or_init(|| {
-            let (pre, kept_pre) =
+            let pre =
                 unstaged(&self.pre, self.changes.iter().map(|c| c.nr_before));
-            let (post, kept_post) =
+            let post =
                 unstaged(&self.post, self.changes.iter().map(|c| c.nr_after));
             let mut map = vec![None; self.pre.len()];
-            let diff = lineid::remap(&kept_pre, &kept_post);
-            for (&i, to) in pre.iter().zip(diff) {
-                map[i] = to.map(|j| post[j]);
+            let diff = lineid::remap(&pre.lines, &post.lines);
+            for (&i, to) in pre.at.iter().zip(diff) {
+                map[i] = to.map(|j| post.at[j]);
             }
             map
         })
@@ -99,17 +99,21 @@ impl FileRecord {
 }
 
 /// The index of each line the operation did not stage, and the line.
-type Unstaged<'a> = (Vec<usize>, Vec<&'a Arc<[u8]>>);
+struct Unstaged<'a> {
+    at: Vec<usize>,
+    lines: Vec<&'a Arc<[u8]>>,
+}
 
 fn unstaged(
     lines: &[Arc<[u8]>],
     staged: impl Iterator<Item = Option<Nr>>,
 ) -> Unstaged<'_> {
     let skip: HashSet<usize> = staged.flatten().map(Nr::index).collect();
-    (0..lines.len())
+    let (at, lines) = (0..lines.len())
         .filter(|i| !skip.contains(i))
         .map(|i| (i, &lines[i]))
-        .unzip()
+        .unzip();
+    Unstaged { at, lines }
 }
 
 /// One staged line.

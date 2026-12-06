@@ -3,7 +3,7 @@
 //! read as.
 
 use lsty_core::{
-    query::{Query, write_name},
+    query::{Names, Query, write_name},
     todotxt::Kind,
 };
 
@@ -127,7 +127,7 @@ pub(crate) fn terms(kind: Kind, active: &[Term]) -> Vec<(String, Query)> {
 pub(crate) fn written(terms: &Terms, kind: Kind) -> (Vec<usize>, Vec<Term>) {
     let mut out = Vec::new();
     for (i, (_, query)) in terms.iter().enumerate() {
-        let Some((negated, names)) = query.names_of(kind) else {
+        let Some(Names { negated, names }) = query.names_of(kind) else {
             continue;
         };
         for (j, name) in names.into_iter().enumerate() {

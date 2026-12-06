@@ -39,7 +39,13 @@ pub fn read(path: &Path) -> errs::Result<Fetched> {
 }
 
 /// A file's bytes and the mode it was read with; none when it was absent.
-pub type Fetched = (Vec<u8>, Option<Mode>);
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Fetched {
+    /// The whole file.
+    pub data: Vec<u8>,
+    /// The permission bits, none when it was absent.
+    pub mode: Option<Mode>,
+}
 
 /// `read`, refusing a file over `max` bytes.
 pub(super) fn read_within(path: &Path, max: u64) -> errs::Result<Fetched> {
@@ -63,5 +69,8 @@ pub(super) fn read_within(path: &Path, max: u64) -> errs::Result<Fetched> {
     if data.len() as u64 > max {
         return Err(too_large());
     }
-    Ok((data, Some(Mode::from_bits_truncate(mode))))
+    Ok(Fetched {
+        data,
+        mode: Some(Mode::from_bits_truncate(mode)),
+    })
 }
