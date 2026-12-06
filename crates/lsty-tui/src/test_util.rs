@@ -19,7 +19,7 @@ use lsty_core::{
     keys::{self, Action, Keymap, Stroke, parse_keys},
     list::{Params, Snapshot},
     lock,
-    ops::IdSource,
+    ops::{self, ClaimOpts, DoOpts, IdSource, Outcome, PriPair, Target},
     theme::{self, Profile, Theme},
     todotxt::File,
 };
@@ -31,11 +31,12 @@ use tempfile::TempDir;
 
 use crate::{
     Deps, Start,
+    actions::{Chosen, stepped},
     hints::dim,
     live::Load,
     model::Model,
     msg::{Button, Cmd, Gesture, Mouse, Msg},
-    press::Answer,
+    press::{Answer, Command},
     track::Place,
 };
 
@@ -457,4 +458,50 @@ pub(crate) fn settled(model: &mut Model, notation: &str) {
     if let Some(msg) = refiltering(&cmds) {
         model.update(msg);
     }
+}
+
+pub(crate) type Ran = errs::Result<(Outcome, Clock)>;
+
+/// Runs `command` through the operations over `tasks` of `model`.
+pub(crate) fn named(model: &Model, command: Command, tasks: &[Chosen]) -> Ran {
+    let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
+    let claim = ClaimOpts::default();
+    let wontdo = DoOpts {
+        wontdo: true,
+        ..DoOpts::default()
+    };
+    model.attempt(|env| match command {
+        Command::Do => ops::finish(env, &targets, DoOpts::default()),
+        Command::Wontdo => ops::finish(env, &targets, wontdo),
+        Command::Start => ops::start(env, &targets, ClaimOpts::default()),
+        Command::Stop => ops::stop(env, &targets, claim),
+        Command::Due => {
+            let aimed: Vec<_> = tasks
+                .iter()
+                .filter(|t| t.changed_by(command))
+                .map(Chosen::target)
+                .collect();
+            ops::due(env, &aimed, &model.clock.today().to_string())
+        }
+        Command::Reopen => ops::reopen(env, &targets, claim),
+        Command::Delete => ops::del(env, &targets, claim),
+        Command::Step { forward } => {
+            let last = model.deps.config.priority_range;
+            let pairs: Vec<PriPair> = model
+                .rows_of(targets.len())
+                .iter()
+                .filter_map(|row| model.snap.task(row.id))
+                .zip(&targets)
+                .map(|(task, target)| PriPair {
+                    target: target.clone(),
+                    priority: stepped(
+                        model.snap.line(task).effective_priority(),
+                        last,
+                        forward,
+                    ),
+                })
+                .collect();
+            ops::pri(env, &pairs)
+        }
+    })
 }

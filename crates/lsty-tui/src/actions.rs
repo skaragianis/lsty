@@ -27,6 +27,8 @@ pub(crate) struct Chosen {
     source: Source,
     nr: Nr,
     state: State,
+    /// Whether it is done as won't do.
+    wontdo: bool,
     claim: Claim,
     name: String,
     priority: Option<Priority>,
@@ -144,7 +146,7 @@ impl Model {
             // A selection keeps the whole message.
             let head = (!selected)
                 .then(|| shortened(&said, said.len() - moves, &changing, did));
-            let tail = format!("{} {as_asked}", ops::counted(there, "task"));
+            let tail = already(tasks, command, (there, as_asked));
             self.reword(&said, head, &tail);
         }
         self.scroll();
@@ -186,6 +188,7 @@ impl Model {
                     source: task.source(),
                     nr: task.nr(),
                     state: task.state(),
+                    wontdo: self.snap.is_wontdo(task),
                     claim: task.claim(),
                     name: messages::name_of(line),
                     priority: line.effective_priority(),
@@ -470,6 +473,28 @@ impl Model {
             }
         }
     }
+}
+
+/// The count of the tasks a press passed over, as `as_asked` says of `there`
+/// of them: a won't do task is called so, beside the done ones.
+fn already(
+    tasks: &[Chosen],
+    command: Command,
+    (there, as_asked): (usize, &str),
+) -> String {
+    let wont = tasks
+        .iter()
+        .filter(|t| {
+            t.wontdo && matches!(command, Command::Do | Command::Wontdo)
+        })
+        .count();
+    let kinds = [(there - wont, as_asked), (wont, "already won't do")];
+    let counts: Vec<String> = kinds
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, word)| format!("{} {word}", ops::counted(*n, "task")))
+        .collect();
+    counts.join("; ")
 }
 
 /// What `said` becomes when some tasks were already as asked, before the

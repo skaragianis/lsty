@@ -6,22 +6,21 @@ use std::{cell::Cell, fs, path::Path, rc::Rc, time::Duration};
 
 use lsty_core::{
     config::{Config, Hidden},
-    dates::Clock,
     errs::{self, Code},
     keys::{Action, Mode},
-    ops::{self, ClaimOpts, DoOpts, Outcome, PriPair, Target},
+    ops,
 };
 use tempfile::TempDir;
 
 use crate::{
-    actions::{Chosen, stepped},
     deps::Deps,
     hints::dim,
     messages::Tone,
     model::Model,
     press::{Answer, Command, Refusal, decide},
     test_util::{
-        Board, NOW, alone, deps, files, instant, keys, press, started, workdir,
+        Board, NOW, Ran, alone, deps, files, instant, keys, named, press,
+        started, workdir,
     },
 };
 
@@ -67,52 +66,6 @@ fn list(kinds: &[usize]) -> (TempDir, Model) {
         press(&mut model, "j");
     }
     (dir, model)
-}
-
-type Ran = errs::Result<(Outcome, Clock)>;
-
-/// Runs `command` through the operations over `tasks` of `model`.
-fn named(model: &Model, command: Command, tasks: &[Chosen]) -> Ran {
-    let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
-    let claim = ClaimOpts::default();
-    let wontdo = DoOpts {
-        wontdo: true,
-        ..DoOpts::default()
-    };
-    model.attempt(|env| match command {
-        Command::Do => ops::finish(env, &targets, DoOpts::default()),
-        Command::Wontdo => ops::finish(env, &targets, wontdo),
-        Command::Start => ops::start(env, &targets, ClaimOpts::default()),
-        Command::Stop => ops::stop(env, &targets, claim),
-        Command::Due => {
-            let aimed: Vec<_> = tasks
-                .iter()
-                .filter(|t| t.changed_by(command))
-                .map(Chosen::target)
-                .collect();
-            ops::due(env, &aimed, &model.clock.today().to_string())
-        }
-        Command::Reopen => ops::reopen(env, &targets, claim),
-        Command::Delete => ops::del(env, &targets, claim),
-        Command::Step { forward } => {
-            let last = model.deps.config.priority_range;
-            let pairs: Vec<PriPair> = model
-                .rows_of(targets.len())
-                .iter()
-                .filter_map(|row| model.snap.task(row.id))
-                .zip(&targets)
-                .map(|(task, target)| PriPair {
-                    target: target.clone(),
-                    priority: stepped(
-                        model.snap.line(task).effective_priority(),
-                        last,
-                        forward,
-                    ),
-                })
-                .collect();
-            ops::pri(env, &pairs)
-        }
-    })
 }
 
 /// A press in the way the test does it, over `n` tasks.
@@ -232,7 +185,17 @@ impl Pressed<'_> {
     /// What a write said of the tasks it passed over, and `u` takes it back.
     fn written(&mut self, command: Command, there: usize) {
         if let Some((_, already)) = command.words().filter(|_| there > 0) {
-            let tail = format!("; {} {already}", ops::counted(there, "task"));
+            // A won't do task is called so by `x` and `T`, all of them passed.
+            let wont = (self.kinds.iter())
+                .filter(|k| KINDS[**k].contains("wontdo"))
+                .count();
+            let wont = wont * usize::from(already == "already done");
+            let part = |(n, w): (usize, &str)| match n {
+                0 => String::new(),
+                n => format!("; {} {w}", ops::counted(n, "task")),
+            };
+            let tail = part((there - wont, already))
+                + &part((wont, "already won't do"));
             let said = self.model.message.text().unwrap_or_default();
             assert!(said.ends_with(&tail), "{}: {said}", self.name);
             // Only `gD` names the claim of an agent's task it changed.
@@ -1167,7 +1130,7 @@ type Fact = (usize, Command, Option<Code>, &'static str);
 #[test]
 fn what_the_commands_do() {
     const OK: Option<Code> = None;
-    let rows: [Fact; 14] = [
+    let rows: [Fact; 15] = [
         (7, Command::Do, OK, "2 is already done"),
         (2, Command::Do, Some(Code::Blocked), ""),
         (8, Command::Wontdo, OK, "2 is already won't do"),
@@ -1177,7 +1140,8 @@ fn what_the_commands_do() {
             OK,
             "2 is already done; use lsty reopen 2",
         ),
-        (9, Command::Wontdo, Some(Code::WrongState), ""),
+        (9, Command::Wontdo, OK, "done:1 is already done"),
+        (8, Command::Do, OK, "2 is already won't do; use"),
         (2, Command::Wontdo, OK, "2 won't do: Waits"),
         (3, Command::Start, OK, "2 is already underway"),
         (7, Command::Start, Some(Code::WrongState), ""),
