@@ -282,7 +282,9 @@ impl Model {
         self.keep_sticky(&touched);
         if let Some(record) = record {
             let pairs = pairs_of(&record, &touched);
-            self.hist.record(record, msgs.into_iter().next(), pairs);
+            let went = msgs.get(1).filter(|m| moved(m).is_some()).cloned();
+            let said = (msgs.first().cloned(), went);
+            self.hist.record(record, said, pairs);
         }
         said
     }

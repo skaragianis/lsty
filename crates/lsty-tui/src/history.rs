@@ -40,6 +40,9 @@ pub(crate) struct Step {
     pub(crate) rec: UndoRecord,
     /// What it said, as data: shown again, naming each task by its place.
     msg: Msg,
+    /// Where it said the task went, shown by a redo only: an undo puts the
+    /// task back.
+    went: Option<Msg>,
     pairs: Vec<Pair>,
     /// Whether `rec` lands on the reading of this serial, kept so that a
     /// hint drawn every frame checks the file once per reading.
@@ -47,11 +50,17 @@ pub(crate) struct Step {
 }
 
 impl Step {
-    fn new(rec: UndoRecord, msg: Option<Msg>, pairs: Vec<Pair>) -> Self {
+    fn new(
+        rec: UndoRecord,
+        msg: Option<Msg>,
+        went: Option<Msg>,
+        pairs: Vec<Pair>,
+    ) -> Self {
         let msg = msg.unwrap_or_else(|| Msg::from(rec.action.as_str()));
         Self {
             rec,
             msg,
+            went,
             pairs,
             landed: Cell::new(None),
         }
@@ -95,10 +104,10 @@ impl History {
     pub(crate) fn record(
         &mut self,
         rec: UndoRecord,
-        msg: Option<Msg>,
+        (msg, went): (Option<Msg>, Option<Msg>),
         pairs: Vec<Pair>,
     ) {
-        self.undo.push(Step::new(rec, msg, pairs));
+        self.undo.push(Step::new(rec, msg, went, pairs));
         self.redo.clear();
     }
 
@@ -241,13 +250,13 @@ impl Model {
         };
         let was = self.accept_read(outcome.read(), &clock);
         let touched = moves_of(&record, &step.pairs);
+        let files = (outcome.read(), outcome.after());
         let mut msg = step.msg;
-        turn(
-            &mut msg,
-            &step.rec,
-            &record,
-            (outcome.read(), outcome.after()),
-        );
+        turn(&mut msg, &step.rec, &record, files);
+        let mut went = step.went;
+        if let Some(went) = &mut went {
+            turn(went, &step.rec, &record, files);
+        }
         let snap = outcome.into_after();
         let wrote = Wrote {
             record: &record,
@@ -255,11 +264,15 @@ impl Model {
             undone: true,
         };
         self.install(snap, clock, Some(&wrote));
-        let said = self.rendered(std::slice::from_ref(&msg), &was).remove(0);
+        let mut told = vec![msg.clone()];
+        if way == Way::Redo {
+            told.extend(went.clone());
+        }
+        let said = self.rendered(&told, &was).join("; ");
         self.message.say(format!("{}: {said}", way.past()));
         self.keep_sticky(&touched);
         self.keep_links(&record);
-        let next = Step::new(record, Some(msg), step.pairs);
+        let next = Step::new(record, Some(msg), went, step.pairs);
         self.hist.stack(way.back()).push(next);
     }
 
