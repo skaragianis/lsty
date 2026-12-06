@@ -150,7 +150,12 @@ fn named_tasks(tx: &Tx, targets: &[Target]) -> HashSet<TaskId> {
 /// What a command says about a task that is already done, or won't do:
 /// the way to change the decision, as the task was given, unless a
 /// `wontdo` repeats it.
-fn already_done(tx: &Tx, id: TaskId, line: &Line, wontdo: bool) -> Msg {
+pub(super) fn already_done(
+    tx: &Tx,
+    id: TaskId,
+    line: &Line,
+    wontdo: bool,
+) -> Msg {
     let name = tx.name(id);
     let given = tx.given(id);
     match (line.has_wontdo(), wontdo) {
