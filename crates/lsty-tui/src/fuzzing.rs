@@ -950,15 +950,15 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// file behind the list's back.
 ///
 /// The first byte picks the config, one bit each: the sidebar (1), the
-/// archived tasks (2), the width (4) and the detail panel (8). The second,
-/// modulo 7 and capped at the bytes left, is how many bytes follow it, each
-/// picking a line of the file. Each byte after those is a key; one at `0xF0`
-/// and above is, while the list is shown, a rewrite instead, its low bits
-/// picking which (see `rewrite`, `behind`): the next byte picks the
-/// line, the two after it the count and the key pressed then. One in
-/// `AFTER` is the same with an undo or a redo pressed then, and one byte
-/// after it. One in `COLON` is, while the list is shown, a `:` command
-/// instead (see `colon`): the next byte picks its row.
+/// archived tasks (2), the width (4), the detail panel (8) and the automatic
+/// archive (16). The second, modulo 7 and capped at the bytes left, is how
+/// many bytes follow it, each picking a line of the file. Each byte after
+/// those is a key; one at `0xF0` and above is, while the list is shown, a
+/// rewrite instead, its low bits picking which (see `rewrite`, `behind`): the
+/// next byte picks the line, the two after it the count and the key pressed
+/// then. One in `AFTER` is the same with an undo or a redo pressed then, and
+/// one byte after it. One in `COLON` is, while the list is shown, a `:`
+/// command instead (see `colon`): the next byte picks its row.
 ///
 /// # Panics
 ///
@@ -975,6 +975,7 @@ pub fn hints_property(data: &[u8]) {
     let config = Config {
         show_sidebar: setup & 1 != 0,
         show_detail: setup & 8 != 0,
+        auto_archive: setup & 16 != 0,
         hidden_tasks: if setup & 2 == 0 {
             alone().hidden_tasks
         } else {
