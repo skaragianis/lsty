@@ -273,7 +273,7 @@ impl Side {
     /// was before the key, one the key acted on, when no one changed the file
     /// behind the list. Every task it names by its place is checked by
     /// `history_named`, an undo or redo by what it repeats.
-    fn named(&self, press: &Press<'_>, before: &Files) -> Vec<(usize, usize)> {
+    fn named(&self, press: &Press<'_>, before: &Files) -> Vec<Written> {
         let (said, name) = (press.said.unwrap_or_default(), press.name);
         let body = press.way.and_then(|_| {
             let (head, body) = said.split_once(": ")?;
@@ -323,9 +323,17 @@ impl Side {
                 || gone.iter().all(|&at| self.acted(press.seen, at, false)),
             "named a row the key did not act on: {name}"
         );
-        ["unblocked ", "relinked "]
+        let dependents = ["unblocked ", "relinked "]
             .map(|word| lines_of(&after(Some(said), word), &now, name))
-            .concat()
+            .concat();
+        // A dependent stopped, named by its place now, loses its claim.
+        let stopped = said.split(';').filter_map(|c| c.split_once(STOPPED));
+        let stopped: Vec<_> =
+            stopped.map(|(n, _)| n.trim().to_owned()).collect();
+        let stopped = lines_of(&stopped, &now, name);
+        let all = dependents.into_iter().map(|at| (at, deps_only as Same));
+        all.chain(stopped.into_iter().map(|at| (at, claim_cut as Same)))
+            .collect()
     }
 
     /// Every task a message names by its place (see `named_places`) is a
@@ -640,12 +648,12 @@ fn behind(
 /// when it moves no line and keeps their number, each where it was. Lines
 /// it adds may go anywhere. A `written` line, a dependent the press says it
 /// unblocked or relinked (by its line after the write), may change in its
-/// `dep:` but nowhere else.
+/// `dep:` but nowhere else; one it says it stopped, in its claim tags.
 fn kept_lines(
     before: &[Vec<u8>; 2],
     after: &[Vec<u8>; 2],
     seen: &[(usize, usize)],
-    written: &[(usize, usize)],
+    written: &[Written],
     in_place: bool,
 ) -> bool {
     (0..2).all(|file| {
@@ -657,8 +665,9 @@ fn kept_lines(
             .filter(|(i, _)| !seen.contains(&(file, *i)));
         let same = |line: &[u8], (j, now): (usize, &[u8])| {
             now == line
-                || written.contains(&(file, j))
-                    && but_deps(now) == but_deps(line)
+                || written
+                    .iter()
+                    .any(|&(at, same)| at == (file, j) && same(now, line))
         };
         if in_place && was.len() == now.len() {
             others.all(|(i, line)| same(line, (i, now[i])))
@@ -668,6 +677,15 @@ fn kept_lines(
         }
     })
 }
+
+/// Whether a written line, now and before, differs only as the press says.
+type Same = fn(now: &[u8], was: &[u8]) -> bool;
+
+/// A line a press says it wrote, with how it may differ.
+type Written = ((usize, usize), Same);
+
+/// What a message says of a dependent a reopening stopped.
+const STOPPED: &str = " stopped: waits for ";
 
 /// The file and line of each row shown, by its place.
 fn shown(model: &Model) -> HashMap<usize, (usize, usize)> {
@@ -945,20 +963,39 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
         .collect()
 }
 
+/// A dependent unblocked or relinked changes in its `dep:` words only.
+fn deps_only(now: &[u8], was: &[u8]) -> bool {
+    but_deps(now) == but_deps(was)
+}
+
+/// A dependent stopped is its line before without its claim words: it has
+/// none now.
+fn claim_cut(now: &[u8], was: &[u8]) -> bool {
+    now.split(|b| *b == b' ').collect::<Vec<_>>() == but_claim(was)
+}
+
+/// The words of a line but its claim tags: what a stop takes off.
+fn but_claim(line: &[u8]) -> Vec<&[u8]> {
+    let claim = [&b"started:"[..], b"ended:", b"owner:"];
+    line.split(|b| *b == b' ')
+        .filter(|w| !claim.iter().any(|k| w.starts_with(k)))
+        .collect()
+}
+
 /// Builds a todo file and a run of keys from `data` and presses them over
 /// a list, each key checked against its hint, and sometimes changes the
 /// file behind the list's back.
 ///
 /// The first byte picks the config, one bit each: the sidebar (1), the
-/// archived tasks (2), the width (4) and the detail panel (8). The second,
-/// modulo 7 and capped at the bytes left, is how many bytes follow it, each
-/// picking a line of the file. Each byte after those is a key; one at `0xF0`
-/// and above is, while the list is shown, a rewrite instead, its low bits
-/// picking which (see `rewrite`, `behind`): the next byte picks the
-/// line, the two after it the count and the key pressed then. One in
-/// `AFTER` is the same with an undo or a redo pressed then, and one byte
-/// after it. One in `COLON` is, while the list is shown, a `:` command
-/// instead (see `colon`): the next byte picks its row.
+/// archived tasks (2), the width (4), the detail panel (8) and the automatic
+/// archive (16). The second, modulo 7 and capped at the bytes left, is how
+/// many bytes follow it, each picking a line of the file. Each byte after
+/// those is a key; one at `0xF0` and above is, while the list is shown, a
+/// rewrite instead, its low bits picking which (see `rewrite`, `behind`): the
+/// next byte picks the line, the two after it the count and the key pressed
+/// then. One in `AFTER` is the same with an undo or a redo pressed then, and
+/// one byte after it. One in `COLON` is, while the list is shown, a `:`
+/// command instead (see `colon`): the next byte picks its row.
 ///
 /// # Panics
 ///
@@ -975,6 +1012,7 @@ pub fn hints_property(data: &[u8]) {
     let config = Config {
         show_sidebar: setup & 1 != 0,
         show_detail: setup & 8 != 0,
+        auto_archive: setup & 16 != 0,
         hidden_tasks: if setup & 2 == 0 {
             alone().hidden_tasks
         } else {
