@@ -261,7 +261,7 @@ fn the_kept_links_are_used_by_one_paste() {
         ),
         ("Gpup", linked, "moved 1 task; relinked 1"),
         ("Gpupup", linked, "moved 1 task; relinked 1"),
-        ("Gpupu<C-r>", linked, "redid: moved 1 task"),
+        ("Gpupu<C-r>", linked, "redid: moved 1 task; relinked 1"),
         ("Gpu<C-r>p", copied, "pasted 1 task"),
         // an add of the cut's text is not its paste coming back
         (
