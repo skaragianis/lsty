@@ -19,24 +19,46 @@ const OPERATORS: [(&str, Op); 5] = [
 ];
 
 /// An `is:` form, its test and the category it belongs to.
-type StateForm = (&'static str, StateTest, Option<Category>);
+struct StateForm {
+    word: &'static str,
+    test: StateTest,
+    category: Option<Category>,
+}
+
+impl StateForm {
+    const fn new(
+        word: &'static str,
+        test: StateTest,
+        category: Option<Category>,
+    ) -> Self {
+        Self {
+            word,
+            test,
+            category,
+        }
+    }
+}
 
 const STATES: [StateForm; 10] = [
-    ("is:open", StateTest::Open, None),
-    ("is:done", StateTest::Done, Some(Category::Done)),
-    ("is:wontdo", StateTest::Wontdo, Some(Category::Done)),
-    ("is:doing", StateTest::Doing, None),
-    ("is:blocked", StateTest::Blocked, Some(Category::Blocked)),
-    ("is:later", StateTest::Later, Some(Category::Later)),
-    ("is:overdue", StateTest::Overdue, None),
-    ("is:archived", StateTest::Archived, Some(Category::Archived)),
-    ("is:dangling", StateTest::Dangling, None),
-    ("is:stale", StateTest::Stale, None),
+    StateForm::new("is:open", StateTest::Open, None),
+    StateForm::new("is:done", StateTest::Done, Some(Category::Done)),
+    StateForm::new("is:wontdo", StateTest::Wontdo, Some(Category::Done)),
+    StateForm::new("is:doing", StateTest::Doing, None),
+    StateForm::new("is:blocked", StateTest::Blocked, Some(Category::Blocked)),
+    StateForm::new("is:later", StateTest::Later, Some(Category::Later)),
+    StateForm::new("is:overdue", StateTest::Overdue, None),
+    StateForm::new(
+        "is:archived",
+        StateTest::Archived,
+        Some(Category::Archived),
+    ),
+    StateForm::new("is:dangling", StateTest::Dangling, None),
+    StateForm::new("is:stale", StateTest::Stale, None),
 ];
 
 /// The words after `is:` that name a state, in table order.
 pub fn state_words() -> impl Iterator<Item = &'static str> {
-    STATES.iter().filter_map(|s| s.0.strip_prefix("is:"))
+    STATES.iter().filter_map(|s| s.word.strip_prefix("is:"))
 }
 
 const PRIORITY_FORMS: [&str; 8] = [
@@ -150,7 +172,9 @@ pub fn write_name(kind: Kind, name: &[u8]) -> String {
     let sigil = sigil(kind);
     let plain = format!("{sigil}{}", crate::errs::lossy(name));
     let round_trips = match super::Query::parse(&plain) {
-        Ok(q) => q.names_of(kind) == Some((false, vec![name])),
+        Ok(q) => q
+            .names_of(kind)
+            .is_some_and(|n| !n.negated && n.names == [name]),
         Err(_) => false,
     };
     if round_trips {
@@ -206,13 +230,13 @@ fn cut_op(form: &str) -> (Op, &str) {
 fn state(text: &str, word: &str) -> Result<Alt, Error> {
     let found = STATES
         .iter()
-        .find(|s| s.0.strip_prefix("is:") == Some(word));
-    let Some(&(_, which, category)) = found else {
-        let forms = STATES.map(|s| s.0);
+        .find(|s| s.word.strip_prefix("is:") == Some(word));
+    let Some(&StateForm { test, category, .. }) = found else {
+        let forms = STATES.map(|s| s.word);
         return Err(invalid(text, "is not a state", &forms));
     };
     Ok(Alt {
-        test: Test::State(which),
+        test: Test::State(test),
         category,
     })
 }

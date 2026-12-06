@@ -2,7 +2,7 @@
 //! each number.
 
 use lsty_core::{
-    errs::{Error, Nr, Result, Source},
+    errs::{At, Error, Nr, Result, Source},
     ops::{Target, parse_some},
 };
 
@@ -41,7 +41,10 @@ impl Call<'_> {
         let mut nrs: Vec<&mut Target> =
             refs.into_iter().filter(|t| t.id().is_none()).collect();
         for target in nrs.iter_mut().filter(|_| self.places.is_some()) {
-            **target = target.clone().placed(|n| self.line_at(n, None))?;
+            **target = target.clone().placed(|n| {
+                let (source, nr) = self.line_at(n, None)?;
+                Some(At { source, nr })
+            })?;
         }
         check_expects(expects, nrs.len())?;
         self.check_by_id(&nrs, expects.len())?;

@@ -14,12 +14,18 @@ use super::{
 use crate::{
     discover::FileState,
     errs::{Code, Error, Field, Msg, Name, Nr, Place, Result, Source},
+    fsio,
     list::{Snapshot, State, Task, TaskId},
     todotxt::{Line, share},
 };
 
-/// A file written whole: its path, bytes and the mode it was read with.
-pub(super) type LogFile = (PathBuf, Vec<u8>, Option<Perm>);
+/// A file written whole: its path, and its bytes with the mode it was
+/// read with.
+#[derive(Debug)]
+pub(super) struct LogFile {
+    pub(super) path: PathBuf,
+    pub(super) file: fsio::Fetched,
+}
 
 /// What a target names once it is found.
 #[derive(Clone, Debug, PartialEq, Eq)]
