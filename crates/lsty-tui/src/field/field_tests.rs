@@ -11,6 +11,13 @@ use crate::{
     wrap::Cell,
 };
 
+/// A flag, a skin tone and a family between two letters, then a letter
+/// with an accent: 1, 2, 2, 5, 1 and 2 characters.
+const CLUSTERS: &str = "a\u{1F1E7}\u{1F1EC}\u{1F44D}\u{1F3FD}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}be\u{301}";
+
+/// An id that ends in a joiner, a space and an emoji.
+const ZWJ: &str = "id:\u{1F469}\u{200D} \u{1F467}";
+
 const E: &str = "(A) 2026-09-20 Call client +work id:c1 due:2026-10-01";
 
 /// What a row of the editing table does to the field.
@@ -21,6 +28,10 @@ enum Do {
     Act(Action),
     Paste(&'static str),
     Type(char),
+    /// A click at the position.
+    Put(usize),
+    /// One, then the other.
+    Then(&'static Self, &'static Self),
 }
 
 fn apply(field: &mut Field, what: Do) {
@@ -30,6 +41,11 @@ fn apply(field: &mut Field, what: Do) {
         Do::Act(action) => field.act(action),
         Do::Paste(text) => field.paste(text),
         Do::Type(c) => field.typed(Stroke::char(c)),
+        Do::Put(at) => field.put_cursor(at),
+        Do::Then(first, then) => {
+            apply(field, *first);
+            apply(field, *then);
+        }
     }
 }
 
@@ -119,6 +135,9 @@ const ROWS: &[Row] = &[
         38,
     ),
     ("delete before the id keeps it", E, 33, Do::Delete, 1, E, 33),
+    // The emoji after the space would join the one that ends the id.
+    ("<BS> keeps a ZWJ id", ZWJ, 6, Do::Backspace, 1, ZWJ, 5),
+    ("<Del> keeps a ZWJ id", ZWJ, 5, Do::Delete, 1, ZWJ, 5),
     (
         "38.14 the done mark can't be reached",
         "x 2026-09-28 Fix",
@@ -444,6 +463,240 @@ const ROWS: &[Row] = &[
         2,
     ),
     (
+        "left steps over a family",
+        CLUSTERS,
+        10,
+        Do::Act(Action::CursorLeft),
+        1,
+        CLUSTERS,
+        5,
+    ),
+    (
+        "left steps over a skin tone",
+        CLUSTERS,
+        5,
+        Do::Act(Action::CursorLeft),
+        1,
+        CLUSTERS,
+        3,
+    ),
+    (
+        "left steps over a flag",
+        CLUSTERS,
+        3,
+        Do::Act(Action::CursorLeft),
+        1,
+        CLUSTERS,
+        1,
+    ),
+    (
+        "right steps over a flag",
+        CLUSTERS,
+        1,
+        Do::Act(Action::CursorRight),
+        1,
+        CLUSTERS,
+        3,
+    ),
+    (
+        "right steps over a family",
+        CLUSTERS,
+        5,
+        Do::Act(Action::CursorRight),
+        1,
+        CLUSTERS,
+        10,
+    ),
+    (
+        "backspace takes a flag",
+        CLUSTERS,
+        3,
+        Do::Backspace,
+        1,
+        "a\u{1F44D}\u{1F3FD}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}be\u{301}",
+        1,
+    ),
+    (
+        "delete takes a skin tone",
+        CLUSTERS,
+        3,
+        Do::Delete,
+        1,
+        "a\u{1F1E7}\u{1F1EC}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}be\u{301}",
+        3,
+    ),
+    (
+        "backspace takes a family",
+        CLUSTERS,
+        10,
+        Do::Backspace,
+        1,
+        "a\u{1F1E7}\u{1F1EC}\u{1F44D}\u{1F3FD}be\u{301}",
+        5,
+    ),
+    (
+        "a click inside a flag rests before it",
+        CLUSTERS,
+        0,
+        Do::Put(2),
+        1,
+        CLUSTERS,
+        1,
+    ),
+    (
+        "backspace takes a letter and its accent",
+        CLUSTERS,
+        13,
+        Do::Backspace,
+        1,
+        "a\u{1F1E7}\u{1F1EC}\u{1F44D}\u{1F3FD}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}b",
+        11,
+    ),
+    (
+        "a word motion does not rest between a space and its mark",
+        "ab \u{301}cd",
+        6,
+        Do::Act(Action::WordBack),
+        1,
+        "ab \u{301}cd",
+        2,
+    ),
+    (
+        "a click inside a cluster after a lock rests after it",
+        "x \u{301}foo",
+        7,
+        Do::Put(2),
+        1,
+        "x \u{301}foo",
+        3,
+    ),
+    (
+        "backspace takes a mark typed after a locked space",
+        "x \u{301}foo",
+        3,
+        Do::Backspace,
+        1,
+        "x foo",
+        2,
+    ),
+    (
+        "home rests after the cluster that holds a locked space",
+        "x \u{301}foo",
+        7,
+        Do::Act(Action::LineStart),
+        1,
+        "x \u{301}foo",
+        3,
+    ),
+    (
+        "a word back rests after it too",
+        "x \u{301}foo",
+        7,
+        Do::Act(Action::WordBack),
+        1,
+        "x \u{301}foo",
+        3,
+    ),
+    (
+        "delete to the end from home keeps the cluster",
+        "x \u{301}foo",
+        7,
+        Do::Then(&Do::Act(Action::LineStart), &Do::Act(Action::DeleteToEnd)),
+        1,
+        "x \u{301}",
+        3,
+    ),
+    (
+        "delete to the start takes the editable part",
+        "x \u{301}foo",
+        7,
+        Do::Act(Action::DeleteToStart),
+        1,
+        "x ",
+        2,
+    ),
+    (
+        "a pasted flag goes in before the flag it meets",
+        "\u{1F1FA}\u{1F1F8}",
+        0,
+        Do::Paste("\u{1F1E7}\u{1F1EC}"),
+        1,
+        "\u{1F1E7}\u{1F1EC}\u{1F1FA}\u{1F1F8}",
+        2,
+    ),
+    (
+        "a pasted joiner and emoji go in before the one they meet",
+        "\u{1F468}\u{1F466}",
+        1,
+        Do::Paste("\u{200D}\u{1F469}"),
+        1,
+        "\u{1F468}\u{200D}\u{1F469}\u{1F466}",
+        3,
+    ),
+    (
+        "delete to the end after a click inside a locked cluster",
+        "x \u{301}foo",
+        7,
+        Do::Then(&Do::Put(2), &Do::Act(Action::DeleteToEnd)),
+        1,
+        "x \u{301}",
+        3,
+    ),
+    (
+        "backspace takes the cluster a joiner made",
+        "\u{1F468}\u{1F469}",
+        1,
+        Do::Then(&Do::Type('\u{200D}'), &Do::Backspace),
+        1,
+        "",
+        0,
+    ),
+    (
+        "a flag typed before a flag is drawn after the flag it made",
+        "\u{1F1FA}\u{1F1F8}",
+        0,
+        Do::Type('\u{1F1E7}'),
+        1,
+        "\u{1F1E7}\u{1F1FA}\u{1F1F8}",
+        2,
+    ),
+    (
+        "a joiner typed between emoji leaves the cursor after the cluster",
+        "\u{1F468}\u{1F469}",
+        1,
+        Do::Type('\u{200D}'),
+        1,
+        "\u{1F468}\u{200D}\u{1F469}",
+        3,
+    ),
+    (
+        "a key after a joiner goes in after the cluster it made",
+        "\u{1F468}\u{1F469}",
+        1,
+        Do::Then(&Do::Type('\u{200D}'), &Do::Type('x')),
+        1,
+        "\u{1F468}\u{200D}\u{1F469}x",
+        4,
+    ),
+    (
+        "a paste after a joiner goes in after the cluster it made",
+        "\u{1F468}\u{1F469}",
+        1,
+        Do::Then(&Do::Type('\u{200D}'), &Do::Paste("x")),
+        1,
+        "\u{1F468}\u{200D}\u{1F469}x",
+        4,
+    ),
+    (
+        "delete after a joiner changes nothing",
+        "\u{1F468}\u{1F469}",
+        1,
+        Do::Then(&Do::Type('\u{200D}'), &Do::Delete),
+        1,
+        "\u{1F468}\u{200D}\u{1F469}",
+        3,
+    ),
+    (
         "delete at the end changes nothing",
         "abc",
         3,
@@ -463,6 +716,8 @@ fn a_field_edits_around_its_read_only_parts() {
         }
         assert_eq!(field.text(), *want, "{name}");
         assert_eq!(field.cursor, *cursor, "{name}");
+        let drawn = field.layout(99).cell(field.cursor).col;
+        assert_eq!(field.cells(), drawn, "{name}");
     }
 }
 
@@ -550,6 +805,14 @@ const WRAPS: &[Wrap] = &[
     ("fills row", "abcdef", 3, 3, (2, 0)),
     ("wide characters count two cells", "日本語", 5, 2, (1, 2)),
     ("a word one short of the row stays", "ab cd", 6, 1, (0, 5)),
+    ("a mark stays on its space", " \u{301}ab", 2, 3, (2, 0)),
+    (
+        "a word after a marked space wraps whole",
+        "abcd \u{301}efgh",
+        6,
+        2,
+        (1, 4),
+    ),
     (
         "a word that fills the row moves down",
         "ab cdef",
@@ -594,6 +857,13 @@ const WRAPS: &[Wrap] = &[
         (1, 4),
     ),
     ("a combining mark stays", "abcd\u{301}", 5, 1, (0, 4)),
+    (
+        "a cluster takes the cells it is drawn in",
+        "a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{1F44D}\u{1F3FD}\u{1F1EB}\u{1F1F7}b",
+        20,
+        1,
+        (0, 8),
+    ),
     (
         "a space after a word as wide as the row starts the next",
         "abcdef gh",
@@ -656,6 +926,13 @@ const VERTICAL: &[Vertical] = &[
         9,
         &[false],
         9,
+    ),
+    (
+        "up does not land inside a flag",
+        "\u{1F1E7}\u{1F1EC}cdefghij",
+        6,
+        &[true],
+        2,
     ),
     (
         "the column is kept over a short row",
@@ -797,6 +1074,8 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
         (" B", text),
     ];
     assert_eq!(spans, want);
+    let marked = line_field("x \u{301}y", 0).lines(9, Parts::default());
+    assert_eq!(marked[0][0].text, "x \u{301}", "a cluster is one span");
     // a done task shows no overdue date
     let date = Date::parse("2026-01-01").expect("date");
     let parts = Parts {

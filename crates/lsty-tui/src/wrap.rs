@@ -1,12 +1,14 @@
 //! A field that wraps softly: where each character falls on the rows,
 //! the rows as drawn, and moves between the rows.
 
+use std::iter;
+
 use lsty_core::{
     theme::{Parts, Slot},
     todotxt::Line,
 };
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::{field::Field, text::Span};
 
@@ -32,13 +34,13 @@ impl Layout {
     }
 }
 
-/// The cells a character takes as drawn: control characters are drawn
-/// as one-cell pictures.
-fn cells_of(c: char) -> usize {
-    if c.is_control() {
+/// The cells a grapheme cluster takes as drawn: a control character is
+/// drawn as a one-cell picture.
+fn cells_of(g: &str) -> usize {
+    if g.chars().any(char::is_control) {
         1
     } else {
-        c.width().unwrap_or(0)
+        g.width()
     }
 }
 
@@ -134,8 +136,18 @@ pub(crate) fn wrap_from(
 impl Field {
     /// Lays the text out on rows `w` cells wide.
     pub(crate) fn layout(&self, w: usize) -> Layout {
-        let unit = |i: usize| Some(self.text[i]).filter(|&c| c != ' ');
-        let at = place(self.text.len(), |i| unit(i).map(cells_of), |_| w, 0);
+        // A cluster has its width at its first character and none after,
+        // so it stays on one row; one that starts with a space is a space.
+        let text = self.text();
+        let units: Vec<Option<usize>> = text
+            .graphemes(true)
+            .flat_map(|g| {
+                let more = g.chars().count() - 1;
+                let first = (!g.starts_with(' ')).then(|| cells_of(g));
+                iter::once(first).chain(iter::repeat_n(Some(0), more))
+            })
+            .collect();
+        let at = place(self.text.len(), |i| units[i], |_| w, 0);
         let rows = at[self.text.len()].row + 1;
         Layout { at, rows }
     }
@@ -149,14 +161,18 @@ impl Field {
     ) -> Vec<Vec<Span<'static>>> {
         let layout = self.layout(w);
         let mut out: Vec<Vec<(String, Slot)>> = vec![Vec::new(); layout.rows];
-        let line = Line::parse(self.text().into_bytes());
+        let text = self.text();
+        let line = Line::parse(&text);
         let parts = Parts {
             closed: parts.closed || line.is_done(),
             ..parts
         };
         let runs = parts.runs(&line);
-        let (mut byte, mut runs) = (0, runs.into_iter().peekable());
-        for (i, &c) in self.text.iter().enumerate() {
+        let (mut runs, mut next) = (runs.into_iter().peekable(), 0);
+        // A cluster is drawn whole, in the style of its first character.
+        for (byte, g) in text.grapheme_indices(true) {
+            let i = next;
+            next += g.chars().count();
             while runs.next_if(|r| r.1 <= byte).is_some() {}
             let run = runs.peek().filter(|r| r.0 <= byte);
             let slot = if self.is_locked(i) {
@@ -164,13 +180,12 @@ impl Field {
             } else {
                 run.map_or(Slot::Text, |r| r.2)
             };
-            byte += c.len_utf8();
             let Some(row) = out.get_mut(layout.cell(i).row) else {
                 continue;
             };
             match row.last_mut() {
-                Some((text, last)) if *last == slot => text.push(c),
-                Some(_) | None => row.push((c.to_string(), slot)),
+                Some((text, last)) if *last == slot => text.push_str(g),
+                Some(_) | None => row.push((g.to_owned(), slot)),
             }
         }
         out.into_iter()
@@ -195,24 +210,14 @@ impl Field {
         } else {
             (from.row + 1..layout.rows).collect()
         };
-        let found = rows
-            .into_iter()
-            .find_map(|row| self.nearest(&layout, row, col));
+        let rests = self.rests();
+        let found = rows.into_iter().find_map(|row| {
+            let on = rests.iter().filter(|&&p| layout.cell(p).row == row);
+            on.copied()
+                .min_by_key(|&p| layout.cell(p).col.abs_diff(col))
+        });
         if let Some(best) = found {
             self.cursor = best;
         }
-    }
-
-    /// The position on `row` closest to the wanted column where the
-    /// cursor can rest.
-    fn nearest(
-        &self,
-        layout: &Layout,
-        row: usize,
-        col: usize,
-    ) -> Option<usize> {
-        (0..=self.text.len())
-            .filter(|&p| layout.cell(p).row == row && self.valid(p))
-            .min_by_key(|&p| layout.cell(p).col.abs_diff(col))
     }
 }

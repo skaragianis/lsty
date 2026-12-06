@@ -139,7 +139,7 @@ fn the_detail_panel_shows_the_lines_its_view_starts_at() {
 /// cursor goes to.
 type Place = (&'static str, usize, usize, usize);
 
-const PLACES: [(&str, Place); 4] = [
+const PLACES: [(&str, Place); 5] = [
     // 42.29
     ("inside the text", ("A +work", 0, 3, 3)),
     // 42.30
@@ -148,6 +148,10 @@ const PLACES: [(&str, Place); 4] = [
     (
         "before the floor of a done task",
         ("x 2026-09-28 Fix", 0, 0, 2),
+    ),
+    (
+        "before a mark on the done mark's space",
+        ("x \u{301}foo", 0, 0, 3),
     ),
 ];
 

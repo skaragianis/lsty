@@ -146,6 +146,20 @@ fn the_right_end_needs_the_whole_left_part_and_a_gap() {
             34,
             "manual)   1|1\u{2502}3|2  9.9.9",
         ),
+        (
+            "insert, clusters",
+            "a\n",
+            "A\u{1F44D}\u{1F3FD}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}b c",
+            34,
+            "manual)   1|1\u{2502}7|6  9.9.9",
+        ),
+        (
+            "insert, a joiner between emoji",
+            "a\n",
+            "A\u{1F468}\u{1F469}<Left>\u{200D}",
+            34,
+            "manual)   1|1\u{2502}3|2  9.9.9",
+        ),
         ("new row", "A\n", "o", 34, "manual)   2|2\u{2502}1|0  9.9.9"),
         (
             "new row above",
