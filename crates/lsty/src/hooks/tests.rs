@@ -138,13 +138,19 @@ fn the_opener_needs_a_display_or_a_browser() {
 }
 
 /// The opener is started in a group of its own, so that closing the
-/// terminal or an interrupt there does not end it.
+/// terminal or an interrupt there does not end it, and it is reaped when
+/// it exits, not left a zombie.
 #[test]
-fn the_opener_runs_in_a_group_of_its_own() {
+fn the_opener_runs_in_a_group_of_its_own_and_is_reaped() {
     let _serial = serial();
     let tmp = tempfile::tempdir().unwrap();
     let seen = tmp.path().join("seen");
-    let body = format!("ps -o pgid= -p $$ > {}", seen.display());
+    let pid = tmp.path().join("pid");
+    let body = format!(
+        "echo $$ > {}; ps -o pgid= -p $$ > {}",
+        pid.display(),
+        seen.display()
+    );
     script(tmp.path(), launcher(), &body);
     let path = format!("{}:/usr/bin:/bin", tmp.path().display());
     let var = |name: &str| match name {
@@ -164,4 +170,14 @@ fn the_opener_runs_in_a_group_of_its_own() {
     let ours = rustix::process::getpgrp().as_raw_nonzero().to_string();
     assert_ne!(theirs, "");
     assert_ne!(theirs, ours);
+    // A zombie keeps its entry in /proc until it is waited for.
+    #[cfg(target_os = "linux")]
+    {
+        let entry =
+            format!("/proc/{}", fs::read_to_string(&pid).unwrap().trim());
+        while Path::new(&entry).exists() && Instant::now() < limit {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!Path::new(&entry).exists(), "{entry} is not reaped");
+    }
 }
