@@ -231,11 +231,11 @@ const ALREADY: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "a plain done task of the done file is refused",
+        name: "a plain done task of the done file is a no-op",
         done: "\n\nx 2026-09-28 A\n",
         refs: "done:3",
         want_done: "\n\nx 2026-09-28 A\n",
-        refused: Some(("done:3 is archived", "use lsty reopen done:3 first")),
+        msgs: &["done:3 is already done; use lsty reopen done:3 first"],
         ..BASE
     },
     Case {
@@ -251,15 +251,15 @@ const ALREADY: &[Case] = &[
         done: "x 2026-09-28 A id:a\n",
         refs: "id:a",
         want_done: "x 2026-09-28 A id:a\n",
-        refused: Some(("a is archived", "use lsty reopen id:a first")),
+        msgs: &["a is already done; use lsty reopen id:a first"],
         ..BASE
     },
     Case {
-        name: "do says what it always said",
+        name: "do calls a won't do task won't do",
         op: Op::Do,
         todo: "x 2026-09-28 A wontdo:true\n",
         want: "x 2026-09-28 A wontdo:true\n",
-        msgs: &["1 is already done"],
+        msgs: &["1 is already won't do; use lsty reopen 1 first"],
         ..BASE
     },
 ];
