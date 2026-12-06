@@ -1,7 +1,7 @@
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, append, del, del_term,
-    edit, finish, parse_refs, prepare_edit, prepend, reopen, replace, restore,
-    tag,
+    due, edit, finish, parse_refs, prepare_edit, prepend, reopen, replace,
+    restore, tag,
     test_util::{Dir, folder, parts, said, snapshot},
     untag,
 };
@@ -15,6 +15,7 @@ enum Op {
     Wontdo(Toggle),
     WontdoTakeover,
     Do,
+    Due,
     Del,
     Reopen,
     Restore,
@@ -47,6 +48,7 @@ fn call(env: &Env<'_>, dir: &Dir, refs: &str, op: Op) -> Result<Outcome> {
             },
         ),
         Op::Do => finish(env, &targets, DoOpts::default()),
+        Op::Due => due(env, &targets, "2026-10-02"),
         Op::Del => del(env, &targets, claim),
         Op::Reopen => reopen(env, &targets, claim),
         Op::Restore => restore(env, &targets, claim),
@@ -236,6 +238,19 @@ const ALREADY: &[Case] = &[
         refs: "done:3",
         want_done: "\n\nx 2026-09-28 A\n",
         msgs: &["done:3 is already done; use lsty reopen done:3 first"],
+        ..BASE
+    },
+    Case {
+        name: "due passes a finished task over and dates the open one",
+        todo: "x 2026-09-28 A\nB\nx 2026-09-28 C wontdo:true\n",
+        refs: "1,2,3",
+        op: Op::Due,
+        want: "x 2026-09-28 A\nB due:2026-10-02\nx 2026-09-28 C wontdo:true\n",
+        msgs: &[
+            "1 is already done",
+            "2 due 2026-10-02",
+            "3 is already won't do; use lsty reopen 3 first",
+        ],
         ..BASE
     },
     Case {

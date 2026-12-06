@@ -2,6 +2,7 @@
 
 use super::{
     env::Env,
+    finish::already_done,
     refs::Target,
     result::Outcome,
     run::run,
@@ -12,7 +13,7 @@ use super::{
 use crate::{
     dates,
     errs::{Field, Result},
-    list::TaskId,
+    list::{State, TaskId},
     todotxt::Kind,
 };
 
@@ -26,9 +27,17 @@ pub fn due(env: &Env<'_>, targets: &[Target], input: &str) -> Result<Outcome> {
     let resolved = dates::resolve(input, env.clock.today())
         .map_err(|e| e.with_field("field", Field::Str("due".to_owned())))?;
     run(env, "due", false, |tx| {
-        tx.each_edit(targets, &env.actor, |tx, id| match resolved {
-            None => clear_due(tx, env, id),
-            Some(date) => set_due(tx, env, id, &date.to_string()),
+        tx.each_edit(targets, &env.actor, |tx, id| {
+            // A task that is finished keeps its due date.
+            let line = tx.line_of(id)?.clone();
+            if tx.task(id).is_some_and(|t| t.state() == State::Done) {
+                tx.say(already_done(tx, id, &line, false));
+                return Ok(());
+            }
+            match resolved {
+                None => clear_due(tx, env, id),
+                Some(date) => set_due(tx, env, id, &date.to_string()),
+            }
         })
     })
 }
