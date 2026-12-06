@@ -204,6 +204,10 @@ impl Side {
             name: &name,
         };
         let written = self.named(&press, &before.0);
+        let seen =
+            [&seen, &self.finished(said, &before.0, &seen)[..]].concat();
+        let (now, said) = (shown(&self.model), said.unwrap_or_default());
+        archived_as(&now, said, (&before.0, &wrote), &seen);
         assert!(
             history || kept_lines(&before.0, &wrote, &seen, &written, !moves),
             "wrote on lines not seen: {name}"
@@ -250,9 +254,47 @@ impl Side {
         let count = again.map_or(typed, |a| repeats_over(a, typed));
         let rows = m.rows_of(count).iter();
         rows.flat_map(|r| {
-            self.follow((usize::from(r.source == Source::Done), r.nr.index()))
+            let at = (usize::from(r.source == Source::Done), r.nr.index());
+            self.follow(at)
         })
         .collect()
+    }
+
+    /// The lines of the done file that carry the `id:` of a move `said`
+    /// finished: the copy an interrupted move left there, which finishing it
+    /// writes over. After, no more lines carry it than the lines the key
+    /// acted on (`seen`) did.
+    fn finished(
+        &self,
+        said: Option<&str>,
+        before: &Files,
+        seen: &[(usize, usize)],
+    ) -> Vec<(usize, usize)> {
+        let ids = after(said, "finished an interrupted move of ");
+        let carries = |l: &[u8]| {
+            l.split(|b| *b == b' ')
+                .any(|w| ids.iter().any(|i| i.as_bytes() == w))
+        };
+        let done = |files: &Files| -> Vec<(usize, usize)> {
+            let lines = files[1].split(|b| *b == b'\n').enumerate();
+            lines
+                .filter(|(_, l)| carries(l))
+                .map(|(at, _)| (1, at))
+                .collect()
+        };
+        let line = |(file, at): &(usize, usize)| {
+            before[*file]
+                .split(|b| *b == b'\n')
+                .nth(*at)
+                .unwrap_or_default()
+        };
+        let acted = seen.iter().filter(|at| carries(line(at))).count();
+        let twins = done(&self.files());
+        assert!(
+            twins.len() <= acted.max(1),
+            "{said:?} left a twin: {twins:?}"
+        );
+        done(before)
     }
 
     /// Where the line `at` (a file and a line) of the files the list shows
@@ -359,11 +401,7 @@ impl Side {
             .flat_map(|m| [m.0, m.1])
             .collect();
         for (n, said, at) in named_places(body, undo) {
-            let lists = match at {
-                At::Before => vec![press.was],
-                At::After => vec![&now],
-                At::Placed => vec![&now, press.was],
-            };
+            let lists = at.lists(&now, press.was);
             let rows: Vec<_> =
                 lists.iter().filter_map(|r| r.get(&n)).collect();
             assert!(!rows.is_empty(), "no row {n}: {}", press.name);
@@ -422,14 +460,33 @@ impl Side {
         body: &str,
     ) {
         for note in body.split("; ") {
-            let Some(claim) = Claim::of(press, now, body, note) else {
+            let Some(mut claim) = Claim::of(press, now, body, note) else {
                 continue;
             };
+            claim.gone = claim.gone || self.left_blank(press, files.1, &claim);
             let held = self.claim_held(press, files, &claim);
             assert!(held, "{note} not held: {}", press.name);
             let acted = self.claim_acted(press, body, &claim);
             assert!(acted, "{note} not acted on: {}", press.name);
         }
+    }
+
+    /// Whether the line the task of `claim` stood on before the key, while
+    /// no history is pressed, is blank after it: a task deleted or archived
+    /// is named by that row, whatever the message says of the others.
+    fn left_blank(
+        &self,
+        press: &Press<'_>,
+        after: &Files,
+        claim: &Claim<'_>,
+    ) -> bool {
+        let was = claim.row.and_then(|n| press.was.get(&n));
+        let to = was.map_or_else(Vec::new, |&at| self.follow(at));
+        let blank = |&(file, at): &(usize, usize)| {
+            let line = after[file].split(|b| *b == b'\n').nth(at);
+            line.is_some_and(<[u8]>::is_empty)
+        };
+        press.way.is_none() && !to.is_empty() && to.iter().all(blank)
     }
 
     /// Whether the line of the task of `claim` holds the owner it names.
@@ -517,7 +574,7 @@ type Files = [Vec<u8>; 2];
 struct Press<'a> {
     said: Option<&'a str>,
     /// The places of the rows before the key.
-    was: &'a HashMap<usize, (usize, usize)>,
+    was: &'a Rows,
     /// The lines the key acts on.
     seen: &'a [(usize, usize)],
     /// Undo or redo, when the key is one.
@@ -672,7 +729,7 @@ fn kept_lines(
 }
 
 /// The file and line of each row shown, by its place.
-fn shown(model: &Model) -> HashMap<usize, (usize, usize)> {
+fn shown(model: &Model) -> Rows {
     let rows = model.rows.iter().enumerate();
     rows.map(|(i, r)| {
         let file = usize::from(r.source == Source::Done);
@@ -739,6 +796,9 @@ const MOVES: [&str; 3] = [MOVED_TO, MOVED_BACK, REOPENED_AS];
 const MOVED_TO: &str = " moved to ";
 const MOVED_BACK: &str = " moved back from ";
 const REOPENED_AS: &str = " reopened as ";
+/// The clause of a task a write archived: the task is named by its place
+/// before the key, and is a row of the list no more.
+const ARCHIVED_TO: &str = "archived to ";
 
 /// The words of a note of a claim: kept, ended or taken over.
 const CLAIMS: [&str; 3] =
@@ -796,11 +856,14 @@ enum Said {
     Left,
 }
 
+/// The place of each row of a list: its file and its line.
+type Rows = HashMap<usize, (usize, usize)>;
+
 /// Which list the row a message names is of.
 #[derive(Clone, Copy, PartialEq)]
 enum At {
     /// The list shown at the press: the row of a task deleted, or the one a
-    /// task moved or was reopened from.
+    /// task moved, was reopened or was archived from.
     Before,
     /// The list left by the write: a task unblocked or relinked, the row
     /// it was reopened as, and any other task named.
@@ -808,6 +871,17 @@ enum At {
     /// Either list: the row a task moved to, or back from, where a line
     /// moved past can leave the same bytes; `moves` checks its line.
     Placed,
+}
+
+impl At {
+    /// The lists a row of this kind may be of.
+    fn lists<'a>(self, now: &'a Rows, was: &'a Rows) -> Vec<&'a Rows> {
+        match self {
+            Self::Before => vec![was],
+            Self::After => vec![now],
+            Self::Placed => vec![now, was],
+        }
+    }
 }
 
 /// What the clause `c` says of the task it names.
@@ -821,12 +895,36 @@ fn said_of(c: &str) -> Said {
     }
 }
 
-/// Whether the clause `c` names its task by the row it had before the key.
-fn turned(c: &str) -> bool {
-    [MOVED_TO, REOPENED_AS].iter().any(|w| c.contains(w))
+/// Whether the clause `c` names its task by the row it had before the key:
+/// the clause of a task archived (`archived`: the next clause says so).
+fn turned(c: &str, archived: bool) -> bool {
+    archived
+        || [MOVED_TO, REOPENED_AS].iter().any(|w| c.contains(w))
         || [" deleted", " moved", " moved back"]
             .iter()
             .any(|w| c.ends_with(w))
+}
+
+/// The row `archived to done.txt as N` names is a row of the done file the
+/// key wrote on: its line is not as it was in `files` (before, after), or is
+/// a line `seen` (a finished move may write the same bytes over its copy).
+fn archived_as(
+    now: &Rows,
+    said: &str,
+    files: (&Files, &Files),
+    seen: &[(usize, usize)],
+) {
+    let wrote_on = |at| touched(files.0, files.1, at) || seen.contains(&at);
+    let clauses = said.split(STICKY).next().unwrap_or(said).split(';');
+    for clause in clauses.filter(|c| c.contains(ARCHIVED_TO)) {
+        for n in after(Some(clause), " as ") {
+            let at = n.parse().ok().and_then(|n: usize| now.get(&n));
+            assert!(
+                at.is_some_and(|at| at.0 == 1 && wrote_on(*at)),
+                "{n} is not the row the key archived to: {said}"
+            );
+        }
+    }
 }
 
 /// The tasks the clauses of `body` name by their place: the first number of
@@ -845,13 +943,13 @@ fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
         let counted = next.is_some_and(|n| ["task", "tasks"].contains(n));
         words[skip].parse().ok().filter(|_| !counted)
     };
-    let clause = |c: &str| {
+    let clause = |(c, archived): (&str, bool)| {
         // `claims_held` checks a note of a claim.
         if CLAIMS.iter().any(|w| c.contains(w)) {
             return Vec::new();
         }
         let said = said_of(c);
-        let turned = turned(c);
+        let turned = turned(c, archived);
         let side = |at: At| match at {
             At::Before if undo => At::After,
             At::After if undo && turned => At::Before,
@@ -878,7 +976,16 @@ fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
         named.extend(first(c).map(|n| (n, said, side(own))));
         named
     };
-    body.split(';').flat_map(clause).collect()
+    let clauses: Vec<_> = body.split(';').collect();
+    // A task is archived when the clause after its own says so.
+    let next = clauses.iter().skip(1).map(|c| c.contains(ARCHIVED_TO));
+    let archived = next.chain([false]);
+    clauses
+        .iter()
+        .copied()
+        .zip(archived)
+        .flat_map(clause)
+        .collect()
 }
 
 /// Whether the line `at` (a file and a line) is not as it was: another text
