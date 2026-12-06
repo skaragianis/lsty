@@ -15,7 +15,7 @@ use crate::{
     messages::Tone,
     model::Model,
     rows::MARKER_DOING,
-    text::{Span, cut, fit, pad, put, width},
+    text::{Span, cut, edges, fit, pad, put, width},
 };
 
 fn mode_slot(mode: Mode) -> Slot {
@@ -142,11 +142,9 @@ impl Model {
     fn position_tail(&self) -> String {
         match (&self.edit, self.selected_rows()) {
             (Some(e), _) => {
-                format!(
-                    "\u{2502}{}|{}",
-                    e.field.cursor + 1,
-                    e.field.text.len()
-                )
+                let edges = edges(&e.field.text());
+                let at = edges.partition_point(|&x| x < e.field.cursor) + 1;
+                format!("\u{2502}{at}|{}", edges.len() - 1)
             }
             (None, Some((lo, hi))) => format!("\u{2502}{}", hi - lo + 1),
             (None, None) => String::new(),

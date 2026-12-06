@@ -1,12 +1,14 @@
 //! A field that wraps softly: where each character falls on the rows,
 //! the rows as drawn, and moves between the rows.
 
+use std::iter;
+
 use lsty_core::{
     theme::{Parts, Slot},
     todotxt::Line,
 };
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::{field::Field, text::Span};
 
@@ -32,13 +34,13 @@ impl Layout {
     }
 }
 
-/// The cells a character takes as drawn: control characters are drawn
-/// as one-cell pictures.
-fn cells_of(c: char) -> usize {
-    if c.is_control() {
+/// The cells a grapheme cluster takes as drawn: a control character is
+/// drawn as a one-cell picture.
+fn cells_of(g: &str) -> usize {
+    if g.chars().any(char::is_control) {
         1
     } else {
-        c.width().unwrap_or(0)
+        g.width()
     }
 }
 
@@ -134,8 +136,17 @@ pub(crate) fn wrap_from(
 impl Field {
     /// Lays the text out on rows `w` cells wide.
     pub(crate) fn layout(&self, w: usize) -> Layout {
-        let unit = |i: usize| Some(self.text[i]).filter(|&c| c != ' ');
-        let at = place(self.text.len(), |i| unit(i).map(cells_of), |_| w, 0);
+        // A cluster has its width at its first character and none after.
+        let text = self.text();
+        let cells: Vec<usize> = text
+            .graphemes(true)
+            .flat_map(|g| {
+                let more = g.chars().count() - 1;
+                iter::once(cells_of(g)).chain(iter::repeat_n(0, more))
+            })
+            .collect();
+        let unit = |i: usize| (self.text[i] != ' ').then_some(cells[i]);
+        let at = place(self.text.len(), unit, |_| w, 0);
         let rows = at[self.text.len()].row + 1;
         Layout { at, rows }
     }

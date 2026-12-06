@@ -11,7 +11,7 @@ use lsty_core::{
     todotxt::is_gap,
 };
 
-use crate::text::width_of;
+use crate::text::{edges, snap, width_of};
 
 /// Feeds `fed` to the prompt of a filter while it is open: the typed text,
 /// then the action. `Execute` closes the prompt and makes its text the
@@ -251,32 +251,54 @@ impl Field {
         }
     }
 
+    /// The place of the cluster before `at`, which is past the start.
+    fn before(&self, at: usize) -> usize {
+        snap(&self.text(), at - 1)
+    }
+
+    /// The place after the cluster at `at`, which is the end at the end.
+    fn after(&self, at: usize) -> usize {
+        let end = self.text.len();
+        edges(&self.text())
+            .into_iter()
+            .find(|&e| e > at)
+            .unwrap_or(end)
+    }
+
+    /// Puts the cursor at `at`, or at the start of the cluster it is in.
+    pub(crate) fn put_cursor(&mut self, at: usize) {
+        self.cursor = snap(&self.text(), at);
+    }
+
     fn backspace(&mut self) {
-        let Some(from) = self.cursor.checked_sub(1) else {
+        let at = self.cursor;
+        if at == 0 {
             return;
-        };
-        if self.is_locked(from) {
+        }
+        let from = self.before(at);
+        if self.is_locked(at - 1) {
             return;
         }
         let before = self.text.len();
-        self.cut(from, self.cursor);
-        if self.text.len() == before && self.joins(from + 1) {
-            self.cursor = from + 1;
+        self.cut(from, at);
+        if self.text.len() == before && self.joins(at) {
+            self.cursor = at;
         }
     }
 
     fn delete(&mut self) {
         if !self.is_locked(self.cursor) {
-            self.cut(self.cursor, self.cursor + 1);
+            self.cut(self.cursor, self.after(self.cursor));
         }
     }
 
     /// The cursor one place to the left, over a read-only token as over
     /// one character.
     fn left(&mut self) {
-        let Some(mut to) = self.cursor.checked_sub(1) else {
+        if self.cursor == 0 {
             return;
-        };
+        }
+        let mut to = self.before(self.cursor);
         if let Some(r) = self.within(to) {
             to = r.start;
         }
@@ -287,10 +309,10 @@ impl Field {
 
     /// The cursor one place to the right, likewise.
     fn right(&mut self) {
-        let mut to = self.cursor + 1;
-        if to > self.text.len() {
+        if self.cursor >= self.text.len() {
             return;
         }
+        let mut to = self.after(self.cursor);
         if let Some(r) = self.within(to) {
             to = r.end;
         }
@@ -306,7 +328,7 @@ impl Field {
         while at > limit && !self.space_before(at) {
             at -= 1;
         }
-        at
+        snap(&self.text(), at).max(limit)
     }
 
     /// Where the word after the cursor ends, not after `limit`.
