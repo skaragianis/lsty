@@ -1127,6 +1127,13 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
             line.split(|b| *b == b' ').find(|w| w.starts_with(b"id:"))?;
         Some(String::from_utf8_lossy(tag).into_owned())
     });
+    // an `id:` that todo.txt holds is the task there, whichever row it was
+    // taken from
+    let tag = id.as_deref().filter(|_| by_id);
+    let row = tag.and_then(|t| in_todo(&files, t)).or(row);
+    let place = row
+        .and_then(|r| rows.iter().find(|(_, shown)| **shown == r))
+        .map_or(place, |(p, _)| *p);
     let target = id.filter(|_| by_id).unwrap_or_else(|| place.to_string());
     let text = format!("{} {target}", ["do", "del"][how % 2]);
     trail.push(format!("{text}<CR>"));
@@ -1156,6 +1163,14 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
             "{said:?} is not row {at}: {trail:?}"
         );
     }
+}
+
+/// The line of todo.txt that carries the tag `tag`.
+fn in_todo(files: &Files, tag: &str) -> Option<(usize, usize)> {
+    let mut lines = files[0].split(|b| *b == b'\n');
+    let at = lines
+        .position(|l| l.split(|b| *b == b' ').any(|w| w == tag.as_bytes()))?;
+    Some((0, at))
 }
 
 /// The words of a line but its `dep:` tags.
