@@ -291,7 +291,15 @@ impl Model {
         self.keep_sticky(&touched);
         if let Some(record) = record {
             let pairs = pairs_of(&record, &touched);
-            self.hist.record(record, msgs.into_iter().next(), pairs);
+            // Where the first task went, and the moves a retry finished.
+            let told = |(i, m): &(usize, &Msg)| {
+                (*i == 0 && moved(m).is_some()) || finished(m)
+            };
+            let went = (msgs.iter().skip(1).enumerate().take_while(told))
+                .map(|(_, m)| m.clone())
+                .collect();
+            let said = (msgs.first().cloned(), went);
+            self.hist.record(record, said, pairs);
         }
         said
     }
@@ -533,6 +541,11 @@ struct Moved<'a> {
     from: (Source, errs::Place),
     to: &'a errs::Name,
     said: &'static str,
+}
+
+/// Whether a message says that a retry finished an interrupted move.
+fn finished(msg: &Msg) -> bool {
+    matches!(msg.parts(), [Part::Text(t), ..] if t == errs::FINISHED_MOVE)
 }
 
 /// What a message that says where a task went names: an archived task, or a

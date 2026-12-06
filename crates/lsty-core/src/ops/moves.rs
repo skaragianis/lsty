@@ -9,7 +9,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Name, Nr, Result, Source, lossy, lossy_path},
+    errs::{FINISHED_MOVE, Msg, Name, Nr, Result, Source, lossy, lossy_path},
     fsio,
     list::{Task, TaskId},
 };
@@ -55,7 +55,7 @@ impl Tx {
     /// Says that a retry has finished what a crash left half done.
     pub(super) fn say_interrupted(&mut self, id: &[u8]) {
         let id = lossy(id);
-        self.note(format!("finished an interrupted move of id:{id}"));
+        self.note(Msg::default().then(FINISHED_MOVE).then(format!("id:{id}")));
         self.did_last();
     }
 

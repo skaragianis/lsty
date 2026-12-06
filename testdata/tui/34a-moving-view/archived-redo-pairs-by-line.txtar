@@ -12,15 +12,18 @@ show_sidebar = false
 show_detail = false
 auto_archive = true
 -- todo.txt --
-(B) A
+(B) A id:a
 B
-(A) C
+(A) C id:c
+-- done.txt --
+x 2026-09-29 A id:a
+x 2026-09-29 C id:c
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
-│  1 ✓ A                                                                                  filtered │
-│  1   B                                                                                           │
-│  2 ✓ C                                                                                  filtered │
+│  1 ✓ A                                                                               filtered  a │
+│  2   B                                                                                           │
+│  1 ✓ C                                                                               filtered  c │
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  redid: 3 done: C; hidden by current filters in 2 seconds or at the next key
+ N  sort(manual)  redid: 3 done: C; archived to done.txt; finished an interrupted move of id:c; hidd

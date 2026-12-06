@@ -52,6 +52,14 @@ impl Name {
         self.typed.clone()
     }
 
+    /// Moves every line this name holds, each with its file, by `to`.
+    pub fn map_places(&mut self, mut to: impl FnMut(Source, Place) -> Place) {
+        let source = self.source;
+        self.place = self.place.map(|place| to(source, place));
+        self.from =
+            self.from.map(|(source, place)| (source, to(source, place)));
+    }
+
     /// A name that is not a row of a staged file.
     pub(crate) fn new(
         typed: String,
@@ -122,6 +130,10 @@ pub const MOVED_TO: &[u8] = b" moved to ";
 /// names: the row the task is at, then the row it left. A redone move says
 /// `MOVED_TO` again.
 pub const MOVED_BACK: &[u8] = b" moved back from ";
+
+/// What a message that says a retry finished an interrupted move starts
+/// with; the task's `id:` follows.
+pub const FINISHED_MOVE: &[u8] = b"finished an interrupted move of ";
 
 /// A message: a template of text and the tasks it names, in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

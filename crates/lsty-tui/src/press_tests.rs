@@ -993,18 +993,15 @@ fn a_message_names_tasks_by_their_place() {
         ("A\nB\nC\n", "X\nA\n\nC\n", "jdd|u", "undid: 3 deleted"),
         // beside a twin another writer added, the row the line went back to
         ("A\nB\nC\n", "N\nB\nB\nC\n", "jdd|u", "undid: 1 deleted"),
-        (
-            "A\nB\nC\n",
-            "X\nA\nB\nC\n",
-            "jdd|u<C-r>",
-            "redid: 3 deleted",
-        ),
+        (THREE, "X\nA\nC\n", "jdd|u<C-r>", "redid: 3 deleted"),
         ("A\nB\nC\n", "X\nB\nA\nC\n", "J|u", "undid: 2 moved back"),
+        (THREE, "X\nB\nA\nC\n", "J|u<C-r>", "redid: 2 moved to 3"),
+        // a redone archive at the row it had, which an outside edit moved
         (
-            "A\nB\nC\n",
-            "X\nB\nA\nC\n",
-            "J|u<C-r>",
-            "redid: 2 moved to 3",
+            THREE,
+            "X\nA\nC\n",
+            ":set auto_archive<CR>/is:open<CR>jx|u<C-r>",
+            "redid: 3 done: B; archived to done.txt; hidden by current filters in 2 seconds or at the next key",
         ),
         // the tasks it unblocked, in the list it left
         (
