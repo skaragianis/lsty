@@ -394,7 +394,7 @@ impl Pasteboard for Board {
 /// The place of line `nr` of a file.
 pub(crate) fn at(source: Source, nr: u32) -> Place {
     let nr = Nr::new(nr).unwrap_or_else(|| panic!("line 0"));
-    (source, nr)
+    Place { source, nr }
 }
 
 /// The reading that the commands ask for. Panics when there is none.

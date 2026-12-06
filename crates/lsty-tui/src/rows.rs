@@ -30,32 +30,34 @@ pub(crate) const MARKER_DOING: &str = "▶";
 /// The marker of a task the human claimed.
 const MARKER_HUMAN_DOING: &str = "▷";
 
-/// The widths of the first and later rows.
-pub(crate) type Widths = (usize, usize);
-
 /// How a text falls on rows: the widths of the first and later rows, and
 /// the most rows; the last ends with an ellipsis when the text goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Shape {
-    pub(crate) widths: Widths,
+    pub(crate) first: usize,
+    pub(crate) later: usize,
     pub(crate) rows: usize,
 }
 
 impl Shape {
     /// The width of row `r`.
     pub(crate) const fn row(self, r: usize) -> usize {
-        if r == 0 { self.widths.0 } else { self.widths.1 }
+        if r == 0 { self.first } else { self.later }
     }
 
     /// The cells the rows hold with a break space between each two.
     pub(crate) const fn room(self) -> usize {
-        let (first, later) = self.widths;
-        first.saturating_add((self.rows - 1).saturating_mul(later + 1))
+        self.first
+            .saturating_add((self.rows - 1).saturating_mul(self.later + 1))
     }
 }
 
-/// The shape of the rows, and the rows a text took for it.
-pub(crate) type Wrapped = (Shape, Rc<Vec<Vec<Span<'static>>>>);
+/// The rows a text took for a shape.
+#[derive(Clone, Debug)]
+pub(crate) struct Wrapped {
+    pub(crate) shape: Shape,
+    pub(crate) rows: Rc<Vec<Vec<Span<'static>>>>,
+}
 
 /// One task of the list.
 #[derive(Clone, Debug)]
@@ -232,7 +234,10 @@ pub(crate) fn build(
 impl Row {
     /// Where the row's line stands in its file.
     pub(crate) fn place(&self) -> Place {
-        (self.source, self.nr)
+        Place {
+            source: self.source,
+            nr: self.nr,
+        }
     }
 
     fn new(snap: &Snapshot, task: &Task, ctx: Context) -> Self {

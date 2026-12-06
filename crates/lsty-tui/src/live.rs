@@ -26,6 +26,7 @@ use crate::{
     msg::{Cmd, Msg},
     rows::Row,
     track::{Moves, Place, Went, Wrote},
+    visual::Ends,
     watch::{Notice, Sink, Watch, Watcher},
 };
 
@@ -393,8 +394,8 @@ impl Model {
             Some(_) => self.follow(aim, offset),
             None => self.stay_on_row(),
         }
-        let end = |i: usize| (i, self.followed(&old_rows, i, &moves));
-        self.resume(ends.map(|(a, c)| (end(a), end(c))));
+        let at = |row| self.followed(&old_rows, row, &moves);
+        self.resume(ends.map(|rows| Ends::of(rows, at)));
         self.check_typed(typed, &moves);
         if ends.is_some() && self.visual.is_none() {
             self.reset_keys();
@@ -425,7 +426,10 @@ impl Model {
             let (Went::To(j) | Went::Near(j)) = moves.went(at) else {
                 return None;
             };
-            let to = (at.0, Nr::from_index(j)?);
+            let to = Place {
+                source: at.source,
+                nr: Nr::from_index(j)?,
+            };
             self.row_at(to).map(|_| to)
         };
         if moves.went(at) == Went::Unknown {
@@ -619,7 +623,7 @@ impl Acts {
         let places = |keep: fn(&Change) -> bool,
                       nr: fn(&Change) -> Option<_>| {
             let at = own.iter().filter(|(_, c)| keep(c));
-            at.filter_map(|&(s, c)| Some((s, nr(c)?)))
+            at.filter_map(|&(source, c)| Some(Place { source, nr: nr(c)? }))
                 .collect::<HashSet<Place>>()
         };
         Self {

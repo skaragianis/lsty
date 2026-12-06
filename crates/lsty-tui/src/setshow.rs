@@ -7,6 +7,7 @@ use lsty_core::config::{Config, LineNumbers};
 use crate::{
     setform::{Kind, NO},
     store::quoted,
+    themes::Edit,
 };
 
 /// Whether `nu` and `rnu` are on for the line numbers `mode`.
@@ -80,27 +81,24 @@ pub(crate) fn value_text(cfg: &Config, name: &str) -> String {
 
 /// The key of `config.toml` that `:set!` writes for the option `name`, of
 /// `kind`, and its value as TOML text.
-pub(crate) fn saved<'a>(
-    cfg: &Config,
-    name: &'a str,
-    kind: Kind,
-) -> (&'a str, String) {
+pub(crate) fn saved<'a>(cfg: &Config, name: &'a str, kind: Kind) -> Edit<'a> {
     let text = value_text(cfg, name);
     let value = text.split_once('=').map_or("", |(_, v)| v);
+    let edit = |key, value| Edit { key, value };
     match kind {
         _ if name == "nu" || name == "rnu" => {
-            ("line_numbers", quoted(cfg.line_numbers.as_str()))
+            edit("line_numbers", quoted(cfg.line_numbers.as_str()))
         }
-        Kind::Flag => (name, (text == name).to_string()),
-        Kind::Number => (name, value.to_owned()),
-        Kind::Value => (name, quoted(value)),
+        Kind::Flag => edit(name, (text == name).to_string()),
+        Kind::Number => edit(name, value.to_owned()),
+        Kind::Value => edit(name, quoted(value)),
         Kind::List => {
             let names: Vec<String> = value
                 .split(',')
                 .filter(|v| !v.is_empty())
                 .map(quoted)
                 .collect();
-            (name, format!("[{}]", names.join(", ")))
+            edit(name, format!("[{}]", names.join(", ")))
         }
     }
 }
