@@ -5,7 +5,10 @@ use super::{
     test_util::{Dir, folder, parts, said, snapshot},
     untag,
 };
-use crate::errs::{Code, Result};
+use crate::{
+    errs::{Code, Result},
+    list::{Snapshot, TaskId},
+};
 
 const STAMP: &str =
     "the text would start with a stamp-like word; reword it first";
@@ -98,14 +101,30 @@ const BASE: Case = Case {
     refused: None,
 };
 
-/// The tasks passed over leave both lists, and their messages.
+/// The tasks passed over leave both lists, and their messages: those the
+/// call left as they were, and no other.
 fn passes_leave(got: &mut Outcome, case: &Case) {
-    let (before, tasks) = (got.before().len(), got.tasks().len());
-    let passes = got.take_passes().len();
+    let line = |snap: &Snapshot, id| {
+        snap.task(id).map(|t| snap.line(t).raw().to_vec())
+    };
+    let (before, tasks) = (got.before().to_vec(), got.tasks().to_vec());
+    let gone: Vec<bool> = (before.iter().zip(&tasks))
+        .map(|(&b, &t)| line(got.read(), b) == line(got.after(), t))
+        .collect();
+    let left = |ids: &[TaskId]| -> Vec<TaskId> {
+        let at = |i: usize| gone.get(i) != Some(&true);
+        (ids.iter().enumerate())
+            .filter_map(|(i, id)| at(i).then_some(*id))
+            .collect()
+    };
+    let count = gone.iter().filter(|p| **p).count();
     let name = case.name;
-    assert_eq!(got.before().len(), before - passes, "{name}");
-    assert_eq!(got.tasks().len(), tasks - passes, "{name}");
-    assert_eq!(got.messages().len(), case.msgs.len() - passes, "{name}");
+    assert_eq!(got.take_passes().len(), count, "{name}");
+    assert_eq!(got.before(), left(&before), "{name}");
+    assert_eq!(got.tasks(), left(&tasks), "{name}");
+    let kept = case.msgs.iter().filter(|m| !m.contains(" already "));
+    let kept: Vec<_> = kept.copied().collect();
+    assert_eq!(got.messages(), said(&kept), "{name}");
 }
 
 fn check(case: &Case) {
@@ -253,14 +272,16 @@ const ALREADY: &[Case] = &[
     },
     Case {
         name: "due passes a finished task over and dates the open one",
-        todo: "x 2026-09-28 A\nB\nx 2026-09-28 C wontdo:true\n",
-        refs: "1,2,3",
+        todo: "x 2026-09-28 A\nB\nx 2026-09-28 C wontdo:true\nD\n",
+        refs: "1,2,3,4",
         op: Op::Due,
-        want: "x 2026-09-28 A\nB due:2026-10-02\nx 2026-09-28 C wontdo:true\n",
+        want: "x 2026-09-28 A\nB due:2026-10-02\n\
+               x 2026-09-28 C wontdo:true\nD due:2026-10-02\n",
         msgs: &[
             "1 is already done",
             "2 due 2026-10-02",
             "3 is already won't do; use lsty reopen 3 first",
+            "4 due 2026-10-02",
         ],
         ..BASE
     },
