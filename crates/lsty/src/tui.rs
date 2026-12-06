@@ -88,7 +88,7 @@ fn inputs(args: TuiArgs, process: &Process) -> Result<(Start, Deps), Error> {
         config_file: Some(paths.config_file),
         cwd: process.cwd.clone(),
         editor: var("EDITOR"),
-        opener: Box::new(crate::hooks::open_reason),
+        opener: Box::new(|path| crate::hooks::open_reason(path, var)),
         run_editor: Box::new(crate::hooks::edit_on_terminal),
     };
     Ok((
