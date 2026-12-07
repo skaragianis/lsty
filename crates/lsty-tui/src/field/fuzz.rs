@@ -85,6 +85,12 @@ fn piece(b: usize) -> String {
         .map_or_else(|| WORDS[i - CHARS.len()].to_owned(), char::to_string)
 }
 
+/// How many separators end `bytes`.
+fn run(bytes: &[u8]) -> usize {
+    let sep = |b: &&u8| is_sep(char::from(**b));
+    bytes.iter().rev().take_while(sep).count()
+}
+
 /// Which field it is, as the field's completion depends on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -161,8 +167,7 @@ pub fn field_property(data: &[u8]) {
     run.check();
     let mut bytes = steps.iter().copied();
     while let Some(op) = bytes.next() {
-        run.step(op, &mut bytes);
-        run.check();
+        run.checked(op, &mut bytes);
     }
 }
 
@@ -186,6 +191,14 @@ fn start_text(parts: &[String], setup: u8) -> String {
 }
 
 impl Run {
+    /// Does the step `op` names, then checks every rule.
+    fn checked(&mut self, op: u8, bytes: &mut impl Iterator<Item = u8>) {
+        let before = self.gaps();
+        self.step(op, bytes);
+        self.check();
+        self.gaps_hold(&before);
+    }
+
     /// Does the step `op` names, taking the bytes it needs: a typed
     /// character, `<BS>`, `<C-h>`, `<Del>`, an editing action, a paste,
     /// a click, a row up or down, a completion as the field's kind does
@@ -471,6 +484,33 @@ impl Run {
                     || before && spaced(text[r.end..].chars().next()),
                 "rule 3 {r:?} {trail:?}"
             );
+        }
+    }
+
+    /// The text, and the bytes of the separators right before each
+    /// read-only token.
+    fn gaps(&self) -> (String, Vec<Range<usize>>) {
+        let text = self.field.text();
+        let gap = |r: Range<usize>| {
+            r.start - run(&text.as_bytes()[..r.start])..r.start
+        };
+        let gaps = tokens(&self.field).into_iter().map(gap);
+        (text.to_owned(), gaps.collect())
+    }
+
+    /// Rule 13: no step, one that puts text or takes it, makes the run
+    /// of separators right before a read-only token longer than the
+    /// larger of its length `before` the step, one, and how much of it
+    /// lies before the first byte where the text differs from `before`
+    /// (the person's own gaps, that the step brought to the token).
+    fn gaps_hold(&self, (old, was): &(String, Vec<Range<usize>>)) {
+        let (text, now) = self.gaps();
+        let same = old.bytes().zip(text.bytes()).take_while(|(a, b)| a == b);
+        let same = same.count();
+        for (now, was) in now.into_iter().zip(was) {
+            let kept = now.end.min(same).saturating_sub(now.start);
+            let most = was.len().max(1).max(kept);
+            assert!(now.len() <= most, "rule 13 {:?}", self.trail);
         }
     }
 

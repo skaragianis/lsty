@@ -113,16 +113,15 @@ fn glued(token: &str, free: &str) -> bool {
     runs_on(free.chars().next()) && (runs_on(token.chars().last()) || joins())
 }
 
-/// Whether `free`, with `with` put in it, would run into a token right
-/// after it: what is put is more than separators, or `free` ends in none.
-fn apart(with: &str, free: &str) -> bool {
-    with.chars().any(|c| !is_sep(c)) || runs_on(free.chars().last())
+/// How many separators end `text`.
+fn run_len(text: &str) -> usize {
+    text.chars().rev().take_while(|&c| is_sep(c)).count()
 }
 
 /// Puts a space in front of `free` when it would run into the token
-/// `lead` before it, and one at its end when it `closes` on a token that
-/// what `with` put in it would run into. How many bytes went in front of
-/// what `with` put comes back.
+/// `lead` before it, and one at its end when it `closes` on a token and
+/// ends in no separator. How many bytes went in front of what `with` put
+/// comes back.
 fn space_out(
     lead: Option<&str>,
     free: &mut String,
@@ -134,7 +133,7 @@ fn space_out(
         free.insert(0, ' ');
         ahead = usize::from(!with.is_empty());
     }
-    if closes && apart(with, free) {
+    if closes && runs_on(free.chars().last()) {
         free.push(' ');
     }
     ahead
@@ -350,8 +349,12 @@ impl Field {
     /// `span.end`, with the cursor after it. A token stays whole: what is
     /// replaced ends at the next one, and from a token only the free text
     /// that joined it goes. A space keeps free text from running into a
-    /// token, and the free text around is cut into clusters again, as
-    /// what is put may join them.
+    /// token, and no edit makes the separators right before a token more
+    /// than there were, one, or those of the text before the edit that
+    /// it brings there: what is put loses the separators at its end
+    /// first, then the free text after it, and when what is put lost some
+    /// the cursor goes after the gap. The free text around is cut
+    /// into clusters again, as what is put may join them.
     pub(crate) fn splice(&mut self, span: Range<Stop>, with: &str) {
         let len = self.pieces.len();
         let lo = self.edit_from(&span);
@@ -369,11 +372,27 @@ impl Field {
         };
         let mut free = self.text[token.end..from].to_owned();
         let lead = free.is_empty().then_some(&self.text[token.clone()]);
-        free.push_str(with);
-        let mut at = free.len();
         let stop = self.byte(Stop(end));
-        free.push_str(&self.text[self.byte(Stop(hi))..stop]);
-        at += space_out(lead, &mut free, with, hi == end && end < len);
+        let tail = &self.text[self.byte(Stop(hi))..stop];
+        let ends = end < len;
+        let now = run_len(&format!("{}{with}{tail}", &self.text[..from]));
+        let fresh = run_len(&format!("{with}{tail}"));
+        let over = if ends {
+            let was = run_len(&self.text[..stop]).max(1);
+            now.saturating_sub(was).min(fresh)
+        } else {
+            0
+        };
+        let lost = over.min(run_len(with));
+        let put = &with[..with.len() - lost];
+        let tail = &tail[..tail.len() - (over - lost)];
+        free.push_str(put);
+        let mut at = free.len();
+        free.push_str(tail);
+        at += space_out(lead, &mut free, put, hi == end && ends);
+        if lost > 0 {
+            at = free.len();
+        }
         let clusters = cut(&self.text[token.clone()], &free);
         let base = token.end;
         if let Some(o) = owner {
@@ -411,7 +430,8 @@ impl Field {
 
     /// Takes what `splice` takes from `span.start` up to `span.end`, but
     /// the gap before a token at its end that holds the text before
-    /// apart from it: taking that would put another gap back.
+    /// apart from it: taking that would put another gap back. When it
+    /// takes nothing else, a cursor after that gap goes before it.
     fn erase(&mut self, span: Range<Stop>) {
         let at = span.start.0;
         let joined = self.pieces.get(at).is_some_and(Piece::locked);
@@ -424,6 +444,8 @@ impl Field {
         let end = Stop(span.end.0 - kept);
         if from < self.byte(end) {
             self.splice(span.start..end, "");
+        } else {
+            self.cursor = self.cursor.min(end).max(span.start);
         }
     }
 
