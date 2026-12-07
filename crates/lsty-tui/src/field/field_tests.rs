@@ -197,6 +197,15 @@ const ROWS: &[Row] = &[
         2,
     ),
     (
+        "a paste ending in a tab before an id keeps it, as typing a space",
+        "a id:1",
+        2,
+        Do::Paste("b\t"),
+        1,
+        "a b  id:1",
+        4,
+    ),
+    (
         "a letter after an id is set apart from it",
         "Buy id:c1",
         9,
