@@ -70,3 +70,10 @@ path = "fuzz_targets/keys_file.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "field_ops"
+path = "fuzz_targets/field_ops.rs"
+test = false
+doc = false
+bench = false
