@@ -496,3 +496,5 @@ impl Field {
 
 #[cfg(test)]
 mod field_tests;
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) mod fuzz;

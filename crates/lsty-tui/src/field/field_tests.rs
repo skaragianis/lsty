@@ -1,11 +1,12 @@
-use std::{iter, ops::Range};
+use std::{io, iter, ops::Range};
 
 use lsty_core::{
     keys::{Action, Mods, Named, Stroke},
     theme::Parts,
 };
+use lsty_scripttest::holds;
 
-use super::Field;
+use super::{Field, fuzz::field_property};
 use crate::{
     segments::{Segments, cleared, line_field},
     wrap::Cell,
@@ -1090,4 +1091,12 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
         let due = rows[0].iter().find(|s| s.text.contains("due:"));
         assert_eq!(due.and_then(|s| s.slot), Some(want), "{text}");
     }
+}
+
+/// Edits, clicks, row moves and completions over text heavy with
+/// clusters, each step against the rules of a field, over the seeds of
+/// the fuzz target.
+#[test]
+fn every_step_of_a_seed_keeps_the_rules_of_a_field() -> io::Result<()> {
+    holds("field_ops", 11, field_property)
 }

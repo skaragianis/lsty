@@ -11,6 +11,7 @@ use lsty_core::{
 };
 use tempfile::TempDir;
 
+pub use crate::field::fuzz::field_property;
 use crate::{
     hints::dim,
     history::Again,
