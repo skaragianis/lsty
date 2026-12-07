@@ -95,7 +95,8 @@ impl ThemePicker {
     fn query(&self) -> String {
         self.field
             .as_ref()
-            .map_or_else(|| self.filter.clone(), Field::text)
+            .map_or(self.filter.as_str(), Field::text)
+            .to_owned()
     }
 
     /// The name selected, if any holds the filter.

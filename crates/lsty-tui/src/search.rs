@@ -11,7 +11,7 @@ use lsty_core::{
 };
 
 use crate::{
-    field::Field,
+    field::{Field, Stop},
     filter::Filter,
     line::{Line, LineKind},
     model::Model,
@@ -107,7 +107,7 @@ impl Model {
     /// after the key's action and so lags text that came with the Enter.
     fn keep_search(&mut self) {
         let typed = self.line.as_ref().map_or_default(|l| l.field.text());
-        let Ok(filter) = Filter::parse(&typed) else {
+        let Ok(filter) = Filter::parse(typed) else {
             return;
         };
         self.set_filter(filter);
@@ -151,7 +151,7 @@ impl Model {
             ..
         }) = &mut self.line
         {
-            match Filter::parse(&field.text()) {
+            match Filter::parse(field.text()) {
                 Ok(filter) => {
                     *parsed = filter;
                     *error = None;
@@ -287,18 +287,17 @@ const fn menu(action: Action) -> Action {
 /// Where the alternative under the cursor of a filter term starts and
 /// ends: within the term from `from` to `to`, after a leading `-` and
 /// the last `|` before the cursor, up to the next `|`.
-pub(crate) fn alternative(field: &Field, term: &Range<usize>) -> Range<usize> {
-    let from = term.start;
-    let word = field.text.get(term.clone()).unwrap_or_default();
-    let at = field.cursor - from;
-    let (before, after) = word.split_at(at);
+pub(crate) fn alternative(field: &Field, term: &Range<Stop>) -> Range<Stop> {
+    let at = field.cursor();
+    let mut pieces = field.pieces_in(term.clone());
+    let bar = |(_, text): &(Range<Stop>, &str)| text.contains('|');
+    let dash = pieces.clone().next().filter(|(_, t)| t.starts_with('-'));
+    let before = pieces.clone().take_while(|(p, _)| p.start < at);
     let start = before
-        .iter()
-        .rposition(|&c| c == '|')
-        .map_or_else(|| usize::from(word.first() == Some(&'-')), |i| i + 1);
-    let end = after
-        .iter()
-        .position(|&c| c == '|')
-        .map_or(word.len(), |i| at + i);
-    from + start..from + end
+        .filter(bar)
+        .last()
+        .or(dash)
+        .map_or(term.start, |p| p.0.end);
+    let end = pieces.find(|p| p.0.start >= at && bar(p));
+    start..end.map_or(term.end, |p| p.0.start)
 }

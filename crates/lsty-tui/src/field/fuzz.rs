@@ -13,14 +13,15 @@ use lsty_core::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::{Field, is_sep};
+use super::{Field, Piece, Stop, is_sep, layout::Layout};
 use crate::{
-    cmdline::split_line,
     cmdpool::filter_span,
+    complete::Candidate,
+    line::after_range,
+    prompt::Completion,
     search::alternative,
-    segments::line_field,
-    text::{ELLIPSIS, Span, cut, edges, ending, fit, head, prefix, suffix},
-    wrap::Layout,
+    segments::{Segments, line_field},
+    text::{ELLIPSIS, Span, cut, ending, fit, head, prefix, suffix},
 };
 
 /// The characters typed, mostly the hard cases. A byte picks one by its
@@ -102,6 +103,9 @@ struct Run {
     kind: Kind,
     /// The text of each read-only token as the field opened.
     tokens: Vec<String>,
+    /// The bytes before the first place the cursor may take, as the
+    /// field opened.
+    floor: usize,
     trail: Vec<String>,
 }
 
@@ -134,19 +138,21 @@ pub fn field_property(data: &[u8]) {
     let w = 1 + usize::from(*w) % 40;
     let text = start_text(&parts, *setup);
     let at = usize::from(*at) % (text.chars().count() + 1);
+    let at = text.char_indices().nth(at).map_or(text.len(), |c| c.0);
     let kind = match (setup & 1, setup & 8) {
         (1, _) => Kind::Insert,
         (_, 0) => Kind::Search,
         _ => Kind::Command,
     };
-    let field = if kind == Kind::Insert {
-        line_field(&text, at)
+    let (field, floor) = if kind == Kind::Insert {
+        (line_field(&text, at), Segments::of(&text).floor)
     } else {
-        Field::new(&text)
+        (Field::locked(&text, &[], 0, at), 0)
     };
-    let tokens = field.ro.iter().map(|r| field.slice(r.start, r.end));
+    let tokens = tokens(&field).into_iter().map(|r| text[r].to_owned());
     let mut run = Run {
         tokens: tokens.collect(),
+        floor,
         trail: vec![format!("{text:?} w {w} at {at}")],
         field,
         w,
@@ -201,7 +207,10 @@ impl Run {
             }
             16 => self.click(next(), next()),
             17 | 18 => self.vertical(op == 17),
-            19 | 20 => self.complete(&piece(next())),
+            19 | 20 => {
+                let b = next();
+                self.complete(&piece(b), &piece(b / 10), op == 20);
+            }
             21 => self.swap(CHARS[next() % 2], CHARS[next() % 2]),
             _ => self.typed(&piece(next())),
         }
@@ -239,38 +248,48 @@ impl Run {
     fn act(&mut self, action: Action) {
         self.trail.push(format!("{action}"));
         let acts = self.field.acts(action);
-        let was = (self.field.text.clone(), self.field.cursor);
+        let was = (self.field.text().to_owned(), self.field.cursor);
         self.field.act(action);
-        let moved = was != (self.field.text.clone(), self.field.cursor);
+        let moved = was != (self.field.text().to_owned(), self.field.cursor);
         assert_eq!(acts, moved, "rule 7 {:?}", self.trail);
     }
 
     /// Rule 5: a click on a row and column, as the mouse puts the
     /// cursor, lands on a rest. On a read-only token (the cluster drawn
-    /// there, or the row's last one left of the cell) it lands on the
-    /// token's edge nearer in characters, on any row. Elsewhere it lands
+    /// there, or the row's last one left of the cell, counted from after
+    /// it) it lands on the token's edge nearer in characters, on any row.
+    /// Elsewhere it lands
     /// on the rest of the row clicked nearest the cell, the cursor at a
     /// rest covering the cluster after it.
     fn click(&mut self, row: usize, col: usize) {
         let layout = self.field.layout(self.w);
         let (row, col) = (row % layout.rows, col % (self.w + 1));
         self.trail.push(format!("click {row} {col}"));
-        let at = self.field.place_at(self.w, row, col);
-        self.field.put_cursor(at);
-        let rests = self.field.rests();
+        self.field.place(self.field.place_at(self.w, row, col));
+        let rests = self.rests();
+        let at = self.field.byte(self.field.cursor);
         assert!(rests.contains(&at), "rule 5 {:?}", self.trail);
         let text = self.field.text();
-        let all = clusters(&text, &layout);
+        let chars = |r: Range<usize>| text[r].chars().count();
+        let all = clusters(&self.field, &layout);
         let on_row = all.iter().filter(|c| c.row == row);
         let hit = on_row.take_while(|c| c.col <= col).last();
         let token = hit.and_then(|c| {
-            let p = c.chars.start;
-            let r = self.field.ro.iter().find(|r| r.contains(&p))?;
+            let mut tokens = tokens(&self.field).into_iter();
+            let r = tokens.find(|r| r.contains(&c.bytes.start))?;
+            // Right of the cluster is after it, or after the token's end
+            // when marks glued on after the token are drawn in it.
+            let past = col >= c.col + c.cells.max(1);
+            let p = if past {
+                c.bytes.end.min(r.end)
+            } else {
+                c.bytes.start
+            };
             // Each edge, or where the cursor rests for it: the rest before
             // the start, the rest after the end.
             let start = rests.iter().rfind(|&&e| e <= r.start);
             let end = rests.iter().find(|&&e| e >= r.end);
-            let edges = [(p - r.start, start), (r.end - p, end)];
+            let edges = [(chars(r.start..p), start), (chars(p..r.end), end)];
             let edges = edges.into_iter().filter_map(|(d, e)| Some((d, *e?)));
             Some(edges.collect::<Vec<_>>())
         });
@@ -280,31 +299,43 @@ impl Run {
         } else {
             // How far the cell clicked is from the cells the cursor
             // covers at `p`, if `p` is on the row clicked.
+            let end = all.last().map_or(0, |c| c.bytes.end);
             let off = |p: usize| {
-                let cell = layout.cell(p);
-                let cluster = all.iter().find(|c| c.chars.start == p);
-                let wide = cluster.map_or(1, |c| c.cells.max(1));
-                let end = cell.col + wide - 1;
+                let i = all.iter().position(|c| c.bytes.start == p);
+                let i = i.or_else(|| (p == end).then_some(all.len()))?;
+                let cell = layout.at[i];
+                let wide = all.get(i).map_or(1, |c| c.cells.max(1));
+                let last = cell.col + wide - 1;
                 let off =
-                    cell.col.saturating_sub(col) + col.saturating_sub(end);
+                    cell.col.saturating_sub(col) + col.saturating_sub(last);
                 (cell.row == row).then_some(off)
             };
-            let best = rests.iter().filter_map(|&p| off(p)).min();
-            best.is_some() && off(at) == best
+            // The later of equals, as the product takes it.
+            let best = rests.iter().rev().filter_map(|&p| Some((off(p)?, p)));
+            best.min_by_key(|b| b.0).is_some_and(|b| b.1 == at)
         };
         assert!(near, "rule 5 nearest {:?}", self.trail);
+    }
+
+    /// The places the cursor may rest at, as bytes: the edges of the
+    /// clusters of the text, not before the floor and not inside a
+    /// read-only token.
+    fn rests(&self) -> Vec<usize> {
+        let tokens = tokens(&self.field);
+        let mut edges = cluster_edges(self.field.text());
+        edges.retain(|&e| {
+            let inside = tokens.iter().any(|r| r.start < e && e < r.end);
+            e >= self.floor && !inside
+        });
+        edges
     }
 
     /// Rule 6: a row up or down lands on a rest.
     fn vertical(&mut self, up: bool) {
         self.trail.push(if up { "up" } else { "down" }.to_owned());
         self.field.vertical(self.w, up);
-        let rests = self.field.rests();
-        assert!(
-            rests.contains(&self.field.cursor),
-            "rule 6 {:?}",
-            self.trail
-        );
+        let at = self.field.byte(self.field.cursor);
+        assert!(self.rests().contains(&at), "rule 6 {:?}", self.trail);
     }
 
     /// Puts `word` in place of what is completed, as the field's kind
@@ -315,11 +346,16 @@ impl Run {
     /// holds a read-only token: the `id:` and the done mark are never
     /// completed.
     ///
-    /// Rule 12: each span handed out on the way starts and ends at a
-    /// cluster edge.
-    fn complete(&mut self, word: &str) {
+    /// Rule 12: on the `/` and `:` lines, `<Tab>` and `<S-Tab>` go round
+    /// the candidates `word` and `other` and the word as typed; at each
+    /// step the text is the text as it was with that word in place of
+    /// the one typed; the cursor is after a candidate, at the first rest
+    /// at or after its end (a word can join the cluster after it), and
+    /// where it was left on the word as typed.
+    /// The round ends on a candidate when `ends_on` says so.
+    fn complete(&mut self, word: &str, other: &str, ends_on: bool) {
         let field = &self.field;
-        let skip = split_line(&field.text()).0.unwrap_or(0);
+        let skip = after_range(field);
         let term = match self.kind {
             Kind::Search => Some(field.word_span()),
             Kind::Command => filter_span(field, skip),
@@ -328,58 +364,86 @@ impl Run {
         let span = match (&term, self.kind) {
             (Some(term), _) => alternative(field, term),
             (None, Kind::Command) => field.word_span_after(skip),
-            (None, _) => match field.word_before() {
-                Some((from, _)) => from..field.cursor,
-                None => return,
-            },
+            (None, _) => field.word_before(),
         };
         self.trail.push(format!(
-            "complete {:?} {term:?} {span:?} {word:?}",
+            "complete {:?} {term:?} {span:?} {word:?} {other:?} {ends_on}",
             self.kind
         ));
-        let text = field.text();
-        let edges = edges(&text);
-        for s in term.iter().chain([&span]) {
-            let held = edges.contains(&s.start) && edges.contains(&s.end);
-            assert!(held, "rule 12 {s:?} {text:?} {:?}", self.trail);
-        }
-        if span.clone().any(|at| field.is_locked(at)) {
+        if field.pieces[span.start.0..span.end.0]
+            .iter()
+            .any(Piece::locked)
+        {
             return;
         }
-        self.field.replace(span.start, span.end, word);
+        if self.kind == Kind::Insert {
+            return self.field.splice(span, word);
+        }
+        self.round(span, [word, other], ends_on);
+    }
+
+    /// Rule 12 (see `complete`) for the places `span` of the field and
+    /// the candidates `cands`, in order.
+    fn round(&mut self, span: Range<Stop>, cands: [&str; 2], ends_on: bool) {
+        let typed = self.field.byte(span.start)..self.field.byte(span.end);
+        let list = cands.map(|w| Candidate::plain(w.to_owned()));
+        let mut comp = Completion::new(&self.field, span, list.into());
+        let text = self.field.text().to_owned();
+        let (head, word, tail) = (
+            &text[..typed.start],
+            &text[typed.clone()],
+            &text[typed.end..],
+        );
+        let left = self.field.byte(self.field.cursor);
+        let walk = [1, 1, 1, 1, -1, -1, -1, -1, 1];
+        let mut at = 0_usize;
+        for by in &walk[..walk.len() - usize::from(!ends_on)] {
+            comp.step(&mut self.field, *by);
+            // The typed word, then each candidate, round and round.
+            at = (at + 3).wrapping_add_signed(*by) % 3;
+            let shown = at.checked_sub(1).map_or(word, |i| cands[i]);
+            let want = format!("{head}{shown}{tail}");
+            assert_eq!(self.field.text(), want, "rule 12 {:?}", self.trail);
+            let cursor = self.field.byte(self.field.cursor);
+            let end = head.len() + shown.len();
+            let after = match at {
+                0 => Some(left),
+                _ => self.rests().into_iter().find(|&e| e >= end),
+            };
+            assert_eq!(Some(cursor), after, "rule 12 cursor {:?}", self.trail);
+        }
     }
 
     /// Checks every rule of the field as it is now.
     fn check(&self) {
         let field = &self.field;
         let trail = &self.trail;
-        let rests = field.rests();
         // Rule 1: the cursor rests at a cluster edge, at or after the
-        // floor, not inside a read-only token.
+        // floor, not inside a read-only token: each place the field can
+        // hand out, from the floor on, is such a rest, and each rest is
+        // one.
         let text = field.text();
-        let inside = field
-            .ro
-            .iter()
-            .any(|r| r.start < field.cursor && field.cursor < r.end);
-        assert!(
-            edges(&text).contains(&field.cursor)
-                && field.cursor >= field.floor
-                && !inside,
-            "rule 1 cursor {} {trail:?}",
-            field.cursor
-        );
-        assert!(rests.contains(&field.cursor), "rule 1 rests {trail:?}");
+        let stops = field.floor.0..=field.pieces.len();
+        let stops: Vec<usize> = stops.map(|s| field.byte(Stop(s))).collect();
+        assert_eq!(stops, self.rests(), "rule 1 rests {trail:?}");
+        assert!(field.cursor >= field.floor, "rule 1 floor {trail:?}");
+        assert!(field.cursor <= field.end(), "rule 1 end {trail:?}");
+        // The status line counts the clusters before the cursor, and all.
+        let edges = cluster_edges(text);
+        let at = edges.iter().filter(|&&e| e < field.byte(field.cursor));
+        let count = (at.count(), edges.len() - 1);
+        assert_eq!(field.count(), count, "count {trail:?}");
         self.tokens_hold();
         // Rule 8: opening the field again gives the same field.
-        let again =
-            Field::locked(&text, field.ro.clone(), field.floor, field.cursor);
+        let cursor = field.byte(field.cursor);
+        let again = Field::locked(text, &tokens(field), self.floor, cursor);
         assert_eq!(
-            (&again.text, again.cursor, &again.ro, again.floor),
-            (&field.text, field.cursor, &field.ro, field.floor),
+            (&again.pieces, again.cursor, again.floor),
+            (&field.pieces, field.cursor, field.floor),
             "rule 8 {trail:?}"
         );
         let layout = field.layout(self.w);
-        let all = clusters(&text, &layout);
+        let all = clusters(field, &layout);
         self.rows_hold(&layout, &all);
         self.breaks_hold(&all);
     }
@@ -391,44 +455,36 @@ impl Run {
     fn tokens_hold(&self) {
         let field = &self.field;
         let trail = &self.trail;
-        let now: Vec<String> = field
-            .ro
-            .iter()
-            .map(|r| field.slice(r.start, r.end))
-            .collect();
+        let text = field.text();
+        let ro = tokens(field);
+        let now: Vec<&str> = ro.iter().map(|r| &text[r.clone()]).collect();
         assert_eq!(now, self.tokens, "rule 2 {trail:?}");
         let mut end = 0;
-        for r in &field.ro {
-            assert!(
-                end <= r.start && r.end <= field.text.len(),
-                "rule 2 {trail:?}"
-            );
+        for r in &ro {
+            assert!(end <= r.start && r.end <= text.len(), "rule 2 {trail:?}");
             end = r.end;
-            let spaced =
-                |at: usize| field.text.get(at).is_none_or(|&c| is_sep(c));
-            let ends_in_space = spaced(r.end - 1);
-            let before = r.start == 0 || spaced(r.start - 1);
+            let spaced = |c: Option<char>| c.is_none_or(is_sep);
+            let ends_in_space = spaced(text[..r.end].chars().last());
+            let before = spaced(text[..r.start].chars().last());
             assert!(
-                ends_in_space || before && spaced(r.end),
+                ends_in_space
+                    || before && spaced(text[r.end..].chars().next()),
                 "rule 3 {r:?} {trail:?}"
             );
         }
     }
 
-    /// Rule 4: every character of a cluster is on one row; the cursor
+    /// Rule 4: the field lays out the clusters of its text; the cursor
     /// stands as `cursor_holds` says; a row is no wider than the width
     /// unless it holds one cluster that is; the rows as drawn give the
     /// text.
     fn rows_hold(&self, layout: &Layout, all: &[Cluster<'_>]) {
         let field = &self.field;
         let trail = &self.trail;
-        for c in all {
-            let rows = c.chars.clone().map(|i| layout.cell(i).row);
-            assert!(
-                rows.into_iter().all(|r| r == c.row),
-                "rule 4 split {c:?} {trail:?}"
-            );
-        }
+        let text = field.text();
+        let laid: Vec<&str> = all.iter().map(|c| c.text).collect();
+        let whole: Vec<&str> = text.graphemes(true).collect();
+        assert_eq!(laid, whole, "rule 4 clusters {trail:?}");
         self.cursor_holds(layout, all);
         let shown_rows = field.lines(self.w, Parts::default());
         assert_eq!(shown_rows.len(), layout.rows, "rule 4 rows {trail:?}");
@@ -457,13 +513,15 @@ impl Run {
         let field = &self.field;
         let trail = &self.trail;
         let cursor = layout.cell(field.cursor);
+        let at = field.byte(field.cursor);
         let before = all
             .iter()
-            .filter(|c| c.row == cursor.row && c.chars.end <= field.cursor);
+            .filter(|c| c.row == cursor.row && c.bytes.end <= at);
         let cells: usize = before.map(|c| c.cells).sum();
         assert_eq!(cursor.col, cells, "rule 4 cursor {trail:?}");
         if self.kind != Kind::Insert {
-            let drawn_before = drawn(&field.slice(0, field.cursor));
+            let drawn_before =
+                drawn(&field.slice(Field::start()..field.cursor));
             assert_eq!(field.cells(), drawn_before, "rule 4 prompt {trail:?}");
         }
     }
@@ -510,8 +568,8 @@ impl Run {
 #[derive(Debug)]
 struct Cluster<'a> {
     text: &'a str,
-    /// Its characters.
-    chars: Range<usize>,
+    /// Its bytes.
+    bytes: Range<usize>,
     row: usize,
     col: usize,
     /// The cells it is drawn in.
@@ -528,17 +586,17 @@ fn drawn(text: &str) -> usize {
         .sum()
 }
 
-/// The clusters of `text` and where `layout` puts them.
-fn clusters<'a>(text: &'a str, layout: &Layout) -> Vec<Cluster<'a>> {
+/// The clusters the field lays out and where `layout` puts them.
+fn clusters<'a>(field: &'a Field, layout: &Layout) -> Vec<Cluster<'a>> {
     let mut at = 0;
-    text.graphemes(true)
-        .map(|g| {
-            let chars = at..at + g.chars().count();
-            at = chars.end;
-            let cell = layout.cell(chars.start);
+    let units = field.units().into_iter().zip(&layout.at);
+    units
+        .map(|(u, cell)| {
+            let (g, bytes) = (u.text, at..at + u.text.len());
+            at = bytes.end;
             Cluster {
                 text: g,
-                chars,
+                bytes,
                 row: cell.row,
                 col: cell.col,
                 cells: drawn(g),
@@ -546,6 +604,20 @@ fn clusters<'a>(text: &'a str, layout: &Layout) -> Vec<Cluster<'a>> {
             }
         })
         .collect()
+}
+
+/// Where each cluster of `text` starts, and then where it ends, in
+/// bytes.
+pub(super) fn cluster_edges(text: &str) -> Vec<usize> {
+    let starts = text.grapheme_indices(true).map(|(b, _)| b);
+    starts.chain([text.len()]).collect()
+}
+
+/// The read-only tokens of `field`, as ranges of bytes.
+pub(super) fn tokens(field: &Field) -> Vec<Range<usize>> {
+    let n = field.pieces.len();
+    let locked = (0..n).filter(|&o| field.pieces[o].locked());
+    locked.map(|o| field.token(o)).collect()
 }
 
 /// How many of `clusters`, from the first, fit in `w` cells as drawn.

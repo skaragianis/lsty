@@ -1,5 +1,5 @@
 //! The parts of a raw line that a person cannot change in INSERT mode,
-//! and where editing starts. Positions count characters.
+//! and where editing starts. Positions count bytes.
 
 use std::ops::Range;
 
@@ -7,10 +7,11 @@ use lsty_core::{
     errs::lossy,
     todotxt::{Kind, Line},
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::field::Field;
 
-/// Characters of the done mark and its space.
+/// Bytes of the done mark and its space.
 const DONE_MARK: usize = 2;
 
 /// The read-only ranges of a line, the first position the cursor may
@@ -20,11 +21,6 @@ pub(crate) struct Segments {
     pub(crate) ro: Vec<Range<usize>>,
     pub(crate) floor: usize,
     pub(crate) desc: usize,
-}
-
-/// The characters of `text` before the byte offset `at`.
-fn chars_before(text: &str, at: usize) -> usize {
-    text.get(..at).map_or(0, |head| head.chars().count())
 }
 
 impl Segments {
@@ -39,14 +35,12 @@ impl Segments {
             floor = DONE_MARK;
         }
         if let Some(tok) = line.tokens().find(|t| t.is_tag(b"id")) {
-            let from = chars_before(text, tok.start);
-            let len = lossy(tok.text).chars().count();
-            ro.push(from..from + len);
+            ro.push(tok.start..tok.start + tok.text.len());
         }
         Self {
             ro,
             floor,
-            desc: chars_before(text, text.len() - line.description().len()),
+            desc: text.len() - line.description().len(),
         }
     }
 }
@@ -54,19 +48,23 @@ impl Segments {
 /// The field of `text` with the cursor at `at`.
 pub(crate) fn line_field(text: &str, at: usize) -> Field {
     let seg = Segments::of(text);
-    Field::locked(text, seg.ro, seg.floor, at)
+    Field::locked(text, &seg.ro, seg.floor, at)
 }
 
 /// The field of `text` with the cursor at its end, before the `id:` that
-/// ends it, as `append` puts text.
+/// ends it, as `append` puts text. A cluster that joined the gap, as a
+/// mark that precedes it does, stays after the cursor with the gap.
 pub(crate) fn at_end(text: &str) -> Field {
-    line_field(text, chars_before(text, Line::parse(text).text_end()))
+    let end = Line::parse(text).text_end();
+    let edges = text.grapheme_indices(true).map(|(at, _)| at);
+    let edges = edges.chain([text.len()]);
+    line_field(text, edges.take_while(|&at| at <= end).last().unwrap_or(0))
 }
 
 /// The field of `text` with the cursor at the start of its description.
 pub(crate) fn described(text: &str) -> Field {
     let seg = Segments::of(text);
-    Field::locked(text, seg.ro, seg.floor, seg.desc)
+    Field::locked(text, &seg.ro, seg.floor, seg.desc)
 }
 
 /// `text` without the free text of its description, and the position
@@ -75,7 +73,7 @@ pub(crate) fn described(text: &str) -> Field {
 pub(crate) fn cleared(text: &str) -> (String, usize) {
     let seg = Segments::of(text);
     let line = Line::parse(text);
-    let head: String = text.chars().take(seg.desc).collect();
+    let head = &text[..seg.desc];
     let mut kept: Vec<String> = Vec::new();
     let (mut first, mut end) = (None, 0);
     for tok in line.tokens() {
@@ -100,6 +98,6 @@ pub(crate) fn cleared(text: &str) -> (String, usize) {
     if !after.is_empty() {
         after.insert(0, ' ');
     }
-    let at = head.chars().count() + before.chars().count();
+    let at = head.len() + before.len();
     (format!("{head}{before}{after}"), at)
 }

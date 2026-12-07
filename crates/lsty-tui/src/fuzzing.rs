@@ -1110,7 +1110,7 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
         .model
         .line
         .as_ref()
-        .is_none_or(|l| !l.field.text.is_empty())
+        .is_none_or(|l| !l.field.text().is_empty())
     {
         return;
     }

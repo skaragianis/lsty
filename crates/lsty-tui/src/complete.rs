@@ -4,7 +4,7 @@
 use lsty_core::keys::{Action, Fed, Mode, Outcome as Pressed, Stroke};
 
 use crate::{
-    field::is_sep,
+    field::Field,
     grants::DEP,
     model::Model,
     track::{Moves, place_of},
@@ -39,12 +39,10 @@ impl Candidate {
     }
 }
 
-/// The candidates for the word from `from` to `to`, and which one is
+/// The candidates for the word before the cursor, and which one is
 /// selected.
 #[derive(Debug)]
 pub(crate) struct Popup {
-    pub(crate) from: usize,
-    pub(crate) to: usize,
     pub(crate) cands: Vec<Candidate>,
     pub(crate) at: usize,
     pub(crate) top: usize,
@@ -78,9 +76,9 @@ impl Popup {
 pub(crate) struct Completion {
     /// The popup, while one is open.
     pub(crate) popup: Option<Popup>,
-    /// Where the word being completed starts: set when its sigil is
+    /// The text before the word being completed: set when its sigil is
     /// typed, kept while the text of that word is what changes.
-    pub(crate) under: Option<usize>,
+    pub(crate) under: Option<String>,
     /// The word that was closed with `close`: no popup until it changes.
     pub(crate) shut: String,
     /// The ids to give to the tasks the text waits for.
@@ -157,7 +155,7 @@ impl Model {
             Pressed::Matched { action, .. } if is_popup_action(action)
         );
         let typed = !fed.text.is_empty();
-        let len = self.edit.as_ref().map(|d| d.field.text.len());
+        let was = self.edit.as_ref().map(|d| d.field.text().to_owned());
         self.type_text(fed.text);
         if let Pressed::Matched { action, .. } = fed.outcome {
             // An accept that would change nothing, by a key that commits
@@ -173,8 +171,8 @@ impl Model {
         }
         if self.edit.is_some() {
             if !own {
-                let changed =
-                    len != self.edit.as_ref().map(|d| d.field.text.len());
+                let changed = was.as_deref()
+                    != self.edit.as_ref().map(|d| d.field.text());
                 self.follow_word(changed, typed);
             }
             self.keep_refusal();
@@ -183,17 +181,19 @@ impl Model {
     }
 
     /// Types strokes in the field; the word of the popup grows with
-    /// them.
+    /// them. Text that moves the start of the word ends it and closes
+    /// the popup, so no key after it takes a candidate for a word that
+    /// is gone.
     fn type_text(&mut self, text: Vec<Stroke>) {
         let Some(draft) = &mut self.edit else {
             return;
         };
+        let from = draft.field.word_before().start;
         for stroke in text {
             draft.field.typed(stroke);
         }
-        let cursor = draft.field.cursor;
-        if let Some(popup) = &mut draft.comp.popup {
-            popup.to = cursor;
+        if draft.field.word_before().start != from {
+            draft.comp.popup = None;
         }
     }
 
@@ -207,28 +207,28 @@ impl Model {
         };
         draft.comp.popup = None;
         let under = draft.comp.under.take();
-        let Some((from, word)) = draft.field.word_before() else {
+        let span = draft.field.word_before();
+        if span.is_empty() {
             draft.comp.shut.clear();
             return;
-        };
-        let cursor = draft.field.cursor;
-        let inside = draft.field.text.get(cursor).is_some_and(|&c| !is_sep(c));
+        }
+        let (from, word) = (span.start, draft.field.slice(span));
+        let inside = draft.field.word_after(draft.field.cursor());
         let sigil =
             word.len() == 1 && "+@".contains(&word) || word.ends_with(':');
-        if inside && !(changed && under == Some(from) || typed && sigil) {
+        let lead = draft.field.slice(Field::start()..from);
+        let same = under.as_ref() == Some(&lead);
+        if inside && !(changed && same || typed && sigil) {
             return;
         }
-        draft.comp.under = Some(from);
+        draft.comp.under = Some(lead);
         if word == draft.comp.shut {
             return;
         }
         draft.comp.shut.clear();
-        let to = draft.field.cursor;
         // The word counts as the popup's from here on, so what the
         // candidates look at leaves it out.
         draft.comp.popup = Some(Popup {
-            from,
-            to,
             cands: Vec::new(),
             at: 0,
             top: 0,
@@ -280,8 +280,8 @@ impl Model {
         let Some(draft) = &mut self.edit else {
             return;
         };
-        if let Some(popup) = draft.comp.popup.take() {
-            draft.comp.shut = draft.field.slice(popup.from, popup.to);
+        if draft.comp.popup.take().is_some() {
+            draft.comp.shut = draft.field.slice(draft.field.word_before());
         }
         draft.comp.under = None;
     }
@@ -298,9 +298,9 @@ impl Model {
     fn accepts_nothing(&self) -> bool {
         let open = self.edit.as_ref().zip(self.popup());
         open.is_some_and(|(draft, popup)| {
-            let word = draft.field.slice(popup.from, popup.to);
+            let word = draft.field.slice(draft.field.word_before());
             let chosen = popup.cands.get(popup.at);
-            draft.field.text.get(popup.to).is_none_or(|&c| is_sep(c))
+            !draft.field.word_after(draft.field.cursor())
                 && chosen.is_some_and(|c| c.put == Put::Text(word))
         })
     }
@@ -337,17 +337,17 @@ impl Model {
         };
         // Text that follows the word is not run into it.
         let folder = text.ends_with('/');
-        let glued =
-            draft.field.text.get(popup.to).is_some_and(|&c| !is_sep(c));
+        let field = &mut draft.field;
         let mut put = text.clone();
-        if glued && !folder {
+        if field.word_after(field.cursor()) && !folder {
             put.push(' ');
         }
-        draft.field.replace(popup.from, popup.to, &put);
+        field.splice(field.word_before(), &put);
         draft.comp.shut.clone_from(&text);
         if folder {
             draft.comp.shut.clear();
-            draft.comp.under = Some(popup.from);
+            let from = field.word_before().start;
+            draft.comp.under = Some(field.slice(Field::start()..from));
             self.follow_word(true, true);
         }
     }

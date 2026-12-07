@@ -121,17 +121,11 @@ impl Own {
 /// What opens the `:` line in VISUAL: the selected tasks.
 const RANGE: &str = "'<,'>";
 
-/// Cuts `text` after its range, the only one the line accepts, when it
-/// starts with one. The range aims a `:` line at the selected tasks; its
-/// length is the characters the line has before the command, with the
-/// blanks before it.
-pub(crate) fn split_line(text: &str) -> (Option<usize>, &str) {
-    match text.trim_start().strip_prefix(RANGE) {
-        Some(rest) => {
-            (Some(text.chars().count() - rest.chars().count()), rest)
-        }
-        None => (None, text),
-    }
+/// The text after the range `text` starts with, the only one the line
+/// accepts, with the space before it; none without one. The range aims a
+/// `:` line at the selected tasks.
+pub(crate) fn split_line(text: &str) -> Option<&str> {
+    text.trim_start().strip_prefix(RANGE)
 }
 
 /// The full name that `word` runs: itself when it is a name or begins
@@ -187,14 +181,18 @@ impl Model {
     /// `execute` on the `:` line: runs what is typed. The prompt closes
     /// unless the line failed.
     pub(crate) fn execute_line(&mut self) -> Vec<Cmd> {
-        let text = self.line.as_ref().map_or_default(|l| l.field.text());
+        let text = self
+            .line
+            .as_ref()
+            .map_or_default(|l| l.field.text().to_owned());
         let cmds = self.run_line(&text);
         self.remember_command(&text);
         cmds
     }
 
     fn run_line(&mut self, text: &str) -> Vec<Cmd> {
-        let (range, rest) = split_line(text);
+        let after = split_line(text);
+        let (range, rest) = (after.is_some(), after.unwrap_or(text));
         let Some(mut words) = split_words(rest) else {
             self.fail_line(&usage("unclosed quote"));
             return Vec::new();
@@ -212,12 +210,12 @@ impl Model {
             }
         };
         let own = Own::of(&lower(&first));
-        if range.is_some() && own.is_some() {
+        if range && own.is_some() {
             self.fail_line(&takes_no_tasks(&first));
             return Vec::new();
         }
         words[0] = first;
-        let (ids, tasks) = if range.is_some() {
+        let (ids, tasks) = if range {
             let Some(ids) = self.range_tasks() else {
                 return Vec::new();
             };
@@ -380,7 +378,10 @@ impl Model {
     /// `:undo` and `:redo`: the keys' own steps. A step that met a busy
     /// lock leaves the line open with its text, to try it again.
     fn rewind_line(&mut self, undo: bool) -> bool {
-        let text = self.line.as_ref().map_or_default(|l| l.field.text());
+        let text = self
+            .line
+            .as_ref()
+            .map_or_default(|l| l.field.text().to_owned());
         self.close_input();
         if undo {
             self.undo_last();

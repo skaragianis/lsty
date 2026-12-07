@@ -462,9 +462,8 @@ fn reselect_visual(m: &Model) -> Answer {
 /// outside a selection: it takes the last selection, as `gv` does.
 fn recalls_range(m: &Model) -> bool {
     let Some(line) = &m.line else { return false };
-    let text = line.field.text();
-    let (range, rest) = split_line(&text);
-    m.visual.is_none() && range.is_some() && !rest.trim().is_empty()
+    let rest = split_line(line.field.text());
+    m.visual.is_none() && rest.is_some_and(|r| !r.trim().is_empty())
 }
 
 /// `<C-o>`: lit while a place is left to go back to; dim, with a reason,

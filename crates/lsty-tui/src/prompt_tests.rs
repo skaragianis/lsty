@@ -15,14 +15,17 @@ use crate::{
     },
 };
 
-const LIST: &str = "A +home @phone\nB +work\nC +work.acme @email\nD owner:bob dep:a1\nE id:a1 owner:amy dep:a1\nF +a|b\n";
+const LIST: &str = "A +home @phone\nB +work\nC +work.acme @email\nD owner:bob dep:a1\nE id:a1 owner:amy dep:a1\nF +a|b\nG \u{301}k:v +home @k\n";
 
 fn model_of(dir: &Path) -> Model {
     started(deps(dir, alone()))
 }
 
 fn text_of(model: &Model) -> String {
-    model.line.as_ref().map_or_default(|l| l.field.text())
+    model
+        .line
+        .as_ref()
+        .map_or_default(|l| l.field.text().to_owned())
 }
 
 fn pool(words: &[&str]) -> Vec<String> {
@@ -85,14 +88,12 @@ fn the_word_under_the_cursor_is_found_and_replaced() {
     for _ in 0..4 {
         field.act(lsty_core::keys::Action::CursorLeft);
     }
-    let Range {
-        start: from,
-        end: to,
-    } = field.word_span();
-    assert_eq!(field.slice(from, to), "more");
-    field.replace(from, to, "+home");
+    let span = field.word_span();
+    assert_eq!(field.slice(span.clone()), "more");
+    field.splice(span, "+home");
     assert_eq!(field.text(), "+work +h +home");
-    assert_eq!(field.word_span(), 9..14);
+    let Range { start, end } = field.word_span();
+    assert_eq!(field.chars(start)..field.chars(end), 9..14);
 }
 
 #[test]
@@ -548,7 +549,7 @@ fn shown(model: &Model) -> bool {
 }
 
 fn cursor_of(model: &Model) -> Option<usize> {
-    model.line.as_ref().map(|l| l.field.cursor)
+    model.line.as_ref().map(|l| l.field.chars(l.field.cursor()))
 }
 
 /// After `typed`, which ends in `<Tab>`s: with candidates shown `<C-y>`
@@ -594,6 +595,7 @@ fn the_strip_keys_act_on_each_kind_of_word() {
         ("/+w|+a<Left><Left><Left><Tab>", "+work|+a"),
         ("/+wo<Left><Tab>", "+work"),
         (":ls ope<Left><Tab>", "ls ope"),
+        ("GgTa <Tab><Tab><Tab><Tab><S-Tab><S-Tab>", "a @k"),
     ] {
         strip_keys_act(dir.path(), typed, want);
     }
@@ -607,12 +609,18 @@ fn the_search_completes_the_alternative_under_the_cursor() {
         keys(&mut model, typed);
         assert_eq!(text_of(&model), want, "{typed}");
     }
+    // Round to the word as typed, the cursor is where it was left.
+    let mut model = model_of(dir.path());
+    keys(&mut model, "/+wo<Left><Tab><Tab><Tab>");
+    assert_eq!(text_of(&model), "+wo");
+    assert_eq!(cursor_of(&model), Some(2));
 }
 
 /// The keys typed on the `:` line, and its text after them.
-const COMMAND_COMPLETES: [(&str, &str); 29] = [
+const COMMAND_COMPLETES: [(&str, &str); 30] = [
     (":ls file:to<Tab>", "ls file:todo.txt"),
     (":ls --filter=-file:to<Tab>", "ls --filter=-file:todo.txt"),
+    (":ls --filter=\u{301}+h<Tab>", "ls --filter=\u{301}+home"),
     (":ls +a|file:to<Tab>", "ls +a|file:todo.txt"),
     (":ls 'say \"hi' +h<Tab>", "ls 'say \"hi' +home"),
     (":ls --filter=\"+a|+h<Tab>", "ls --filter=\"+a|+h"),

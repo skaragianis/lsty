@@ -131,7 +131,10 @@ fn a_cancelled_draft_comes_back_only_to_its_own_line() {
 }
 
 fn field_text(model: &Model) -> String {
-    model.edit.as_ref().map_or_default(|d| d.field.text())
+    model
+        .edit
+        .as_ref()
+        .map_or_default(|d| d.field.text().to_owned())
 }
 
 /// Ids that come in the order given, round and round.

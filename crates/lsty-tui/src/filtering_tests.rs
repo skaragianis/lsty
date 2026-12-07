@@ -297,7 +297,7 @@ fn every_term_stays_in_the_filter_text_and_the_panels_mark_what_it_holds() {
     );
     keys(&mut model, "/");
     assert_eq!(
-        model.line.as_ref().map(|l| l.field.text()).as_deref(),
+        model.line.as_ref().map(|l| l.field.text()),
         Some(&*format!("{typed} "))
     );
 }
@@ -420,7 +420,7 @@ fn the_filter_text_stays_as_typed_and_undo_takes_it_all_back() {
         assert_eq!(model.search.text(), typed, "{typed}");
         keys(&mut model, "/");
         let line = model.line.as_ref().map(|l| l.field.text());
-        assert_eq!(line.as_deref(), Some(&*format!("{typed} ")), "{typed}");
+        assert_eq!(line, Some(&*format!("{typed} ")), "{typed}");
         keys(&mut model, "<CR>");
         assert_eq!(model.search.text(), typed, "{typed}");
         keys(&mut model, "<Esc>");
