@@ -107,8 +107,9 @@ fn scrolling_stays_between_the_first_and_the_last_page() {
 
 #[test]
 fn ending_keeps_the_end_of_a_cut_value_behind_an_ellipsis() {
-    const ROWS: [(&str, usize, &str); 7] = [
+    const ROWS: [(&str, usize, &str); 8] = [
         ("agent-591a", 10, "agent-591a"),
+        ("agent-591a", 0, ""),
         ("agent-591a", 5, "…591a"),
         ("agent-591a", 4, "…91a"),
         ("agent-591a", 2, "…a"),
@@ -124,8 +125,9 @@ fn ending_keeps_the_end_of_a_cut_value_behind_an_ellipsis() {
 
 #[test]
 fn head_keeps_the_start_of_a_cut_value_before_an_ellipsis() {
-    const ROWS: [(&str, usize, &str); 5] = [
+    const ROWS: [(&str, usize, &str); 6] = [
         ("@agent", 6, "@agent"),
+        ("@agent", 0, ""),
         ("@agent", 4, "@ag…"),
         ("@agent", 2, "@…"),
         ("日本語x", 4, "日…"),

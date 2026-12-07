@@ -138,7 +138,8 @@ pub(crate) fn ending(s: &str, w: usize) -> String {
     if width_of(s) <= w {
         return s.to_owned();
     }
-    format!("{ELLIPSIS}{}", suffix(s, w.saturating_sub(1)))
+    w.checked_sub(1)
+        .map_or_else(String::new, |n| format!("{ELLIPSIS}{}", suffix(s, n)))
 }
 
 /// `s` in `w` cells: whole, or its start before an ellipsis.
@@ -146,7 +147,8 @@ pub(crate) fn head(s: &str, w: usize) -> String {
     if width_of(s) <= w {
         return s.to_owned();
     }
-    format!("{}{ELLIPSIS}", prefix(s, w.saturating_sub(1)))
+    w.checked_sub(1)
+        .map_or_else(String::new, |n| format!("{}{ELLIPSIS}", prefix(s, n)))
 }
 
 /// The start of `text`, `n` cells at most, in the same kind of string.
