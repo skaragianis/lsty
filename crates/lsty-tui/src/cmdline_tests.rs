@@ -477,6 +477,7 @@ fn the_line_completes_a_name_that_holds_the_typed_text() {
         ("theme ord", "theme nord"),
         ("'<,'>add +ork", "'<,'>add +work"),
         ("'<,'>arch", "'<,'>archive"),
+        ("   '<,'>arch", "   '<,'>archive"),
     ] {
         press(&mut model, &format!(":{typed}"));
         keys(&mut model, "<Tab>");
