@@ -8,9 +8,11 @@ use lsty_core::{
     todotxt::Line,
 };
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
-use crate::{field::Field, text::Span};
+use crate::{
+    field::Field,
+    text::{Span, cells_of},
+};
 
 /// Where a character, or the cursor before it, is on the wrapped rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,16 +33,6 @@ impl Layout {
     /// The cell of the cursor at position `p`.
     pub(crate) fn cell(&self, p: usize) -> Cell {
         self.at.get(p).copied().unwrap_or_default()
-    }
-}
-
-/// The cells a grapheme cluster takes as drawn: a control character is
-/// drawn as a one-cell picture.
-fn cells_of(g: &str) -> usize {
-    if g.chars().any(char::is_control) {
-        1
-    } else {
-        g.width()
     }
 }
 
@@ -108,7 +100,7 @@ pub(crate) fn wrap_from(
         .flat_map(|(n, s)| s.text.graphemes(true).map(move |g| (n, g)))
         .collect();
     let space = |i: usize| spans[units[i].0].text == " ";
-    let cells = |i: usize| (!space(i)).then(|| units[i].1.width());
+    let cells = |i: usize| (!space(i)).then(|| cells_of(units[i].1));
     let at = place(units.len(), cells, |r| width(r) + 1, 1);
     let mut lines: Vec<Vec<(usize, Span<'static>)>> =
         vec![Vec::new(); at[units.len()].row + 1];
