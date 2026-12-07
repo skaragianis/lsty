@@ -50,7 +50,7 @@ impl<'a> Span<'a> {
     }
 
     pub(crate) fn cells(&self) -> usize {
-        self.text.width()
+        width_of(&self.text)
     }
 }
 
@@ -109,7 +109,7 @@ pub(crate) fn prefix(s: &str, w: usize) -> &str {
     let mut used = 0;
     let mut end = 0;
     for (at, grapheme) in s.grapheme_indices(true) {
-        used += grapheme.width();
+        used += cells_of(grapheme);
         if used > w {
             break;
         }
@@ -124,7 +124,7 @@ pub(crate) fn suffix(s: &str, w: usize) -> &str {
     let mut used = 0;
     let mut start = s.len();
     for (at, grapheme) in s.grapheme_indices(true).rev() {
-        used += grapheme.width();
+        used += cells_of(grapheme);
         if used > w {
             break;
         }
@@ -221,9 +221,24 @@ pub(crate) fn put(
     }
 }
 
-/// The cells `text` takes.
+/// The cells `text` is drawn in: each grapheme cluster counted on its own,
+/// as the terminal draws them (a joiner between clusters makes the
+/// whole-string width less).
 pub(crate) fn width_of(text: &str) -> usize {
-    width(&[Span::new(text, None)])
+    if text.is_ascii() {
+        return text.len();
+    }
+    text.graphemes(true).map(cells_of).sum()
+}
+
+/// The cells a grapheme cluster takes as drawn: each control character is
+/// drawn as a one-cell picture, so a CR LF takes two.
+pub(crate) fn cells_of(g: &str) -> usize {
+    if g.chars().any(char::is_control) {
+        g.chars().count()
+    } else {
+        g.width()
+    }
 }
 
 /// `left`, `title` cut to what fits, dashes up to `w` cells, `right`: the

@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use lsty_core::visible::visible;
 
 use crate::text::{
-    Span, cut, ending, fit, head, pad, prefix, scrolled, width,
+    Span, cut, ending, fit, head, pad, prefix, scrolled, width, width_of,
 };
 
 fn plain(text: &str) -> Vec<Span<'_>> {
@@ -71,8 +71,10 @@ fn long_gaps_are_spaces_too() {
 
 #[test]
 fn control_characters_are_drawn_as_one_cell_pictures() {
-    const ROWS: [(&str, &str); 6] = [
+    const ROWS: [(&str, &str); 8] = [
         ("plain", "plain"),
+        ("a\r\nb", "a\u{240d}\u{240a}b"),
+        ("買\r\n", "買\u{240d}\u{240a}"),
         ("a\u{0}b", "a\u{2400}b"),
         ("\u{1b}[31m", "\u{241b}[31m"),
         ("\u{1f}\u{7f}", "\u{241f}\u{2421}"),
@@ -83,6 +85,7 @@ fn control_characters_are_drawn_as_one_cell_pictures() {
         let got = visible(Cow::Borrowed(text));
         assert_eq!(got, want, "{text:?}");
         assert_eq!(width(&[Span::new(text, None)]), width(&plain(want)));
+        assert_eq!(width_of(text), width(&plain(want)), "{text:?}");
     }
     assert!(matches!(visible(Cow::Borrowed("plain")), Cow::Borrowed(_)));
 }

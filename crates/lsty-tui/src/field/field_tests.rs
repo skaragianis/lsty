@@ -1098,5 +1098,5 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
 /// the fuzz target.
 #[test]
 fn every_step_of_a_seed_keeps_the_rules_of_a_field() -> io::Result<()> {
-    holds("field_ops", 11, field_property)
+    holds("field_ops", 13, field_property)
 }
