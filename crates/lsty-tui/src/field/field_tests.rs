@@ -880,6 +880,12 @@ const CLEARED: &[Cleared] = &[
         "x 2026-09-28  +w",
         13,
     ),
+    (
+        "a space after an accented word ends the text",
+        "x 2026-01-01 \u{e9}lan ",
+        "x 2026-01-01 ",
+        13,
+    ),
 ];
 
 #[test]
