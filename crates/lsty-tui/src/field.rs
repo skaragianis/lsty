@@ -1,8 +1,10 @@
 //! A line of text with a cursor, for the prompt and for INSERT mode.
 //!
-//! Characters in a read-only range cannot be changed, and the cursor
-//! never rests inside one or before the floor. A field without ranges is
-//! a plain line of text.
+//! The text is cut into pieces: each grapheme cluster that can be
+//! edited is one, and each read-only token is one, whole. The cursor and
+//! every place handed out is a [`Stop`] between two pieces, so none falls
+//! inside a cluster or a token. A field without tokens is a plain line of
+//! text.
 
 use std::ops::Range;
 
@@ -10,8 +12,9 @@ use lsty_core::{
     keys::{Action, Fed, Key, Mods, Named, Outcome, Stroke},
     todotxt::is_gap,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
-use crate::text::{edges, snap, width_of};
+use crate::text::width_of;
 
 /// Feeds `fed` to the prompt of a filter while it is open: the typed text,
 /// then the action. `Execute` closes the prompt and makes its text the
@@ -36,7 +39,7 @@ pub(crate) fn filter_keys(
     match action {
         Action::Execute => {
             if let Some(done) = field.take() {
-                *filter = done.text();
+                done.text().clone_into(filter);
             }
         }
         Action::Cancel => *field = None,
@@ -48,17 +51,39 @@ pub(crate) fn filter_keys(
     }
 }
 
-/// The text of a field and where the cursor is in it.
-#[derive(Clone, Debug, Default)]
+/// A place between two pieces of a field, counted in pieces. Only a
+/// field makes one, so none falls inside a cluster or a read-only token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Stop(usize);
+
+/// Where a piece of the text ends: a grapheme cluster that can be
+/// edited, or a read-only token whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Piece {
+    /// The byte after it in the text.
+    end: usize,
+    /// How many bytes at its start are a read-only token, none in free
+    /// text. A token's piece goes on with the free text that joined its
+    /// last cluster: that can be changed, never split from it.
+    token: usize,
+}
+
+impl Piece {
+    const fn locked(&self) -> bool {
+        self.token > 0
+    }
+}
+
+/// The text of a field, cut into pieces, and where the cursor is in it.
+#[derive(Clone, Debug)]
 pub(crate) struct Field {
-    pub(crate) text: Vec<char>,
-    pub(crate) cursor: usize,
-    /// The ranges that cannot be changed.
-    ro: Vec<Range<usize>>,
-    /// The cursor never goes before this position.
-    floor: usize,
+    text: String,
+    pieces: Vec<Piece>,
+    cursor: Stop,
+    /// The cursor never goes before this place; only tokens are before.
+    floor: Stop,
     /// The column that vertical moves aim at, once they began.
-    pub(crate) col: Option<usize>,
+    col: Option<usize>,
 }
 
 /// Whether `c` separates words: the separators of a task.
@@ -66,277 +91,374 @@ pub(crate) fn is_sep(c: char) -> bool {
     u8::try_from(c).is_ok_and(is_gap)
 }
 
+/// The piece, and the place in it, of the first separator in `chars`
+/// after a run of other characters.
+fn word_end(
+    mut chars: impl Iterator<Item = (usize, usize, char)>,
+) -> Option<(usize, usize)> {
+    let mut word = false;
+    let found = chars.find(|&(_, _, c)| {
+        let end = word && is_sep(c);
+        word |= !is_sep(c);
+        end
+    });
+    found.map(|(at, k, _)| (at, k))
+}
+
+/// Whether `free`, put right after `token`, would run into it: it starts
+/// with no separator, and the token ends in none or its last cluster
+/// would take what `free` starts with.
+fn glued(token: &str, free: &str) -> bool {
+    let joins = || cut(token, free).first().is_none_or(|c| c.start > 0);
+    runs_on(free.chars().next()) && (runs_on(token.chars().last()) || joins())
+}
+
+/// Whether `free`, with `with` put in it, would run into a token right
+/// after it: what is put is more than separators, or `free` ends in none.
+fn apart(with: &str, free: &str) -> bool {
+    with.chars().any(|c| !is_sep(c)) || runs_on(free.chars().last())
+}
+
+/// Puts a space in front of `free` when it would run into the token
+/// `lead` before it, and one at its end when it `closes` on a token that
+/// what `with` put in it would run into. How many bytes went in front of
+/// what `with` put comes back.
+fn space_out(
+    lead: Option<&str>,
+    free: &mut String,
+    with: &str,
+    closes: bool,
+) -> usize {
+    let mut ahead = 0;
+    if lead.is_some_and(|token| glued(token, free)) {
+        free.insert(0, ' ');
+        ahead = usize::from(!with.is_empty());
+    }
+    if closes && apart(with, free) {
+        free.push(' ');
+    }
+    ahead
+}
+
+/// Cuts `free`, put after `token`, into clusters: where each is in
+/// `free`, but for what joins the token's last cluster.
+fn cut(token: &str, free: &str) -> Vec<Range<usize>> {
+    let n = token.len();
+    let whole = format!("{token}{free}");
+    let after = whole.grapheme_indices(true).filter(|&(i, _)| i >= n);
+    after.map(|(i, g)| i - n..i - n + g.len()).collect()
+}
+
+/// Whether `c` is there and is no separator.
+fn runs_on(c: Option<char>) -> bool {
+    c.is_some_and(|c| !is_sep(c))
+}
+
 impl Field {
     /// A field that holds `text`, with the cursor after it.
     pub(crate) fn new(text: &str) -> Self {
-        let text: Vec<char> = text.chars().collect();
-        let cursor = text.len();
-        Self {
-            text,
-            cursor,
-            ..Self::default()
-        }
+        Self::locked(text, &[], 0, text.len())
     }
 
-    /// A field that holds `text` with the read-only `ro` and the
-    /// cursor at `cursor`, or where it may rest after it.
+    /// A field that holds `text` with the read-only byte ranges `ro`, the
+    /// floor and the cursor at the first places at or after the bytes
+    /// `floor` and `cursor`. The clusters that a range of `ro` reaches
+    /// into are one token.
     pub(crate) fn locked(
         text: &str,
-        ro: Vec<Range<usize>>,
+        ro: &[Range<usize>],
         floor: usize,
         cursor: usize,
     ) -> Self {
+        let mut pieces: Vec<Piece> = Vec::new();
+        // Where the last piece starts, when it is a token.
+        let mut held = None;
+        for (at, g) in text.grapheme_indices(true) {
+            let end = at + g.len();
+            let hit = ro.iter().rfind(|r| r.start < end && at < r.end);
+            let token = match (hit, held, pieces.last_mut()) {
+                (None, ..) => {
+                    held = None;
+                    0
+                }
+                (Some(r), Some(from), Some(last))
+                    if at < from + last.token =>
+                {
+                    last.end = end;
+                    last.token = last.token.max(r.end - from);
+                    continue;
+                }
+                (Some(r), ..) => {
+                    held = Some(at);
+                    r.end - at
+                }
+            };
+            pieces.push(Piece { end, token });
+        }
+        let mut start = 0;
+        for p in &mut pieces {
+            let end = text.ceil_char_boundary(start + p.token);
+            p.token = end.min(p.end) - start;
+            start = p.end;
+        }
+        let lead = pieces.iter().take_while(|p| p.locked()).count();
         let mut field = Self {
-            ro,
-            floor,
-            ..Self::new(text)
+            text: text.to_owned(),
+            pieces,
+            cursor: Self::start(),
+            floor: Self::start(),
+            col: None,
         };
-        field.cursor = field.rest(cursor);
+        field.floor = field.byte_stop(floor).min(Stop(lead));
+        field.cursor = field.byte_stop(cursor);
         field
     }
 
+    /// The first place at or after byte `at`, not before the floor.
+    fn byte_stop(&self, at: usize) -> Stop {
+        let before = self.pieces.partition_point(|p| p.end < at);
+        Stop(before + usize::from(at > 0)).clamp(self.floor, self.end())
+    }
+
+    /// The byte of the text at `at`.
+    fn byte(&self, at: Stop) -> usize {
+        self.pieces[..at.0].last().map_or(0, |p| p.end)
+    }
+
+    /// The text of the piece `i`.
+    fn piece(&self, i: usize) -> &str {
+        &self.text[self.byte(Stop(i))..self.pieces[i].end]
+    }
+
+    /// Whether the piece `i` holds a separator, so no word goes on over
+    /// it.
+    fn parts(&self, i: usize) -> bool {
+        self.piece(i).chars().any(is_sep)
+    }
+
     /// The text.
-    pub(crate) fn text(&self) -> String {
-        self.text.iter().collect()
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The text from `span.start` up to `span.end`.
+    pub(crate) fn slice(&self, span: Range<Stop>) -> String {
+        self.text[self.byte(span.start)..self.byte(span.end)].to_owned()
+    }
+
+    /// The text without what is from `span.start` up to `span.end`.
+    pub(crate) fn without(&self, span: Range<Stop>) -> String {
+        self.slice(Self::start()..span.start)
+            + &self.slice(span.end..self.end())
+    }
+
+    /// Each piece from `span.start` up to `span.end`, and its place.
+    pub(crate) fn pieces_in(
+        &self,
+        span: Range<Stop>,
+    ) -> impl Iterator<Item = (Range<Stop>, &str)> + Clone {
+        (span.start.0..span.end.0)
+            .map(|i| (Stop(i)..Stop(i + 1), self.piece(i)))
+    }
+
+    /// The place before all the text.
+    pub(crate) const fn start() -> Stop {
+        Stop(0)
+    }
+
+    /// The place after all the text.
+    fn end(&self) -> Stop {
+        Stop(self.pieces.len())
+    }
+
+    /// The first place at or after the end of `prefix`, when the text
+    /// from `from` begins with it.
+    pub(crate) fn after(&self, from: Stop, prefix: &str) -> Option<Stop> {
+        let rest = self.text[self.byte(from)..].strip_prefix(prefix)?;
+        Some(self.byte_stop(self.text.len() - rest.len()))
+    }
+
+    /// Where the cursor is.
+    pub(crate) const fn cursor(&self) -> Stop {
+        self.cursor
+    }
+
+    /// Puts the cursor at `at`, or the nearest place it may take.
+    pub(crate) fn place(&mut self, at: Stop) {
+        self.cursor = at.clamp(self.floor, self.end());
+        self.col = None;
     }
 
     /// The width in cells of the text before the cursor, as drawn.
     pub(crate) fn cells(&self) -> usize {
-        width_of(&self.slice(0, self.cursor))
+        width_of(&self.text[..self.byte(self.cursor)])
     }
 
-    /// Whether the character at `at` is a space.
-    fn space(&self, at: usize) -> bool {
-        self.text.get(at).is_some_and(|&c| is_sep(c))
+    /// How many clusters are before the cursor, and in all, a token
+    /// counting as its clusters.
+    pub(crate) fn count(&self) -> (usize, usize) {
+        let n = |to: usize| -> usize {
+            (0..to).map(|i| self.piece(i).graphemes(true).count()).sum()
+        };
+        (n(self.cursor.0), n(self.pieces.len()))
     }
 
-    /// Whether the character before `at` is a space.
-    fn space_before(&self, at: usize) -> bool {
-        at.checked_sub(1).is_some_and(|i| self.space(i))
+    /// Whether a word goes on at `at`: what is there is no separator.
+    pub(crate) fn word_after(&self, at: Stop) -> bool {
+        runs_on(self.text[self.byte(at)..].chars().next())
     }
 
-    /// Whether the character at `at` can be neither changed nor split.
-    pub(crate) fn is_locked(&self, at: usize) -> bool {
-        self.ro.iter().any(|r| r.contains(&at))
+    /// Where the editable text before the cursor begins: at the last
+    /// token, whose free text that joined it can go.
+    fn edit_start(&self) -> Stop {
+        Stop(self.token_before(self.cursor.0).unwrap_or(0))
     }
 
-    /// The read-only range that `at` lies strictly inside.
-    fn within(&self, at: usize) -> Option<Range<usize>> {
-        self.ro.iter().find(|r| r.start < at && at < r.end).cloned()
+    /// Where the editable text after the cursor ends: at the next token.
+    fn edit_end(&self) -> Stop {
+        Stop(self.run_end(self.cursor.0))
     }
 
-    /// The places where the cursor may rest: the edges of the grapheme
-    /// clusters, not before the floor and not inside a read-only range.
-    pub(crate) fn rests(&self) -> Vec<usize> {
-        let mut at = edges(&self.text());
-        at.retain(|&e| e >= self.floor && self.within(e).is_none());
-        at
+    /// Where the free text from the piece `at` on ends: at the next
+    /// token, or the end.
+    fn run_end(&self, at: usize) -> usize {
+        let next = self.pieces[at..].iter().position(Piece::locked);
+        next.map_or(self.pieces.len(), |i| at + i)
     }
 
-    /// The nearest place at or after `at` where the cursor may rest.
-    fn rest(&self, at: usize) -> usize {
-        let end = self.text.len();
-        self.rests().into_iter().find(|&e| e >= at).unwrap_or(end)
+    /// The last token before the piece `at`.
+    fn token_before(&self, at: usize) -> Option<usize> {
+        self.pieces[..at].iter().rposition(Piece::locked)
     }
 
-    /// The position where the cursor can rest that is nearest to the
-    /// cell at `col` of the wrapped row `row`, in rows `w` cells wide.
-    pub(crate) fn place_at(&self, w: usize, row: usize, col: usize) -> usize {
-        let layout = self.layout(w);
-        let raw = (0..=self.text.len())
-            .rev()
-            .find(|&p| {
-                let cell = layout.cell(p);
-                cell.row == row && cell.col <= col
-            })
-            .unwrap_or(0);
-        self.rests()
-            .into_iter()
-            .min_by_key(|p| p.abs_diff(raw))
-            .unwrap_or(self.text.len())
+    /// The bytes of the read-only text of the token `o`.
+    fn token(&self, o: usize) -> Range<usize> {
+        let start = self.byte(Stop(o));
+        start..start + self.pieces[o].token
     }
 
-    /// Where the editable text around the cursor begins.
-    fn edit_start(&self) -> usize {
-        self.ro
-            .iter()
-            .filter(|r| r.end <= self.cursor)
-            .map(|r| r.end)
-            .max()
-            .unwrap_or(0)
+    /// The piece an edit of `span` starts at: not before the floor, but
+    /// one before it when `span` reaches it, for the free text that
+    /// joined the token there.
+    fn edit_from(&self, span: &Range<Stop>) -> usize {
+        let reach =
+            usize::from(span.start < span.end && span.end >= self.floor);
+        span.start.0.max(self.floor.0.saturating_sub(reach))
     }
 
-    /// Where the editable text around the cursor ends.
-    fn edit_end(&self) -> usize {
-        self.ro
-            .iter()
-            .filter(|r| r.start >= self.cursor)
-            .map(|r| r.start)
-            .min()
-            .unwrap_or(self.text.len())
-    }
-
-    /// Moves the ranges that start at `from` or later by `added` places
-    /// forward and `removed` back; a range never starts before the
-    /// removed text.
-    fn shift(&mut self, from: usize, added: usize, removed: usize) {
-        for r in &mut self.ro {
-            if r.start >= from {
-                r.start = r.start + added - removed;
-                r.end = r.end + added - removed;
-            }
+    /// Puts `with` in place of the pieces from `span.start` up to
+    /// `span.end`, with the cursor after it. A token stays whole: what is
+    /// replaced ends at the next one, and from a token only the free text
+    /// that joined it goes. A space keeps free text from running into a
+    /// token, and the free text around is cut into clusters again, as
+    /// what is put may join them.
+    pub(crate) fn splice(&mut self, span: Range<Stop>, with: &str) {
+        let len = self.pieces.len();
+        let lo = self.edit_from(&span);
+        let joined = lo < span.end.0 && self.pieces[lo].locked();
+        let owner = self.token_before(lo + usize::from(joined));
+        let run = owner.map_or(0, |o| o + 1);
+        let token = owner.map_or(0..0, |o| self.token(o));
+        let end = self.run_end(run);
+        let lo = lo.max(run);
+        let hi = span.end.0.clamp(lo, end);
+        let from = if joined {
+            token.end
+        } else {
+            self.byte(Stop(lo))
+        };
+        let mut free = self.text[token.end..from].to_owned();
+        let lead = free.is_empty().then_some(&self.text[token.clone()]);
+        free.push_str(with);
+        let mut at = free.len();
+        let stop = self.byte(Stop(end));
+        free.push_str(&self.text[self.byte(Stop(hi))..stop]);
+        at += space_out(lead, &mut free, with, hi == end && end < len);
+        let clusters = cut(&self.text[token.clone()], &free);
+        let base = token.end;
+        if let Some(o) = owner {
+            let tail = clusters.first().map_or(free.len(), |c| c.start);
+            self.pieces[o].end = base + tail;
         }
-    }
-
-    fn put(&mut self, c: char) {
-        self.text.insert(self.cursor, c);
-        self.shift(self.cursor, 1, 0);
-        self.cursor += 1;
-    }
-
-    /// Whether a read-only token starts at `at` and ends in text.
-    fn joins(&self, at: usize) -> bool {
-        self.ro
-            .iter()
-            .any(|r| r.start == at && !self.space_before(r.end))
-    }
-
-    /// Puts `c` at the cursor, with a space between it and a read-only
-    /// token that it would otherwise join. The cursor may be left inside
-    /// a cluster that `c` joined; the caller rests it.
-    fn insert(&mut self, c: char) {
-        if is_sep(c) {
-            self.put(c);
-            return;
+        for p in &mut self.pieces[end..] {
+            p.end = p.end - stop + base + free.len();
         }
-        let after_token = self.cursor > 0
-            && self.is_locked(self.cursor - 1)
-            && !self.space_before(self.cursor);
-        if after_token {
-            self.put(' ');
-        }
-        let glued = self.joins(self.cursor);
-        self.put(c);
-        if glued {
-            self.put(' ');
-            self.cursor -= 1;
-        }
+        let ahead = clusters.iter().filter(|c| c.start < at).count();
+        let new = clusters.iter().map(|c| Piece {
+            end: base + c.end,
+            token: 0,
+        });
+        self.pieces.splice(run..end, new);
+        self.text.replace_range(base..stop, &free);
+        self.cursor = Stop(run + ahead);
+        self.col = None;
     }
 
-    /// Whether the text next to `at` has met the edge of a read-only
-    /// token without a space between them.
-    fn glued_at(&self, at: usize) -> bool {
-        if at > 0 && !self.space_before(at) && self.joins(at) {
-            return true;
-        }
-        at < self.text.len()
-            && !self.space(at)
-            && self
-                .ro
-                .iter()
-                .any(|r| r.end == at && !self.space_before(at))
-    }
-
-    /// Deletes the characters from `from` up to `to`, keeping one space
-    /// where the removal would join text to a read-only token.
-    pub(crate) fn cut(&mut self, from: usize, to: usize) {
-        let from = from.max(self.edit_start());
-        let to = to.min(self.edit_end());
-        if from >= to {
-            return;
-        }
-        self.replace(from, to, "");
-        // Where the text met, which may now be inside a cluster.
-        if self.glued_at(from) {
-            self.text.insert(from, ' ');
-            self.shift(from, 1, 0);
-            self.cursor = self.rest(from);
-        }
-    }
-
-    /// The place of the cluster before `at`, which is past the start.
-    fn before(&self, at: usize) -> usize {
-        snap(&self.text(), at - 1)
-    }
-
-    /// The place after the cluster at `at`, which is the end at the end.
-    fn after(&self, at: usize) -> usize {
-        let end = self.text.len();
-        edges(&self.text())
-            .into_iter()
-            .find(|&e| e > at)
-            .unwrap_or(end)
-    }
-
-    /// Puts the cursor at the start of the cluster `at` is in, or where
-    /// it may rest after that.
-    pub(crate) fn put_cursor(&mut self, at: usize) {
-        self.cursor = self.rest(snap(&self.text(), at));
-    }
-
+    /// Takes the piece before the cursor.
     fn backspace(&mut self) {
-        let at = self.cursor;
-        if at == 0 {
-            return;
-        }
-        let before = self.text.len();
-        self.cut(self.before(at), at);
-        if self.text.len() == before && self.joins(at) {
-            self.cursor = at;
+        if let Some(at) = self.cursor.0.checked_sub(1) {
+            self.erase(Stop(at)..self.cursor);
         }
     }
 
+    /// Takes the piece after the cursor, unless it is a token.
     fn delete(&mut self) {
-        self.cut(self.cursor, self.after(self.cursor));
+        let at = self.cursor.0;
+        if self.pieces.get(at).is_some_and(|p| !p.locked()) {
+            self.erase(self.cursor..Stop(at + 1));
+        }
     }
 
-    /// The cursor one place to the left, over a read-only token as over
-    /// one character.
-    fn left(&mut self) {
-        if self.cursor == 0 {
-            return;
+    /// Takes what `splice` takes from `span.start` up to `span.end`, but
+    /// the gap before a token at its end that holds the text before
+    /// apart from it: taking that would put another gap back.
+    fn erase(&mut self, span: Range<Stop>) {
+        let at = span.start.0;
+        let joined = self.pieces.get(at).is_some_and(Piece::locked);
+        let from = if joined {
+            self.token(at).end
+        } else {
+            self.byte(span.start)
+        };
+        let kept = usize::from(self.holds_apart(from, span.end));
+        let end = Stop(span.end.0 - kept);
+        if from < self.byte(end) {
+            self.splice(span.start..end, "");
         }
-        let mut to = self.before(self.cursor);
-        if let Some(r) = self.within(to) {
-            to = r.start;
-        }
-        self.cursor = to;
     }
 
-    /// The cursor one place to the right, likewise.
-    fn right(&mut self) {
-        if self.cursor >= self.text.len() {
-            return;
-        }
-        let mut to = self.after(self.cursor);
-        if let Some(r) = self.within(to) {
-            to = r.end;
-        }
-        self.cursor = to;
+    /// Whether the piece before `end` is a gap before a token at `end`,
+    /// with text that runs on before byte `from`.
+    fn holds_apart(&self, from: usize, end: Stop) -> bool {
+        let Some(gap) = end.0.checked_sub(1) else {
+            return false;
+        };
+        self.piece(gap).chars().all(is_sep)
+            && self.pieces.get(end.0).is_some_and(Piece::locked)
+            && runs_on(self.text[..from].chars().last())
     }
 
-    /// Where the word before the cursor starts, not before `limit`.
-    fn word_back(&self, limit: usize) -> usize {
-        let mut at = self.cursor;
-        while at > limit && self.space_before(at) {
-            at -= 1;
-        }
-        while at > limit && !self.space_before(at) {
-            at -= 1;
-        }
-        snap(&self.text(), at).max(limit)
+    /// Where the word before the cursor starts, not before `limit`: after
+    /// the last separator that ends a run of other characters, or the
+    /// start of the piece that holds it if it is not the last.
+    fn word_back(&self, limit: Stop) -> Stop {
+        let pieces = (limit.0..self.cursor.0).rev();
+        let chars = pieces.flat_map(|at| {
+            let chars = self.piece(at).chars().rev().enumerate();
+            chars.map(move |(k, c)| (at, k, c))
+        });
+        word_end(chars).map_or(limit, |(at, k)| Stop(at + usize::from(k == 0)))
     }
 
-    /// Where the word after the cursor ends, not after `limit`.
-    fn word_forward(&self, limit: usize) -> usize {
-        let mut at = self.cursor;
-        while at < limit && self.space(at) {
-            at += 1;
-        }
-        while at < limit && !self.space(at) {
-            at += 1;
-        }
-        at
+    /// Where the word after the cursor ends, not after `limit`: at the
+    /// first separator after a run of other characters, or after the
+    /// piece that holds it if it is not the first.
+    fn word_forward(&self, limit: Stop) -> Stop {
+        let chars = (self.cursor.0..limit.0).flat_map(|at| {
+            let chars = self.piece(at).chars().enumerate();
+            chars.map(move |(k, c)| (at, k, c))
+        });
+        word_end(chars).map_or(limit, |(at, k)| Stop(at + usize::from(k > 0)))
     }
 
     /// Applies a key that no binding took: a printable character,
@@ -345,27 +467,31 @@ impl Field {
         self.col = None;
         let plain = stroke.mods.without(Mods::SHIFT) == Mods::NONE;
         match stroke.key {
-            Key::Char(c) if plain && !c.is_control() => self.insert(c),
+            Key::Char(c) if plain && !c.is_control() => {
+                self.splice(
+                    self.cursor..self.cursor,
+                    c.encode_utf8(&mut [0; 4]),
+                );
+            }
             Key::Named(Named::Bs) => self.backspace(),
             Key::Char('h') if stroke.mods == Mods::CTRL => self.backspace(),
             Key::Named(Named::Del) => self.delete(),
             Key::Char(_) | Key::Named(_) => {}
         }
-        self.cursor = self.rest(self.cursor);
     }
 
-    /// Puts pasted text in, with every line break and tab as a space.
+    /// Puts pasted text in, with every line break, Unicode's too, and tab
+    /// as a space.
     pub(crate) fn paste(&mut self, text: &str) {
-        self.col = None;
         let text = text.replace("\r\n", "\n");
-        for c in text.chars() {
-            if matches!(c, '\n' | '\r' | '\t') {
-                self.insert(' ');
-            } else if !c.is_control() {
-                self.insert(c);
+        let kept = text.chars().filter_map(|c| match c {
+            '\n' | '\r' | '\t' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
+                Some(' ')
             }
-        }
-        self.cursor = self.rest(self.cursor);
+            c if c.is_control() => None,
+            c => Some(c),
+        });
+        self.splice(self.cursor..self.cursor, &kept.collect::<String>());
     }
 
     /// Does an editing action of the command table. Others change
@@ -376,123 +502,102 @@ impl Field {
     )]
     pub(crate) fn act(&mut self, action: Action) {
         self.col = None;
+        let here = self.cursor;
         match action {
-            Action::CursorLeft => self.left(),
-            Action::CursorRight => self.right(),
-            Action::WordBack => self.cursor = self.word_back(0),
-            Action::WordForward => {
-                self.cursor = self.word_forward(self.text.len());
+            Action::CursorLeft if here > self.floor => {
+                self.cursor = Stop(here.0 - 1);
             }
-            Action::LineStart => self.cursor = 0,
-            Action::LineEnd => self.cursor = self.text.len(),
+            Action::CursorRight => {
+                self.cursor = Stop(here.0 + 1).min(self.end());
+            }
+            Action::WordBack => {
+                self.cursor = self.word_back(Self::start()).max(self.floor);
+            }
+            Action::WordForward => self.cursor = self.word_forward(self.end()),
+            Action::LineStart => self.cursor = self.floor,
+            Action::LineEnd => self.cursor = self.end(),
             Action::DeleteChar => self.delete(),
             Action::DeleteWordBack => {
-                self.cut(self.word_back(self.edit_start()), self.cursor);
+                self.erase(self.word_back(self.edit_start())..here);
             }
             Action::DeleteWordForward => {
-                self.cut(self.cursor, self.word_forward(self.edit_end()));
+                self.erase(here..self.word_forward(self.edit_end()));
             }
-            Action::DeleteToStart => self.cut(self.edit_start(), self.cursor),
-            Action::DeleteToEnd => self.cut(self.cursor, self.edit_end()),
+            Action::DeleteToStart => self.erase(self.edit_start()..here),
+            Action::DeleteToEnd => self.erase(here..self.edit_end()),
             _ => {}
         }
-        self.cursor = self.rest(self.cursor);
     }
 
     /// Whether `action` would change the text or move the cursor.
     pub(crate) fn acts(&self, action: Action) -> bool {
         let mut after = self.clone();
         after.act(action);
-        after.text != self.text || after.cursor != self.cursor
+        (after.cursor, &after.pieces, &after.text)
+            != (self.cursor, &self.pieces, &self.text)
     }
 
-    /// The characters of the word under the cursor, as a range of
-    /// positions: from where the word starts to where it ends.
-    pub(crate) fn word_span(&self) -> Range<usize> {
-        let rest = self.text.get(self.cursor..).unwrap_or_default();
-        let len = rest.iter().position(|&c| is_sep(c)).unwrap_or(rest.len());
-        self.word_start(self.cursor)..self.cursor + len
+    /// Where the word that ends at the piece `end` starts: after the last
+    /// piece before it that holds a separator.
+    fn word_start(&self, end: usize) -> usize {
+        let parts = (0..end).rev().find(|&i| self.parts(i));
+        parts.map_or(0, |i| i + 1)
     }
 
-    /// The span of the word under the cursor, cut to what is after the
-    /// character `skip`.
-    pub(crate) fn word_span_after(&self, skip: usize) -> Range<usize> {
+    /// The word under the cursor: the pieces around it that hold no
+    /// separator.
+    pub(crate) fn word_span(&self) -> Range<Stop> {
+        let (at, n) = (self.cursor.0, self.pieces.len());
+        let end = (at..n).find(|&i| self.parts(i)).unwrap_or(n);
+        Stop(self.word_start(at))..Stop(end)
+    }
+
+    /// The span of the word under the cursor, cut to what is after
+    /// `skip`.
+    pub(crate) fn word_span_after(&self, skip: Stop) -> Range<Stop> {
         let Range { start, end } = self.word_span();
         start.max(skip)..end.max(skip)
     }
 
-    /// The part of the word before the cursor and where the word starts;
-    /// `None` when the cursor is after a space.
-    pub(crate) fn word_before(&self) -> Option<(usize, String)> {
-        let at = self.cursor;
-        let before = at.checked_sub(1).and_then(|i| self.text.get(i))?;
-        if is_sep(*before) {
-            return None;
-        }
-        let from = self.word_start(at);
-        Some((from, self.slice(from, at)))
+    /// The part of the word before the cursor: from where the word
+    /// starts up to the cursor, none after a separator.
+    pub(crate) fn word_before(&self) -> Range<Stop> {
+        Stop(self.word_start(self.cursor.0))..self.cursor
     }
 
     /// Puts `to` in place of every word that reads `from`, keeping the
-    /// cursor on what it was on.
+    /// cursor on what it was on, or after `to` when it was in a word
+    /// that went.
     pub(crate) fn swap_token(&mut self, from: &str, to: &str) {
-        let from: Vec<char> = from.chars().collect();
         let mut cursor = self.cursor;
-        let mut end = self.text.len();
+        let mut end = self.pieces.len();
         loop {
             let start = self.word_start(end);
-            cursor = self.swap_word(start..end, &from, to, cursor);
-            if start == 0 {
-                break;
+            if self.slice(Stop(start)..Stop(end)) == from {
+                // The pieces after the cursor, or after the word it is in:
+                // the matches after it are done, so none of them change.
+                let left = (cursor.0 > start)
+                    .then(|| self.pieces.len() - cursor.0.max(end));
+                self.splice(Stop(start)..Stop(end), to);
+                let len = self.pieces.len();
+                cursor = left.map_or(cursor, |l| Stop(len - l));
             }
-            end = start - 1;
+            let Some(next) = start.checked_sub(1) else {
+                break;
+            };
+            end = next;
         }
-        self.cursor = self.rest(cursor.min(self.text.len()));
+        self.cursor = cursor;
     }
 
-    /// Puts `to` in place of the word from `start` to `end` when it
-    /// reads `from`, and returns where `cursor` is then.
-    fn swap_word(
-        &mut self,
-        word: Range<usize>,
-        from: &[char],
-        to: &str,
-        cursor: usize,
-    ) -> usize {
-        if self.text.get(word.clone()) != Some(from) {
-            return cursor;
-        }
-        self.replace(word.start, word.end, to);
-        if cursor >= word.end {
-            return cursor + to.chars().count() - from.len();
-        }
-        cursor
-    }
-
-    /// Where the word that ends at `end` starts; words are separated by
-    /// spaces and tabs.
-    fn word_start(&self, end: usize) -> usize {
-        let before = self.text.get(..end).unwrap_or_default();
-        before.iter().rposition(|&c| is_sep(c)).map_or(0, |i| i + 1)
-    }
-
-    /// The characters from position `from` up to `to`.
-    pub(crate) fn slice(&self, from: usize, to: usize) -> String {
-        self.text.get(from..to).unwrap_or_default().iter().collect()
-    }
-
-    /// Puts `word` in place of the characters from `from` up to `to`,
-    /// with the cursor after it.
-    pub(crate) fn replace(&mut self, from: usize, to: usize, word: &str) {
-        let to = to.min(self.text.len());
-        let from = from.min(to);
-        let word: Vec<char> = word.chars().collect();
-        let end = from + word.len();
-        self.text.splice(from..to, word);
-        self.shift(to, end - from, to - from);
-        self.cursor = self.rest(end);
+    /// The characters before `at`.
+    #[cfg(test)]
+    pub(crate) fn chars(&self, at: Stop) -> usize {
+        self.text[..self.byte(at)].chars().count()
     }
 }
+
+mod layout;
 
 #[cfg(test)]
 mod field_tests;

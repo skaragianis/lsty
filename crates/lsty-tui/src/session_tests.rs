@@ -31,7 +31,10 @@ fn run_line(model: &mut Model, text: &str) {
 }
 
 fn text_of(model: &Model) -> String {
-    model.line.as_ref().map_or_default(|l| l.field.text())
+    model
+        .line
+        .as_ref()
+        .map_or_default(|l| l.field.text().to_owned())
 }
 
 fn mode_of(path: &Path) -> u32 {

@@ -145,7 +145,8 @@ impl Help {
     pub(crate) fn query(&self) -> String {
         self.field
             .as_ref()
-            .map_or_else(|| self.filter.clone(), Field::text)
+            .map_or(self.filter.as_str(), Field::text)
+            .to_owned()
     }
 
     /// Whether the foot of the popup shows the filter.

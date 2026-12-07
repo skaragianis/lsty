@@ -135,7 +135,7 @@ impl Draft {
             return false;
         };
         let text = self.field.text();
-        text.trim().is_empty() || words(&text).eq(words(prefill))
+        text.trim().is_empty() || words(text).eq(words(prefill))
     }
 
     /// Whether committing writes nothing: a new task is [`Self::blank`], or
@@ -380,7 +380,7 @@ impl Model {
         if draft.unchanged() {
             return self.end_edit();
         }
-        let text = draft.field.text();
+        let text = draft.field.text().to_owned();
         match &draft.subject {
             Subject::Task { .. } => self.commit_old(&text),
             Subject::New { .. } => self.commit_new(&text),
@@ -553,6 +553,7 @@ impl Model {
     pub(crate) fn paste(&mut self, text: &str) {
         if let Some(draft) = &mut self.edit {
             draft.field.paste(text);
+            self.follow_word(true, false);
             self.scroll();
         }
     }

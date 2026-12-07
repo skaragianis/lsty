@@ -139,7 +139,7 @@ fn the_detail_panel_shows_the_lines_its_view_starts_at() {
 /// cursor goes to.
 type Place = (&'static str, usize, usize, usize);
 
-const PLACES: [(&str, Place); 5] = [
+const PLACES: [(&str, Place); 6] = [
     // 42.29
     ("inside the text", ("A +work", 0, 3, 3)),
     // 42.30
@@ -153,13 +153,17 @@ const PLACES: [(&str, Place); 5] = [
         "before a mark on the done mark's space",
         ("x \u{301}foo", 0, 0, 3),
     ),
+    (
+        "past an id that ends in marks",
+        ("Buy id:a\u{301}\u{301}\u{301}\u{301}", 0, 20, 12),
+    ),
 ];
 
 #[test]
 fn a_press_in_the_field_rests_on_the_nearest_editable_place() {
     for (name, (raw, row, col, want)) in PLACES {
         let field = line_field(raw, 0);
-        assert_eq!(field.place_at(40, row, col), want, "{name}");
+        assert_eq!(field.chars(field.place_at(40, row, col)), want, "{name}");
     }
 }
 
@@ -779,10 +783,12 @@ fn the_borders_of_a_field_taller_than_the_list_hold_no_place_of_it() {
     keys(&mut model, &"abcd ".repeat(16));
     keys(&mut model, "<Up><Up><Up><Up><Up>");
     assert_eq!(model.edit.as_ref().map(|d| d.window), Some(2));
-    let kinds: Vec<Kind> = (0..8)
-        .map(|y| model.hit(Position::new(10, y)).kind)
+    let kinds: Vec<bool> = (0..8)
+        .map(|y| {
+            matches!(model.hit(Position::new(10, y)).kind, Kind::Field(_))
+        })
         .collect();
-    let (none, field) = (Kind::None, Kind::Field);
+    let (none, field) = (false, true);
     assert_eq!(kinds, [none, field, field, field, field, field, none, none]);
 }
 
@@ -832,7 +838,7 @@ fn hit_map(model: &Model) -> Vec<String> {
         (Kind::Toggle, _) => 'T',
         (Kind::Chip, _) => 'C',
         (Kind::Doing, _) => 'D',
-        (Kind::Field, _) => 'I',
+        (Kind::Field(_), _) => 'I',
         (Kind::Popup, _) => 'P',
         (Kind::None, Pane::None) => ' ',
         (Kind::None, Pane::List) => 'l',

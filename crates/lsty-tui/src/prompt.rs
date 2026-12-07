@@ -21,7 +21,7 @@ use crate::{
     cmdpool::filter_span,
     complete::{Candidate, Put, ring},
     counts::ids_of,
-    field::{Field, is_sep},
+    field::{Field, Stop, is_sep},
     history::Again,
     line::{Line, LineKind},
     messages,
@@ -88,28 +88,42 @@ impl Kind {
 /// candidate.
 #[derive(Debug)]
 pub(crate) struct Completion {
-    from: usize,
-    to: usize,
-    typed: String,
+    /// The field as it was when the candidates started.
+    before: Field,
+    /// Where the word is in `before`.
+    span: Range<Stop>,
     cands: Vec<Candidate>,
     at: usize,
-    /// Where the cursor was when the candidates started.
-    cursor: usize,
 }
 
 impl Completion {
-    /// Moves `by` places round the list and puts that word in `field`.
+    /// The candidates `cands` for the word at `span` in `field`.
+    pub(crate) fn new(
+        field: &Field,
+        span: Range<Stop>,
+        cands: Vec<Candidate>,
+    ) -> Self {
+        Self {
+            before: field.clone(),
+            span,
+            cands,
+            at: 0,
+        }
+    }
+
+    /// Moves `by` places round the list and puts that word in `field`, in
+    /// place of the word as typed.
     pub(crate) fn step(&mut self, field: &mut Field, by: isize) {
         self.at = ring(self.at, by, self.cands.len() + 1);
-        let word = self.chosen().unwrap_or(self.typed.as_str());
-        field.replace(self.from, self.to, word);
-        self.to = self.from + word.chars().count();
+        field.clone_from(&self.before);
+        if let Some(word) = self.chosen() {
+            field.splice(self.span.clone(), word);
+        }
     }
 
     /// Puts back the word and the cursor as they were typed.
     pub(super) fn restore(&self, field: &mut Field) {
-        field.replace(self.from, self.to, &self.typed);
-        field.cursor = self.cursor;
+        field.clone_from(&self.before);
     }
 
     /// The candidate in the text, if one is.
@@ -370,7 +384,11 @@ impl Model {
     pub(crate) fn note_candidates(&mut self) {
         let Some(line) = &self.line else { return };
         let key = line.comp.is_none().then(|| {
-            (line.field.text(), line.field.cursor, self.snap.serial())
+            (
+                line.field.text().to_owned(),
+                line.field.cursor(),
+                self.snap.serial(),
+            )
         });
         if line.noted == key {
             return;
@@ -387,7 +405,6 @@ impl Model {
     fn start_completion(&mut self) -> Option<Completion> {
         let line = self.line.as_ref()?;
         let field = &line.field;
-        let cursor = field.cursor;
         let skip = line.command_start();
         let terms = match &line.kind {
             LineKind::Search(..) => Some(field.word_span()),
@@ -398,12 +415,12 @@ impl Model {
             || field.word_span_after(skip),
             |span| alternative(field, span),
         );
-        let (from, to) = (span.start, span.end);
-        let typed = field.slice(from, to);
-        let before = field.slice(skip, from);
+        let from = span.start;
+        let typed = field.slice(span.clone());
+        let before = field.slice(skip..from);
         let pool = match (&line.kind, terms) {
             (LineKind::Command, Some(Range { start, .. })) => {
-                let quoted = field.slice(start, from);
+                let quoted = field.slice(start..from);
                 self.search_pool(&typed, &quoted)
             }
             (LineKind::Search(..), _) => self.search_pool(&typed, &before),
@@ -415,14 +432,8 @@ impl Model {
         };
         let texts = matching(&pool, &typed);
         let cands = self.labelled(texts);
-        (!cands.is_empty()).then_some(Completion {
-            from,
-            to,
-            typed,
-            cands,
-            at: 0,
-            cursor,
-        })
+        let line = self.line.as_ref()?;
+        (!cands.is_empty()).then(|| Completion::new(&line.field, span, cands))
     }
 
     /// Labels the candidates of the open prompt again, for the rows now

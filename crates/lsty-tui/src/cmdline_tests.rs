@@ -481,7 +481,7 @@ fn the_line_completes_a_name_that_holds_the_typed_text() {
         press(&mut model, &format!(":{typed}"));
         keys(&mut model, "<Tab>");
         let text = model.line.as_ref().map(|l| l.field.text());
-        assert_eq!(text.as_deref(), Some(want), "{typed}");
+        assert_eq!(text, Some(want), "{typed}");
         keys(&mut model, "<Esc>");
     }
 }
@@ -683,7 +683,7 @@ fn the_line_and_search_take_readline_editing_keys() {
             keys(&mut m, &format!("{opener}{typed}"));
             let field = &m.line.as_ref().expect("the line is open").field;
             assert_eq!(
-                (field.text().as_str(), field.cursor),
+                (field.text(), field.chars(field.cursor())),
                 want,
                 "{opener} {name}"
             );

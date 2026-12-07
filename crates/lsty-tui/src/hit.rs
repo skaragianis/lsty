@@ -7,6 +7,7 @@ use ratatui::layout::{Position, Rect};
 use crate::{
     detail::{Doc, PADDING as DETAIL_PADDING, detail_rows, detail_size},
     draw::{MIN_HEIGHT, MIN_WIDTH},
+    field::Stop,
     layout::BORDER,
     model::Model,
     text::{Span, cut},
@@ -33,7 +34,7 @@ pub(crate) enum Kind {
     /// The `doing` part of the status line.
     Doing,
     /// A place in the field of INSERT mode.
-    Field,
+    Field(Stop),
     /// A popup.
     Popup,
 }
@@ -54,8 +55,8 @@ pub(crate) enum Pane {
     Popup,
 }
 
-/// What is drawn at a cell. `at` is a row, an entry, a chip or a place
-/// in the field; `panel` tells which panel.
+/// What is drawn at a cell. `at` is a row, an entry or a chip; `panel`
+/// tells which panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Target {
     pub(crate) kind: Kind,
@@ -244,8 +245,7 @@ impl Model {
             return none;
         }
         Target {
-            kind: Kind::Field,
-            at: draft.field.place_at(w, row, col),
+            kind: Kind::Field(draft.field.place_at(w, row, col)),
             ..none
         }
     }

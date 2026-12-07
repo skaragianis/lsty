@@ -1,4 +1,8 @@
-use std::{io, iter, ops::Range};
+use std::{
+    io, iter,
+    ops::Range,
+    time::{Duration, Instant},
+};
 
 use lsty_core::{
     keys::{Action, Mods, Named, Stroke},
@@ -6,7 +10,10 @@ use lsty_core::{
 };
 use lsty_scripttest::holds;
 
-use super::{Field, fuzz::field_property};
+use super::{
+    Field, Stop,
+    fuzz::{cluster_edges, field_property, tokens},
+};
 use crate::{
     segments::{Segments, cleared, line_field},
     wrap::Cell,
@@ -31,8 +38,21 @@ enum Do {
     Type(char),
     /// A click at the position.
     Put(usize),
+    /// A replacement of the places from the first up to the second.
+    Splice(usize, usize, &'static str),
     /// One, then the other.
     Then(&'static Self, &'static Self),
+}
+
+/// Puts the cursor at the cluster edge at or before character `at`, or
+/// the first place it may take after.
+fn put(field: &mut Field, at: usize) {
+    let text = field.text();
+    let edges = cluster_edges(text).into_iter();
+    let edge = edges
+        .take_while(|&e| text[..e].chars().count() <= at)
+        .last();
+    field.place(field.byte_stop(edge.unwrap_or(0)));
 }
 
 fn apply(field: &mut Field, what: Do) {
@@ -42,7 +62,8 @@ fn apply(field: &mut Field, what: Do) {
         Do::Act(action) => field.act(action),
         Do::Paste(text) => field.paste(text),
         Do::Type(c) => field.typed(Stroke::char(c)),
-        Do::Put(at) => field.put_cursor(at),
+        Do::Put(at) => put(field, at),
+        Do::Splice(from, to, with) => field.splice(Stop(from)..Stop(to), with),
         Do::Then(first, then) => {
             apply(field, *first);
             apply(field, *then);
@@ -149,6 +170,15 @@ const ROWS: &[Row] = &[
         2,
     ),
     (
+        "a replacement before the floor starts at it",
+        "x \u{301}foo",
+        0,
+        Do::Splice(0, 0, "a"),
+        1,
+        "x \u{301}afoo",
+        4,
+    ),
+    (
         "home goes to the first place",
         "x 2026-09-28 Fix",
         16,
@@ -201,6 +231,51 @@ const ROWS: &[Row] = &[
         1,
         "Call id:c1",
         5,
+    ),
+    (
+        "backspace keeps a tab before an id",
+        "Call\tid:c1",
+        5,
+        Do::Backspace,
+        1,
+        "Call\tid:c1",
+        5,
+    ),
+    (
+        "delete keeps a tab before an id",
+        "Call\tid:c1",
+        4,
+        Do::Delete,
+        1,
+        "Call\tid:c1",
+        4,
+    ),
+    (
+        "delete char keeps a tab before an id",
+        "Call\tid:c1",
+        4,
+        Do::Act(Action::DeleteChar),
+        1,
+        "Call\tid:c1",
+        4,
+    ),
+    (
+        "a word deleted forward keeps the tab before an id",
+        "Call\t\tid:c1",
+        4,
+        Do::Act(Action::DeleteWordForward),
+        1,
+        "Call\tid:c1",
+        4,
+    ),
+    (
+        "deleting to the end keeps the tab before an id",
+        "Call xy\tid:c1",
+        4,
+        Do::Act(Action::DeleteToEnd),
+        1,
+        "Call\tid:c1",
+        4,
     ),
     (
         "delete before an id keeps it apart from the text",
@@ -300,6 +375,15 @@ const ROWS: &[Row] = &[
         1,
         "one two",
         7,
+    ),
+    (
+        "a paste turns the other line breaks into spaces",
+        "",
+        0,
+        Do::Paste("a\u{85}b\u{2028}c\u{2029}d\u{1}e"),
+        1,
+        "a b c de",
+        8,
     ),
     (
         "a paste turns a tab into a space",
@@ -711,12 +795,13 @@ const ROWS: &[Row] = &[
 #[test]
 fn a_field_edits_around_its_read_only_parts() {
     for (name, raw, at, what, times, want, cursor) in ROWS {
-        let mut field = line_field(raw, *at);
+        let mut field = line_field(raw, 0);
+        put(&mut field, *at);
         for _ in 0..*times {
             apply(&mut field, *what);
         }
         assert_eq!(field.text(), *want, "{name}");
-        assert_eq!(field.cursor, *cursor, "{name}");
+        assert_eq!(field.chars(field.cursor), *cursor, "{name}");
         let drawn = field.layout(99).cell(field.cursor).col;
         assert_eq!(field.cells(), drawn, "{name}");
     }
@@ -745,7 +830,7 @@ const SEGMENTS: &[Seg] = &[
     ("no stamps", "Buy milk", &[], 0, 0),
     ("id first", "id:a Buy", &[(0, 4)], 0, 0),
     ("only the first id", "Buy id:a id:b", &[(4, 8)], 0, 0),
-    ("wide text before the id", "日本 id:a", &[(3, 7)], 0, 0),
+    ("wide text before the id", "日本 id:a", &[(7, 11)], 0, 0),
 ];
 
 #[test]
@@ -894,8 +979,9 @@ const WRAPS: &[Wrap] = &[
 #[test]
 fn a_field_wraps_at_the_width_of_its_rows() {
     for (name, text, width, rows, (row, col)) in WRAPS {
-        let layout = Field::new(text).layout(*width);
-        let end = layout.cell(text.chars().count());
+        let field = Field::new(text);
+        let layout = field.layout(*width);
+        let end = layout.cell(field.end());
         assert_eq!(layout.rows, *rows, "{name}");
         assert_eq!(
             end,
@@ -931,7 +1017,7 @@ const VERTICAL: &[Vertical] = &[
     (
         "up does not land inside a flag",
         "\u{1F1E7}\u{1F1EC}cdefghij",
-        6,
+        12,
         &[true],
         2,
     ),
@@ -947,48 +1033,64 @@ const VERTICAL: &[Vertical] = &[
 #[test]
 fn the_cursor_moves_between_wrapped_rows() {
     for (name, text, cursor, moves, want) in VERTICAL {
-        let mut field = Field::new(text);
-        field.cursor = *cursor;
+        let mut field = Field::locked(text, &[], 0, *cursor);
         for up in *moves {
             field.vertical(4, *up);
         }
-        assert_eq!(field.cursor, *want, "{name}");
+        assert_eq!(field.chars(field.cursor), *want, "{name}");
     }
 }
 
 #[test]
 fn the_cursor_moves_between_rows_broken_at_spaces() {
     // Rows of 8: "one two " / "three " / "fourfive" / "six".
-    let mut field = Field::new("one two three fourfivesix");
-    field.cursor = 25;
+    let mut field = Field::locked("one two three fourfivesix", &[], 0, 25);
     field.vertical(8, true);
     assert_eq!(field.layout(8).cell(field.cursor).row, 2);
     field.vertical(8, true);
-    assert_eq!(field.cursor, 11);
+    assert_eq!(field.chars(field.cursor), 11);
     field.vertical(8, true);
-    assert_eq!(field.cursor, 3);
+    assert_eq!(field.chars(field.cursor), 3);
     field.vertical(8, false);
-    assert_eq!(field.cursor, 8 + 3);
+    assert_eq!(field.chars(field.cursor), 8 + 3);
+}
+
+#[test]
+fn the_cursor_passes_a_token_over_many_rows_at_once() {
+    // A token of 60000 cells at width 1 is 60000 rows with no place; a
+    // scan of every place for each of them takes tens of seconds.
+    let text = format!("{}{}b", "a".repeat(5000), "T".repeat(60000));
+    let mut field = Field::locked(&text, &one(5000, 65000), 0, 65000);
+    let start = Instant::now();
+    field.vertical(1, true);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_eq!(field.chars(field.cursor), 5000);
 }
 
 #[test]
 fn a_press_rests_on_the_row_it_is_in() {
     let field = Field::new("one two three four");
     // Rows of 8: "one two " / "three " / "four".
-    assert_eq!(field.place_at(8, 0, 4), 4);
-    assert_eq!(field.place_at(8, 1, 2), 10);
-    assert_eq!(field.place_at(8, 1, 7), 13);
-    assert_eq!(field.place_at(8, 2, 9), 18);
+    let at = |row, col| field.chars(field.place_at(8, row, col));
+    assert_eq!(at(0, 4), 4);
+    assert_eq!(at(1, 2), 10);
+    assert_eq!(at(1, 7), 13);
+    assert_eq!(at(2, 9), 18);
 }
 
 #[test]
-fn a_paste_forgets_the_column() {
-    let mut field = Field::new("abcdefghij");
-    field.cursor = 9;
+fn a_cursor_past_the_text_stops_at_its_end() {
+    let field = Field::locked("ab", &[], 0, 99);
+    assert_eq!(field.cursor(), field.end());
+}
+
+#[test]
+fn a_splice_forgets_the_column() {
+    let mut field = Field::locked("abcdefghij", &[], 0, 9);
     field.vertical(4, true);
-    field.paste("x");
+    field.splice(field.cursor..field.cursor, "x");
     field.vertical(4, true);
-    assert_eq!(field.cursor, 2);
+    assert_eq!(field.chars(field.cursor), 2);
 }
 
 #[test]
@@ -1018,40 +1120,45 @@ fn one(from: usize, to: usize) -> Vec<Range<usize>> {
 
 #[test]
 fn a_backspace_next_to_a_token_keeps_its_place() {
-    let mut field = Field::locked("xtok", one(1, 4), 0, 1);
+    let mut field = Field::locked("xtok", &one(1, 4), 0, 1);
     field.typed(Stroke::named(Named::Bs));
     assert_eq!(field.text(), "tok");
-    assert_eq!(field.cursor, 0);
+    assert_eq!(field.chars(field.cursor), 0);
+    // A lock that ends inside a character reaches its edge.
+    let mut field = Field::locked("\u{e9}a", &one(0, 1), 0, 3);
+    field.typed(Stroke::char('z'));
+    assert_eq!(field.text(), "\u{e9}az");
+    assert_eq!(tokens(&field), one(0, 2));
 }
 
 #[test]
 fn a_backspace_before_spaces_stays_where_it_cut() {
-    let mut field = Field::locked("a   tok", one(4, 7), 0, 3);
+    let mut field = Field::locked("a   tok", &one(4, 7), 0, 3);
     field.typed(Stroke::named(Named::Bs));
     assert_eq!(field.text(), "a  tok");
-    assert_eq!(field.cursor, 2);
+    assert_eq!(field.chars(field.cursor), 2);
 }
 
 #[test]
 fn a_word_is_not_deleted_back_over_a_token() {
-    let mut field = Field::locked("ab cd", one(0, 3), 0, 3);
+    let mut field = Field::locked("ab cd", &one(0, 3), 0, 3);
     field.act(Action::DeleteWordBack);
     assert_eq!(field.text(), "ab cd");
-    assert_eq!(field.cursor, 3);
+    assert_eq!(field.chars(field.cursor), 3);
 }
 
 #[test]
 fn a_press_between_two_places_rests_on_the_lower() {
-    let field = Field::locked("a tok1 b", one(2, 6), 0, 0);
-    assert_eq!(field.place_at(20, 0, 4), 2);
+    let field = Field::locked("a tok1 b", &one(2, 6), 0, 0);
+    assert_eq!(field.chars(field.place_at(20, 0, 4)), 2);
 }
 
 #[test]
 fn replacing_a_word_moves_the_read_only_part() {
-    let mut field = Field::locked("A +w id:c1", one(5, 10), 0, 0);
-    field.replace(2, 4, "+work");
+    let mut field = Field::locked("A +w id:c1", &one(5, 10), 0, 0);
+    field.splice(field.byte_stop(2)..field.byte_stop(4), "+work");
     assert_eq!(field.text(), "A +work id:c1");
-    assert_eq!(field.ro, one(8, 13));
+    assert_eq!(tokens(&field), one(8, 13));
 }
 
 #[test]
@@ -1060,7 +1167,7 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
         dates::Date,
         theme::{Slot, Today},
     };
-    let field = Field::locked("A +w id:c1 B", one(5, 10), 0, 0);
+    let field = Field::locked("A +w id:c1 B", &one(5, 10), 0, 0);
     let rows = field.lines(40, Parts::default());
     assert_eq!(rows.len(), 1);
     let spans: Vec<_> =
@@ -1087,7 +1194,7 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
         ("A due:2020-01-01", Slot::DueOverdue),
         ("x 2025-12-31 A due:2020-01-01", Slot::Text),
     ] {
-        let rows = Field::locked(text, vec![], 0, 0).lines(60, parts);
+        let rows = Field::locked(text, &[], 0, 0).lines(60, parts);
         let due = rows[0].iter().find(|s| s.text.contains("due:"));
         assert_eq!(due.and_then(|s| s.slot), Some(want), "{text}");
     }
@@ -1098,5 +1205,5 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
 /// the fuzz target.
 #[test]
 fn every_step_of_a_seed_keeps_the_rules_of_a_field() -> io::Result<()> {
-    holds("field_ops", 13, field_property)
+    holds("field_ops", 24, field_property)
 }

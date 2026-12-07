@@ -4,7 +4,7 @@
 
 use lsty_core::errs::{Nr, Source};
 
-use crate::{layout::BORDER, model::Model, rows::Row};
+use crate::{field::Stop, layout::BORDER, model::Model, rows::Row};
 
 /// The fewest cells a row of the field holds.
 const MIN_FIELD_WIDTH: usize = 2;
@@ -69,7 +69,7 @@ impl Model {
         if layout.rows <= room {
             return 0;
         }
-        let row = layout.cell(draft.field.cursor).row;
+        let row = layout.cell(draft.field.cursor()).row;
         let window = draft.window.min(row).max((row + 1).saturating_sub(room));
         window.min(layout.rows - room)
     }
@@ -85,7 +85,7 @@ impl Model {
 
     /// The screen cell of position `p` of the field, not yet held
     /// inside the screen.
-    pub(crate) fn field_cell(&self, p: usize) -> Option<(usize, usize)> {
+    pub(crate) fn field_cell(&self, p: Stop) -> Option<(usize, usize)> {
         let draft = self.edit.as_ref()?;
         let (left, width) = self.field_box();
         let cell = draft.field.layout(width).cell(p);
@@ -98,7 +98,7 @@ impl Model {
 
     /// Where the text cursor of the field is on the screen.
     pub(crate) fn field_cursor(&self) -> Option<(u16, u16)> {
-        let (x, y) = self.field_cell(self.edit.as_ref()?.field.cursor)?;
+        let (x, y) = self.field_cell(self.edit.as_ref()?.field.cursor())?;
         let x = u16::try_from(x).ok()?.min(self.width.saturating_sub(1));
         let y = u16::try_from(y).ok()?.min(self.height.saturating_sub(1));
         Some((x, y))

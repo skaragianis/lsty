@@ -115,10 +115,17 @@ fn cancel_on_a_new_task_with_nothing_typed_keeps_no_draft() {
 
 #[test]
 fn keep_adding_leaves_an_edited_task_alone() {
-    let (dir, mut model) = workdir_model(LIST, keeping());
-    keys(&mut model, "A!<CR>");
-    assert_eq!(todo_of(dir.path()), "Buy!\nCall\n");
-    assert!(model.cursor_at().is_none());
+    // `A` types before the gap that ends the text, whole.
+    for (list, want) in [
+        (LIST, "Buy!\nCall\n"),
+        ("Buy  id:1\nCall\n", "Buy!  id:1\nCall\n"),
+        ("a\u{600}  id:1\nCall\n", "a!\u{600}  id:1\nCall\n"),
+    ] {
+        let (dir, mut model) = workdir_model(list, keeping());
+        keys(&mut model, "A!<CR>");
+        assert_eq!(todo_of(dir.path()), want, "{list:?}");
+        assert!(model.cursor_at().is_none());
+    }
 }
 
 #[test]
@@ -223,7 +230,7 @@ fn a_failed_write_of_a_new_task_does_not_chain() {
     keys(&mut model, "ox");
     let mut held = held_lock(dir.path());
     keys(&mut model, "<CR>");
-    let text = model.edit.as_ref().map(|d| d.field.text());
+    let text = model.edit.as_ref().map(|d| d.field.text().to_owned());
     assert_eq!(text.as_deref(), Some("x"), "the draft was not kept");
     assert!(model.message.text().unwrap_or("").contains("is busy"));
     held.release().unwrap();
@@ -235,7 +242,10 @@ fn a_failed_write_of_a_new_task_does_not_chain() {
 fn a_new_task_differing_from_its_prefill_by_a_no_break_space_is_kept() {
     let (_dir, mut model) = workdir_model("A +home\nB\n", keeping());
     keys(&mut model, "o");
-    let shown = model.edit.as_ref().map_or_default(|d| d.field.text());
+    let shown = model
+        .edit
+        .as_ref()
+        .map_or_default(|d| d.field.text().to_owned());
     assert!(shown.contains("+home"), "{shown:?}");
     keys(&mut model, "\u{a0}<Esc>");
     assert!(model.cursor_at().is_some(), "the draft was thrown away");
@@ -247,7 +257,10 @@ fn opened(config: Config, todo: &str, keys_: &str) -> String {
     for part in keys_.split('|') {
         settled(&mut model, part);
     }
-    model.edit.as_ref().map_or_default(|d| d.field.text())
+    model
+        .edit
+        .as_ref()
+        .map_or_default(|d| d.field.text().to_owned())
 }
 
 #[test]
@@ -276,7 +289,7 @@ fn a_new_task_has_no_inherited_project_without_an_task_beside_it() {
     };
     let mut model = started(deps(dir.path(), config));
     keys(&mut model, "jo");
-    let text = model.edit.as_ref().map(|d| d.field.text());
+    let text = model.edit.as_ref().map(|d| d.field.text().to_owned());
     assert_eq!(text.as_deref(), Some(""));
 }
 
@@ -333,7 +346,7 @@ fn a_prefilled_new_task_with_nothing_typed_writes_nothing() {
 fn the_follow_up_of_keep_adding_inherits_from_the_task_just_written() {
     let (_dir, mut model) = workdir_model("A\n", keeping());
     keys(&mut model, "oB +x<CR>");
-    let text = model.edit.as_ref().map(|d| d.field.text());
+    let text = model.edit.as_ref().map(|d| d.field.text().to_owned());
     assert_eq!(text.as_deref(), Some(" +x"));
 }
 
@@ -366,7 +379,7 @@ fn the_follow_up_of_keep_adding_inherits_the_contexts_too() {
     };
     let (_dir, mut model) = workdir_model("A\n", config);
     keys(&mut model, "oB @c<CR>");
-    let text = model.edit.as_ref().map(|d| d.field.text());
+    let text = model.edit.as_ref().map(|d| d.field.text().to_owned());
     assert_eq!(text.as_deref(), Some(" @c"));
 }
 
@@ -389,7 +402,8 @@ fn insert_takes_c_h_and_the_readline_keys() {
         let mut model = model_of(dir.path());
         keys(&mut model, &format!("cc{typed}"));
         let field = &model.edit.as_ref().expect("insert is open").field;
-        assert_eq!((field.text().as_str(), field.cursor), want, "{name}");
+        let cursor = field.chars(field.cursor());
+        assert_eq!((field.text(), cursor), want, "{name}");
     }
 }
 
@@ -454,7 +468,7 @@ fn with_archive(
 }
 
 fn field_of(model: &Model) -> Option<String> {
-    model.edit.as_ref().map(|d| d.field.text())
+    model.edit.as_ref().map(|d| d.field.text().to_owned())
 }
 
 // What `dep` does: a done task in the todo file is a prerequisite and

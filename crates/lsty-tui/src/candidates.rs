@@ -332,11 +332,10 @@ impl Model {
         let Some(draft) = &self.edit else {
             return Vec::new();
         };
-        let mut text: Vec<char> = draft.field.text.clone();
-        if let Some(p) = &draft.comp.popup {
-            text.drain(p.from.min(text.len())..p.to.min(text.len()));
-        }
-        let text: String = text.into_iter().collect();
+        let text = draft.comp.popup.as_ref().map_or_else(
+            || draft.field.text().to_owned(),
+            |_| draft.field.without(draft.field.word_before()),
+        );
         Line::parse(text)
             .tags()
             .deps

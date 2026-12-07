@@ -48,7 +48,10 @@ fn selected(model: &Model) -> Option<usize> {
 }
 
 fn text_of(model: &Model) -> String {
-    model.edit.as_ref().map_or_default(|d| d.field.text())
+    model
+        .edit
+        .as_ref()
+        .map_or_default(|d| d.field.text().to_owned())
 }
 
 /// The model with the field open on the last task and `typed` in it.
@@ -61,9 +64,10 @@ fn typing(dir: &Path, typed: &str) -> Model {
 #[test]
 fn a_word_is_the_text_from_the_last_space_to_the_cursor() {
     let at = |text: &str, cursor: usize| {
-        let mut field = Field::new(text);
-        field.cursor = cursor;
-        field.word_before()
+        let field = Field::locked(text, &[], 0, cursor);
+        let span = field.word_before();
+        let from = field.chars(span.start);
+        (!span.is_empty()).then(|| (from, field.slice(span)))
     };
     assert_eq!(at("Call +wo", 8), Some((5, "+wo".to_owned())));
     assert_eq!(at("+wo", 3), Some((0, "+wo".to_owned())));
@@ -73,16 +77,20 @@ fn a_word_is_the_text_from_the_last_space_to_the_cursor() {
     assert_eq!(at("client", 6), Some((0, "client".to_owned())));
     // Only a space or a tab ends a word, as in the line.
     assert_eq!(at("a\tb", 3), Some((2, "b".to_owned())));
-    assert_eq!(at("a\u{a0}b", 3), Some((0, "a\u{a0}b".to_owned())));
+    assert_eq!(at("a\u{a0}b", 4), Some((0, "a\u{a0}b".to_owned())));
 }
 
 #[test]
 fn a_token_is_swapped_wherever_it_stands() {
-    let mut field = Field::new("a dep:x b dep:x dep:xy");
-    field.cursor = 20;
+    let mut field = Field::locked("a dep:x b dep:x dep:xy", &[], 0, 20);
     field.swap_token("dep:x", "dep:zzz");
     assert_eq!(field.text(), "a dep:zzz b dep:zzz dep:xy");
-    assert_eq!(field.cursor, 24);
+    assert_eq!(field.chars(field.cursor()), 24);
+    // The cursor in a word that goes ends after the word put for it.
+    let mut field = Field::locked("+long +long b", &[], 0, 10);
+    field.swap_token("+long", "+x");
+    assert_eq!(field.text(), "+x +x b");
+    assert_eq!(field.chars(field.cursor()), 5);
 }
 
 // 39.1, 39.2, 39.6, 39.13: names of both files, by prefix.
@@ -204,7 +212,7 @@ fn accepting_puts_the_candidate_in_place_of_the_word() {
     // The cursor ends after the name and its space, before the next word.
     let mut model = typing(dir.path(), " call bob");
     keys(&mut model, "<Left><Left><Left>+<Tab>");
-    let cursor = model.edit.as_ref().map(|d| d.field.cursor);
+    let cursor = model.edit.as_ref().map(|d| d.field.chars(d.field.cursor()));
     assert_eq!(cursor, Some("Call client call +home ".chars().count()));
     assert_eq!(labels(&model), Vec::<String>::new());
     assert!(model.edit.is_some());
@@ -299,17 +307,41 @@ fn an_insert_rebind_of_c_e_reaches_the_open_popup_quietly() {
 
 #[test]
 fn a_rebound_commit_key_saves_on_the_word_typed() {
-    let dir = listed();
-    fs::write(
-        dir.path().join("keys.toml"),
-        "[insert]\ncommit = [\"<C-s>\"]\n\
-         [completion]\naccept = [\"<Tab>\", \"<C-s>\"]\n",
-    )
-    .unwrap();
-    let mut model = typing(dir.path(), " +work");
-    keys(&mut model, "<C-s>");
-    assert!(model.edit.is_none());
-    assert!(todo_of(dir.path()).ends_with("Call client +work\n"));
+    // (keys.toml, typed, keys, saved line): a replayed key that ends the
+    // word leaves the popup nothing to accept.
+    let table = [
+        (
+            "[insert]\ncommit = [\"<C-s>\"]\n\
+             [completion]\naccept = [\"<Tab>\", \"<C-s>\"]\n",
+            " +work",
+            "<C-s>",
+            "Call client +work",
+        ),
+        (
+            "[completion]\nnext = [\"<Space>x\"]\n",
+            " +w",
+            "<Space><Tab><CR>",
+            "Call client +w",
+        ),
+        (
+            "[completion]\nnext = [\"<Space>xy\"]\n",
+            " +w",
+            "<Space>x<Tab><CR>",
+            "Call client +w x",
+        ),
+    ];
+    for (toml, typed, pressed, saved) in table {
+        let dir = listed();
+        fs::write(dir.path().join("keys.toml"), toml).unwrap();
+        let mut model = typing(dir.path(), typed);
+        keys(&mut model, pressed);
+        assert!(model.edit.is_none(), "{pressed}");
+        assert_eq!(
+            todo_of(dir.path()).lines().last(),
+            Some(saved),
+            "{pressed}"
+        );
+    }
 }
 
 #[test]
@@ -674,10 +706,13 @@ fn inside_a_name_only_the_sigil_typed_opens_the_popup() {
     assert_eq!(labels(&model), ["+work", "+work.acme"]);
     keys(&mut model, "<BS><BS>");
     assert_eq!(labels(&model).len(), 5);
-    // Typed on, the popup narrows and accepting keeps the text after.
+    // Typed on, the popup narrows and accepting keeps the text after; a
+    // paste narrows it as typing does.
     let mut model = typing(dir.path(), " call bob");
     keys(&mut model, "<Left><Left><Left>+wo");
     assert_eq!(labels(&model), ["+work", "+work.acme"]);
+    model.update(Msg::Paste("rk.".to_owned()));
+    assert_eq!(labels(&model), ["+work.acme"]);
 }
 
 // A name after the cursor does not filter the candidates, and no space is
@@ -694,7 +729,7 @@ fn the_text_after_the_cursor_does_not_filter() {
     // The cursor ends after the name and its space, before the next word.
     let mut model = typing(dir.path(), " call bob");
     keys(&mut model, "<Left><Left><Left>+<Tab>");
-    let cursor = model.edit.as_ref().map(|d| d.field.cursor);
+    let cursor = model.edit.as_ref().map(|d| d.field.chars(d.field.cursor()));
     assert_eq!(cursor, Some("Call client call +home ".chars().count()));
 }
 

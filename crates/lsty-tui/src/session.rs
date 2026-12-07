@@ -173,7 +173,7 @@ impl Model {
             LineKind::Command => &self.session.history.command,
             LineKind::Tasks(_) => return,
         };
-        let prefix = if self.session.prefilled { "" } else { &typed };
+        let prefix = if self.session.prefilled { "" } else { typed };
         let walk = self.session.recall.get_or_insert_with(|| {
             let entries: Vec<String> = history
                 .iter()
@@ -181,7 +181,7 @@ impl Model {
                 .cloned()
                 .collect();
             Recalled {
-                typed: typed.clone(),
+                typed: typed.to_owned(),
                 at: entries.len(),
                 entries,
             }

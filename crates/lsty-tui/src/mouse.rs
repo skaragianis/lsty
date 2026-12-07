@@ -4,6 +4,7 @@ use jiff::Timestamp;
 use lsty_core::keys::Action;
 
 use crate::{
+    field::Stop,
     focus::{Focus, Keys},
     hit::{Kind, Pane, Target},
     model::Model,
@@ -99,8 +100,8 @@ impl Model {
         }
         let t = self.hit(event.at);
         if self.edit.is_some() {
-            if t.kind == Kind::Field {
-                self.place_text(t.at);
+            if let Kind::Field(at) = t.kind {
+                self.place_text(at);
             }
             return;
         }
@@ -118,10 +119,9 @@ impl Model {
     }
 
     /// Puts the text cursor of the field at position `at`.
-    fn place_text(&mut self, at: usize) {
+    fn place_text(&mut self, at: Stop) {
         if let Some(draft) = &mut self.edit {
-            draft.field.put_cursor(at);
-            draft.field.col = None;
+            draft.field.place(at);
         }
         self.follow_word(false, false);
         self.scroll();
@@ -175,7 +175,7 @@ impl Model {
             Kind::Chip => self.drop_filter_term(t.at),
             Kind::Doing => self.show_doing(),
             Kind::Link => return self.click_link(t),
-            Kind::None | Kind::Field | Kind::Popup => {}
+            Kind::None | Kind::Field(_) | Kind::Popup => {}
         }
         Vec::new()
     }

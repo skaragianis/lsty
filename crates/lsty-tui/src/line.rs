@@ -4,7 +4,7 @@ use lsty_core::errs::Error;
 
 use crate::{
     cmdline::split_line,
-    field::Field,
+    field::{Field, Stop},
     filter::Filter,
     prompt::{Completion, Prompt},
 };
@@ -20,7 +20,7 @@ pub(crate) struct Line {
     /// Whether `<Tab>` has nothing to complete, for its hint.
     pub(crate) no_candidates: bool,
     /// The text, cursor and reading `no_candidates` was worked out for.
-    pub(crate) noted: Option<(String, usize, u32)>,
+    pub(crate) noted: Option<(String, Stop, u32)>,
     pub(crate) kind: LineKind,
 }
 
@@ -50,10 +50,10 @@ impl Line {
 
     /// Where the command starts: after the range of a `:` line, else
     /// at the start.
-    pub(crate) fn command_start(&self) -> usize {
+    pub(crate) fn command_start(&self) -> Stop {
         match self.kind {
-            LineKind::Command => split_line(&self.field.text()).0.unwrap_or(0),
-            LineKind::Search(..) | LineKind::Tasks(_) => 0,
+            LineKind::Command => after_range(&self.field),
+            LineKind::Search(..) | LineKind::Tasks(_) => Field::start(),
         }
     }
 
@@ -67,4 +67,11 @@ impl Line {
             kind,
         }
     }
+}
+
+/// Where the command of the `:` line `field` starts: after its range.
+pub(crate) fn after_range(field: &Field) -> Stop {
+    let (text, start) = (field.text(), Field::start());
+    let head = split_line(text).map_or("", |r| &text[..text.len() - r.len()]);
+    field.after(start, head).unwrap_or(start)
 }

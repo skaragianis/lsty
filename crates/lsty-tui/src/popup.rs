@@ -32,9 +32,9 @@ impl Model {
         let draft = self.edit.as_ref()?;
         let w = self.popup_width(popup);
         let list = self.panes(self.dims()).list;
-        let (wanted, _) = self.field_cell(popup.from)?;
+        let (wanted, _) = self.field_cell(draft.field.word_before().start)?;
         let x = wanted.min(usize::from(self.width) - w);
-        let (_, cur) = self.field_cell(draft.field.cursor)?;
+        let (_, cur) = self.field_cell(draft.field.cursor())?;
         let inner = usize::from(list.height).saturating_sub(BORDER);
         let below = inner.saturating_sub(cur);
         let above = cur.saturating_sub(1);

@@ -602,7 +602,7 @@ fn a_reading_taking_the_line_from_under_the_keys_typed_refuses_the_last() {
 
 /// The text of the `:` line open, if one is.
 fn typed(model: &Model) -> Option<String> {
-    model.line.as_ref().map(|l| l.field.text())
+    model.line.as_ref().map(|l| l.field.text().to_owned())
 }
 
 /// What keys after the range of the selection of B and C leave: the file,
