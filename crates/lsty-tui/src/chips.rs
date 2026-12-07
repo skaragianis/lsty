@@ -118,6 +118,7 @@ impl Model {
 
 /// The chips with a gap between, ending on the last one that fits `room`
 /// cells, never in the gap: the ellipsis belongs to that chip.
+/// A first chip too wide for `room` is kept whole: `framed` cuts it.
 fn chip_spans(
     chips: Vec<Chip<'_>>,
     slot: Option<Slot>,
