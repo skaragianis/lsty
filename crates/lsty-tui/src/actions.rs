@@ -463,7 +463,7 @@ impl Model {
         } else {
             e.message().to_owned()
         };
-        if text == ops::LIST_CHANGED {
+        if text.ends_with(ops::LIST_CHANGED) {
             self.look_again(&text);
         } else {
             self.alert(text);
