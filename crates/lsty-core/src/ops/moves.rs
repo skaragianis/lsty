@@ -26,18 +26,21 @@ impl Tx {
         self.snap.id_of(task).map(<[u8]>::to_vec)
     }
 
-    /// The first line of `source` that carries `id` and that no other
-    /// line has taken, now taken. A line without an id has no copy.
+    /// The first line of `source` that is a copy of the task `id` and that
+    /// no other line has taken, now taken. A line without an id has no
+    /// copy, and nor has a line that only shares the id.
     pub(super) fn copy_in(
         &mut self,
         source: Source,
         id: TaskId,
     ) -> Option<TaskId> {
         let key = self.id_bytes(id)?;
+        let mine = self.snap.line(self.snap.task(id)?);
         let found = self
             .snap
             .tasks_with_id(&key)
             .filter(|task| task.source() == source)
+            .filter(|task| self.snap.line(task).copy_of(mine))
             .map(Task::task_id)
             .find(|id| !self.paired.contains(id))?;
         self.paired.insert(found);
