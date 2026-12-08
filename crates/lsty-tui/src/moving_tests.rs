@@ -11,8 +11,9 @@ use lsty_core::{
 use crate::{
     messages::{self, Tone},
     model::Model,
+    msg::Msg,
     test_util::{
-        alone, deps, keys, press, reload, started, todo_of, workdir,
+        alone, deps, keys, load_of, press, reload, started, todo_of, workdir,
         workdir_model,
     },
 };
@@ -532,16 +533,84 @@ fn an_outside_change_keeps_the_task_sticky_with_its_new_text() {
     assert_eq!(rows_of(&model), ["x 2026-09-29 A2*", "B"]);
 }
 
-// 34a.24: an outside change hides at once what the view does not match.
+/// How an outside change reaches the list: a reload of the watch, or the
+/// minute's tick, which derives the list again and then reads the files.
+#[derive(Clone, Copy)]
+enum Via {
+    Reload,
+    Minute,
+}
+
+/// The keys, the steps (which tasks the files finish, how that arrives),
+/// and then the rows, whether a selection is left, the cursor row.
+type Case = (
+    &'static str,
+    &'static [(&'static str, Via)],
+    &'static str,
+    bool,
+    usize,
+);
+
+fn land(model: &mut Model, via: Via) {
+    let msg = match via {
+        Via::Reload => Msg::Reload,
+        Via::Minute => Msg::Minute,
+    };
+    let read = load_of(model.update(msg)).read();
+    model.update(read);
+}
+
+/// The five tasks of the list, those named in `ids` finished.
+fn finished(ids: &str) -> String {
+    ["A", "B", "C", "D", "E"]
+        .into_iter()
+        .flat_map(|task| {
+            let mark = ids.contains(task).then_some("x 2026-09-29 ");
+            [mark, Some(task), Some("\n")].into_iter().flatten()
+        })
+        .collect()
+}
+
+// 34a.24: an outside change hides at once what the view does not match,
+// whatever is under way, however it arrives and however many times: not
+// one row an outside change takes out of the view is sticky, a selection
+// end and the cursor's row included.
 #[test]
 fn an_outside_change_is_never_sticky() {
-    let dir = workdir("A\nB\n");
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let mut model = model_of(dir.path(), config(&hidden));
-    fs::write(dir.path().join("todo.txt"), "x 2026-09-29 A\nB\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    reload(&mut model);
-    assert_eq!(rows_of(&model), ["B"]);
+    use Via::{Minute as M, Reload as R};
+    let table: [Case; 12] = [
+        ("j", &[("B", R)], "A|C|D|E", false, 1),
+        ("jvj", &[("BC", R)], "A|D|E", false, 1),
+        ("jvj", &[("BC", M)], "A|D|E", false, 1),
+        // Two readings apart, with a minute between them.
+        ("jvj", &[("B", R), ("B", M), ("BC", R)], "A|D|E", false, 1),
+        ("jvj", &[("B", R), ("B", M), ("BC", M)], "A|D|E", false, 1),
+        // One end of the selection, its middle.
+        ("jvj", &[("C", M)], "A|B|D|E", true, 1),
+        ("jvj", &[("B", M)], "A|C|D|E", true, 1),
+        ("vjj", &[("B", M)], "A|C|D|E", true, 1),
+        // Keys under way, a count.
+        ("jd", &[("B", M)], "A|C|D|E", false, 1),
+        ("j3", &[("B", M)], "A|C|D|E", false, 1),
+        // A prompt open, a command line open over the selection.
+        ("jgt", &[("B", M)], "A|C|D|E", false, 1),
+        ("jvj:", &[("BC", M)], "A|D|E", false, 1),
+    ];
+    for (typed, steps, rows, selecting, cursor) in table {
+        let dir = workdir("A\nB\nC\nD\nE\n");
+        let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
+        let mut model = model_of(dir.path(), config(&hidden));
+        keys(&mut model, typed);
+        for (ids, via) in steps {
+            fs::write(dir.path().join("todo.txt"), finished(ids))
+                .unwrap_or_else(|e| panic!("{e}"));
+            land(&mut model, *via);
+        }
+        let name = format!("{typed} {}", steps.len());
+        assert_eq!(rows_of(&model).join("|"), rows, "{name}");
+        assert_eq!(model.visual.is_some(), selecting, "{name}");
+        assert_eq!(model.cursor, cursor, "{name}");
+    }
 }
 
 // 34a.21: a sticky archived task keeps its place across outside writes.

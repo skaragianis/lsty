@@ -1,0 +1,48 @@
+size 100 8
+start
+keys / + p <CR>
+keys v j
+clickon "▶ 5 doing"
+frame ended
+keys x
+frame refused
+keys <Esc> / + p <CR>
+keys g g j j v j
+clickon "▶ 5 doing"
+frame kept
+-- config.toml --
+show_sidebar = false
+show_detail = false
+-- todo.txt --
+A +p started:2026-09-29T0900Z
+X started:2026-09-29T0900Z
+C +p started:2026-09-29T0900Z
+D +p started:2026-09-29T0900Z
+E +p started:2026-09-29T0900Z
+-- ended --
+┌[1]─is:doing──────────────────────────────────────────────────────────────────────────────────────┐
+│  2 ▷ A +p                                                                                     0m │
+│  1 ▷ X                                                                                        0m │
+│  3 ▷ C +p                                                                                     0m │
+│  1 ▷ D +p                                                                                     0m │
+│  2 ▷ E +p                                                                                     0m │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  ▶ 5 doing  n new  x done  t stop  T wont  gD today  dd delete          3|5  9.9.9
+-- refused --
+┌[1]─is:doing──────────────────────────────────────────────────────────────────────────────────────┐
+│  2 ▷ A +p                                                                                     0m │
+│  1 ▷ X                                                                                        0m │
+│  3 ▷ C +p                                                                                     0m │
+│  1 ▷ D +p                                                                                     0m │
+│  2 ▷ E +p                                                                                     0m │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ N  the list changed — look again  sort(manual)  ▶ 5 doing  n new  x done  t stop        3|5  9.9.9
+-- kept --
+┌[1]─is:doing──────────────────────────────────────────────────────────────────────────────────────┐
+│  4 ▷ A +p                                                                                     0m │
+│  3 ▷ X                                                                                        0m │
+│  2 ▷ C +p                                                                                     0m │
+│  1 ▷ D +p                                                                                     0m │
+│  5 ▷ E +p                                                                                     0m │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ V  sort(manual)  ▶ 5 doing  x done  <Esc> exit  t stop  T wont  d delete  y yank      5|5│2  9.9.9

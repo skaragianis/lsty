@@ -1,8 +1,10 @@
 use std::{cell::Cell, rc::Rc};
 
+use jiff::Timestamp;
 use lsty_core::{
     config::{Config, Filter as ConfigFilter, Hidden},
     keys::{Action, Mods, Named, Stroke},
+    ops::LIST_CHANGED,
     todotxt::Kind as TermKind,
 };
 use ratatui::layout::Position;
@@ -18,9 +20,9 @@ use crate::{
     msg::Msg,
     sidebar::{CONTEXTS, FILTERS, PROJECTS},
     test_util::{
-        NOW, alone, click, cursor_text, deps, instant, keys, plain, press,
-        refiltering, reload, screen, settled, started, todo_of, workdir,
-        workdir_model,
+        NOW, alone, click, cursor_text, deps, instant, keys, load_of, plain,
+        press, refiltering, reload, screen, settled, started, todo_of,
+        workdir, workdir_model,
     },
 };
 
@@ -882,33 +884,88 @@ const BY_KEEP: &str = "<C-w>3jx|<C-w>1";
 const HIDING: &str = "Alpha +keep\nBravo +gone dep:z\nFree +keep\n\
     Charlie +gone\nDelta +keep\nEcho +keep\nZed +gone id:z\n";
 
-/// The cursor goes by `to`, a click on the `+keep` entry leaves it to show,
-/// and `gap` comes before its timer, `then` after it.
-fn across_a_refilter(to: &str, gap: &str, then: &str) -> (TempDir, Model) {
+/// A model of `HIDING` with the cursor taken by `to`, which each part of is
+/// settled before the next.
+fn hiding_at(to: &str) -> (TempDir, Model) {
     let config = Config {
         show_sidebar: true,
         ..plain()
     };
     let (dir, mut model) = workdir_model(HIDING, config);
     model.update(Msg::Resize(100, 30));
-    let some = |model: &mut Model, notation: &str| {
-        if !notation.is_empty() {
-            keys(model, notation);
-        }
-    };
     for part in to.split('|').filter(|part| !part.is_empty()) {
         settled(&mut model, part);
     }
+    (dir, model)
+}
+
+/// A click on the `+keep` entry, which owes a refilter: the timer for it.
+fn click_keep(model: &mut Model) -> Msg {
     let at = (0..30)
         .map(|y| Position::new(3, y))
         .filter(|&at| model.hit(at).kind == Kind::Entry)
         .nth(1)
         .unwrap_or_default();
-    let timer = refiltering(&click(&mut model, at.x, at.y));
+    refiltering(&click(model, at.x, at.y))
+        .unwrap_or_else(|| panic!("no timer"))
+}
+
+/// The cursor goes by `to`, a click on the `+keep` entry leaves it to show,
+/// and `gap` comes before its timer, `then` after it.
+fn across_a_refilter(to: &str, gap: &str, then: &str) -> (TempDir, Model) {
+    let (dir, mut model) = hiding_at(to);
+    let some = |model: &mut Model, notation: &str| {
+        if !notation.is_empty() {
+            keys(model, notation);
+        }
+    };
+    let timer = click_keep(&mut model);
     some(&mut model, gap);
-    model.update(timer.unwrap_or_else(|| panic!("no timer")));
+    model.update(timer);
     some(&mut model, then);
     (dir, model)
+}
+
+// A panel step holds only the rows it hid, and a tick or an outside reading
+// inside its 50 ms lists it first, so that what started from a hidden row
+// keeps it.
+#[test]
+fn a_panel_step_holds_only_what_it_hid() {
+    // The step does not hide Alpha: nothing holds it, so an outside change
+    // that takes it out of the filter takes it out of the list.
+    let (dir, mut model) = hiding_at("v");
+    let timer = click_keep(&mut model);
+    model.update(timer);
+    let moved = HIDING.replacen("Alpha +keep", "Alpha +other", 1);
+    std::fs::write(dir.path().join("todo.txt"), moved)
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    assert_eq!(nrs(&model), [3, 5, 6]);
+    assert!(model.rows.iter().all(|r| !r.sticky));
+    assert_eq!(model.visual, None);
+    // The step hides Charlie, which keys under way started from.
+    // Each way an outside reading comes inside the step's 50 ms.
+    for (typed, selecting) in [("jjjv", true), ("jjjd", false)] {
+        for tick in [true, false] {
+            let (dir, mut model) = hiding_at(typed);
+            let timer = click_keep(&mut model);
+            if tick {
+                let msg = load_of(model.update(Msg::Minute)).read();
+                model.update(msg);
+            } else {
+                let moved = HIDING.replacen("Echo +keep", "Echo2 +keep", 1);
+                std::fs::write(dir.path().join("todo.txt"), moved)
+                    .unwrap_or_else(|e| panic!("{e}"));
+                reload(&mut model);
+            }
+            model.update(timer);
+            let name = format!("{typed} {tick}");
+            let held: Vec<_> =
+                model.rows.iter().filter(|r| r.sticky).collect();
+            assert_eq!(held.len(), 1, "{name}");
+            assert_eq!(model.visual.is_some(), selecting, "{name}");
+        }
+    }
 }
 
 // A key acts on the task drawn under the cursor when it was pressed: each
@@ -990,26 +1047,64 @@ fn a_motion_before_the_refilter_lands_where_it_means() {
     }
 }
 
+const EVE: &str =
+    "Pay due:2026-09-29\nPay2 due:2026-09-29\nRent due:2026-09-30\n";
+
+/// The Today filter over a list whose first two tasks fall out of it with
+/// the next day, and the clock to set to the new day.
+fn on_the_eve() -> (TempDir, Model, Rc<Cell<Timestamp>>) {
+    let dir = workdir(EVE);
+    let now = Rc::new(Cell::new(instant(NOW)));
+    let mut d = deps(dir.path(), plain());
+    let clock = Rc::clone(&now);
+    d.now = Box::new(move || clock.get());
+    let mut model = started(d);
+    settled(&mut model, "<C-w>5jjjjx");
+    keys(&mut model, "<CR>");
+    (dir, model, now)
+}
+
+const NEXT_DAY: &str = "2026-09-30T09:00:00Z";
+
 // The first key after the day changed acts on the rows as drawn, and the
-// new day shows after it.
+// new day shows after it. Keys that wait for more do not: the row they were
+// typed over leaves at once, and the key that would write says so, writing
+// nothing. A tick that brings the day takes tasks out of the view as an
+// outside change does: at once, whatever is under way, none of them left as
+// a sticky row.
 #[test]
 fn a_key_on_a_new_day_acts_on_the_rows_as_drawn() {
-    for key in ["x", "dd"] {
-        let dir = workdir("Pay due:2026-09-29\nRent due:2026-09-30\n");
-        let now = Rc::new(Cell::new(instant(NOW)));
-        let mut d = deps(dir.path(), plain());
-        let clock = Rc::clone(&now);
-        d.now = Box::new(move || clock.get());
-        let mut model = started(d);
-        settled(&mut model, "<C-w>5jjjjx");
-        keys(&mut model, "<CR>");
-        assert_eq!(nrs(&model), [1]);
-        now.set(instant("2026-09-30T09:00:00Z"));
-        keys(&mut model, key);
-        let file = todo_of(dir.path());
-        assert!(!file.contains("\nPay"), "{key}: {file}");
-        assert!(!file.starts_with("Pay"), "{key}: {file}");
-        assert!(file.contains("Rent due:2026-09-30\n"), "{key}: {file}");
+    type Row<'a> = (&'a str, &'a str, &'a str, Option<&'a [u32]>);
+    let paid = EVE.replacen("Pay due", "x 2026-09-30 Pay due", 1);
+    // Keys typed before the day came, the key after it (none: the tick of the
+    // minute), the file then, and the rows left (none: not looked at).
+    let table: [Row<'_>; 5] = [
+        ("", "x", &paid, None),
+        ("", "dd", EVE, None),
+        ("", "", EVE, Some(&[3])),
+        ("vj", "", EVE, Some(&[3])),
+        ("d", "", EVE, Some(&[3])),
+    ];
+    for (typed, key, file, rows) in table {
+        let (dir, mut model, now) = on_the_eve();
+        assert_eq!(nrs(&model), [1, 2]);
+        keys(&mut model, typed);
+        now.set(instant(NEXT_DAY));
+        if key.is_empty() {
+            let msg = load_of(model.update(Msg::Minute)).read();
+            model.update(msg);
+        } else {
+            keys(&mut model, key);
+        }
+        let name = format!("{typed} {key}");
+        assert_eq!(todo_of(dir.path()), file, "{name}");
+        let refused = model.message.text() == Some(LIST_CHANGED);
+        assert_eq!(refused, key == "dd", "{name}");
+        if let Some(rows) = rows {
+            assert_eq!(nrs(&model), rows, "{name}");
+            assert!(model.rows.iter().all(|r| !r.sticky), "{name}");
+            assert_eq!(model.visual, None, "{name}");
+        }
     }
 }
 

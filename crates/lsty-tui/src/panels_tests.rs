@@ -1003,7 +1003,7 @@ fn a_chosen_name_goes_when_no_task_has_it() {
             fs::write(dir.join("todo.txt"), "A\nC\n")
                 .unwrap_or_else(|e| panic!("{e}"));
             reload(m);
-            assert!(!m.sticky.is_empty());
+            assert!(m.sticky.is_empty(), "the view shows the task now");
         },
         |m, _| {
             click_switch(m, "Later");
