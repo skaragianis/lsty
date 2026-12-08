@@ -73,6 +73,9 @@ pub(super) struct Tx {
     /// The indices of the messages that report a change made, which
     /// `TODOTXT_VERBOSE` not above 0 leaves out, in ascending order.
     pub(super) reports: Vec<usize>,
+    /// The index of the first message each task marked as primary one by
+    /// one has, in ascending order.
+    pub(super) heads: Vec<usize>,
     /// The tasks the operation left as they were.
     pub(super) passes: Vec<Passed>,
     /// Messages about an id the operation may remove: the message's
@@ -145,6 +148,7 @@ impl Tx {
             messages: Vec::new(),
             notes: Vec::new(),
             reports: Vec::new(),
+            heads: Vec::new(),
             passes: Vec::new(),
             lost: Vec::new(),
             paired: HashSet::new(),
@@ -306,6 +310,7 @@ impl Tx {
     pub(super) fn mark_primary(&mut self, id: TaskId) -> Result<()> {
         let line = self.line_ref(id)?;
         self.push_primary(line);
+        self.heads.push(self.messages.len());
         Ok(())
     }
 

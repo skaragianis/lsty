@@ -16,7 +16,7 @@ use lsty_core::{
 };
 
 use crate::{
-    history::{Again, pairs_of},
+    history::{Again, Heard, pairs_of},
     messages::{self, Tone},
     model::{Lost, Model},
     press::{Answer, Command, Refusal},
@@ -266,6 +266,7 @@ impl Model {
     ) -> Vec<String> {
         let was = self.accept_read(outcome.read(), &clock);
         let msgs = outcome.said().to_vec();
+        let heads = outcome.heads().to_vec();
         if outcome.no_op() {
             then(self);
             let said = self.rendered(&msgs, &was);
@@ -295,17 +296,7 @@ impl Model {
         self.keep_sticky(&touched);
         if let Some(record) = record {
             let pairs = pairs_of(&record, &touched);
-            // Where the first task went, and the notes that follow it.
-            let first = msgs.first().and_then(|m| m.parts().first());
-            let told = |(i, m): &(usize, &Msg)| {
-                (*i == 0 && moved(m).is_some()) || repeats(m, first)
-            };
-            // The spawn of the first task comes before its claim note.
-            let notes = msgs.iter().skip(1).filter(|m| !next_added(m));
-            let went = (notes.enumerate().take_while(told))
-                .map(|(_, m)| m.clone())
-                .collect();
-            let said = (msgs.first().cloned(), went);
+            let said = heard(&msgs, &heads);
             self.hist.record(record, said, pairs);
         }
         said
@@ -538,6 +529,36 @@ struct Moved<'a> {
     from: (Source, errs::Place),
     to: &'a errs::Name,
     said: &'static str,
+}
+
+/// What a step says again: the line of each task the write ran on (the
+/// first message, when it did not run on them one by one), and after it
+/// where the task went and the notes that are its own.
+fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
+    let starts = if heads.is_empty() { &[0] } else { heads };
+    let ends = starts.iter().skip(1).copied().chain([msgs.len()]);
+    let mut said = Vec::new();
+    for (&start, end) in starts.iter().zip(ends) {
+        let [line, notes @ ..] = msgs.get(start..end).unwrap_or_default()
+        else {
+            continue;
+        };
+        said.push(Heard {
+            msg: line.clone(),
+            redo_only: false,
+        });
+        let first = line.parts().first();
+        // The spawn of the task comes before its claim note.
+        let notes = notes.iter().filter(|m| !next_added(m));
+        let told = |(i, m): &(usize, &Msg)| {
+            (*i == 0 && moved(m).is_some()) || repeats(m, first)
+        };
+        said.extend(notes.enumerate().take_while(told).map(|(_, m)| Heard {
+            msg: m.clone(),
+            redo_only: true,
+        }));
+    }
+    said
 }
 
 /// Whether a message is a note that a redo says again: a retry finished an

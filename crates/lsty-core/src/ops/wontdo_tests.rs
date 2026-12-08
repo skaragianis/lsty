@@ -133,6 +133,16 @@ fn passes_leave(got: &mut Outcome, case: &Case) {
     let kept = case.msgs.iter().filter(|m| !m.contains(" already "));
     let kept: Vec<_> = kept.copied().collect();
     assert_eq!(got.messages(), said(&kept), "{name}");
+    // What each task said starts a stretch of the messages; a task passed
+    // over has none left.
+    let (heads, len) = (got.heads(), kept.len());
+    let stretches = (0..heads.len())
+        .filter(|&i| heads[i] < heads.get(i + 1).map_or(len, |&next| next));
+    assert_eq!(
+        stretches.count(),
+        len.min(got.before().len()),
+        "{name}: {heads:?}"
+    );
     // What it reports are the lines that remain, not the ones it took out.
     let lines = got.messages();
     for at in got.reports() {

@@ -68,6 +68,7 @@ pub struct Outcome {
     messages: Vec<Msg>,
     notes: Vec<Msg>,
     reports: Vec<usize>,
+    heads: Vec<usize>,
     passes: Vec<Passed>,
     no_op: bool,
     undo: Option<UndoRecord>,
@@ -118,6 +119,14 @@ impl Outcome {
         &self.reports
     }
 
+    /// The indices in [`Outcome::said`] where what the operation said of
+    /// each task it marked begins, in ascending order; the same index for
+    /// tasks marked before any message. A task left as it was, or a count
+    /// in place of the messages, leaves none or an empty stretch.
+    pub fn heads(&self) -> &[usize] {
+        &self.heads
+    }
+
     /// What the operation said as data: each message names the tasks it
     /// is about, by their line in the list the write left, or by their
     /// line as read for a task the write removed.
@@ -143,7 +152,7 @@ impl Outcome {
         leave(&mut self.tasks);
         let said: Vec<usize> =
             passed.iter().filter_map(|p| p.message_at).collect();
-        for at in &mut self.reports {
+        for at in self.reports.iter_mut().chain(&mut self.heads) {
             *at -= said.partition_point(|m| m < at);
         }
         let mut said = said.into_iter().peekable();
@@ -163,6 +172,7 @@ impl Outcome {
         self.messages.insert(0, said.into());
         self.reports.truncate(1);
         self.reports.fill(0);
+        self.heads.clear();
         for pass in &mut self.passes {
             pass.message_at = None;
         }
@@ -255,6 +265,7 @@ impl Sealed {
             messages,
             notes,
             reports: tx.reports,
+            heads: tx.heads,
             passes: tx.passes,
             no_op,
             undo,
