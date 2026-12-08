@@ -243,7 +243,7 @@ const ROWS: &[Row] = &[
         1,
         "A",
         "A\n",
-        Ok(&["1 is claimed by agent1"]),
+        Ok(&["1 was claimed by agent1"]),
     ),
     (
         "nothing left after the owner strip",

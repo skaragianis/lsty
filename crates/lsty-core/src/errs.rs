@@ -13,8 +13,8 @@ mod said;
 
 pub use quote::{quote, shown};
 pub use said::{
-    CLAIMED_BY, FINISHED_MOVE, MOVED_BACK, MOVED_TO, Msg, NEXT_ADDED, Name,
-    Part, Place, RELINKED, TAKEN_OVER, WAS_CLAIMED, unplaced,
+    CLAIMED_BY, FINISHED_MOVE, MOVED_BACK, MOVED_TO, Msg, NEXT_ADDED,
+    NOW_YOURS, Name, Part, Place, RELINKED, TAKEN_OVER, WAS_CLAIMED, unplaced,
 };
 
 #[cfg(test)]
