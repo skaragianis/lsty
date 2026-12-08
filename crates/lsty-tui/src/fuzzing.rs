@@ -2,13 +2,17 @@
 //! the files sometimes changed behind its back, against what the hint of
 //! each key said the key would do.
 
-use std::{cmp::Ordering, collections::HashMap, fs, path::Path};
+use std::{
+    cell::Cell, cmp::Ordering, collections::HashMap, fs, path::Path, rc::Rc,
+};
 
+use jiff::{SignedDuration, Timestamp};
 use lsty_core::{
     config::{Config, Hidden},
-    errs::Source,
+    errs::{Nr, Source},
     keys::{Action, Matcher, Mode, Outcome, parse_keys},
 };
+use ratatui::layout::Position;
 use tempfile::TempDir;
 
 pub use crate::field::fuzz::field_property;
@@ -19,10 +23,13 @@ use crate::{
     insert::Draft,
     messages::{STICKY, Tone},
     model::{Lost, Model},
-    msg::Msg,
+    msg::{Gesture, Mouse, Msg},
     press::{Answer, opens_field, repeats_over, writes_line},
     rows::Row,
-    test_util::{alone, deps, files, keys, reload, screen, started, workdir},
+    test_util::{
+        NOW, alone, deps, files, instant, keys, load_of, reload, screen,
+        started, workdir,
+    },
     track::Place,
 };
 
@@ -114,7 +121,8 @@ const KEYS: [(&str, &str); 38] = [
 /// like `KEYS`.
 const STALE: [&str; 8] = ["x", "t", "T", "<Del>", "-", "+", "<F9>", "."];
 
-/// A step byte at or above this changes the file behind the list's back.
+/// A step byte at or above this changes the file behind the list's back;
+/// with bit 3 the line it edits gets text that the search `A` matches.
 const REWRITE: u8 = 0xF0;
 
 /// The step byte that presses `gD`.
@@ -124,6 +132,14 @@ const DUE: u8 = 0xEE;
 /// picking the command (see `colon`). The range is none of the bytes the
 /// seeds hold, so the seeds keep their keys.
 const COLON: std::ops::RangeInclusive<u8> = 0xD1..=0xD6;
+
+/// The step byte for the clock reaching a minute, whatever has the keys.
+/// It and `DAY` are none of the bytes the other seeds hold.
+const MINUTE: u8 = 0xB0;
+
+/// The step byte for the clock a day later, and a turn of the wheel that
+/// finds the day.
+const DAY: u8 = 0xB1;
 
 /// A step byte in this range is a rewrite as one at `REWRITE` is, but the
 /// key pressed after it is an undo, or with bit 3 a redo, and no byte
@@ -141,6 +157,8 @@ struct Side {
     /// While the field a key opened is open, the lines that key was to
     /// write on.
     opened: Vec<(usize, usize)>,
+    /// The list's clock.
+    clock: Rc<Cell<Timestamp>>,
 }
 
 impl Side {
@@ -165,7 +183,11 @@ impl Side {
             fs::write(dir.path().join(name), text)
                 .unwrap_or_else(|e| panic!("{e}"));
         }
-        let mut model = started(deps(dir.path(), config));
+        let mut deps = deps(dir.path(), config);
+        let clock = Rc::new(Cell::new(instant(NOW)));
+        let now = Rc::clone(&clock);
+        deps.now = Box::new(move || now.get());
+        let mut model = started(deps);
         let width = if setup & 4 == 0 { 60 } else { 120 };
         model.update(Msg::Resize(width, 24));
         let (moved, opened) = (None, Vec::new());
@@ -174,6 +196,43 @@ impl Side {
             model,
             moved,
             opened,
+            clock,
+        }
+    }
+
+    /// Lets the list read, as `read` does, and checks that no row is sticky
+    /// after it but one that was, its task still out of the filter: a
+    /// reading that is not the list's own write holds no row of its own.
+    /// `kept` is where each line of the todo file went, for the task of an
+    /// edited or twinned line; without it no line moves. A panel step still
+    /// owed is the person's own and is settled first, as every reading
+    /// settles it.
+    fn reading(
+        &mut self,
+        kept: Option<&[Vec<usize>]>,
+        read: impl FnOnce(&mut Model),
+        trail: &[String],
+    ) {
+        self.model.flush_refilter();
+        let held: Vec<Place> = (self.model.rows.iter())
+            .filter(|r| r.sticky)
+            .flat_map(|r| followed(r.place(), kept))
+            .collect();
+        read(&mut self.model);
+        let m = &self.model;
+        let scope = m.scope();
+        for row in m.rows.iter().filter(|r| r.sticky) {
+            assert!(
+                held.contains(&row.place()),
+                "sticky row {:?} was not sticky before the reading: {trail:?}",
+                row.place()
+            );
+            let task = m.snap.task(row.id);
+            assert!(
+                task.is_some_and(|t| !scope.holds(&m.snap, t)),
+                "sticky row {:?} is in the filter: {trail:?}",
+                row.place()
+            );
         }
     }
 
@@ -713,32 +772,86 @@ fn writes(model: &Model, action: Action) -> bool {
 /// Changes the todo file in `dir` as another writer would: a line `arg`
 /// picks gets more text, goes, or gets a twin, or a line comes first.
 /// Tells where each line went: none when it changed, went or got a twin, or
-/// a twin of it went (no reader can tell which one).
-fn rewrite(dir: &Path, op: u8, arg: usize) -> Vec<Vec<usize>> {
+/// a twin of it went (no reader can tell which one); and where its task
+/// went: an edited line stays, and a line with the text of one that came or
+/// went may be any line of its run of equal lines now.
+fn rewrite(dir: &Path, op: u8, arg: usize) -> (Wents, Wents) {
     let path = dir.join("todo.txt");
     let text = fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let n = lines.len();
     let at = arg % n.max(1);
+    let matches = op >= REWRITE && op & 8 != 0;
     let op = if at < n { op % 4 } else { 3 };
-    let twins: Vec<_> =
-        (0..n).map(|i| op == 1 && lines[i] == lines[at]).collect();
-    match op {
-        0 => lines[at].push_str(" +r"),
-        1 => drop(lines.remove(at)),
-        2 => lines.insert(at, lines[at].clone()),
-        _ => lines.insert(0, LINES[arg % LINES.len()].into()),
-    }
+    let before = lines.clone();
+    let twin = match op {
+        // With bit 3, the text added is one the search `A` matches.
+        0 => {
+            lines[at].push_str(if matches { " +A" } else { " +r" });
+            None
+        }
+        1 => Some(lines.remove(at)),
+        2 => {
+            lines.insert(at, lines[at].clone());
+            Some(lines[at].clone())
+        }
+        _ => {
+            lines.insert(0, LINES[arg % LINES.len()].into());
+            Some(lines[0].clone())
+        }
+    };
     let text = lines.iter().fold(String::new(), |all, l| all + l + "\n");
     fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
     let went = |i: usize| match (op, i.cmp(&at)) {
-        _ if twins[i] => Vec::new(),
+        _ if op == 1 && twin.as_ref() == Some(&before[i]) => Vec::new(),
         (0..=2, Ordering::Equal) => Vec::new(),
         (1, Ordering::Greater) => vec![i - 1],
         (2, Ordering::Greater) | (3, _) => vec![i + 1],
         _ => vec![i],
     };
-    (0..n).map(went).collect()
+    let moved: Wents = (0..n).map(went).collect();
+    let kept = same_task([&before, &lines], twin.as_deref(), at, &moved);
+    (moved, kept)
+}
+
+/// Where each task went, given where each line did: see `rewrite`. With
+/// no `twin`, the line `at` was edited and stays; else a line with the text
+/// that came or went may be any line of its run of equal lines now: those
+/// just after where the nearest earlier line with other text went.
+fn same_task(
+    [before, after]: [&[String]; 2],
+    twin: Option<&str>,
+    at: usize,
+    moved: &Wents,
+) -> Wents {
+    let task = |(i, to): (usize, &Vec<usize>)| match twin {
+        None if i == at => vec![i],
+        Some(t) if before[i] == t => {
+            let from = (0..i).rev().find(|&k| before[k] != t);
+            let from = from.map_or(0, |k| moved[k][0] + 1);
+            (from..after.len()).take_while(|&j| after[j] == t).collect()
+        }
+        _ => to.clone(),
+    };
+    moved.iter().enumerate().map(task).collect()
+}
+
+/// For each line of a file, the lines it may now be.
+type Wents = Vec<Vec<usize>>;
+
+/// The places a sticky row at `at` may be at after a reading, given where
+/// each line of the todo file went.
+fn followed(at: Place, kept: Option<&[Vec<usize>]>) -> Vec<Place> {
+    match kept {
+        Some(map) if at.source == Source::Todo => map
+            .get(at.nr.index())
+            .into_iter()
+            .flatten()
+            .filter_map(|&i| Nr::from_index(i))
+            .map(|nr| Place { nr, ..at })
+            .collect(),
+        _ => vec![at],
+    }
 }
 
 /// Another writer changes the file between the count and the key, and the
@@ -753,15 +866,31 @@ fn behind(
         keys(&mut side.model, "<Esc>");
     }
     keys(&mut side.model, count);
-    let moved = rewrite(side.dir.path(), op, arg);
+    let (moved, kept) = rewrite(side.dir.path(), op, arg);
     if op & 4 == 0 {
         side.moved = Some(moved);
     } else {
-        reload(&mut side.model);
+        side.reading(Some(&kept), |m| drop(reload(m)), trail);
     }
     side.checked(key, trail);
     side.moved = None;
-    reload(&mut side.model);
+    side.reading(None, |m| drop(reload(m)), trail);
+}
+
+/// A minute tick, its reading done at once.
+fn minute(model: &mut Model) {
+    let msg = load_of(model.update(Msg::Minute)).read();
+    model.update(msg);
+}
+
+/// A turn of the wheel: an input that is no key, so no hint checks it, and
+/// that finds the new day as any input does. It turns on the status line,
+/// which scrolls nothing; an open popup scrolls, as it does wherever the
+/// wheel turns.
+fn wheel(model: &mut Model) {
+    let at = Position::new(0, model.height - 1);
+    let (gesture, shift) = (Gesture::Wheel { up: false }, false);
+    model.update(Msg::Mouse(Mouse { gesture, at, shift }));
 }
 
 /// Whether a press kept every line of `before` but the `seen` ones (a file
@@ -1279,6 +1408,7 @@ fn but_claim(line: &[u8]) -> Vec<&[u8]> {
 /// then. One in `AFTER` is the same with an undo or a redo pressed then, and
 /// one byte after it. One in `COLON` is, while the list is shown, a `:`
 /// command instead (see `colon`): the next byte picks its row.
+/// `MINUTE` and `DAY` are the clock moving instead.
 ///
 /// # Panics
 ///
@@ -1296,22 +1426,42 @@ pub fn hints_property(data: &[u8]) {
     let mut trail = vec![format!("{todo:?} {setup}")];
     let mut bytes = steps.iter().copied();
     while let Some(op) = bytes.next() {
-        if COLON.contains(&op) && side.list() {
-            let arg = bytes.next().unwrap_or(0);
-            colon(&mut side, op, arg, &mut trail);
-        } else if (op >= REWRITE || AFTER.contains(&op)) && side.list() {
-            let mut next = || usize::from(bytes.next().unwrap_or(0));
-            let arg = next();
-            let (count, key) = if op >= REWRITE {
-                (["", "2", "3"][next() % 3], STALE[next() % STALE.len()])
-            } else {
-                ("", ["u", "<C-r>"][usize::from(op & 8 != 0)])
-            };
-            trail.push(format!("rewrite {op} {arg} {count}{key}"));
-            behind(&mut side, (op, arg, count, key), &trail);
+        step(&mut side, op, &mut bytes, &mut trail);
+    }
+}
+
+/// One step: the byte `op` picks what it is, and the bytes it takes follow
+/// it. Any but a key, `MINUTE` and `DAY` waits for the list to be shown.
+fn step(
+    side: &mut Side,
+    op: u8,
+    bytes: &mut impl Iterator<Item = u8>,
+    trail: &mut Vec<String>,
+) {
+    if op == MINUTE {
+        trail.push("minute".to_owned());
+        side.reading(None, minute, trail);
+    } else if op == DAY {
+        trail.push("day".to_owned());
+        let day = SignedDuration::from_hours(24);
+        side.clock.set(side.clock.get() + day);
+        side.reading(None, wheel, trail);
+    } else if !side.list() {
+        key_step(side, op, trail);
+    } else if COLON.contains(&op) {
+        colon(side, op, bytes.next().unwrap_or(0), trail);
+    } else if op >= REWRITE || AFTER.contains(&op) {
+        let mut next = || usize::from(bytes.next().unwrap_or(0));
+        let arg = next();
+        let (count, key) = if op >= REWRITE {
+            (["", "2", "3"][next() % 3], STALE[next() % STALE.len()])
         } else {
-            key_step(&mut side, op, &mut trail);
-        }
+            ("", ["u", "<C-r>"][usize::from(op & 8 != 0)])
+        };
+        trail.push(format!("rewrite {op} {arg} {count}{key}"));
+        behind(side, (op, arg, count, key), trail);
+    } else {
+        key_step(side, op, trail);
     }
 }
 
