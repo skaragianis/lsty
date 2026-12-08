@@ -25,7 +25,7 @@ use crate::{
     history::Again,
     line::{Line, LineKind},
     messages,
-    model::Model,
+    model::{Lost, Model},
     press::{Answer, Summary, decide},
     search::alternative,
     text::{Span, fit, pad, put, width_of},
@@ -270,7 +270,8 @@ impl Model {
     }
 
     /// `execute`: one operation over the tasks. On an error the prompt
-    /// stays open with its text, unless the list changed.
+    /// stays open with its text, unless the list changed under its tasks;
+    /// so does it when a reading took what the person saw.
     pub(crate) fn execute_prompt(&mut self) {
         let Some(Line {
             kind: LineKind::Tasks(prompt),
@@ -282,6 +283,9 @@ impl Model {
         };
         let (kind, count) = (prompt.kind, prompt.count);
         let text = field.text().trim_matches(is_sep).to_owned();
+        if self.lost == Lost::Seen {
+            return self.say_changed();
+        }
         let tasks = self.prompt_tasks();
         if tasks.is_empty() {
             self.close_input();

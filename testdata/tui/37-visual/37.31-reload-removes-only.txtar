@@ -30,4 +30,4 @@ E
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  sort(manual)  x done  <Esc> exit  t start  T wont  d delete  y yank  gD today      2|4│1  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            2|4  9.9.9

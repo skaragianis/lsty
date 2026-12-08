@@ -257,6 +257,16 @@ pub(crate) const fn writes_line(action: Action) -> bool {
             )
 }
 
+/// Whether `action` opens a field or prompt that writes on its lines at
+/// its commit.
+pub(crate) const fn opens_field(action: Action) -> bool {
+    matches!(action.category(), Category::Editing)
+        || matches!(
+            action,
+            Action::SetDue | Action::AddTag | Action::RemoveTag
+        )
+}
+
 /// `x`: any open task, `lsty do`, which refuses a blocked one; all done,
 /// `lsty reopen`.
 const fn complete(s: &Summary) -> Answer {

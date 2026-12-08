@@ -736,60 +736,57 @@ fn a_row_held_in_view_stays_wrapped() {
 // it.
 #[test]
 fn a_gesture_moving_the_cursor_forgets_the_keys_typed_before_it() {
-    let (down, drag) =
-        (Gesture::Down(Button::Left), Gesture::Drag(Button::Left));
+    // A press on row `from` (a shift-press with `shift`), a drag to row `to`
+    // when another, and the release.
+    let gesture = |m: &mut Model, (from, to, shift): (u16, u16, bool)| {
+        let (down, drag) =
+            (Gesture::Down(Button::Left), Gesture::Drag(Button::Left));
+        let drags = (to != from).then_some((drag, to));
+        let gestures = [Some((down, from)), drags, Some((Gesture::Up, to))];
+        for (gesture, y) in gestures.into_iter().flatten() {
+            let at = Position::new(20, y);
+            m.update(Msg::Mouse(Mouse { gesture, at, shift }));
+        }
+    };
     let cases = [
-        (
-            "vg",
-            "p",
-            false,
-            &[(down, 1), (drag, 2), (Gesture::Up, 2)][..],
-        ),
-        ("d", "d", false, &[(down, 2), (Gesture::Up, 2)][..]),
-        ("vg", "p", true, &[(down, 2), (Gesture::Up, 2)][..]),
+        ("vg", "p", (1, 2, false)),
+        ("d", "d", (2, 2, false)),
+        ("vg", "p", (2, 2, true)),
     ];
-    for (before, after, shift, gestures) in cases {
+    for (before, after, press) in cases {
         let (dir, mut m) = workdir_model("A\nB\nC\n", alone());
         m.update(Msg::Resize(100, 12));
         keys(&mut m, before);
-        for &(gesture, y) in gestures {
-            let at = Position::new(20, y);
-            m.update(Msg::Mouse(Mouse { gesture, at, shift }));
-        }
+        gesture(&mut m, press);
         keys(&mut m, after);
-        assert_eq!(todo_of(dir.path()), "A\nB\nC\n", "{before} {shift}");
+        assert_eq!(todo_of(dir.path()), "A\nB\nC\n", "{before} {press:?}");
     }
     // So does one on keys a reading took the line from: no refusal is owed.
+    // A selection a reading ended is owed one until a new selection starts.
+    let (k, gone) = ("A +k\nB\nC\n", "C\nD\n");
+    let ab = "x 2026-09-29 A +k\nx 2026-09-29 B\nC\n";
     let cases = [
+        ("d", k, (3, 3, false), "A +k\nB\nx 2026-09-29 C\n"),
+        ("d", k, (1, 2, false), ab),
+        ("d", k, (2, 2, true), ab),
+        ("vj", gone, (1, 1, false), gone),
         (
-            false,
-            &[(down, 3), (Gesture::Up, 3)][..],
-            "A +k\nB\nx 2026-09-29 C\n",
-        ),
-        (
-            false,
-            &[(down, 1), (drag, 2), (Gesture::Up, 2)][..],
-            "x 2026-09-29 A +k\nx 2026-09-29 B\nC\n",
-        ),
-        (
-            true,
-            &[(down, 2), (Gesture::Up, 2)][..],
-            "x 2026-09-29 A +k\nx 2026-09-29 B\nC\n",
+            "vj",
+            gone,
+            (1, 2, false),
+            "x 2026-09-29 C\nx 2026-09-29 D\n",
         ),
     ];
-    for (shift, gestures, written) in cases {
+    for (typed, reading, press, written) in cases {
         let (dir, mut m) = workdir_model("A\nB\nC\n", alone());
         m.update(Msg::Resize(100, 12));
-        keys(&mut m, "d");
-        fs::write(dir.path().join("todo.txt"), "A +k\nB\nC\n")
+        keys(&mut m, typed);
+        fs::write(dir.path().join("todo.txt"), reading)
             .unwrap_or_else(|e| panic!("{e}"));
         reload(&mut m);
-        for &(gesture, y) in gestures {
-            let at = Position::new(20, y);
-            m.update(Msg::Mouse(Mouse { gesture, at, shift }));
-        }
+        gesture(&mut m, press);
         keys(&mut m, "x");
-        assert_eq!(todo_of(dir.path()), written);
+        assert_eq!(todo_of(dir.path()), written, "{typed} {press:?}");
     }
 }
 

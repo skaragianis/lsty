@@ -18,12 +18,12 @@ Task 006 +p
 Task 007 +p
 Task 008 +p
 Task 009 +p
-Task 010 +p
-Task 011 +p
-Task 012 +p
-Task 013 +p
-Task 014 +p
-Task 015 +p
+Task 010 +p id:t10
+Task 011 +p id:t11
+Task 012 +p id:t12
+Task 013 +p id:t13
+Task 014 +p id:t14
+Task 015 +p id:t15
 Task 016 +p
 Task 017 +p
 Task 018 +p
@@ -44,24 +44,24 @@ Task 017 +p
 Task 018 +p
 Task 019 +p
 Task 020 +p
-Task 011 +p
-Task 012 +p
-Task 013 +p
-Task 014 +p
-Task 015 +p
+Task 011 +p id:t11
+Task 012 +p id:t12
+Task 013 +p id:t13
+Task 014 +p id:t14
+Task 015 +p id:t15
 -- before --
 ┌[1]─"~/todo.txt"──────────────────────┐
-│ 10   Task 010 +p                     │
-│  1   Task 011 +p                     │
-│  2   Task 012 +p                     │
-│  3   Task 013 +p                     │
+│ 10   Task 010 +p                 t10 │
+│  1   Task 011 +p                 t11 │
+│  2   Task 012 +p                 t12 │
+│  3   Task 013 +p                 t13 │
 └──────────────────────────────────────┘
  V  sort(manual)         10|20│6  9.9.9
 -- after --
 ┌[1]─"~/todo.txt"──────────────────────┐
-│ 10   Task 016 +p                     │
-│  1   Task 017 +p                     │
-│  2   Task 018 +p                     │
-│  3   Task 019 +p                     │
+│  3   Task 018 +p                     │
+│  2   Task 019 +p                     │
+│  1   Task 020 +p                     │
+│ 15   Task 011 +p                 t11 │
 └──────────────────────────────────────┘
- V  sort(manual)         10|19│6  9.9.9
+ V  sort(manual)         15|19│5  9.9.9

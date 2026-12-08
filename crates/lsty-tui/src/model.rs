@@ -36,6 +36,7 @@ use crate::{
     output::Output,
     panel::Panel,
     picker::Picker,
+    press::opens_field,
     prompt::Kind as PromptKind,
     reldate::Today,
     rows::{self, Context, Inline, Row, Shows},
@@ -54,6 +55,21 @@ const NANOS_PER_MINUTE: i128 = 60_000_000_000;
 
 /// How long a message stays in the status line.
 pub(crate) const MESSAGE_LIFE: Duration = Duration::from_secs(2);
+
+/// What a reading took from under the person, which the next key that
+/// writes says instead of writing.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Lost {
+    #[default]
+    None,
+    /// The lines of the keys typed so far, of the selection or of the
+    /// range of an open command line: lost with those keys.
+    Keys,
+    /// The selection a reading ended, or the line of a field opened by
+    /// keys lost: lost through keys that write nothing, until an own write
+    /// or a new selection.
+    Seen,
+}
 
 /// What the window keys go back to.
 #[derive(Default)]
@@ -98,9 +114,8 @@ pub(crate) struct Model {
     /// followed from one reading to the next, not by row; `<C-o>` goes
     /// back through them.
     pub(crate) jumps: Vec<Place>,
-    /// A reading took the lines from under the keys typed so far, the
-    /// selection or the range of an open command line.
-    pub(crate) keys_lost: bool,
+    /// What a reading took from under the keys typed or the selection.
+    pub(crate) lost: Lost,
     pub(crate) top: usize,
     /// The task at the top of the list and the rows of it the list cuts at
     /// the top edge, until the next scroll. `keep_cut` drops it once the
@@ -235,7 +250,7 @@ impl Model {
             visual: None,
             last_visual: None,
             jumps: Vec::new(),
-            keys_lost: false,
+            lost: Lost::default(),
             top: 0,
             cut: (0, 0),
             width: 0,
@@ -510,19 +525,23 @@ impl Model {
         if matches!(outcome, Outcome::Pending) {
             return false;
         }
-        let lost = std::mem::take(&mut self.keys_lost);
-        self.keys_lost =
-            lost && (self.visual.is_some() || self.line.is_some());
-        lost
+        let lost = self.lost;
+        self.end_lost_keys();
+        lost != Lost::None
     }
 
     /// Does what the list does with a press; one that would write on lines
-    /// after keys were `lost` says the list changed instead.
+    /// after keys were `lost` says the list changed instead; one that opens
+    /// a field or prompt opens it, and its commit says so.
     fn list_keys(&mut self, outcome: Outcome, lost: bool) -> Vec<Cmd> {
         match outcome {
             Outcome::Matched { action, count }
                 if lost && self.writes_lost(action, count) =>
             {
+                if opens_field(action) {
+                    self.lost = Lost::Seen;
+                    return self.run(action, count);
+                }
                 self.say_changed();
                 Vec::new()
             }

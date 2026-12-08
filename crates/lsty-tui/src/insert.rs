@@ -18,7 +18,7 @@ use crate::{
     field::{Field, is_sep},
     grants::DEP,
     messages,
-    model::Model,
+    model::{Lost, Model},
     segments::{at_end, cleared, described, line_field},
     text::head,
     track::{Moves, Place, landed_at},
@@ -381,6 +381,12 @@ impl Model {
             return self.end_edit();
         }
         let text = draft.field.text().to_owned();
+        // A field opened after a reading took what the person saw says so
+        // at a commit that writes on a line: its own, or one it gives an id.
+        let lines = draft.bound() || !draft.live_grants(&text).is_empty();
+        if self.lost == Lost::Seen && lines {
+            return self.say_changed();
+        }
         match &draft.subject {
             Subject::Task { .. } => self.commit_old(&text),
             Subject::New { .. } => self.commit_new(&text),
