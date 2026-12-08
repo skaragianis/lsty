@@ -528,6 +528,43 @@ const COUNTED: &[Counted] = &[
         "2tu<C-r>",
         "redid: 1 was claimed by agent2; now yours; 2 started",
     ),
+    // A redo of a move, a delete or a count says the claim by the row the
+    // task is on now; an undo does not.
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
+        "jJu",
+        "undid: 2 moved back from 3",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
+        "jJu<C-r>",
+        "redid: 2 moved to 3; 3 is claimed by agent2",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
+        "jKu<C-r>",
+        "redid: 2 moved to 1; 1 is claimed by agent2",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
+        "jddu",
+        "undid: 2 deleted",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
+        "jddu<C-r>",
+        "redid: 2 deleted; 2 was claimed by agent2",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
+        "j2ddu<C-r>",
+        "redid: 2 deleted; 2 was claimed by agent2; 3 deleted",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
+        "jVjxu<C-r>",
+        "redid: 2 tasks changed; 2 was claimed by agent2",
+    ),
     // `.` repeats a block as it did, a message for each.
     (FIVE, "Vjxj.", "4 done: D; 5 done: E"),
     (CLAIMED, "Vjx", "2 tasks changed; 2 was claimed by agent1"),
