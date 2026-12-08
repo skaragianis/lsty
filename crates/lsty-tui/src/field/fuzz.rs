@@ -8,6 +8,7 @@ use std::ops::Range;
 use lsty_core::{
     keys::{Action, Mods, Named, Stroke},
     theme::Parts,
+    todotxt::Line,
     visible::visible,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -155,9 +156,21 @@ pub fn field_property(data: &[u8]) {
     } else {
         (Field::locked(&text, &[], 0, at), 0)
     };
-    let tokens = tokens(&field).into_iter().map(|r| text[r].to_owned());
+    let locked = tokens(&field);
+    if kind == Kind::Insert && setup & 4 != 0 {
+        // The first `id:` of the line, the appended one if no other.
+        let line = Line::parse(&text);
+        let id = line.tokens().find(|t| t.is_tag(b"id"));
+        let held = id.is_some_and(|t| {
+            let end = t.start + t.text.len();
+            locked.iter().any(|r| r.start <= t.start && end <= r.end)
+        });
+        assert!(held, "the first id is not a locked token: {text:?}");
+    }
+    let tokens: Vec<String> =
+        locked.into_iter().map(|r| text[r].to_owned()).collect();
     let mut run = Run {
-        tokens: tokens.collect(),
+        tokens,
         floor,
         trail: vec![format!("{text:?} w {w} at {at}")],
         field,
@@ -273,8 +286,8 @@ impl Run {
     /// token's edge nearer the cell clicked (the cells before it, or all
     /// of the cluster for a cell right of it, against those from it to
     /// the end; the start at a tie), on any row. Elsewhere it lands on
-    /// the rest of the row clicked nearest the cell, the cursor at a rest
-    /// covering the cluster after it.
+    /// the rest of the row clicked nearest the cell, the later of equals,
+    /// the cursor at a rest covering the cluster after it.
     fn click(&mut self, row: usize, col: usize) {
         let layout = self.field.layout(self.w);
         let (row, col) = (row % layout.rows, col % (self.w + 1));
@@ -313,7 +326,7 @@ impl Run {
             // covers at `p`, if `p` is on the row clicked.
             let end = all.last().map_or(0, |c| c.bytes.end);
             let off = |p: usize| {
-                let i = all.iter().position(|c| c.bytes.start == p);
+                let i = all.binary_search_by_key(&p, |c| c.bytes.start).ok();
                 let i = i.or_else(|| (p == end).then_some(all.len()))?;
                 let cell = layout.at[i];
                 let wide = all.get(i).map_or(1, |c| c.cells.max(1));
@@ -322,7 +335,6 @@ impl Run {
                     cell.col.saturating_sub(col) + col.saturating_sub(last);
                 (cell.row == row).then_some(off)
             };
-            // The later of equals, as the product takes it.
             let best = rests.iter().rev().filter_map(|&p| Some((off(p)?, p)));
             best.min_by_key(|b| b.0).is_some_and(|b| b.1 == at)
         };
@@ -516,7 +528,8 @@ impl Run {
     /// Rule 4: the field lays out the clusters of its text; the cursor
     /// stands as `cursor_holds` says; a row is no wider than the width
     /// unless it holds one cluster that is; the rows as drawn give the
-    /// text.
+    /// text: each row the clusters after those of the row above, none
+    /// left out and no row blank between.
     fn rows_hold(&self, layout: &Layout, all: &[Cluster<'_>]) {
         let field = &self.field;
         let trail = &self.trail;
@@ -527,9 +540,9 @@ impl Run {
         self.cursor_holds(layout, all);
         let shown_rows = field.lines(self.w, Parts::default());
         assert_eq!(shown_rows.len(), layout.rows, "rule 4 rows {trail:?}");
+        let mut on_rows = all.chunk_by(|a, b| a.row == b.row);
         for (row, spans) in shown_rows.iter().enumerate() {
-            let on: Vec<&Cluster<'_>> =
-                all.iter().filter(|c| c.row == row).collect();
+            let on = on_rows.next().unwrap_or_default();
             let seen: Vec<_> = on.iter().filter(|c| c.cells > 0).collect();
             let wide = matches!(seen.as_slice(), [one] if one.cells > self.w);
             let cells: usize = spans.iter().map(|s| drawn(&s.text)).sum();
@@ -543,6 +556,7 @@ impl Run {
                 "rule 4 text {row} {trail:?}"
             );
         }
+        assert!(on_rows.next().is_none(), "rule 4 undrawn {trail:?}");
     }
 
     /// Rule 4 for the cursor: it stands after the cells drawn before it
@@ -576,8 +590,13 @@ impl Run {
             let rest = all[k..].iter().take_while(|c| !c.space);
             rest.map(|c| c.cells).sum()
         };
-        for (k, pair) in all.windows(2).enumerate() {
-            let [prev, c] = pair else { continue };
+        // Whether this word is wider than a row and starts one.
+        let mut long = word(0) > self.w;
+        let pairs = all.iter().zip(all.iter().skip(1));
+        for (k, (prev, c)) in pairs.enumerate() {
+            if prev.space {
+                long = word(k + 1) > self.w && c.col == 0;
+            }
             let end = prev.col + prev.cells;
             if c.row == prev.row {
                 let late =
@@ -589,11 +608,6 @@ impl Run {
                 (_, true) => end < self.w,
                 (true, false) => end + word(k + 1) < self.w,
                 (false, false) => {
-                    let start = all[..k]
-                        .iter()
-                        .rposition(|c| c.space)
-                        .map_or(0, |i| i + 1);
-                    let long = word(start) > self.w && all[start].col == 0;
                     assert!(long, "rule 11 inside a word {k} {trail:?}");
                     end + c.cells <= self.w
                 }
@@ -675,8 +689,9 @@ fn longest<'a>(
 }
 
 /// Rules 9 and 10: each helper that cuts text to `w` cells keeps a run
-/// of whole clusters of its input, no wider than `w` unless one cluster
-/// is, and the longest such run; an ellipsis takes a cell of it.
+/// of whole clusters of its input, no wider than `w` (so none at all
+/// when the first is wider), and the longest such run; an ellipsis takes
+/// a cell of it.
 fn cuts_hold(parts: &[String], w: usize) {
     let text = parts.concat();
     let s = text.as_str();
