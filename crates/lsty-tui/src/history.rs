@@ -9,7 +9,7 @@ use std::{
 
 use jiff::Timestamp;
 use lsty_core::{
-    errs::{self, Code, Error, Msg, Nr, Source},
+    errs::{self, Code, Msg, Nr, Source},
     keys::{Action, Outcome},
     lineid,
     list::Snapshot,
@@ -196,23 +196,19 @@ impl Again {
 }
 
 impl Model {
-    /// `undo`: puts back the last action of the session.
-    pub(crate) fn undo_last(&mut self) {
-        if self.kept.is_some() {
+    /// `undo` or `redo`. Tells whether it met a busy lock.
+    pub(crate) fn step(&mut self, way: Way) -> bool {
+        if way == Way::Undo && self.kept.is_some() {
             self.restore_draft();
-            return;
+            return false;
         }
-        self.rewind(Way::Undo);
-    }
-
-    /// `redo`: does the last undone action again.
-    pub(crate) fn redo_last(&mut self) {
-        self.rewind(Way::Redo);
+        self.rewind(way)
     }
 
     /// Applies the top step of one stack and moves it to the other. A
-    /// step that is refused is dropped; one that met a busy lock stays.
-    fn rewind(&mut self, way: Way) {
+    /// step that is refused is dropped; one that met a busy lock stays,
+    /// which is what it tells.
+    fn rewind(&mut self, way: Way) -> bool {
         let stack = match way {
             Way::Undo => &self.hist.undo,
             Way::Redo => &self.hist.redo,
@@ -220,7 +216,7 @@ impl Model {
         // A step whose lines changed is refused by the write, which drops it.
         let Some(top) = stack.last() else {
             self.refused(way.action(), 1);
-            return;
+            return false;
         };
         let result = self.attempt(|env| match way {
             Way::Undo => ops::undo(env, &top.rec),
@@ -229,15 +225,17 @@ impl Model {
         match result {
             Ok((outcome, clock)) => {
                 let Some(step) = self.hist.stack(way).pop() else {
-                    return;
+                    return false;
                 };
                 self.rewound(outcome, clock, way, step);
+                false
             }
             Err(e) => {
                 if e.code() == Code::ExpectMismatch {
                     self.hist.stack(way).pop();
                 }
                 self.fail(&e);
+                e.code() == Code::LockTimeout
             }
         }
     }
@@ -337,7 +335,7 @@ impl Model {
             .as_ref()
             .is_err_and(|e| e.code() == Code::ExpectMismatch)
         {
-            self.fail(&Error::new(Code::ExpectMismatch, ops::LIST_CHANGED));
+            self.say_changed();
             return false;
         }
         if self.settle(result).is_none() {

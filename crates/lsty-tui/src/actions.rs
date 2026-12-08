@@ -271,7 +271,7 @@ impl Model {
             then(self);
             let said = self.rendered(&msgs, &was);
             self.message.put(join(&said));
-            self.live.no_op = Some((msgs, said.join("; ")));
+            self.live.no_op = Some((msgs, self.message.count()));
             return said;
         }
         let touched = touched(&outcome);
@@ -339,10 +339,10 @@ impl Model {
     /// Names the tasks of a message of a write that changed nothing by the
     /// rows left once the rows kept in sight went, if it still shows.
     pub(crate) fn rename_no_op(&mut self) {
-        let Some((msgs, said)) = self.live.no_op.take() else {
+        let Some((msgs, count)) = self.live.no_op.take() else {
             return;
         };
-        if self.message.text() == Some(said.as_str()) {
+        if self.message.count() == count {
             let said = self.rendered(&msgs, &self.lines());
             self.message.edit(|_| said.join("; "));
         }
@@ -418,7 +418,7 @@ impl Model {
             }
             Refusal::DueToday => messages::ALREADY_DUE_TODAY.to_owned(),
             Refusal::SomeDone => messages::SOME_DONE.to_owned(),
-            Refusal::Changed => ops::LIST_CHANGED.to_owned(),
+            Refusal::Changed => return self.look_again(ops::LIST_CHANGED),
         };
         if matches!(why, Refusal::Sorted | Refusal::Says(_)) {
             self.warn(text);
@@ -433,6 +433,13 @@ impl Model {
         self.message.say(text);
     }
 
+    /// Shows that the list changed under what was under way, in the error
+    /// style, in the words `said`.
+    pub(crate) fn look_again(&mut self, said: &str) {
+        self.message.tone = Tone::Alert;
+        self.message.look_again(said.to_owned());
+    }
+
     /// Shows a warning, or a refusal that is no error.
     pub(crate) fn warn(&mut self, text: String) {
         self.message.tone = Tone::Warning;
@@ -440,7 +447,8 @@ impl Model {
     }
 
     /// Shows why an operation did not run; one refused on lines that
-    /// changed also ends a selection.
+    /// changed also ends a selection, and one that says so asks to look
+    /// again.
     pub(crate) fn fail(&mut self, e: &errs::Error) {
         if e.code() == Code::ExpectMismatch {
             self.exit_visual();
@@ -455,7 +463,11 @@ impl Model {
         } else {
             e.message().to_owned()
         };
-        self.alert(text);
+        if text == ops::LIST_CHANGED {
+            self.look_again(&text);
+        } else {
+            self.alert(text);
+        }
     }
 
     /// `fail`, followed by what to do about it when the error says.

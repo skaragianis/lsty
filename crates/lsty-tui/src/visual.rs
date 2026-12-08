@@ -138,7 +138,7 @@ impl Model {
     pub(crate) fn say_changed(&mut self) {
         self.exit_visual();
         self.lost = Lost::None;
-        self.alert(ops::LIST_CHANGED.to_owned());
+        self.look_again(ops::LIST_CHANGED);
     }
 
     /// Ends a loss of the keys typed with them, unless what holds them (a
@@ -229,7 +229,7 @@ impl Model {
         if run(self) {
             return true;
         }
-        if self.message.text() == Some(ops::LIST_CHANGED) {
+        if self.message.looks() {
             self.cursor = ends.1;
         } else {
             let landing = Landing::of(&old, &self.snap);

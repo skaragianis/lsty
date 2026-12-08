@@ -10,7 +10,6 @@ use lsty_core::{
     keys::{Action, Category, Fed, Matcher, Mode, Mods, Outcome, Stroke},
     list::{Params, Snapshot, SortField},
     lock::Cancel,
-    ops,
     theme::{Parts, Theme},
     todotxt::File,
 };
@@ -25,7 +24,7 @@ use crate::{
     filters::Refilter,
     focus::{Focus, Keys, WindowOnly},
     hints,
-    history::{Again, History},
+    history::{Again, History, Way},
     insert::Draft,
     layout::shown_detail,
     line::Line,
@@ -374,7 +373,7 @@ impl Model {
     /// Tells whether a row left.
     pub(crate) fn release_sticky(&mut self) -> bool {
         // A press that says to look again leaves its row as it found it.
-        let looks = self.message.text() == Some(ops::LIST_CHANGED);
+        let looks = self.message.looks();
         !self.pointer.pressed()
             && self.leave_sticky(self.cursor_place().filter(|_| looks))
     }
@@ -622,8 +621,8 @@ impl Model {
             Action::OpenLink => return self.open_key(count),
             Action::NextLink | Action::PrevLink => self.tab_link(action),
             Action::Help => self.open_help(""),
-            Action::Undo => self.undo_last(),
-            Action::Redo => self.redo_last(),
+            Action::Undo => _ = self.step(Way::Undo),
+            Action::Redo => _ = self.step(Way::Redo),
             Action::Repeat => return self.repeat(count),
             _ => {}
         }
