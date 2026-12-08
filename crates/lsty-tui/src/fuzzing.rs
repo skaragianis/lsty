@@ -1044,6 +1044,10 @@ struct Claim<'a> {
     at: Option<(usize, usize)>,
     /// The note is of a claim kept, not ended or taken over.
     kept: bool,
+    /// The key deleted or cut the task, and so wrote its note by the row it
+    /// had in the list it read: the list shown before a plain key or a
+    /// redo, which runs the key again. An undo names it as the earlier key
+    /// did, so it is not this.
     gone: bool,
     /// The body says the task left its line, as a key or as an undo or redo.
     left: bool,
@@ -1062,8 +1066,9 @@ impl<'a> Claim<'a> {
         let deleted = deleted(Some(body)).iter().any(|d| d == n);
         let left = row.is_some()
             && (deleted || archived(body).iter().any(|a| a == n));
-        let gone =
-            press.way.is_none() && (press.cut || deleted) && row.is_some();
+        let gone = press.way != Some(Action::Undo)
+            && (press.cut || deleted)
+            && row.is_some();
         Some(Self {
             holder,
             row,
