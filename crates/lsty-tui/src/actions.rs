@@ -334,7 +334,7 @@ impl Model {
         if let Some((said, tail)) = self.live.refused.take() {
             self.release_sticky();
             let text = self.rendered(&[said], &self.lines());
-            self.message.edit(|_| format!("{}{tail}", text[0]));
+            self.message.edit(|_| format!("{}{tail}", text.concat()));
         }
     }
 
@@ -373,9 +373,9 @@ impl Model {
             place => row(name.source, place)
                 .map_or_else(|| unshown(name), usize::to_string),
         };
-        let text = |msg: &Msg| errs::lossy(&msg.render(name));
+        let text = |msg: &Msg| worth_saying(msg, &name);
         msgs.iter()
-            .map(|msg| match moved(msg) {
+            .filter_map(|msg| match moved(msg) {
                 Some(Moved {
                     from: (source, place),
                     to,
@@ -632,6 +632,22 @@ fn named(tasks: &[Chosen], one: fn(&str) -> String, many: &str) -> String {
     match tasks {
         [task] => one(&task.name),
         _ => many.to_owned(),
+    }
+}
+
+/// The message with names written by `name`, or none if it only says that a
+/// task is the id it was named by.
+fn worth_saying(
+    msg: &Msg,
+    name: &impl Fn(&errs::Name) -> String,
+) -> Option<String> {
+    match msg.parts() {
+        [Part::Name(n), Part::Text(t)]
+            if t == format!(" is {}", name(n)).as_bytes() =>
+        {
+            None
+        }
+        _ => Some(errs::lossy(&msg.render(name))),
     }
 }
 

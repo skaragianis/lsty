@@ -26,7 +26,7 @@ x 2026-09-01 Old task +work
 │ [ ] Done    ││ state     todo                                                                    │
 │ [ ] Later   ││ …                                                                                 │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 doing  1 done: Call client; hidden by current filters in 2 seconds or at the n
+ N  sort(manual)  ▶ 1 doing  1 done: Call client; hides at the next key or in 2 seconds        2|5
 -- left --
 ┌[3]─Projects─┐┌[1]─"~/todo.txt"───────────────────────────────────────────────────────────────────┐
 │ +home    0/1││  1   (B) Send Invoice +work.acme @email                       2d late             │

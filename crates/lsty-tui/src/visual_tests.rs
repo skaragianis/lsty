@@ -870,8 +870,8 @@ const RANGED: &[Ranged] = &[
     Ranged {
         list: "A\nx B\nC\nx D\n",
         says: Some(
-            "archived 2 tasks to done.txt; 1 task not done; hidden by current \
-                 filters in 2 seconds or at the next key",
+            "archived 2 tasks to done.txt; 1 task not done; hides at the next \
+                 key or in 2 seconds",
         ),
         ..ran("jvjj:arch<CR>", "A\n\nC\n\n")
     },

@@ -313,7 +313,7 @@ impl Model {
         }
         let input = msg.is_input();
         let said = self.message.count();
-        let typing = input && self.before_input();
+        let typing = input && self.before_input(msg.scrolls());
         self.unseen |= msg.changes_the_list();
         if matches!(msg, Msg::Key(_)) {
             self.pointer.let_go();
@@ -338,10 +338,15 @@ impl Model {
     /// What comes before a key or a gesture acts. What is typed into a field
     /// or a line reads the new day; a key on the list reads the rows as drawn,
     /// and the new day follows it. Tells which it was.
-    fn before_input(&mut self) -> bool {
+    fn before_input(&mut self, wheel: bool) -> bool {
         let typing = self.edit.is_some() || self.line.is_some();
         if typing {
             self.catch_up_day();
+        }
+        // Anything done in an open field but a turn of the wheel takes the
+        // message down, as a key does, and the rows it kept with it.
+        if self.edit.is_some() && !wheel {
+            self.clear_message();
         }
         self.sticky.age();
         typing

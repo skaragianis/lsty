@@ -12,6 +12,7 @@ use lsty_core::{
 };
 
 use crate::{
+    insert::Draft,
     line::{Line, LineKind},
     messages,
     model::Model,
@@ -186,11 +187,7 @@ impl Model {
         if self.visual.is_none()
             && touched.iter().any(|t| stuck.contains(&t.now))
         {
-            self.note(if self.new_field() {
-                messages::STICKY_IN_FIELD
-            } else {
-                messages::STICKY
-            });
+            self.note(messages::STICKY);
         }
     }
 
@@ -225,7 +222,7 @@ impl Model {
         let typing = self.matchers.get(&self.key_mode());
         typing.is_some_and(Matcher::waits)
             || self.visual.is_some()
-            || self.edit.is_some()
+            || self.edit.as_ref().is_some_and(Draft::replacing)
             || matches!(
                 self.line,
                 Some(Line {

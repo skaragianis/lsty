@@ -29,7 +29,7 @@ C +work @phone
 │ [x] Done    ││                                                                                   │
 │ [ ] Later   ││                                                                                   │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- I  sort(manual)  2 added as id:t001: Call; hidden when this field closes            3|4│1|6  9.9.9
+ I  sort(manual)  2 added as id:t001: Call; hides at the next key or in 2 seconds    3|4│1|6  9.9.9
 -- a-cursor --
 ├[4]─Contexts─┤│  3  +work                                                                         │
                     ^

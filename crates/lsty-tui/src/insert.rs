@@ -525,7 +525,9 @@ impl Model {
             return;
         }
         let at = draft.place();
-        if let Some(place) = at.filter(|&p| self.row_at(p).is_none()) {
+        if let Some(place) =
+            at.filter(|&p| draft.replacing() && self.row_at(p).is_none())
+        {
             self.sticky.hold(place);
             self.rebuild();
         }
