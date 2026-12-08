@@ -1,0 +1,25 @@
+size 140 8
+start
+keys :
+type do done:2,1
+keys <CR>
+frame did
+-- config.toml --
+show_sidebar = false
+show_detail = false
+auto_archive = true
+-- todo.txt --
+A id:a
+B
+-- done.txt --
+x 2026-09-01 Z
+x 2026-12-01 A id:a
+-- did --
+┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  1 ✓ A                                                                                                                       filtered  a │
+│  2   B                                                                                                                                   │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  done:2 is already done; 1 done: A; archived to done.txt; finished an interrupted move of id:a; hides at the next key or in

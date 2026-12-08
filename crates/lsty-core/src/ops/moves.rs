@@ -49,9 +49,9 @@ impl Tx {
 
     /// Makes `now` the line the operation is about in place of `old`.
     pub(super) fn retarget(&mut self, old: LineRef, now: LineRef) {
-        match self.primary.iter().rposition(|r| *r == old) {
-            Some(at) => self.primary[at] = now,
-            None => self.primary.push(now),
+        match self.primary.iter().rposition(|p| p.line == old) {
+            Some(at) => self.primary[at].line = now,
+            None => self.push_primary(now),
         }
     }
 

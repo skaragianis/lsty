@@ -103,7 +103,7 @@ impl Tx {
     /// tokens closes: the task, then the tasks around back to it.
     fn loop_of(&self, after: &Snapshot, row: &DepRow) -> Option<Vec<TaskId>> {
         let line = self.file(row.at.source).line_ref(row.at.index);
-        let found = self.tasks_after(after, &[line]);
+        let found = self.tasks_after(after, [line]);
         let id = *found.first()?;
         let task = after.task(id)?;
         for &pre in task.blockers() {

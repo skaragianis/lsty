@@ -94,7 +94,7 @@ pub(super) fn finish_restore(
     kept: TaskId,
 ) -> Result<()> {
     let (old, now) = (tx.line_ref(left)?, tx.line_ref(kept)?);
-    if tx.primary.contains(&old) {
+    if tx.primary.iter().any(|p| p.line == old) {
         tx.retarget(old, now);
         tx.file_mut(now.source).rows_mut()[now.index].origin = Some(left);
     }

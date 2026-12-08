@@ -225,9 +225,10 @@ impl Sealed {
         let Self { mut tx, todo, done } = self;
         let after = tx.snapshot_after(env);
         let no_op = !todo.changed && !done.changed;
-        let tasks = tx.tasks_after(&after, &tx.primary);
-        let spawned = sorted(tx.tasks_after(&after, &tx.spawned));
-        let changed = sorted(tx.tasks_after(&after, &tx.side));
+        let tasks = tx.tasks_after(&after, tx.primary.iter().map(|p| p.line));
+        let spawned =
+            sorted(tx.tasks_after(&after, tx.spawned.iter().copied()));
+        let changed = sorted(tx.tasks_after(&after, tx.side.iter().copied()));
         let touched = [&tasks, &spawned, &changed]
             .into_iter()
             .flatten()
@@ -268,11 +269,11 @@ impl Tx {
     pub(super) fn tasks_after(
         &self,
         after: &Snapshot,
-        refs: &[LineRef],
+        refs: impl IntoIterator<Item = LineRef>,
     ) -> Vec<TaskId> {
         let todo = self.todo.positions();
         let done = self.done.positions();
-        refs.iter()
+        refs.into_iter()
             .filter_map(|r| {
                 let at = r.source.pick(&todo, &done);
                 let at = at.get(r.index).copied().flatten()?;
@@ -298,21 +299,20 @@ impl Tx {
             let Some((source, index)) = name.row.take() else {
                 continue;
             };
-            let gone =
-                self.file(source).rows().get(index).is_none_or(Row::is_gone);
+            let row = self.file(source).rows().get(index);
+            // A name read at a row a move reused is of the task it was, no
+            // longer the id the row has: it keeps its read line alone.
+            let reused = row.is_some_and(Row::replaced)
+                && matches!(name.place, Some(Place::Read(_)));
+            if reused {
+                name.id = None;
+            }
+            let gone = row.is_none_or(|r| r.is_gone() || reused);
             let at = source.pick(&todo, &done).get(index).copied().flatten();
             if let (false, Some(nr)) = (gone, at.and_then(Nr::from_index)) {
                 name.place = Some(Place::Written(nr));
             }
         }
-    }
-
-    /// The tasks the primary lines were when read.
-    fn tasks_before(&self) -> Vec<TaskId> {
-        self.primary
-            .iter()
-            .filter_map(|r| self.file(r.source).rows().get(r.index)?.was())
-            .collect()
     }
 
     /// Whether a line that was read, and is not primary, has another
@@ -322,8 +322,8 @@ impl Tx {
             let skip: HashSet<usize> = self
                 .primary
                 .iter()
-                .filter(|r| r.source == source)
-                .map(|r| r.index)
+                .filter(|p| p.line.source == source)
+                .map(|p| p.line.index)
                 .collect();
             self.file(source).shifted(&skip)
         })
@@ -345,7 +345,11 @@ impl Tx {
                 })
                 .map(move |(index, _)| LineRef { source, index })
             });
-        self.primary.iter().copied().chain(of_tasks).collect()
+        self.primary
+            .iter()
+            .map(|p| p.line)
+            .chain(of_tasks)
+            .collect()
     }
 
     fn undo(

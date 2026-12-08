@@ -15,7 +15,7 @@ fn set_text(dir: &Dir, raw: &str) -> Result<()> {
             .task_id();
         tx.set(task, raw, Path::Text);
         let line = tx.line_ref(task).expect("line");
-        tx.primary.push(line);
+        tx.push_primary(line);
         Ok(())
     })
     .map(drop)
