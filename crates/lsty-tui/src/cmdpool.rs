@@ -4,7 +4,7 @@
 use std::{borrow::Cow, ops::Range};
 
 use lsty_cli::{inline_names, inline_options};
-use lsty_core::{case::lower, list::SortField, query::split_sigil, theme};
+use lsty_core::{list::SortField, query::split_sigil, theme};
 
 use crate::{
     cmdline::{full_name, own_names},
@@ -32,7 +32,6 @@ impl Model {
         let Ok(command) = full_name(first) else {
             return Cow::default();
         };
-        let command = lower(&command);
         if word.starts_with("--") {
             inline_options(&command).into()
         } else if let Some((kind, _)) = split_sigil(word) {
@@ -89,7 +88,7 @@ pub(crate) fn filter_span(field: &Field, skip: Stop) -> Option<Range<Stop>> {
         end: to,
     } = field.word_span_after(skip);
     let given = split_words(&field.slice(skip..from))?;
-    let command = lower(&full_name(given.first()?).ok()?);
+    let command = full_name(given.first()?).ok()?;
     if !inline_options(&command).iter().any(|o| o == "--filter") {
         return None;
     }

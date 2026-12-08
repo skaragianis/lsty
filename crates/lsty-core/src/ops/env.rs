@@ -93,6 +93,16 @@ impl Toggle {
     }
 }
 
+/// What `do` and `wontdo` make of an open line of the done file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Unmarked {
+    /// Complete it, as a call that names it does.
+    #[default]
+    Complete,
+    /// Pass it over, as a press on tasks does.
+    PassOver,
+}
+
 /// Everything an operation reads from outside the list: the files, the
 /// configuration, the clock and how to wait for the lock.
 #[derive(Clone)]
@@ -131,6 +141,8 @@ pub struct Env<'a> {
     /// writes nothing: what it would say of the list on screen. Without
     /// `aim` it reads under the lock; it never writes.
     pub dry: bool,
+    /// What `do` and `wontdo` make of an open line of the done file.
+    pub unmarked: Unmarked,
     /// Where a refusal leaves the lists it read under the lock, so that
     /// the caller can show them and name its tasks by them.
     pub read_back: Option<&'a Cell<Option<Snapshot>>>,
@@ -180,6 +192,7 @@ impl<'a> Env<'a> {
             aim: None,
             aimed: &[],
             dry: false,
+            unmarked: Unmarked::Complete,
             read_back: None,
         }
     }

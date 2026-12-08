@@ -8,8 +8,10 @@ use lsty_core::{
     dates::Clock,
     errs::{self, Code, Msg, Nr, Part, Source},
     keys::Action,
-    list::{Claim, Snapshot, State, TaskId},
-    ops::{self, ClaimOpts, DoOpts, Env, Outcome, Pass, PriPair, Target},
+    list::{Claim, Snapshot, TaskId},
+    ops::{
+        self, ClaimOpts, DoOpts, Env, Outcome, Pass, PriPair, Target, Unmarked,
+    },
     todotxt::Priority,
 };
 
@@ -27,8 +29,6 @@ use crate::{
 pub(crate) struct Chosen {
     source: Source,
     nr: Nr,
-    /// Whether it is a line of the done file without the done mark.
-    unmarked: bool,
     name: String,
     priority: Option<Priority>,
 }
@@ -91,17 +91,17 @@ impl Model {
             .filter(|_| selected)
             .map(Chosen::target)
             .collect();
-        let (over, run) = unmarked_apart(command, tasks);
         let mut left = Left::default();
         let result = self.attempt(|env| {
             let env = Env {
                 aimed: &aimed,
                 dry: !passes,
+                unmarked: Unmarked::PassOver,
                 ..env.clone()
             };
-            let mut outcome = self.perform(&env, command, &run)?;
+            let mut outcome = self.perform(&env, command, tasks)?;
             if passes {
-                left = Left::of(&mut outcome, over);
+                left = Left::of(&mut outcome);
             }
             if selected {
                 summarize(&mut outcome, tasks.len());
@@ -138,7 +138,12 @@ impl Model {
     /// Adds `tail`, the count of the tasks that were already as asked, to
     /// the message of a write, whose lines `head` takes the place of when
     /// there is one.
-    fn reword(&mut self, said: &[String], head: Option<String>, tail: &str) {
+    pub(crate) fn reword(
+        &mut self,
+        said: &[String],
+        head: Option<String>,
+        tail: &str,
+    ) {
         // Passed over, every task: the count is all there is to say.
         if said.is_empty() {
             return self.message.say(tail.to_owned());
@@ -172,7 +177,6 @@ impl Model {
                 Some(Chosen {
                     source: task.source(),
                     nr: task.nr(),
-                    unmarked: task.state() == State::Done && !line.is_done(),
                     name: messages::name_of(line),
                     priority: line.effective_priority(),
                 })
@@ -472,22 +476,12 @@ impl Model {
     }
 }
 
-/// How many of `tasks` a completion passes over, and the rest: the core
-/// completes a done-file line that carries no mark when a call names it,
-/// and a press leaves it be.
-fn unmarked_apart(command: Command, tasks: &[Chosen]) -> (usize, Vec<Chosen>) {
-    let ends = matches!(command, Command::Do | Command::Wontdo);
-    let (over, run): (Vec<_>, Vec<_>) =
-        tasks.iter().cloned().partition(|t| ends && t.unmarked);
-    (over.len(), run)
-}
-
 /// What a press left of the tasks the core passed over, and of those it
 /// changed.
 #[derive(Default)]
-struct Left {
+pub(crate) struct Left {
     /// Why each task was passed over.
-    why: Vec<Pass>,
+    pub(crate) why: Vec<Pass>,
     /// How many tasks it changed.
     changed: usize,
     /// Whether none of those was an agent's: taking a claim over has one
@@ -497,9 +491,8 @@ struct Left {
 
 impl Left {
     /// Takes the passes out of `outcome`.
-    fn of(outcome: &mut Outcome, over: usize) -> Self {
-        let mut why = outcome.take_passes();
-        why.extend(std::iter::repeat_n(Pass::AlreadyDone, over));
+    pub(crate) fn of(outcome: &mut Outcome) -> Self {
+        let why = outcome.take_passes();
         let read = outcome.read();
         let tasks = || outcome.before().iter().filter_map(|id| read.task(*id));
         Self {
@@ -510,7 +503,7 @@ impl Left {
     }
 
     /// The count of the tasks passed over, for each reason.
-    fn tail(&self) -> String {
+    pub(crate) fn tail(&self) -> String {
         let mut why = self.why.clone();
         why.sort();
         let part = |run: &[Pass]| {

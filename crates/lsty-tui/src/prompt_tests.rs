@@ -320,7 +320,16 @@ const COUNTED: &[Counted] = &[
     ),
     // A command over a range counts the same way: the tasks of the outcome
     // are the selected ones, changed or not; typed ones are refused.
-    (HALF_DONE, "Vj:do<CR>", "1 task changed; 1 task unchanged"),
+    (
+        HALF_DONE,
+        "Vj:do<CR>",
+        "1 task changed; 1 task already done",
+    ),
+    (
+        "A\nx 2026-09-29 B wontdo:true\n",
+        "Vj:wontdo<CR>",
+        "1 task changed; 1 task already won't do",
+    ),
     (
         ALL_DONE,
         "Vj:do<CR>",
@@ -333,6 +342,23 @@ const COUNTED: &[Counted] = &[
     ),
     // An unmarked line of the done file is passed over, not completed.
     ("A\n|B\n", "Vjx", "1 task changed; 1 task already done"),
+    (
+        "A\n|B\n",
+        "Vj:do<CR>",
+        "1 task changed; 1 task already done",
+    ),
+    (
+        "A\n|B\n",
+        "Vj:wontdo<CR>",
+        "1 task changed; 1 task already done",
+    ),
+    // Every task passed over: the line says what its key says (the refusal
+    // rows are in `a_refused_key_says_what_it_always_said`).
+    (
+        ALL_DONE,
+        "Vj:Wontdo<CR>",
+        "all are done \u{2014} x reopens them",
+    ),
     // A task passed over has no claim note, in the press or the history.
     (DUE_CLAIMED, "2gD", "1 task due today; 1 task already due"),
     (DUE_CLAIMED, "2gDu<C-r>", "redid: 2 due 2026-09-29"),
@@ -349,7 +375,7 @@ const COUNTED: &[Counted] = &[
     (
         "A due:2026-10-01 rec:1d\nx 2026-09-29 B\nC\n",
         "Vj:do<CR>",
-        "1 task changed; 1 task unchanged",
+        "1 task changed; 1 task already done",
     ),
     // Back from the done file is a change.
     // The note of the screen stays after the count.
@@ -480,6 +506,11 @@ const COUNTED: &[Counted] = &[
     (
         "A due:2026-09-29\nB\n",
         "VjgD",
+        "1 task changed; 1 task already due",
+    ),
+    (
+        "A due:2026-09-29\nB\n",
+        "Vj:due 2026-09-29<CR>",
         "1 task changed; 1 task already due",
     ),
     // Changing none, they say why, and so does `.`.
