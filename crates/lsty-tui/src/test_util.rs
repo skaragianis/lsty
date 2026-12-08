@@ -227,6 +227,16 @@ pub(crate) fn started(deps: Deps) -> Model {
     started_from(start(&deps.cwd), deps)
 }
 
+/// A model of the folder `dir` that shows the list alone.
+pub(crate) fn model_of(dir: &Path) -> Model {
+    model_with(dir, alone())
+}
+
+/// A model of the folder `dir` run with `config`.
+pub(crate) fn model_with(dir: &Path, config: Config) -> Model {
+    started(deps(dir, config))
+}
+
 /// A model started from `start`, of 80 by 24 cells.
 pub(crate) fn started_from(start: Start, deps: Deps) -> Model {
     let mut model =

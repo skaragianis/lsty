@@ -13,10 +13,13 @@ use crate::{
     model::Model,
     msg::Msg,
     test_util::{
-        alone, click, deps, expiry, keys, load_of, press, reload, screen,
-        settled, started, todo_of, workdir, workdir_model,
+        alone, click, expiry, keys, load_of, model_with, press, reload,
+        screen, settled, todo_of, workdir, workdir_model,
     },
 };
+
+/// What a list shows once its done tasks are hidden too.
+const DONE_TOO: [Hidden; 3] = [Hidden::Later, Hidden::Archive, Hidden::Done];
 
 fn config(hidden: &[Hidden]) -> Config {
     Config {
@@ -25,8 +28,14 @@ fn config(hidden: &[Hidden]) -> Config {
     }
 }
 
-fn model_of(dir: &Path, config: Config) -> Model {
-    started(deps(dir, config))
+/// A model of the folder that shows the list alone.
+fn model_of(dir: &Path) -> Model {
+    model_with(dir, alone())
+}
+
+/// A model of the folder that hides what `hidden` names.
+fn hiding(dir: &Path, hidden: &[Hidden]) -> Model {
+    model_with(dir, config(hidden))
 }
 
 /// The text of each row of the list, with `*` after a sticky one.
@@ -76,7 +85,7 @@ const MOVES: [Move; 8] = [
 fn j_and_k_move_the_task_and_the_cursor_follows() {
     for (name, todo, keys, want, cursor) in MOVES {
         let dir = workdir(todo);
-        let mut model = model_of(dir.path(), alone());
+        let mut model = model_of(dir.path());
         press(&mut model, keys);
         assert_eq!(todo_of(dir.path()), want, "{name}");
         assert_eq!(model.cursor, cursor, "{name}");
@@ -87,7 +96,7 @@ fn j_and_k_move_the_task_and_the_cursor_follows() {
 #[test]
 fn a_count_move_is_one_write() {
     let dir = workdir("A\nB\nC\nD\n");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     press(&mut model, "2J");
     assert_eq!(model.hist.undo.len(), 1);
 }
@@ -96,7 +105,7 @@ fn a_count_move_is_one_write() {
 #[test]
 fn a_move_that_cannot_go_writes_nothing() {
     let dir = workdir("A\nB\n");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     let before = modified(dir.path());
     keys(&mut model, "KjJ");
     assert_eq!(modified(dir.path()), before);
@@ -105,7 +114,7 @@ fn a_move_that_cannot_go_writes_nothing() {
     // Past an identical line it is lit, and the core says why, as an alert
     // that leaves what `.` repeats alone.
     let dir = workdir("A\nA\nB\n");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     let before = modified(dir.path());
     keys(&mut model, "J");
     assert_eq!(modified(dir.path()), before);
@@ -117,7 +126,7 @@ fn a_move_that_cannot_go_writes_nothing() {
 #[test]
 fn moving_in_a_list_without_a_file_creates_none() {
     let dir = workdir("");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     keys(&mut model, "JK");
     assert!(!dir.path().join("todo.txt").exists());
 }
@@ -134,7 +143,7 @@ fn hidden_tasks_are_not_passed() {
         }],
         ..alone()
     };
-    let mut model = model_of(dir.path(), config);
+    let mut model = model_with(dir.path(), config);
     press(&mut model, "J");
     assert_eq!(todo_of(dir.path()), "H1\nH2\nB +x\nA +x\nC +x\n");
 }
@@ -144,7 +153,7 @@ fn hidden_tasks_are_not_passed() {
 fn moving_a_claimed_task_warns() {
     let todo = "A started:2026-09-29T0800Z owner:agent1\nB\n";
     let dir = workdir(todo);
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     press(&mut model, "J");
     assert_eq!(
         todo_of(dir.path()),
@@ -160,7 +169,7 @@ fn archive_rows_are_not_moved_or_passed() {
     let dir = workdir("A\nB\n");
     fs::write(dir.path().join("done.txt"), "x 2026-09-01 Old\n")
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut model = model_of(dir.path(), config(&[]));
+    let mut model = hiding(dir.path(), &[]);
     press(&mut model, "jJ");
     assert_eq!(todo_of(dir.path()), "A\nB\n");
     assert!(model.message.text().is_none());
@@ -178,7 +187,7 @@ fn archive_rows_are_not_moved_or_passed() {
 #[test]
 fn a_sorted_view_refuses_to_move() {
     let dir = workdir("A\n(A) B\n");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     let before = modified(dir.path());
     press(&mut model, "sJ");
     assert_eq!(
@@ -207,7 +216,7 @@ const CYCLE: [(SortField, &str); 5] = [
 #[test]
 fn s_cycles_the_orders_without_writing() {
     let dir = workdir("A\n(A) B\n");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     let before = modified(dir.path());
     assert_eq!(model.sort.name(), "manual");
     for (field, name) in CYCLE {
@@ -220,7 +229,7 @@ fn s_cycles_the_orders_without_writing() {
         sort: SortField::Due,
         ..alone()
     };
-    let mut model = model_of(dir.path(), due);
+    let mut model = model_with(dir.path(), due);
     assert_eq!(model.sort, SortField::Due);
     press(&mut model, "s");
     assert_eq!(model.sort, SortField::Created);
@@ -230,7 +239,7 @@ fn s_cycles_the_orders_without_writing() {
 #[test]
 fn the_cursor_stays_on_its_task_when_the_sort_changes() {
     let dir = workdir("A\nB\n(A) C\n");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     press(&mut model, "jj");
     assert_eq!(rows_of(&model)[model.cursor], "(A) C");
     press(&mut model, "s");
@@ -245,7 +254,7 @@ fn archive_rows_stay_last_in_every_sort_but_done() {
     let dir = workdir("B\n(A) A\n");
     fs::write(dir.path().join("done.txt"), "x 2026-09-01 (A) Old\n")
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut model = model_of(dir.path(), config(&[]));
+    let mut model = hiding(dir.path(), &[]);
     for _ in CYCLE {
         press(&mut model, "s");
         let row = if model.sort == SortField::Done {
@@ -262,11 +271,10 @@ fn archive_rows_stay_last_in_every_sort_but_done() {
 /// and one archived whose text reads as done: the rows, the file, and the
 /// cursor on the row that is held, if the last is.
 fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
     let dir = workdir("A\nB\nC\n");
     fs::write(dir.path().join("done.txt"), RESTORED)
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "Gx");
     keys(&mut model, typed);
     assert_eq!(rows_of(&model).join("|"), rows, "{typed}");
@@ -378,10 +386,9 @@ const RESTORES: [(&str, &str, &str); 15] = [
 /// brings it back as the restore did, and the Done switch turned on and
 /// off again keeps it.
 fn check_restored_outlasts_its_seconds() {
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
     let dir = workdir("A\n");
     fs::write(dir.path().join("done.txt"), RESTORED).unwrap();
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     let steps = "is back as 2, still done; use :replace 2, then :reopen 2; \
                  hides when the cursor leaves it";
     let restored = format!("done:1 {steps}");
@@ -401,7 +408,7 @@ fn check_restored_outlasts_its_seconds() {
     // view, leaves it among them where it lands.
     let dir = workdir("X Gap\nA\n");
     fs::write(dir.path().join("done.txt"), RESTORED).unwrap();
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     keys(
         &mut model,
         ":restore done:1 done:3<CR>:sort alpha<CR>/-zz<CR>j",
@@ -426,8 +433,7 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
     const CZ: &str = "A|B|x 2026-09-29 Cz*";
     const FILE: &str = "A\nB\nx 2026-09-29 C\n";
     let dir = workdir("A\nB\nC\n");
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "x");
     assert_eq!(rows_of(&model), ["x 2026-09-29 A*", "B", "C"]);
     let said = model.message.text().unwrap_or_default().to_owned();
@@ -473,7 +479,7 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
     }
     check_restored_outlasts_its_seconds();
     let dir = workdir("A\nB\nC\n");
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "Gxvk");
     fs::write(dir.path().join("todo.txt"), format!("{FILE}N\n")).unwrap();
     reload(&mut model);
@@ -505,7 +511,7 @@ fn an_open_field_never_keeps_a_filtered_row() {
     ];
     for (n, (input, text)) in inputs.into_iter().enumerate() {
         let dir = workdir("A one\nB two\n");
-        let mut model = model_of(dir.path(), config.clone());
+        let mut model = model_with(dir.path(), config.clone());
         model.update(Msg::Resize(100, 10));
         keys(&mut model, "/A<CR>oOther<CR>");
         assert_eq!(rows_of(&model), ["A one", "2026-09-29 Other id:t001*"]);
@@ -525,7 +531,7 @@ fn an_open_field_never_keeps_a_filtered_row() {
     assert_eq!(model.message.text(), Some("3 added as id:t002: N"));
     // No key: the 2 seconds, with the field open.
     let dir = workdir("A one\nB two\n");
-    let mut model = model_of(dir.path(), config);
+    let mut model = model_with(dir.path(), config);
     keys(&mut model, "/A<CR>o");
     let step = keys(&mut model, "Other<CR>");
     assert_eq!(rows_of(&model), ["A one", "2026-09-29 Other id:t001*"]);
@@ -550,7 +556,7 @@ fn a_press_over_a_done_row_is_the_same_with_auto_archive() {
                 auto_archive,
                 ..config(&[Hidden::Later])
             };
-            let mut model = model_of(dir.path(), config);
+            let mut model = model_with(dir.path(), config);
             press(&mut model, "Gxvk");
             press(&mut model, key);
             assert_eq!(model.message.text(), Some(said), "{name}");
@@ -564,8 +570,7 @@ fn a_press_over_a_done_row_is_the_same_with_auto_archive() {
 #[test]
 fn a_held_row_keeps_its_id_muted() {
     let dir = workdir("A id:a1\nB\n");
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     assert_eq!(model.rows[0].id_cell.slot, Some(Slot::Id));
     press(&mut model, "x");
     let row = &model.rows[0];
@@ -586,7 +591,7 @@ fn a_held_row_has_no_duration() {
         }],
         ..alone()
     };
-    let mut model = model_of(dir.path(), config);
+    let mut model = model_with(dir.path(), config);
     assert_ne!(model.rows[0].duration.text, "");
     keys(&mut model, "<C-a>");
     let row = &model.rows[0];
@@ -600,8 +605,7 @@ fn a_held_row_has_no_duration() {
 #[test]
 fn a_held_task_follows_an_outside_change_above_it() {
     let dir = workdir("A\nB\n");
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "x");
     fs::write(dir.path().join("todo.txt"), "N\nx 2026-09-29 A\nB\n").unwrap();
     reload(&mut model);
@@ -612,8 +616,7 @@ fn a_held_task_follows_an_outside_change_above_it() {
 #[test]
 fn escape_releases_the_row_held() {
     let dir = workdir("A\nB\nC\n");
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "x");
     assert_eq!(rows_of(&model), ["x 2026-09-29 A*", "B", "C"]);
     keys(&mut model, "<Esc>");
@@ -625,8 +628,7 @@ fn escape_releases_the_row_held() {
 #[test]
 fn the_next_action_keeps_the_row_held_and_holds_its_own() {
     let dir = workdir("A\nB\n");
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "xx");
     assert_eq!(rows_of(&model), ["x 2026-09-29 A*", "x 2026-09-29 B*"]);
     assert_eq!(todo_of(dir.path()), "x 2026-09-29 A\nx 2026-09-29 B\n");
@@ -635,10 +637,9 @@ fn the_next_action_keeps_the_row_held_and_holds_its_own() {
 // 34a.19: a toggle, a sort, a search or a filter drops sticky tasks.
 #[test]
 fn a_change_of_the_view_drops_the_sticky_tasks() {
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
     for (name, keys) in [("sort", "s"), ("toggle", ""), ("search", "/B\r")] {
         let dir = workdir("A\nB\nC\n");
-        let mut model = model_of(dir.path(), config(&hidden));
+        let mut model = hiding(dir.path(), &DONE_TOO);
         press(&mut model, "x");
         assert!(!model.sticky.is_empty(), "{name}: not sticky first");
         if name == "toggle" {
@@ -668,7 +669,7 @@ fn a_priority_that_leaves_the_filter_stays() {
         }],
         ..alone()
     };
-    let mut model = model_of(dir.path(), config);
+    let mut model = model_with(dir.path(), config);
     keys(&mut model, "<C-x>");
     assert_eq!(rows_of(&model), ["(B) X*"]);
     // Changed outside, it stays through a press that says to look again,
@@ -688,10 +689,9 @@ fn an_archived_task_keeps_its_place_in_manual_order() {
     let dir = workdir("A\nB\nC\n");
     let config = Config {
         auto_archive: true,
-        hidden_tasks: vec![Hidden::Later, Hidden::Archive],
         ..alone()
     };
-    let mut model = model_of(dir.path(), config);
+    let mut model = model_with(dir.path(), config);
     press(&mut model, "jx");
     assert_eq!(rows_of(&model), ["A", "x 2026-09-29 B*", "C"]);
     assert_eq!(todo_of(dir.path()), "A\n\nC\n");
@@ -703,8 +703,7 @@ fn an_archived_task_keeps_its_place_in_manual_order() {
 #[test]
 fn several_tasks_are_sticky_together() {
     let dir = workdir("A\nB\nC\nD\n");
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "2x");
     let said = ["x 2026-09-29 A*", "x 2026-09-29 B*", "C", "D"];
     assert_eq!(rows_of(&model), said);
@@ -716,8 +715,7 @@ fn several_tasks_are_sticky_together() {
 #[test]
 fn a_deleted_task_is_not_sticky() {
     let dir = workdir("A\nB\n");
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "dd");
     assert_eq!(rows_of(&model), ["B"]);
     assert!(model.sticky.is_empty());
@@ -728,8 +726,7 @@ fn a_deleted_task_is_not_sticky() {
 #[test]
 fn an_outside_change_keeps_the_task_sticky_with_its_new_text() {
     let dir = workdir("A\nB\n");
-    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let mut model = model_of(dir.path(), config(&hidden));
+    let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "x");
     fs::write(dir.path().join("todo.txt"), "x 2026-09-29 A2\nB\n")
         .unwrap_or_else(|e| panic!("{e}"));
@@ -826,8 +823,7 @@ fn an_outside_change_is_never_sticky() {
         let dir = workdir("A\nB\nC\nD\nE\n");
         fs::write(dir.path().join("done.txt"), RESTORED)
             .unwrap_or_else(|e| panic!("{e}"));
-        let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-        let mut model = model_of(dir.path(), config(&hidden));
+        let mut model = hiding(dir.path(), &DONE_TOO);
         keys(&mut model, typed);
         for step in steps {
             land(&mut model, dir.path(), *step);
@@ -845,10 +841,9 @@ fn an_archived_task_keeps_its_place_across_an_outside_write() {
     let dir = workdir("A\nB\nC\n");
     let config = Config {
         auto_archive: true,
-        hidden_tasks: vec![Hidden::Later, Hidden::Archive],
         ..alone()
     };
-    let mut model = model_of(dir.path(), config);
+    let mut model = model_with(dir.path(), config);
     press(&mut model, "x");
     fs::write(dir.path().join("done.txt"), "x 2026-09-29 A2\n")
         .unwrap_or_else(|e| panic!("{e}"));
@@ -860,7 +855,7 @@ fn an_archived_task_keeps_its_place_across_an_outside_write() {
 #[test]
 fn the_cursor_follows_the_moved_line_among_twins() {
     let dir = workdir("A\nB\nA\nC\n");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     press(&mut model, "2J");
     assert_eq!(todo_of(dir.path()), "B\nA\nA\nC\n");
     assert_eq!(model.cursor, 2);

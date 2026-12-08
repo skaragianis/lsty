@@ -19,7 +19,7 @@ use crate::{
     msg::Msg,
     press::{Answer, decide},
     test_util::{
-        alone, deps, keys, plain, press, screen, started, workdir,
+        alone, deps, keys, model_of, plain, press, screen, started, workdir,
         workdir_model,
     },
 };
@@ -173,7 +173,7 @@ fn the_right_end_needs_the_whole_left_part_and_a_gap() {
     ];
     for (name, todo, typed, width, tail) in rows {
         let dir = workdir(todo);
-        let mut model = started(deps(dir.path(), alone()));
+        let mut model = model_of(dir.path());
         model.update(Msg::Resize(width, 6));
         keys(&mut model, typed);
         let lines = screen(&model, width, 6);
@@ -266,7 +266,7 @@ fn shown_dim(model: &Model, width: u16) -> String {
 #[test]
 fn the_tab_hint_reads_the_folder_when_the_word_changes_not_on_a_message() {
     let dir = workdir("Buy milk\n");
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     press(&mut model, ":add file:no");
     assert_eq!(shown_dim(&model, 200), "<Tab> next");
     fs::write(dir.path().join("notes.md"), "").unwrap();
@@ -1037,7 +1037,7 @@ fn draws_after(typed: &str, line: impl Fn(usize) -> String) {
         .unwrap_or(1000);
     let lines: String = (0..10_000).map(line).collect();
     let dir = workdir(lines);
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     press(&mut model, typed);
     assert!(model.rows_of(model.typed_count()).len() >= 9999);
     let mut buf = Buffer::empty(Rect::new(0, 0, 200, 1));

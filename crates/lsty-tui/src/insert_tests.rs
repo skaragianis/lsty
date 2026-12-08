@@ -1,6 +1,5 @@
 use std::{
     fs,
-    path::Path,
     time::{Duration, SystemTime},
 };
 
@@ -14,16 +13,12 @@ use crate::{
     model::Model,
     msg::Msg,
     test_util::{
-        alone, deps, held_lock, keys, press, reload, screen, settled, started,
-        todo_of, workdir, workdir_model,
+        alone, deps, held_lock, keys, model_of, press, reload, screen,
+        settled, started, todo_of, workdir, workdir_model,
     },
 };
 
 const LIST: &str = "Buy\nCall\n";
-
-fn model_of(dir: &Path) -> Model {
-    started(deps(dir, alone()))
-}
 
 fn keeping() -> Config {
     Config {

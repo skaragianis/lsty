@@ -20,9 +20,9 @@ use crate::{
     msg::Msg,
     sidebar::{CONTEXTS, FILTERS, PROJECTS},
     test_util::{
-        NOW, alone, click, cursor_text, deps, instant, keys, load_of, plain,
-        press, refiltering, reload, screen, settled, started, todo_of,
-        workdir, workdir_model,
+        NOW, alone, click, cursor_text, deps, instant, keys, load_of,
+        model_of, plain, press, refiltering, reload, screen, settled, started,
+        todo_of, workdir, workdir_model,
     },
 };
 
@@ -333,7 +333,7 @@ fn a_name_the_filter_language_cannot_spell_filters_as_it_is() {
     ];
     for (nav, want, row) in CASES {
         let dir = workdir(FILE);
-        let mut model = started(deps(dir.path(), alone()));
+        let mut model = model_of(dir.path());
         settled(&mut model, &format!("<C-w>3{nav}x"));
         assert_eq!(model.search.text(), want, "{want}");
         assert_eq!(nrs(&model), [row], "{want}");
@@ -346,7 +346,7 @@ fn a_name_the_filter_language_cannot_spell_filters_as_it_is() {
     // Two names that read alike, apart from a byte, complete each to
     // itself.
     let dir = workdir(FILE);
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     for (typed, want, row) in [
         ("/+caf<Tab>", "+\"caf\\xe8\"", 6),
         ("<Tab>", "+\"caf\\xe9\"", 5),

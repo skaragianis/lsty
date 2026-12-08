@@ -27,7 +27,7 @@ use crate::{
     msg::{Cmd, Msg},
     test_util::{
         Board, alone, bound, cursor_text, deps, files, held_lock, hint_is,
-        keys, started, todo_of, workdir,
+        keys, model_of, started, todo_of, workdir,
     },
 };
 
@@ -86,7 +86,7 @@ const OVER_ARCHIVED: [&str; 6] = ["J", "K", "gd", "gD", "gt", "gT"];
 /// A list of `shown` after the keys `first`.
 fn opened(shown: &str, first: &str) -> (TempDir, Model) {
     let dir = bound(shown, STOP_BOUND);
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     keys(&mut model, first);
     (dir, model)
 }

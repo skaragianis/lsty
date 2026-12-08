@@ -16,16 +16,12 @@ use crate::{
     messages::PUT_BACK,
     model::Model,
     test_util::{
-        alone, cursor_text, deps, held_lock, keys, press, reload, started,
-        todo_of, workdir, workdir_model,
+        alone, cursor_text, held_lock, keys, model_of, press, reload, todo_of,
+        workdir, workdir_model,
     },
 };
 
 const LIST: &str = "A\nB\nC\nD\nE\n";
-
-fn model_of(dir: &Path) -> Model {
-    started(deps(dir, alone()))
-}
 
 fn kept(model: &Model) -> (usize, usize) {
     (model.hist.undo.len(), model.hist.redo.len())

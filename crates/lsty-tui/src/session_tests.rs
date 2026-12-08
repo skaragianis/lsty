@@ -13,16 +13,12 @@ use crate::{
     session::keep,
     store::{Folds, Saved, Store, save},
     test_util::{
-        alone, click, deps, keys, press, screen, start, started, started_from,
-        state_of, workdir,
+        alone, click, deps, keys, model_of, model_with, press, screen, start,
+        started_from, state_of, workdir,
     },
 };
 
 const LIST: &str = "A +work\nB +work.acme\nC +home\n";
-
-fn model_in(dir: &Path, config: Config) -> Model {
-    started(deps(dir, config))
-}
 
 fn run_line(model: &mut Model, text: &str) {
     press(model, ":");
@@ -53,7 +49,7 @@ fn quote_all(lines: &[String]) -> String {
 #[test]
 fn a_repeated_line_is_kept_once_at_the_end() {
     let dir = workdir(LIST);
-    let mut model = model_in(dir.path(), alone());
+    let mut model = model_of(dir.path());
     run_line(&mut model, "sort manual");
     run_line(&mut model, "sort due");
     run_line(&mut model, "sort manual");
@@ -89,7 +85,7 @@ fn a_history_read_is_normalised_when_it_is_written_again() {
     .unwrap_or_default();
     let path = state_of(dir.path()).join("history.toml");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
-    let mut model = model_in(dir.path(), alone());
+    let mut model = model_of(dir.path());
     run_line(&mut model, "sort manual");
     assert_eq!(mode_of(&path), 0o640);
     // A chmod while the screen is open stays, also one that shuts the
@@ -130,7 +126,7 @@ fn kept_after(name: &str, data: &[u8], why: &str, act: fn(&mut Model)) {
     let path = state_of(dir.path()).join(name);
     fs::create_dir_all(state_of(dir.path())).unwrap_or_default();
     fs::write(&path, data).unwrap_or_default();
-    let mut model = model_in(dir.path(), Config::default());
+    let mut model = model_with(dir.path(), Config::default());
     keys(&mut model, ":<Up>");
     assert_eq!(text_of(&model), "", "{why}");
     keys(&mut model, "<Esc>");
@@ -180,7 +176,7 @@ fn a_folder_in_place_of_a_state_file_is_left_and_why_shown() {
         let dir = workdir(LIST);
         let path = state_of(dir.path()).join(name);
         fs::create_dir_all(&path).unwrap_or_default();
-        let mut model = model_in(dir.path(), Config::default());
+        let mut model = model_with(dir.path(), Config::default());
         act(&mut model);
         assert!(path.is_dir(), "{name}");
         let shown = model.message.text().unwrap_or_default();
@@ -200,7 +196,7 @@ fn a_folds_file_without_read_permission_is_kept() {
     if fs::read(&path).is_ok() {
         return; // root reads it anyway
     }
-    let mut model = model_in(dir.path(), Config::default());
+    let mut model = model_with(dir.path(), Config::default());
     fold_work(&mut model);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
         .unwrap_or_default();
@@ -215,7 +211,7 @@ fn a_failed_save_is_shown_once_and_the_screen_goes_on() {
     let dir = workdir(LIST);
     fs::write(dir.path().join("state"), "a file, not a folder")
         .unwrap_or_default();
-    let mut model = model_in(dir.path(), alone());
+    let mut model = model_of(dir.path());
     run_line(&mut model, "sort manual");
     let shown = model.message.text().unwrap_or_default().to_owned();
     assert!(shown.starts_with("can't save session state: "), "{shown}");
@@ -227,7 +223,7 @@ fn a_failed_save_is_shown_once_and_the_screen_goes_on() {
 #[test]
 fn the_state_folder_is_created_with_mode_0700() {
     let dir = workdir(LIST);
-    let mut model = model_in(dir.path(), alone());
+    let mut model = model_of(dir.path());
     assert!(!state_of(dir.path()).exists());
     run_line(&mut model, "sort manual");
     let mode = fs::metadata(state_of(dir.path()))
@@ -254,7 +250,7 @@ fn a_name_that_is_gone_is_dropped_from_the_folds_when_written() {
     );
     fs::write(&folds, text).unwrap_or_default();
     fs::set_permissions(&folds, fs::Permissions::from_mode(0o640)).unwrap();
-    let mut model = model_in(dir.path(), Config::default());
+    let mut model = model_with(dir.path(), Config::default());
     fold_work(&mut model);
     assert_eq!(mode_of(&folds), 0o640);
     let after = fs::read_to_string(&folds).unwrap_or_default();
@@ -266,9 +262,9 @@ fn a_name_that_is_gone_is_dropped_from_the_folds_when_written() {
 #[test]
 fn the_folds_are_kept_for_each_file() {
     let dir = workdir(LIST);
-    let mut model = model_in(dir.path(), Config::default());
+    let mut model = model_with(dir.path(), Config::default());
     fold_work(&mut model);
-    let again = model_in(dir.path(), Config::default());
+    let again = model_with(dir.path(), Config::default());
     assert_eq!(again.panels[0].folded_names(), ["work"]);
     fs::write(dir.path().join("other.txt"), "A +work\n").unwrap_or_default();
     let deps = deps(dir.path(), Config::default());
@@ -285,9 +281,9 @@ fn no_config_does_not_turn_the_history_off() {
         no_config: true,
         ..alone()
     };
-    let mut model = model_in(dir.path(), config.clone());
+    let mut model = model_with(dir.path(), config.clone());
     run_line(&mut model, "sort due");
-    let mut again = model_in(dir.path(), config);
+    let mut again = model_with(dir.path(), config);
     keys(&mut again, ":<Up>");
     assert_eq!(text_of(&again), "sort due");
 }
@@ -295,7 +291,7 @@ fn no_config_does_not_turn_the_history_off() {
 #[test]
 fn history_recall_matches_the_start_of_an_entry_only() {
     let dir = workdir(LIST);
-    let mut model = model_in(dir.path(), alone());
+    let mut model = model_of(dir.path());
     run_line(&mut model, "sort due");
     keys(&mut model, ":due<Up>");
     assert_eq!(text_of(&model), "due");
@@ -306,7 +302,7 @@ fn history_recall_matches_the_start_of_an_entry_only() {
 #[test]
 fn newer_than_the_newest_line_is_no_step() {
     let dir = workdir(LIST);
-    let mut model = model_in(dir.path(), alone());
+    let mut model = model_of(dir.path());
     run_line(&mut model, "sort due");
     keys(&mut model, ":<Down><Up>");
     assert_eq!(text_of(&model), "sort due");
@@ -328,7 +324,7 @@ fn a_todo_file_whose_name_is_not_text_keeps_no_folds() {
 #[test]
 fn the_prompts_of_tasks_have_no_history() {
     let dir = workdir(LIST);
-    let mut model = model_in(dir.path(), alone());
+    let mut model = model_of(dir.path());
     run_line(&mut model, "sort due");
     keys(&mut model, "gt<Up>");
     assert_eq!(text_of(&model), "");
@@ -342,7 +338,7 @@ fn the_prompts_of_tasks_have_no_history() {
 #[test]
 fn a_filter_text_is_kept_in_the_history_only_when_changed_from_filled_in() {
     let dir = workdir(LIST);
-    let mut model = model_in(dir.path(), alone());
+    let mut model = model_of(dir.path());
     // the panel pick and the typed change each commit a filter text that
     // goes into the history; reopening `/` with no change commits nothing.
     keys(&mut model, "<C-w>3x/<CR>/A<CR>/<CR>");
@@ -392,7 +388,7 @@ fn a_folder_failure_names_the_folder_that_failed() {
 #[test]
 fn a_fold_by_the_mouse_is_kept_like_one_by_key() {
     let dir = workdir("A +work @home.desk\nB +work.acme @home.lab\n");
-    let mut model = model_in(dir.path(), Config::default());
+    let mut model = model_with(dir.path(), Config::default());
     // The node of the projects, then the one of the contexts.
     for _ in 0..2 {
         let screen = screen(&model, 80, 24);

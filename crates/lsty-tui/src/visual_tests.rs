@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::fs;
 
 use lsty_core::{
     config::{Config, Hidden},
@@ -10,14 +10,10 @@ use crate::{
     messages,
     model::Model,
     test_util::{
-        alone, deps, keys, press, reload, screen, settled, started, todo_of,
-        workdir,
+        alone, deps, keys, model_of, press, reload, screen, settled, started,
+        todo_of, workdir,
     },
 };
-
-fn model_of(dir: &Path) -> Model {
-    started(deps(dir, alone()))
-}
 
 const LIST: &str = "A\nB\nC\nD\nE\n";
 
