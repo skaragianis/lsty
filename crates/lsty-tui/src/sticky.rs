@@ -18,7 +18,7 @@ use crate::{
     model::Model,
     motion::View,
     rows::Row,
-    track::{Place, Remap, Touched, place_of},
+    track::{Moves, Place, Remap, Touched, place_of},
 };
 
 /// The text that takes the place of the date and claim columns.
@@ -84,9 +84,9 @@ impl Sticky {
 
     /// Moves the places to the new reading; those of lines that are gone
     /// are dropped.
-    pub(crate) fn remap(&mut self, moved: &Remap) {
+    pub(crate) fn remap(&mut self, moves: &Moves<'_>) {
         let track = |set: &BTreeSet<Place>| {
-            set.iter().filter_map(|&at| moved.track(at)).collect()
+            set.iter().filter_map(|&at| moves.held(at)).collect()
         };
         let mut next = Self {
             pinned: track(&self.pinned),
@@ -94,14 +94,15 @@ impl Sticky {
             ..Self::default()
         };
         for (&at, &fresh) in &self.held {
-            let Some(now) = moved.track(at) else {
+            let Some(now) = moves.held(at) else {
                 continue;
             };
             next.held.insert(now, fresh);
             if let Some(&was) = self.origin.get(&at) {
                 next.origin.insert(
                     now,
-                    moved
+                    moves
+                        .remap
                         .place(Place {
                             source: Source::Todo,
                             nr: was,

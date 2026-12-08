@@ -653,11 +653,18 @@ fn the_detail_panel_keeps_its_own_keys() {
 #[test]
 fn the_scroll_of_the_detail_panel_belongs_to_its_task() {
     let files: Vec<_> = (0..12).map(|i| format!("file:f{i:02}.md")).collect();
-    let todo = format!("A file:a.md file:b.md\nB {}\n", files.join(" "));
-    let (_dir, mut m) = model(plain(), (130, 12), &todo);
+    let b = format!("B {}\n", files.join(" "));
+    let todo = format!("A file:a.md file:b.md\n{b}C\n");
+    let (dir, mut m) = model(plain(), (130, 12), &todo);
     keys(&mut m, "j<C-w>2G");
     assert_eq!(m.detail_link(), 11);
     assert_ne!(m.detail_top(), 0);
+    // It stays with the task through an outside reorder around it.
+    let scrolled = (m.detail_top(), m.detail_link());
+    fs::write(dir.path().join("todo.txt"), format!("C\n{b}A file:a.md\n"))
+        .unwrap();
+    reload(&mut m);
+    assert_eq!((m.detail_top(), m.detail_link()), scrolled);
     m.cursor_to_row(0);
     assert_eq!((m.detail_top(), m.detail_link()), (0, 0));
 }
