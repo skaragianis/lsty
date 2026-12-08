@@ -40,7 +40,7 @@ impl Segments {
         Self {
             ro,
             floor,
-            desc: text.len() - line.description().len(),
+            desc: line.head().len(),
         }
     }
 }
