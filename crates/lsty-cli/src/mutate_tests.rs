@@ -1,7 +1,5 @@
 //! The mutation commands through the command line.
 
-use std::fs;
-
 use serde_json::Value;
 
 use super::{
@@ -17,10 +15,6 @@ fn fake(content: impl AsRef<[u8]>) -> Fake {
         .file("todo.txt", content)
         .file("done.txt", "x 2026-09-01 Old\n")
         .var("TODO_FILE", "todo.txt")
-}
-
-fn todo(fake: &Fake) -> String {
-    fs::read_to_string(fake.path().join("todo.txt")).unwrap()
 }
 
 fn with_flags<'a>(args: &[&'a str]) -> Vec<&'a str> {
@@ -277,7 +271,7 @@ fn add_and_addm_write_the_lines() {
         assert_eq!(ran.code, 0, "{name}: {}", ran.err);
         assert_eq!(hide_ids(&ran.out), *out, "{name}");
         let want = hide_ids(&format!("{FIXTURE}{added}"));
-        assert_eq!(hide_ids(&todo(&fake)), want, "{name}");
+        assert_eq!(hide_ids(&fake.todo()), want, "{name}");
     }
 }
 
@@ -293,7 +287,7 @@ fn the_id_flags_choose_the_id() {
         let fake = fake(FIXTURE);
         let ran = fake.human(args);
         assert_eq!(ran.code, 0, "{args:?}: {}", ran.err);
-        let text = todo(&fake);
+        let text = fake.todo();
         let last = text.lines().last().unwrap_or_default();
         match id {
             None => assert!(last.starts_with("2026-09-29 A id:"), "{last}"),
@@ -308,7 +302,7 @@ fn the_id_flags_choose_the_id() {
     let args = ["add", "Call client +work", "--if-absent", "--print-id"];
     let ran = fake.human(&args);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    let first = todo(&fake).lines().next().unwrap_or_default().to_owned();
+    let first = fake.todo().lines().next().unwrap_or_default().to_owned();
     assert_eq!(
         first,
         format!("Call client +work id:{}", ran.out.trim_end())
@@ -377,7 +371,7 @@ fn a_bad_command_line_is_a_usage_error() {
         let ran = fake.human(args);
         assert_eq!(ran.code, 2, "{args:?}");
         assert!(ran.err.contains(text), "{args:?}: {}", ran.err);
-        assert_eq!(todo(&fake), FIXTURE, "{args:?}");
+        assert_eq!(fake.todo(), FIXTURE, "{args:?}");
     }
 }
 
@@ -386,7 +380,7 @@ fn due_with_an_empty_date_clears() {
     let fake = fake("Call due:2026-10-01\n");
     let ran = fake.human(&["due", "1", ""]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(todo(&fake), "Call\n");
+    assert_eq!(fake.todo(), "Call\n");
 }
 
 #[test]
@@ -394,7 +388,7 @@ fn an_empty_id_is_not_given() {
     let fake = fake("a\nb id:k3f9\n");
     let ran = fake.human(&["id", "1", ""]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert!(todo(&fake).starts_with("a id:"), "{}", todo(&fake));
+    assert!(fake.todo().starts_with("a id:"), "{}", fake.todo());
     let ran = fake.human(&["id", "2", ""]);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert!(ran.out.contains("(unchanged)"), "{}", ran.out);
@@ -414,7 +408,7 @@ fn lists_of_references_are_one_list() {
             line.extend(*args);
             let ran = fake.human(&line);
             assert_eq!(ran.code, 0, "{line:?}: {}", ran.err);
-            results.push((ran.out, todo(&fake)));
+            results.push((ran.out, fake.todo()));
         }
         assert!(results.windows(2).all(|w| w[0] == w[1]), "{results:?}");
     }
@@ -425,7 +419,7 @@ fn del_takes_the_rest_as_a_term() {
     let fake = fake("Call client 5 now\nB\n");
     let ran = fake.human(&["del", "1", "5"]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(todo(&fake), "Call client now\nB\n");
+    assert_eq!(fake.todo(), "Call client now\nB\n");
 }
 
 #[test]
@@ -433,10 +427,10 @@ fn up_and_down_default_to_one_step() {
     let fake = fake("A\nB\nC\n");
     let ran = fake.human(&["down", "1"]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(todo(&fake), "B\nA\nC\n");
+    assert_eq!(fake.todo(), "B\nA\nC\n");
     let ran = fake.human(&["down", "2", "2"]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(todo(&fake), "B\nC\nA\n");
+    assert_eq!(fake.todo(), "B\nC\nA\n");
 }
 
 #[test]
@@ -463,10 +457,10 @@ fn a_bare_id_flag_keeps_the_default_for_dep() {
         let fake = fake("A\nB\n");
         let ran = fake.human(&["dep", "1", "on", "2", flag]);
         assert_eq!(ran.code, 0, "{flag}: {}", ran.err);
-        assert!(todo(&fake).contains("dep:"), "{flag}");
+        assert!(fake.todo().contains("dep:"), "{flag}");
     }
     let fake = fake("A\nB\n");
     let ran = fake.human(&["dep", "1", "on", "2", "--id=pre"]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(todo(&fake), "A dep:pre\nB id:pre\n");
+    assert_eq!(fake.todo(), "A dep:pre\nB id:pre\n");
 }

@@ -126,6 +126,11 @@ impl Fake {
         fs::canonicalize(self.dir.path()).unwrap()
     }
 
+    /// The text of its `todo.txt`.
+    pub(crate) fn todo(&self) -> String {
+        fs::read_to_string(self.path().join("todo.txt")).unwrap()
+    }
+
     pub(crate) fn var(
         mut self,
         name: &str,
@@ -560,8 +565,7 @@ fn create_lets_a_missing_file_through_to_the_handler() {
     let fake = Fake::new().file(".git/x", "");
     let ran = fake.human(&["add", "X", "--create"]);
     assert_eq!((ran.code, ran.err.as_str()), (0, ""));
-    let created = fs::read_to_string(fake.path().join("todo.txt"));
-    assert_eq!(hide_ids(&created.unwrap()), "2026-09-29 X id:ID\n");
+    assert_eq!(hide_ids(&fake.todo()), "2026-09-29 X id:ID\n");
     let fake = Fake::new().file(".git/x", "");
     let ran = fake.human(&["add", "X"]);
     assert_eq!(ran.code, 2);
