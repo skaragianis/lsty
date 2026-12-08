@@ -306,6 +306,16 @@ impl Model {
                 .is_some_and(|at| self.sticky.landed == Some(at))
     }
 
+    /// Where the cursor is listed again once `keep` stays: its own place
+    /// when its row is kept, where it was drawn when that row may go.
+    pub(crate) fn cursor_kept(&self, keep: &[Option<Place>]) -> Option<Place> {
+        if keep.contains(&self.cursor_place()) {
+            self.cursor_place()
+        } else {
+            self.drawn_cursor()
+        }
+    }
+
     /// Whether keys, a selection, a field or a prompt are under way from the
     /// row under the cursor.
     fn goes_on_from_cursor(&self) -> bool {
@@ -345,7 +355,6 @@ impl Model {
         if self.refilter.owed {
             return false;
         }
-        let place = self.drawn_cursor();
         let view = self.view_offset();
         let [going_on, visual, press] = self.under_way();
         if !self.in_span() {
@@ -356,6 +365,7 @@ impl Model {
             self.sticky.landed = None;
         }
         let keep = [keep, going_on, visual, press];
+        let place = self.cursor_kept(&keep);
         let top = self.rows.get(self.top).map(Row::place);
         let snap = &self.snap;
         let left = self.sticky.drop_aged(&keep, |at| is_done(snap, at));

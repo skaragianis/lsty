@@ -305,11 +305,7 @@ impl Model {
     pub(crate) fn flush_refilter(&mut self) {
         if self.refilter.owed {
             let keep = self.under_way();
-            let place = if keep.contains(&self.cursor_place()) {
-                self.cursor_place()
-            } else {
-                self.drawn_cursor()
-            };
+            let place = self.cursor_kept(&keep);
             self.sticky.age();
             let snap = &self.snap;
             self.sticky

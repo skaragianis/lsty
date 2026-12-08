@@ -506,7 +506,7 @@ const A_ONLY: &str = "x 2026-09-28 A\nB\n\nC\nD\n";
 const SELECTED: &str = "A\nx 2026-09-29 B +t\nx 2026-09-29 C\n";
 const A_CHANGED: &str = "Old\nx 2026-09-28 A changed\nx 2026-09-28 C\n";
 
-const REFUSED: [Refused; 7] = [
+const REFUSED: [Refused; 8] = [
     // An undo the archive refuses: both rows stay, the cursor on its task.
     (
         ARCHIVED,
@@ -545,7 +545,8 @@ const REFUSED: [Refused; 7] = [
         "A changed*|B|C|D",
         0,
     ),
-    // The next key lets the rows go and the cursor steps over those left.
+    // The next key lets the rows go and the cursor steps from the row it was
+    // on over those left: `j` lands on B, `k` on the top row stays.
     (
         ARCHIVED,
         false,
@@ -553,7 +554,16 @@ const REFUSED: [Refused; 7] = [
         ("done.txt", A_CHANGED),
         "uj",
         "B|D",
-        1,
+        0,
+    ),
+    (
+        ARCHIVED,
+        false,
+        ":archive<CR>",
+        ("done.txt", A_CHANGED),
+        "uk",
+        "B|D",
+        0,
     ),
     // Two done tasks kept by a selection, the first changed outside; the
     // first row selected is the cursor's.
