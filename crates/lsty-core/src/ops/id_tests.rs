@@ -152,14 +152,6 @@ fn resolves_ids() {
 }
 
 #[test]
-fn an_archived_id_is_read_only() {
-    // 13.8
-    let dir = folder("B\n", Some("x 2026-09-01 2026-08-01 A id:k3f9\n"));
-    let err = resolved(&dir, "id:k3f9").unwrap_err();
-    assert_eq!(err.code(), Code::WrongState);
-}
-
-#[test]
 fn an_id_in_both_files_finds_the_todo_task() {
     // 13.9
     let dir = folder("A id:k\n", Some("x 2026-09-01 2026-08-01 A id:k\n"));
@@ -169,12 +161,28 @@ fn an_id_in_both_files_finds_the_todo_task() {
 }
 
 #[test]
-fn an_id_on_two_lines_is_ambiguous() {
-    // 13.10
-    let dir = folder("A id:k\nB id:k\n", None);
-    let err = resolved(&dir, "id:k").unwrap_err();
-    assert_eq!(err.code(), Code::Ambiguous);
-    assert_eq!(err.code().exit(), 3);
+fn an_id_that_cannot_be_resolved_is_an_error() {
+    // (row, todo, done, the id asked for, the error)
+    let rows = [
+        (
+            "13.8 archived",
+            "B\n",
+            Some("x 2026-09-01 2026-08-01 A id:k3f9\n"),
+            "id:k3f9",
+            Code::WrongState,
+        ),
+        (
+            "13.10 on two lines",
+            "A id:k\nB id:k\n",
+            None,
+            "id:k",
+            Code::Ambiguous,
+        ),
+    ];
+    for (name, todo, done, arg, code) in rows {
+        let err = resolved(&folder(todo, done), arg).unwrap_err();
+        assert_eq!((err.code(), err.code().exit()), (code, 3), "{name}");
+    }
 }
 
 #[test]
@@ -464,7 +472,7 @@ fn an_exhausted_list_source_fails() {
     assert_eq!(err.code(), Code::Io);
 }
 
-/// Draws one id inside a transaction that first edits the todo task 1 to
+/// Draws two ids inside a transaction that first edits the todo task 1 to
 /// `edited`, with a source that gives `ids` in turn.
 fn draw_after_edit(
     todo: &str,
