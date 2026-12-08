@@ -215,3 +215,8 @@ impl Hooks for Order {
         Ok(())
     }
 }
+
+/// Lines as a file holds them: each ends in a newline.
+pub(super) fn lines(rows: &[&str]) -> String {
+    rows.join("\n") + "\n"
+}

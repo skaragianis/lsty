@@ -4,19 +4,13 @@ use super::{
     AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord,
     Outcome, PriPair, Target, UndoRecord, add, archive, del, dep, down,
     finish, parse_refs, pri, redo, restore,
-    test_util::{Dir, Order, folder, shared},
+    test_util::{Dir, Order, folder, lines, shared},
     undo, up,
 };
 use crate::{
     errs::{Code, Nr, Result, Source},
     todotxt::Priority,
 };
-
-fn lines(rows: &[&str]) -> String {
-    let mut out = rows.join("\n");
-    out.push('\n');
-    out
-}
 
 fn undo_it(env: &Env<'_>, rec: &UndoRecord) -> Result<()> {
     undo(env, rec).map(drop)
