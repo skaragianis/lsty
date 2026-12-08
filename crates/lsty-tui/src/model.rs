@@ -372,10 +372,10 @@ impl Model {
     /// message names stay those of the rows left.
     /// Tells whether a row left.
     pub(crate) fn release_sticky(&mut self) -> bool {
-        // A press that says to look again leaves its row as it found it.
-        let looks = self.message.looks();
+        // A press that says to look again leaves the rows as it found them.
         !self.pointer.pressed()
-            && self.leave_sticky(self.cursor_place().filter(|_| looks))
+            && !self.message.looks()
+            && self.leave_sticky(None)
     }
 
     /// Clears the message line before a key or a gesture acts.

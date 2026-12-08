@@ -36,12 +36,12 @@ x 2026-09-28 C
 -- b-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ✓ A changed                                                                          filtered │
-│  2   B                                                                                           │
-│  1   D                                                                                           │
-│                                                                                                  │
+│  1   B                                                                                           │
+│  2 ✓ C                                                                                  filtered │
+│  3   D                                                                                           │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  can't undo: the list changed — look again  sort(manual)  n new  x done  t start      2|3  9.9.9
+ N  can't undo: the list changed — look again  sort(manual)  n new  x reopen  gD today   1|4  9.9.9
 -- b-todo --
 B
 D

@@ -18,13 +18,13 @@ B
 x 2026-09-29 A +t
 -- refused --
 ┌[1]─"~/todo.txt"────────────────────────────────────────────────────┐
-│  1   B                                                             │
-│                                                                    │
+│  1 ✓ A +t                                                 filtered │
+│  2   B                                                             │
 │                                                                    │
 │                                                                    │
 │                                                                    │
 └────────────────────────────────────────────────────────────────────┘
- N  can't undo: the list changed — look again  sort(manual)      1|1
+ N  can't undo: the list changed — look again  sort(manual)      2|2
 -- refused-todo --
 
 B
