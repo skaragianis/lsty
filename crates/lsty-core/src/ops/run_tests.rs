@@ -1,18 +1,15 @@
-use std::{
-    cell::RefCell, fs, io, path::Path as FsPath, sync::Arc, time::Duration,
-};
+use std::{fs, sync::Arc, time::Duration};
 
 use super::{
     Change, ChangeKind, Env, Outcome, Target, pri,
     run::run,
     staged::{Path, Row},
-    test_util::{folder, pair, said, shared},
+    test_util::{Order, folder, pair, said, shared},
     tx::{Picked, Tx},
 };
 use crate::{
     discover::FileState,
     errs::{self, Code, Nr, Source},
-    fsio::{self, Hooks},
     list::{self, Params, TaskId},
     lock::{Cancel, Mode, tests::held_lock},
     todotxt::Priority,
@@ -287,25 +284,10 @@ fn an_archived_target_and_a_gone_one() {
     .unwrap();
 }
 
-/// Records the files renamed over and crashes on the second.
-struct CrashSecond(RefCell<Vec<String>>);
-
-impl Hooks for CrashSecond {
-    fn before_rename(&self, target: &FsPath) -> io::Result<()> {
-        let name = target.file_name().unwrap_or_default();
-        let mut seen = self.0.borrow_mut();
-        seen.push(name.to_string_lossy().into_owned());
-        if seen.len() == 2 {
-            return Err(fsio::crash());
-        }
-        Ok(())
-    }
-}
-
 #[test]
 fn the_destination_is_written_first() {
     let dir = folder("a\n", Some("b\n"));
-    let hooks = CrashSecond(RefCell::new(Vec::new()));
+    let hooks = Order::crashing_at(2);
     let mut env: Env<'_> = dir.env();
     env.hooks = &hooks;
     let err = run(&env, "move", true, |tx| {
@@ -317,7 +299,7 @@ fn the_destination_is_written_first() {
     })
     .unwrap_err();
     assert_eq!(err.code(), Code::Io);
-    assert_eq!(*hooks.0.borrow(), ["done.txt", "todo.txt"]);
+    assert_eq!(*hooks.seen.borrow(), ["done.txt", "todo.txt"]);
     assert_eq!(dir.done(), "B\n");
     assert_eq!(dir.todo(), "a\n");
 }

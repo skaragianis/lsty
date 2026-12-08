@@ -1,6 +1,11 @@
 //! Helpers shared by the tests of this module.
 
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{
+    cell::RefCell,
+    fs, io,
+    path::{Path as FsPath, PathBuf},
+    sync::Arc,
+};
 
 use tempfile::TempDir;
 
@@ -10,6 +15,7 @@ use crate::{
     dates::Clock,
     discover::{FileState, Found, FoundBy},
     errs::{Code, Error, Nr, Result},
+    fsio::{self, Hooks},
     list::Snapshot,
     todotxt::{File, Priority},
 };
@@ -37,7 +43,7 @@ pub(super) fn clock_at(now: &str) -> Clock {
 }
 
 pub(super) fn folder(todo: impl AsRef<[u8]>, done: Option<&str>) -> Dir {
-    let (tmp, real) = crate::fsio::test_util::dir();
+    let (tmp, real) = fsio::test_util::dir();
     let found = Found {
         todo: real.join("todo.txt"),
         done: real.join("done.txt"),
@@ -179,4 +185,33 @@ pub(crate) fn strings(texts: &[&str]) -> Vec<String> {
 /// Lines as a record keeps them.
 pub(super) fn shared(lines: &[&str]) -> Vec<Arc<[u8]>> {
     lines.iter().map(|l| l.as_bytes().into()).collect()
+}
+
+/// Records the files renamed over, in order; with `crash_at` it fails the
+/// rename of that number (the first is 1) as a crash would.
+#[derive(Default)]
+pub(super) struct Order {
+    pub(super) seen: RefCell<Vec<String>>,
+    crash_at: Option<usize>,
+}
+
+impl Order {
+    pub(super) fn crashing_at(n: usize) -> Self {
+        Self {
+            crash_at: Some(n),
+            ..Self::default()
+        }
+    }
+}
+
+impl Hooks for Order {
+    fn before_rename(&self, target: &FsPath) -> io::Result<()> {
+        let name = target.file_name().unwrap_or_default();
+        let mut seen = self.seen.borrow_mut();
+        seen.push(name.to_string_lossy().into_owned());
+        if self.crash_at == Some(seen.len()) {
+            return Err(fsio::crash());
+        }
+        Ok(())
+    }
 }

@@ -1,14 +1,9 @@
-use std::{
-    cell::{Cell, RefCell},
-    fs, io,
-    path::Path as FsPath,
-    time::Duration,
-};
+use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, archive_named,
     finish, parse_refs, restore,
-    test_util::{Dir, folder, parts, said},
+    test_util::{Dir, Order, folder, parts, said},
 };
 use crate::{
     errs::{Code, Result, Source},
@@ -671,20 +666,6 @@ fn restore_of_a_todo_number_is_refused() {
     }
 }
 
-/// The files renamed over, in order.
-#[derive(Default)]
-struct Order(RefCell<Vec<String>>);
-
-impl Hooks for Order {
-    fn before_rename(&self, target: &FsPath) -> io::Result<()> {
-        let name = target.file_name().unwrap_or_default();
-        self.0
-            .borrow_mut()
-            .push(name.to_string_lossy().into_owned());
-        Ok(())
-    }
-}
-
 struct OrderRow {
     name: &'static str,
     todo: &'static str,
@@ -743,7 +724,7 @@ fn write_orders() {
         let mut env = dir.env();
         env.hooks = &hooks;
         apply(&env, row.op, row.refs).expect(row.name);
-        assert_eq!(*hooks.0.borrow(), row.want, "{}", row.name);
+        assert_eq!(*hooks.seen.borrow(), row.want, "{}", row.name);
     }
 }
 
@@ -1123,7 +1104,7 @@ fn a_rec_line_of_the_done_file_writes_todo_first() {
         let out =
             apply(&env, Op::Do(Toggle::Config), "done:2").expect(row.name);
         assert_eq!(
-            *hooks.0.borrow(),
+            *hooks.seen.borrow(),
             ["todo.txt", "done.txt"],
             "{}",
             row.name
