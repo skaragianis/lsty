@@ -9,7 +9,7 @@ use crate::{
     model::Model,
     msg::Msg,
     test_util::{
-        alone, deps, keys, press, reload, started, todo_of, workdir,
+        alone, deps, keys, model_of, press, reload, started, todo_of, workdir,
         workdir_model,
     },
 };
@@ -24,10 +24,6 @@ const REFUSED: &str =
     "the list changed \u{2014} look again; <Esc> drops your edit";
 const DEP_REFUSED: &str =
     "the list changed \u{2014} <Esc> drops it, or delete the dep:";
-
-fn model_of(dir: &Path) -> Model {
-    started(deps(dir, alone()))
-}
 
 /// Writes the file as another writer would and reloads the list.
 fn outside(model: &mut Model, dir: &Path, todo: &str) {

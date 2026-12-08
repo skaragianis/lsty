@@ -1,14 +1,9 @@
-use std::{fmt::Write as _, fs, path::Path};
+use std::{fmt::Write as _, fs};
 
 use crate::{
     messages,
-    model::Model,
-    test_util::{alone, deps, keys, reload, started, workdir},
+    test_util::{keys, model_of, reload, workdir},
 };
-
-fn model_of(dir: &Path) -> Model {
-    started(deps(dir, alone()))
-}
 
 const LIST: &str = "A\nB\nC\nD\nE\n";
 const TAGGED: &str = "A +keep\nB\nC +keep\nD +keep\nE +keep\n";

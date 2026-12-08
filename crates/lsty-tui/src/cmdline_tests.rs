@@ -20,8 +20,8 @@ use crate::{
     setform::{Form, OPTIONS, Op, parse},
     setshow::{duration_text, value_text},
     test_util::{
-        SAMPLE, alone, click, deps, keys, press, screen, started, todo_of,
-        workdir, workdir_model,
+        SAMPLE, alone, click, deps, keys, model_of, press, screen, started,
+        todo_of, workdir, workdir_model,
     },
     words::split_words,
 };
@@ -470,7 +470,7 @@ const POOLS: &[Pool] = &[
 #[test]
 fn the_line_completes_a_name_that_holds_the_typed_text() {
     let dir = workdir("(A) Call client +work @phone\nBuy milk +home\n");
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     // The range of a recalled line is left alone.
     for (typed, want) in [
         ("add +ork", "add +work"),
@@ -491,7 +491,7 @@ fn the_line_completes_a_name_that_holds_the_typed_text() {
 fn the_line_completes_names_files_and_set_options() {
     let dir = workdir("(A) Call client +work @phone\nBuy milk +home\n");
     fs::write(dir.path().join("notes.md"), "").unwrap();
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     for (before, word, want) in POOLS {
         let got = model.command_pool(word, before);
         assert_eq!(got, *want, "{before}{word}");
@@ -592,7 +592,7 @@ fn set_shows_the_value_of_every_option() {
 #[test]
 fn the_line_counts_its_words_as_the_command_reads_them() {
     let dir = workdir("A\n");
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     let sort = model.command_pool("", "sort ").into_owned();
     assert_ne!(sort, Vec::<String>::new());
     assert_eq!(model.command_pool("", "\"sort\" "), sort);

@@ -15,8 +15,8 @@ use crate::{
     msg::{Cmd, Msg},
     rows::MARKER_DOING,
     test_util::{
-        Board, alone, click, deps, expiry, keys, press, screen, started,
-        workdir, workdir_model,
+        Board, alone, click, deps, expiry, keys, model_of, press, screen,
+        started, workdir, workdir_model,
     },
 };
 
@@ -182,7 +182,7 @@ fn the_picker_marks_are_worked_out_when_drawn() {
     let dir = workdir("Two file:a.md file:b.md\n");
     fs::write(dir.path().join("a.md"), "a\n")
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     press(&mut model, "gx");
     let before = screen(&model, 80, 24);
     assert!(before.iter().any(|l| l.contains("1 ✓ a.md")));
@@ -205,7 +205,7 @@ fn a_missing_target_is_an_error_message() {
 #[test]
 fn the_help_opened_near_its_end_keeps_the_view_in_range() {
     let dir = workdir("A\n");
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     model.update(Msg::Resize(100, 250));
     model.focus = Focus::Detail;
     press(&mut model, "?");
@@ -350,7 +350,7 @@ fn a_control_character_in_a_url_is_drawn_as_a_picture() {
 #[test]
 fn the_output_leaves_a_margin_and_the_help_a_wider_one() {
     let dir = workdir("A\n");
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     model.update(Msg::Resize(60, 24));
     let rect = |x, y, width, height| Some(Rect::new(x, y, width, height));
     let lines = |n: usize| vec![b"line".to_vec(); n];
@@ -365,7 +365,7 @@ fn the_output_leaves_a_margin_and_the_help_a_wider_one() {
 #[test]
 fn a_title_wider_than_the_output_is_cut_and_keeps_its_corner() {
     let dir = workdir("A\n");
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     model.update(Msg::Resize(20, 24));
     model.open_output(&"x".repeat(40), &[b"line".to_vec()]);
     let at = model.output_rect().map_or(0, |r| r.y);
@@ -376,7 +376,7 @@ fn a_title_wider_than_the_output_is_cut_and_keeps_its_corner() {
 #[test]
 fn the_cursor_of_the_help_filter_is_in_the_prompt_of_the_popup() {
     let dir = workdir("A\n");
-    let mut model = started(deps(dir.path(), alone()));
+    let mut model = model_of(dir.path());
     model.update(Msg::Resize(60, 24));
     press(&mut model, "?/ab");
     assert_eq!(model.cursor_at(), Some((7, 20)));

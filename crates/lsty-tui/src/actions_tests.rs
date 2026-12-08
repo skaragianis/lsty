@@ -1,4 +1,4 @@
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{fs, sync::Arc, time::Duration};
 
 use lsty_core::{
     config::{Config, Hidden},
@@ -13,16 +13,12 @@ use crate::{
     messages::{self, Tone},
     model::Model,
     test_util::{
-        alone, cursor_text, deps, held_lock, instant, keys, press, started,
-        todo_of, workdir,
+        alone, cursor_text, held_lock, instant, keys, model_of, model_with,
+        press, todo_of, workdir,
     },
 };
 
 const LIST: &str = "A +p\nB +p\n(A) C +p\nD +p\nE +p\n";
-
-fn model_of(dir: &Path, config: Config) -> Model {
-    started(deps(dir, config))
-}
 
 fn letter(c: u8) -> Option<Priority> {
     Priority::new(c)
@@ -145,7 +141,7 @@ fn a_write_changes_only_the_lines_it_reports() {
             fs::write(dir.path().join("done.txt"), done)
                 .unwrap_or_else(|e| panic!("{e}"));
         }
-        let mut model = model_of(dir.path(), config);
+        let mut model = model_with(dir.path(), config);
         keys(&mut model, strokes);
         let Some(record) = model.hist.undo.last().map(|s| &s.rec) else {
             panic!("{name}: nothing was written");
@@ -175,7 +171,7 @@ fn the_check_of_reported_lines_sees_an_extra_change() {
 #[test]
 fn a_write_keeps_the_undo_record_and_the_cursor_on_its_task() {
     let dir = workdir(LIST);
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     keys(&mut model, "jj<C-a>");
     assert_eq!(model.hist.undo.len(), 1);
     assert_eq!(model.cursor, 2);
@@ -221,7 +217,7 @@ const LANDINGS: [(&str, &str, &str); 19] = [
 fn a_delete_puts_the_cursor_on_the_row_below() {
     for (name, typed, want) in LANDINGS {
         let dir = workdir("C +p\nA\nE +p\nB\nD +p\n");
-        let mut model = model_of(dir.path(), alone());
+        let mut model = model_of(dir.path());
         keys(&mut model, typed);
         assert_eq!(cursor_text(&model), want, "{name}");
     }
@@ -236,7 +232,7 @@ fn a_delete_keeps_the_top_of_a_sorted_view() {
     // Where the cursor is when it deletes.
     for (name, set) in [("middle", "zt5j"), ("top", "zt"), ("bottom", "zb")] {
         let dir = workdir(&list);
-        let mut model = model_of(dir.path(), alone());
+        let mut model = model_of(dir.path());
         keys(&mut model, ":sort alpha<CR>gg25j");
         keys(&mut model, set);
         let (top, cursor) = (model.top, model.cursor);
@@ -418,7 +414,7 @@ fn ahead(shown: &str, outside: &str) -> (tempfile::TempDir, Model) {
         hidden_tasks: vec![Hidden::Later],
         ..alone()
     };
-    let model = model_of(dir.path(), config);
+    let model = model_with(dir.path(), config);
     write(outside);
     (dir, model)
 }
@@ -496,7 +492,7 @@ fn latin(text: &str) -> Vec<u8> {
 #[test]
 fn a_due_today_on_a_new_day_says_why_it_changed_nothing() {
     let dir = workdir("Rent due:2026-09-30\n");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     keys(&mut model, "g");
     let then = instant("2026-09-30T09:00:00Z");
     model.deps.now = Box::new(move || then);
@@ -508,7 +504,7 @@ fn a_due_today_on_a_new_day_says_why_it_changed_nothing() {
 fn a_refused_write_changes_nothing_and_records_nothing() {
     let dir = workdir("A\nx 2026-09-29 B\nC id:c\nD dep:c\n");
     let before = todo_of(dir.path());
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     press(&mut model, "3t");
     assert_eq!(model.message.text(), Some(messages::SOME_DONE));
     assert_eq!(model.message.tone, Tone::Alert);
@@ -527,7 +523,7 @@ fn a_busy_lock_changes_nothing_and_records_nothing() {
         lock_timeout: Duration::from_millis(30),
         ..alone()
     };
-    let mut model = model_of(dir.path(), config);
+    let mut model = model_with(dir.path(), config);
     let mut held = held_lock(dir.path());
     press(&mut model, "x");
     assert_eq!(
@@ -547,7 +543,7 @@ fn a_busy_lock_changes_nothing_and_records_nothing() {
 #[test]
 fn nothing_is_written_to_a_list_that_has_no_file() {
     let dir = workdir("");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     keys(&mut model, "xdd");
     assert!(!dir.path().join("todo.txt").exists());
     assert_eq!(model.hist.undo.len(), 0);
@@ -556,7 +552,7 @@ fn nothing_is_written_to_a_list_that_has_no_file() {
 #[test]
 fn the_state_decides_what_t_does() {
     let dir = workdir("A\n");
-    let mut model = model_of(dir.path(), alone());
+    let mut model = model_of(dir.path());
     let mut seen = Vec::new();
     for key in ["t", "t", "t", "x", "t"] {
         press(&mut model, key);
@@ -592,7 +588,7 @@ fn a_restore_leaves_the_cursor_on_its_own_line() {
             hidden_tasks: vec![Hidden::Blocked],
             ..alone()
         };
-        let mut model = model_of(dir.path(), config);
+        let mut model = model_with(dir.path(), config);
         keys(&mut model, start);
         keys(&mut model, ":restore done:2 done:1<CR>");
         let text = cursor_text(&model);
