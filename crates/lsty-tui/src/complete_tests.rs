@@ -8,6 +8,7 @@ use crate::{
     field::Field,
     model::Model,
     msg::Msg,
+    segments::line_field,
     test_util::{
         NOW, alone, deps, instant, keys, press, reload, started, todo_of,
         workdir,
@@ -91,6 +92,37 @@ fn a_token_is_swapped_wherever_it_stands() {
     field.swap_token("+long", "+x");
     assert_eq!(field.text(), "+x +x b");
     assert_eq!(field.chars(field.cursor()), 5);
+    // A word that goes with the gap after it leaves the cursor where it
+    // was in the word, at its end or after it, never before the word's
+    // place; the done mark's floor hides this on a short line.
+    let line = "x 2026-12-01 +a id:z";
+    // A cursor between the gaps the word took rests on the edit.
+    for (line, at, text, want) in [
+        ("x +a id:z", 4, "x id:z", 2),
+        ("x +a id:z", 9, "x id:z", 6),
+        (line, 14, "x 2026-12-01 id:z", 13),
+        (line, 15, "x 2026-12-01 id:z", 13),
+        (line, 16, "x 2026-12-01 id:z", 13),
+        ("a  +a  id:1", 6, "a  id:1", 3),
+        ("a +a  +a id:1", 0, "a id:1", 0),
+        ("+a \u{301}x", 0, " \u{301}x", 0),
+    ] {
+        let mut field = line_field(line, at);
+        field.swap_token("+a", "");
+        assert_eq!(field.text(), text);
+        assert_eq!(field.chars(field.cursor()), want, "{line} {at}");
+    }
+    // A mark on the space before makes a word of its own; a prepended
+    // mark joins the space after the word to one cluster, so the word runs
+    // on to it.
+    for (line, want) in [
+        ("dep:a \u{301}dep:a", "dep:b \u{301}dep:a"),
+        ("dep:a\u{600} dep:a", "dep:a\u{600} dep:b"),
+    ] {
+        let mut field = line_field(line, 0);
+        field.swap_token("dep:a", "dep:b");
+        assert_eq!(field.text(), want, "{line:?}");
+    }
 }
 
 // 39.1, 39.2, 39.6, 39.13: names of both files, by prefix.
