@@ -98,10 +98,8 @@ fn appended(line: &Line, text: &[u8]) -> Vec<u8> {
 }
 
 fn prepended(line: &Line, text: &[u8]) -> Vec<u8> {
-    let raw = line.raw();
-    let head = raw.len() - line.description().len();
     let joined = [text, b" ", line.description()].concat();
-    [raw.get(..head).unwrap_or_default(), trim(&joined)].concat()
+    [line.head(), trim(&joined)].concat()
 }
 
 /// Gives each target the new text; a date in front of it is the new
@@ -243,7 +241,6 @@ fn delete_term(
     let line = tx.line_of(id)?.clone();
     let name = tx.name(id);
     let desc = line.description();
-    let head = line.raw().len() - desc.len();
     // white space at the start of the description stays, so the word
     // after it cannot become a priority or a date
     let lead = desc.get(..trim_range(desc).start).unwrap_or_default();
@@ -251,8 +248,7 @@ fn delete_term(
         tx.say(name.then(format!(" has no {}", quote(term))));
         return Ok(());
     };
-    let raw =
-        [line.raw().get(..head).unwrap_or_default(), lead, &kept].concat();
+    let raw = [line.head(), lead, &kept].concat();
     if !line.same_stamps(&Line::parse(&raw)) {
         return Err(tx.stamp_word_refusal(id));
     }

@@ -214,6 +214,12 @@ impl Line {
         self.created.as_ref().map(Stamp::as_str)
     }
 
+    /// Everything before the description: the done mark, priority and
+    /// dates, as stored.
+    pub fn head(&self) -> &[u8] {
+        self.raw.get(..self.desc_start).unwrap_or_default()
+    }
+
     /// Everything after the priority and dates, as stored.
     pub fn description(&self) -> &[u8] {
         self.raw.get(self.desc_start..).unwrap_or_default()
