@@ -237,17 +237,17 @@ impl Run {
                 let b = next();
                 self.complete(&piece(b), &piece(b / 10), op == 20);
             }
-            21 => self.swap(CHARS[next() % 2], CHARS[next() % 2]),
+            21 => self
+                .swap(CHARS[next() % 2], ["dep:a", "dep:b", ""][next() % 3]),
             _ => self.typed(&piece(next())),
         }
     }
 
-    /// Puts `dep:to` in place of each `dep:from`, as a taken id is
-    /// swapped for a fresh one.
-    fn swap(&mut self, from: char, to: char) {
-        self.trail.push(format!("swap dep:{from} dep:{to}"));
-        self.field
-            .swap_token(&format!("dep:{from}"), &format!("dep:{to}"));
+    /// Puts `to` in place of each `dep:from`, as a taken id is swapped
+    /// for a fresh one, or taken away.
+    fn swap(&mut self, from: char, to: &str) {
+        self.trail.push(format!("swap dep:{from} {to:?}"));
+        self.field.swap_token(&format!("dep:{from}"), to);
     }
 
     /// Types each character of `text` as a key.

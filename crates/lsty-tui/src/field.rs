@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use lsty_core::{
     keys::{Action, Fed, Key, Mods, Named, Outcome, Stroke},
-    todotxt::{is_gap, one_line},
+    todotxt::{Line, is_gap, one_line},
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -599,29 +599,49 @@ impl Field {
         Stop(self.word_start(self.cursor.0))..self.cursor
     }
 
-    /// Puts `to` in place of every word that reads `from`, keeping the
-    /// cursor on what it was on, or after `to` when it was in a word
-    /// that went.
+    /// Puts `to` in place of every word of the line that reads `from`,
+    /// keeping the cursor on what it was on, or after `to` when it was in
+    /// a word that went. A word taken away takes the gap after it too, so
+    /// the gap before it is the one that stays.
     pub(crate) fn swap_token(&mut self, from: &str, to: &str) {
+        let line = Line::parse(&self.text);
+        let starts: Vec<_> = line
+            .tokens()
+            .filter(|t| t.text == from.as_bytes())
+            .map(|t| t.start)
+            .collect();
         let mut cursor = self.cursor;
-        let mut end = self.pieces.len();
-        loop {
-            let start = self.word_start(end);
-            if self.slice(Stop(start)..Stop(end)) == from {
-                // The pieces after the cursor, or after the word it is in:
-                // the matches after it are done, so none of them change.
-                let left = (cursor.0 > start)
-                    .then(|| self.pieces.len() - cursor.0.max(end));
-                self.splice(Stop(start)..Stop(end), to);
-                let len = self.pieces.len();
-                cursor = left.map_or(cursor, |l| Stop(len - l));
+        for start in starts.into_iter().rev() {
+            let mut end = start + from.len();
+            if to.is_empty() {
+                // The gap after a word that goes goes with it, to a
+                // cluster edge: a mark on the space stays.
+                end += self.text[end..].len()
+                    - self.text[end..].trim_start_matches(is_sep).len();
             }
-            let Some(next) = start.checked_sub(1) else {
-                break;
+            let stop = self.byte_stop(end);
+            let stop = if self.byte(stop) > end {
+                Stop(stop.0 - 1)
+            } else {
+                stop
             };
-            end = next;
+            let word = self.byte_stop(start)..stop;
+            let left = self.text.len() - self.byte(cursor);
+            self.splice(word.clone(), to);
+            cursor = self.swapped(cursor, word.start.0..word.end.0, left);
         }
         self.cursor = cursor;
+    }
+
+    /// Where a cursor at `was` rests after a word at `word` was replaced,
+    /// `left` bytes of text being after the cursor; one in the gaps the
+    /// edit took goes to where it ended.
+    fn swapped(&self, was: Stop, word: Range<usize>, left: usize) -> Stop {
+        match was.0 {
+            c if c <= word.start => was,
+            c if c <= word.end => self.cursor,
+            _ => self.byte_stop(self.text.len() - left).max(self.cursor),
+        }
     }
 
     /// The characters before `at`.
