@@ -469,7 +469,45 @@ const COUNTED: &[Counted] = &[
         "/+k|is:open<CR>2x",
         "1 task done; 1 task already done; hides at the next key or in 2 seconds",
     ),
-    // A redo says the claim of the first task only.
+    // An undo and a redo say each task of a count or a `.`, as the press did.
+    ("A\nB\nC\n", "2xu", "undid: 1 done: A; 2 done: B"),
+    ("A\nB\nC\n", "2xu<C-r>", "redid: 1 done: A; 2 done: B"),
+    ("A\nB\nC\nD\n", "xj2.u", "undid: 3 done: C; 4 done: D"),
+    ("A\nB\nC\n", "2ddu<C-r>", "redid: 1 deleted; 2 deleted"),
+    ("A\nB\nC\n", "2tu", "undid: 1 started; 2 started"),
+    (
+        "A\nB\nC\n",
+        "2Tu<C-r>",
+        "redid: 1 won't do: A; 2 won't do: B",
+    ),
+    (
+        "A\nB\nC\n",
+        "2gDu",
+        "undid: 1 due 2026-09-29; 2 due 2026-09-29",
+    ),
+    (
+        "(B) A\nB\nC\n",
+        "2<C-a>u<C-r>",
+        "redid: 1 re-prioritized from (B) to (A); 2 prioritized (D)",
+    ),
+    // A task a count passed over is not in the step.
+    (
+        "A\nx 2026-09-29 B\nC\n",
+        "3xu",
+        "undid: 1 done: A; 3 done: C",
+    ),
+    // An undo leaves out where a task went; a redo says it, for each.
+    (
+        "A\nB\nC\n",
+        ":set auto_archive<CR>2xu",
+        "undid: 1 done: A; 2 done: B",
+    ),
+    (
+        "A\nB\nC\n",
+        ":set auto_archive<CR>2xu<C-r>",
+        "redid: 1 done: A; archived to done.txt; 2 done: B; archived to done.txt; hides at the next key or in 2 seconds",
+    ),
+    // A redo says the claim of each task it said.
     (
         CLAIMED,
         "jxu<C-r>",
@@ -483,12 +521,12 @@ const COUNTED: &[Counted] = &[
     (
         "A\nG started:2026-09-29T0700Z owner:agent2\n",
         "2tu<C-r>",
-        "redid: 1 started",
+        "redid: 1 started; 2 was claimed by agent2; now yours",
     ),
     (
         "G started:2026-09-29T0700Z owner:agent2\nA\n",
         "2tu<C-r>",
-        "redid: 1 was claimed by agent2; now yours",
+        "redid: 1 was claimed by agent2; now yours; 2 started",
     ),
     // `.` repeats a block as it did, a message for each.
     (FIVE, "Vjxj.", "4 done: D; 5 done: E"),

@@ -39,28 +39,35 @@ pub(crate) struct Pair {
 pub(crate) struct Step {
     pub(crate) rec: UndoRecord,
     /// What it said, as data: shown again, naming each task by its place.
-    msg: Msg,
-    /// What it said after the first message (where a task went, a move it
-    /// finished), shown by a redo only: an undo puts the task back.
-    went: Vec<Msg>,
+    said: Vec<Heard>,
     pairs: Vec<Pair>,
     /// Whether `rec` lands on the reading of this serial, kept so that a
     /// hint drawn every frame checks the file once per reading.
     landed: Cell<Option<(u32, bool)>>,
 }
 
+/// One message a step said: the line of a task, or a note after it (where
+/// the task went, a move it finished) that a redo says again and an undo
+/// does not: it puts the task back.
+#[derive(Clone, Debug)]
+pub(crate) struct Heard {
+    pub(crate) msg: Msg,
+    pub(crate) redo_only: bool,
+}
+
 impl Step {
-    fn new(
-        rec: UndoRecord,
-        msg: Option<Msg>,
-        went: Vec<Msg>,
-        pairs: Vec<Pair>,
-    ) -> Self {
-        let msg = msg.unwrap_or_else(|| Msg::from(rec.action.as_str()));
+    fn new(rec: UndoRecord, said: Vec<Heard>, pairs: Vec<Pair>) -> Self {
+        let said = if said.is_empty() {
+            vec![Heard {
+                msg: Msg::from(rec.action.as_str()),
+                redo_only: false,
+            }]
+        } else {
+            said
+        };
         Self {
             rec,
-            msg,
-            went,
+            said,
             pairs,
             landed: Cell::new(None),
         }
@@ -104,10 +111,10 @@ impl History {
     pub(crate) fn record(
         &mut self,
         rec: UndoRecord,
-        (msg, went): (Option<Msg>, Vec<Msg>),
+        said: Vec<Heard>,
         pairs: Vec<Pair>,
     ) {
-        self.undo.push(Step::new(rec, msg, went, pairs));
+        self.undo.push(Step::new(rec, said, pairs));
         self.redo.clear();
     }
 
@@ -251,11 +258,9 @@ impl Model {
         let was = self.accept_read(outcome.read(), &clock);
         let touched = moves_of(&record, &step.pairs);
         let files = (outcome.read(), outcome.after());
-        let mut msg = step.msg;
-        turn(&mut msg, &step.rec, &record, files);
-        let mut went = step.went;
-        for msg in &mut went {
-            turn(msg, &step.rec, &record, files);
+        let mut said = step.said;
+        for heard in &mut said {
+            turn(&mut heard.msg, &step.rec, &record, files);
         }
         let snap = outcome.into_after();
         let wrote = Wrote {
@@ -264,15 +269,15 @@ impl Model {
             undone: true,
         };
         self.install(snap, clock, Some(&wrote));
-        let mut told = vec![msg.clone()];
-        if way == Way::Redo {
-            told.extend(went.iter().cloned());
-        }
-        let said = self.rendered(&told, &was).join("; ");
-        self.message.say(format!("{}: {said}", way.past()));
+        let told: Vec<Msg> = (said.iter())
+            .filter(|h| way == Way::Redo || !h.redo_only)
+            .map(|h| h.msg.clone())
+            .collect();
+        let told = self.rendered(&told, &was).join("; ");
+        self.message.say(format!("{}: {told}", way.past()));
         self.keep_sticky(&touched);
         self.keep_links(&record);
-        let next = Step::new(record, Some(msg), went, step.pairs);
+        let next = Step::new(record, said, step.pairs);
         self.hist.stack(way.back()).push(next);
     }
 
@@ -340,7 +345,10 @@ impl Model {
         }
         self.message.say(messages::PUT_BACK.to_owned());
         if let Some(step) = self.hist.undo.last_mut() {
-            step.msg = Msg::from(messages::PUT_BACK);
+            step.said = vec![Heard {
+                msg: Msg::from(messages::PUT_BACK),
+                redo_only: false,
+            }];
         }
         true
     }

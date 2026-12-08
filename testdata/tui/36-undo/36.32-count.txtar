@@ -32,7 +32,7 @@ x 2026-09-29 B
 │                                                                    │
 │                                                                    │
 └────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  undid: 1 done: A  n new  x done          1|2  9.9.9
+ N  sort(manual)  undid: 1 done: A; 2 done: B  n new       1|2  9.9.9
 -- after-todo --
 A
 B
