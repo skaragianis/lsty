@@ -3,7 +3,7 @@ use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, archive_named,
     finish, parse_refs, restore,
-    test_util::{Dir, Order, folder, parts, said},
+    test_util::{Dir, Order, folder, lines, parts, said},
 };
 use crate::{
     errs::{Code, Result, Source},
@@ -14,15 +14,6 @@ use crate::{
 const B: &str = "x 2026-09-28 B";
 const C: &str = "x 2026-09-27 C";
 const Z: &str = "x 2026-09-01 Z";
-
-fn lines(rows: &[&str]) -> String {
-    let mut out = rows.join(
-        "
-",
-    );
-    out.push('\n');
-    out
-}
 
 #[derive(Clone, Copy)]
 enum Op {
