@@ -691,14 +691,17 @@ impl Model {
     pub(crate) fn reshow(&mut self) {
         let place = self.drawn_cursor();
         self.sticky.clear();
-        self.rebuild_rows();
-        self.settle_cursor(place);
+        self.keeping_selection(|m| {
+            m.rebuild_rows();
+            m.settle_cursor(place);
+        });
     }
 
     /// Lists the rows again. The projects and contexts the filter text
     /// names that no task has now go, with their filters, unless a row
     /// is held.
     pub(crate) fn rebuild_rows(&mut self) {
+        self.release_matched();
         let dropped = self.drop_unnamed(true);
         self.cut = (0, 0);
         self.refilter.owed = false;
@@ -771,6 +774,11 @@ impl Model {
 
     /// Builds the state of the files again for `clock`.
     fn derive_again_at(&mut self, clock: Clock) {
+        // A step of the panels that is owed lists with its own holds first.
+        self.flush_refilter();
+        // The lines stay, so what leaves the list is told as an outside
+        // edit tells it: to the selection and to the keys typed.
+        let typed = self.typed_lines();
         let params = Params::new(clock.clone(), &self.deps.config);
         let placeholder = Snapshot::build(
             self.snap.found().clone(),
@@ -778,13 +786,14 @@ impl Model {
             File::default(),
             &params,
         );
-        let old = std::mem::replace(&mut self.snap, placeholder);
-        let (found, todo, done) = old.into_files();
-        self.snap = Snapshot::build(found, todo, done, &params);
-        self.clock = clock;
-        let keep = self.under_way();
-        self.sticky.hold_too(&keep);
-        self.rebuild();
+        self.keeping_selection(|m| {
+            let old = std::mem::replace(&mut m.snap, placeholder);
+            let (found, todo, done) = old.into_files();
+            m.snap = Snapshot::build(found, todo, done, &params);
+            m.clock = clock;
+            m.rebuild();
+        });
+        self.check_typed(typed, Some);
     }
 
     /// Derives the list again when the day has changed since the last

@@ -333,7 +333,8 @@ impl Model {
 
     /// Makes `snap` the state shown. After a write the cursor stays on its
     /// task. After an outside edit it stays on a line that did not change
-    /// and is still shown, and otherwise on its screen row.
+    /// and is still shown, and otherwise on its screen row. A step of the
+    /// panels that is owed lists first, with its own holds.
     /// Tells whether the write chose the row the cursor went to.
     pub(crate) fn install(
         &mut self,
@@ -341,19 +342,19 @@ impl Model {
         clock: Clock,
         wrote: Option<&Wrote<'_>>,
     ) -> bool {
+        self.flush_refilter();
         let place = self.cursor_place();
         let offset = self.view_offset();
         let ends = self.selection_ends();
         let typed = self.typed_lines();
         let old = std::mem::replace(&mut self.snap, snap);
-        let record = wrote.map(|w| w.record);
-        let moves = Moves::new(&old, &self.snap, record, place.as_slice());
-        let was = old.found().state == FileState::Exists;
-        let gone = was || self.live.shown.deleted;
-        self.live.shown.deleted = gone && !self.file_exists();
-        self.live.serial += 1;
-        self.live.wrote |= wrote.is_some();
-        self.clock = clock;
+        let moves = Moves::new(
+            &old,
+            &self.snap,
+            wrote.map(|w| w.record),
+            place.as_slice(),
+        );
+        self.note_reading(&old, clock, wrote.is_some());
         self.remap_places(&moves);
         self.land_prompt(&old);
         self.remap_drafts(&moves);
@@ -396,7 +397,9 @@ impl Model {
         }
         let at = |row: usize| moves.follow(old_rows.get(row)?.place());
         self.resume(ends.map(|rows| Selected::of(rows, at)));
-        self.check_typed(typed, &moves);
+        self.check_typed(typed.filter(|_| moves.outside()), |at| {
+            moves.kept(at)
+        });
         if wrote.is_some() {
             // The person sees the list their own write left.
             self.lost = Lost::None;
@@ -405,6 +408,16 @@ impl Model {
             self.scroll();
         }
         chose
+    }
+
+    /// Records that a reading took the place of `old`.
+    fn note_reading(&mut self, old: &Snapshot, clock: Clock, wrote: bool) {
+        let was = old.found().state == FileState::Exists;
+        let gone = was || self.live.shown.deleted;
+        self.live.shown.deleted = gone && !self.file_exists();
+        self.live.serial += 1;
+        self.live.wrote |= wrote;
+        self.clock = clock;
     }
 
     /// Where the line at row `from` of `old` is now, to put the cursor
@@ -443,7 +456,7 @@ impl Model {
     }
 
     /// The lines the keys typed so far are about, when any wait for more.
-    fn typed_lines(&self) -> Option<Vec<Place>> {
+    pub(crate) fn typed_lines(&self) -> Option<Vec<Place>> {
         if let Some(range) = self.open_range() {
             return Some(range);
         }
@@ -471,8 +484,12 @@ impl Model {
     /// Notes that the keys typed, or the selection, are no longer about
     /// the same lines. They stay, for a motion to go on; the first key that
     /// would write refuses (see [`crate::press::writes_line`]).
-    fn check_typed(&mut self, typed: Option<Vec<Place>>, moves: &Moves<'_>) {
-        let Some(typed) = typed.filter(|_| moves.outside()) else {
+    pub(crate) fn check_typed(
+        &mut self,
+        typed: Option<Vec<Place>>,
+        kept: impl Fn(Place) -> Option<Place>,
+    ) {
+        let Some(typed) = typed else {
             return;
         };
         let now = self
@@ -480,7 +497,7 @@ impl Model {
             .unwrap_or_else(|| self.lines_under(self.typed_count()));
         let same = typed
             .iter()
-            .map(|at| moves.kept(*at))
+            .map(|at| kept(*at))
             .eq(now.into_iter().map(Some));
         if !same && self.lost == Lost::None {
             self.lost = Lost::Keys;

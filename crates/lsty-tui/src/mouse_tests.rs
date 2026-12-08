@@ -23,7 +23,7 @@ use crate::{
     terminal::mouse_of,
     test_util::{
         NOW, SAMPLE, alone, click, cursor_text, deps, expiry, instant, keys,
-        press, reload, started, todo_of, workdir, workdir_model,
+        load_of, press, reload, started, todo_of, workdir, workdir_model,
     },
 };
 
@@ -497,6 +497,24 @@ fn the_timer_waits_for_the_button_and_a_key_does_not() {
     send(&mut m, Gesture::Drag(Button::Left), 4);
     send(&mut m, Gesture::Up, 4);
     assert_eq!(m.selected_rows(), Some((3, 4)));
+}
+
+// A press holds no row that an outside change takes out of the view: it
+// leaves at once, on a tick as on a reload, and the release hits nothing.
+#[test]
+fn a_press_holds_no_row_an_outside_change_takes() {
+    let (dir, mut m, _) = held_after("");
+    send(&mut m, Gesture::Down(Button::Left), 2);
+    fs::write(dir.path().join("todo.txt"), "A\nx 2026-09-29 B\nC\nD\nE\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let msg = load_of(m.update(Msg::Minute)).read();
+    m.update(msg);
+    assert_eq!(m.rows.len(), 4);
+    assert!(m.rows.iter().all(|r| !r.sticky));
+    let before = todo_of(dir.path());
+    send(&mut m, Gesture::Up, 2);
+    assert_eq!(todo_of(dir.path()), before);
+    assert_eq!(cursor_text(&m), "A");
 }
 
 // A key ends the press, so its release clicks nothing.

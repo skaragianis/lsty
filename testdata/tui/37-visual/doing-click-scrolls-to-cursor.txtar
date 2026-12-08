@@ -1,0 +1,34 @@
+size 100 8
+start
+keys :
+type sort priority
+keys <CR>
+keys v j j
+clickon "▶ 12 doing"
+frame a-frame
+-- config.toml --
+show_sidebar = false
+show_detail = false
+-- todo.txt --
+(A) S1 started:2026-09-29T0900Z
+(A) S2 started:2026-09-29T0900Z
+(A) S3
+(C) F4 started:2026-09-29T0900Z
+(B) F5 started:2026-09-29T0900Z
+(B) F6 started:2026-09-29T0900Z
+(B) F7 started:2026-09-29T0900Z
+(B) F8 started:2026-09-29T0900Z
+(B) F9 started:2026-09-29T0900Z
+(B) F10 started:2026-09-29T0900Z
+(B) F11 started:2026-09-29T0900Z
+(B) F12 started:2026-09-29T0900Z
+(B) F13 started:2026-09-29T0900Z
+-- a-frame --
+┌[1]─is:doing──────────────────────────────────────────────────────────────────────────────────────┐
+│  2 ▷ (A) S2                                                                                   0m │
+│  1 ▷ (B) F5                                                                                   0m │
+│  2 ▷ (B) F6                                                                                   0m │
+│  3 ▷ (B) F7                                                                                   0m │
+│  4 ▷ (B) F8                                                                                   0m │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ V  sort(priority)  ▶ 12 doing  x done  <Esc> exit  t stop  T wont  d delete          2|12│2  9.9.9

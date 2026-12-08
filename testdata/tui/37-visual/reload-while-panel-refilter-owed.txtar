@@ -1,0 +1,49 @@
+size 100 12
+start
+keys / + p <CR>
+keys v j
+click 3 1
+click 3 1
+write todo.txt next
+tick 50ms
+frame a-frame
+keys x
+frame b-frame
+-- config.toml --
+show_sidebar = true
+show_detail = false
+-- todo.txt --
+A +p
+X
+C +p
+-- next --
+A +p
+X
+C +p
+D
+-- a-frame --
+┌[3]─Projects─┐┌[1]─"~/todo.txt"───────────────────────────────────────────────────────────────────┐
+│ +p       2/2││  2   A +p                                                                         │
+├[4]─Contexts─┤│  1   X                                                                            │
+│             ││  3   C +p                                                                         │
+├[5]─Filters──┤│  1   D                                                                            │
+│ [x] Done    ││                                                                                   │
+│ [ ] Later   ││                                                                                   │
+│ [x] Blocked ││                                                                                   │
+│ [ ] Archive ││                                                                                   │
+│ ─────────── ││                                                                                   │
+└─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            3|4  9.9.9
+-- b-frame --
+┌[3]─Projects─┐┌[1]─"~/todo.txt"───────────────────────────────────────────────────────────────────┐
+│ +p       2/2││  2   A +p                                                                         │
+├[4]─Contexts─┤│  1   X                                                                            │
+│             ││  3   C +p                                                                         │
+├[5]─Filters──┤│  1   D                                                                            │
+│ [x] Done    ││                                                                                   │
+│ [ ] Later   ││                                                                                   │
+│ [x] Blocked ││                                                                                   │
+│ [ ] Archive ││                                                                                   │
+│ ─────────── ││                                                                                   │
+└─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
+ N  the list changed — look again  sort(manual)  n new  x done  t start  T wont          3|4  9.9.9

@@ -50,11 +50,6 @@ impl Sticky {
         self.held.insert(at, true);
     }
 
-    /// Holds `places` as well.
-    pub(crate) fn hold_too(&mut self, places: &[Option<Place>]) {
-        places.iter().flatten().for_each(|&at| self.hold(at));
-    }
-
     /// Makes every line held one that an earlier input held.
     pub(crate) fn age(&mut self) {
         self.held.values_mut().for_each(|fresh| *fresh = false);
@@ -122,22 +117,12 @@ impl Sticky {
 }
 
 impl Model {
-    /// Marks the tasks at `touched` that the view does not match. They
-    /// are places of the current reading. A task that went from the todo
-    /// file to the done file notes where it stood, so that it is drawn
-    /// there while sticky.
+    /// Marks the tasks at `touched`; the next rows let go of those the view
+    /// matches. They are places of the current reading. A task that went
+    /// from the todo file to the done file notes where it stood, so that it
+    /// is drawn there while sticky.
     pub(crate) fn stick(&mut self, moved: &Remap, touched: &[Touched]) {
-        let held: Vec<_> = {
-            let scope = self.scope();
-            touched
-                .iter()
-                .filter(|t| {
-                    let task = self.snap.at(t.now.source, t.now.nr);
-                    task.is_some_and(|task| !scope.holds(&self.snap, task))
-                })
-                .collect()
-        };
-        for line in held {
+        for line in touched {
             let at = line.now;
             self.sticky.hold(at);
             if let Some(was) = line.was
@@ -146,6 +131,28 @@ impl Model {
             {
                 self.sticky.origin.insert(at, moved.place(was).nr);
             }
+        }
+    }
+
+    /// Lets go of every hold on a task that the view matches or that is
+    /// gone, so that a hold made for a view that has changed since never
+    /// shows later.
+    pub(crate) fn release_matched(&mut self) {
+        let scope = self.scope();
+        let shown: Vec<_> = self
+            .sticky
+            .held
+            .keys()
+            .copied()
+            .filter(|at| {
+                self.snap
+                    .at(at.source, at.nr)
+                    .is_none_or(|task| scope.holds(&self.snap, task))
+            })
+            .collect();
+        for at in &shown {
+            self.sticky.held.remove(at);
+            self.sticky.origin.remove(at);
         }
     }
 

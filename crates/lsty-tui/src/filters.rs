@@ -300,6 +300,8 @@ impl Model {
 
     /// Lists the rows again for the panel steps that wait for it. Only
     /// what is under way keeps its row: it started from what was drawn.
+    /// A selection keeps the tasks it held: rows the filter shows between
+    /// its ends are not in it.
     pub(crate) fn flush_refilter(&mut self) {
         if self.refilter.owed {
             let keep = self.under_way();
@@ -310,10 +312,14 @@ impl Model {
             };
             self.sticky.age();
             self.sticky.drop_aged(&keep);
-            self.sticky.hold_too(&keep);
+            keep.into_iter()
+                .flatten()
+                .for_each(|at| self.sticky.hold(at));
             let view = self.view_offset();
-            self.rebuild_rows();
-            self.follow(place, view);
+            self.keeping_selection(|m| {
+                m.rebuild_rows();
+                m.follow(place, view);
+            });
             self.unseen = true;
         }
     }
