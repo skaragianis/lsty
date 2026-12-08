@@ -14,7 +14,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Field, MOVED_TO, Nr, Result, Source},
+    errs::{Code, Error, Field, Msg, Nr, Result, Source},
     list::{Task, TaskId},
     todotxt::Line,
 };
@@ -241,7 +241,7 @@ impl Tx {
         self.relocate(&block.tasks, prev.map_or(0, |p| p + 1));
         for &id in &block.tasks {
             let to = self.written_name(self.line_ref(id)?)?;
-            self.did(self.name(id).read().then(MOVED_TO).and(to));
+            self.did(Msg::moved(self.name(id).read(), to));
             self.note_claim(&env.actor, id, ClaimMode::Edit);
         }
         Ok(())

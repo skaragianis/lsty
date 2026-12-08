@@ -9,7 +9,7 @@ use std::{
 
 use jiff::Timestamp;
 use lsty_core::{
-    errs::{self, Code, Error, Msg, Nr, Part, Source},
+    errs::{self, Code, Error, Msg, Nr, Source},
     keys::{Action, Outcome},
     lineid,
     list::Snapshot,
@@ -436,11 +436,9 @@ fn turn(
     };
     // A moved task is at the row it was moved from, not the one it left.
     let held = msg.turn_move();
-    for (i, part) in msg.parts_mut().iter_mut().enumerate() {
-        if let Part::Name(name) = part {
-            let held = held == Some(i);
-            name.map_places(|source, p| turned(source, p, held).unwrap_or(p));
-        }
+    for (i, name) in msg.names_mut().enumerate() {
+        let held = held == Some(i);
+        name.map_places(|source, p| turned(source, p, held).unwrap_or(p));
     }
 }
 

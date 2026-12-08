@@ -11,7 +11,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Result, lossy},
+    errs::{Code, Error, Msg, Result, lossy},
     list::TaskId,
     todotxt::Id,
 };
@@ -96,7 +96,7 @@ pub(super) fn put_id(tx: &mut Tx, task: TaskId, id: &str) -> Result<()> {
     let line = tx.current(task).ok_or_else(gone)?;
     let line = tx.append_tok(task, &line, format!("id:{id}").as_bytes())?;
     tx.set(task, line.raw(), Path::Action);
-    tx.say(tx.name(task).then(format!(" is id:{id}")));
+    tx.say(Msg::id_given(tx.name(task), id));
     Ok(())
 }
 

@@ -111,12 +111,8 @@ pub(super) fn say_nexts(tx: &mut Tx, pending: Vec<Pending>) -> Result<()> {
                 format!("from {}", threshold.unwrap_or_default())
             }
         };
-        let message = name
-            .then(" next: ")
-            .then(next.text())
-            .then(format!(" ({note})"));
         if let Some(slot) = tx.messages.get_mut(at) {
-            *slot = message;
+            *slot = Msg::next_added(name, next.text(), &note);
         }
     }
     Ok(())

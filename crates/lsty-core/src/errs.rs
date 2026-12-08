@@ -12,10 +12,8 @@ mod quote_table;
 mod said;
 
 pub use quote::{quote, shown};
-pub use said::{
-    CLAIMED_BY, FINISHED_MOVE, MOVED_BACK, MOVED_TO, Msg, NEXT_ADDED,
-    NOW_YOURS, Name, Part, Place, RELINKED, TAKEN_OVER, WAS_CLAIMED, unplaced,
-};
+pub(crate) use said::NOW_YOURS;
+pub use said::{Msg, Name, NoteKind, Part, Phrase, Place, unplaced};
 
 #[cfg(test)]
 mod quote_tests;

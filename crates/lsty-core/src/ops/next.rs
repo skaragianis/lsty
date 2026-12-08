@@ -190,7 +190,7 @@ fn claim(
     if let Some(fresh) = fresh {
         line = tx.append_tok(id, &line, format!("id:{fresh}").as_bytes())?;
         let id = Some(fresh.to_string());
-        tx.did(Name { id, ..name.clone() }.then(format!(" is id:{fresh}")));
+        tx.did(Msg::id_given(Name { id, ..name.clone() }, fresh));
     }
     if !chosen.seen.resumed {
         line = with_claim(tx, id, &line, &env.actor, &env.clock.stamp())?;
