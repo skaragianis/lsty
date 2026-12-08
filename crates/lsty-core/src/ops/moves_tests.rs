@@ -188,12 +188,56 @@ const ARCHIVE_ROWS: &[Case] = &[
     Case {
         name: "21.7 over an interrupted line",
         todo: "x 2026-09-28 B id:k\n",
-        done: Some("x 2026-09-28 B-old id:k\nx 2026-09-01 Z\n"),
+        done: Some("x 2026-09-27 B id:k\nx 2026-09-01 Z\n"),
         want_todo: "",
         want_done: Some("x 2026-09-28 B id:k\nx 2026-09-01 Z\n"),
         msgs: &[
             "archived 1 task to done.txt",
             "finished an interrupted move of id:k",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "a line that only shares the id is kept",
+        todo: "x 2026-09-28 B id:k\n",
+        done: Some("x 2026-09-01 Old id:k\nx 2026-09-01 Z\n"),
+        want_todo: "",
+        want_done: Some(
+            "x 2026-09-01 Old id:k\nx 2026-09-01 Z\nx 2026-09-28 B id:k\n",
+        ),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "a line with other projects and contexts is kept",
+        todo: "x 2026-09-28 +proj id:k\n",
+        done: Some("x 2026-09-01 @other +x id:k\n"),
+        want_todo: "",
+        want_done: Some(
+            "x 2026-09-01 @other +x id:k\nx 2026-09-28 +proj id:k\n",
+        ),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "auto-archive keeps a line that only shares the id",
+        todo: "A id:k\n",
+        done: Some("x 2026-09-01 Old id:k\n"),
+        op: Op::Do(Toggle::Config),
+        auto: true,
+        refs: "1",
+        want_todo: "\n",
+        want_done: Some("x 2026-09-01 Old id:k\nx 2026-09-29 A id:k\n"),
+        msgs: &[
+            "1 done: A",
+            "archived to done.txt as done:2",
+            "id:k is on 2 lines of done.txt",
         ],
         ..BASE
     },
@@ -527,6 +571,21 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "a done line that only shares the id is kept",
+        todo: "Fix id:k\n",
+        done: Some("x 2026-09-28 Old id:k\n"),
+        refs: "id:k",
+        want_todo: "Fix id:k\n",
+        want_done: Some("x 2026-09-28 Old id:k\n"),
+        msgs: &[
+            "k is already in todo.txt",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        no_op: true,
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
         name: "21.23 two in order",
         todo: "A\n",
         done: Some("x 2026-09-28 B\nx 2026-09-27 C\n"),
@@ -726,7 +785,12 @@ fn moved_lines_sharing_an_id_are_all_kept() {
         Some(&lines(&[Z, "x 2026-09-01 old id:k"])),
     );
     archive(&dir.env()).unwrap();
-    let want = lines(&[Z, "x 2026-09-28 B id:k", "x 2026-09-27 C id:k"]);
+    let want = lines(&[
+        Z,
+        "x 2026-09-01 old id:k",
+        "x 2026-09-28 B id:k",
+        "x 2026-09-27 C id:k",
+    ]);
     assert_eq!(dir.done(), want);
     assert_eq!(dir.todo(), "");
 
@@ -736,7 +800,7 @@ fn moved_lines_sharing_an_id_are_all_kept() {
     );
     let targets = parse_refs("done:1,done:2").unwrap();
     restore(&dir.env(), &targets, ClaimOpts::default()).unwrap();
-    assert_eq!(dir.todo(), lines(&["Fix id:k", "C id:k"]));
+    assert_eq!(dir.todo(), lines(&["Fix id:k", "B id:k", "C id:k"]));
     assert_eq!(dir.done(), "\n\n");
 }
 

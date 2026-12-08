@@ -296,6 +296,16 @@ impl Line {
         self.stamps() == other.stamps()
     }
 
+    /// Whether `other` is a copy of this task, as a move leaves it: the same
+    /// words, projects and contexts, whatever its marks, dates and tags.
+    pub(crate) fn copy_of(&self, other: &Self) -> bool {
+        let untagged = |t: &TokenView<'_>| t.kind != Kind::Tag;
+        let (mine, theirs) = (self.tokens(), other.tokens());
+        mine.filter(untagged)
+            .map(|t| t.text)
+            .eq(theirs.filter(untagged).map(|t| t.text))
+    }
+
     fn stamps(&self) -> Stamps {
         Stamps {
             done: self.done,
