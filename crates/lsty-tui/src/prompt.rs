@@ -191,6 +191,8 @@ pub(crate) struct Prompt {
     count: usize,
     /// The lines of the tasks, as they stand in the reading drawn.
     places: Vec<Place>,
+    /// What the status line says while a refused `<CR>` is the last word.
+    pub(crate) refused: Option<&'static str>,
 }
 
 impl LineKind {
@@ -227,6 +229,7 @@ impl Model {
             kind,
             count,
             places,
+            refused: None,
         };
         self.line = Some(Line::new(LineKind::Tasks(prompt), ""));
     }
@@ -269,9 +272,9 @@ impl Model {
             .collect()
     }
 
-    /// `execute`: one operation over the tasks. On an error the prompt
-    /// stays open with its text, unless the list changed under its tasks;
-    /// so does it when a reading took what the person saw.
+    /// `execute`: one operation over the tasks. A refusal keeps the prompt
+    /// open with its text: an error, the file changed under the write, a
+    /// reading that took what the person saw, or tasks that are gone.
     pub(crate) fn execute_prompt(&mut self) {
         let Some(Line {
             kind: LineKind::Tasks(prompt),
@@ -283,35 +286,47 @@ impl Model {
         };
         let (kind, count) = (prompt.kind, prompt.count);
         let text = field.text().trim_matches(is_sep).to_owned();
-        if self.lost == Lost::Seen {
-            return self.say_changed();
-        }
         let tasks = self.prompt_tasks();
-        if tasks.is_empty() {
-            self.close_input();
+        if self.lost == Lost::Seen || tasks.is_empty() {
             self.say_changed();
-            return;
+            return self.refuse_input(messages::REFUSED);
         }
         if text.is_empty() && kind.needs_text() {
             self.close_input();
             return;
         }
-        let chosen = self.chosen(&tasks);
-        let mut ran = false;
-        self.ending(&tasks, |m| {
-            let result = m.attempt(|env| write(env, kind, &chosen, &text));
-            if !result
+        let ran = self.write_prompt(kind, &tasks, &text);
+        if ran {
+            self.again = Some(Again::Prompt { kind, count, text });
+        }
+    }
+
+    /// Writes what the prompt says over `tasks`; closes the prompt when it
+    /// ran, and says what a field says when the file changed under the
+    /// write. Tells whether it wrote.
+    fn write_prompt(
+        &mut self,
+        kind: Kind,
+        tasks: &[TaskId],
+        text: &str,
+    ) -> bool {
+        let chosen = self.chosen(tasks);
+        let (mut ran, mut changed) = (false, false);
+        self.ending(tasks, |m| {
+            let result = m.attempt(|env| write(env, kind, &chosen, text));
+            changed = result
                 .as_ref()
-                .is_err_and(|e| e.code() != Code::ExpectMismatch)
-            {
+                .is_err_and(|e| e.code() == Code::ExpectMismatch);
+            if result.is_ok() {
                 m.close_input();
             }
             ran = m.took(result);
             ran
         });
-        if ran {
-            self.again = Some(Again::Prompt { kind, count, text });
+        if changed {
+            self.refuse_input(messages::REFUSED);
         }
+        ran
     }
 
     /// `repeat` of a prompt's action: the same text over the tasks under
