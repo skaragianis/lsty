@@ -21,7 +21,7 @@ use crate::{
     prompt::Completion,
     search::alternative,
     segments::{Segments, line_field},
-    text::{ELLIPSIS, Span, cut, ending, fit, head, prefix, suffix},
+    text::{ELLIPSIS, Span, cut, ending, fit, head, prefix, suffix, width_of},
 };
 
 /// The characters typed, mostly the hard cases. A byte picks one by its
@@ -269,11 +269,12 @@ impl Run {
 
     /// Rule 5: a click on a row and column, as the mouse puts the
     /// cursor, lands on a rest. On a read-only token (the cluster drawn
-    /// there, or the row's last one left of the cell, counted from after
-    /// it) it lands on the token's edge nearer in characters, on any row.
-    /// Elsewhere it lands
-    /// on the rest of the row clicked nearest the cell, the cursor at a
-    /// rest covering the cluster after it.
+    /// there, or the row's last one left of the cell) it lands on the
+    /// token's edge nearer the cell clicked (the cells before it, or all
+    /// of the cluster for a cell right of it, against those from it to
+    /// the end; the start at a tie), on any row. Elsewhere it lands on
+    /// the rest of the row clicked nearest the cell, the cursor at a rest
+    /// covering the cluster after it.
     fn click(&mut self, row: usize, col: usize) {
         let layout = self.field.layout(self.w);
         let (row, col) = (row % layout.rows, col % (self.w + 1));
@@ -283,32 +284,30 @@ impl Run {
         let at = self.field.byte(self.field.cursor);
         assert!(rests.contains(&at), "rule 5 {:?}", self.trail);
         let text = self.field.text();
-        let chars = |r: Range<usize>| text[r].chars().count();
+        let cells = |r: Range<usize>| width_of(&text[r]);
         let all = clusters(&self.field, &layout);
         let on_row = all.iter().filter(|c| c.row == row);
         let hit = on_row.take_while(|c| c.col <= col).last();
         let token = hit.and_then(|c| {
             let mut tokens = tokens(&self.field).into_iter();
             let r = tokens.find(|r| r.contains(&c.bytes.start))?;
-            // Right of the cluster is after it, or after the token's end
-            // when marks glued on after the token are drawn in it.
-            let past = col >= c.col + c.cells.max(1);
-            let p = if past {
-                c.bytes.end.min(r.end)
-            } else {
-                c.bytes.start
-            };
+            // The cells before the one clicked: right of the cluster is
+            // after it, or after the token's end when marks glued on
+            // after the token are drawn in it.
+            let total = cells(r.clone());
+            let into = (col - c.col).min(c.cells);
+            let before = (cells(r.start..c.bytes.start) + into).min(total);
             // Each edge, or where the cursor rests for it: the rest before
             // the start, the rest after the end.
             let start = rests.iter().rfind(|&&e| e <= r.start);
             let end = rests.iter().find(|&&e| e >= r.end);
-            let edges = [(chars(r.start..p), start), (chars(p..r.end), end)];
+            let edges = [(before, start), (total - before, end)];
             let edges = edges.into_iter().filter_map(|(d, e)| Some((d, *e?)));
             Some(edges.collect::<Vec<_>>())
         });
         let near = if let Some(edges) = token {
-            let best = edges.iter().map(|(d, _)| d).min();
-            edges.iter().any(|&(d, e)| e == at && Some(&d) == best)
+            let best = edges.iter().min_by_key(|(d, _)| *d);
+            best.is_some_and(|&(_, e)| e == at)
         } else {
             // How far the cell clicked is from the cells the cursor
             // covers at `p`, if `p` is on the row clicked.

@@ -216,7 +216,7 @@ pub(crate) fn width_of(text: &str) -> usize {
 
 /// The cells a grapheme cluster takes as drawn: each control character is
 /// drawn as a one-cell picture, so a CR LF takes two.
-pub(crate) fn cells_of(g: &str) -> usize {
+fn cells_of(g: &str) -> usize {
     if g.chars().any(char::is_control) {
         g.chars().count()
     } else {
