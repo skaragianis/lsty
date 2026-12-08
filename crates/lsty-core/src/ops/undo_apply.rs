@@ -123,17 +123,20 @@ fn apply(
     rec: &UndoRecord,
     verb: &'static str,
 ) -> Result<Outcome> {
-    run_with(env, &rec.action, true, Rules::Skip, |tx| {
+    let refused = || {
+        Error::new(
+            Code::ExpectMismatch,
+            format!("can't {verb}: {LIST_CHANGED}"),
+        )
+    };
+    let out = run_with(env, &rec.action, true, Rules::Skip, |tx| {
         let plans: Vec<Plan<'_>> =
             rec.files.iter().map(|f| Plan::new(tx, f)).collect();
         if plans.iter().any(|p| {
             p.rec
                 .stale(&tx.snap.file(p.rec.source).lines, p.kept.as_deref())
         }) {
-            return Err(Error::new(
-                Code::ExpectMismatch,
-                format!("can't {verb}: {LIST_CHANGED}"),
-            ));
+            return Err(refused());
         }
         let mut own = Vec::new();
         for plan in &plans {
@@ -146,7 +149,14 @@ fn apply(
         tx.own = Some(own);
         tx.dest = Some(returned_to(tx));
         Ok(())
-    })
+    })?;
+    // A line the record wrote stands, but one it moved or blanked went:
+    // putting it back changes nothing, which is no undo.
+    if !out.no_op() {
+        return Ok(out);
+    }
+    env.give_back(out.into_after());
+    Err(refused())
 }
 
 /// The file that lines were put back into: the first with a line that

@@ -221,6 +221,20 @@ const OUTSIDE_EDITS: &[OutsideEdit] = &[
     ("J line between", "J", "B\nN\nA\nC\n", "u", None),
     ("J reordered", "J", "A\nB\nC\n", "u", None),
     (
+        "J past a blank that went",
+        "jddjccA<Esc>ggJ",
+        "A\nA\n",
+        "u",
+        None,
+    ),
+    (
+        "redo J past a blank that went",
+        "jddjccA<Esc>ggJu",
+        "A\nA\n",
+        "<C-r>",
+        None,
+    ),
+    (
         "redo J crossed line changed",
         "Ju",
         "A\nB +t\nC\n",
