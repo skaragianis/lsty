@@ -1,8 +1,6 @@
 //! The claim guard: who may act on a task that is underway, and what a
 //! warning says when the actor is not its holder.
 
-use std::fmt::Write as _;
-
 use super::{
     env::Actor,
     lifecycle::ClaimOpts,
@@ -10,10 +8,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{
-        CLAIMED_BY, Code, Error, Field, NOW_YOURS, Result, TAKEN_OVER,
-        WAS_CLAIMED, lossy,
-    },
+    errs::{Code, Error, Field, Msg, Phrase, Result, lossy},
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::Line,
 };
@@ -172,15 +167,15 @@ impl Tx {
         let holder = holder_name(&self.snap, task).to_vec();
         let human = actor.is_human() && mode != ClaimMode::Ends;
         let left = human.then(|| self.current(id)).flatten();
-        let (phrase, tail) =
+        let (phrase, yours) =
             match left.map(|l| held(&l, owner_of(&self.snap, task))) {
-                Some(Held::Gone) => (WAS_CLAIMED, ""),
-                Some(Held::Yours) => (WAS_CLAIMED, NOW_YOURS),
+                Some(Held::Gone) => (Phrase::Was, false),
+                Some(Held::Yours) => (Phrase::Was, true),
                 Some(Held::Still) | None => {
-                    (claim_phrase(actor.is_human(), mode), "")
+                    (claim_phrase(actor.is_human(), mode), false)
                 }
             };
-        self.note(self.name(id).then(phrase).then(holder).then(tail));
+        self.note(Msg::claim(self.name(id), phrase, holder, yours));
     }
 }
 
@@ -205,12 +200,12 @@ fn held(left: &Line, owner: &[u8]) -> Held {
 }
 
 /// What a note says about the holder of a claim that `mode` touched.
-pub(super) fn claim_phrase(human: bool, mode: ClaimMode) -> &'static [u8] {
+pub(super) fn claim_phrase(human: bool, mode: ClaimMode) -> Phrase {
     match (human, mode) {
         (false, ClaimMode::Edit)
-        | (true, ClaimMode::Edit | ClaimMode::Guarded) => CLAIMED_BY,
-        (false, ClaimMode::Guarded | ClaimMode::Ends) => TAKEN_OVER,
-        (true, ClaimMode::Ends) => WAS_CLAIMED,
+        | (true, ClaimMode::Edit | ClaimMode::Guarded) => Phrase::Is,
+        (false, ClaimMode::Guarded | ClaimMode::Ends) => Phrase::TakenOver,
+        (true, ClaimMode::Ends) => Phrase::Was,
     }
 }
 
@@ -220,13 +215,17 @@ fn claimed_error(snap: &Snapshot, task: &Task, handle: &str) -> Error {
         [] => (HUMAN_NAME, Field::Null),
         name => (name, Field::Str(lossy(name))),
     };
-    let mut message = format!("{}{}", lossy(CLAIMED_BY), lossy(holder));
+    let mut said = Msg::claim(
+        snap.name(task, handle.to_owned()),
+        Phrase::Is,
+        lossy(holder).as_bytes(),
+        false,
+    );
     let mut started = Field::Null;
     if let Some(at) = task.started() {
-        write!(message, " since {}", at.strftime("%Y-%m-%dT%H:%MZ")).ok();
+        said = said.then(format!(" since {}", at.strftime("%Y-%m-%dT%H:%MZ")));
         started = Field::Str(at.to_string());
     }
-    let said = snap.name(task, handle.to_owned()).then(message);
     Error::named(Code::Claimed, said)
         .with_hint(CLAIMED_HINT)
         .with_field("owner", owner)

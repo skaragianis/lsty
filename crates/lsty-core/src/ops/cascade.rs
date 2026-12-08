@@ -13,7 +13,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{CLAIMED_BY, Msg, Name, Nr, Result, Source},
+    errs::{Msg, Name, NoteKind, Nr, Part, Phrase, Result, Source},
     list::{Snapshot, State, Task},
     query::contains,
     todotxt::{Line, TokenView},
@@ -108,14 +108,14 @@ impl Tx {
             self.restate(&name, &line, &stopped);
             let holder = held_by_other(&after, &env.actor, task)
                 .then(|| holder_name(&after, task));
-            let (said, theirs) = self.stop_clause(&after, task, holder);
+            let said = self.stop_clause(&after, task, &name);
             if let Some(row) = self.todo.rows_mut().get_mut(index) {
                 row.raw = stopped.shared();
             }
             if !self.primary.iter().any(|p| p.line == at) {
                 self.side.push(at);
             }
-            self.say_stopped(said, theirs);
+            self.say_stopped(said, &name, holder);
         }
         Ok(())
     }
@@ -148,36 +148,30 @@ impl Tx {
         }
     }
 
-    /// The clause that says the stop of `task`, and the note of the claim
-    /// of another that the edit left (`holder` is its name), which the
-    /// clause takes the place of.
-    fn stop_clause(
-        &self,
-        after: &Snapshot,
-        task: &Task,
-        holder: Option<&[u8]>,
-    ) -> (Msg, Option<Msg>) {
-        let name = self.name_written(after, task);
+    /// The clause that says the stop of `task`, named `name`.
+    fn stop_clause(&self, after: &Snapshot, task: &Task, name: &Name) -> Msg {
         let waits =
             after.blockers_of(task).map(|b| self.name_written(after, b));
-        let said = name.clone().then(" stopped: waits for ").and_list(waits);
-        let Some(holder) = holder else {
-            return (said, None);
-        };
-        let said = said.then(" (was claimed by ").then(holder).then(")");
-        (said, Some(name.then(CLAIMED_BY).then(holder)))
+        name.clone().then(" stopped: waits for ").and_list(waits)
     }
 
-    /// Adds the clause of a stop as a note, in the place of `theirs`, the
-    /// note of the same claim, when the write said one.
-    fn say_stopped(&mut self, said: Msg, theirs: Option<Msg>) {
-        let at = theirs
-            .as_ref()
-            .and_then(|t| self.messages.iter().position(|m| m == t));
-        let (Some(at), Some(theirs)) = (at, theirs) else {
+    /// Adds the clause of a stop of the task `name` as a note, saying whose
+    /// claim it was when `holder` has it, in the place of the note of that
+    /// claim, when the write said one.
+    fn say_stopped(&mut self, said: Msg, name: &Name, holder: Option<&[u8]>) {
+        let Some(holder) = holder else {
             return self.note(said);
         };
-        self.messages[at] = said.clone();
+        let said = said.then(" (was claimed by ").then(holder).then(")");
+        let first = Part::Name(name.clone());
+        let at = self.messages.iter().position(|m| {
+            m.kind() == Some(NoteKind::Claim(Phrase::Is))
+                && m.parts().first() == Some(&first)
+        });
+        let Some(at) = at else {
+            return self.note(said);
+        };
+        let theirs = std::mem::replace(&mut self.messages[at], said.clone());
         self.notes.retain(|n| *n != theirs);
         self.notes.push(said);
     }

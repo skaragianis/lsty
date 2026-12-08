@@ -10,7 +10,7 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Msg, Nr, Part, Place, Source},
+    errs::{Msg, Nr, Place, Source},
     list::{Snapshot, Task, TaskId},
 };
 
@@ -298,15 +298,7 @@ impl Tx {
     /// row the write removed or blanked keeps the line it was read at.
     fn place_names(&self, messages: &mut [Msg]) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
-        let names =
-            messages
-                .iter_mut()
-                .flat_map(Msg::parts_mut)
-                .filter_map(|part| match part {
-                    Part::Name(name) => Some(name),
-                    Part::Text(_) => None,
-                });
-        for name in names {
+        for name in messages.iter_mut().flat_map(Msg::names_mut) {
             let Some((source, index)) = name.row.take() else {
                 continue;
             };

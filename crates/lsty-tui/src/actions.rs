@@ -6,7 +6,7 @@ use std::cell::Cell;
 use lsty_cli::Places;
 use lsty_core::{
     dates::Clock,
-    errs::{self, Code, Msg, Nr, Part, Source},
+    errs::{self, Code, Msg, NoteKind, Nr, Part, Source},
     keys::Action,
     list::{Claim, Snapshot, TaskId},
     ops::{
@@ -368,7 +368,8 @@ impl Model {
             place => row(name.source, place)
                 .map_or_else(|| unshown(name), usize::to_string),
         };
-        let text = |msg: &Msg| worth_saying(msg, &name);
+        let shows = |n: &errs::Name| row(n.source, n.place).is_some();
+        let text = |msg: &Msg| worth_saying(msg, &name, &shows);
         msgs.iter()
             .filter_map(|msg| match moved(msg) {
                 Some(Moved {
@@ -565,49 +566,35 @@ fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
 /// interrupted move, dependents were linked again, or the claim of the
 /// first message's task (`first` is its name) was touched.
 fn repeats(msg: &Msg, first: Option<&Part>) -> bool {
-    match msg.parts() {
-        [Part::Text(t), ..] => {
-            [errs::FINISHED_MOVE, errs::RELINKED].contains(&t.as_slice())
-        }
-        [task @ Part::Name(_), Part::Text(t), ..] if first == Some(task) => {
-            [errs::CLAIMED_BY, errs::TAKEN_OVER, errs::WAS_CLAIMED]
-                .contains(&t.as_slice())
-        }
+    match (msg.kind(), msg.parts()) {
+        (Some(NoteKind::FinishedMove | NoteKind::Relinked), _) => true,
+        (Some(NoteKind::Claim(_)), [task, ..]) => first == Some(task),
         _ => false,
     }
 }
 
 /// Whether a message says the next occurrence of a recurring task was added.
 fn next_added(msg: &Msg) -> bool {
-    let [Part::Name(_), Part::Text(t), ..] = msg.parts() else {
-        return false;
-    };
-    t == errs::NEXT_ADDED
+    msg.kind() == Some(NoteKind::NextAdded)
 }
 
 /// What a message that says where a task went names: an archived task, or a
 /// move, an undone or redone one too.
 fn moved(msg: &Msg) -> Option<Moved<'_>> {
-    match msg.parts() {
-        [.., Part::Name(from), Part::Text(text), Part::Name(to)] => {
-            let said = match text.as_slice() {
-                errs::MOVED_TO => " moved",
-                errs::MOVED_BACK => " moved back",
-                _ => {
-                    return Some(Moved {
-                        from: to.from?,
-                        to,
-                        said: "",
-                    });
-                }
-            };
-            Some(Moved {
-                from: (from.source, from.place?),
-                to,
-                said,
-            })
-        }
-        [.., Part::Name(to)] => Some(Moved {
+    match (msg.kind(), msg.parts()) {
+        (
+            Some(kind @ (NoteKind::MovedTo | NoteKind::MovedBack)),
+            [.., Part::Name(from), Part::Text(_), Part::Name(to)],
+        ) => Some(Moved {
+            from: (from.source, from.place?),
+            to,
+            said: if kind == NoteKind::MovedTo {
+                " moved"
+            } else {
+                " moved back"
+            },
+        }),
+        (_, [.., Part::Name(to)]) => Some(Moved {
             from: to.from?,
             to,
             said: "",
@@ -650,17 +637,14 @@ fn named(tasks: &[Chosen], one: fn(&str) -> String, many: &str) -> String {
 }
 
 /// The message with names written by `name`, or none if it only says that a
-/// task is the id it was named by.
+/// task is the id it was named by and no row `shows` the task.
 fn worth_saying(
     msg: &Msg,
     name: &impl Fn(&errs::Name) -> String,
+    shows: &impl Fn(&errs::Name) -> bool,
 ) -> Option<String> {
-    match msg.parts() {
-        [Part::Name(n), Part::Text(t)]
-            if t == format!(" is {}", name(n)).as_bytes() =>
-        {
-            None
-        }
+    match (msg.kind(), msg.parts()) {
+        (Some(NoteKind::IdGiven), [Part::Name(n), ..]) if !shows(n) => None,
         _ => Some(errs::lossy(&msg.render(name))),
     }
 }

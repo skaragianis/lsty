@@ -7,7 +7,7 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Msg, Name, Nr, RELINKED, Source, lossy},
+    errs::{Msg, Name, Nr, Source, lossy},
     todotxt::{Line, share},
 };
 
@@ -53,7 +53,7 @@ pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
         }
     }
     if !nrs.is_empty() {
-        tx.say(Msg::default().then(RELINKED).and_list(nrs));
+        tx.say(Msg::relinked(nrs));
     }
     for warning in warns {
         tx.say(warning);
