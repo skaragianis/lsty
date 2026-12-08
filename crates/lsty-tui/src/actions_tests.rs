@@ -252,6 +252,18 @@ const ALPHA_TAGGED: &str = "Alpha +outside\nB\n";
 /// checks it, a count does not.
 const DONE_B: &str = "x 2026-09-01 D\nB\n";
 
+/// The prompts the file changed under: they stay open with their text, and
+/// a second `<CR>` is refused as the first was.
+const PROMPTED: &[Aimed] = &[
+    ("A\nB\nC\n", "gdfri<CR><CR>", "A2\nB\nC\n", "a prompt"),
+    (
+        "A\nB\nC\n",
+        "vjgdfri<CR><CR>",
+        "A\nB2\nC\n",
+        "a prompt on a selection",
+    ),
+];
+
 const REFUSED: &[Aimed] = &[
     (
         DONE_B,
@@ -259,7 +271,6 @@ const REFUSED: &[Aimed] = &[
         "x 2026-09-01 D\nx 2026-09-01 D\nB\n",
         "identical done twins",
     ),
-    ("A\nB\nC\n", "gdfri<CR>", "A2\nB\nC\n", "a prompt"),
     ("A\nB\nC\n", "vjx", "A\nB2\nC\n", "a selection"),
     (
         "A\nB\nC\n",
@@ -268,12 +279,6 @@ const REFUSED: &[Aimed] = &[
         "show on a selection",
     ),
     ("A\nB\nC\n", "vjJ", "A\nB2\nC\n", "a block"),
-    (
-        "A\nB\nC\n",
-        "vjgdfri<CR>",
-        "A\nB2\nC\n",
-        "a prompt on a selection",
-    ),
     ("Alpha\nB\n", "x", ALPHA_TAGGED, "tagged"),
     ("Alpha\nB\n", "dd", ALPHA_TAGGED, "tagged"),
     (
@@ -437,16 +442,21 @@ fn files_of(dir: &tempfile::TempDir) -> Vec<u8> {
 // like any others.
 #[test]
 fn a_key_aims_from_the_list_it_was_pressed_on() {
-    for (shown, typed, outside, name) in REFUSED {
+    // A prompt says what a field says, and keeps its text.
+    let rows = (REFUSED.iter().map(|row| (row, None)))
+        .chain(PROMPTED.iter().map(|row| (row, Some("fri"))));
+    for ((shown, typed, outside, name), kept) in rows {
         let (dir, mut model) = ahead(shown, outside);
         keys(&mut model, typed);
         assert_eq!(files_of(&dir), latin(outside), "{name}");
+        let words = kept.map_or(LIST_CHANGED, |_| messages::REFUSED);
         let said = (model.message.tone, model.message.text());
-        assert_eq!(said, (Tone::Alert, Some(LIST_CHANGED)), "{name}");
+        assert_eq!(said, (Tone::Alert, Some(words)), "{name}");
         assert_eq!(model.hist.undo.len(), 0, "{name}");
         let panel = typed.contains("<C-w>2");
         assert_eq!(model.focus == Focus::Detail, panel, "{name}");
-        assert!(model.line.is_none(), "{name}: a prompt closes");
+        let text = model.line.as_ref().map(|l| l.field.text());
+        assert_eq!(text, kept, "{name}: the text a prompt keeps");
         assert!(model.visual.is_none(), "{name}: a selection ends");
         let stays =
             !typed.starts_with('v') || cursor_text(&model).starts_with('B');

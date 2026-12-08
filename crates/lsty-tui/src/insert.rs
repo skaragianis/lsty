@@ -17,6 +17,7 @@ use crate::{
     complete::Completion,
     field::{Field, is_sep},
     grants::DEP,
+    line::{Line, LineKind},
     messages,
     model::{Lost, Model},
     segments::{at_end, cleared, described, line_field},
@@ -398,7 +399,7 @@ impl Model {
             return;
         };
         let Some(Place { source, nr }) = draft.place() else {
-            return self.refuse_field(messages::REFUSED);
+            return self.refuse_input(messages::REFUSED);
         };
         let target = Target::at(source, i64::from(nr.get()));
         let grants = draft.live_grants(text);
@@ -413,7 +414,7 @@ impl Model {
             return;
         };
         if draft.refuses() {
-            return self.refuse_field(messages::REFUSED);
+            return self.refuse_input(messages::REFUSED);
         }
         let place = draft.at.map_or(Where::End, |at| Where::Beside {
             seen: Seen::of(&self.snap),
@@ -435,20 +436,36 @@ impl Model {
         self.finish(result, self.deps.config.keep_adding);
     }
 
-    /// Refuses a commit of a field whose line changed: says why the field
-    /// stays open and how to leave it, and from now on `<Esc>` drops the text.
-    fn refuse_field(&mut self, said: &'static str) {
+    /// Where the open field or prompt keeps what its last refusal said.
+    fn refusal(&mut self) -> Option<&mut Option<&'static str>> {
         if let Some(draft) = &mut self.edit {
-            draft.refused = Some(said);
+            return Some(&mut draft.refused);
+        }
+        match &mut self.line {
+            Some(Line {
+                kind: LineKind::Tasks(prompt),
+                ..
+            }) => Some(&mut prompt.refused),
+            _ => None,
+        }
+    }
+
+    /// Refuses a commit of a field or prompt whose line changed: says why it
+    /// stays open and how to leave it; a field's `<Esc>` drops the text from
+    /// now on.
+    pub(crate) fn refuse_input(&mut self, said: &'static str) {
+        if let Some(refused) = self.refusal() {
+            *refused = Some(said);
         }
         self.alert(said.to_owned());
     }
 
-    /// Keeps the refusal on the status line while the field stays open.
+    /// Keeps the refusal on the status line while the field or prompt stays
+    /// open.
     pub(crate) fn keep_refusal(&mut self) {
-        let refused = self.edit.as_ref().and_then(|d| d.refused);
+        let refused = self.refusal().and_then(|r| *r);
         if let Some(said) = refused.filter(|_| self.message.text().is_none()) {
-            self.refuse_field(said);
+            self.refuse_input(said);
         }
     }
 
@@ -479,7 +496,7 @@ impl Model {
                     messages::REFUSED
                 };
                 if e.code() == Code::ExpectMismatch {
-                    self.refuse_field(said);
+                    self.refuse_input(said);
                 }
             }
             Ok((outcome, clock)) => {
@@ -504,7 +521,7 @@ impl Model {
                 return self.end_edit();
             }
             if draft.refuses() {
-                return self.refuse_field(messages::REFUSED);
+                return self.refuse_input(messages::REFUSED);
             }
             draft.comp.popup = None;
             draft.comp.under = None;

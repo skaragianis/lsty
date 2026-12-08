@@ -162,6 +162,7 @@ impl Model {
         if searching {
             self.reshow();
         }
+        self.keep_refusal();
         cmds
     }
 

@@ -423,6 +423,8 @@ fn a_reload_keeps_the_keys_typed_on_an_open_line_or_in_a_field() {
 const ABC: &str = "A\nB\nC\n";
 const ABCD: &str = "A\nB\nC\nD\n";
 const LOOK: Option<&str> = Some(LIST_CHANGED);
+/// What a prompt says of the same, as a field does.
+const KEPT: Option<&str> = Some(messages::REFUSED);
 const SAME: &str = "A\nB +k\nC\n";
 const LINKED: &str = "A https://a.test +k\nB\n";
 const CLOSED: &str = "x 2026-09-01 A\nx 2026-09-01 B\n";
@@ -456,7 +458,7 @@ const UNDER_WAY: &[Under] = &[
         "A\nB +k\nC\n",
         "dfri<CR>",
         "A\nB +k\nC\n",
-        LOOK,
+        KEPT,
     ),
     (
         ABC,
@@ -606,12 +608,12 @@ const UNDER_WAY: &[Under] = &[
         "A2\nB2\nC\n",
         "fri<CR>",
         "A2\nB2\nC\n",
-        LOOK,
+        KEPT,
     ),
-    (ABC, "j", "gd", SAME, "fri<CR>", SAME, LOOK),
-    (ABC, "j", "gd", "C\nB\nA\n", "fri<CR>", "C\nB\nA\n", LOOK),
-    (ABC, "gg", "2gd", "B\nC\n", "fri<CR>", "B\nC\n", LOOK),
-    ("A\nA\n", "gg", "gd", "A\n", "fri<CR>", "A\n", LOOK),
+    (ABC, "j", "gd", SAME, "fri<CR>", SAME, KEPT),
+    (ABC, "j", "gd", "C\nB\nA\n", "fri<CR>", "C\nB\nA\n", KEPT),
+    (ABC, "gg", "2gd", "B\nC\n", "fri<CR>", "B\nC\n", KEPT),
+    ("A\nA\n", "gg", "gd", "A\n", "fri<CR>", "A\n", KEPT),
     (
         ABC,
         "gg",
@@ -619,7 +621,7 @@ const UNDER_WAY: &[Under] = &[
         "A\nB2\nC\n",
         "fri<CR>",
         "A\nB2\nC\n",
-        LOOK,
+        KEPT,
     ),
     (ABC, "gg", "vj", "A\nB2\nC\n", "x", "A\nB2\nC\n", LOOK),
     (ABC, "gg", "vj", "A\nC\n", "x", "A\nC\n", LOOK),
@@ -632,7 +634,7 @@ const UNDER_WAY: &[Under] = &[
         "A\nB2\nC\n",
         "gdfri<CR>",
         "A\nB2\nC\n",
-        LOOK,
+        KEPT,
     ),
     (
         ABC,

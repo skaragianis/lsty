@@ -17,6 +17,9 @@ C
 -- after --
 B
 C
+-- a-file --
+B
+C
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   B                                                                                           │
@@ -24,8 +27,5 @@ C
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  the list changed — look again  sort(manual)  n new  x done  t start  T wont          1|2  9.9.9
--- a-file --
-B
-C
+the list changed — look again; <Esc> drops your edit
+ C  due: fri  <CR> set  <Tab> next  <Esc> cancel
