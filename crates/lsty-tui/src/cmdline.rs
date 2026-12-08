@@ -10,7 +10,7 @@ use lsty_core::{
     errs::{self, Code, Error, quote},
     keys::Action,
     list::SortField,
-    ops::{self, Env, Target, Unmarked},
+    ops::{Env, Target, Unmarked},
     theme,
 };
 
@@ -18,6 +18,7 @@ use crate::{
     actions::{Chosen, Left},
     counts::ids_of,
     focus::Focus,
+    history::Way,
     line::{Line, LineKind},
     messages,
     model::{Lost, Model},
@@ -335,9 +336,8 @@ impl Model {
                 self.open_help(&args.join(" "));
                 return Some(Vec::new());
             }
-            Own::Undo | Own::Redo => {
-                return self.rewind_line(own == Own::Undo).then(Vec::new);
-            }
+            Own::Undo => return self.rewind_line(Way::Undo).then(Vec::new),
+            Own::Redo => return self.rewind_line(Way::Redo).then(Vec::new),
         };
         match done {
             Ok(()) => self.close_input(),
@@ -435,26 +435,20 @@ impl Model {
     /// unless the list it was aimed at changed.
     fn fail_line(&mut self, e: &Error) {
         self.fail_hinted(e);
-        if e.message() == ops::LIST_CHANGED {
+        if self.message.looks() {
             self.close_input();
         }
     }
 
     /// `:undo` and `:redo`: the keys' own steps. A step that met a busy
     /// lock leaves the line open with its text, to try it again.
-    fn rewind_line(&mut self, undo: bool) -> bool {
+    fn rewind_line(&mut self, way: Way) -> bool {
         let text = self
             .line
             .as_ref()
             .map_or_default(|l| l.field.text().to_owned());
         self.close_input();
-        if undo {
-            self.undo_last();
-        } else {
-            self.redo_last();
-        }
-        let busy =
-            self.message.text() == Some(&*messages::busy(&self.base_name()));
+        let busy = self.step(way);
         if busy {
             self.start_line(&text);
         }

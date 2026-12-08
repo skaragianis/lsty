@@ -458,7 +458,7 @@ impl Model {
         if let Some(refused) = self.refusal() {
             *refused = Some(said);
         }
-        self.alert(said.to_owned());
+        self.look_again(said);
     }
 
     /// Keeps the refusal on the status line while the field or prompt stays
@@ -539,7 +539,7 @@ impl Model {
             return;
         };
         if draft.refuses() {
-            self.alert(ops::LIST_CHANGED.to_owned());
+            self.look_again(ops::LIST_CHANGED);
             return;
         }
         let at = draft.place();
@@ -567,7 +567,7 @@ impl Model {
         if let Some(draft) = &mut self.edit {
             match draft.follow(moves, landing, &self.snap) {
                 Change::Lost if draft.bound() && draft.refused.is_none() => {
-                    self.alert(ops::LIST_CHANGED.to_owned());
+                    self.look_again(ops::LIST_CHANGED);
                 }
                 Change::Found if draft.bound() => self.message.put(None),
                 Change::Lost | Change::Found | Change::Same => {}

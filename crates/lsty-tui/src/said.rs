@@ -11,12 +11,20 @@ pub(crate) struct Said {
     text: Option<String>,
     /// How the message is drawn.
     pub(crate) tone: Tone,
+    /// Whether it asks to look again, the list having changed under what
+    /// was under way: set only with the words that say so, by `look_again`,
+    /// and cleared by any other text.
+    looks: bool,
     count: u64,
 }
 
 impl Said {
     pub(crate) fn text(&self) -> Option<&str> {
         self.text.as_deref()
+    }
+
+    pub(crate) const fn looks(&self) -> bool {
+        self.looks
     }
 
     /// The count of messages put up and cleared.
@@ -35,11 +43,20 @@ impl Said {
         if text.is_some() && text != self.text {
             self.count += 1;
         }
+        if text != self.text {
+            self.looks = false;
+        }
         self.text = text;
     }
 
     pub(crate) fn say(&mut self, text: String) {
         self.put(Some(text));
+    }
+
+    /// Puts up `text`, which asks to look again.
+    pub(crate) fn look_again(&mut self, text: String) {
+        self.say(text);
+        self.looks = true;
     }
 
     /// Changes the text in place, if there is any.
@@ -54,5 +71,6 @@ impl Said {
         self.count += 1;
         self.text = None;
         self.tone = Tone::Notice;
+        self.looks = false;
     }
 }
