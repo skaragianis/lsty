@@ -13,7 +13,7 @@ use crate::{
     peek::Scrolled,
     rows::Row,
     text::scrolled,
-    track::{Place, Remap},
+    track::{Moves, Place},
 };
 
 /// Two clicks on one task within this many nanoseconds make a
@@ -129,16 +129,16 @@ impl Model {
 
     /// Follows the places a held press and the last click name through
     /// a reading of the files.
-    pub(crate) fn remap_pointer(&mut self, moved: &Remap) {
+    pub(crate) fn remap_pointer(&mut self, moves: &Moves<'_>) {
         if let Some(held) = &mut self.pointer.held {
             // A press on a panel or a chip has no place to follow.
-            match held.anchor.and_then(|at| moved.track(at)) {
+            match held.anchor.and_then(|at| moves.held(at)) {
                 Some(at) => held.anchor = Some(at),
                 None => self.pointer.held = None,
             }
         }
         if let Some(last) = &mut self.pointer.last {
-            match moved.track(last.at) {
+            match moves.held(last.at) {
                 Some(at) => last.at = at,
                 None => self.pointer.last = None,
             }

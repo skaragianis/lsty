@@ -95,6 +95,13 @@ impl<'a> Moves<'a> {
         })
     }
 
+    /// Where a place that stays as it was is now: as `follow` has it, and
+    /// where the diff has the line go when the task is not told apart (a
+    /// line moved with no `id:`), so a reorder keeps what was held.
+    pub(crate) fn held(&self, at: Place) -> Option<Place> {
+        self.follow(at).or_else(|| self.remap.track(at))
+    }
+
     /// How the line at `at` went after an outside edit.
     pub(crate) fn went(&self, at: Place) -> Went {
         let paired = self.paired.as_ref();

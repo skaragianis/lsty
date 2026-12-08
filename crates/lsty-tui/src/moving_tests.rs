@@ -506,7 +506,7 @@ const A_ONLY: &str = "x 2026-09-28 A\nB\n\nC\nD\n";
 const SELECTED: &str = "A\nx 2026-09-29 B +t\nx 2026-09-29 C\n";
 const A_CHANGED: &str = "Old\nx 2026-09-28 A changed\nx 2026-09-28 C\n";
 
-const REFUSED: [Refused; 8] = [
+const REFUSED: [Refused; 14] = [
     // An undo the archive refuses: both rows stay, the cursor on its task.
     (
         ARCHIVED,
@@ -586,6 +586,61 @@ const REFUSED: [Refused; 8] = [
         "u",
         "A2*|C|D",
         1,
+    ),
+    (
+        "A\nB\nC\n",
+        true,
+        "Vjx",
+        ("todo.txt", "A\nx 2026-09-29 B2\nC\n"),
+        "u",
+        "A|B2*|C",
+        2,
+    ),
+    (
+        "A\nB\nC\n",
+        true,
+        "Vjx",
+        ("todo.txt", "A\nx 2026-09-29 B\nC\n"),
+        "u",
+        "A|B*|C",
+        2,
+    ),
+    (
+        "A\nB\nC\n",
+        true,
+        "Vjx",
+        ("todo.txt", "x 2026-09-29 A\nx 2026-09-29 B2\nC\n"),
+        "u",
+        "A*|B2*|C",
+        2,
+    ),
+    (
+        "A\nB\nC\n",
+        true,
+        "Vjx",
+        ("todo.txt", "x 2026-09-29 A2\nB\nC\n"),
+        "u",
+        "A2*|B|C",
+        2,
+    ),
+    (
+        "A\nB\nC\n",
+        true,
+        "Vjx",
+        ("todo.txt", "A\nx 2026-09-29 B2\nC\n"),
+        "uj",
+        "A|C",
+        1,
+    ),
+    // An outside write that only moves the lines keeps the rows as they are.
+    (
+        "A\nB\nC\nD\n",
+        true,
+        "Vjx",
+        ("todo.txt", "C\nD\nx 2026-09-29 A\nx 2026-09-29 B\n"),
+        "u",
+        "C|D|A*|B*",
+        2,
     ),
 ];
 

@@ -679,6 +679,7 @@ fn a_reload_between_press_and_release_clicks_what_is_still_pressed() {
         ("removed above", SHORT, "gg", 3, "A\nC\nD\nE\n", "A"),
         ("pressed line removed", SHORT, "gg", 3, "A\nB\nD\nE\n", "A"),
         ("added below", SHORT, "gg", 3, "A\nB\nC\nD\nE\nF\n", "C"),
+        ("both changed", SHORT, "gg", 3, "A\nB0\nC2\nD\nE\n", "C2"),
         // The view follows the cursor, so the pressed line stays put.
         ("scrolled with it", &long, "20j", 5, &shifted, "Task 017"),
     ];

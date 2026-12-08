@@ -7,7 +7,7 @@ use crate::{
     model::Model,
     motion::Step,
     sizes::Sizes,
-    track::{Place, Remap},
+    track::{Moves, Place},
 };
 
 /// How far the detail panel is scrolled, and which link is selected, for
@@ -53,11 +53,11 @@ impl Model {
     }
 
     /// Follows the scrolled task through a reading of the files.
-    pub(crate) fn remap_peek(&mut self, moved: &Remap) {
+    pub(crate) fn remap_peek(&mut self, moves: &Moves<'_>) {
         let Some(peek) = &mut self.pointer.peek else {
             return;
         };
-        match moved.track(peek.at) {
+        match moves.held(peek.at) {
             Some(at) => peek.at = at,
             None => self.pointer.peek = None,
         }
