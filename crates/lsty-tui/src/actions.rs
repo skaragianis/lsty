@@ -563,11 +563,11 @@ fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
             msg: line.clone(),
             redo_only: false,
         });
-        let first = line.parts().first();
+        let task = subject(line);
         // The spawn of the task comes before its claim note.
         let notes = notes.iter().filter(|m| !next_added(m));
         let told = |(i, m): &(usize, &Msg)| {
-            (*i == 0 && moved(m).is_some()) || repeats(m, first)
+            (*i == 0 && moved(m).is_some()) || repeats(m, task)
         };
         said.extend(notes.enumerate().take_while(told).map(|(_, m)| Heard {
             msg: m.clone(),
@@ -577,11 +577,24 @@ fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
     said
 }
 
+/// The task a message is about, by its row after the write: where a move
+/// went, else the first task it names; none for a message that names no
+/// task (a count, `pasted 1 task`).
+fn subject(line: &Msg) -> Option<&errs::Name> {
+    match moved(line) {
+        Some(Moved { to, said, .. }) if !said.is_empty() => Some(to),
+        _ => line.parts().iter().find_map(|part| match part {
+            Part::Name(name) => Some(name),
+            Part::Text(_) => None,
+        }),
+    }
+}
+
 /// Whether a message is a note that a redo says again: a retry finished an
 /// interrupted move, dependents were linked again, a task came back still
-/// done, or the claim of the first message's task (`first` is its name) was
-/// touched.
-fn repeats(msg: &Msg, first: Option<&Part>) -> bool {
+/// done, or the claim of the task `task` of the first message was touched;
+/// with no such task (a count), the claim of any task of the step.
+fn repeats(msg: &Msg, task: Option<&errs::Name>) -> bool {
     match (msg.kind(), msg.parts()) {
         (
             Some(
@@ -591,7 +604,10 @@ fn repeats(msg: &Msg, first: Option<&Part>) -> bool {
             ),
             _,
         ) => true,
-        (Some(NoteKind::Claim(_)), [task, ..]) => first == Some(task),
+        (Some(NoteKind::Claim(_)), [Part::Name(claim), ..]) => task
+            .is_none_or(|t| {
+                (t.source, t.place) == (claim.source, claim.place)
+            }),
         _ => false,
     }
 }
