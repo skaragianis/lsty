@@ -178,13 +178,10 @@ fn open_takes_no_json() {
 fn a_failing_editor_is_an_io_error_and_writes_nothing() {
     let fake = fake("Read file:a.md\n")
         .editing(|_| Err(io::Error::other("exit status 1")));
-    let before = fs::read_to_string(fake.path().join("todo.txt")).unwrap();
+    let before = fake.todo();
     let ran = open(&fake, &["1"]);
     assert_eq!((ran.code, ran.err.as_str()), (1, "lsty: exit status 1\n"));
-    assert_eq!(
-        fs::read_to_string(fake.path().join("todo.txt")).unwrap(),
-        before
-    );
+    assert_eq!(fake.todo(), before);
 }
 
 #[test]
@@ -196,12 +193,9 @@ fn open_needs_two_terminals_and_writes_nothing() {
         (2, "lsty: open needs a terminal\n")
     );
     let fake = self::fake("Read file:a.md\n");
-    let before = fs::read_to_string(fake.path().join("todo.txt")).unwrap();
+    let before = fake.todo();
     assert_eq!(open(&fake, &["1"]).code, 0);
-    assert_eq!(
-        fs::read_to_string(fake.path().join("todo.txt")).unwrap(),
-        before
-    );
+    assert_eq!(fake.todo(), before);
 }
 
 #[test]

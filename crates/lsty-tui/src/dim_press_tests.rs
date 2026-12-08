@@ -27,7 +27,7 @@ use crate::{
     msg::{Cmd, Msg},
     test_util::{
         Board, alone, bound, cursor_text, deps, files, held_lock, hint_is,
-        keys, model_of, started, todo_of, workdir,
+        keys, model_of, started, workdir,
     },
 };
 
@@ -117,7 +117,7 @@ fn looks_again(model: &mut Model, key: &str, name: &str) {
     keys(model, key);
     assert_eq!(model.message.text(), Some(LOOK_AGAIN), "{name}");
     let shown = model.snap.todo().to_bytes();
-    assert_eq!(shown, todo_of(&model.deps.cwd).as_bytes(), "{name}");
+    assert_eq!(shown, files(&model.deps.cwd)[0], "{name}");
 }
 
 /// A dim key does nothing, whichever it is: after it the selection is as it

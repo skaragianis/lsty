@@ -1,7 +1,5 @@
 //! Identity and `--expect` through the whole command line.
 
-use std::fs;
-
 use super::run_tests::Fake;
 
 const LIST: &str = "Call client +work\nAdd CLI ls id:k3f9\nWrite docs\n";
@@ -10,10 +8,6 @@ fn fake() -> Fake {
     Fake::new()
         .file("todo.txt", LIST)
         .var("TODO_FILE", "todo.txt")
-}
-
-fn todo(fake: &Fake) -> String {
-    fs::read_to_string(fake.path().join("todo.txt")).unwrap()
 }
 
 /// The agent's command line, and the stderr it earns.
@@ -53,7 +47,7 @@ fn an_agent_names_tasks_by_id() {
         line.extend_from_slice(args);
         let ran = fake.run(&line);
         assert_eq!((ran.code, ran.err.as_str()), (2, *err), "{args:?}");
-        assert_eq!(todo(&fake), LIST, "{args:?}");
+        assert_eq!(fake.todo(), LIST, "{args:?}");
     }
 }
 
@@ -82,7 +76,7 @@ fn guards_pair_with_the_numbers_and_skip_ids() {
     ]);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert_eq!(
-        todo(&fake),
+        fake.todo(),
         "(A) Call client +work\n(B) Add CLI ls id:k3f9\n(C) Write docs\n"
     );
 }

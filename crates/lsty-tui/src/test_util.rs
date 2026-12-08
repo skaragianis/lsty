@@ -339,9 +339,10 @@ pub(crate) fn hint_is(
     }
 }
 
-/// What the todo file in `dir` holds, empty when it is missing.
+/// What the todo file in `dir` holds. A missing one fails the test, so that
+/// a check that a text is gone from it cannot pass for want of the file.
 pub(crate) fn todo_of(dir: &Path) -> String {
-    fs::read_to_string(dir.join("todo.txt")).unwrap_or_default()
+    fs::read_to_string(dir.join("todo.txt")).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// What a [`Board`] holds, what was written to it and why a write

@@ -34,10 +34,6 @@ fn typing(fake: Fake, text: &'static str) -> Fake {
     fake.editing(move |path| fs::write(path, text))
 }
 
-fn todo(fake: &Fake) -> String {
-    fs::read_to_string(fake.path().join("todo.txt")).unwrap()
-}
-
 fn temp_files(fake: &Fake) -> Vec<PathBuf> {
     let mut found: Vec<_> = fs::read_dir(fake.path().join("tmp"))
         .unwrap()
@@ -138,7 +134,7 @@ fn the_task_takes_what_the_editor_leaves() {
         let loud = typing(fake(start), typed);
         let ran = edit(&loud, &["1"]);
         assert_eq!(ran.code, 0, "{name}: {}", ran.err);
-        assert_eq!(todo(&loud), want, "{name}");
+        assert_eq!(loud.todo(), want, "{name}");
         assert_eq!(ran.out, message, "{name}");
         assert_eq!(temp_files(&loud), Vec::<PathBuf>::new(), "{name}");
         // With `TODOTXT_VERBOSE=0` the first line, which reports the change,
@@ -155,7 +151,7 @@ fn a_dumb_terminal_still_edits() {
     let fake = typing(fake(FIXTURE).var("TERM", "dumb"), "Ring client\n");
     let ran = edit(&fake, &["1"]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(todo(&fake), "Ring client\nBuy milk\n");
+    assert_eq!(fake.todo(), "Ring client\nBuy milk\n");
 }
 
 #[test]
@@ -295,7 +291,7 @@ fn a_failure_keeps_the_text_and_names_the_file() {
         });
         let ran = edit(&fake, &["1"]);
         assert_eq!(ran.code, exit, "{name}: {}", ran.err);
-        assert_eq!(todo(&fake), after, "{name}");
+        assert_eq!(fake.todo(), after, "{name}");
         let files = temp_files(&fake);
         assert_eq!(files.len(), 1, "{name}");
         assert!(ran.err.contains(message), "{name}: {}", ran.err);
@@ -315,7 +311,7 @@ fn an_insert_above_moves_the_edit_with_the_task() {
     });
     let ran = edit(&fake, &["1"]);
     assert_eq!((ran.code, ran.out.as_str()), (0, "1 Ring client\n"));
-    assert_eq!(todo(&fake), "New\nRing client\nBuy milk\n");
+    assert_eq!(fake.todo(), "New\nRing client\nBuy milk\n");
     assert_eq!(temp_files(&fake).len(), 0);
 }
 
@@ -325,7 +321,7 @@ fn an_editor_that_fails_changes_nothing_and_keeps_the_file() {
         fake(FIXTURE).editing(|_| Err(io::Error::other("exit status 1")));
     let ran = edit(&fake, &["1"]);
     assert_eq!(ran.code, 1, "27.24");
-    assert_eq!(todo(&fake), FIXTURE);
+    assert_eq!(fake.todo(), FIXTURE);
     let files = temp_files(&fake);
     assert_eq!(files.len(), 1);
     assert_eq!(
@@ -350,7 +346,7 @@ fn a_held_claim_stops_an_agent_before_the_editor_starts() {
     assert!(ran.err.contains("is claimed by agent2"), "{}", ran.err);
     assert_eq!(ran.edited().len(), 0);
     assert_eq!(temp_files(&fake).len(), 0);
-    assert_eq!(todo(&fake), HELD);
+    assert_eq!(fake.todo(), HELD);
 }
 
 #[test]
@@ -358,7 +354,7 @@ fn takeover_lets_the_agent_edit_a_held_task() {
     let fake = typing(fake(HELD), HELD_TYPED);
     let ran = edit(&fake, &["id:k3f9", "--owner", "agent1", "--takeover"]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(todo(&fake), HELD_TYPED);
+    assert_eq!(fake.todo(), HELD_TYPED);
     assert!(ran.out.starts_with("k3f9 Ring client"), "{}", ran.out);
 }
 
@@ -413,7 +409,7 @@ fn no_lock_is_held_while_the_editor_runs() {
     });
     let ran = edit(&fake, &["1"]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(todo(&fake), "Ring client +work\n(A) Buy milk\n");
+    assert_eq!(fake.todo(), "Ring client +work\n(A) Buy milk\n");
 }
 
 #[test]
@@ -441,7 +437,7 @@ fn a_temp_file_that_stays_does_not_fail_a_saved_edit() {
     let ran = edit(&fake, &["1"]);
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(todo(&fake), "Ring client +work\nBuy milk\n");
+    assert_eq!(fake.todo(), "Ring client +work\nBuy milk\n");
 }
 
 #[test]

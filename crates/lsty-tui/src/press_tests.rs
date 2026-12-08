@@ -19,7 +19,7 @@ use crate::{
     press::{Answer, Command, Refusal, decide},
     test_util::{
         Board, NOW, Ran, alone, already_tail, deps, files, instant, keys,
-        named, press, started, workdir,
+        named, press, started, todo_of, workdir,
     },
 };
 
@@ -1202,8 +1202,7 @@ fn a_failed_completion_keeps_the_cursor() {
 fn t_takes_over_an_agents_claim_and_says_so() {
     let (dir, mut model) = list(&[1, 2 + 2]);
     press(&mut model, "2t");
-    let todo = fs::read_to_string(dir.path().join("todo.txt"))
-        .unwrap_or_else(|e| panic!("{e}"));
+    let todo = todo_of(dir.path());
     assert!(!todo.contains("owner:agent2"), "{todo}");
     assert_eq!(
         model.message.text(),
