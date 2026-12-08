@@ -12,7 +12,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Result, Source},
+    errs::{NOW_YOURS, Result, Source},
     list::{State, TaskId},
     todotxt::{Line, Parts, Priority, build, is_wontdo},
 };
@@ -107,7 +107,7 @@ pub(super) fn unfinished(
 fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
     let tags = line.tags();
     match tags.owner {
-        _ if opts.takeover => b"; now yours".to_vec(),
+        _ if opts.takeover => NOW_YOURS.as_bytes().to_vec(),
         _ if !tags.underway => Vec::new(),
         Some(owner) => [b"; back to ", owner].concat(),
         None if actor.is_human() => b"; yours again".to_vec(),

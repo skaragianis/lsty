@@ -520,8 +520,7 @@ impl Side {
         (before, after): (&Files, &Files),
         claim: &Claim<'_>,
     ) -> bool {
-        // A field edit may change the owner it noted the claim of.
-        let early = !claim.kept || !self.opened.is_empty();
+        let early = !claim.kept;
         if claim.gone {
             let was = claim.row.and_then(|n| press.was.get(&n));
             return was.is_some_and(|&at| {

@@ -1185,7 +1185,7 @@ const CLAIMS: &[Case] = &[
             Op::Untag(&["started:"]),
             Want::Done(
                 "A\n",
-                &["1 untagged started:", "1 is claimed by agent1"],
+                &["1 untagged started:", "1 was claimed by agent1"],
             ),
         )],
     ),
@@ -1198,7 +1198,7 @@ const CLAIMS: &[Case] = &[
             Op::Untag(&["owner:"]),
             Want::Done(
                 "A started:2026-09-29T0800Z\n",
-                &["1 untagged owner:", "1 is claimed by agent1"],
+                &["1 untagged owner:", "1 was claimed by agent1; now yours"],
             ),
         )],
     ),
@@ -1211,7 +1211,7 @@ const CLAIMS: &[Case] = &[
             Op::Untag(&["owner:"]),
             Want::Done(
                 "A id:a\nB dep:a started:2026-09-29T0800Z\n",
-                &["2 untagged owner:", "2 is claimed by agent1"],
+                &["2 untagged owner:", "2 was claimed by agent1; now yours"],
             ),
         )],
     ),
@@ -1529,7 +1529,7 @@ const MORE: &[Case] = &[
         &[(
             "1",
             Op::Del("started:2026-09-29T0800Z"),
-            Want::Done("Call\n", &["1 Call", "1 is claimed by agent1"]),
+            Want::Done("Call\n", &["1 Call", "1 was claimed by agent1"]),
         )],
     ),
     (

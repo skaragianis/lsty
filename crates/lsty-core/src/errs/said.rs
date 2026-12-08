@@ -148,6 +148,9 @@ pub const CLAIMED_BY: &[u8] = b" is claimed by ";
 pub const TAKEN_OVER: &[u8] = b" taken over from ";
 /// As `CLAIMED_BY`, for a claim a human's key ended.
 pub const WAS_CLAIMED: &[u8] = b" was claimed by ";
+/// What a note of a claim a human's key ended says last when the human has
+/// it now.
+pub const NOW_YOURS: &str = "; now yours";
 
 /// A message: a template of text and the tasks it names, in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -186,10 +189,12 @@ impl Msg {
         Self(self.0[..self.0.len().saturating_sub(n)].to_vec())
     }
 
-    /// This message and `text`.
+    /// This message and `text`, which adds no part when it is empty.
     #[must_use]
     pub fn then(mut self, text: impl AsRef<[u8]>) -> Self {
-        self.0.push(Part::Text(text.as_ref().to_vec()));
+        if !text.as_ref().is_empty() {
+            self.0.push(Part::Text(text.as_ref().to_vec()));
+        }
         self
     }
 
@@ -238,7 +243,7 @@ impl From<Name> for Msg {
 
 impl From<&str> for Msg {
     fn from(text: &str) -> Self {
-        Self(vec![Part::Text(text.as_bytes().to_vec())])
+        Self::default().then(text)
     }
 }
 
@@ -250,7 +255,7 @@ impl From<String> for Msg {
 
 impl From<Vec<u8>> for Msg {
     fn from(text: Vec<u8>) -> Self {
-        Self(vec![Part::Text(text)])
+        Self::default().then(text)
     }
 }
 

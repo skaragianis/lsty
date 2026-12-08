@@ -13,7 +13,7 @@ use super::{
     tx::{Tx, closed, gone},
 };
 use crate::{
-    errs::Result,
+    errs::{NOW_YOURS, Result},
     list::{State, TaskId},
     todotxt::Line,
 };
@@ -89,7 +89,7 @@ fn restart_task(
     let phrase = claim_phrase(env.actor.is_human(), ClaimMode::Ends);
     let mut said = name.then(phrase).then(holder);
     if env.actor.is_human() {
-        said = said.then("; now yours");
+        said = said.then(NOW_YOURS);
     }
     tx.note(said);
     tx.did_last();

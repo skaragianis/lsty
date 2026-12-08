@@ -668,6 +668,22 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
+        name: "18.25 human's replace gives the task another owner",
+        todo: "A started:2026-09-29T0800Z owner:agent1\n",
+        steps: &[step(
+            "",
+            "1",
+            Op::Replace("owner:agent3 A", PLAIN),
+            Want::Done(
+                "owner:agent3 A started:2026-09-29T0800Z\n",
+                &[
+                    "1 owner:agent3 A started:2026-09-29T0800Z",
+                    "1 was claimed by agent1",
+                ],
+            ),
+        )],
+    },
+    Case {
         name: "18.25 human edits an owned task not underway",
         todo: "A owner:agent1\n",
         steps: &[step(

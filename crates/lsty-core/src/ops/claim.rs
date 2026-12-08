@@ -11,9 +11,11 @@ use super::{
 };
 use crate::{
     errs::{
-        CLAIMED_BY, Code, Error, Field, Result, TAKEN_OVER, WAS_CLAIMED, lossy,
+        CLAIMED_BY, Code, Error, Field, NOW_YOURS, Result, TAKEN_OVER,
+        WAS_CLAIMED, lossy,
     },
     list::{Claim, Snapshot, Task, TaskId},
+    todotxt::Line,
 };
 
 /// What the holder of a task that is not the actor's own is called when
@@ -152,7 +154,9 @@ impl Tx {
         self.each_guarded(targets, Guard::edit(actor), each)
     }
 
-    /// Says that the task was held by someone else.
+    /// Says that the task was held by someone else. The human's write
+    /// says it by the line it left: the claim is still the holder's, or it
+    /// was, and is the human's when `started:` stays.
     pub(super) fn note_claim(
         &mut self,
         actor: &Actor,
@@ -166,8 +170,37 @@ impl Tx {
             return;
         };
         let holder = holder_name(&self.snap, task).to_vec();
-        let phrase = claim_phrase(actor.is_human(), mode);
-        self.note(self.name(id).then(phrase).then(holder));
+        let human = actor.is_human() && mode != ClaimMode::Ends;
+        let left = human.then(|| self.current(id)).flatten();
+        let (phrase, tail) =
+            match left.map(|l| held(&l, owner_of(&self.snap, task))) {
+                Some(Held::Gone) => (WAS_CLAIMED, ""),
+                Some(Held::Yours) => (WAS_CLAIMED, NOW_YOURS),
+                Some(Held::Still) | None => {
+                    (claim_phrase(actor.is_human(), mode), "")
+                }
+            };
+        self.note(self.name(id).then(phrase).then(holder).then(tail));
+    }
+}
+
+/// What a line says of the claim of `owner`.
+enum Held {
+    /// It still holds it.
+    Still,
+    /// It does not: the task is not underway, or another owner is first.
+    Gone,
+    /// The owner is gone and `started:` stays: the human's now.
+    Yours,
+}
+
+fn held(left: &Line, owner: &[u8]) -> Held {
+    let tags = left.tags();
+    match tags.owner {
+        _ if !tags.underway => Held::Gone,
+        None | Some([]) => Held::Yours,
+        Some(now) if now == owner => Held::Still,
+        Some(_) => Held::Gone,
     }
 }
 
