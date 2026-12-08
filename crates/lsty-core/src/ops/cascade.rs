@@ -112,7 +112,7 @@ impl Tx {
             if let Some(row) = self.todo.rows_mut().get_mut(index) {
                 row.raw = stopped.shared();
             }
-            if !self.primary.contains(&at) {
+            if !self.primary.iter().any(|p| p.line == at) {
                 self.side.push(at);
             }
             self.say_stopped(said, theirs);

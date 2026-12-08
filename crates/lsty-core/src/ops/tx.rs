@@ -37,6 +37,15 @@ pub(super) enum Picked {
     Gone(Msg),
 }
 
+/// A line the operation is about, and the task it was when marked (none
+/// for a line the operation added): a move over a passed copy's line
+/// reuses the line, and the task stays the one marked.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Primary {
+    pub(super) line: LineRef,
+    pub(super) was: Option<TaskId>,
+}
+
 /// Stages the changes of one operation. Nothing is written until the
 /// operation has planned and the rules have passed.
 #[derive(Debug)]
@@ -49,7 +58,7 @@ pub(super) struct Tx {
     /// The file the operation moves lines into; it is written first.
     pub(super) dest: Option<Source>,
     /// The lines the operation is about; they are reported as tasks.
-    pub(super) primary: Vec<LineRef>,
+    pub(super) primary: Vec<Primary>,
     /// The lines of the operation's own changes, when it says so itself,
     /// as an undo does; otherwise those of its primary tasks.
     pub(super) own: Option<Vec<LineRef>>,
@@ -296,8 +305,20 @@ impl Tx {
     /// Marks the line of a task as one the operation is about.
     pub(super) fn mark_primary(&mut self, id: TaskId) -> Result<()> {
         let line = self.line_ref(id)?;
-        self.primary.push(line);
+        self.push_primary(line);
         Ok(())
+    }
+
+    /// Marks `line` as one the operation is about, as the task it is now.
+    pub(super) fn push_primary(&mut self, line: LineRef) {
+        let rows = self.file(line.source).rows();
+        let was = rows.get(line.index).and_then(Row::was);
+        self.primary.push(Primary { line, was });
+    }
+
+    /// The tasks the primary lines were when marked.
+    pub(super) fn tasks_before(&self) -> Vec<TaskId> {
+        self.primary.iter().filter_map(|p| p.was).collect()
     }
 
     /// Runs `each` on every task the targets name, once per task and in

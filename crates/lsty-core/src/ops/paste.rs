@@ -168,7 +168,7 @@ fn stage(
     for line in lines {
         let (raw, path) = p.prepare(tx, line)?;
         let at = tx.insert(Source::Todo, p.after, raw.clone(), path);
-        tx.primary.push(at);
+        tx.push_primary(at);
         if matches!(line, PasteLine::Foreign(_)) {
             typed.push((at, raw));
         }

@@ -471,6 +471,24 @@ fn do_with_archive_tasks_and_before() {
         .map(|i| (i.source(), i.nr().get()))
         .collect();
     assert_eq!(before, [(Source::Todo, 2)], "21.10");
+    // A done copy named with its open twin is passed over, and the twin
+    // archived over the copy's line: both are still what they were.
+    let mut dir = folder("A id:a\n", Some("x 2026-09-28 A id:a\n"));
+    dir.config.auto_archive = true;
+    let refs = parse_refs("done:1,1").unwrap();
+    let out = finish(&dir.env(), &refs, DoOpts::default()).unwrap();
+    let before: Vec<_> = out
+        .tasks_before()
+        .map(|i| (i.source(), out.read().line(i).raw().to_vec()))
+        .collect();
+    let want = [
+        (Source::Done, "x 2026-09-28 A id:a"),
+        (Source::Todo, "A id:a"),
+    ];
+    assert_eq!(
+        before,
+        want.map(|(source, raw)| (source, raw.as_bytes().to_vec()))
+    );
 }
 
 const RESTORE_ROWS: &[Case] = &[

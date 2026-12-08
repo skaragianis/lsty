@@ -315,7 +315,7 @@ fn stage(
                 how: How::Added,
             }
         };
-        tx.primary.push(one.line);
+        tx.push_primary(one.line);
         placed.push(one);
     }
     announce(tx, env, &placed)?;
@@ -396,7 +396,7 @@ fn anchor_index(tx: &mut Tx, anchor: &Target) -> Result<usize> {
 fn announce(tx: &mut Tx, env: &Env<'_>, placed: &[Placed]) -> Result<()> {
     let after = tx.snapshot_after(env);
     for one in placed {
-        let ids = tx.tasks_after(&after, &[one.line]);
+        let ids = tx.tasks_after(&after, [one.line]);
         let Some(task) = ids.first().and_then(|id| after.task(*id)) else {
             continue;
         };

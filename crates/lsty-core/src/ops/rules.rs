@@ -272,7 +272,7 @@ impl Tx {
         }
         let after = self.snapshot_after(env);
         for &(line, id) in started {
-            let found = self.tasks_after(&after, &[line]);
+            let found = self.tasks_after(&after, [line]);
             let Some(task) = found.first().and_then(|i| after.task(*i)) else {
                 continue;
             };

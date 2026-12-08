@@ -150,6 +150,11 @@ impl Row {
         self.removed || self.edited()
     }
 
+    /// Whether a move wrote the line of another task over this row.
+    pub(super) fn replaced(&self) -> bool {
+        self.origin.is_some_and(|moved| Some(moved) != self.task)
+    }
+
     /// Whether the line no longer holds a task: it is removed, or blank.
     pub(super) fn is_gone(&self) -> bool {
         self.removed || Line::is_blank_text(&self.raw)

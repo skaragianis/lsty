@@ -120,7 +120,7 @@ impl Tx {
         for &(id, ref raw) in &done {
             let (line, over) =
                 self.stage_in(Source::Done, id, Arc::clone(raw))?;
-            self.primary.push(line);
+            self.push_primary(line);
             if over {
                 finished.extend(self.id_bytes(id));
             }

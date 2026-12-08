@@ -57,7 +57,7 @@ fn renumbered_after_an_insert() {
         let dir = folder("a\nb\nc\n", None);
         let out = run(&dir.env(), "add", false, |tx| {
             let line = tx.insert(Source::Todo, *after, *b"new", Path::Action);
-            tx.primary.push(line);
+            tx.push_primary(line);
             Ok(())
         })
         .expect(name);
@@ -370,7 +370,7 @@ fn messages_come_before_warnings() {
     let out = run(&dir.env(), "x", false, |tx| {
         let a = id(tx, Source::Todo, 1);
         let line = tx.line_ref(a).expect("line");
-        tx.primary.push(line);
+        tx.push_primary(line);
         tx.say("hello");
         Ok(())
     })
@@ -431,7 +431,7 @@ fn undo_is_recorded_only_when_asked_for() {
     let mut env = dir.env();
     let change = |tx: &mut Tx| {
         let line = tx.append(Source::Todo, *b"c", Path::Action);
-        tx.primary.push(line);
+        tx.push_primary(line);
         Ok(())
     };
     env.record_undo = false;
