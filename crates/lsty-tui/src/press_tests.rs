@@ -921,8 +921,8 @@ fn a_message_names_tasks_by_their_place() {
         (
             "A\n",
             "",
-            ":set keep_adding<CR>ohidden by current filters in 2 seconds or at the next key<CR>",
-            "2 added as id:t001: hidden by current filters in 2 seconds or at the next key",
+            ":set keep_adding<CR>ohides at the next key or in 2 seconds<CR>",
+            "2 added as id:t001: hides at the next key or in 2 seconds",
         ),
         // a dependent that is only its dep: tag ends as no task
         ("A id:a\ndep:a\n", "", "dd", "1 deleted; unblocked 2"),
@@ -1001,7 +1001,7 @@ fn a_message_names_tasks_by_their_place() {
             THREE,
             "X\nA\nC\n",
             ":set auto_archive<CR>/is:open<CR>jx|u<C-r>",
-            "redid: 3 done: B; archived to done.txt; hidden by current filters in 2 seconds or at the next key",
+            "redid: 3 done: B; archived to done.txt; hides at the next key or in 2 seconds",
         ),
         // the tasks it unblocked, in the list it left
         (

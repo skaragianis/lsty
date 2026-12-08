@@ -297,7 +297,7 @@ fn said_of(list: &str, w: u16, keys_typed: &str) -> Option<String> {
     model.message.text().map(str::to_owned)
 }
 
-const HIDDEN: &str = "2 tasks changed; hidden by current filters in 2 seconds or at the next key";
+const HIDDEN: &str = "2 tasks changed; hides at the next key or in 2 seconds";
 const CLAIMED: &str = "A\nB started:2026-09-29T0800Z owner:agent1\n";
 
 const FIVE: &str = "A\nB\nC\nD\nE\n";
@@ -373,7 +373,7 @@ const COUNTED: &[Counted] = &[
     (
         "x 2026-09-01 P id:k\n|x 2026-09-01 P id:k\nx 2026-09-01 Q\n",
         "/is:archived<CR>Vj:restore<CR>",
-        "2 tasks changed; finished an interrupted move of id:k; hidden by current filters in 2 seconds or at the next key",
+        "2 tasks changed; finished an interrupted move of id:k; hides at the next key or in 2 seconds",
     ),
     (
         CLAIMED,
@@ -436,12 +436,12 @@ const COUNTED: &[Counted] = &[
     (
         "A\nx 2026-09-29 B +k\nC\n",
         "/+k|is:open<CR>Vjx",
-        "1 task changed; 1 task already done; hidden by current filters in 2 seconds or at the next key",
+        "1 task changed; 1 task already done; hides at the next key or in 2 seconds",
     ),
     (
         "A\nx 2026-09-29 B +k\nC\n",
         "/+k|is:open<CR>2x",
-        "1 task done; 1 task already done; hidden by current filters in 2 seconds or at the next key",
+        "1 task done; 1 task already done; hides at the next key or in 2 seconds",
     ),
     // A redo says the claim of the first task only.
     (

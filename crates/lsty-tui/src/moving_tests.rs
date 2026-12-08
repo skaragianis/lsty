@@ -13,8 +13,8 @@ use crate::{
     model::Model,
     msg::Msg,
     test_util::{
-        alone, deps, keys, load_of, press, reload, started, todo_of, workdir,
-        workdir_model,
+        alone, click, deps, expiry, keys, load_of, press, reload, screen,
+        started, todo_of, workdir, workdir_model,
     },
 };
 
@@ -270,6 +270,15 @@ fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
     assert_eq!(todo_of(dir.path()), file, "{typed}");
     let held = rows.ends_with('*');
     assert_eq!(model.rows[model.cursor].sticky, held, "{typed}");
+    // A field on the row draws it as the field, never `filtered`.
+    if model
+        .edit
+        .as_ref()
+        .is_some_and(crate::insert::Draft::replacing)
+    {
+        let screen = screen(&model, 100, 10).join("\n");
+        assert!(!screen.contains("filtered"), "{typed}: {screen}");
+    }
 }
 
 // 34a.16, 34a.17: sticky until the next key, or the end of what it starts.
@@ -286,9 +295,7 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
     press(&mut model, "x");
     assert_eq!(rows_of(&model), ["x 2026-09-29 A*", "B", "C"]);
     let said = model.message.text().unwrap_or_default().to_owned();
-    assert!(said.ends_with(
-        "; hidden by current filters in 2 seconds or at the next key"
-    ));
+    assert!(said.ends_with("; hides at the next key or in 2 seconds"));
     press(&mut model, "j");
     assert_eq!(rows_of(&model), ["B", "C"]);
     assert!(model.sticky.is_empty());
@@ -311,12 +318,19 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
         ("a<Esc>", GONE, FILE),
         ("gd", HELD, FILE),
         ("gd<Esc>", GONE, FILE),
-        ("go", HELD, FILE),
+        ("go", GONE, FILE),
         ("go<Esc>", GONE, FILE),
         ("az<C-g>", GONE, FILE),
         ("az<C-g>u", HELD, FILE),
         ("az<C-g>u<CR>", CZ, "A\nB\nx 2026-09-29 Cz\n"),
-        ("goN<C-g>u", HELD, FILE),
+        ("goN<C-g>u", GONE, FILE),
+        ("O", GONE, FILE),
+        ("n", GONE, FILE),
+        ("kO", GONE, FILE),
+        ("ac", HELD, FILE),
+        ("u", "A|B|C", "A\nB\nC\n"),
+        ("<C-r>", GONE, FILE),
+        (".", "A|B|C", "A\nB\nC\n"),
     ];
     for (typed, rows, file) in cases {
         check_after_completing_the_last(typed, rows, file);
@@ -328,6 +342,59 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
     reload(&mut model);
     assert_eq!(rows_of(&model)[..3].join("|"), HELD);
     assert_eq!(model.selected_rows(), Some((1, 2)));
+}
+
+type Input = fn(&mut Model);
+
+// An open field keeps no `filtered` row: the row an own write made leaves at
+// the first key typed in the field (the next field of `keep_adding`
+// included) or at its 2 seconds, and the field keeps its text.
+#[test]
+fn an_open_field_never_keeps_a_filtered_row() {
+    let config = Config {
+        keep_adding: true,
+        ..alone()
+    };
+    // Each input into the open field: keys, a paste, a click in it or on the
+    // status line (which does nothing).
+    let inputs: [(Input, &str); 4] = [
+        (|m| drop(click(m, 10, 3)), ""),
+        (|m| drop(click(m, 10, 9)), ""),
+        (|m| drop(keys(m, "ab<BS>")), "a"),
+        (
+            |m| drop(m.update(Msg::Paste("pasted".to_owned()))),
+            "pasted",
+        ),
+    ];
+    for (n, (input, text)) in inputs.into_iter().enumerate() {
+        let dir = workdir("A one\nB two\n");
+        let mut model = model_of(dir.path(), config.clone());
+        model.update(Msg::Resize(100, 10));
+        keys(&mut model, "/A<CR>oOther<CR>");
+        assert_eq!(rows_of(&model), ["A one", "2026-09-29 Other id:t001*"]);
+        input(&mut model);
+        assert_eq!(rows_of(&model), ["A one"], "{n}");
+        let field = model.edit.as_ref().map(|d| d.field.text().to_owned());
+        assert_eq!(field.as_deref(), Some(text), "{n}");
+    }
+    // The row `go` left is named by its id, which the message does not give
+    // it again.
+    let hiding = Config {
+        hidden_tasks: vec![Hidden::Done],
+        ..alone()
+    };
+    let (_dir, mut model) = workdir_model("A\nB\nC\n", hiding);
+    keys(&mut model, "GxgoN<CR>");
+    assert_eq!(model.message.text(), Some("3 added as id:t002: N"));
+    // No key: the 2 seconds, with the field open.
+    let dir = workdir("A one\nB two\n");
+    let mut model = model_of(dir.path(), config);
+    keys(&mut model, "/A<CR>o");
+    let step = keys(&mut model, "Other<CR>");
+    assert_eq!(rows_of(&model), ["A one", "2026-09-29 Other id:t001*"]);
+    model.update(expiry(&step).unwrap_or_else(|| panic!("no timer")));
+    assert_eq!(rows_of(&model), ["A one"]);
+    assert!(model.edit.is_some());
 }
 
 // A done row looks the same in either file: the press does too, and the

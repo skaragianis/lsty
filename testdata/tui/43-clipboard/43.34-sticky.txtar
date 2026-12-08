@@ -22,7 +22,7 @@ Buy +y
 │ [x] Done    ││                                                                                   │
 │ [ ] Later   ││                                                                                   │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  pasted 1 task; hidden by current filters in 2 seconds or at the next key     2|2
+ N  sort(manual)  pasted 1 task; hides at the next key or in 2 seconds  n new  x done    2|2  9.9.9
 -- a-file --
 A +x
 2026-09-29 Buy +y id:t001

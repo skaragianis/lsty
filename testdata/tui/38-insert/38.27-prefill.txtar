@@ -52,7 +52,7 @@ C +work @phone
 │ [x] Done    ││                                                                                   │
 │ [ ] Later   ││                                                                                   │
 └─────────────┘└───────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  2 added as id:t001: Call; hidden by current filters in 2 seconds or at the next ke
+ N  sort(manual)  2 added as id:t001: Call; hides at the next key or in 2 seconds        2|3  9.9.9
 -- a-file --
 A +work @phone
 2026-09-29 Call +work id:t001

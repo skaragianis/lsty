@@ -86,6 +86,17 @@ impl Msg {
         )
     }
 
+    /// Whether this is a turn of the wheel.
+    pub(crate) const fn scrolls(&self) -> bool {
+        matches!(
+            self,
+            Self::Mouse(Mouse {
+                gesture: Gesture::Wheel { .. },
+                ..
+            })
+        )
+    }
+
     /// Whether this can change the list with no input from the person.
     pub(crate) const fn changes_the_list(&self) -> bool {
         matches!(self, Self::Minute | Self::Loaded(_) | Self::Expire(_))

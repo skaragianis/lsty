@@ -21,7 +21,7 @@ Top = "pri:A"
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 deprioritized; hidden by current filters in 2 seconds or at the next key   1|2
+ N  sort(manual)  1 deprioritized; hides at the next key or in 2 seconds  n new          1|2  9.9.9
 -- a-file --
 X
 (A) Y

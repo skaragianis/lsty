@@ -21,7 +21,7 @@ D
 │  1   D                                                                                           │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  2 tasks changed; hidden by current filters in 2 seconds or at the next key   3|4
+ N  sort(manual)  2 tasks changed; hides at the next key or in 2 seconds  n new          3|4  9.9.9
 -- after --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1   C                                                                                           │
