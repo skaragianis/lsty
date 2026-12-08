@@ -1,6 +1,8 @@
 //! VISUAL mode: a selection of whole shown rows, from the anchor to the
 //! cursor, that an action takes as its tasks.
 
+use std::collections::BTreeMap;
+
 use lsty_core::{
     keys::{Action, Mode},
     list::TaskId,
@@ -9,35 +11,28 @@ use lsty_core::{
 
 use crate::{
     counts::ids_of,
-    model::Model,
+    model::{Lost, Model},
     rows::Row,
     track::{Moves, Place, landed_at},
 };
 
-/// An end of a selection: its row before a reading, and its line after.
-pub(crate) struct End {
-    pub(crate) row: usize,
-    pub(crate) at: Option<Place>,
-}
+/// The lines of a selection, from the anchor to the cursor, each as the
+/// line its task is found on after a reading; none when it is gone.
+pub(crate) struct Selected(Vec<Option<Place>>);
 
-/// The ends of a selection.
-pub(crate) struct Ends {
-    pub(crate) anchor: End,
-    pub(crate) cursor: End,
-}
-
-impl Ends {
-    /// The ends at rows `(anchor, cursor)`, each with the line `at` finds
-    /// for its row.
+impl Selected {
+    /// The lines of the rows from `anchor` to `cursor`, each as `at` finds
+    /// it.
     pub(crate) fn of(
         (anchor, cursor): (usize, usize),
         at: impl Fn(usize) -> Option<Place>,
     ) -> Self {
-        let end = |row| End { row, at: at(row) };
-        Self {
-            anchor: end(anchor),
-            cursor: end(cursor),
+        let mut lines: Vec<_> =
+            (anchor.min(cursor)..=anchor.max(cursor)).map(at).collect();
+        if anchor > cursor {
+            lines.reverse();
         }
+        Self(lines)
     }
 }
 
@@ -47,12 +42,13 @@ impl Model {
         let Some(at) = self.cursor_place() else {
             return;
         };
+        self.lost = Lost::None;
         self.reset_keys();
         self.visual = Some(at);
     }
 
-    /// `exit_visual`: ends the selection, remembering its lines for `gv`;
-    /// the cursor stays.
+    /// `exit_visual`: ends the selection, remembering its lines for `gv`,
+    /// and what a reading took from under it; the cursor stays.
     pub(crate) fn exit_visual(&mut self) {
         if let Some((a, c)) = self
             .selection_ends()
@@ -60,7 +56,9 @@ impl Model {
         {
             self.last_visual = Some((a.place(), c.place()));
         }
-        self.visual = None;
+        if self.visual.take().is_some() {
+            self.lost = Lost::None;
+        }
         self.reset_keys();
     }
 
@@ -116,16 +114,26 @@ impl Model {
     }
 
     /// Says that the list changed under what was under way, which ends a
-    /// selection; the cursor stays.
+    /// selection and the loss; the cursor stays.
     pub(crate) fn say_changed(&mut self) {
         self.exit_visual();
+        self.lost = Lost::None;
         self.alert(ops::LIST_CHANGED.to_owned());
+    }
+
+    /// Ends a loss of the keys typed with them, unless what holds them (a
+    /// selection, an open command line) knows its lines.
+    pub(crate) fn end_lost_keys(&mut self) {
+        let held = self.line.is_some() || self.visual.is_some();
+        if self.lost == Lost::Keys && !held {
+            self.lost = Lost::None;
+        }
     }
 
     /// Drops the keys typed so far in every mode, but an open text line
     /// keeps its own and a selection what it knows of its lines.
     pub(crate) fn reset_keys(&mut self) {
-        self.keys_lost &= self.visual.is_some();
+        self.end_lost_keys();
         for mode in [
             Mode::Normal,
             Mode::Visual,
@@ -206,26 +214,51 @@ impl Model {
         } else {
             let landing = Landing::of(&old, &self.snap);
             let at = |i: usize| landed_at(&landing, rows.get(i)?.place());
-            self.resume(Some(Ends::of(ends, at)));
+            self.resume(Some(Selected::of(ends, at)));
         }
         self.reset_keys();
         self.scroll();
         false
     }
 
-    /// Puts the ends of a selection back after a reading, each as the row
-    /// it was lit on and the line it is found on now: on that line, else on
-    /// the same row. Only an empty list ends it.
-    pub(crate) fn resume(&mut self, ends: Option<Ends>) {
-        let Some(Ends { anchor, cursor }) = ends else {
+    /// Puts a selection back after a reading, on the tasks of it that are
+    /// still shown: an end whose task left moves inward to the nearest
+    /// one that is. It ends when none is left, or when a task it never
+    /// held stands between them (an insert, or a selected task moved
+    /// away), so the selection never grows; `gv` then has nothing to
+    /// select, and the next key that writes says the list changed. The
+    /// cursor goes to the end on the side where its task now lies from
+    /// the anchor's, so after a reorder among the selected tasks it may
+    /// land on another selected task.
+    pub(crate) fn resume(&mut self, ends: Option<Selected>) {
+        let Some(Selected(lines)) = ends else {
             return;
         };
-        let last = self.rows.len().saturating_sub(1);
-        let row = |end: End| {
-            end.at.and_then(|at| self.row_at(at)).unwrap_or(end.row)
+        let row_of: BTreeMap<Place, usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| (row.place(), i))
+            .collect();
+        let shown: Vec<usize> = lines
+            .into_iter()
+            .filter_map(|at| row_of.get(&at?).copied())
+            .collect();
+        let span = shown.iter().min().zip(shown.iter().max());
+        let Some((&lo, &hi)) =
+            span.filter(|&(lo, hi)| hi - lo + 1 == shown.len())
+        else {
+            self.visual = None;
+            self.last_visual = None;
+            self.lost = Lost::Seen;
+            return;
         };
-        let (anchor, cursor) = (row(anchor), row(cursor));
-        self.visual = self.rows.get(anchor.min(last)).map(Row::place);
-        self.cursor = cursor.min(last);
+        let (anchor, cursor) = if shown.first() > shown.last() {
+            (hi, lo)
+        } else {
+            (lo, hi)
+        };
+        self.cursor = cursor;
+        self.visual = self.rows.get(anchor).map(Row::place);
     }
 }

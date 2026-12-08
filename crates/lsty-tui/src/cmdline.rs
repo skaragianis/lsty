@@ -19,7 +19,7 @@ use crate::{
     focus::Focus,
     line::{Line, LineKind},
     messages,
-    model::Model,
+    model::{Lost, Model},
     msg::Cmd,
     prompt::summarize,
     words::split_words,
@@ -264,7 +264,7 @@ impl Model {
     /// would bring it back. `None` after saying why there are none: the
     /// list changed under the selection, or `gv` is dim.
     fn range_tasks(&mut self) -> Option<Vec<TaskId>> {
-        if self.keys_lost {
+        if self.lost != Lost::None {
             self.close_input();
             self.say_changed();
             return None;

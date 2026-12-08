@@ -16,7 +16,7 @@ use lsty_core::{
 use crate::{
     history::{Again, pairs_of},
     messages::{self, Tone},
-    model::Model,
+    model::{Lost, Model},
     press::{Answer, Command, Refusal},
     prompt::summarize,
     track::{Moves, Place, Touched, Wrote, place_of},
@@ -445,6 +445,7 @@ impl Model {
     pub(crate) fn fail(&mut self, e: &errs::Error) {
         if e.code() == Code::ExpectMismatch {
             self.exit_visual();
+            self.lost = Lost::None;
         }
         // Its names are lines of the list the core refused against, which
         // `show_read` names them by once it is shown.

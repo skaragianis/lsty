@@ -21,12 +21,12 @@ use crate::{
     actions::places,
     counts::ids_of,
     deps::Now,
-    model::Model,
+    model::{Lost, Model},
     motion::View,
     msg::{Cmd, Msg},
     rows::Row,
     track::{Moves, Place, Went, Wrote},
-    visual::Ends,
+    visual::Selected,
     watch::{Notice, Sink, Watch, Watcher},
 };
 
@@ -394,11 +394,12 @@ impl Model {
             Some(_) => self.follow(aim, offset),
             None => self.stay_on_row(),
         }
-        let at = |row| self.followed(&old_rows, row, &moves);
-        self.resume(ends.map(|rows| Ends::of(rows, at)));
+        let at = |row: usize| moves.follow(old_rows.get(row)?.place());
+        self.resume(ends.map(|rows| Selected::of(rows, at)));
         self.check_typed(typed, &moves);
-        if ends.is_some() && self.visual.is_none() {
-            self.reset_keys();
+        if wrote.is_some() {
+            // The person sees the list their own write left.
+            self.lost = Lost::None;
         }
         if reveal {
             self.scroll();
@@ -406,12 +407,12 @@ impl Model {
         chose
     }
 
-    /// Where the line at row `from` of `old` is now, to put the cursor or an
-    /// end of a selection there. After an outside edit that is where its
-    /// task went, or where the line stands in the run it was replaced in,
-    /// when that is shown; when it is gone, or hidden, or on a blank line,
-    /// the nearest row still shown: the one below, else the one above. A
-    /// line that moved without an id has none.
+    /// Where the line at row `from` of `old` is now, to put the cursor
+    /// there. After an outside edit that is where its task went, or where
+    /// the line stands in the run it was replaced in, when that is shown;
+    /// when it is gone, or hidden, or on a blank line, the nearest row
+    /// still shown: the one below, else the one above. A line that moved
+    /// without an id has none.
     fn followed(
         &self,
         old: &[Row],
@@ -481,7 +482,9 @@ impl Model {
             .iter()
             .map(|at| moves.kept(*at))
             .eq(now.into_iter().map(Some));
-        self.keys_lost |= !same;
+        if !same && self.lost == Lost::None {
+            self.lost = Lost::Keys;
+        }
     }
 
     /// Where a write sends the cursor, when it takes it off its task. It

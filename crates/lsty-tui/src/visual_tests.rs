@@ -125,6 +125,17 @@ fn gv_follows_the_last_selection_across_a_reading() {
     keys(&mut model, "jvjjd");
     press(&mut model, "gv");
     assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
+
+    // An outside edit that takes the tasks while they are selected ends
+    // the selection: nothing to select again either.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvj");
+    fs::write(dir.path().join("todo.txt"), "A\nD\nE\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    press(&mut model, "gv");
+    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
 }
 
 #[test]
@@ -244,7 +255,9 @@ fn dot_after_a_selection_repeats_over_as_many_tasks() {
 
 #[test]
 fn a_reload_that_empties_the_list_ends_the_selection() {
-    for (then, written) in [("", ""), ("P\nQ\n", "x 2026-09-29 P\nQ\n")] {
+    // Then the next writing key is about no line that was selected, and
+    // looks again, as does the same key after a refill.
+    for (then, says) in [("", None), ("P\nQ\n", LOOK)] {
         let dir = workdir(LIST);
         let mut model = model_of(dir.path());
         press(&mut model, "jv");
@@ -253,32 +266,77 @@ fn a_reload_that_empties_the_list_ends_the_selection() {
         reload(&mut model);
         assert_eq!(model.mode(), Mode::Normal);
         assert_eq!(model.visual, None);
-        // The next key answers for no line that was selected.
         fs::write(dir.path().join("todo.txt"), then)
             .unwrap_or_else(|e| panic!("{e}"));
         reload(&mut model);
         keys(&mut model, "x");
-        assert_eq!(todo_of(dir.path()), written);
-        assert_ne!(model.message.text(), LOOK);
+        assert_eq!(todo_of(dir.path()), then);
+        assert_eq!(model.message.text(), says);
     }
 }
 
+const IDS: &str = "A id:a\nB id:b\nC id:c\nD id:d\nE id:e\n";
+
 #[test]
-fn a_reload_that_swaps_or_takes_selected_lines_keeps_the_rows_lit() {
+fn a_reload_that_swaps_or_takes_selected_lines_never_grows_the_selection() {
+    // The list, the keys, the readings split on `|`, the rows selected and
+    // the cursor after.
     let cases = [
-        ("jvj", "A\nE\nC\nD\nB\n", (1, 2)),
-        ("Gvkk", "A\nB\nC\nD\n", (2, 3)),
-        // Both ends gone: each on the nearest row below, as the cursor is.
-        ("jvjj", "C\nE\n", (0, 1)),
+        (LIST, "jvj", "A\nE\nC\nD\nB\n", None, 2),
+        (LIST, "Gvkk", "A\nB\nC\nD\n", Some((2, 3)), 2),
+        // Both ends gone: the task between them is all that is left.
+        (LIST, "jvjj", "C\nE\n", Some((0, 0)), 0),
+        // A task never selected comes between the selected ones.
+        (
+            IDS,
+            "jvj",
+            "A id:a\nB id:b\nZ\nC id:c\nD id:d\nE id:e\n",
+            None,
+            3,
+        ),
+        (
+            IDS,
+            "jvj",
+            "A id:a\nB id:b\nD id:d\nE id:e\nC id:c\n",
+            None,
+            4,
+        ),
+        // Selected tasks reordered among themselves stay all selected; the
+        // cursor goes to the end on its task's side of the anchor's, which
+        // may be another selected task.
+        (
+            IDS,
+            "vjj",
+            "A id:a\nC id:c\nB id:b\nD id:d\nE id:e\n",
+            Some((0, 2)),
+            2,
+        ),
+        (
+            IDS,
+            "vjj",
+            "B id:b\nA id:a\nC id:c\nD id:d\nE id:e\n",
+            Some((0, 2)),
+            2,
+        ),
+        (
+            IDS,
+            "jjvkk",
+            "B id:b\nA id:a\nC id:c\nD id:d\nE id:e\n",
+            Some((0, 2)),
+            0,
+        ),
     ];
-    for (typed, now, lit) in cases {
-        let dir = workdir(LIST);
+    for (todo, typed, now, lit, cursor) in cases {
+        let dir = workdir(todo);
         let mut model = model_of(dir.path());
         press(&mut model, typed);
-        fs::write(dir.path().join("todo.txt"), now)
-            .unwrap_or_else(|e| panic!("{e}"));
-        reload(&mut model);
-        assert_eq!(model.selected_rows(), Some(lit), "{typed}");
+        for reading in now.split('|') {
+            fs::write(dir.path().join("todo.txt"), reading)
+                .unwrap_or_else(|e| panic!("{e}"));
+            reload(&mut model);
+        }
+        assert_eq!(model.selected_rows(), lit, "{typed} {now:?}");
+        assert_eq!(model.cursor, cursor, "{typed} {now:?}");
     }
 }
 
@@ -394,8 +452,34 @@ const UNDER_WAY: &[Under] = &[
     (ABC, "j", "d", "A\nB +k\nC\n", "d", "A\nB +k\nC\n", LOOK),
     (ABC, "j", "d", "C\nB\nA\n", "d", "C\nB\nA\n", LOOK),
     (ABC, "j", "d", "A\nB\nB\nC\n", "d", "A\nB\nB\nC\n", LOOK),
-    (ABC, "j", "g", "A\nB +k\nC\n", "d", "A\nB +k\nC\n", LOOK),
-    (ABC, "j", "c", "A\nB +k\nC\n", "c", "A\nB +k\nC\n", LOOK),
+    // A field or prompt opens, and its commit says so.
+    (
+        ABC,
+        "j",
+        "g",
+        "A\nB +k\nC\n",
+        "dfri<CR>",
+        "A\nB +k\nC\n",
+        LOOK,
+    ),
+    (
+        ABC,
+        "j",
+        "g",
+        "A\nB +k\nC\n",
+        "dfri<CR><CR>",
+        "A\nB +k due:2026-10-02\nC\n",
+        None,
+    ),
+    (
+        ABC,
+        "j",
+        "c",
+        "A\nB +k\nC\n",
+        "cN<CR>",
+        "A\nB +k\nC\n",
+        LOOK,
+    ),
     (ABC, "j", "g", "A\nB +k\nC\n", "g", "A\nB +k\nC\n", None),
     (ABC, "j", "2", "A\nB +k\nC\n", "j", "A\nB +k\nC\n", None),
     (ABC, "j", "2", "A\nB +k\nC\n", "J", "A\nB +k\nC\n", LOOK),
@@ -410,7 +494,24 @@ const UNDER_WAY: &[Under] = &[
         "A due:2030-01-01 +k\nB\nC due:2030-01-01\n",
         LOOK,
     ),
-    (ABC, "j", "g", "A\nB +k\nC\n", "o", "A\nB +k\nC\n", LOOK),
+    (
+        ABC,
+        "j",
+        "g",
+        "A\nB +k\nC\n",
+        "oN<CR>",
+        "A\nB +k\nC\n",
+        LOOK,
+    ),
+    (
+        ABC,
+        "j",
+        "g",
+        "A\nZ id:z\nC\n",
+        "oN<CR>",
+        "A\nZ id:z\nC\n",
+        LOOK,
+    ),
     (
         ABC,
         "<C-a>j",
@@ -528,16 +629,99 @@ const UNDER_WAY: &[Under] = &[
     (ABC, "gg", "vj", "A\nC\n", "x", "A\nC\n", LOOK),
     (ABC, "gg", "vj", "A\nN\nB\nC\n", "x", "A\nN\nB\nC\n", LOOK),
     (ABC, "gg", "vj", "A2\nB\nC\n", "jd", "A2\nB\nC\n", LOOK),
-    (ABC, "gg", "vj", "A\nB2\nC\n", "gd", "A\nB2\nC\n", LOOK),
+    (
+        ABC,
+        "gg",
+        "vj",
+        "A\nB2\nC\n",
+        "gdfri<CR>",
+        "A\nB2\nC\n",
+        LOOK,
+    ),
+    (
+        ABC,
+        "gg",
+        "vj",
+        "A\nB2\nC\n",
+        "gdfri<CR><CR>",
+        "A due:2026-10-02\nB2 due:2026-10-02\nC\n",
+        None,
+    ),
     (ABC, "gg", "vjgd", SAME, "<Esc>x", SAME, LOOK),
+    (
+        ABC,
+        "gg",
+        "vj",
+        "A\nB2\nC\n",
+        ":tag w<CR>",
+        "A\nB2\nC\n",
+        LOOK,
+    ),
     (
         "A\nB\nC\nD\nE\n",
         "j",
         "vj",
         "A\nE\nC\nD\nB\n",
-        "d",
+        "dd",
         "A\nE\nC\nD\nB\n",
         LOOK,
+    ),
+    (LIST, "j", "vj", "A\nD\nE\n", "x", "A\nD\nE\n", LOOK),
+    (
+        LIST,
+        "j",
+        "vj",
+        "A\nC\nD\nE\n|A\nD\nE\n",
+        "x",
+        "A\nD\nE\n",
+        LOOK,
+    ),
+    // Keys that write nothing come between: the refusal waits for the
+    // first that writes.
+    (LIST, "j", "vj", "A\nD\nE\n", "kx", "A\nD\nE\n", LOOK),
+    (LIST, "j", "vj", "A\nD\nE\n", "yyx", "A\nD\nE\n", LOOK),
+    (LIST, "j", "vj", "A\nD\nE\n", "d<Esc>x", "A\nD\nE\n", LOOK),
+    (LIST, "j", "vj", "A\nD\nE\n", ":<Esc>x", "A\nD\nE\n", LOOK),
+    // A field opens on the task now shown; its commit says so once, the
+    // text kept, and the next writes it.
+    (LIST, "j", "vj", "A\nD\nE\n", "ccN<CR>", "A\nD\nE\n", LOOK),
+    (
+        LIST,
+        "j",
+        "vj",
+        "A\nD\nE\n",
+        "ccN<CR><CR>",
+        "A\nN\nE\n",
+        None,
+    ),
+    // The person's own write shows them the list.
+    (
+        LIST,
+        "j",
+        "vj",
+        "A\nD\nE\n",
+        "oN<CR><Esc>x",
+        "A\nD\nx 2026-09-29 2026-09-29 N id:t001\nE\n",
+        None,
+    ),
+    // So does a refusal of the core that the list changed.
+    (
+        LIST,
+        "jjjx|ggj",
+        "vj",
+        "A\nx 2026-09-29 D2\nE\n",
+        "ux",
+        "A\nD2\nE\n",
+        None,
+    ),
+    (
+        LIST,
+        "Gdd|ggj",
+        "vj",
+        "A\nD\n",
+        "ux",
+        "A\nD\nx 2026-09-29 E\n",
+        None,
     ),
     (
         ABC,
@@ -592,8 +776,9 @@ fn a_reading_taking_the_line_from_under_the_keys_typed_refuses_the_last() {
         let said = model.message.text();
         if says.is_some() {
             assert_eq!(said, says, "{name}");
-            let open = model.line.is_some() || model.visual.is_some();
-            assert!(!open, "{name}: it ends");
+            assert!(model.visual.is_none(), "{name}: it ends");
+            let colon = then.starts_with(':') && model.line.is_some();
+            assert!(!colon, "{name}: the `:` line closes");
         } else {
             assert_ne!(said, LOOK, "{name}");
         }

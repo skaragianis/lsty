@@ -13,13 +13,14 @@ use tempfile::TempDir;
 
 pub use crate::field::fuzz::field_property;
 use crate::{
+    focus::Keys,
     hints::dim,
     history::Again,
     insert::Draft,
     messages::{STICKY, Tone},
-    model::Model,
+    model::{Lost, Model},
     msg::Msg,
-    press::{Answer, repeats_over, writes_line},
+    press::{Answer, opens_field, repeats_over, writes_line},
     rows::Row,
     test_util::{alone, deps, files, keys, reload, screen, started, workdir},
     track::Place,
@@ -127,8 +128,8 @@ struct Side {
     /// list has not read it: none when it changed, went or got a twin. None
     /// once it has read it, which an empty file shows as no lines too.
     moved: Option<Vec<Vec<usize>>>,
-    /// While its `<CR>` is checked, the lines the key that opened a field
-    /// was to write on.
+    /// While the field a key opened is open, the lines that key was to
+    /// write on.
     opened: Vec<(usize, usize)>,
 }
 
@@ -169,11 +170,17 @@ impl Side {
         self.checked(&key[at..], trail);
     }
 
+    /// Whether `action` writes: on its own (a field's `<CR>` among them),
+    /// or as the `<CR>` of a prompt or `:` line aimed at lines.
+    fn commits(&self, action: Action) -> bool {
+        writes(&self.model, action)
+            || action == Action::Execute && !self.opened.is_empty()
+    }
+
     /// [`Side::checked`] of a key its mode reads as one.
     fn pressed(&mut self, key: &str, trail: &[String]) {
         let asked = asked(&self.model, key);
-        let writes = !self.opened.is_empty()
-            || asked.is_some_and(|(a, _)| writes(&self.model, a));
+        let writes = asked.is_some_and(|(a, _)| self.commits(a));
         let aim = asked.map(|(a, _)| self.model.aimed(a));
         let history = matches!(aim, Some(Action::Undo | Action::Redo));
         let moves =
@@ -225,7 +232,7 @@ impl Side {
                 }
                 assert_eq!(kept, before, "dim {name}");
             }
-            Some(_) if writes && self.list() => {
+            Some(_) if writes && !self.typing() => {
                 let alert = m.message.tone == Tone::Alert
                     && m.message.text().is_some();
                 assert!(alert || wrote != before.0, "lit {name}");
@@ -238,7 +245,8 @@ impl Side {
     /// those of the rows it acts on, followed to where another writer moved
     /// them when the list has not read its change; for `<CR>`, those of the
     /// key that opened the field. None once a reading changed the lines
-    /// under the keys typed or the selection.
+    /// under the keys typed or the selection, but for a key that opens a
+    /// field.
     fn seen(&self, key: &str) -> Vec<(usize, usize)> {
         if !self.opened.is_empty() {
             return self.opened.clone();
@@ -247,7 +255,8 @@ impl Side {
         let Some((action, _)) = asked(m, key) else {
             return Vec::new();
         };
-        if m.keys_lost || !writes_line(m.aimed(action)) {
+        let lost = m.lost != Lost::None && !opens_field(action);
+        if lost || !writes_line(m.aimed(action)) {
             return Vec::new();
         }
         let again = m.again.as_ref().filter(|_| action == Action::Repeat);
@@ -556,9 +565,15 @@ impl Side {
         to.is_empty() || to.iter().any(|l| seen.contains(l))
     }
 
-    /// Whether the list is shown, no field open.
+    /// Whether the list has the keys: no field or line open, no other
+    /// pane focused.
     fn list(&self) -> bool {
         matches!(self.model.key_mode(), Mode::Normal | Mode::Visual)
+    }
+
+    /// Whether a field, a prompt or a line has the keys.
+    fn typing(&self) -> bool {
+        matches!(self.model.keys_to(), Keys::Field | Keys::Line)
     }
 
     /// What a dim key keeps: the files, the list it holds, the undo steps,
@@ -1260,25 +1275,32 @@ pub fn hints_property(data: &[u8]) {
             trail.push(format!("rewrite {op} {arg} {count}{key}"));
             behind(&mut side, (op, arg, count, key), &trail);
         } else {
-            let (key, then) = if op == DUE {
-                ("gD", "")
-            } else {
-                KEYS[usize::from(op) % KEYS.len()]
-            };
-            trail.push(format!("{key}{then}"));
-            let opens = side.seen(key);
-            side.checked(key, &trail);
-            match then.strip_suffix("<CR>") {
-                Some(text) if !opens.is_empty() && !side.list() => {
-                    keys(&mut side.model, text);
-                    side.opened = opens;
-                    side.checked("<CR>", &trail);
-                    side.opened.clear();
-                }
-                _ => {
-                    keys(&mut side.model, then);
-                }
-            }
+            key_step(&mut side, op, &mut trail);
         }
+    }
+}
+
+/// Presses the key `op` picks and, if it opened a field, types what follows
+/// it; nothing is sent otherwise. The `<CR>` that ends it, and any later one
+/// while the field stays open, is checked against the lines of the key that
+/// opened the field.
+fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
+    let (key, then) = if op == DUE {
+        ("gD", "")
+    } else {
+        KEYS[usize::from(op) % KEYS.len()]
+    };
+    trail.push(key.to_owned());
+    let opens = side.seen(key);
+    side.checked(key, trail);
+    let text = then.strip_suffix("<CR>").filter(|_| side.typing());
+    if let Some(text) = text {
+        trail.push(format!("{text}<CR>"));
+        keys(&mut side.model, text);
+        side.opened = opens;
+        side.checked("<CR>", trail);
+    }
+    if !side.typing() {
+        side.opened.clear();
     }
 }

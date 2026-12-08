@@ -253,7 +253,7 @@ impl Model {
         };
         let under = self.row_under(usize::from(event.at.y));
         if let Some(i) = under.filter(|&i| press.dragging || i != anchor) {
-            self.acting(|m| m.drag_to(&mut press, i));
+            self.acting(|m| m.drag_to(&mut press, anchor, i));
         }
         self.pointer.held = Some(press);
     }
@@ -278,11 +278,12 @@ impl Model {
         Some(self.task_at_line(line).unwrap_or(last))
     }
 
-    fn drag_to(&mut self, press: &mut Press, i: usize) {
+    fn drag_to(&mut self, press: &mut Press, anchor: usize, i: usize) {
         if !press.dragging {
             press.dragging = true;
             self.exit_visual();
-            self.visual = press.anchor;
+            self.cursor = anchor;
+            self.enter_visual();
         }
         self.cursor_to_row(i);
     }
