@@ -6,21 +6,23 @@ use lsty_cli::{
 };
 use lsty_core::{
     case::lower,
+    dates::Clock,
     errs::{self, Code, Error, quote},
     keys::Action,
-    list::{SortField, TaskId},
-    ops::{self, Env, Target},
+    list::SortField,
+    ops::{self, Env, Target, Unmarked},
     theme,
 };
 
 use crate::{
-    actions::Chosen,
+    actions::{Chosen, Left},
     counts::ids_of,
     focus::Focus,
     line::{Line, LineKind},
     messages,
     model::{Lost, Model},
     msg::Cmd,
+    press::{Answer, Refusal, Summary, decide},
     prompt::summarize,
     words::split_words,
 };
@@ -135,7 +137,7 @@ pub(crate) fn full_name(word: &str) -> Result<String, Error> {
     let (name, bang) = low.strip_suffix('!').map_or((&*low, ""), |n| (n, "!"));
     let all = || own_names().chain(inline_names());
     if name.is_empty() || all().any(|n| n == name) {
-        return Ok(word.to_owned());
+        return Ok(low);
     }
     let command = |n: &&str| (Own::of(n).map(|o| o as u8), inline_command(n));
     let mut hits: Vec<&str> = all().filter(|n| n.starts_with(name)).collect();
@@ -166,6 +168,17 @@ fn number_jump(words: &[String]) -> Option<usize> {
 /// The refusal of a value of the colon line's `command`.
 pub(crate) fn invalid(command: &str, problem: &str) -> Error {
     Error::new(Code::InvalidValue, format!(":{command}: {problem}"))
+}
+
+/// The tasks a `:` line over a range names, and why their key refuses them.
+struct Range {
+    chosen: Vec<Chosen>,
+    refusal: Option<Refusal>,
+}
+
+/// Whether a command wrote nothing.
+fn no_op(inline: &Inline) -> bool {
+    matches!(inline, Inline::Wrote(o) if o.no_op())
 }
 
 impl Model {
@@ -209,26 +222,27 @@ impl Model {
                 return Vec::new();
             }
         };
-        let own = Own::of(&lower(&first));
+        let own = Own::of(&first);
         if range && own.is_some() {
             self.fail_line(&takes_no_tasks(&first));
             return Vec::new();
         }
+        let key = (first == "wontdo").then_some(Action::Wontdo);
         words[0] = first;
         let (ids, tasks) = if range {
-            let Some(ids) = self.range_tasks() else {
+            let Some((lo, hi)) = self.range_rows() else {
                 return Vec::new();
             };
+            let ids = ids_of(self.rows_between(lo, hi));
             let chosen = self.chosen(&ids);
-            let targets: Vec<Target> =
-                chosen.iter().map(Chosen::target).collect();
-            (ids, Some(targets))
+            let refusal = key.and_then(|key| self.key_refuses(key, lo, hi));
+            (ids, Some(Range { chosen, refusal }))
         } else {
             (Vec::new(), None)
         };
         let mut cmds = None;
         self.ending(&ids, |m| {
-            cmds = m.run_words(&words, own, tasks.as_deref());
+            cmds = m.run_words(&words, own, tasks.as_ref());
             cmds.is_some()
         });
         cmds.unwrap_or_default()
@@ -241,7 +255,7 @@ impl Model {
         &mut self,
         words: &[String],
         own: Option<Own>,
-        tasks: Option<&[Target]>,
+        tasks: Option<&Range>,
     ) -> Option<Vec<Cmd>> {
         let [first, args @ ..] = words else {
             return None;
@@ -260,23 +274,38 @@ impl Model {
         self.run_cli(words, tasks).then(Vec::new)
     }
 
-    /// The tasks a range names: the selection, or the last one as `gv`
+    /// The rows a range names: the selection, or the last one as `gv`
     /// would bring it back. `None` after saying why there are none: the
     /// list changed under the selection, or `gv` is dim.
-    fn range_tasks(&mut self) -> Option<Vec<TaskId>> {
+    fn range_rows(&mut self) -> Option<(usize, usize)> {
         if self.lost != Lost::None {
             self.close_input();
             self.say_changed();
             return None;
         }
-        if self.visual.is_some() {
-            return Some(self.tasks_of(0));
+        if let Some(rows) = self.selected_rows() {
+            return Some(rows);
         }
         if self.refused(Action::ReselectVisual, 1) {
             return None;
         }
         let (a, c) = self.last_visual_rows()?;
-        Some(ids_of(self.rows_between(a.min(c), a.max(c))))
+        Some((a.min(c), a.max(c)))
+    }
+
+    /// Why the key `action` refuses the rows `lo..=hi`.
+    fn key_refuses(
+        &self,
+        action: Action,
+        lo: usize,
+        hi: usize,
+    ) -> Option<Refusal> {
+        let rows = self.rows_between(lo, hi);
+        let summary = Summary::of(&self.snap, self.clock.today(), lo, rows);
+        let Answer::Refused(why) = decide(action, self, &summary) else {
+            return None;
+        };
+        Some(why)
     }
 
     /// Runs a command of the screen itself. The commands it hands back
@@ -324,7 +353,10 @@ impl Model {
     ///
     /// The `tasks` selected are the only ones it acts on. Tells whether it
     /// ran.
-    fn run_cli(&mut self, words: &[String], tasks: Option<&[Target]>) -> bool {
+    fn run_cli(&mut self, words: &[String], range: Option<&Range>) -> bool {
+        let targets: Option<Vec<Target>> =
+            range.map(|r| r.chosen.iter().map(Chosen::target).collect());
+        let tasks = targets.as_deref();
         let home = self.deps.home.clone();
         let shown = Shown {
             places: self.lines(),
@@ -333,6 +365,11 @@ impl Model {
         let result = self.attempt(|env| {
             let env = Env {
                 aimed: tasks.unwrap_or_default(),
+                unmarked: if tasks.is_some() {
+                    Unmarked::PassOver
+                } else {
+                    Unmarked::Complete
+                },
                 ..env.clone()
             };
             run_inline(&env, home.as_deref(), words, &shown)
@@ -342,27 +379,49 @@ impl Model {
                 self.fail_line(&e);
                 false
             }
-            Ok((mut inline, clock)) => {
-                let none = matches!(&inline, Inline::Wrote(o) if o.no_op());
-                if let (Inline::Wrote(outcome), Some(_)) = (&mut inline, tasks)
-                {
-                    let chosen = outcome.before().len();
-                    summarize(outcome, chosen);
+            Ok(shown) => {
+                // A line that did nothing says what its key says.
+                let refusal = range
+                    .and_then(|r| Some((r.refusal?, &r.chosen)))
+                    .filter(|_| no_op(&shown.0));
+                if let Some((why, chosen)) = refusal {
+                    self.refuse(why, chosen);
+                    return false;
                 }
-                match inline {
-                    Inline::Wrote(outcome) => {
-                        self.adopt(*outcome, clock);
-                    }
-                    Inline::Read(lines) => {
-                        self.open_output(&words.join(" "), &lines);
-                    }
-                }
+                self.show_inline(shown, words, range.map(|r| &*r.chosen));
                 self.close_input();
-                if none {
-                    self.message.tone = messages::Tone::Alert;
-                }
                 true
             }
+        }
+    }
+
+    /// Shows what a command of the line did. Over a range it counts the
+    /// tasks it passed over as a key does.
+    fn show_inline(
+        &mut self,
+        (mut inline, clock): (Inline, Clock),
+        words: &[String],
+        chosen: Option<&[Chosen]>,
+    ) {
+        let none = no_op(&inline);
+        let mut left = None;
+        if let (Inline::Wrote(outcome), Some(chosen)) = (&mut inline, chosen) {
+            left = (!none).then(|| Left::of(outcome));
+            summarize(outcome, chosen.len());
+        }
+        match inline {
+            Inline::Wrote(outcome) => {
+                let said = self.adopt(*outcome, clock);
+                if let Some(left) = left.filter(|l| !l.why.is_empty()) {
+                    self.reword(&said, None, &left.tail());
+                }
+            }
+            Inline::Read(lines) => {
+                self.open_output(&words.join(" "), &lines);
+            }
+        }
+        if none {
+            self.message.tone = messages::Tone::Alert;
         }
     }
 

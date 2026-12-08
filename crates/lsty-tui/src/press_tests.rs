@@ -766,8 +766,8 @@ fn a_refused_key_says_what_it_always_said() {
     const ONE: &str = "Old is archived — x reopens it";
     const NO_ID: &str = "Old is archived and has no id — x reopens it first";
     const SOME: &str = "some are archived — nothing changed";
-    const THREE: &str = "A\nB\nC\n";
-    const ALREADY: &str = "already due today or done";
+    const DUE_DONE: &str = "A due:2026-09-29\nx 2026-09-01 B\n";
+    const NUMBERS: &str = "the selected tasks are the only tasks — leave out the task numbers or ids";
     const BLOCKED: &str = "task 2 is blocked by 1 (A)";
     const SORTED: &str = "sorted by priority — press s for manual order";
     let rows = [
@@ -785,18 +785,14 @@ fn a_refused_key_says_what_it_always_said() {
         (TODO, OLD, "vj", "d", SOME, true),
         (TODO, OLD, "vj", "gd", SOME, true),
         (TODO, OLD, "vj", "gD", SOME, true),
-        (
-            "A due:2026-09-29\nx 2026-09-01 B\n",
-            "",
-            "Vj",
-            "gD",
-            ALREADY,
-            true,
-        ),
+        (DUE_DONE, "", "Vj", "gD", "already due today or done", true),
         (TODO, OLD, "", "2dd", SOME, true),
         (TODO, OLD, "<C-x>", "2.", SOME, true),
         (TODO, OLD, "gtk:v<CR>", "2.", SOME, true),
         (THREE, OLD, "vjJ<Esc>gg", "4.", SOME, true),
+        // the line says what its key says, and keeps the selection too
+        ("", OLD, "V", ":Wontdo<CR>", ONE, true),
+        ("", OLD, "V", ":wontdo 5<CR>", NUMBERS, true),
         (TWO, "", "s", "J", SORTED, false),
         ("", OLD, "s", "K", SORTED, false),
         (TODO, "", "", "u", "nothing to undo", false),
@@ -812,11 +808,12 @@ fn a_refused_key_says_what_it_always_said() {
         let (dir, mut model, _opened) =
             watched((todo, done), &Board::default());
         keys(&mut model, first);
-        let before = files(dir.path());
+        let (before, lit) = (files(dir.path()), model.visual.is_some());
         keys(&mut model, key);
         assert_eq!(model.message.text(), Some(said), "{name}");
         assert_eq!(model.message.tone == Tone::Alert, alert, "{name}");
         assert_eq!(files(dir.path()), before, "{name}");
+        assert_eq!(model.visual.is_some(), lit, "{name}: the selection");
     }
 }
 

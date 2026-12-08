@@ -267,7 +267,7 @@ impl Model {
         let mut words = text.split_whitespace();
         let command = words.next()?;
         let (name, rest) = (words.next()?, words.next());
-        (full_name(command).is_ok_and(|c| lower(&c) == "theme")
+        (full_name(command).is_ok_and(|c| c == "theme")
             && name == chosen
             && rest.is_none())
         .then(|| name.to_owned())

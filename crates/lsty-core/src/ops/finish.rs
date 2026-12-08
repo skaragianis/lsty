@@ -4,7 +4,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use super::{
     claim::{ClaimMode, Guard},
-    env::{Actor, Env},
+    env::{Actor, Env, Unmarked},
     ids::Taken,
     lifecycle::{
         DoOpts, is_pri_tag, refuse_blocked, refuse_unstarted, say_was_blocked,
@@ -90,8 +90,10 @@ fn finish_task(
     let task = tx.task(id).ok_or_else(gone)?;
     let source = task.source();
     let line = tx.snapshot().line(task).clone();
-    // The mark, not the state: an open line of the done file is completed.
-    if line.is_done() {
+    // The mark, not the state: a call completes an open line of the done
+    // file, and a press on tasks leaves it be.
+    let left_be = source == Source::Done && env.unmarked == Unmarked::PassOver;
+    if line.is_done() || left_be {
         let (why, hint) = already_done(tx, id, &line, opts.wontdo);
         tx.pass(id, why, &hint);
         return Ok(());
