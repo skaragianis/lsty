@@ -135,35 +135,53 @@ fn the_detail_panel_shows_the_lines_its_view_starts_at() {
     }
 }
 
-/// The line, the row and column pressed, and the position the text
-/// cursor goes to.
-type Place = (&'static str, usize, usize, usize);
+/// The line, the width of its rows, the row and column pressed, and the
+/// position the text cursor goes to.
+type Place = (&'static str, usize, usize, usize, usize);
 
-const PLACES: [(&str, Place); 6] = [
+const PLACES: [(&str, Place); 9] = [
     // 42.29
-    ("inside the text", ("A +work", 0, 3, 3)),
+    ("inside the text", ("A +work", 40, 0, 3, 3)),
     // 42.30
-    ("inside a date", ("2026-09-01 A", 0, 7, 7)),
-    ("past the end of the text", ("A +work", 0, 40, 7)),
+    ("inside a date", ("2026-09-01 A", 40, 0, 7, 7)),
+    ("past the end of the text", ("A +work", 40, 0, 40, 7)),
     (
         "before the floor of a done task",
-        ("x 2026-09-28 Fix", 0, 0, 2),
+        ("x 2026-09-28 Fix", 40, 0, 0, 2),
     ),
     (
         "before a mark on the done mark's space",
-        ("x \u{301}foo", 0, 0, 3),
+        ("x \u{301}foo", 40, 0, 0, 3),
     ),
     (
         "past an id that ends in marks",
-        ("Buy id:a\u{301}\u{301}\u{301}\u{301}", 0, 20, 12),
+        ("Buy id:a\u{301}\u{301}\u{301}\u{301}", 40, 0, 20, 12),
+    ),
+    (
+        "on a cell after a control and marks in an id, the start",
+        (
+            "Buy id:\u{7}a\u{301}\u{301}\u{301}\u{301}\u{301}bcdefg",
+            40,
+            0,
+            9,
+            4,
+        ),
+    ),
+    (
+        "on the second cell of a wide letter in an id, the nearer end",
+        ("Buy id:\u{754C}a", 40, 0, 8, 9),
+    ),
+    (
+        "on the second row of an id with wide letters wrapped over two",
+        ("ab id:xy\u{65E5}\u{65E5}\u{65E5}", 6, 2, 0, 3),
     ),
 ];
 
 #[test]
 fn a_press_in_the_field_rests_on_the_nearest_editable_place() {
-    for (name, (raw, row, col, want)) in PLACES {
+    for (name, (raw, w, row, col, want)) in PLACES {
         let field = line_field(raw, 0);
-        assert_eq!(field.chars(field.place_at(40, row, col)), want, "{name}");
+        assert_eq!(field.chars(field.place_at(w, row, col)), want, "{name}");
     }
 }
 

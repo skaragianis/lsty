@@ -3,7 +3,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::text::{Span, cells_of};
+use crate::text::{Span, width_of};
 
 /// Where a unit, or the cursor before it, is on the wrapped rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,7 +76,7 @@ pub(crate) fn wrap_from(
         .flat_map(|(n, s)| s.text.graphemes(true).map(move |g| (n, g)))
         .collect();
     let space = |i: usize| spans[units[i].0].text == " ";
-    let cells = |i: usize| (!space(i)).then(|| cells_of(units[i].1));
+    let cells = |i: usize| (!space(i)).then(|| width_of(units[i].1));
     let at = place(units.len(), cells, |r| width(r) + 1, 1);
     let mut lines: Vec<Vec<(usize, Span<'static>)>> =
         vec![Vec::new(); at[units.len()].row + 1];

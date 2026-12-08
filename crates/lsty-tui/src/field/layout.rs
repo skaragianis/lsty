@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Field, Stop};
 use crate::{
-    text::{Span, cells_of},
+    text::{Span, width_of},
     wrap::{Cell, place},
 };
 
@@ -63,7 +63,7 @@ impl Field {
         let units = self.units();
         let cells: Vec<Option<usize>> = units
             .iter()
-            .map(|u| (!u.text.starts_with(' ')).then(|| cells_of(u.text)))
+            .map(|u| (!u.text.starts_with(' ')).then(|| width_of(u.text)))
             .collect();
         let at = place(units.len(), |i| cells[i], |_| w, 0);
         let mut first: Vec<usize> =
@@ -149,8 +149,8 @@ impl Field {
 
     /// The place the cursor goes to for a press on the cell at `col` of
     /// the wrapped row `row`, in rows `w` cells wide. On a token, or
-    /// right of one that ends the row, the edge of it nearer in
-    /// characters; elsewhere the place on the row nearest the cell, the
+    /// right of one that ends the row, the edge of it nearer in cells;
+    /// elsewhere the place on the row nearest the cell, the
     /// cursor covering the cluster after it.
     pub(crate) fn place_at(&self, w: usize, row: usize, col: usize) -> Stop {
         let layout = self.layout(w);
@@ -164,12 +164,10 @@ impl Field {
             token.filter(|(u, _)| self.pieces[u.piece].locked())
         {
             let (i, p) = (u.piece, self.piece(u.piece));
-            // A cell right of the cluster counts from after it.
-            let past = col >= at + cells_of(u.text).max(1);
-            let into = p[..if past { u.at + u.text.len() } else { u.at }]
-                .chars()
-                .count();
-            let token = p[..self.pieces[i].token].chars().count();
+            // The clicked cell counts from its own place in the cluster; a
+            // cell right of the cluster, from after it.
+            let into = width_of(&p[..u.at]) + (col - at).min(width_of(u.text));
+            let token = width_of(&p[..self.pieces[i].token]);
             let start = into <= token.saturating_sub(into);
             return Stop(i + usize::from(!start || Stop(i) < self.floor));
         }
@@ -177,7 +175,7 @@ impl Field {
         let off = |p: &Stop| {
             let cell = layout.cell(*p);
             let unit = layout.first.get(p.0).and_then(|&u| units.get(u));
-            let wide = unit.map_or(1, |u| cells_of(u.text).max(1));
+            let wide = unit.map_or(1, |u| width_of(u.text).max(1));
             let end = cell.col + wide - 1;
             cell.col.saturating_sub(col) + col.saturating_sub(end)
         };
