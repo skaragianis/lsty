@@ -9,6 +9,7 @@ use lsty_core::{
 };
 
 use crate::{
+    field::Field,
     messages::Tone,
     model::Model,
     msg::Msg,
@@ -189,9 +190,10 @@ fn an_archived_task_cannot_be_edited() {
     assert_eq!(model.message.text(), Some("Old is archived — x reopens it"));
 }
 
-// 38.48: a paste is one event, and breaks in it are spaces.
+// 38.48: a paste is one event, and breaks in it are spaces; it goes into the
+// open field or text line, and nowhere else.
 #[test]
-fn a_paste_goes_into_the_field_only() {
+fn a_paste_goes_into_the_open_input_only() {
     let dir = workdir(LIST);
     let mut model = model_of(dir.path());
     model.update(Msg::Paste("ignored".to_owned()));
@@ -200,6 +202,39 @@ fn a_paste_goes_into_the_field_only() {
     model.update(Msg::Paste(" one\ntwo".to_owned()));
     keys(&mut model, "<CR>");
     assert_eq!(todo_of(dir.path()), "Buy one two\nCall\n");
+    keys(&mut model, "gt");
+    model.update(Msg::Paste("+a\n+b".to_owned()));
+    keys(&mut model, "<CR>");
+    assert_eq!(todo_of(dir.path()), "Buy one two +a +b\nCall\n");
+    // the filters of the help, of the theme chooser and of `/` take it too
+    for (open, typed, want) in [
+        ("?/", "x\r\nz", "x z"),
+        (":theme<CR>/", "y\tz", "y z"),
+        ("/", "Ca\tl", "Ca l"),
+    ] {
+        let mut model = model_of(dir.path());
+        keys(&mut model, open);
+        model.update(Msg::Paste(typed.to_owned()));
+        let text = model.line.as_ref().map(|l| l.field.text());
+        let text = text
+            .or_else(|| model.help_field().map(Field::text))
+            .or_else(|| model.theme_field().map(Field::text));
+        assert_eq!(text, Some(want), "{open}");
+    }
+    // a help over an open line has the keys, so the paste too
+    let mut model = model_of(dir.path());
+    keys(&mut model, ":ab");
+    model.open_help("");
+    keys(&mut model, "/");
+    model.update(Msg::Paste("x".to_owned()));
+    let line = model.line.as_ref().map(|l| l.field.text());
+    let help = model.help_field().map(Field::text);
+    assert_eq!((line, help), (Some("ab"), Some("x")));
+    // and `/` narrows the list to it, as typing does
+    let mut model = model_of(dir.path());
+    keys(&mut model, "/");
+    model.update(Msg::Paste("Cal".to_owned()));
+    assert_eq!(model.rows.len(), 1);
 }
 
 // 38.44: a lock timeout keeps the draft open; commit again retries.
