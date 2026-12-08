@@ -487,6 +487,122 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
     assert_eq!(model.selected_rows(), Some((1, 2)));
 }
 
+/// A list, whether done tasks are hidden, the keys that leave rows in sight,
+/// the file an outside write changes and its new text, the keys that follow:
+/// the rows then (`*` for a kept one, the done mark left out) and the row of
+/// the cursor.
+type Refused = (
+    &'static str,
+    bool,
+    &'static str,
+    (&'static str, &'static str),
+    &'static str,
+    &'static str,
+    usize,
+);
+
+const ARCHIVED: &str = "x 2026-09-28 A\nB\n\nx 2026-09-28 C\nD\n";
+const A_ONLY: &str = "x 2026-09-28 A\nB\n\nC\nD\n";
+const SELECTED: &str = "A\nx 2026-09-29 B +t\nx 2026-09-29 C\n";
+const A_CHANGED: &str = "Old\nx 2026-09-28 A changed\nx 2026-09-28 C\n";
+
+const REFUSED: [Refused; 7] = [
+    // An undo the archive refuses: both rows stay, the cursor on its task.
+    (
+        ARCHIVED,
+        false,
+        ":archive<CR>",
+        ("done.txt", A_CHANGED),
+        "u",
+        "A changed*|B|C*|D",
+        0,
+    ),
+    // A task gone from the archive sends the cursor to the row below it.
+    (
+        ARCHIVED,
+        false,
+        ":archive<CR>",
+        ("done.txt", "Old\nx 2026-09-28 C\n"),
+        "u",
+        "B|C*|D",
+        0,
+    ),
+    (
+        ARCHIVED,
+        false,
+        ":archive<CR>",
+        ("done.txt", "Old\nx 2026-09-28 A\nx 2026-09-28 C changed\n"),
+        "u",
+        "A*|B|C changed*|D",
+        0,
+    ),
+    (
+        A_ONLY,
+        false,
+        ":archive<CR>",
+        ("done.txt", "Old\nx 2026-09-28 A changed\n"),
+        "u",
+        "A changed*|B|C|D",
+        0,
+    ),
+    // The next key lets the rows go and the cursor steps over those left.
+    (
+        ARCHIVED,
+        false,
+        ":archive<CR>",
+        ("done.txt", A_CHANGED),
+        "uj",
+        "B|D",
+        1,
+    ),
+    // Two done tasks kept by a selection, the first changed outside; the
+    // first row selected is the cursor's.
+    (
+        "A\nB\nC\n",
+        true,
+        "jVjx",
+        ("todo.txt", SELECTED),
+        "x",
+        "A|B +t*|C*",
+        1,
+    ),
+    // A row the outside edit takes out of the view leaves at once; the
+    // one already held stays.
+    (
+        "A\nB\nC\nD\n",
+        true,
+        "x",
+        ("todo.txt", "x 2026-09-29 A2\nx 2026-09-29 B\nC\nD\n"),
+        "u",
+        "A2*|C|D",
+        1,
+    ),
+];
+
+/// The rows after a key that the list refuses, because a file changed
+/// outside: what the person had in sight stays.
+#[test]
+fn a_refused_press_leaves_the_rows_in_sight() {
+    for (todo, hidden, first, (file, outside), then, rows, cursor) in REFUSED {
+        let dir = workdir(todo);
+        fs::write(dir.path().join("done.txt"), "Old\n").unwrap();
+        let mut model = if hidden {
+            hiding(dir.path(), &DONE_TOO)
+        } else {
+            model_of(dir.path())
+        };
+        keys(&mut model, first);
+        fs::write(dir.path().join(file), outside).unwrap();
+        keys(&mut model, then);
+        let shown = rows_of(&model)
+            .join("|")
+            .replace("x 2026-09-28 ", "")
+            .replace("x 2026-09-29 ", "");
+        assert_eq!(shown, rows, "{first} {then}");
+        assert_eq!(model.cursor, cursor, "{rows}");
+    }
+}
+
 type Input = fn(&mut Model);
 
 // An open field keeps no `filtered` row: the row an own write made leaves at
