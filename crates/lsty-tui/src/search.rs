@@ -120,11 +120,34 @@ impl Model {
     /// text line is open, and narrows the list to the new text when it
     /// is the search.
     pub(crate) fn prompt_keys(&mut self, fed: Fed) -> Vec<Cmd> {
+        let action = self.prompt_action_of(fed.outcome);
+        if !fed.text.is_empty() {
+            self.session.typed();
+        }
+        self.in_line(action, |field| {
+            for stroke in fed.text {
+                field.typed(stroke);
+            }
+        })
+    }
+
+    /// Puts pasted text into the open text line.
+    pub(crate) fn paste_line(&mut self, text: &str) {
+        self.session.typed();
+        drop(self.in_line(None, |field| field.paste(text)));
+    }
+
+    /// Changes the text of the open line by `put`, then does `action`: what
+    /// follows the typing of a key, and the paste of a text.
+    fn in_line(
+        &mut self,
+        action: Option<Action>,
+        put: impl FnOnce(&mut Field),
+    ) -> Vec<Cmd> {
         let searching = self
             .line
             .as_ref()
             .is_some_and(|l| matches!(l.kind, LineKind::Search(..)));
-        let action = self.prompt_action_of(fed.outcome);
         let completing = matches!(
             action,
             Some(Action::CompleteNext | Action::CompletePrev)
@@ -133,13 +156,8 @@ impl Model {
             line.close_strip(action == Some(Action::Close));
             self.preview_completed();
         }
-        if !fed.text.is_empty() {
-            self.session.typed();
-        }
         if let Some(line) = &mut self.line {
-            for stroke in fed.text {
-                line.field.typed(stroke);
-            }
+            put(&mut line.field);
         }
         let mut cmds = Vec::new();
         if let Some(action) = action {

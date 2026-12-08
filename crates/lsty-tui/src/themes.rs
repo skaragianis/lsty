@@ -329,6 +329,19 @@ impl Model {
         self.preview_theme();
     }
 
+    /// Puts pasted text into the filter being typed.
+    pub(crate) fn paste_theme(&mut self, text: &str) {
+        let rows = self.theme_rows();
+        let Some(picker) = &mut self.choosing else {
+            return;
+        };
+        if let Some(field) = &mut picker.field {
+            field.paste(text);
+            picker.refilter(rows);
+            self.preview_theme();
+        }
+    }
+
     /// Shows the selected theme, unless it is shown already.
     fn preview_theme(&mut self) {
         let Some(picker) = &mut self.choosing else {

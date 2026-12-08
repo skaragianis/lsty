@@ -16,6 +16,7 @@ use crate::{
     candidates::tokens_of,
     complete::Completion,
     field::{Field, is_sep},
+    focus::Keys,
     grants::DEP,
     line::{Line, LineKind},
     messages,
@@ -574,12 +575,21 @@ impl Model {
         }
     }
 
-    /// Puts pasted text into the field.
+    /// Puts pasted text into the input that has the keys, as typing it
+    /// would; a list or a popup of choices has no place for it.
     pub(crate) fn paste(&mut self, text: &str) {
-        if let Some(draft) = &mut self.edit {
-            draft.field.paste(text);
-            self.follow_word(true, false);
-            self.scroll();
+        match self.keys_to() {
+            Keys::Field => {
+                if let Some(draft) = &mut self.edit {
+                    draft.field.paste(text);
+                    self.follow_word(true, false);
+                    self.scroll();
+                }
+            }
+            Keys::Line => self.paste_line(text),
+            Keys::Output => self.paste_help(text),
+            Keys::Theme => self.paste_theme(text),
+            Keys::Picker | Keys::List => {}
         }
     }
 

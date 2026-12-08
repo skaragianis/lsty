@@ -239,6 +239,19 @@ impl Model {
         }
     }
 
+    /// Puts pasted text into the filter being typed, when there is one.
+    pub(crate) fn paste_help(&mut self, text: &str) {
+        let field = self
+            .output
+            .as_mut()
+            .and_then(|o| o.help.as_mut())
+            .and_then(|h| h.field.as_mut());
+        if let Some(field) = field {
+            field.paste(text);
+            self.refilter();
+        }
+    }
+
     /// The keys of the command table while the filter is typed.
     pub(crate) fn help_keys(&mut self, fed: &Fed) {
         if let Some(help) = self.output.as_mut().and_then(|o| o.help.as_mut())
