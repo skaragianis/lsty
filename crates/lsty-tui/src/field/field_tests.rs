@@ -506,10 +506,10 @@ const ROWS: &[Row] = &[
         "a paste turns the other line breaks into spaces",
         "",
         0,
-        Do::Paste("a\u{85}b\u{2028}c\u{2029}d\u{1}e"),
+        Do::Paste("a\u{85}b\u{2028}c\u{2029}d\u{c}e\u{1}f"),
         1,
-        "a b c de",
-        8,
+        "a b c d ef",
+        10,
     ),
     (
         "a paste turns a tab into a space",

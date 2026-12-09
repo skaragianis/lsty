@@ -131,10 +131,13 @@ const CASES: [Case; 19] = [
     Case {
         name: "43.17 several lines of foreign text are one task",
         todo: "A\n",
-        lines: &[("one\ntwo\r\nthree\t four\n", false)],
+        lines: &[(
+            "one\ntwo\r\nthree\t four\u{2028}b\u{2029}c\u{85}d\u{b}e\u{c}f\n",
+            false,
+        )],
         below: None,
-        file: "A\n2026-09-29 one two three  four\n",
-        said: &["pasted 1 task (joined from 3 lines)"],
+        file: "A\n2026-09-29 one two three  four b c d e f\n",
+        said: &["pasted 1 task (joined from 8 lines)"],
     },
     Case {
         name: "43.18 foreign stamps are dropped",

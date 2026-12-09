@@ -20,7 +20,7 @@ use super::{
 use crate::{
     errs::{Code, Error, Result, Source},
     list::Snapshot,
-    todotxt::{Line, trim},
+    todotxt::{Line, one_line, trim},
 };
 
 /// A line to paste. An own line comes from lsty's own yank; the other
@@ -289,19 +289,13 @@ impl<'a> Pasting<'a> {
 /// ends are trimmed. Also the number of lines it had.
 fn join_foreign(text: &[u8]) -> (Vec<u8>, usize) {
     let text = trim(text);
-    let lines = text.split(|&b| b == b'\n').count();
-    let flat = text
-        .iter()
-        .enumerate()
-        .filter(|&(i, &b)| !(b == b'\r' && text.get(i + 1) == Some(&b'\n')))
-        .map(|(_, &b)| {
-            if matches!(b, b'\n' | b'\r' | b'\t') {
-                b' '
-            } else {
-                b
-            }
-        })
-        .collect();
+    let (mut flat, mut lines) = (Vec::with_capacity(text.len()), 1);
+    for chunk in text.utf8_chunks() {
+        let (one, breaks) = one_line(chunk.valid());
+        flat.extend(one.bytes());
+        flat.extend(chunk.invalid());
+        lines += breaks;
+    }
     (flat, lines)
 }
 
