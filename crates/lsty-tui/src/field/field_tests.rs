@@ -1261,6 +1261,16 @@ fn a_backspace_next_to_a_token_keeps_its_place() {
     field.typed(Stroke::char('z'));
     assert_eq!(field.text(), "\u{e9}az");
     assert_eq!(tokens(&field), one(0, 2));
+    // An edit that would run text into the mark a lock starts with, or
+    // one lock into the next, is refused.
+    let text = "a\u{200b}\u{301}";
+    let mut field = Field::locked(text, &one(4, 6), 0, 4);
+    field.typed(Stroke::named(Named::Bs));
+    assert_eq!((field.text(), tokens(&field)), (text, one(4, 6)));
+    let text = "A\u{200b}\u{301}";
+    let mut field = Field::locked(text, &[0..1, 4..6], 0, 4);
+    field.typed(Stroke::named(Named::Bs));
+    assert_eq!((field.text(), tokens(&field)), (text, vec![0..1, 4..6]));
 }
 
 #[test]
@@ -1291,6 +1301,10 @@ fn replacing_a_word_moves_the_read_only_part() {
     field.splice(field.byte_stop(2)..field.byte_stop(4), "+work");
     assert_eq!(field.text(), "A +work id:c1");
     assert_eq!(tokens(&field), one(8, 13));
+    // Two tokens never touch: what is between them going leaves a gap.
+    let mut field = Field::locked("id:1 gap id:2", &[0..4, 9..13], 0, 5);
+    field.splice(field.byte_stop(4)..field.byte_stop(9), "");
+    assert_eq!(field.text(), "id:1 id:2");
 }
 
 #[test]
