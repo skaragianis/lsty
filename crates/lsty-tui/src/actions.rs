@@ -419,6 +419,10 @@ impl Model {
             Refusal::DueToday => messages::ALREADY_DUE_TODAY.to_owned(),
             Refusal::SomeDone => messages::SOME_DONE.to_owned(),
             Refusal::Changed => return self.look_again(ops::LIST_CHANGED),
+            Refusal::LastChanged => {
+                self.last_visual = None;
+                return self.look_again(ops::LIST_CHANGED);
+            }
         };
         if matches!(why, Refusal::Sorted | Refusal::Says(_)) {
             self.warn(text);
