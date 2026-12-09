@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{borrow::Cow, fmt, sync::Arc};
 
 use super::{
     build::{Parts, build},
@@ -303,18 +303,20 @@ impl Line {
     /// `reopen` keep it; a move once wrote it as the priority of a line
     /// without one, which then counts as that word.
     pub(crate) fn copy_of(&self, other: &Self) -> bool {
-        let words = |line: &Self, priority: bool| {
+        fn words(
+            line: &Line,
+            priority: bool,
+        ) -> impl Iterator<Item = Cow<'_, [u8]>> {
             let head = line.priority().filter(|_| priority);
-            let head = head.map(|p| vec![b'(', p.letter(), b')']);
+            let head = head.map(|p| Cow::Owned(vec![b'(', p.letter(), b')']));
             let tokens = line.tokens().filter(|t| t.kind != Kind::Tag);
             head.into_iter()
-                .chain(tokens.map(|t| t.text.to_vec()))
-                .collect::<Vec<_>>()
-        };
+                .chain(tokens.map(|t| Cow::Borrowed(t.text)))
+        }
         let as_word = |line: &Self, of: &Self| {
-            of.priority().is_none() && words(line, true) == words(of, false)
+            of.priority().is_none() && words(line, true).eq(words(of, false))
         };
-        words(self, false) == words(other, false)
+        words(self, false).eq(words(other, false))
             || as_word(self, other)
             || as_word(other, self)
     }

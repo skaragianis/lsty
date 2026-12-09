@@ -82,8 +82,12 @@ pub(super) struct Tx {
     /// Messages about an id the operation may remove: the message's
     /// index and the id.
     pub(super) lost: Vec<(usize, Vec<u8>)>,
-    /// Lines of the other file that a moved line has taken the place of.
+    /// Both lines of each pair: a task and the copy of it in the other
+    /// file. Neither can be paired again.
     pub(super) paired: HashSet<TaskId>,
+    /// The moved tasks, and the copies they were paired with, whose id is
+    /// on yet another line.
+    pub(super) crowded: Vec<TaskId>,
     /// A file written after the two lists, whole: its path and bytes.
     pub(super) log: Option<LogFile>,
     /// The permission bits each file had when it was read, none when it was
@@ -153,6 +157,7 @@ impl Tx {
             passes: Vec::new(),
             lost: Vec::new(),
             paired: HashSet::new(),
+            crowded: Vec::new(),
             log: None,
             modes: (None, None),
             after: None,

@@ -1,14 +1,17 @@
 //! `archive`: move the done lines of the todo file to the done file and
 //! remove the blank lines of the todo file.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 use super::{
     counted, env::Env, refs::Target, result::Outcome, run::run,
     staged::LineRef, tally, tx::Tx,
 };
 use crate::{
-    errs::{Result, Source},
+    errs::{Result, Source, lossy},
     list::{State, TaskId},
     todotxt::Line,
 };
@@ -53,7 +56,11 @@ pub(super) fn plan(tx: &mut Tx) -> Result<()> {
 /// all of them also remove the blank lines.
 fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
     tx.dest = Some(Source::Done);
-    let Moved { moved, finished } = tx.move_done_lines(named)?;
+    let Moved {
+        count: moved,
+        finished,
+        left,
+    } = tx.move_done_lines(named)?;
     let blanks = if named.is_none() { tx.blank_lines() } else { 0 };
     if named.is_none() {
         tx.todo.compact();
@@ -64,6 +71,7 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
     } else if blanks == 0 {
         tx.say("nothing to archive");
     }
+    say_left(tx, &left);
     if let Some(named) = named {
         say_ignored(tx, named, moved);
     }
@@ -74,6 +82,22 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
         tx.say_interrupted(at)?;
     }
     Ok(())
+}
+
+/// Says which ids were left in the todo file, with how many lines have
+/// them.
+fn say_left(tx: &mut Tx, left: &[TaskId]) {
+    let name = tx.file_name(Source::Todo);
+    let ids: BTreeSet<_> =
+        left.iter().filter_map(|&id| tx.id_bytes(id)).collect();
+    for id in ids {
+        let twins = tx.snap.tasks_with_id(&id);
+        let lines = twins.filter(|t| t.source() == Source::Todo).count();
+        tx.say(format!(
+            "id:{} is on {lines} lines; left in {name}",
+            lossy(&id)
+        ));
+    }
 }
 
 /// Says how many of the `named` tasks were left alone, and why, after
@@ -96,27 +120,33 @@ fn say_ignored(tx: &mut Tx, named: &HashSet<TaskId>, moved: usize) {
 /// How many lines moved, and the lines of those that went over a copy.
 pub(super) struct Moved {
     /// How many lines moved.
-    pub(super) moved: usize,
+    pub(super) count: usize,
     /// The lines of those that went over a copy.
     finished: Vec<LineRef>,
+    /// The done lines left in the todo file because another line that
+    /// stays has their id: moving one would be refused.
+    left: Vec<TaskId>,
 }
 
 impl Tx {
     /// Sends each done line of the todo file, or of `named`, to the done
     /// file. Gives how many it moved and the lines of the ones that went
-    /// over a copy.
+    /// over a copy. All the done lines also leave behind those whose id a
+    /// line that stays carries.
     pub(super) fn move_done_lines(
         &mut self,
         named: Option<&HashSet<TaskId>>,
     ) -> Result<Moved> {
-        let done: Vec<_> = self
+        let (done, left): (Vec<_>, Vec<_>) = self
             .snap
             .in_source(Source::Todo)
             .iter()
             .filter(|task| task.state() == State::Done)
             .filter(|task| named.is_none_or(|n| n.contains(&task.task_id())))
             .map(|task| (task.task_id(), self.snap.line(task).shared()))
-            .collect();
+            .partition(|&(id, _)| {
+                named.is_some() || self.moves_with_twins(id)
+            });
         let mut finished = Vec::new();
         for &(id, ref raw) in &done {
             let (line, over) =
@@ -127,9 +157,21 @@ impl Tx {
             }
         }
         Ok(Moved {
-            moved: done.len(),
+            count: done.len(),
             finished,
+            left: left.into_iter().map(|(id, _)| id).collect(),
         })
+    }
+
+    /// Whether every line of the todo file with the id of `id` is done.
+    fn moves_with_twins(&self, id: TaskId) -> bool {
+        let Some(key) = self.id_bytes(id) else {
+            return true;
+        };
+        let twins = self.snap.tasks_with_id(&key);
+        twins
+            .filter(|task| task.source() == Source::Todo)
+            .all(|task| task.state() == State::Done)
     }
 
     /// How many lines of the todo file were blank when read.

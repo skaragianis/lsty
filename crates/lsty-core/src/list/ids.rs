@@ -138,9 +138,9 @@ impl Snapshot {
     pub(crate) fn tasks_with_id<'a>(
         &'a self,
         id: &[u8],
-    ) -> impl Iterator<Item = &'a Task> + use<'a> {
+    ) -> impl ExactSizeIterator<Item = &'a Task> + use<'a> {
         let found = self.with_id(id);
-        found.iter().filter_map(|&i| self.tasks.get(i))
+        found.iter().map(|&i| &self.tasks[i])
     }
 
     /// The task that carries `id`. An id on one line of each file gives
