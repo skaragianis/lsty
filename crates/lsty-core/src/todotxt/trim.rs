@@ -2,6 +2,20 @@
 
 use std::ops::Range;
 
+const BREAKS: [char; 7] = [
+    '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
+/// `text` as one line: a tab and every line break (line feed, vertical
+/// tab, form feed, carriage return, next line, line and paragraph
+/// separator; a carriage return and line feed are one) is a space. Also
+/// the number of line breaks it had.
+pub fn one_line(text: &str) -> (String, usize) {
+    let text = text.replace("\r\n", "\n");
+    let breaks = text.matches(BREAKS).count();
+    (text.replace(BREAKS, " ").replace('\t', " "), breaks)
+}
+
 /// The range of `bytes` without the Unicode white space at each end.
 /// Bytes that are not UTF-8 are not white space: they stop the trimming
 /// on their side.

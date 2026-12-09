@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use lsty_core::{
     keys::{Action, Fed, Key, Mods, Named, Outcome, Stroke},
-    todotxt::is_gap,
+    todotxt::{is_gap, one_line},
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -524,15 +524,8 @@ impl Field {
     /// Puts pasted text in, with every line break, Unicode's too, and tab
     /// as a space.
     pub(crate) fn paste(&mut self, text: &str) {
-        let text = text.replace("\r\n", "\n");
-        let kept = text.chars().filter_map(|c| match c {
-            '\n' | '\r' | '\t' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
-                Some(' ')
-            }
-            c if c.is_control() => None,
-            c => Some(c),
-        });
-        self.splice(self.cursor..self.cursor, &kept.collect::<String>());
+        let kept = one_line(text).0.replace(char::is_control, "");
+        self.splice(self.cursor..self.cursor, &kept);
     }
 
     /// Does an editing action of the command table. Others change
