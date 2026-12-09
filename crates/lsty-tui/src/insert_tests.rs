@@ -114,12 +114,14 @@ fn cancel_on_a_new_task_with_nothing_typed_keeps_no_draft() {
 }
 
 #[test]
-fn keep_adding_leaves_an_edited_task_alone() {
-    // `A` types before the gap that ends the text, whole.
+fn a_types_at_the_end_of_the_text_and_keep_adding_leaves_the_task_alone() {
+    // `A` types at the end of the text, before the `id:` that ends it,
+    // never into the head; a cluster that joins the gap stays whole.
     for (list, want) in [
         (LIST, "Buy!\nCall\n"),
         ("Buy  id:1\nCall\n", "Buy!  id:1\nCall\n"),
         ("a\u{600}  id:1\nCall\n", "a!\u{600}  id:1\nCall\n"),
+        ("x 2026-01-01 id:1\nCall\n", "x 2026-01-01 ! id:1\nCall\n"),
     ] {
         let (dir, mut model) = workdir_model(list, keeping());
         keys(&mut model, "A!<CR>");
