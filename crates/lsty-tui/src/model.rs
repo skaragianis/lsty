@@ -57,18 +57,43 @@ const NANOS_PER_MINUTE: i128 = 60_000_000_000;
 pub(crate) const MESSAGE_LIFE: Duration = Duration::from_secs(2);
 
 /// What a reading took from under the person, which the next key that
-/// writes says instead of writing.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+/// writes, or `y`, says instead of acting.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) enum Lost {
     #[default]
     None,
-    /// The lines of the keys typed so far, of the selection or of the
-    /// range of an open command line: lost with those keys.
-    Keys,
-    /// The selection a reading ended, or the line of a field opened by
-    /// keys lost: lost through keys that write nothing, until an own write
-    /// or a new selection.
+    /// The lines of the keys typed so far: lost with those keys. Holds the
+    /// count typed, and the lines of it that are still shown and stand in
+    /// one run (as a selection narrows at each reading); none when none
+    /// are, or when a selection or an open command line holds the keys
+    /// and knows them.
+    Keys(usize, Vec<Place>),
+    /// The selection a reading ended: a prompt the next key opens has no
+    /// task; any other key leaves it [`Lost::Seen`].
+    Selection,
+    /// What the person saw, under the keys lost or a field they opened:
+    /// lost through keys that write nothing, until an own write or a new
+    /// selection.
     Seen,
+}
+
+impl Lost {
+    /// The lines of the tasks a press with `count` is about: those the
+    /// count typed before a reading still covers, when it covers any.
+    pub(crate) fn held(&self, count: usize) -> Option<&[Place]> {
+        match self {
+            Self::Keys(typed, held) if *typed == count && !held.is_empty() => {
+                Some(held)
+            }
+            Self::None | Self::Keys(..) | Self::Selection | Self::Seen => None,
+        }
+    }
+
+    /// Whether the keys typed are lost and `count` covers none of what
+    /// they held: none was left, or digits came after the reading.
+    pub(crate) fn covers_none(&self, count: usize) -> bool {
+        matches!(self, Self::Keys(..)) && self.held(count).is_none()
+    }
 }
 
 /// What the window keys go back to.
@@ -480,7 +505,7 @@ impl Model {
 
     /// Hands the matched press to what `keys` go to.
     fn route(&mut self, keys: Keys, stroke: Stroke, fed: Fed) -> Vec<Cmd> {
-        let lost = self.lost_keys(fed.outcome);
+        let lost = self.lost_keys(fed.outcome, keys);
         match keys {
             Keys::Picker => self.picker_keys(stroke, &fed),
             Keys::Theme => {
@@ -525,34 +550,72 @@ impl Model {
 
     /// Whether the keys typed before this press were lost: the lines they
     /// were about changed. A press that ends the keys ends that, but a
-    /// selection or an open command line carries it on.
-    fn lost_keys(&mut self, outcome: Outcome) -> bool {
+    /// selection or an open command line carries it on; a press of the
+    /// list ends it once it has read the tasks still covered.
+    fn lost_keys(&mut self, outcome: Outcome, keys: Keys) -> Lost {
         if matches!(outcome, Outcome::Pending) {
-            return false;
+            return Lost::None;
         }
-        let lost = self.lost;
+        let lost = self.lost.clone();
+        if keys == Keys::List && matches!(lost, Lost::Keys(..)) {
+            return lost;
+        }
         self.end_lost_keys();
-        lost != Lost::None
+        lost
     }
 
-    /// Does what the list does with a press; one that would write on lines
-    /// after keys were `lost` says the list changed instead; one that opens
-    /// a field or prompt opens it, and its commit says so.
-    fn list_keys(&mut self, outcome: Outcome, lost: bool) -> Vec<Cmd> {
-        match outcome {
-            Outcome::Matched { action, count }
-                if lost && self.writes_lost(action, count) =>
-            {
-                if opens_field(action) {
-                    self.lost = Lost::Seen;
-                    return self.run(action, count);
-                }
-                self.say_changed();
-                Vec::new()
+    /// Does what the list does with a press; one that would write on lines,
+    /// or act on the tasks of keys `lost`, says the list changed instead;
+    /// one that opens a field or prompt opens it, and its commit says so.
+    /// Any other reads the tasks a count typed before still covers, then
+    /// the loss ends.
+    fn list_keys(&mut self, outcome: Outcome, lost: Lost) -> Vec<Cmd> {
+        let Outcome::Matched { action, count } = outcome else {
+            if outcome == Outcome::NoMatch {
+                self.end_lost_keys();
             }
-            Outcome::Matched { action, count } => self.run(action, count),
-            Outcome::Pending | Outcome::NoMatch => Vec::new(),
+            return Vec::new();
+        };
+        if self.writes_lost(action, count, &lost) {
+            if opens_field(action) {
+                return self.open_after_loss(action, count, lost);
+            }
+            self.say_changed();
+            return Vec::new();
         }
+        let alone = self.visual.is_none() && self.line.is_none();
+        let cmds = self.run(action, count);
+        if alone && matches!(self.lost, Lost::Keys(..)) {
+            self.lost = Lost::None;
+        }
+        cmds
+    }
+
+    /// Opens the field or prompt of `action` after keys were `lost`: a
+    /// prompt of a count on the lines the count still covers, and one
+    /// right after a selection a reading ended on none; its commit says so.
+    fn open_after_loss(
+        &mut self,
+        action: Action,
+        count: usize,
+        lost: Lost,
+    ) -> Vec<Cmd> {
+        self.lost = Lost::Seen;
+        let (held, kind) = match (lost, PromptKind::of(action)) {
+            (Lost::Keys(typed, held), Some(kind)) if self.visual.is_none() => {
+                // Digits typed after the reading make no count of it.
+                if typed != count {
+                    self.say_changed();
+                    return Vec::new();
+                }
+                (held, kind)
+            }
+            (Lost::Selection, Some(kind)) => (Vec::new(), kind),
+            _ => return self.run(action, count),
+        };
+        // With no task held there is none to refuse: its `<CR>` says why.
+        self.open_prompt_on(kind, held.len(), held);
+        Vec::new()
     }
 
     /// Does an action of NORMAL or VISUAL mode. The actions of the other
@@ -563,6 +626,10 @@ impl Model {
     )]
     #[expect(clippy::too_many_lines, reason = "every action is listed")]
     pub(crate) fn run(&mut self, action: Action, count: usize) -> Vec<Cmd> {
+        if let Some(kind) = PromptKind::of(action) {
+            self.open_prompt(kind, count);
+            return Vec::new();
+        }
         match action {
             motion if motion.is_motion() => self.motion(motion, count),
             moves if moves.category() == Category::Windows => {
@@ -595,11 +662,6 @@ impl Model {
             Action::InsertAbove => self.open_new(false),
             Action::InsertDependent => self.open_dependent(),
             Action::InsertPrerequisite => self.open_prerequisite(),
-            Action::SetDue => self.open_prompt(PromptKind::SetDue, count),
-            Action::AddTag => self.open_prompt(PromptKind::AddTag, count),
-            Action::RemoveTag => {
-                self.open_prompt(PromptKind::RemoveTag, count);
-            }
             Action::CycleSort => self.cycle_sort(),
             Action::MoveTaskDown | Action::MoveTaskUp => {
                 self.move_by(action, false, count);
@@ -725,7 +787,7 @@ impl Model {
             &self.sticky,
         );
         self.natural = Natural::of(&self.rows);
-        self.relabel_prompt();
+        self.reshow_prompt();
         if dropped {
             self.rebuild_panels();
         }
@@ -804,7 +866,7 @@ impl Model {
             m.clock = clock;
             m.rebuild();
         });
-        self.check_typed(typed, Some);
+        self.check_typed(typed, None);
     }
 
     /// The clock now, when the day has changed since the last minute tick

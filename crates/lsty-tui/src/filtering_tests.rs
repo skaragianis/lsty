@@ -16,6 +16,7 @@ use crate::{
     filter::Filter,
     filters::catalog,
     hit::Kind,
+    messages,
     model::Model,
     msg::Msg,
     sidebar::{CONTEXTS, FILTERS, PROJECTS},
@@ -1148,6 +1149,31 @@ fn a_key_on_a_new_day_acts_on_the_rows_as_drawn() {
             assert_eq!(model.visual, None, "{name}");
         }
     }
+}
+
+// A day that shows a task between those of an open prompt refuses its `<CR>`
+// once, as an outside insert does.
+#[test]
+fn a_day_showing_a_task_inside_an_open_prompt_refuses_once() {
+    let dir = workdir("A\nB t:2026-09-30\nC\n");
+    let now = Rc::new(Cell::new(instant(NOW)));
+    let config = Config {
+        hidden_tasks: vec![Hidden::Later],
+        ..alone()
+    };
+    let mut d = deps(dir.path(), config);
+    let clock = Rc::clone(&now);
+    d.now = Box::new(move || clock.get());
+    let mut model = started(d);
+    keys(&mut model, "2gdfri");
+    now.set(instant(NEXT_DAY));
+    let msg = load_of(model.update(Msg::Minute)).read();
+    model.update(msg);
+    keys(&mut model, "<CR>");
+    assert_eq!(model.message.text(), Some(messages::REFUSED));
+    keys(&mut model, "<CR>");
+    let want = "A due:2026-10-02\nB t:2026-09-30\nC due:2026-10-02\n";
+    assert_eq!(todo_of(dir.path()), want);
 }
 
 #[test]

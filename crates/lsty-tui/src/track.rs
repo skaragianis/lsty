@@ -1,6 +1,10 @@
 //! Following lines from one reading of the files to the next.
 
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+};
 
 pub(crate) use lsty_core::errs::At as Place;
 use lsty_core::{
@@ -102,6 +106,44 @@ impl<'a> Moves<'a> {
         self.follow(at).or_else(|| self.remap.track(at))
     }
 
+    /// Whether what became of the tasks of the lines at `places` is known
+    /// in the reading `new`: not so for one whose text the file holds
+    /// still, but on another number of lines, as when a twin of it came in
+    /// or went. A line the landing keeps stands on as many as before; for
+    /// the rest, one pass over each file.
+    pub(crate) fn all_told(
+        &self,
+        places: impl IntoIterator<Item = Place>,
+        new: &Snapshot,
+    ) -> bool {
+        let landing = self.landing.as_ref();
+        let kept = |at: Place| {
+            landing.is_some_and(|l| l.line(at.source, at.nr.index()).is_some())
+        };
+        let mut counts: HashMap<_, [usize; 2]> = (places.into_iter())
+            .filter(|&at| !kept(at))
+            .filter_map(|at| Some(((at.source, text(self.old, at)?), [0; 2])))
+            .collect();
+        if counts.is_empty() {
+            return true;
+        }
+        // Most lines are passed over by their length, far cheaper to
+        // compare than to hash.
+        let mut lens: Vec<usize> =
+            counts.keys().map(|(_, t)| t.len()).collect();
+        lens.sort_unstable();
+        let old = lines_of(self.old).map(|line| (0, line));
+        let lines = old.chain(lines_of(new).map(|line| (1, line)));
+        let lines =
+            lines.filter(|(_, (_, l))| lens.binary_search(&l.len()).is_ok());
+        for (i, line) in lines {
+            if let Some(n) = counts.get_mut(&line) {
+                n[i] += 1;
+            }
+        }
+        counts.values().all(|&[old, now]| now == 0 || now == old)
+    }
+
     /// How the line at `at` went after an outside edit.
     pub(crate) fn went(&self, at: Place) -> Went {
         let paired = self.paired.as_ref();
@@ -114,10 +156,6 @@ impl<'a> Moves<'a> {
     /// Whether an outside edit left the task of the line at `at` with other
     /// text than it had, in the list `new`.
     pub(crate) fn rewritten(&self, at: Place, new: &Snapshot) -> bool {
-        fn text(snap: &Snapshot, at: Place) -> Option<&[u8]> {
-            let lines = &snap.file(at.source).lines;
-            lines.get(at.nr.index()).map(Line::raw)
-        }
         self.outside()
             && self
                 .follow(at)
@@ -130,6 +168,23 @@ impl<'a> Moves<'a> {
             .as_ref()
             .is_some_and(|landing| landed_at(landing, at).is_none())
     }
+}
+
+/// Every line of `snap`, with its file.
+fn lines_of(snap: &Snapshot) -> impl Iterator<Item = (Source, &[u8])> {
+    let lines = move |source: Source| {
+        snap.file(source)
+            .lines
+            .iter()
+            .map(move |l| (source, l.raw()))
+    };
+    [Source::Todo, Source::Done].into_iter().flat_map(lines)
+}
+
+/// The text of the line at `at` in `snap`.
+fn text(snap: &Snapshot, at: Place) -> Option<&[u8]> {
+    let lines = &snap.file(at.source).lines;
+    lines.get(at.nr.index()).map(Line::raw)
 }
 
 /// How a line went after an outside edit.

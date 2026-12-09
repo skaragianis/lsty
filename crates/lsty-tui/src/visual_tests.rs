@@ -445,6 +445,8 @@ fn a_reload_keeps_the_keys_typed_on_an_open_line_or_in_a_field() {
 
 const ABC: &str = "A\nB\nC\n";
 const ABCD: &str = "A\nB\nC\nD\n";
+const BNC: &str = "A\nB\nN\nC\nD\n";
+const ZABCD: &str = "Z\nA\nB\nC\nD\n";
 const LOOK: Option<&str> = Some(LIST_CHANGED);
 /// What a prompt says of the same, as a field does.
 const KEPT: Option<&str> = Some(messages::REFUSED);
@@ -452,6 +454,17 @@ const SAME: &str = "A\nB +k\nC\n";
 const LINKED: &str = "A https://a.test +k\nB\n";
 const CLOSED: &str = "x 2026-09-01 A\nx 2026-09-01 B\n";
 const CLOSED_K: &str = "x 2026-09-01 A +k\nx 2026-09-01 B\n";
+const TWIN: &str = "A\n(A) B\nC\n";
+const TWINNED: &str = "A\nA\n(A) B\nC\n";
+const AT_END: &str = "A\n(A) B\nC\nA\n";
+const ARCHIVED_C: &str = "A\nB\n|x 2026-09-01 C\n";
+const BDUE: &str = "B due:2026-10-02\n";
+const DUE_AB: &str = "A due:2026-09-29\nB due:2026-09-29\nC\nD\n";
+const DUE_ABD: &str = "A due:2026-09-29\nB due:2026-09-29\nD\n";
+const DUE: Option<&str> = Some(messages::ALREADY_DUE_TODAY);
+const WAITS: &str = "A dep:z\nC\nZ id:z\n";
+const WAITS_Z: &str = "A dep:z\nZ id:z\n";
+const SOME_ARCHIVED: Option<&str> = Some(messages::SOME_ARCHIVED);
 
 /// The file, the done file after a `|`, keys to where they are typed, those
 /// typed before the reading, what it reads, each reading after a `|`, those
@@ -505,6 +518,60 @@ const UNDER_WAY: &[Under] = &[
     (ABC, "j", "2", "A\nB +k\nC\n", "j", "A\nB +k\nC\n", None),
     (ABC, "j", "2", "A\nB +k\nC\n", "J", "A\nB +k\nC\n", LOOK),
     (CLOSED, "gg", "2", CLOSED_K, "<C-x>", CLOSED_K, None),
+    // A key that reads the count judges the tasks it still covers, as the
+    // footer does; the one it shows refused stays refused.
+    (ARCHIVED_C, "gg", "2", "B\n", "gdfri<CR>", "B\n", KEPT),
+    (ARCHIVED_C, "gg", "2", "B\n", "gdfri<CR><CR>", BDUE, None),
+    (ARCHIVED_C, "gg", "2", "B\n", "dd", "B\n", LOOK),
+    (
+        ABC,
+        "j",
+        "y",
+        "A\nC\n",
+        "yP",
+        "A\nC\n",
+        Some(messages::NO_PASTE),
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nB\nD\n",
+        "yP",
+        "A\nB\nD\n",
+        Some(messages::NO_PASTE),
+    ),
+    (
+        ARCHIVED_C,
+        "gg",
+        "2",
+        "B\n",
+        "yyP",
+        "B\n",
+        Some(messages::NO_PASTE),
+    ),
+    // A dim key refuses over them, never over a row it never covered.
+    (DUE_AB, "gg", "3", DUE_ABD, "gD", DUE_ABD, DUE),
+    (
+        WAITS,
+        "gg",
+        "2",
+        WAITS_Z,
+        "x",
+        WAITS_Z,
+        Some("task 1 is blocked by 2 (Z)"),
+    ),
+    // One that covers none stays lit, for no task it never covered.
+    (ARCHIVED_C, "gg", "2", "Z\n", "dd", "Z\n", LOOK),
+    (
+        ARCHIVED_C,
+        "j",
+        "2",
+        "Z\nA\nB\n",
+        "gd",
+        "Z\nA\nB\n",
+        SOME_ARCHIVED,
+    ),
     (CLOSED, "gg", "vj", CLOSED_K, "<C-x>", CLOSED_K, None),
     (
         "A due:2030-01-01\nB\nC\n",
@@ -581,7 +648,6 @@ const UNDER_WAY: &[Under] = &[
     ),
     (ABC, "j", "2", SAME, "o", SAME, None),
     (ABC, "j", "2", SAME, "O", SAME, None),
-    (ABC, "j", "2", SAME, "yy", SAME, None),
     (
         ABC,
         "yyj",
@@ -623,7 +689,60 @@ const UNDER_WAY: &[Under] = &[
         "A\nB\nN\nC\nD\n",
         LOOK,
     ),
-    (ABCD, "j", "2", "Z\nA\nB\nC\nD\n", "dd", "Z\nA\nD\n", None),
+    // A count typed across a reading is refused once, though its lines
+    // only shifted.
+    (ABCD, "j", "2", ZABCD, "dd", ZABCD, LOOK),
+    (ABCD, "j", "2", ZABCD, "3gd", ZABCD, LOOK),
+    (
+        ABCD,
+        "j",
+        "2",
+        ZABCD,
+        "gdfri<CR><CR>",
+        "Z\nA\nB due:2026-10-02\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        "A due:2030-01-01\nB\nC\n",
+        "Ggd2030-01-01<CR>|gg",
+        "2",
+        "Z\nA due:2030-01-01\nB\nC due:2030-01-01\n",
+        ".",
+        "Z\nA due:2030-01-01\nB\nC due:2030-01-01\n",
+        LOOK,
+    ),
+    // A refusal left over opens a later prompt on its own tasks, refused
+    // once.
+    (
+        ABC,
+        "j",
+        "2gd",
+        "A\nB2\nC\n",
+        "fri<Esc>jgdfri<CR><CR>",
+        "A\nB2\nC due:2026-10-02\n",
+        None,
+    ),
+    (
+        ABC,
+        "v<Esc>j",
+        "g",
+        "A\nB2\nC\n",
+        "d<Esc>gvgdfri<CR><CR>",
+        "A due:2026-10-02\nB2\nC\n",
+        None,
+    ),
+    // A prompt opened right after a reading ended the selection keeps the
+    // refusal past its `<Esc>`.
+    (ABCD, "j", "vj", "A\nD\n", "gd<Esc>x", "A\nD\n", LOOK),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nD\n",
+        "gd<Esc>gdfri<CR>",
+        "A\nD\n",
+        KEPT,
+    ),
     (
         ABC,
         "j",
@@ -636,6 +755,277 @@ const UNDER_WAY: &[Under] = &[
     (ABC, "j", "gd", SAME, "fri<CR>", SAME, KEPT),
     (ABC, "j", "gd", "C\nB\nA\n", "fri<CR>", "C\nB\nA\n", KEPT),
     (ABC, "gg", "2gd", "B\nC\n", "fri<CR>", "B\nC\n", KEPT),
+    // A prompt opened after the reading on a count typed before it is
+    // about the tasks the count covered, narrowed as a selection is, not
+    // the rows now below the cursor; digits typed after it add nothing.
+    (
+        ABCD,
+        "j",
+        "2",
+        "A\nB\nC2\nD\n",
+        "3gd",
+        "A\nB\nC2\nD\n",
+        LOOK,
+    ),
+    (ABCD, "j", "2", BNC, "gdfri<CR>", BNC, KEPT),
+    (ABCD, "j", "2", BNC, "gdfri<CR><CR><CR>", BNC, KEPT),
+    (ABCD, "j", "2", BNC, "gt+k<CR><CR><CR>", BNC, KEPT),
+    // A twin of a covered task refuses until `<Esc>`, before the prompt
+    // opens as after: nothing tells which of the two was counted.
+    (TWIN, "gg", "2", TWINNED, "gdfri<CR><CR><CR>", TWINNED, KEPT),
+    (TWIN, "gg", "vj", AT_END, "gdfri<CR><CR><CR>", AT_END, KEPT),
+    (TWIN, "gg", "2gd", TWINNED, "fri<CR><CR><CR>", TWINNED, KEPT),
+    (TWIN, "gg", "2gd", AT_END, "fri<CR><CR><CR>", AT_END, KEPT),
+    // An insert between the tasks of an open prompt refuses its `<CR>`
+    // once, for a count as for a selection.
+    (ABCD, "j", "vjgd", BNC, "fri<CR>", BNC, KEPT),
+    // That refusal is the prompt's: its `<Esc>` drops it.
+    (
+        ABCD,
+        "j",
+        "2gd",
+        BNC,
+        "fri<Esc>x",
+        "A\nx 2026-09-29 B\nN\nC\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vjgd",
+        BNC,
+        "fri<Esc>gdfri<CR>",
+        "A\nB\nN\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (ABCD, "j", "2gd", BNC, "fri<CR>", BNC, KEPT),
+    (
+        ABCD,
+        "j",
+        "2gd",
+        BNC,
+        "fri<CR><CR>",
+        "A\nB due:2026-10-02\nN\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vjgd",
+        BNC,
+        "fri<CR><CR>",
+        "A\nB due:2026-10-02\nN\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        "A\nB +k\nC +k\nD\n",
+        "j",
+        "2",
+        "A\nB +k\nN\nC +k\nD\n",
+        "gT+k<CR><CR><CR>",
+        "A\nB +k\nN\nC +k\nD\n",
+        KEPT,
+    ),
+    (
+        ABCD,
+        "j",
+        "2",
+        "A\nC\nD\n",
+        "gdfri<CR><CR>",
+        "A\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "2",
+        "A\nB\nC t:2099-01-01\nD\n",
+        "gdfri<CR><CR>",
+        "A\nB due:2026-10-02\nC t:2099-01-01\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "2",
+        "A\nB\nN\nC\nD\n|A\nB\nC\nD\n",
+        "gdfri<CR><CR><CR>",
+        ABCD,
+        KEPT,
+    ),
+    // Nothing the count covered is shown: no task is written.
+    (
+        ABCD,
+        "j",
+        "2",
+        "A\nD\n",
+        "gdfri<CR><CR><CR>",
+        "A\nD\n",
+        KEPT,
+    ),
+    (
+        ABCD,
+        "j",
+        "2",
+        "A\nB t:2099-01-01\nC t:2099-01-01\nD\n",
+        "gdfri<CR><CR><CR>",
+        "A\nB t:2099-01-01\nC t:2099-01-01\nD\n",
+        KEPT,
+    ),
+    // Two readings narrow a count as they do a selection.
+    (
+        ABCD,
+        "j",
+        "2",
+        "A\nB\nC t:2099-01-01\nD\n|A\nB\nC\nD\n",
+        "gdfri<CR><CR>",
+        "A\nB due:2026-10-02\nC\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nB\nC t:2099-01-01\nD\n|A\nB\nC\nD\n",
+        "gdfri<CR><CR>",
+        "A\nB due:2026-10-02\nC\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nD\n",
+        "gdfri<CR><CR><CR>",
+        "A\nD\n",
+        KEPT,
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nB\nN\nC\nD\n|A\nB\nC\nD\n",
+        "gdfri<CR><CR><CR>",
+        ABCD,
+        KEPT,
+    ),
+    (
+        ABCD,
+        "j",
+        "2",
+        "A\nB2\nC\nD\n",
+        "gdfri<CR><CR>",
+        "A\nB2 due:2026-10-02\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "2gd",
+        "A\nC\nD\n",
+        "fri<CR><CR><CR>",
+        "A\nC\nD\n",
+        KEPT,
+    ),
+    (
+        ABCD,
+        "j",
+        "2gd",
+        "A\nB\nC t:2099-01-01\nD\n",
+        "fri<CR><CR><CR>",
+        "A\nB\nC t:2099-01-01\nD\n",
+        KEPT,
+    ),
+    (
+        ABCD,
+        "j",
+        "2gd",
+        "A\nB\nN\nC\nD\n",
+        "fri<CR><CR>",
+        "A\nB due:2026-10-02\nN\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "2gd",
+        "A\nB2\nC\nD\n",
+        "fri<CR><CR>",
+        "A\nB2 due:2026-10-02\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nC\nD\n",
+        "gdfri<CR><CR>",
+        "A\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nB\nC t:2099-01-01\nD\n",
+        "gdfri<CR><CR>",
+        "A\nB due:2026-10-02\nC t:2099-01-01\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nB\nN\nC\nD\n",
+        "gdfri<CR><CR><CR>",
+        BNC,
+        KEPT,
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nB2\nC\nD\n",
+        "gdfri<CR><CR>",
+        "A\nB2 due:2026-10-02\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vjgd",
+        "A\nC\nD\n",
+        "fri<CR><CR><CR>",
+        "A\nC\nD\n",
+        KEPT,
+    ),
+    (
+        ABCD,
+        "j",
+        "vjgd",
+        "A\nB\nC t:2099-01-01\nD\n",
+        "fri<CR><CR><CR>",
+        "A\nB\nC t:2099-01-01\nD\n",
+        KEPT,
+    ),
+    (
+        ABCD,
+        "j",
+        "vjgd",
+        "A\nB\nN\nC\nD\n",
+        "fri<CR><CR>",
+        "A\nB due:2026-10-02\nN\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vjgd",
+        "A\nB2\nC\nD\n",
+        "fri<CR><CR>",
+        "A\nB2 due:2026-10-02\nC due:2026-10-02\nD\n",
+        None,
+    ),
     ("A\nA\n", "gg", "gd", "A\n", "fri<CR>", "A\n", KEPT),
     (
         ABC,
@@ -697,8 +1087,9 @@ const UNDER_WAY: &[Under] = &[
         "A\nD\nE\n",
         LOOK,
     ),
-    // Keys that write nothing come between: the refusal waits for the
-    // first that writes.
+    // Keys that act on no task come between: the refusal waits for the
+    // first that writes. A selection the reading ended holds no task, so
+    // `yy` copies the row drawn.
     (LIST, "j", "vj", "A\nD\nE\n", "kx", "A\nD\nE\n", LOOK),
     (LIST, "j", "vj", "A\nD\nE\n", "yyx", "A\nD\nE\n", LOOK),
     (LIST, "j", "vj", "A\nD\nE\n", "d<Esc>x", "A\nD\nE\n", LOOK),
@@ -756,6 +1147,15 @@ const UNDER_WAY: &[Under] = &[
     (ABC, "gg", "vj", "Z\nA\nB\nC\n", "d", "Z\nC\n", None),
     (ABC, "gg", "vj", "A\nB\nC2\n", "d", "C2\n", None),
     (
+        ABC,
+        "gg",
+        "2gd",
+        "C\n",
+        "fri<CR><Esc>x",
+        "x 2026-09-29 C\n",
+        None,
+    ),
+    (
         "A +k\nB +k\nC +k\n",
         "<C-w>3x|<C-w>1j",
         "d",
@@ -767,8 +1167,9 @@ const UNDER_WAY: &[Under] = &[
 ];
 
 // Keys typed on a task refuse at the last of them when a reading took the
-// line from under them, or cannot tell it did not, and read the files again.
-// A line that only shifted goes on, and so does a key that writes nothing.
+// line from under them, or cannot tell it did not, and read the files again;
+// so does a count typed before any reading. `y` refuses as a key that writes
+// does. Keys with no count on a line that only shifted go on.
 #[test]
 fn a_reading_taking_the_line_from_under_the_keys_typed_refuses_the_last() {
     for &(todo, to, typed, outside, then, want, says) in UNDER_WAY {

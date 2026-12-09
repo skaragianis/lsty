@@ -223,6 +223,12 @@ macro_rules! actions {
                 matches!(self.kind(), Kind::TaskAction | Kind::Own)
             }
 
+            /// Whether a count before the action is a number of tasks, the
+            /// ones the action is about.
+            pub const fn counts_tasks(self) -> bool {
+                matches!(self.kind(), Kind::TaskAction)
+            }
+
             /// What a count typed before the action means.
             pub(crate) const fn kind(self) -> Kind {
                 match self {

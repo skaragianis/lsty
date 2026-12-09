@@ -20,8 +20,9 @@ use crate::{
     hints,
     history::{Again, Step},
     messages,
-    model::Model,
+    model::{Lost, Model},
     panel::Panel,
+    prompt::Kind as PromptKind,
     rows::Row,
     visual::run_ends,
 };
@@ -200,10 +201,18 @@ impl Model {
         }
     }
 
-    /// Whether a press of `action` with `count` would write on lines: after
-    /// keys were lost, such a press says the list changed instead.
-    pub(crate) fn writes_lost(&self, action: Action, count: usize) -> bool {
-        writes_line(self.aimed(action))
+    /// Whether a press of `action` with `count` after keys were `lost`
+    /// would write on lines, or act on the tasks of the keys typed: such a
+    /// press says the list changed instead.
+    pub(crate) fn writes_lost(
+        &self,
+        action: Action,
+        count: usize,
+        lost: &Lost,
+    ) -> bool {
+        let keys = matches!(lost, Lost::Keys(..)) && action.counts_tasks();
+        *lost != Lost::None
+            && (keys || writes_line(self.aimed(action)))
             && !hints::dim(self.answers_at(count)(action))
     }
 
@@ -211,14 +220,11 @@ impl Model {
     pub(crate) fn summary(&self, count: usize) -> Summary {
         let snap = &self.snap;
         let today = self.clock.today();
-        let s = match self.selected_rows() {
-            Some((lo, hi)) => {
-                Summary::of(snap, today, lo, self.rows_between(lo, hi))
-            }
-            None => {
-                Summary::of(snap, today, self.cursor, self.picked_rows(count))
-            }
+        let (lo, rows) = match self.selected_rows() {
+            Some((lo, hi)) => (lo, self.rows_between(lo, hi)),
+            None => self.picked(count),
         };
+        let s = Summary::of(snap, today, lo, rows);
         Summary { count, ..s }
     }
 
@@ -246,7 +252,9 @@ impl Model {
     }
 
     /// What the hints would ask with `count` typed. `gx` reads the count
-    /// the list holds, for its hint alone: it writes no line.
+    /// the list holds, for its hint alone: it writes no line. After a
+    /// reading, a key about the tasks of a count typed before it that
+    /// covers none stays lit, to say the list changed.
     pub(crate) fn answers_at(
         &self,
         count: usize,
@@ -254,8 +262,13 @@ impl Model {
         let ruled = !matches!(self.key_mode(), Mode::Help | Mode::Picker);
         let typed = self.summary(count);
         let one = (count > 1).then(|| self.summary(1));
+        let alone = self.visual.is_none() && self.line.is_none();
+        let none = alone && self.lost.covers_none(count);
         move |action| {
             if !ruled {
+                return Answer::Applies;
+            }
+            if none && action.counts_tasks() {
                 return Answer::Applies;
             }
             if action == Action::Repeat {
@@ -285,12 +298,9 @@ pub(crate) const fn writes_line(action: Action) -> bool {
 
 /// Whether `action` opens a field or prompt that writes on its lines at
 /// its commit.
-pub(crate) const fn opens_field(action: Action) -> bool {
+pub(crate) fn opens_field(action: Action) -> bool {
     matches!(action.category(), Category::Editing)
-        || matches!(
-            action,
-            Action::SetDue | Action::AddTag | Action::RemoveTag
-        )
+        || PromptKind::of(action).is_some()
 }
 
 /// `x`: any open task, `lsty do`, which refuses a blocked one; all done,

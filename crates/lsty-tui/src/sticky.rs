@@ -13,7 +13,6 @@ use lsty_core::{
 
 use crate::{
     insert::Draft,
-    line::{Line, LineKind},
     messages,
     model::Model,
     motion::View,
@@ -329,13 +328,7 @@ impl Model {
         typing.is_some_and(Matcher::waits)
             || self.visual.is_some()
             || self.edit.as_ref().is_some_and(Draft::replacing)
-            || matches!(
-                self.line,
-                Some(Line {
-                    kind: LineKind::Tasks(_),
-                    ..
-                })
-            )
+            || self.prompt().is_some()
     }
 
     /// The rows that what is under way stands on: the cursor's, where a
