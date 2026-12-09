@@ -58,7 +58,7 @@ fn edit(fake: &Fake, args: &[&str]) -> Ran {
 type Change = (&'static str, &'static str, &'static str);
 
 /// Name, what the editor writes, and the change.
-const CHANGES: [(&str, &str, Change); 9] = [
+const CHANGES: [(&str, &str, Change); 14] = [
     (
         "27.13 changed",
         "Ring client +work\n",
@@ -72,6 +72,31 @@ const CHANGES: [(&str, &str, Change); 9] = [
         "27.14 nothing changed",
         "Call client +work\n",
         (FIXTURE, FIXTURE, "1 unchanged\n"),
+    ),
+    (
+        "27.14 nothing changed on a line with a break",
+        "A x\u{2028}y \n",
+        ("A x\u{2028}y \n", "A x\u{2028}y \n", "1 unchanged\n"),
+    ),
+    (
+        "27.14 only the line ends and the white space at the ends differ",
+        " A\r\nx\u{2028}y\t\r\n\r\n",
+        ("A x\u{2028}y \n", "A x\u{2028}y \n", "1 unchanged\n"),
+    ),
+    (
+        "a break made a space",
+        "A x y\n",
+        ("A x\u{2028}y\n", "A x y\n", "1 A x y\n"),
+    ),
+    (
+        "a break taken out",
+        "A xy\n",
+        ("A x\u{85}y\n", "A xy\n", "1 A xy\n"),
+    ),
+    (
+        "a break made a line end",
+        "A x\ny\n",
+        ("A x\u{2029}y\n", "A x y\n", "1 A x y\n"),
     ),
     ("27.14 emptied", "", (FIXTURE, FIXTURE, "1 unchanged\n")),
     (

@@ -3,6 +3,7 @@
 use lsty_core::{
     errs::Result,
     ops::{self, AddParams, IdChoice, Place, parse_one},
+    todotxt::BREAKS,
 };
 
 use crate::{
@@ -30,7 +31,7 @@ pub(crate) fn addm(call: &Call<'_>) -> Result<Written> {
 
 /// The lines of `text` that have something other than whitespace.
 fn split_lines(text: &str) -> Vec<String> {
-    text.split('\n')
+    text.split(BREAKS)
         .filter(|line| !line.trim().is_empty())
         .map(str::to_owned)
         .collect()

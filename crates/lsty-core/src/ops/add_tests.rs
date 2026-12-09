@@ -582,6 +582,14 @@ const REFUSED: &[Refusal] = &[
     refusal!(
         "",
         NONE,
+        texts(&["a\u{2028}b"]),
+        Code::InvalidValue,
+        "use lsty addm for several tasks",
+        "text"
+    ),
+    refusal!(
+        "",
+        NONE,
         texts(&["Pay due:soon"]),
         Code::InvalidValue,
         "",

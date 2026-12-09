@@ -238,6 +238,12 @@ const ADDM: &[Written] = &[
         "2026-09-29 L1 id:ID\n2026-09-29 L2 id:ID\n",
     ),
     (
+        "a line and a paragraph separator",
+        &["addm", "L1\u{2028}L2\u{85}\u{2029}"],
+        "5 added as id:ID: L1\n6 added as id:ID: L2\n",
+        "2026-09-29 L1 id:ID\n2026-09-29 L2 id:ID\n",
+    ),
+    (
         "empty lines are dropped",
         &["addm", "L1\n\n", "L2"],
         "5 added as id:ID: L1\n6 added as id:ID: L2\n",

@@ -8,7 +8,7 @@ use lsty_core::{
     keys::{Action, Mods, Named, Stroke},
     list::{Snapshot, Task},
     ops::{self, AddParams, Landing, Outcome, Place as Where, Seen, Target},
-    todotxt::Kind,
+    todotxt::{Kind, unbroken},
 };
 
 use crate::{
@@ -145,7 +145,7 @@ impl Draft {
     pub(crate) fn unchanged(&self) -> bool {
         self.blank()
             || matches!(&self.subject, Subject::Task { raw }
-                if self.field.text() == errs::lossy(raw))
+                if self.field.text() == unbroken(&errs::lossy(raw)))
     }
 
     /// Takes the draft to a later reading. A line that is not kept is lost
@@ -216,7 +216,7 @@ impl Model {
         };
         let raw = self.snap.line(task).raw().to_vec();
         let at = row.place();
-        let text = errs::lossy(&raw);
+        let text = unbroken(&errs::lossy(&raw));
         let field = field_for(action, &text);
         self.begin(Draft::new(field, Some(at), Subject::Task { raw }));
     }

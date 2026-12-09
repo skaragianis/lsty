@@ -56,7 +56,8 @@ fn a_draft_that_was_not_changed_writes_nothing() {
 }
 
 // 38.7 with a line that is not UTF-8: the field shows it lossily, and
-// nothing is written while it is not changed.
+// nothing is written while it is not changed. A line break in a line shows
+// as a space, and is written as one once the line changes.
 #[test]
 fn a_line_that_is_not_utf8_is_left_alone_when_unchanged() {
     let raw = b"caf\xe9\n";
@@ -64,6 +65,13 @@ fn a_line_that_is_not_utf8_is_left_alone_when_unchanged() {
     let mut model = model_of(dir.path());
     keys(&mut model, "i<CR>");
     assert_eq!(fs::read(dir.path().join("todo.txt")).unwrap(), raw);
+    let raw = "A x\u{2028}y\n";
+    let dir = workdir(raw);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "i<CR>");
+    assert_eq!(todo_of(dir.path()), raw);
+    keys(&mut model, "a z<CR>");
+    assert_eq!(todo_of(dir.path()), "A x y z\n");
 }
 
 // 38.24 in an empty list: the first task.

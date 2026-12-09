@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
-const BREAKS: [char; 7] = [
+/// The line breaks: line feed, vertical tab, form feed, carriage return,
+/// next line, line and paragraph separator.
+pub const BREAKS: [char; 7] = [
     '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 
@@ -13,7 +15,12 @@ const BREAKS: [char; 7] = [
 pub fn one_line(text: &str) -> (String, usize) {
     let text = text.replace("\r\n", "\n");
     let breaks = text.matches(BREAKS).count();
-    (text.replace(BREAKS, " ").replace('\t', " "), breaks)
+    (unbroken(&text).replace('\t', " "), breaks)
+}
+
+/// `text` with every line break a space.
+pub fn unbroken(text: &str) -> String {
+    text.replace(BREAKS, " ")
 }
 
 /// The range of `bytes` without the Unicode white space at each end.
