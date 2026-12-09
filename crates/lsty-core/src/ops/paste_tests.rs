@@ -430,8 +430,7 @@ fn a_dependency_cycle_in_pasted_text_is_warned_about() {
         messages(&out),
         ["moved 1 task", "2 is now part of a dependency cycle"]
     );
-    let Some(crate::errs::Part::Name(name)) = out.said()[1].parts().first()
-    else {
+    let Some(name) = out.said()[1].first_name() else {
         panic!("{:?}", out.said());
     };
     assert_eq!(name.id.as_ref().map(Id::as_str), Some("b"));

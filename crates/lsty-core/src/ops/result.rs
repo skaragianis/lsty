@@ -10,7 +10,7 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Id, Msg, Name, NoteKind, Nr, Part, Place, Source},
+    errs::{Id, Msg, Name, Note, Nr, Place, Source},
     list::{Snapshot, Task, TaskId},
 };
 
@@ -421,8 +421,8 @@ fn unsay<'a>(
 /// it does once the write left its id on another line too: an agent, who
 /// names a task by id, cannot run them, and `lsty id` keeps that id.
 fn by_line(msg: &Msg) -> bool {
-    let lost = |part: &Part| matches!(part, Part::Name(n) if n.id.is_none());
-    msg.kind() == Some(NoteKind::StillDone) && msg.parts().iter().any(lost)
+    matches!(msg.note(), Some(Note::StillDone(steps))
+        if steps.first_name().is_some_and(|n| n.id.is_none()))
 }
 
 /// `ids` in file order, the todo file first.
