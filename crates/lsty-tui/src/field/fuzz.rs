@@ -580,17 +580,14 @@ impl Run {
         }
     }
 
-    /// Rule 11: rows break only between words, or inside a word wider
-    /// than a row; and no break is early or late: what starts a row did
-    /// not fit at the end of the row above, and a word after a space on
-    /// a row fits there, the last cell of a row kept free for a word.
+    /// Rule 11: rows break only between words, inside a word wider than
+    /// a row, or after a full row (a zero-width cluster); and no break is
+    /// early or late: what starts a row did not fit at the end of the row
+    /// above, and a word after a space on a row fits there, the last cell
+    /// of a row kept free for a word.
     fn breaks_hold(&self, all: &[Cluster<'_>]) {
         let trail = &self.trail;
-        // The cells of the word that starts at cluster `k`.
-        let word = |k: usize| -> usize {
-            let rest = all[k..].iter().take_while(|c| !c.space);
-            rest.map(|c| c.cells).sum()
-        };
+        let word = |k: usize| word_cells(all, k);
         // Whether this word is wider than a row and starts one.
         let mut long = word(0) > self.w;
         let pairs = all.iter().zip(all.iter().skip(1));
@@ -598,24 +595,39 @@ impl Run {
             if prev.space {
                 long = word(k + 1) > self.w && c.col == 0;
             }
-            let end = prev.col + prev.cells;
             if c.row == prev.row {
                 let late =
                     prev.space && !c.space && c.col + word(k + 1) >= self.w;
                 assert!(!late, "rule 11 late break before {k} {trail:?}");
                 continue;
             }
-            let fits = match (prev.space, c.space) {
-                (_, true) => end < self.w,
-                (true, false) => end + word(k + 1) < self.w,
-                (false, false) => {
-                    assert!(long, "rule 11 inside a word {k} {trail:?}");
-                    end + c.cells <= self.w
-                }
-            };
+            let fits = self.fits(all, k, long);
             assert!(!fits, "rule 11 early break before {k} {trail:?}");
         }
     }
+
+    /// Whether cluster `k + 1`, which starts a row, would have fitted at
+    /// the end of the row above.
+    fn fits(&self, all: &[Cluster<'_>], k: usize, long: bool) -> bool {
+        let (prev, c) = (&all[k], &all[k + 1]);
+        let end = prev.col + prev.cells;
+        match (prev.space, c.space) {
+            (_, true) => end < self.w,
+            (true, false) => end + word_cells(all, k + 1) < self.w,
+            (false, false) if end >= self.w => false,
+            (false, false) => {
+                let trail = &self.trail;
+                assert!(long, "rule 11 inside a word {k} {trail:?}");
+                end + c.cells <= self.w
+            }
+        }
+    }
+}
+
+/// The cells of the word that starts at cluster `k`.
+fn word_cells(all: &[Cluster<'_>], k: usize) -> usize {
+    let rest = all[k..].iter().take_while(|c| !c.space);
+    rest.map(|c| c.cells).sum()
 }
 
 /// A grapheme cluster of the text and where it is.

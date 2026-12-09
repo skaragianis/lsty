@@ -1097,6 +1097,20 @@ const WRAPS: &[Wrap] = &[
         2,
         (1, 0),
     ),
+    (
+        "a zero-width space after a full row moves",
+        "abc\u{200b}",
+        3,
+        2,
+        (1, 0),
+    ),
+    (
+        "a zero-width joiner after a tab moves",
+        "ab\t\u{200d}",
+        3,
+        2,
+        (1, 0),
+    ),
     ("one cell", "a b", 1, 4, (3, 0)),
     ("two cells", "ab c", 2, 3, (2, 1)),
     ("no cells", "a b", 0, 4, (3, 0)),
@@ -1117,6 +1131,8 @@ fn a_field_wraps_at_the_width_of_its_rows() {
             },
             "{name}"
         );
+        let inside = layout.at.iter().all(|c| c.col < (*width).max(1));
+        assert!(inside, "{name}: a cell is drawn past the width");
     }
 }
 

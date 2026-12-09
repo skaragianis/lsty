@@ -18,7 +18,8 @@ pub(crate) struct Cell {
 /// Rows break only at spaces: a word that would not leave the last cell
 /// of its row free starts the next row; a unit that would pass `slack`
 /// cells short of the width moves down, which cuts a word longer than a
-/// row; a space that does not fit goes on the next row.
+/// row, and so does a unit at the end of a full row; a space that does
+/// not fit goes on the next row.
 pub(crate) fn place(
     len: usize,
     unit: impl Fn(usize) -> Option<usize>,
@@ -30,8 +31,7 @@ pub(crate) fn place(
     for i in 0..len {
         let cells = unit(i);
         let w = width(row);
-        let edge = w.saturating_sub(slack);
-        let mut over = col + cells.unwrap_or(1) > cells.map_or(w, |_| edge);
+        let mut over = spills(col, cells, w, slack);
         if cells.is_some() && (i == 0 || unit(i - 1).is_none()) {
             over |= col + (i..len).map_while(&unit).sum::<usize>() >= w;
         }
@@ -49,6 +49,12 @@ pub(crate) fn place(
     };
     at.push(Cell { row, col });
     at
+}
+
+/// Whether a unit at `col` must start the next row.
+fn spills(col: usize, cells: Option<usize>, w: usize, slack: usize) -> bool {
+    let edge = cells.map_or(w, |_| w.saturating_sub(slack));
+    col >= w || col + cells.unwrap_or(1) > edge
 }
 
 /// Breaks spans into lines, line `r` at most `width(r)` cells wide,
