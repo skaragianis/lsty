@@ -17,6 +17,8 @@
 
 use std::collections::HashSet;
 
+use lsty_core::todotxt::Line as Todo;
+
 use super::{Cmd, DATES, DAY, Files, Step};
 
 /// What a rule looks at: the command, the files before it and what each
@@ -743,12 +745,18 @@ fn explained_lines(ctx: &Ctx<'_>) -> bool {
     })
 }
 
+/// The `id:` tag of a task line.
+fn id_tag(line: &str) -> Option<String> {
+    let line = Todo::parse(line.as_bytes());
+    let id = line.tags().id?;
+    Some(format!("id:{}", String::from_utf8_lossy(id)))
+}
+
 /// `replace` puts the old `id:` at the end of the task in lsty, which gave
 /// every task it added one; todo.sh replaces the whole line. The line lsty
 /// made without that id, for a `replace` that kept one.
 fn kept_id_cut(ctx: &Ctx<'_>, before: &str, mine: &str) -> Option<String> {
-    let id = before.split(' ').find(|w| w.starts_with("id:"))?;
-    let cut = mine.strip_suffix(&format!(" {id}"))?;
+    let cut = mine.strip_suffix(&format!(" {}", id_tag(before)?))?;
     (matches!(ctx.cmd, Cmd::Replace(..)) && ctx.lsty.ok)
         .then(|| cut.to_owned())
 }
@@ -966,14 +974,13 @@ fn trailing_white_space(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
 /// `append` puts its text before the `id:` that ends a task, so the id stays
 /// last; todo.sh puts it after the id.
 fn append_before_id(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
-    let Some((head, id)) = line.before.rsplit_once(' ') else {
-        return false;
-    };
+    let at = Todo::parse(line.before.as_bytes()).append_at();
+    let (head, tail) = line.before.split_at(at);
     let rest = line.theirs.strip_prefix(line.before);
     matches!(ctx.cmd, Cmd::Append(..))
         && ctx.lsty.ok
-        && id.starts_with("id:")
-        && rest.is_some_and(|rest| line.mine == format!("{head}{rest} {id}"))
+        && !tail.is_empty()
+        && rest.is_some_and(|rest| line.mine == format!("{head}{rest}{tail}"))
 }
 
 /// The model of lsty's `del N TERM` refuses what lsty refuses and keeps the
