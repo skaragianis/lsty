@@ -9,7 +9,7 @@ use std::{
 
 use jiff::Timestamp;
 use lsty_core::{
-    errs::{self, Code, Msg, Nr, Source},
+    errs::{self, Code, Msg, NoteKind, Nr, Source},
     keys::{Action, Outcome},
     lineid,
     list::Snapshot,
@@ -260,16 +260,19 @@ impl Model {
             turn(&mut heard.msg, &step.rec, &record, files);
         }
         let snap = outcome.into_after();
+        let told: Vec<Msg> = (said.iter())
+            .filter(|h| way == Way::Redo || !h.redo_only)
+            .map(|h| match way {
+                Way::Undo => undone(&h.msg, &snap),
+                Way::Redo => h.msg.clone(),
+            })
+            .collect();
         let wrote = Wrote {
             record: &record,
             touched: &touched,
             undone: true,
         };
         self.install(snap, clock, Some(&wrote));
-        let told: Vec<Msg> = (said.iter())
-            .filter(|h| way == Way::Redo || !h.redo_only)
-            .map(|h| h.msg.clone())
-            .collect();
         self.pin_still_done(&told);
         let told = self.rendered(&told, &was).join("; ");
         self.message.say(format!("{}: {told}", way.past()));
@@ -371,6 +374,17 @@ impl Model {
             }
         }
         Vec::new()
+    }
+}
+
+/// What a message of a step says once it is put back: a note of a claim
+/// as the lines now hold it, and no word of whose claim a reopened task is
+/// back to, as it is done again. A redo says again what the write said:
+/// its lines are the same.
+fn undone(msg: &Msg, now: &Snapshot) -> Msg {
+    match msg.kind() {
+        Some(NoteKind::BackTo) => msg.without_last(1),
+        _ => ops::claim_after(msg, now),
     }
 }
 

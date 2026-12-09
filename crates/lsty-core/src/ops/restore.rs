@@ -121,7 +121,8 @@ fn move_back(
     } else {
         (" reopened as ", "")
     };
-    tx.did(tx.name(id).then(how).and(at.clone()).then(tail).then(back));
+    let said = tx.name(id).then(how).and(at.clone()).then(tail);
+    tx.did(Msg::back_to(said, back));
     if still && let Some(steps) = reopen_steps(&env.actor, at, &line) {
         tx.note(Msg::still_done(steps));
     }

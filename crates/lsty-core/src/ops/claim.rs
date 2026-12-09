@@ -8,7 +8,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Field, Msg, Phrase, Result, lossy},
+    errs::{Code, Error, Field, Msg, Phrase, Place, Result, lossy},
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::Line,
 };
@@ -167,14 +167,9 @@ impl Tx {
         let holder = holder_name(&self.snap, task).to_vec();
         let human = actor.is_human() && mode != ClaimMode::Ends;
         let left = human.then(|| self.current(id)).flatten();
-        let (phrase, yours) =
-            match left.map(|l| held(&l, owner_of(&self.snap, task))) {
-                Some(Held::Gone) => (Phrase::Was, false),
-                Some(Held::Yours) => (Phrase::Was, true),
-                Some(Held::Still) | None => {
-                    (claim_phrase(actor.is_human(), mode), false)
-                }
-            };
+        let owner = owner_of(&self.snap, task);
+        let phrase = claim_phrase(actor.is_human(), mode);
+        let (phrase, yours) = phrased(left.as_ref(), owner, phrase, phrase);
         self.note(Msg::claim(self.name(id), phrase, holder, yours));
     }
 }
@@ -197,6 +192,39 @@ fn held(left: &Line, owner: &[u8]) -> Held {
         Some(now) if now == owner => Held::Still,
         Some(_) => Held::Gone,
     }
+}
+
+/// How a note says the claim of `owner` of the `line` a task is left with:
+/// as `still` when the line holds it, as `none` when there is no line.
+fn phrased(
+    line: Option<&Line>,
+    owner: &[u8],
+    still: Phrase,
+    none: Phrase,
+) -> (Phrase, bool) {
+    match line.map(|l| held(l, owner)) {
+        Some(Held::Gone) => (Phrase::Was, false),
+        Some(Held::Yours) => (Phrase::Was, true),
+        Some(Held::Still) => (still, false),
+        None => (none, false),
+    }
+}
+
+/// What a note of a claim says of the lines `after` a write: the same
+/// holder, said as the write keys say it of the line the task has there,
+/// `was` for a task with none. Another message is as it was.
+pub fn claim_after(said: &Msg, after: &Snapshot) -> Msg {
+    let Some((name, holder)) = said.claim_of() else {
+        return said.clone();
+    };
+    let line = match name.place {
+        Some(Place::Written(nr)) => {
+            after.file(name.source).lines.get(nr.index())
+        }
+        _ => None,
+    };
+    let (phrase, yours) = phrased(line, holder, Phrase::Is, Phrase::Was);
+    Msg::claim(name.clone(), phrase, holder, yours)
 }
 
 /// What a note says about the holder of a claim that `mode` touched.

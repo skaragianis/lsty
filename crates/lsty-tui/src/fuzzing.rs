@@ -599,11 +599,10 @@ impl Side {
     }
 
     /// Every note of a claim in `body` is true of the lines of its task, as
-    /// `Claim::true_of` reads them (the files the other way round for an
-    /// undo, whose note is the undone key's), and the task is one the key
-    /// acted on. The product names a task the write deleted by its row
-    /// before the key (the line it stood on, followed), any other by its
-    /// row now; a task no row shows is named by its line (`line N`).
+    /// `Claim::true_of` reads them, an undo's and a redo's too, and the task
+    /// is one the key acted on. The product names a task the write deleted
+    /// by its row before the key (the line it stood on, followed), any other
+    /// by its row now; a task no row shows is named by its line (`line N`).
     /// `now yours` follows a note of a claim and nothing else.
     fn claims_held(
         &self,
@@ -637,15 +636,17 @@ impl Side {
 
     /// A reopened task says whose claim it is back to, by its line after the
     /// key; one a clause then stopped (`stop`) lost its claim there, so it is
-    /// read by its line before the key, as reopened. An undo or redo names
-    /// the rows of the key it repeats: not read.
+    /// read by its line before the key, as reopened. An undo puts the task
+    /// back done, and says nothing of it.
     fn back_held(
         &self,
         press: &Press<'_>,
         (files, now): ((&Files, &Files), &Rows),
         reopen: &Reopen<'_>,
     ) {
-        if press.way.is_some() {
+        if press.way == Some(Action::Undo) {
+            let (now, name) = (reopen.now, press.name);
+            assert_eq!(reopen.back, None, "{now} reopened, undone: {name}");
             return;
         }
         let held = if let Some(from) = reopen.stopped {
@@ -690,10 +691,6 @@ impl Side {
         (before, after): (&Files, &Files),
         claim: &Claim<'_>,
     ) -> bool {
-        let (before, after) = match press.way {
-            Some(Action::Undo) => (after, before),
-            _ => (before, after),
-        };
         let held = |l| Held::at(before, l);
         if claim.gone {
             let was = claim.row.and_then(|n| press.was.get(&n));
