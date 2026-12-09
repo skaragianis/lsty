@@ -994,6 +994,7 @@ fn a_key_before_the_refilter_acts_on_the_rows_as_drawn() {
         ("jjjv", "G", "x", "Charlie Delta Echo"),
         ("jjjjv", "gg", "x", "Alpha Free Delta"),
         ("vjjj", "", "T", "Alpha Free Charlie"),
+        ("2", "", "dd", ""),
     ] {
         let (dir, _model) = across_a_refilter(to, gap, then);
         let file = todo_of(dir.path());
