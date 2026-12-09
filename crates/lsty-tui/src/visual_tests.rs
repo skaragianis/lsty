@@ -65,6 +65,58 @@ fn escape_leaves_and_the_cursor_stays() {
     assert_eq!((model.mode(), model.cursor), (Mode::Normal, 2));
 }
 
+/// Reads `after` as the file once the selection of `typed` is left, then
+/// presses `keys` and checks they write nothing.
+fn then_after(file: &str, typed: &str, after: &str, then: &str) -> Model {
+    let dir = workdir(file);
+    let mut model = model_of(dir.path());
+    keys(&mut model, typed);
+    fs::write(dir.path().join("todo.txt"), after)
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    keys(&mut model, then);
+    let todo = fs::read_to_string(dir.path().join("todo.txt"));
+    assert_eq!(todo.ok().as_deref(), Some(after), "{then}: nothing written");
+    model
+}
+
+/// The file, the file once the keys have left a selection, the keys, and the
+/// rows `gv` selects after it (none: dim, with the reason).
+type Outside = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<(usize, usize)>,
+);
+
+#[test]
+fn gv_after_an_outside_edit_selects_the_same_tasks_or_says_why_not() {
+    let moved = "A id:a\nC id:c\nB id:b\nD id:d\nE id:e\n";
+    let rows: [Outside; 5] = [
+        // The lines moved: gv follows them, not the rows they were on.
+        (LIST, "Z\nA\nB\nC\nD\nE\n", "jvjj<Esc>", Some((2, 4))),
+        // Reordered, with ids: all of them, by task.
+        (IDS, moved, "jvjj<Esc>", Some((1, 3))),
+        // A task rewritten.
+        (LIST, "Z\nA\nB +k\nC\nD\nE\n", "jvjj<Esc>", None),
+        // Reordered without ids: not known to be the same tasks.
+        (LIST, "B\nA\nC\nD\nE\n", "ggvjj<Esc>", None),
+        // A task put between the ends: all shown, not as one run.
+        (LIST, "A\nZ\nB\nC\nD\nE\n", "ggvj<Esc>", None),
+    ];
+    for (file, after, typed, want) in rows {
+        let mut model = then_after(file, typed, after, "gv");
+        assert_eq!(model.selected_rows(), want, "{typed} {after:?}");
+        if want.is_none() {
+            // Dim with the reason, and looking again finds none.
+            assert_eq!(model.message.text(), Some(LIST_CHANGED), "{after:?}");
+            press(&mut model, "gv");
+            let none = Some(messages::NO_LAST_VISUAL);
+            assert_eq!(model.message.text(), none, "{after:?}");
+        }
+    }
+}
+
 #[test]
 fn gv_follows_the_last_selection_across_a_reading() {
     // No selection ever made.
@@ -84,53 +136,30 @@ fn gv_follows_the_last_selection_across_a_reading() {
     keys(&mut model, "j");
     assert_eq!(model.selected_rows(), Some((1, 4)));
 
-    // An outside edit that moves the lines: gv follows them, not the
-    // rows they were on.
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "jvjj<Esc>");
-    fs::write(dir.path().join("todo.txt"), "Z\nA\nB\nC\nD\nE\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    reload(&mut model);
-    press(&mut model, "gv");
-    assert_eq!(model.selection_ends(), Some((2, 4)));
-
-    // An outside edit that changes the line of an end: gv follows it too.
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "jvjj<Esc>");
-    fs::write(dir.path().join("todo.txt"), "Z\nA\nB +k\nC\nD\nE\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    reload(&mut model);
-    press(&mut model, "gv");
-    assert_eq!(model.selection_ends(), Some((2, 4)));
+    // A recalled range after an outside edit that puts a task between
+    // them is dim, and the selection is dropped.
+    let put = "A\n(A) B\nZ\n(A) C\n(A) D\nE\n";
+    let mut model = then_after(LIST, "jvjj:pri A<CR>", put, ":<Up><CR>");
+    assert_eq!(model.message.text(), Some(LIST_CHANGED));
+    keys(&mut model, "<Esc>gv");
+    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
 
     // A filter that hides one of the two tasks without deleting its
-    // line: dim, with the reason that it is not shown.
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "jvjj<Esc>");
-    keys(&mut model, "/D<CR>");
-    press(&mut model, "gv");
-    assert_eq!(model.message.text(), Some(messages::VISUAL_NOT_SHOWN));
-
-    // A write that removes the tasks: the lines are gone, not merely
-    // unshown, so gv says there is nothing to select again.
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "jvjjd");
-    press(&mut model, "gv");
-    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
+    // line: dim, with the reason that it is not shown. A write that
+    // removes the tasks: the lines are gone, so there is nothing to
+    // select again.
+    let gone = Some(messages::NO_LAST_VISUAL);
+    let hidden = Some(messages::VISUAL_NOT_SHOWN);
+    for (typed, says) in [("jvjj<Esc>/D<CR>gv", hidden), ("jvjjdgv", gone)] {
+        let dir = workdir(LIST);
+        let mut model = model_of(dir.path());
+        keys(&mut model, typed);
+        assert_eq!(model.message.text(), says, "{typed}");
+    }
 
     // An outside edit that takes the tasks while they are selected ends
     // the selection: nothing to select again either.
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "jvj");
-    fs::write(dir.path().join("todo.txt"), "A\nD\nE\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    reload(&mut model);
-    press(&mut model, "gv");
+    let model = then_after(LIST, "jvj", "A\nD\nE\n", "gv");
     assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
 }
 

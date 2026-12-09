@@ -46,7 +46,7 @@ use crate::{
     styles::Styles,
     themes::ThemePicker,
     track::Place,
-    visual::Selected,
+    visual::Last,
     watch::{Sink, Watch},
     yank::Yank,
 };
@@ -107,9 +107,9 @@ pub(crate) struct Model {
     pub(crate) cursor: usize,
     /// The line the selection started on, in VISUAL mode.
     pub(crate) visual: Option<Place>,
-    /// The lines of the last selection; `gv` selects them again,
-    /// followed from one reading to the next, not by row.
-    pub(crate) last_visual: Option<Selected>,
+    /// The lines of the last selection; `gv` selects them again, followed
+    /// from one reading to the next, not by row.
+    pub(crate) last_visual: Option<Last>,
     /// The line the cursor was on before each jump, oldest first,
     /// followed from one reading to the next, not by row; `<C-o>` goes
     /// back through them.

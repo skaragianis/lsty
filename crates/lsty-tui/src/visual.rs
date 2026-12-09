@@ -1,11 +1,9 @@
 //! VISUAL mode: a selection of whole shown rows, from the anchor to the
 //! cursor, that an action takes as its tasks.
 
-use std::collections::BTreeSet;
-
 use lsty_core::{
     keys::{Action, Mode},
-    list::TaskId,
+    list::{Snapshot, TaskId},
     ops::{self, Landing},
 };
 
@@ -13,8 +11,37 @@ use crate::{
     counts::ids_of,
     model::{Lost, Model},
     rows::Row,
-    track::{Moves, Place, landed_at},
+    track::{Moves, Place, Went, landed_at},
 };
+
+/// The last selection: its lines, from the anchor to the cursor, as the
+/// readings since have found them, and whether an outside edit rewrote
+/// one of them or left it not known to be the same task.
+pub(crate) struct Last {
+    pub(crate) lines: Vec<Place>,
+    pub(crate) changed: bool,
+}
+
+impl Last {
+    /// The selection after a reading `moves` made, `new`; none when one of
+    /// its tasks is gone.
+    fn follow(self, moves: &Moves<'_>, new: &Snapshot) -> Option<Self> {
+        let unknown = |at| moves.outside() && moves.went(at) == Went::Unknown;
+        let changed = self.changed
+            || (self.lines.iter())
+                .any(|&at| unknown(at) || moves.rewritten(at, new));
+        let lines = (self.lines.into_iter())
+            .map(|at| {
+                if unknown(at) {
+                    moves.held(at)
+                } else {
+                    moves.follow(at)
+                }
+            })
+            .collect::<Option<_>>()?;
+        Some(Self { lines, changed })
+    }
+}
 
 /// The lines of a selection, from the anchor to the cursor, each as the
 /// line its task is found on after a reading; none when it is gone.
@@ -34,11 +61,6 @@ impl Selected {
         }
         Self(lines)
     }
-
-    /// The lines of its two ends, when both are still found.
-    fn ends(&self) -> Option<(Place, Place)> {
-        Some(((*self.0.first()?)?, (*self.0.last()?)?))
-    }
 }
 
 impl Model {
@@ -55,8 +77,11 @@ impl Model {
     /// `exit_visual`: ends the selection, remembering its lines for `gv`,
     /// and what a reading took from under it; the cursor stays.
     pub(crate) fn exit_visual(&mut self) {
-        if let Some(held) = self.held().filter(|s| s.ends().is_some()) {
-            self.last_visual = Some(held);
+        if let Some(lines) = self.selected_lines() {
+            self.last_visual = Some(Last {
+                lines,
+                changed: false,
+            });
         }
         if self.visual.take().is_some() {
             self.lost = Lost::None;
@@ -92,44 +117,41 @@ impl Model {
         self.scroll();
     }
 
-    /// The rows of the last selection's ends, when both lines are still
-    /// shown.
-    pub(crate) fn last_visual_ends(&self) -> Option<(usize, usize)> {
-        let (a, c) = self.last_visual.as_ref()?.ends()?;
-        Some((self.row_at(a)?, self.row_at(c)?))
+    /// The lines of the selection, when it holds a task on every row.
+    fn selected_lines(&self) -> Option<Vec<Place>> {
+        let Selected(lines) = self.held()?;
+        lines.into_iter().collect()
     }
 
-    /// [`Self::last_visual_ends`], when every row between them is one the
-    /// selection held: a row shown there since is never selected again.
+    /// The rows of the lines of the last selection, when every one is still
+    /// shown.
+    pub(crate) fn last_visual_shown(&self) -> Option<Vec<usize>> {
+        let last = self.last_visual.as_ref()?;
+        last.lines.iter().map(|&at| self.row_at(at)).collect()
+    }
+
+    /// The rows of the ends of the last selection, when every one of its
+    /// lines is still shown and they stand as one run, as a selection
+    /// put back after a reading is.
     pub(crate) fn last_visual_rows(&self) -> Option<(usize, usize)> {
-        let (a, c) = self.last_visual_ends()?;
-        let Selected(lines) = self.last_visual.as_ref()?;
-        let held: BTreeSet<&Place> = lines.iter().flatten().collect();
-        self.rows_between(a.min(c), a.max(c))
-            .iter()
-            .all(|r| held.contains(&r.place()))
-            .then_some((a, c))
+        run_ends(&self.last_visual_shown()?)
     }
 
     /// Follows the places remembered across a reading `moves` made: the
     /// history, the clipboard, the sticky lines, the peek, the pointer, the
-    /// last selection's lines (gone when either end's line is gone, not
-    /// merely unshown) and the jump list (`jumps.rs`).
+    /// last selection's ends (gone when either line is gone, not merely
+    /// unshown) and the jump list (`jumps.rs`).
     pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
         self.hist.follow(&moves.remap);
         self.remap_clip(moves);
         self.sticky.remap(moves);
         self.remap_peek(moves);
         self.remap_pointer(moves);
+        let new = &self.snap;
         self.last_visual = self
             .last_visual
             .take()
-            .map(|Selected(lines)| {
-                Selected(
-                    lines.into_iter().map(|at| moves.follow(at?)).collect(),
-                )
-            })
-            .filter(|s| s.ends().is_some());
+            .and_then(|last| last.follow(moves, new));
         self.remap_jumps(moves);
     }
 
@@ -282,21 +304,27 @@ impl Model {
             .into_iter()
             .filter_map(|at| row_of.get(&at?).copied())
             .collect();
-        let span = shown.iter().min().zip(shown.iter().max());
-        let Some((&lo, &hi)) =
-            span.filter(|&(lo, hi)| hi - lo + 1 == shown.len())
-        else {
+        let Some((anchor, cursor)) = run_ends(&shown) else {
             self.visual = None;
             self.last_visual = None;
             self.lost = Lost::Seen;
             return;
         };
-        let (anchor, cursor) = if shown.first() > shown.last() {
-            (hi, lo)
-        } else {
-            (lo, hi)
-        };
         self.cursor = cursor;
         self.visual = self.rows.get(anchor).map(Row::place);
     }
+}
+
+/// The anchor and cursor rows of a selection that holds the rows `shown`,
+/// the first and the last in order: none unless they stand as one run, so
+/// that a selection never takes in a row it never held.
+pub(crate) fn run_ends(shown: &[usize]) -> Option<(usize, usize)> {
+    let (&lo, &hi) = shown.iter().min().zip(shown.iter().max())?;
+    (hi - lo + 1 == shown.len()).then(|| {
+        if shown.first() > shown.last() {
+            (hi, lo)
+        } else {
+            (lo, hi)
+        }
+    })
 }

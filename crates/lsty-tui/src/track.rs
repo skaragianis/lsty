@@ -111,6 +111,19 @@ impl<'a> Moves<'a> {
             .map_or(Went::Unknown, |&went| went)
     }
 
+    /// Whether an outside edit left the task of the line at `at` with other
+    /// text than it had, in the list `new`.
+    pub(crate) fn rewritten(&self, at: Place, new: &Snapshot) -> bool {
+        fn text(snap: &Snapshot, at: Place) -> Option<&[u8]> {
+            let lines = &snap.file(at.source).lines;
+            lines.get(at.nr.index()).map(Line::raw)
+        }
+        self.outside()
+            && self
+                .follow(at)
+                .is_some_and(|now| text(self.old, at) != text(new, now))
+    }
+
     /// Whether an outside edit changed the line at `at`.
     pub(crate) fn changed_outside(&self, at: Place) -> bool {
         self.landing

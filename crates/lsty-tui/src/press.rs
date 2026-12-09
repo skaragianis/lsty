@@ -22,6 +22,7 @@ use crate::{
     model::Model,
     panel::Panel,
     rows::Row,
+    visual::run_ends,
 };
 
 /// The `lsty` command a key resolves to.
@@ -77,9 +78,11 @@ pub(crate) enum Refusal {
     Says(&'static str),
     /// `gD` on tasks that are all due today or done.
     DueToday,
-    /// `t` in the window after it stopped tasks whose lines changed since,
-    /// or `gv` once a row stands between the last selection's tasks.
+    /// `t` in the window after it stopped tasks whose lines changed since.
     Changed,
+    /// `gv`, or a recalled range, after an outside edit changed the last
+    /// selection: it is dropped.
+    LastChanged,
 }
 
 /// What a press would do.
@@ -457,16 +460,19 @@ fn put_back_answer(m: &Model) -> Answer {
     }
 }
 
-/// `gv`: lit while both tasks of the last selection are shown; dim, with a
-/// reason, when one is not or none was ever made.
+/// `gv`: lit while the tasks of the last selection are all shown, as one run
+/// and as they were; dim, with a reason, when not or none was ever made.
 fn reselect_visual(m: &Model) -> Answer {
-    if m.last_visual.is_none() {
+    let Some(last) = &m.last_visual else {
         return Answer::Refused(Refusal::Says(messages::NO_LAST_VISUAL));
-    }
-    if m.last_visual_ends().is_none() {
+    };
+    let Some(shown) = m.last_visual_shown() else {
         return Answer::Refused(Refusal::Says(messages::VISUAL_NOT_SHOWN));
-    }
-    lit_if(m.last_visual_rows().is_some(), Refusal::Changed)
+    };
+    lit_if(
+        !last.changed && run_ends(&shown).is_some(),
+        Refusal::LastChanged,
+    )
 }
 
 /// Whether the command line holds a recalled range with a command after it,
