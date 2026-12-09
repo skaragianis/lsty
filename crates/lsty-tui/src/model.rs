@@ -807,12 +807,15 @@ impl Model {
         self.check_typed(typed, Some);
     }
 
-    /// Derives the list again when the day has changed since the last
-    /// minute tick was handled, as after the machine slept.
+    /// The clock now, when the day has changed since the last minute tick
+    /// was handled, as after the machine slept.
+    pub(crate) fn day_behind(&self) -> Option<Clock> {
+        (self.clock_now().ok()).filter(|c| c.today() != self.clock.today())
+    }
+
+    /// Derives the list again when [`Model::day_behind`].
     fn catch_up_day(&mut self) {
-        if let Ok(clock) = self.clock_now()
-            && clock.today() != self.clock.today()
-        {
+        if let Some(clock) = self.day_behind() {
             self.derive_again_at(clock);
         }
     }
