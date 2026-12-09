@@ -8,7 +8,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Field, Msg, Phrase, Place, Result, lossy},
+    errs::{Code, Error, Field, Msg, Note, Phrase, Place, Result, lossy},
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::Line,
 };
@@ -214,7 +214,7 @@ fn phrased(
 /// holder, said as the write keys say it of the line the task has there,
 /// `was` for a task with none. Another message is as it was.
 pub fn claim_after(said: &Msg, after: &Snapshot) -> Msg {
-    let Some((name, holder)) = said.claim_of() else {
+    let Some(Note::Claim { name, holder, .. }) = said.note() else {
         return said.clone();
     };
     let line = match name.place {

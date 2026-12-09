@@ -9,7 +9,7 @@ use std::{
 
 use jiff::Timestamp;
 use lsty_core::{
-    errs::{self, Code, Msg, NoteKind, Nr, Source},
+    errs::{self, Code, Msg, Note, Nr, Source},
     keys::{Action, Outcome},
     lineid,
     list::Snapshot,
@@ -382,8 +382,8 @@ impl Model {
 /// back to, as it is done again. A redo says again what the write said:
 /// its lines are the same.
 fn undone(msg: &Msg, now: &Snapshot) -> Msg {
-    match msg.kind() {
-        Some(NoteKind::BackTo) => msg.without_last(1),
+    match msg.note() {
+        Some(Note::BackTo { reopened, .. }) => reopened.clone(),
         _ => ops::claim_after(msg, now),
     }
 }
@@ -447,11 +447,9 @@ fn turn(
         })
     };
     // A moved task is at the row it was moved from, not the one it left.
-    let held = msg.turn_move();
-    for (i, name) in msg.names_mut().enumerate() {
-        let held = held == Some(i);
+    msg.turn_names(|name, held| {
         name.map_places(|source, p| turned(source, p, held).unwrap_or(p));
-    }
+    });
 }
 
 /// Refines where each line the record `rec` read is in the list its undo

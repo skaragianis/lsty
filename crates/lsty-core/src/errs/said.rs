@@ -1,5 +1,7 @@
 //! A message as data: plain text and the tasks it names.
 
+use std::borrow::Cow;
+
 use super::{Id, Nr, Source};
 
 /// The list a name's line number belongs to: `Written` is the list the
@@ -125,13 +127,6 @@ pub enum Part {
     Name(Name),
 }
 
-/// What a message that says where a task moved says between the name of the
-/// row it left and that of the row it went to.
-const MOVED_TO: &[u8] = b" moved to ";
-/// What a message that says where an undone move went says between its
-/// names: the row the task is at, then the row it left. A redone move says
-/// `MOVED_TO` again.
-const MOVED_BACK: &[u8] = b" moved back from ";
 /// What a note of a claim a human's key ended says last when the human has
 /// it now.
 pub(crate) const NOW_YOURS: &str = "; now yours";
@@ -157,94 +152,263 @@ impl Phrase {
     }
 }
 
-/// What a message says, when a reader has to know without reading its words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoteKind {
-    /// A task moved: its name, where it went.
-    MovedTo,
-    /// An undone move: the row the task is at, then the row it left.
-    MovedBack,
-    /// A retry finished an interrupted move.
-    FinishedMove,
+/// What a message that a reader acts on says, with the values it says it
+/// of; the words are made from them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// A task moved.
+    Moved {
+        /// The row the task left; when `back`, the row it is at.
+        first: Name,
+        /// The row it went to; when `back`, the row it left.
+        second: Name,
+        /// Whether the move was undone.
+        back: bool,
+    },
+    /// A retry finished the interrupted move of a task.
+    FinishedMove {
+        /// The task, at the reference its target used.
+        at: Name,
+    },
     /// Dependents were linked again.
-    Relinked,
+    Relinked(Vec<Name>),
     /// The next occurrence of a recurring task was added.
-    NextAdded,
-    /// A claim was touched: the task, the holder.
-    Claim(Phrase),
-    /// A task was given an id: the task, the id.
-    IdGiven,
-    /// The steps that open a task that came back still done: its name.
-    StillDone,
-    /// A task was reopened: its last part says whose claim it is back to.
-    BackTo,
+    NextAdded {
+        /// The recurring task.
+        name: Name,
+        /// The text of the new occurrence.
+        next: Vec<u8>,
+        /// Why it is due.
+        why: String,
+    },
+    /// A claim was touched.
+    Claim {
+        /// The task.
+        name: Name,
+        /// How the claim was touched.
+        how: Phrase,
+        /// Who has the claim.
+        holder: Vec<u8>,
+        /// Whether it is the human's now.
+        yours: bool,
+    },
+    /// A task was given an id.
+    IdGiven {
+        /// The task.
+        name: Name,
+        /// The id.
+        id: String,
+    },
+    /// The steps that open a task that came back still done, which name
+    /// it.
+    StillDone(Msg),
+    /// A task was reopened.
+    BackTo {
+        /// What the message says before whose claim it is back to.
+        reopened: Msg,
+        /// Whose claim it is back to.
+        back: Vec<u8>,
+    },
+    /// A done task was put into another file.
+    Archived {
+        /// The name of the file.
+        file: String,
+        /// The task, as it stands there.
+        at: Name,
+    },
+}
+
+impl Note {
+    /// The names of the note, in the order it says them.
+    fn names_mut(&mut self) -> Vec<&mut Name> {
+        match self {
+            Self::Moved { first, second, .. } => vec![first, second],
+            Self::Relinked(names) => names.iter_mut().collect(),
+            Self::NextAdded { name, .. }
+            | Self::Claim { name, .. }
+            | Self::IdGiven { name, .. }
+            | Self::FinishedMove { at: name }
+            | Self::Archived { at: name, .. } => vec![name],
+            Self::BackTo { reopened: said, .. } | Self::StillDone(said) => {
+                said.names_mut()
+            }
+        }
+    }
+
+    /// What the note says when it is shown on the row the task is on
+    /// already: where it went is left out.
+    fn unmoved(&self) -> Msg {
+        if let Self::Moved { first, back, .. } = self {
+            first
+                .clone()
+                .then(if *back { " moved back" } else { " moved" })
+        } else if let Self::Archived { file, .. } = self {
+            Msg::from(format!("archived to {file}"))
+        } else {
+            self.said()
+        }
+    }
+
+    /// What the note says.
+    fn said(&self) -> Msg {
+        match self {
+            Self::Moved { second, back, .. } => self
+                .unmoved()
+                .then(if *back { " from " } else { " to " })
+                .and(second.clone()),
+            Self::FinishedMove { at } => {
+                Msg::from("finished an interrupted move of ").and(at.clone())
+            }
+            Self::Relinked(names) => {
+                Msg::from("relinked ").and_list(names.iter().cloned())
+            }
+            Self::NextAdded { name, next, why } => name
+                .clone()
+                .then(" next: ")
+                .then(next)
+                .then(format!(" ({why})")),
+            Self::Claim {
+                name,
+                how,
+                holder,
+                yours,
+            } => name.clone().then(how.words()).then(holder).then(if *yours {
+                NOW_YOURS
+            } else {
+                ""
+            }),
+            Self::IdGiven { name, id } => {
+                name.clone().then(format!(" is id:{id}"))
+            }
+            Self::BackTo { reopened, back } => reopened.clone().then(back),
+            Self::StillDone(steps) => steps.clone(),
+            Self::Archived { at, .. } => {
+                self.unmoved().then(" as ").and(at.clone())
+            }
+        }
+    }
+}
+
+/// What a message says: text and the tasks it names, in order, or a note a
+/// reader acts on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Body {
+    Free(Vec<Part>),
+    Note(Box<Note>),
 }
 
 /// A message: a template of text and the tasks it names, in order, and
 /// what it says when it is one a reader acts on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Msg {
-    parts: Vec<Part>,
-    kind: Option<NoteKind>,
+    body: Body,
+}
+
+impl Default for Msg {
+    fn default() -> Self {
+        Self {
+            body: Body::Free(Vec::new()),
+        }
+    }
 }
 
 impl Msg {
     /// The parts, in order.
-    pub fn parts(&self) -> &[Part] {
-        &self.parts
+    #[cfg(test)]
+    pub(crate) fn parts(&self) -> Vec<Part> {
+        self.parts_ref().into_owned()
+    }
+
+    fn parts_ref(&self) -> Cow<'_, [Part]> {
+        match &self.body {
+            Body::Free(parts) => Cow::Borrowed(parts),
+            Body::Note(note) => Cow::Owned(note.said().into_parts()),
+        }
+    }
+
+    fn into_parts(self) -> Vec<Part> {
+        match self.body {
+            Body::Free(parts) => parts,
+            Body::Note(note) => note.said().into_parts(),
+        }
     }
 
     /// The names, to place them.
-    pub fn names_mut(&mut self) -> impl Iterator<Item = &mut Name> {
-        self.parts.iter_mut().filter_map(|part| match part {
-            Part::Name(name) => Some(name),
+    pub fn names_mut(&mut self) -> Vec<&mut Name> {
+        match &mut self.body {
+            Body::Free(parts) => parts
+                .iter_mut()
+                .filter_map(|part| match part {
+                    Part::Name(name) => Some(name),
+                    Part::Text(_) => None,
+                })
+                .collect(),
+            Body::Note(note) => note.names_mut(),
+        }
+    }
+
+    /// The first task the message names.
+    pub fn first_name(&self) -> Option<Name> {
+        self.parts_ref().iter().find_map(|part| match part {
+            Part::Name(name) => Some(name.clone()),
             Part::Text(_) => None,
         })
     }
 
-    /// What the message says, when it is of a kind a reader acts on.
-    pub fn kind(&self) -> Option<NoteKind> {
-        self.kind
+    /// What the message says, when it is a note a reader acts on.
+    pub fn note(&self) -> Option<&Note> {
+        match &self.body {
+            Body::Note(note) => Some(note),
+            Body::Free(_) => None,
+        }
     }
 
-    fn of(kind: NoteKind, msg: Self) -> Self {
+    fn of(note: Note) -> Self {
         Self {
-            kind: Some(kind),
-            ..msg
+            body: Body::Note(Box::new(note)),
         }
     }
 
     /// Says that the task `from` moved to the row `to`.
     pub fn moved(from: Name, to: Name) -> Self {
-        Self::of(NoteKind::MovedTo, from.then(MOVED_TO).and(to))
+        Self::of(Note::Moved {
+            first: from,
+            second: to,
+            back: false,
+        })
     }
 
     /// Says that a retry finished the interrupted move of the task `at`.
     pub fn finished_move(at: Name) -> Self {
-        let said = Self::default().then("finished an interrupted move of ");
-        Self::of(NoteKind::FinishedMove, said.and(at))
+        Self::of(Note::FinishedMove { at })
     }
 
     /// Says that the dependents of the moved lines `nrs` were linked again.
     pub fn relinked(nrs: impl IntoIterator<Item = Name>) -> Self {
-        Self::of(NoteKind::Relinked, Self::from("relinked ").and_list(nrs))
+        Self::of(Note::Relinked(nrs.into_iter().collect()))
     }
 
     /// Says that `next`, with the `why` it is due, is the new occurrence
     /// of the recurring task `name`.
     pub fn next_added(name: Name, next: impl AsRef<[u8]>, why: &str) -> Self {
-        let said = name.then(" next: ").then(next).then(format!(" ({why})"));
-        Self::of(NoteKind::NextAdded, said)
+        Self::of(Note::NextAdded {
+            name,
+            next: next.as_ref().to_vec(),
+            why: why.to_owned(),
+        })
     }
 
     /// Says that the task `name` is now the `id`.
     pub fn id_given(name: Name, id: impl std::fmt::Display) -> Self {
-        Self::of(NoteKind::IdGiven, name.then(format!(" is id:{id}")))
+        Self::of(Note::IdGiven {
+            name,
+            id: id.to_string(),
+        })
     }
 
     /// Says `steps`, those that open a task that came back still done.
     pub fn still_done(steps: Self) -> Self {
-        Self::of(NoteKind::StillDone, steps)
+        Self::of(Note::StillDone(steps))
     }
 
     /// Says that `holder` has the claim of the task `name`, as `how`; and
@@ -255,9 +419,27 @@ impl Msg {
         holder: impl AsRef<[u8]>,
         yours: bool,
     ) -> Self {
-        let said = name.then(how.words()).then(holder);
-        let said = if yours { said.then(NOW_YOURS) } else { said };
-        Self::of(NoteKind::Claim(how), said)
+        Self::of(Note::Claim {
+            name,
+            how,
+            holder: holder.as_ref().to_vec(),
+            yours,
+        })
+    }
+
+    /// Says that the done task `at` was put into the file `file`.
+    pub fn archived(file: impl std::fmt::Display, at: Name) -> Self {
+        Self::of(Note::Archived {
+            file: file.to_string(),
+            at,
+        })
+    }
+
+    /// What the message says when it is shown on the row the task is on
+    /// already: where it went is left out.
+    #[must_use]
+    pub fn unmoved(&self) -> Self {
+        self.note().map_or_else(|| self.clone(), Note::unmoved)
     }
 
     /// Says that `reopened` task is back to a claim, as `back` says; with
@@ -266,75 +448,50 @@ impl Msg {
         if back.is_empty() {
             reopened
         } else {
-            Self::of(NoteKind::BackTo, reopened.then(back))
+            Self::of(Note::BackTo { reopened, back })
         }
     }
 
-    /// The task and the holder, when this is a note of a claim.
-    pub fn claim_of(&self) -> Option<(&Name, &[u8])> {
-        match (self.kind, &self.parts[..]) {
-            (
-                Some(NoteKind::Claim(_)),
-                [Part::Name(name), _, Part::Text(holder), ..],
-            ) => Some((name, holder)),
-            _ => None,
-        }
-    }
-
-    /// Says a move the other way, as when it is undone or done again: the
-    /// task is where it was, then the row it left. Tells which of its names
-    /// is the row the task is at, when this says where a task moved.
-    pub fn turn_move(&mut self) -> Option<usize> {
-        let (kind, words, held) = match self.kind? {
-            NoteKind::MovedTo => (NoteKind::MovedBack, MOVED_BACK, 1),
-            NoteKind::MovedBack => (NoteKind::MovedTo, MOVED_TO, 0),
-            NoteKind::FinishedMove
-            | NoteKind::Relinked
-            | NoteKind::NextAdded
-            | NoteKind::Claim(_)
-            | NoteKind::IdGiven
-            | NoteKind::StillDone
-            | NoteKind::BackTo => {
-                return None;
-            }
-        };
-        let [_, Part::Text(text), Part::Name(_), ..] = &mut self.parts[..]
-        else {
-            return None;
-        };
-        *text = words.to_vec();
-        self.kind = Some(kind);
-        Some(held)
-    }
-
-    /// This message without its last `n` parts, which no longer says what
-    /// it did.
-    #[must_use]
-    pub fn without_last(&self, n: usize) -> Self {
-        let keep = self.parts.len().saturating_sub(n);
-        Self {
-            parts: self.parts[..keep].to_vec(),
-            kind: None,
+    /// Says what a move says the other way, as when it is undone or done
+    /// again: the task is where it was, then the row it left. Gives each
+    /// name of the message to `each`, with whether it is the row the task
+    /// left, when this says where a task moved.
+    pub fn turn_names(&mut self, mut each: impl FnMut(&mut Name, bool)) {
+        if let Body::Note(note) = &mut self.body
+            && let Note::Moved {
+                first,
+                second,
+                back,
+            } = &mut **note
+        {
+            *back = !*back;
+            each(first, !*back);
+            each(second, *back);
+        } else {
+            self.names_mut().into_iter().for_each(|n| each(n, false));
         }
     }
 
     /// This message and `text`, which adds no part when it is empty. It no
     /// longer says what it did.
     #[must_use]
-    pub fn then(mut self, text: impl AsRef<[u8]>) -> Self {
-        self.kind = None;
-        if !text.as_ref().is_empty() {
-            self.parts.push(Part::Text(text.as_ref().to_vec()));
-        }
-        self
+    pub fn then(self, text: impl AsRef<[u8]>) -> Self {
+        let text = text.as_ref();
+        self.push((!text.is_empty()).then(|| Part::Text(text.to_vec())))
     }
 
     /// This message and a task. It no longer says what it did.
     #[must_use]
-    pub fn and(mut self, name: Name) -> Self {
-        self.kind = None;
-        self.parts.push(Part::Name(name));
-        self
+    pub fn and(self, name: Name) -> Self {
+        self.push(Some(Part::Name(name)))
+    }
+
+    fn push(self, part: Option<Part>) -> Self {
+        let mut parts = self.into_parts();
+        parts.extend(part);
+        Self {
+            body: Body::Free(parts),
+        }
     }
 
     /// This message and the tasks `names`, set apart by commas.
@@ -352,7 +509,7 @@ impl Msg {
     /// The bytes of the message, with `name` writing each task.
     pub fn render(&self, name: impl Fn(&Name) -> String) -> Vec<u8> {
         let mut out = Vec::new();
-        for part in &self.parts {
+        for part in &*self.parts_ref() {
             match part {
                 Part::Text(text) => out.extend_from_slice(text),
                 Part::Name(n) => out.extend_from_slice(name(n).as_bytes()),
@@ -370,8 +527,7 @@ impl Msg {
 impl From<Name> for Msg {
     fn from(name: Name) -> Self {
         Self {
-            parts: vec![Part::Name(name)],
-            kind: None,
+            body: Body::Free(vec![Part::Name(name)]),
         }
     }
 }

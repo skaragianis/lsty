@@ -13,7 +13,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, Name, NoteKind, Nr, Part, Phrase, Result, Source},
+    errs::{Msg, Name, Note, Nr, Phrase, Result, Source},
     list::{Snapshot, State, Task},
     query::contains,
     todotxt::{Line, TokenView},
@@ -163,10 +163,11 @@ impl Tx {
             return self.note(said);
         };
         let said = said.then(" (was claimed by ").then(holder).then(")");
-        let first = Part::Name(name.clone());
         let at = self.messages.iter().position(|m| {
-            m.kind() == Some(NoteKind::Claim(Phrase::Is))
-                && m.parts().first() == Some(&first)
+            let Some(Note::Claim { name: n, how, .. }) = m.note() else {
+                return false;
+            };
+            *how == Phrase::Is && n == name
         });
         let Some(at) = at else {
             return self.note(said);

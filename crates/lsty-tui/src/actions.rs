@@ -6,7 +6,7 @@ use std::cell::Cell;
 use lsty_cli::Places;
 use lsty_core::{
     dates::Clock,
-    errs::{self, Code, Msg, NoteKind, Nr, Part, Source},
+    errs::{self, Code, Msg, Note, Nr, Source},
     keys::Action,
     list::{Claim, Snapshot, TaskId},
     ops::{
@@ -378,12 +378,11 @@ impl Model {
                 Some(Moved {
                     from: (source, place),
                     to,
-                    said,
                 }) if row(source, Some(place)).is_some()
                     && row(source, Some(place))
                         == row(to.source, to.place) =>
                 {
-                    text(&msg.without_last(2).then(said))
+                    text(&msg.unmoved())
                 }
                 _ => text(msg),
             })
@@ -541,14 +540,12 @@ fn join(said: &[String]) -> Option<String> {
     Some(said.join("; ")).filter(|m| !m.is_empty())
 }
 
-/// Where a task went, the name that says it, and what a message says of
-/// the task when it went nowhere: the task before the write, where it is
-/// after.
+/// Where a task went: the task before the write, and the name that says
+/// where it is after.
 struct Moved<'a> {
     /// The task as the message names it before the write.
     from: (Source, errs::Place),
     to: &'a errs::Name,
-    said: &'static str,
 }
 
 /// What a step says again: the line of each task the write ran on (the
@@ -571,7 +568,7 @@ fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
         // The spawn of the task comes before its claim note.
         let notes = notes.iter().filter(|m| !next_added(m));
         let told = |(i, m): &(usize, &Msg)| {
-            (*i == 0 && moved(m).is_some()) || repeats(m, task)
+            (*i == 0 && moved(m).is_some()) || repeats(m, task.as_ref())
         };
         said.extend(notes.enumerate().take_while(told).map(|(_, m)| Heard {
             msg: m.clone(),
@@ -584,13 +581,10 @@ fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
 /// The task a message is about, by its row after the write: where a move
 /// went, else the first task it names; none for a message that names no
 /// task (a count, `pasted 1 task`).
-fn subject(line: &Msg) -> Option<&errs::Name> {
-    match moved(line) {
-        Some(Moved { to, said, .. }) if !said.is_empty() => Some(to),
-        _ => line.parts().iter().find_map(|part| match part {
-            Part::Name(name) => Some(name),
-            Part::Text(_) => None,
-        }),
+fn subject(line: &Msg) -> Option<errs::Name> {
+    match line.note() {
+        Some(Note::Moved { second, .. }) => Some(second.clone()),
+        _ => line.first_name(),
     }
 }
 
@@ -599,48 +593,32 @@ fn subject(line: &Msg) -> Option<&errs::Name> {
 /// done, or the claim of the task `task` of the first message was touched;
 /// with no such task (a count), the claim of any task of the step.
 fn repeats(msg: &Msg, task: Option<&errs::Name>) -> bool {
-    match (msg.kind(), msg.parts()) {
-        (
-            Some(
-                NoteKind::FinishedMove
-                | NoteKind::Relinked
-                | NoteKind::StillDone,
-            ),
-            _,
+    match msg.note() {
+        Some(
+            Note::FinishedMove { .. } | Note::Relinked(_) | Note::StillDone(_),
         ) => true,
-        (Some(NoteKind::Claim(_)), [Part::Name(claim), ..]) => task
-            .is_none_or(|t| {
-                (t.source, t.place) == (claim.source, claim.place)
-            }),
+        Some(Note::Claim { name, .. }) => task
+            .is_none_or(|t| (t.source, t.place) == (name.source, name.place)),
         _ => false,
     }
 }
 
 /// Whether a message says the next occurrence of a recurring task was added.
 fn next_added(msg: &Msg) -> bool {
-    msg.kind() == Some(NoteKind::NextAdded)
+    matches!(msg.note(), Some(Note::NextAdded { .. }))
 }
 
 /// What a message that says where a task went names: an archived task, or a
 /// move, an undone or redone one too.
 fn moved(msg: &Msg) -> Option<Moved<'_>> {
-    match (msg.kind(), msg.parts()) {
-        (
-            Some(kind @ (NoteKind::MovedTo | NoteKind::MovedBack)),
-            [.., Part::Name(from), Part::Text(_), Part::Name(to)],
-        ) => Some(Moved {
-            from: (from.source, from.place?),
-            to,
-            said: if kind == NoteKind::MovedTo {
-                " moved"
-            } else {
-                " moved back"
-            },
+    match msg.note() {
+        Some(Note::Moved { first, second, .. }) => Some(Moved {
+            from: (first.source, first.place?),
+            to: second,
         }),
-        (_, [.., Part::Name(to)]) => Some(Moved {
-            from: to.from?,
-            to,
-            said: "",
+        Some(Note::Archived { at, .. }) => Some(Moved {
+            from: at.from?,
+            to: at,
         }),
         _ => None,
     }
@@ -686,10 +664,10 @@ fn worth_saying(
     name: &impl Fn(&errs::Name) -> String,
     shows: &impl Fn(&errs::Name) -> bool,
 ) -> Option<String> {
-    match (msg.kind(), msg.parts()) {
-        (Some(NoteKind::IdGiven), [Part::Name(n), ..]) if !shows(n) => None,
-        (Some(NoteKind::StillDone), [_, Part::Name(n), ..]) => {
-            Some(messages::still_done(&name(n)))
+    match msg.note() {
+        Some(Note::IdGiven { name: n, .. }) if !shows(n) => None,
+        Some(Note::StillDone(steps)) if let Some(n) = steps.first_name() => {
+            Some(messages::still_done(&name(&n)))
         }
         _ => Some(errs::lossy(&msg.render(name))),
     }

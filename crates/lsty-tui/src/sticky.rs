@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use lsty_core::{
-    errs::{self, Msg, NoteKind, Nr, Part, Source},
+    errs::{self, Msg, Note, Nr, Source},
     keys::Matcher,
     list::{Snapshot, Task},
 };
@@ -205,19 +205,18 @@ impl Model {
     /// Pins the sticky rows that the notes of `msgs` name as come back still
     /// done, and puts the cursor on the first.
     pub(crate) fn pin_still_done(&mut self, msgs: &[Msg]) {
-        let notes = msgs
-            .iter()
-            .filter(|m| m.kind() == Some(NoteKind::StillDone));
-        let named = notes.flat_map(Msg::parts).filter_map(|part| match part {
-            Part::Name(errs::Name {
-                source,
-                place: Some(errs::Place::Written(nr)),
-                ..
-            }) => Some(Place {
-                source: *source,
-                nr: *nr,
-            }),
-            Part::Name(_) | Part::Text(_) => None,
+        let named = msgs.iter().filter_map(|m| {
+            let Note::StillDone(steps) = m.note()? else {
+                return None;
+            };
+            match steps.first_name()? {
+                errs::Name {
+                    source,
+                    place: Some(errs::Place::Written(nr)),
+                    ..
+                } => Some(Place { source, nr }),
+                errs::Name { .. } => None,
+            }
         });
         let pinned: Vec<Place> =
             named.filter(|&at| self.sticky.has(at)).collect();

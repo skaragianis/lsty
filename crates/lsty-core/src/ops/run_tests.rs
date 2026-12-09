@@ -87,9 +87,8 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         tx.say(kept.then(" kept"));
         tx.say(gone.then(" archived"));
         let err = tx.target(&Target::at(Source::Done, 1)).unwrap_err();
-        let at = err.said().expect("names the task").parts();
-        let (errs::Part::Name(n), Some("use lsty reopen done:1 first")) =
-            (&at[0], err.hint())
+        let n = err.said().and_then(errs::Msg::first_name);
+        let (Some(n), Some("use lsty reopen done:1 first")) = (n, err.hint())
         else {
             panic!("{err:?}");
         };
@@ -105,11 +104,9 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         Ok(())
     })
     .unwrap();
-    let place = |m: usize| match &out.said()[m].parts()[0] {
-        errs::Part::Name(n) => {
-            (n.place, n.id.as_ref().map(|id| id.as_str().to_owned()))
-        }
-        errs::Part::Text(_) => panic!("no name"),
+    let place = |m: usize| {
+        let n = out.said()[m].first_name().expect("a name");
+        (n.place, n.id.map(|id| id.as_str().to_owned()))
     };
     let nr = |n| Nr::new(n).unwrap();
     let w = |n| Some(errs::Place::Written(nr(n)));

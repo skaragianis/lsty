@@ -191,9 +191,7 @@ fn a_conflict_names_the_task() {
             ""
         )
     );
-    let Some(crate::errs::Part::Name(name)) =
-        err.said().and_then(|said| said.parts().first())
-    else {
+    let Some(name) = err.said().and_then(crate::errs::Msg::first_name) else {
         panic!("{err:?}");
     };
     assert_eq!(name.place, None);
