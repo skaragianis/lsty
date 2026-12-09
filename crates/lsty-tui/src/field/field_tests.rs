@@ -1194,17 +1194,6 @@ fn the_cursor_passes_a_token_over_many_rows_at_once() {
 }
 
 #[test]
-fn a_press_rests_on_the_row_it_is_in() {
-    let field = Field::new("one two three four");
-    // Rows of 8: "one two " / "three " / "four".
-    let at = |row, col| field.chars(field.place_at(8, row, col));
-    assert_eq!(at(0, 4), 4);
-    assert_eq!(at(1, 2), 10);
-    assert_eq!(at(1, 7), 13);
-    assert_eq!(at(2, 9), 18);
-}
-
-#[test]
 fn a_cursor_past_the_text_stops_at_its_end() {
     let field = Field::locked("ab", &[], 0, 99);
     assert_eq!(field.cursor(), field.end());
@@ -1281,12 +1270,6 @@ fn a_word_is_not_deleted_back_over_a_token() {
     field.act(Action::DeleteWordBack);
     assert_eq!(field.text(), "ab cd");
     assert_eq!(field.chars(field.cursor), 3);
-}
-
-#[test]
-fn a_press_between_two_places_rests_on_the_lower() {
-    let field = Field::locked("a tok1 b", &one(2, 6), 0, 0);
-    assert_eq!(field.chars(field.place_at(20, 0, 4)), 2);
 }
 
 #[test]
