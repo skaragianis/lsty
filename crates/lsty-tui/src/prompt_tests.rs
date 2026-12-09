@@ -313,6 +313,41 @@ type Counted = (&'static str, &'static str, &'static str);
 
 /// The list, the keys and the message they leave, in a narrow window.
 const COUNTED: &[Counted] = &[
+    // a move that would leave a twin names the twin by the row it is on
+    (
+        "Zed\nBlocker id:b\nAlpha id:b\n",
+        ":set auto_archive<CR>:sort alpha<CR>ggjx",
+        "id:b is on 2 lines, also on 1",
+    ),
+    // a line no row shows, in a message about its id, is named by its
+    // line, not by that id
+    (
+        "Alpha id:b\nBlocker id:b\nOther\n",
+        ":set auto_archive<CR>/Alpha<CR>x",
+        "id:b is on 2 lines, also on line 2",
+    ),
+    (
+        "Buy\nCall id:c1\n",
+        "/Buy<CR>OX id:c1<CR>",
+        "id:c1 is taken by line 2",
+    ),
+    (
+        "A id:a\nB\n",
+        "/B<CR>:tag id:a id:z<CR>",
+        "line 1 already has id:a \u{2014} a task has one id",
+    ),
+    // a bulk archive leaves a twin; one that names the twin refuses
+    (
+        "x 2026-12-01 B id:k\nB id:k\nx 2026-12-01 C\n",
+        ":archive<CR>",
+        "archived 1 task to done.txt; id:k is on 2 lines; left in todo.txt; \
+         hides at the next key or in 2 seconds",
+    ),
+    (
+        "x 2026-12-01 B id:k\nB id:k\nx 2026-12-01 C\n",
+        "Vjj:archive<CR>",
+        "id:k is on 2 lines, also on 2",
+    ),
     ("A\nB\n", "Vjgt+x<CR>", "2 tasks changed"),
     (
         "A\nB\n",

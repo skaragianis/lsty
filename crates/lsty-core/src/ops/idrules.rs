@@ -1,7 +1,10 @@
 //! The id rules of the rule layer, checked for every staged line
 //! whichever operation staged it.
 
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    mem,
+};
 
 use super::{
     env::Actor,
@@ -21,8 +24,9 @@ use crate::{
 type Held = HashMap<Vec<u8>, Vec<LineRef>>;
 
 impl Tx {
-    /// Checks the ids of every line that changed.
-    pub(super) fn check_ids(&self) -> Result<()> {
+    /// Checks the ids of every line that moved or changed.
+    pub(super) fn check_ids(&mut self) -> Result<()> {
+        self.check_moved()?;
         let mut held: Option<Held> = None;
         for source in [Source::Todo, Source::Done] {
             for (index, row) in self.file(source).rows().iter().enumerate() {
@@ -31,6 +35,27 @@ impl Tx {
             }
         }
         Ok(())
+    }
+
+    /// Checks each id of a moved task once, at the first that moved.
+    fn check_moved(&mut self) -> Result<()> {
+        let mut seen = HashSet::new();
+        let crowded = mem::take(&mut self.crowded).into_iter();
+        let tasks = crowded.filter_map(|id| self.snap.task(id));
+        for task in tasks.filter(|task| self.has_left(task)) {
+            if let Some(id) =
+                self.snap.id_of(task).filter(|id| seen.insert(*id))
+            {
+                self.check_not_twinned(task, id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the line of `task` is gone from its file.
+    fn has_left(&self, task: &Task) -> bool {
+        let rows = self.file(task.source()).rows();
+        rows.get(task.nr().index()).is_some_and(Row::is_gone)
     }
 
     fn check_row_id(
@@ -59,6 +84,38 @@ impl Tx {
         }
         let held = held.get_or_insert_with(|| self.held_ids());
         self.check_taken(at, id, old_id.as_deref(), held)
+    }
+
+    /// Refuses a move that leaves a line with the id of the moved task in
+    /// the file it left: the two could not be told apart from a move a
+    /// crash left half done, and a retry would write over the moved one.
+    fn check_not_twinned(&self, task: &Task, id: &[u8]) -> Result<()> {
+        let file = self.file(task.source());
+        let others: Vec<LineRef> = self
+            .snap
+            .tasks_with_id(id)
+            .filter(|twin| twin.source() == task.source())
+            .filter(|twin| !self.has_left(twin))
+            .map(|twin| file.line_ref(twin.nr().index()))
+            .collect();
+        if others.is_empty() {
+            return Ok(());
+        }
+        let mut refs: Vec<Ref> = others
+            .iter()
+            .filter_map(|&at| self.row_ref(at, Some(id)))
+            .collect();
+        refs.push(self.snap.ref_of(task));
+        refs.sort_by_key(|r| r.nr);
+        let text = lossy(id);
+        let said = Msg::from(format!(
+            "id:{text} is on {} lines, also on ",
+            refs.len()
+        ))
+        .and_list(others.iter().map(|&at| self.line_name(at)));
+        Err(Error::named(Code::Ambiguous, said)
+            .with_field("id", Field::Str(text))
+            .with_field("refs", Field::Refs(refs)))
     }
 
     /// The id the line had when read and how many extra `id:` tokens.
@@ -117,7 +174,7 @@ impl Tx {
         };
         let text = lossy(id);
         let said = Msg::from(format!("id:{text} is taken by "))
-            .and(self.row_name(holder));
+            .and(self.line_name(holder));
         let err = Error::named(Code::IdTaken, said)
             .with_field("taken", Field::Str(text));
         let err = self
@@ -151,7 +208,7 @@ impl Tx {
             .and_then(|i| self.snap.task(i))
             .map_or(State::Todo, Task::state);
         let said = self
-            .row_name(at)
+            .line_name(at)
             .then(format!(" already has id:{}", lossy(id)));
         Error::named(Code::WrongState, said)
             .with_hint(hint)
@@ -204,6 +261,14 @@ impl Tx {
         );
         name.row = Some((at.source, at.index));
         name
+    }
+
+    /// The line of `at` named without its id, for a message about the id.
+    fn line_name(&self, at: LineRef) -> Name {
+        Name {
+            id: None,
+            ..self.row_name(at)
+        }
     }
 
     /// Refuses an id that no line to be written carries, as `no_task`,

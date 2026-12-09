@@ -2,11 +2,11 @@ use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, archive_named,
-    finish, parse_refs, restore,
+    finish, parse_refs, reopen, restore,
     test_util::{Dir, Order, folder, lines, parts, said},
 };
 use crate::{
-    errs::{Code, Result, Source},
+    errs::{Code, Field, Result, Source},
     fsio::{self, Hooks},
     lock::{Mode, tests::held_lock},
 };
@@ -21,6 +21,7 @@ enum Op {
     ArchiveNamed,
     Do(Toggle),
     Restore(bool),
+    Reopen,
 }
 
 fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
@@ -38,6 +39,7 @@ fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
         Op::Restore(takeover) => {
             restore(env, &targets, ClaimOpts { takeover })
         }
+        Op::Reopen => reopen(env, &targets, ClaimOpts::default()),
     }
 }
 
@@ -68,6 +70,8 @@ struct Case {
     want_todo: &'static str,
     want_done: Option<&'static str>,
     msgs: &'static [&'static str],
+    /// The refusal of the operation, which writes nothing.
+    err: Option<(Code, &'static str, &'static str)>,
     no_op: bool,
     renumbered: bool,
 }
@@ -84,17 +88,38 @@ const BASE: Case = Case {
     want_todo: "",
     want_done: None,
     msgs: &[],
+    err: None,
     no_op: false,
     renumbered: false,
 };
+
+/// A refused operation says `want` and writes nothing.
+fn check_refused(
+    case: &Case,
+    dir: &Dir,
+    env: &Env<'_>,
+    want: (Code, &str, &str),
+) {
+    let name = case.name;
+    let err = apply(env, case.op, case.refs).unwrap_err();
+    assert_eq!(parts(&err), want, "{name}");
+    if let Some(Field::Refs(refs)) = err.field("refs") {
+        assert!(refs.is_sorted_by_key(|r| r.nr), "{name}: refs");
+    }
+    assert_eq!(dir.todo(), case.todo, "{name}: todo");
+    assert_eq!(read_done(dir).as_deref(), case.done, "{name}: done");
+}
 
 fn check(case: &Case) {
     let mut dir = folder(case.todo, case.done);
     dir.config.auto_archive = case.auto;
     let mut env = dir.env();
     env.actor = Actor::named(case.agent).expect("actor");
-    let out = repeat(&env, case.op, case.refs, case.times);
     let name = case.name;
+    if let Some(want) = case.err {
+        return check_refused(case, &dir, &env, want);
+    }
+    let out = repeat(&env, case.op, case.refs, case.times);
     assert_eq!(dir.plain_todo(), case.want_todo, "{name}: todo");
     assert_eq!(read_done(&dir).as_deref(), case.want_done, "{name}: done");
     assert_eq!(out.messages(), said(case.msgs), "{name}: messages");
@@ -243,6 +268,70 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "a done task whose id a line that stays has is left",
+        todo: "x 2026-09-28 B id:k\nB id:k\nx 2026-09-27 C\n",
+        want_todo: "x 2026-09-28 B id:k\nB id:k\n",
+        want_done: Some("x 2026-09-27 C\n"),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "id:k is on 2 lines; left in todo.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "named: a task whose id a line that stays has refuses all",
+        todo: "x 2026-09-28 B id:k\nB id:k\nx 2026-09-27 C\n",
+        op: Op::ArchiveNamed,
+        refs: "1,3",
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 2", "")),
+        ..BASE
+    },
+    Case {
+        name: "named: over the copy of an interrupted move, the same bytes",
+        todo: "x 2026-09-28 B id:k\nB id:k\n",
+        done: Some("x 2026-09-28 B id:k\n"),
+        op: Op::ArchiveNamed,
+        refs: "1",
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 2", "")),
+        ..BASE
+    },
+    Case {
+        name: "named: the first of two ids is told, whichever has a copy",
+        todo: "x 2026-09-28 J id:j\nJ id:j\nx 2026-09-28 B id:k\nB id:k\n",
+        done: Some("x 2026-09-27 B id:k\n"),
+        op: Op::ArchiveNamed,
+        refs: "1,3",
+        err: Some((Code::Ambiguous, "id:j is on 2 lines, also on 2", "")),
+        ..BASE
+    },
+    Case {
+        name: "named: twins that all move leave none behind",
+        todo: "x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n",
+        done: Some("x 2026-09-28 B id:k\n"),
+        op: Op::ArchiveNamed,
+        refs: "1,2",
+        want_todo: "\n\n",
+        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        msgs: &[
+            "archived 2 tasks to done.txt",
+            "finished an interrupted move of done:1",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "a twin is left beside the copy of an interrupted move",
+        todo: "x 2026-09-28 B id:k\nB id:k\nx 2026-09-27 C\n",
+        done: Some("x 2026-09-28 B id:k\n"),
+        want_todo: "x 2026-09-28 B id:k\nB id:k\n",
+        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-27 C\n"),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "id:k is on 2 lines; left in todo.txt",
+        ],
+        ..BASE
+    },
+    Case {
         name: "21.8 dependent kept",
         todo: "A id:a\nx 2026-09-28 B dep:a\n",
         want_todo: "A id:a\n",
@@ -346,6 +435,34 @@ fn archive_with_nothing_to_do_writes_nothing() {
 }
 
 const DO_ROWS: &[Case] = &[
+    Case {
+        name: "auto-archive refuses to leave a line with the id behind",
+        todo: "B id:k\nB id:k\n",
+        op: Op::Do(Toggle::Config),
+        auto: true,
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 2", "")),
+        ..BASE
+    },
+    Case {
+        name: "auto-archive over the copy of an interrupted move, same bytes",
+        todo: "B id:k\nB id:k\n",
+        done: Some("x 2026-09-29 B id:k\n"),
+        op: Op::Do(Toggle::Config),
+        refs: "2",
+        auto: true,
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 1", "")),
+        ..BASE
+    },
+    Case {
+        name: "auto-archive over the copy of an interrupted move, other bytes",
+        todo: "B id:k\nB id:k\n",
+        done: Some("x 2026-09-28 B id:k\n"),
+        op: Op::Do(Toggle::Config),
+        refs: "2",
+        auto: true,
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 1", "")),
+        ..BASE
+    },
     Case {
         name: "21.10 auto archive",
         todo: "A\nB\nC\n",
@@ -493,6 +610,75 @@ fn do_with_archive_tasks_and_before() {
 }
 
 const RESTORE_ROWS: &[Case] = &[
+    Case {
+        name: "restore refuses to leave a line with the id behind",
+        todo: "A\n",
+        done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        refs: "done:1",
+        op: Op::Restore(false),
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
+        ..BASE
+    },
+    Case {
+        name: "reopen refuses to leave a line with the id behind",
+        todo: "A\n",
+        done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        refs: "done:2",
+        op: Op::Reopen,
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:1", "")),
+        ..BASE
+    },
+    Case {
+        name: "restore to the copy of an interrupted move, by its place",
+        todo: "A\nB id:k\n",
+        done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        refs: "done:2",
+        op: Op::Restore(false),
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:1", "")),
+        ..BASE
+    },
+    Case {
+        name: "reopen to the copy of an interrupted move, by its place",
+        todo: "A\nB id:k\n",
+        done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        refs: "done:1",
+        op: Op::Reopen,
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
+        ..BASE
+    },
+    Case {
+        name: "reopen of the copy of an interrupted move",
+        todo: "A\nB id:k\n",
+        done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        refs: "2",
+        op: Op::Reopen,
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
+        ..BASE
+    },
+    Case {
+        name: "reopen of the copy of an interrupted move, then of a twin",
+        todo: "A\nB id:k\n",
+        done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        refs: "2,done:2",
+        op: Op::Reopen,
+        want_todo: "A\nB id:k\nB id:k\n",
+        want_done: Some("\n\n"),
+        msgs: &[
+            "finished an interrupted move of 2",
+            "done:2 reopened as 3",
+            "id:k is on 2 lines of todo.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "reopen of the done copy of an interrupted move",
+        todo: "A\nx 2026-09-28 B id:k\n",
+        done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        refs: "2",
+        op: Op::Reopen,
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
+        ..BASE
+    },
     Case {
         name: "21.17 restore",
         todo: "A\n",
@@ -653,16 +839,11 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "one that ends on an id the done file has too names it by it",
+        name: "restore to a copy refuses to leave another task with the id",
         todo: "A\nFix id:k\n",
         done: Some("x 2026-09-28 Fix id:k\nx 2026-09-28 Other id:k\n"),
         refs: "done:1",
-        want_todo: "A\nFix id:k\n",
-        want_done: Some("\nx 2026-09-28 Other id:k\n"),
-        msgs: &[
-            "finished an interrupted move of id:k",
-            "id:k is in todo.txt and done.txt; using the todo.txt copy",
-        ],
+        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
         op: Op::Restore(false),
         ..BASE
     },
@@ -739,17 +920,15 @@ const RESTORE_ROWS: &[Case] = &[
     Case {
         name: "restore of a line that would read as done keeps the claim",
         done: Some(
-            "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n\
-             x 2026-09-28 Old id:k\n",
+            "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
         ),
         agent: "agent2",
         refs: "done:1",
         want_todo: "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
-        want_done: Some("\nx 2026-09-28 Old id:k\n"),
+        want_done: Some("\n"),
         msgs: &[
             "done:1 is back as 1, still done; back to agent1",
             "use lsty replace id:k, then lsty reopen id:k",
-            "id:k is in todo.txt and done.txt; using the todo.txt copy",
         ],
         op: Op::Restore(false),
         ..BASE
@@ -1090,16 +1269,17 @@ const CRASH_ROWS: &[CrashRow] = &[
     },
     CrashRow {
         name: "archive of an id another line carries",
-        todo: "x 2026-09-28 Fix id:k\nB id:k\n",
+        todo: "x 2026-09-28 Fix id:k\n",
+        done: Some("x 2026-09-27 B id:k\n"),
         after: (
-            "x 2026-09-28 Fix id:k\nB id:k\n",
-            Some("x 2026-09-28 Fix id:k\n"),
+            "x 2026-09-28 Fix id:k\n",
+            Some("x 2026-09-27 B id:k\nx 2026-09-28 Fix id:k\n"),
         ),
-        retry: ("B id:k\n", Some("x 2026-09-28 Fix id:k\n")),
+        retry: ("", Some("x 2026-09-27 B id:k\nx 2026-09-28 Fix id:k\n")),
         msgs: &[
             "archived 1 task to done.txt",
-            "finished an interrupted move of done:1",
-            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+            "finished an interrupted move of done:2",
+            "id:k is on 2 lines of done.txt",
         ],
         ..CRASH_BASE
     },

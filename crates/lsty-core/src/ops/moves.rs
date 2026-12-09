@@ -28,23 +28,31 @@ impl Tx {
 
     /// The first line of `source` that is a copy of the task `id` and that
     /// no other line has taken, now taken. A line without an id has no
-    /// copy, and nor has a line that only shares the id.
+    /// copy, and nor has a line that only shares the id. When yet
+    /// another line has the id, `check_ids` looks for it in the file the
+    /// move leaves.
     pub(super) fn copy_in(
         &mut self,
         source: Source,
         id: TaskId,
     ) -> Option<TaskId> {
-        let key = self.id_bytes(id)?;
-        let mine = self.snap.line(self.snap.task(id)?);
-        let found = self
-            .snap
-            .tasks_with_id(&key)
+        let task = self.snap.task(id)?;
+        let mine = self.snap.line(task);
+        let sharing = self.snap.tasks_with_id(self.snap.id_of(task)?);
+        let lines = sharing.len();
+        let found = sharing
             .filter(|task| task.source() == source)
             .filter(|task| self.snap.line(task).copy_of(mine))
             .map(Task::task_id)
-            .find(|id| !self.paired.contains(id))?;
-        self.paired.insert(found);
-        Some(found)
+            .find(|id| !self.paired.contains(id));
+        if let Some(copy) = found {
+            self.paired.extend([id, copy]);
+        }
+        if lines > 1 + usize::from(found.is_some()) {
+            self.crowded.push(id);
+            self.crowded.extend(found);
+        }
+        found
     }
 
     /// Makes `now` the line the operation is about in place of `old`.
