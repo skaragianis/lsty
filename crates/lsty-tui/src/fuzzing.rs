@@ -16,9 +16,14 @@ use lsty_core::{
 use tempfile::TempDir;
 
 mod claims;
+mod said;
 
 use claims::{
-    CLAIMS, Claim, Held, NOW_YOURS, Reopen, Stopped, back_to, claim_cut,
+    CLAIMS, Claim, Held, Link, NOW_YOURS, Reopen, Waits, back_to, claim_cut,
+};
+use said::{
+    MOVED_BACK, MOVED_TO, MOVES, REOPENED_AS, Went, after, archived_to,
+    archiving, clauses, deleted, moves, rows_moved,
 };
 
 pub use crate::field::fuzz::field_property;
@@ -27,7 +32,7 @@ use crate::{
     hints::dim,
     history::Again,
     insert::Draft,
-    messages::{STICKY, Tone},
+    messages::Tone,
     model::{Lost, Model},
     msg::Msg,
     press::{Answer, opens_field, repeats_over, writes_line},
@@ -331,7 +336,12 @@ impl Side {
         let written = self.named(&press, &before.0);
         let (now, said) = (shown(&self.model), said.unwrap_or_default());
         let lines = after(Some(said), "finished an interrupted move of ");
-        let named = lines_of(&lines, &now, said);
+        // A task named by its id is not followed: its twins are what is
+        // counted.
+        let named: Vec<_> = (lines.iter())
+            .filter(|n| !n.starts_with("id:"))
+            .map(|n| line_named(n, &now, &wrote, &name))
+            .collect();
         let finished = self.finished(&named, &before.0, &seen);
         let seen = [&seen, &finished[..]].concat();
         archived_as(&now, said, (&before.0, &wrote), &seen);
@@ -459,34 +469,7 @@ impl Side {
         let now = shown(&self.model);
         // A moved task is the same line at the row it moved to.
         let wrote = self.files();
-        let line = |files: &Files, (file, at): (usize, usize)| {
-            let mut lines = files[file].split(|b| *b == b'\n');
-            lines.nth(at).map(<[u8]>::to_vec)
-        };
-        // A task no row shows is named by its line of the file as the key
-        // read it: no row of the list, as another writer moved them, has it.
-        let read: HashMap<_, _> = press
-            .was
-            .iter()
-            .flat_map(|(n, at)| {
-                self.follow(*at).into_iter().map(|at| (*n, at))
-            })
-            .collect();
-        for (from, to) in moves(said) {
-            let unshown = from.starts_with("line ");
-            let rows = if unshown { &read } else { press.was };
-            let from = lines_of(&[from], rows, name);
-            let to = lines_of(&[to], &now, name)[0];
-            // Another writer may have moved the line of a row, not one read.
-            let walked = |at| if unshown { vec![at] } else { self.follow(at) };
-            let moved = from.into_iter().flat_map(walked);
-            let moved: Vec<_> = moved.map(|at| line(before, at)).collect();
-            assert!(
-                moved.is_empty() || moved.contains(&line(&wrote, to)),
-                "moved to a row of another line: {name}"
-            );
-        }
-        reopened_as(press, &now, &read);
+        self.moved(press, (before, &wrote), &now);
         if body.is_some() {
             return Vec::new();
         }
@@ -494,24 +477,96 @@ impl Side {
         let places = named_places(said, false);
         let from = places.iter().filter(|p| p.2 == At::Before);
         earlier.extend(from.map(|p| p.0.to_string()));
-        let gone = lines_of(&earlier, press.was, name);
+        let gone: Vec<_> = earlier
+            .iter()
+            .map(|n| self.stood(press, before, n))
+            .collect();
+        let acted = |to: &Vec<_>| {
+            to.is_empty() || to.iter().any(|l| press.seen.contains(l))
+        };
         assert!(
-            press.seen.is_empty()
-                || gone.iter().all(|&at| self.acted(press.seen, at, false)),
+            press.seen.is_empty() || gone.iter().all(acted),
             "named a row the key did not act on: {name}"
         );
-        let dependents = ["unblocked ", "relinked "]
-            .map(|word| lines_of(&after(Some(said), word), &now, name))
-            .concat();
+        let dependents =
+            ["unblocked ", "relinked "].map(|word| after(Some(said), word));
+        let dependents = dependents.concat().into_iter();
+        let all = dependents
+            .map(|n| (line_named(&n, &now, &wrote, name), Same::Deps));
+        let stops: Vec<_> = clauses(said).filter_map(Waits::of).collect();
+        for s in &stops {
+            waits_on(&wrote, &now, name, s);
+        }
         // A dependent stopped, named by its place now, loses its claim.
-        let all = dependents.into_iter().map(|at| (at, Same::Deps));
-        let stopped = said.split("; ").filter_map(Stopped::of);
-        let stopped = stopped.flat_map(|s| {
-            let cut = Same::Cut(s.holder);
-            let lines = lines_of(&[s.task], &now, name);
-            lines.into_iter().map(move |at| (at, cut.clone()))
+        let cut = stops.into_iter().filter(|s| s.link == Link::Stopped);
+        let cut = cut.map(|s| {
+            (line_named(&s.task, &now, &wrote, name), Same::Cut(s.holder))
         });
-        all.chain(stopped).collect()
+        all.chain(cut).collect()
+    }
+
+    /// A task a message says moved or was reopened is the same line at the
+    /// row it went to (`held_as`), and a reopened one a line the key wrote.
+    /// An undo names a reopened task the other way: the row it left is of the
+    /// list now, the one it went back to of the list before. No two tasks of
+    /// a write went to one line.
+    fn moved(
+        &self,
+        press: &Press<'_>,
+        (before, wrote): (&Files, &Files),
+        now: &Rows,
+    ) {
+        let (said, name) = (press.said.unwrap_or_default(), press.name);
+        let undo = press.way == Some(Action::Undo);
+        let mut went = Vec::new();
+        for (from, to, how) in moves(said) {
+            let reopened = how != Went::Moved;
+            let flip = reopened && undo;
+            let (was, here) = if flip { (to, from) } else { (from, to) };
+            assert!(!reopened || !here.starts_with("id:"), "{here}: {name}");
+            let moved = self.stood(press, before, &was);
+            let here = line_named(&here, now, wrote, name);
+            let line = line_at(wrote, here);
+            let held = |&at| held_as(how, flip, line_at(before, at), line);
+            assert!(
+                moved.is_empty() || moved.iter().any(held),
+                "moved to a row of another line: {name}"
+            );
+            assert!(
+                !reopened || touched(before, wrote, here),
+                "reopened a line the key did not write: {name}"
+            );
+            went.push(here);
+        }
+        let archived = archived_to(said).into_iter();
+        went.extend(archived.map(|n| line_named(&n, now, wrote, name)));
+        let tasks = went.len();
+        went.sort_unstable();
+        went.dedup();
+        assert_eq!(went.len(), tasks, "two tasks went to one line: {name}");
+    }
+
+    /// The lines on disk the task `n` stood on before the key: the line of a
+    /// row of the list before it, followed (`follow`), or for a task no row
+    /// shows, a line of the file as the key read it (`before`) that no row,
+    /// followed, stands on.
+    fn stood(
+        &self,
+        press: &Press<'_>,
+        before: &Files,
+        n: &str,
+    ) -> Vec<(usize, usize)> {
+        if !unshown(n) {
+            return self.follow(line_named(n, press.was, before, press.name));
+        }
+        let read: Rows = press
+            .was
+            .iter()
+            .flat_map(|(r, at)| {
+                self.follow(*at).into_iter().map(|at| (*r, at))
+            })
+            .collect();
+        vec![line_named(n, &read, before, press.name)]
     }
 
     /// Every task a message names by its place (see `named_places`) is a
@@ -539,7 +594,7 @@ impl Side {
         let undo = press.way == Some(Action::Undo);
         // `named` checks the line of a task that moved from a row to
         // another; one that stayed on its row changed like any other.
-        let moved: Vec<String> = moves(body)
+        let moved: Vec<String> = rows_moved(body)
             .into_iter()
             .filter(|m| m.0 != m.1)
             .flat_map(|m| [m.0, m.1])
@@ -603,7 +658,7 @@ impl Side {
         now: &HashMap<usize, (usize, usize)>,
         body: &str,
     ) {
-        let mut notes = body.split("; ").peekable();
+        let mut notes = clauses(body).peekable();
         while let Some(note) = notes.next() {
             assert!(
                 note != NOW_YOURS,
@@ -642,11 +697,10 @@ impl Side {
             return;
         }
         let held = if let Some(from) = reopen.stopped {
-            let at = line_of(from, press.was).map(|at| self.follow(at));
-            let [at] = at.as_deref().unwrap_or_default() else {
+            let [at] = self.stood(press, files.0, from)[..] else {
                 return;
             };
-            Some(Held::at(files.0, *at).reopened())
+            Some(Held::at(files.0, at).reopened())
         } else {
             line_of(reopen.now, now).map(|at| Held::at(files.1, at))
         };
@@ -713,7 +767,7 @@ impl Side {
             || !claim.gone && at.is_some_and(|at| press.seen.contains(&at))
             || was.is_some_and(|&at| self.acted(press.seen, at, false))
             || claim.row.is_some_and(|r| {
-                moves(body).iter().any(|m| m.1 == r.to_string())
+                rows_moved(body).iter().any(|m| m.1 == r.to_string())
             })
     }
 
@@ -1059,72 +1113,100 @@ fn line_of(
     }
 }
 
-/// The lines of `rows` that the names in a message are the places of; a
+/// Whether the name `n` is of a task no row shows (`line N`, `done:N`,
+/// `id:`): of a line of the file as the key read it, not of a row.
+fn unshown(n: &str) -> bool {
+    n.parse::<usize>().is_err()
+}
+
+/// The line of `rows` that the name `n` in a message is the place of; a
 /// place that is no row fails. A task with no row is named by its line
 /// (`line N`, `done:N`), which no row may show: a row is named by its place.
-/// Only a task named by its `id:` has no line here; any other name fails.
-fn lines_of(
-    names: &[String],
+/// A task named by its `id:` is the line of `files` that holds it (`with_id`);
+/// any other name fails.
+fn line_named(
+    n: &str,
     rows: &HashMap<usize, (usize, usize)>,
+    files: &Files,
     name: &str,
-) -> Vec<(usize, usize)> {
-    let lines = names.iter().filter_map(|n| {
-        let at = line_of(n, rows);
-        match at {
-            None => assert!(n.starts_with("id:"), "no row {n}: {name}"),
-            Some(at) if n.parse::<usize>().is_err() => {
-                assert!(
-                    !rows.values().any(|r| *r == at),
-                    "{n} is a row: {name}"
-                );
-            }
-            Some(_) => {}
-        }
-        at
-    });
-    lines.collect()
+) -> (usize, usize) {
+    let Some(at) = line_of(n, rows) else {
+        let id = n.strip_prefix("id:");
+        assert!(id.is_some(), "no row {n}: {name}");
+        let at = id.and_then(|id| with_id(files, id, name));
+        assert!(at.is_some(), "no line holds {n}: {name}");
+        return at.unwrap_or_default();
+    };
+    if unshown(n) {
+        assert!(!rows.values().any(|r| *r == at), "{n} is a row: {name}");
+    }
+    at
 }
 
-/// The task a press reopened (`N reopened as M`) is named by a row of the
-/// list `now`, but an undo names it as the key read it: a row of the list
-/// before, or a line of the file (`read`).
-fn reopened_as(press: &Press<'_>, now: &Rows, read: &Rows) {
-    for n in REOPENED_AS.iter().flat_map(|w| after(press.said, w)) {
-        let rows = match (press.way, n.starts_with("line ")) {
-            (Some(Action::Undo), false) => press.was,
-            (Some(Action::Undo), true) => read,
-            _ => now,
-        };
-        lines_of(&[n], rows, press.name);
+/// The line of `files` that holds the task `id`, as the list names it: the
+/// todo file's before the done file's. An id that two lines of a file hold
+/// names no task, and fails.
+fn with_id(files: &Files, id: &str, name: &str) -> Option<(usize, usize)> {
+    let held = |l: &[u8]| Line::parse(l).tags().id == Some(id.as_bytes());
+    // Each file is read whole, so that a twin in the done file fails too.
+    let lines: Vec<_> = files
+        .iter()
+        .map(|text| {
+            let lines = text.split(|b| *b == b'\n').enumerate();
+            let mut at = lines.filter(|(_, l)| held(l)).map(|(at, _)| at);
+            let first = at.next();
+            assert!(at.next().is_none(), "id:{id} is on two lines: {name}");
+            first
+        })
+        .collect();
+    (0..).zip(lines).find_map(|(f, at)| Some((f, at?)))
+}
+
+/// The line `(file, at)` of `files`, when it has one.
+fn line_at(files: &Files, (file, at): (usize, usize)) -> Option<&[u8]> {
+    files[file].split(|b| *b == b'\n').nth(at)
+}
+
+/// Whether `then` and `now` are the same task: the same bytes, for one back
+/// still done of a done line whose own text reads as done too, or for a
+/// reopening the same words, `then` done and `now` open (the other way for
+/// an undo, `back`).
+fn held_as(
+    how: Went,
+    back: bool,
+    then: Option<&[u8]>,
+    now: Option<&[u8]>,
+) -> bool {
+    let same = then == now;
+    let [then, now] = [then, now].map(|l| l.map(Line::parse));
+    let done = |l: &Option<Line>| l.as_ref().is_some_and(Line::is_done);
+    let text = |l: &Option<Line>| l.as_ref().map(Line::text);
+    let own = |l: Line| Line::parse(l.description()).is_done();
+    match how {
+        Went::Moved => return same,
+        Went::StillDone => return same && done(&now) && now.is_some_and(own),
+        Went::Reopened => {}
+    }
+    text(&then) == text(&now) && done(&then) != back && done(&now) == back
+}
+
+/// A task a clause says waits for others has a `dep:` on each of them on its
+/// line after the write, one it says no longer waits has none; they are named
+/// by a row of the list shown now or by their `id:`.
+fn waits_on(wrote: &Files, now: &Rows, name: &str, said: &Waits) {
+    let id = |w: &String| match w.strip_prefix("id:") {
+        Some(id) => Some(id.as_bytes().to_vec()),
+        None => line_at(wrote, line_named(w, now, wrote, name))
+            .and_then(|l| Line::parse(l).tags().id.map(<[u8]>::to_vec)),
+    };
+    let at = line_named(&said.task, now, wrote, name);
+    let line = Line::parse(line_at(wrote, at).unwrap_or_default());
+    let deps = line.tags().deps;
+    for w in &said.names {
+        let dep = id(w).is_some_and(|id| deps.contains(&&id[..]));
+        assert_eq!(dep, said.link != Link::No, "{w} and {at:?}: {name}");
     }
 }
-
-/// The names a message gives after `word`, up to the next `;` or what
-/// follows the row of a task that came back still done.
-fn after<'a>(message: Option<&'a str>, word: &str) -> Vec<String> {
-    let said = message.unwrap_or_default().split(word).skip(1);
-    let clause = |s: &'a str| {
-        let s = s.split(';').next().unwrap_or_default();
-        s.trim_end_matches(STILL_DONE).split(", ")
-    };
-    let names = said.flat_map(clause);
-    names.map(|n| n.trim().to_owned()).collect()
-}
-
-/// The words of the clauses that name a row before and a row after the
-/// write: a task moved to a row, moved back from one, or reopened as one.
-const MOVES: [&str; 4] =
-    [MOVED_TO, MOVED_BACK, REOPENED_AS[0], REOPENED_AS[1]];
-
-const MOVED_TO: &str = " moved to ";
-const MOVED_BACK: &str = " moved back from ";
-/// What says a task left the done file: reopened, or back still done.
-const REOPENED_AS: [&str; 2] = [" reopened as ", " is back as "];
-/// What follows the row of a task that came back still done.
-const STILL_DONE: &str = ", still done";
-/// The clause of a task a write archived: the task is named by its place
-/// before the key, and is a row of the list no more.
-const ARCHIVED_TO: &str = "archived to ";
 
 /// What a clause says of a task it names: changed, already as asked, or
 /// left alone by a paste (`changed since`).
@@ -1186,10 +1268,10 @@ fn turned(c: &str, archived: bool) -> bool {
             .any(|w| c.ends_with(w))
 }
 
-/// The task `archived to done.txt as N` names (its row, or `done:N`; not its
-/// `id:`) is on a line of the done file the key wrote on: one not as it was
-/// in `files` (before, after), or a line `seen` (a finished move may write
-/// the same bytes over its copy).
+/// The task `archived to done.txt as N` names (its row, or `done:N`; never
+/// its `id:`) is on a line of the done file the key wrote on: one not as it
+/// was in `files` (before, after), or a line `seen` (a finished move may
+/// write the same bytes over its copy).
 fn archived_as(
     now: &Rows,
     said: &str,
@@ -1197,14 +1279,13 @@ fn archived_as(
     seen: &[(usize, usize)],
 ) {
     let wrote_on = |at| touched(files.0, files.1, at) || seen.contains(&at);
-    let clauses = said.split(STICKY).next().unwrap_or(said).split(';');
-    for clause in clauses.filter(|c| c.contains(ARCHIVED_TO)) {
-        for at in lines_of(&after(Some(clause), " as "), now, said) {
-            assert!(
-                at.0 == 1 && wrote_on(at),
-                "{at:?} is not the line the key archived to: {said}"
-            );
-        }
+    for name in archived_to(said) {
+        assert!(!name.starts_with("id:"), "archived as {name}: {said}");
+        let at = line_named(&name, now, files.1, said);
+        assert!(
+            at.0 == 1 && wrote_on(at),
+            "{at:?} is not the line the key archived to: {said}"
+        );
     }
 }
 
@@ -1216,13 +1297,12 @@ fn archived_as(
 /// them, but an `undo` turns the rows of a delete, a move and a reopening
 /// round, the list before for the list after.
 fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
-    let body = body.split(STICKY).next().unwrap_or(body);
     let clause = |(c, archived): (&str, bool)| {
         // `claims_held` checks a note of a claim.
         if CLAIMS.iter().any(|w| c.contains(w)) {
             return Vec::new();
         }
-        let words: Vec<_> = c.trim().split([' ', ',']).collect();
+        let words: Vec<_> = c.split([' ', ',']).collect();
         let skip = usize::from(words[0] == "task");
         let verb = words.get(skip + 1).copied();
         let counted = verb.is_some_and(|n| ["task", "tasks"].contains(&n));
@@ -1261,77 +1341,21 @@ fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
         named.extend(first.map(|n| (n, said, own)));
         named
     };
-    let clauses: Vec<_> = body.split(';').collect();
-    // A task is archived when the clause after its own says so.
-    let next = clauses.iter().skip(1).map(|c| c.contains(ARCHIVED_TO));
-    let archived = next.chain([false]);
-    clauses
-        .iter()
-        .copied()
-        .zip(archived)
-        .flat_map(clause)
-        .collect()
+    archiving(body).flat_map(clause).collect()
 }
 
 /// Whether the line `at` (a file and a line) is not as it was: another text
 /// there, or a twin of it added or taken out elsewhere.
 fn touched(before: &Files, after: &Files, (file, at): (usize, usize)) -> bool {
     let line = |text: &Files| {
-        let lines = || text[file].split(|b| *b == b'\n');
-        let this = lines().nth(at);
-        let twins = lines().filter(|l| Some(l) == this.as_ref()).count();
-        (this.map(<[u8]>::to_vec), twins)
+        let this = line_at(text, (file, at));
+        let lines = text[file].split(|b| *b == b'\n');
+        (
+            this.map(<[u8]>::to_vec),
+            lines.filter(|l| Some(*l) == this).count(),
+        )
     };
     line(before) != line(after)
-}
-
-/// The places each task of a message says it moved from and to, as it names
-/// them: `2 moved to 4`, `4 moved back from 2` (to 4), `line 1 moved to 1`;
-/// `2 moved` and `2 moved back` leave it on its row.
-fn moves(message: &str) -> Vec<(String, String)> {
-    let parts = message.split(STICKY).next().unwrap_or(message).split(';');
-    // A name is a word, `line N` kept as one (`line:N`) while the part is
-    // read; `lines_of` places it. `2 tasks moved` is a count.
-    let place = |word: &str| word.replace("line:", "line ");
-    let said = |part: &str| {
-        let part = part.replace("line ", "line:");
-        let (n, rest) = part.trim().split_once(" moved")?;
-        let n = n.split_whitespace().last()?;
-        let n = (!n.starts_with("task")).then(|| place(n))?;
-        let row = |t: &str| t.split_whitespace().next().map(place);
-        match rest {
-            "" | " back" => Some((n.clone(), n)),
-            _ => match rest.strip_prefix(" to ") {
-                Some(to) => Some((n, row(to)?)),
-                None => Some((row(rest.strip_prefix(" back from ")?)?, n)),
-            },
-        }
-    };
-    parts.filter_map(said).collect()
-}
-
-/// The names of the tasks a message says it archived: the clause that says
-/// `N done: ` or `N won't do: ` and is followed by one that says where it
-/// went.
-fn archived(message: &str) -> Vec<String> {
-    let parts: Vec<_> = message.split(';').map(str::trim).collect();
-    let next = parts.iter().skip(1).map(|p| p.starts_with(ARCHIVED_TO));
-    let said = |p: &str| {
-        let ends = [" done: ", " won't do: "];
-        ends.iter()
-            .find_map(|e| p.split_once(e))
-            .map(|(n, _)| n.to_owned())
-    };
-    let before = parts.iter().zip(next).filter(|(_, n)| *n);
-    before.filter_map(|(p, _)| said(p)).collect()
-}
-
-/// The names of the parts of a message that say `N deleted`.
-fn deleted(message: Option<&str>) -> Vec<String> {
-    let parts = message.unwrap_or_default().split(';');
-    parts
-        .filter_map(|p| Some(p.trim().strip_suffix(" deleted")?.to_owned()))
-        .collect()
 }
 
 /// A `:` command on one task, the byte after `op` picking the row: `do` or
