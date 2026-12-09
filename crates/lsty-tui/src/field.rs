@@ -168,8 +168,8 @@ impl Field {
 
     /// A field that holds `text` with the read-only byte ranges `ro`, the
     /// floor and the cursor at the first places at or after the bytes
-    /// `floor` and `cursor`. The clusters that a range of `ro` reaches
-    /// into are one token.
+    /// `floor` and `cursor`. The clusters that share a byte with a range of
+    /// `ro` are one token.
     pub(crate) fn locked(
         text: &str,
         ro: &[Range<usize>],
@@ -181,7 +181,10 @@ impl Field {
         let mut held = None;
         for (at, g) in text.grapheme_indices(true) {
             let end = at + g.len();
-            let hit = ro.iter().rfind(|r| r.start < end && at < r.end);
+            let hit = ro
+                .iter()
+                .filter(|r| r.start.max(at) < r.end.min(end))
+                .max_by_key(|r| r.end);
             let token = match (hit, held, pieces.last_mut()) {
                 (None, ..) => {
                     held = None;

@@ -1254,6 +1254,16 @@ fn a_backspace_next_to_a_token_keeps_its_place() {
     let mut field = Field::locked(text, &[0..1, 4..6], 0, 4);
     field.typed(Stroke::named(Named::Bs));
     assert_eq!((field.text(), tokens(&field)), (text, vec![0..1, 4..6]));
+    // An empty range locks nothing: both Backspaces cut.
+    let mut field = Field::locked("a\u{301}", &one(1, 1), 0, 3);
+    field.typed(Stroke::named(Named::Bs));
+    field.typed(Stroke::named(Named::Bs));
+    assert_eq!(field.text(), "");
+    // Ranges out of order and overlapping are one token.
+    let mut field = Field::locked("abcdef", &[2..6, 0..4], 0, 4);
+    assert_eq!(tokens(&field), one(0, 6));
+    field.typed(Stroke::char('X'));
+    assert_eq!(field.text(), "abcdef X");
 }
 
 #[test]
