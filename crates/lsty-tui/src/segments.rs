@@ -51,14 +51,21 @@ pub(crate) fn line_field(text: &str, at: usize) -> Field {
     Field::locked(text, &seg.ro, seg.floor, at)
 }
 
-/// The field of `text` with the cursor at its end, before the `id:` that
-/// ends it, as `append` puts text. A cluster that joined the gap, as a
-/// mark that precedes it does, stays after the cursor with the gap.
+/// Where each cluster of `text` starts, and then where it ends, in
+/// bytes.
+pub(crate) fn cluster_edges(text: &str) -> Vec<usize> {
+    let starts = text.grapheme_indices(true).map(|(b, _)| b);
+    starts.chain([text.len()]).collect()
+}
+
+/// The field of `text` with the cursor at the end of its text, before
+/// the gap and the `id:` that end it, and never before the head. Where
+/// `append` would put text inside a cluster, as after a mark that
+/// precedes the gap, the cursor goes before that cluster instead.
 pub(crate) fn at_end(text: &str) -> Field {
-    let end = Line::parse(text).text_end();
-    let edges = text.grapheme_indices(true).map(|(at, _)| at);
-    let edges = edges.chain([text.len()]);
-    line_field(text, edges.take_while(|&at| at <= end).last().unwrap_or(0))
+    let end = Line::parse(text).append_at();
+    let edges = cluster_edges(text);
+    line_field(text, edges.into_iter().rfind(|&at| at <= end).unwrap_or(0))
 }
 
 /// The field of `text` with the cursor at the start of its description.

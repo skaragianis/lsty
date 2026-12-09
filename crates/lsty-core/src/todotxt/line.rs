@@ -230,13 +230,15 @@ impl Line {
         !super::trim(self.description()).is_empty()
     }
 
-    /// The byte offset where the text ends: before the spaces and the
-    /// `id:` that end the line, or at its end when no id ends it.
-    pub fn text_end(&self) -> usize {
+    /// The byte offset where text is appended: before the spaces and the
+    /// `id:` that end the line, or at its end when no id ends it. A line
+    /// that is only an id keeps what stands before it.
+    pub fn append_at(&self) -> usize {
         let id = self.tokens().last().filter(|t| t.is_tag(b"id"));
         let Some(t) = id else { return self.raw.len() };
         let head = self.raw.get(..t.start).unwrap_or_default();
-        head.iter().rposition(|b| !is_gap(*b)).map_or(0, |i| i + 1)
+        let end = head.iter().rposition(|b| !is_gap(*b)).map_or(0, |i| i + 1);
+        end.max(self.tokens.get(0).map_or(0, |t| t.start))
     }
 
     /// Whether the line carries the tag `wontdo:true`, which means won't
@@ -348,8 +350,7 @@ impl Line {
     /// The raw line with `text` spliced in at its end, or before the
     /// spaces and `id:` that end it when `before_id` (the id then stays
     /// last and keeps the gap the line has before it), after one space
-    /// when `spaced` and something precedes it. A line that is only an
-    /// id keeps what stands before it.
+    /// when `spaced` and something precedes it.
     pub(crate) fn splice(
         &self,
         text: &[u8],
@@ -358,7 +359,7 @@ impl Line {
     ) -> Vec<u8> {
         let first = self.tokens.get(0).map_or(0, |t| t.start);
         let at = if before_id {
-            self.text_end().max(first)
+            self.append_at()
         } else {
             self.raw.len()
         };

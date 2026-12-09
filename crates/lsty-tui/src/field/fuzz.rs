@@ -21,7 +21,7 @@ use crate::{
     line::after_range,
     prompt::Completion,
     search::alternative,
-    segments::{Segments, line_field},
+    segments::{Segments, cluster_edges, line_field},
     text::{ELLIPSIS, Span, cut, ending, fit, head, prefix, suffix, width_of},
 };
 
@@ -657,13 +657,6 @@ fn clusters<'a>(field: &'a Field, layout: &Layout) -> Vec<Cluster<'a>> {
             }
         })
         .collect()
-}
-
-/// Where each cluster of `text` starts, and then where it ends, in
-/// bytes.
-pub(super) fn cluster_edges(text: &str) -> Vec<usize> {
-    let starts = text.grapheme_indices(true).map(|(b, _)| b);
-    starts.chain([text.len()]).collect()
 }
 
 /// The read-only tokens of `field`, as ranges of bytes.

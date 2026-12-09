@@ -12,10 +12,10 @@ use lsty_scripttest::holds;
 
 use super::{
     Field, Stop,
-    fuzz::{cluster_edges, field_property, tokens},
+    fuzz::{field_property, tokens},
 };
 use crate::{
-    segments::{Segments, cleared, line_field},
+    segments::{Segments, cleared, cluster_edges, line_field},
     wrap::Cell,
 };
 
