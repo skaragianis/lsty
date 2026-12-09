@@ -13,7 +13,6 @@ use lsty_core::{
     keys::{Action, Matcher, Mode, Outcome, parse_keys},
     todotxt::{Line, TokenView},
 };
-use ratatui::layout::Position;
 use tempfile::TempDir;
 
 mod claims;
@@ -30,7 +29,7 @@ use crate::{
     insert::Draft,
     messages::{STICKY, Tone},
     model::{Lost, Model},
-    msg::{Gesture, Mouse, Msg},
+    msg::Msg,
     press::{Answer, opens_field, repeats_over, writes_line},
     rows::Row,
     test_util::{
@@ -165,8 +164,7 @@ const COLON: std::ops::RangeInclusive<u8> = 0xD1..=0xD6;
 /// It and `DAY` are none of the bytes the other seeds hold.
 const MINUTE: u8 = 0xB0;
 
-/// The step byte for the clock a day later, and a turn of the wheel that
-/// finds the day.
+/// The step byte for the clock a day later. The next key finds the day.
 const DAY: u8 = 0xB1;
 
 /// A step byte in this range is a rewrite as one at `REWRITE` is, but the
@@ -274,7 +272,7 @@ impl Side {
     }
 
     /// Presses `key` and checks it against its hint: a dim key changes
-    /// nothing but its message (see [`Side::kept`]); a lit one that writes
+    /// nothing but its message (see [`Side::dim_kept`]); a lit one that writes
     /// tasks either writes, or writes nothing and says why as an alert; and
     /// a key writes only on the lines the person saw (see [`Side::seen`]).
     /// A key its mode reads as two, one that acts or is dropped before its
@@ -306,6 +304,7 @@ impl Side {
         let seen = self.seen(key);
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let before = self.kept();
+        let day = self.model.day_behind().is_some();
         // The strokes before the last wait for it, and, like any key, let go
         // of the sticky tasks: a message names the rows left after them.
         let at = last_stroke(key).unwrap_or(0);
@@ -342,14 +341,7 @@ impl Side {
         );
         match asked {
             Some((_, answer)) if dim(answer) => {
-                let mut kept = self.kept();
-                // Like any key, a dim one lets go of the sticky tasks as the
-                // timer would: the focus then leaves a panel that has
-                // nothing to show for the list.
-                let let_go = sticky && !m.rows.iter().any(|r| r.sticky);
-                if let_go && kept.6 == Mode::Normal {
-                    kept.6 = before.6;
-                }
+                let kept = self.dim_kept(&before, sticky, day);
                 assert_eq!(kept, before, "dim {name}");
             }
             Some(_) if writes && !self.typing() => {
@@ -749,9 +741,28 @@ impl Side {
         matches!(self.model.keys_to(), Keys::Field | Keys::Line)
     }
 
-    /// What a dim key keeps: the files, the list it holds, the undo steps,
-    /// whether the window of `t` is open, the selection, what `.` repeats
-    /// and the mode.
+    /// What a dim key kept, less what the timer or the day changes. `before`
+    /// is what it kept before the key, `sticky` whether a row was sticky
+    /// then, and `day` whether the key was the first of a new day.
+    fn dim_kept(&self, before: &Kept, sticky: bool, day: bool) -> Kept {
+        let mut kept = self.kept();
+        // Like any key, a dim one lets go of the sticky tasks as the
+        // timer would: the focus then leaves a panel that has
+        // nothing to show for the list.
+        let let_go = sticky && !self.model.rows.iter().any(|r| r.sticky);
+        if let_go && kept.6 == Mode::Normal {
+            kept.6 = before.6;
+        }
+        // The first key of a new day derives the list again: only
+        // the serial may move, not the files, rows, mode or cursor.
+        if day {
+            kept.1 = before.1;
+        }
+        kept
+    }
+
+    /// The files, the list held, the undo steps, whether the window of `t`
+    /// is open, the selection, what `.` repeats and the mode.
     fn kept(&self) -> Kept {
         let m = &self.model;
         (
@@ -962,16 +973,6 @@ fn behind(
 fn minute(model: &mut Model) {
     let msg = load_of(model.update(Msg::Minute)).read();
     model.update(msg);
-}
-
-/// A turn of the wheel: an input that is no key, so no hint checks it, and
-/// that finds the new day as any input does. It turns on the status line,
-/// which scrolls nothing; an open popup scrolls, as it does wherever the
-/// wheel turns.
-fn wheel(model: &mut Model) {
-    let at = Position::new(0, model.height - 1);
-    let (gesture, shift) = (Gesture::Wheel { up: false }, false);
-    model.update(Msg::Mouse(Mouse { gesture, at, shift }));
 }
 
 /// Whether a press kept every line of `before` but the `seen` ones (a file
@@ -1483,7 +1484,6 @@ fn step(
         trail.push("day".to_owned());
         let day = SignedDuration::from_hours(24);
         side.clock.set(side.clock.get() + day);
-        side.reading(None, wheel, trail);
     } else if !side.list() {
         key_step(side, op, trail);
     } else if COLON.contains(&op) {
