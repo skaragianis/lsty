@@ -44,7 +44,9 @@ impl Last {
 }
 
 /// The lines of a selection, from the anchor to the cursor, each as the
-/// line its task is found on after a reading; none when it is gone.
+/// line its task is found on after a reading; none when it is gone. One
+/// that holds no line ends the selection.
+#[derive(Default)]
 pub(crate) struct Selected(Vec<Option<Place>>);
 
 impl Selected {
@@ -168,11 +170,14 @@ impl Model {
     }
 
     /// Ends a loss of the keys typed with them, unless what holds them (a
-    /// selection, an open command line) knows its lines.
+    /// selection, an open command line) knows its lines. The loss of a
+    /// selection a reading ended stays as what was seen.
     pub(crate) fn end_lost_keys(&mut self) {
         let held = self.line.is_some() || self.visual.is_some();
-        if self.lost == Lost::Keys && !held {
-            self.lost = Lost::None;
+        match self.lost {
+            Lost::Keys(..) if !held => self.lost = Lost::None,
+            Lost::Selection => self.lost = Lost::Seen,
+            Lost::None | Lost::Keys(..) | Lost::Seen => {}
         }
     }
 
@@ -218,7 +223,7 @@ impl Model {
     /// for in NORMAL mode.
     pub(crate) fn rows_of(&self, count: usize) -> &[Row] {
         self.selected_rows().map_or_else(
-            || self.picked_rows(count),
+            || self.picked(count).1,
             |(lo, hi)| self.rows_between(lo, hi),
         )
     }
@@ -290,28 +295,44 @@ impl Model {
         })
     }
 
+    /// The rows of those of `lines` that are still shown, when they stand
+    /// in one run: none when no line is shown, or when a task they never
+    /// held stands between them. A selection and the count of an opener
+    /// typed before a reading both narrow so.
+    pub(crate) fn run_of(
+        &self,
+        lines: impl IntoIterator<Item = Place>,
+    ) -> Option<Vec<usize>> {
+        let row_of = self.row_index();
+        let shown: Vec<usize> = lines
+            .into_iter()
+            .filter_map(|at| row_of.get(&at).copied())
+            .collect();
+        run_ends(&shown).map(|_| shown)
+    }
+
     /// Puts a selection back after a reading, on the tasks of it that are
     /// still shown: an end whose task left moves inward to the nearest
     /// one that is. It ends when none is left, or when a task it never
     /// held stands between them (an insert, or a selected task moved
     /// away), so the selection never grows; `gv` then has nothing to
-    /// select, and the next key that writes says the list changed. The
-    /// cursor goes to the end on the side where its task now lies from
-    /// the anchor's, so after a reorder among the selected tasks it may
-    /// land on another selected task.
+    /// select, and the next key that writes (not `y`, which copies the row
+    /// drawn) says the list changed. The cursor goes to the end on the
+    /// side where its task now lies from the anchor's, so after a reorder
+    /// among the selected tasks it may land on another selected task.
     pub(crate) fn resume(&mut self, ends: Option<Selected>) {
         let Some(Selected(lines)) = ends else {
             return;
         };
-        let row_of = self.row_index();
-        let shown: Vec<usize> = lines
-            .into_iter()
-            .filter_map(|at| row_of.get(&at?).copied())
-            .collect();
-        let Some((anchor, cursor)) = run_ends(&shown) else {
+        let shown = self.run_of(lines.into_iter().flatten());
+        let Some((anchor, cursor)) = shown.as_deref().and_then(run_ends)
+        else {
             self.visual = None;
             self.last_visual = None;
-            self.lost = Lost::Seen;
+            // An open prompt says what became of its own tasks.
+            if self.prompt().is_none() {
+                self.lost = Lost::Selection;
+            }
             return;
         };
         self.cursor = cursor;

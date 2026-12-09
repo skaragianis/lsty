@@ -369,7 +369,7 @@ impl Model {
         );
         self.note_reading(&old, clock, wrote.is_some());
         self.remap_places(&moves);
-        self.land_prompt(&old);
+        self.land_prompt(&moves);
         self.remap_drafts(&moves);
         if let Some(w) = wrote {
             self.stick(&moves.remap, w.touched);
@@ -408,11 +408,11 @@ impl Model {
             Some(_) => self.follow(aim, offset),
             None => self.stay_on_row(),
         }
-        let at = |row: usize| moves.follow(old_rows.get(row)?.place());
-        self.resume(ends.map(|rows| Selected::of(rows, at)));
-        self.check_typed(typed.filter(|_| moves.outside()), |at| {
-            moves.kept(at)
-        });
+        let ends =
+            ends.map(|ends| self.selection_after(ends, &old_rows, &moves));
+        self.resume(ends);
+        let typed = typed.filter(|_| moves.outside());
+        self.check_typed(typed, Some(&moves));
         if wrote.is_some() {
             // The person sees the list their own write left.
             self.lost = Lost::None;
@@ -496,26 +496,77 @@ impl Model {
     }
 
     /// Notes that the keys typed, or the selection, are no longer about
-    /// the same lines. They stay, for a motion to go on; the first key that
-    /// would write refuses (see [`crate::press::writes_line`]).
+    /// the same lines after a reading, or that a count was typed before
+    /// it. They stay, for a motion to go on; the first key that would
+    /// write, or `y`, refuses (see [`Model::writes_lost`]). An open
+    /// prompt is checked too (see [`Model::split_prompt`]).
     pub(crate) fn check_typed(
         &mut self,
         typed: Option<Vec<Place>>,
-        kept: impl Fn(Place) -> Option<Place>,
+        moves: Option<&Moves<'_>>,
     ) {
-        let Some(typed) = typed else {
+        self.split_prompt();
+        if let Lost::Keys(count, held) = &self.lost {
+            self.lost = Lost::Keys(*count, self.hold(held, moves));
+        }
+        let (Lost::None, Some(typed)) = (&self.lost, typed) else {
             return;
         };
-        let now = self
-            .open_range()
-            .unwrap_or_else(|| self.lines_under(self.typed_count()));
+        let count = self.typed_count();
+        let now = self.open_range().unwrap_or_else(|| self.lines_under(count));
         let same = typed
             .iter()
-            .map(|at| kept(*at))
+            .map(|&at| moves.map_or(Some(at), |m| m.kept(at)))
             .eq(now.into_iter().map(Some));
-        if !same && self.lost == Lost::None {
-            self.lost = Lost::Keys;
+        // A selection or a command line knows its own lines; a count
+        // typed is lost at any reading of the file.
+        let alone = self.visual.is_none() && self.line.is_none();
+        let pending = alone && count > 0 && moves.is_some();
+        if same && !pending {
+            return;
         }
+        let held = alone.then(|| self.hold(&typed, moves));
+        self.lost = Lost::Keys(count, held.unwrap_or_default());
+    }
+
+    /// Where the tasks of `lines` are after a reading, while they stand
+    /// as one shown run; none when one can no longer be told from a twin.
+    fn hold(&self, lines: &[Place], moves: Option<&Moves<'_>>) -> Vec<Place> {
+        let Some(moves) = moves else {
+            return self.covered(lines.iter().copied());
+        };
+        if !moves.all_told(lines.iter().copied(), &self.snap) {
+            return Vec::new();
+        }
+        self.covered(lines.iter().filter_map(|&at| moves.follow(at)))
+    }
+
+    /// The selection `ends` held over the rows `old`, each line where its task
+    /// went; none when one can no longer be told from a twin, which ends it.
+    fn selection_after(
+        &self,
+        ends: (usize, usize),
+        old: &[Row],
+        moves: &Moves<'_>,
+    ) -> Selected {
+        let place = |row: usize| old.get(row).map(Row::place);
+        let rows = ends.0.min(ends.1)..=ends.0.max(ends.1);
+        if moves.all_told(rows.filter_map(place), &self.snap) {
+            Selected::of(ends, |row| moves.follow(place(row)?))
+        } else {
+            Selected::default()
+        }
+    }
+
+    /// The places of those of `lines` that are still shown, in the order
+    /// of the rows, when they stand in one run; none else.
+    fn covered(&self, lines: impl Iterator<Item = Place>) -> Vec<Place> {
+        let mut rows = self.run_of(lines).unwrap_or_default();
+        rows.sort_unstable();
+        rows.into_iter()
+            .filter_map(|i| self.rows.get(i))
+            .map(Row::place)
+            .collect()
     }
 
     /// Where a write sends the cursor, when it takes it off its task. It

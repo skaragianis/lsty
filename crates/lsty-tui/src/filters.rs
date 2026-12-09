@@ -320,7 +320,7 @@ impl Model {
                 m.rebuild_rows();
                 m.follow(place, view);
             });
-            self.check_typed(typed, Some);
+            self.check_typed(typed, None);
             self.unseen = true;
         }
     }

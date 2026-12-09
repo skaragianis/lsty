@@ -8,8 +8,8 @@ use lsty_core::{
     dates::Clock,
     errs::{self, Code, Source},
     keys::Action,
-    list::{Snapshot, Task, TaskId},
-    ops::{self, Env, Landing, Outcome, Target},
+    list::{Task, TaskId},
+    ops::{self, Env, Outcome, Target},
     query::split_sigil,
     theme::{Parts, Slot},
     todotxt::{Kind as TokenKind, SEPARATORS, sigil},
@@ -20,16 +20,15 @@ use crate::{
     actions::{Chosen, places},
     cmdpool::filter_span,
     complete::{Candidate, Put, ring},
-    counts::ids_of,
     field::{Field, Stop, is_sep},
     history::Again,
     line::{Line, LineKind},
     messages,
     model::{Lost, Model},
-    press::{Answer, Summary, decide},
+    press::{Answer, decide},
     search::alternative,
     text::{Span, fit, pad, put, width_of},
-    track::{Place, landed_at},
+    track::{Moves, Place},
 };
 
 /// The keys a tag may have that completion offers.
@@ -51,6 +50,12 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    /// The prompt an action opens, if it opens one.
+    pub(crate) fn of(action: Action) -> Option<Self> {
+        let kinds = [Self::SetDue, Self::AddTag, Self::RemoveTag];
+        kinds.into_iter().find(|k| k.action() == action)
+    }
+
     /// The action that opens the prompt.
     pub(crate) const fn action(self) -> Action {
         match self {
@@ -193,6 +198,11 @@ pub(crate) struct Prompt {
     places: Vec<Place>,
     /// What the status line says while a refused `<CR>` is the last word.
     pub(crate) refused: Option<&'static str>,
+    /// Whether a reading put a task between its tasks: its next `<CR>`
+    /// says so.
+    split: bool,
+    /// Whether a task of it is no longer shown: it has none to write on.
+    hidden: bool,
 }
 
 impl LineKind {
@@ -216,27 +226,38 @@ impl LineKind {
 }
 
 impl Model {
-    /// Opens the prompt of `kind` on the task under the cursor, or
-    /// `count` tasks from it, unless one of them is archived.
+    /// Opens the prompt of `kind` on the tasks a press with `count` is
+    /// about, unless a press over them is refused, as when one is archived.
     pub(crate) fn open_prompt(&mut self, kind: Kind, count: usize) {
-        if self.refused(kind.action(), count) {
-            return;
+        if !self.refused(kind.action(), count) {
+            let tasks = self.tasks_of(count);
+            let count = self.count_for(count, tasks.len());
+            self.open_prompt_on(kind, count, places(&self.snap, &tasks));
         }
-        let tasks = self.tasks_of(count);
-        let count = self.count_for(count, tasks.len());
-        let places = places(&self.snap, &tasks);
+    }
+
+    pub(crate) fn open_prompt_on(
+        &mut self,
+        kind: Kind,
+        count: usize,
+        places: Vec<Place>,
+    ) {
         let prompt = Prompt {
             kind,
             count,
             places,
             refused: None,
+            split: false,
+            hidden: false,
         };
         self.line = Some(Line::new(LineKind::Tasks(prompt), ""));
     }
 
-    /// Takes the lines of the prompt's tasks to a new reading. If any of
-    /// them changed, the prompt has no tasks left to write on.
-    pub(crate) fn land_prompt(&mut self, old: &Snapshot) {
+    /// Takes the lines of the prompt's tasks to a new reading, each where
+    /// its task went. If any is gone, or can no longer be told from a twin,
+    /// the prompt has no tasks left to write on; if any changed, its `<CR>`
+    /// says so once.
+    pub(crate) fn land_prompt(&mut self, moves: &Moves<'_>) {
         if let Some(Line {
             kind: LineKind::Tasks(prompt),
             comp,
@@ -245,31 +266,54 @@ impl Model {
         {
             // an open menu shows labels of the old reading
             *comp = None;
-            let landing = Landing::of(old, &self.snap);
-            prompt.places = prompt
-                .places
-                .iter()
-                .map(|at| landed_at(&landing, *at))
+            if prompt.places.iter().any(|&at| moves.changed_outside(at)) {
+                self.lost = Lost::Seen;
+            }
+            let places = prompt.places.iter().copied();
+            let told = moves.all_told(places.clone(), &self.snap);
+            prompt.places = (places.map(|at| moves.follow(at)))
                 .collect::<Option<_>>()
+                .filter(|_| told)
                 .unwrap_or_default();
         }
     }
 
-    /// The tasks of the prompt.
-    fn prompt_tasks(&self) -> Vec<TaskId> {
-        let Some(Line {
+    /// Notes, when a task now stands between the prompt's tasks, that its
+    /// next `<CR>` says so.
+    pub(crate) fn split_prompt(&mut self) {
+        let split = self
+            .prompt()
+            .is_some_and(|p| self.run_of(p.places.iter().copied()).is_none());
+        if let Some(Line {
             kind: LineKind::Tasks(prompt),
             ..
-        }) = &self.line
-        else {
+        }) = &mut self.line
+        {
+            prompt.split |= split;
+        }
+    }
+
+    /// The open prompt, if one is.
+    pub(crate) fn prompt(&self) -> Option<&Prompt> {
+        match &self.line {
+            Some(Line {
+                kind: LineKind::Tasks(prompt),
+                ..
+            }) => Some(prompt),
+            _ => None,
+        }
+    }
+
+    /// The tasks of the prompt: none when one is no longer shown.
+    fn prompt_tasks(&self) -> Vec<TaskId> {
+        let Some(prompt) = self.prompt().filter(|p| !p.hidden) else {
             return Vec::new();
         };
-        prompt
+        let tasks = prompt
             .places
             .iter()
-            .filter_map(|at| self.snap.at(at.source, at.nr))
-            .map(Task::task_id)
-            .collect()
+            .map(|&at| self.snap.at(at.source, at.nr).map(Task::task_id));
+        tasks.collect::<Option<_>>().unwrap_or_default()
     }
 
     /// `execute`: one operation over the tasks. A refusal keeps the prompt
@@ -280,14 +324,16 @@ impl Model {
             kind: LineKind::Tasks(prompt),
             field,
             ..
-        }) = &self.line
+        }) = &mut self.line
         else {
             return;
         };
         let (kind, count) = (prompt.kind, prompt.count);
+        let seen =
+            std::mem::take(&mut prompt.split) || self.lost == Lost::Seen;
         let text = field.text().trim_matches(is_sep).to_owned();
         let tasks = self.prompt_tasks();
-        if self.lost == Lost::Seen || tasks.is_empty() {
+        if seen || tasks.is_empty() {
             self.say_changed();
             return self.refuse_input(messages::REFUSED);
         }
@@ -338,10 +384,8 @@ impl Model {
         count: usize,
         text: String,
     ) {
-        let rows = self.picked_rows(count);
-        let s = Summary::of(&self.snap, self.clock.today(), self.cursor, rows);
-        let answer = decide(kind.action(), self, &s);
-        let chosen = self.chosen(&ids_of(rows));
+        let answer = decide(kind.action(), self, &self.summary(count));
+        let chosen = self.chosen(&self.tasks_of(count));
         if let Answer::Refused(why) = answer {
             self.refuse(why, &chosen);
             return;
@@ -455,9 +499,21 @@ impl Model {
         (!cands.is_empty()).then(|| Completion::new(&line.field, span, cands))
     }
 
-    /// Labels the candidates of the open prompt again, for the rows now
-    /// shown.
-    pub(crate) fn relabel_prompt(&mut self) {
+    /// Takes the open prompt to the rows now shown: notes whether a task
+    /// of it is no longer shown, and labels its candidates again.
+    pub(crate) fn reshow_prompt(&mut self) {
+        let row_of = self.prompt().map(|_| self.row_index());
+        if let (
+            Some(row_of),
+            Some(Line {
+                kind: LineKind::Tasks(prompt),
+                ..
+            }),
+        ) = (row_of, &mut self.line)
+        {
+            prompt.hidden =
+                prompt.places.iter().any(|at| !row_of.contains_key(at));
+        }
         let Some(comp) = self.line.as_ref().and_then(|l| l.comp.as_ref())
         else {
             return;

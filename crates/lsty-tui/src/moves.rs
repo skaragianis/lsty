@@ -37,9 +37,9 @@ impl Model {
         block: bool,
         count: usize,
     ) -> Option<Span> {
-        let n = self.picked_rows(count).len();
+        let (lo, rows) = self.picked(count);
         let span = if block {
-            Some((n > 0).then(|| (self.cursor, self.cursor + n - 1))?)
+            Some((!rows.is_empty()).then(|| (lo, lo + rows.len() - 1))?)
         } else {
             self.selected_rows()
         };

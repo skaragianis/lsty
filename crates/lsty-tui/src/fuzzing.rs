@@ -2,23 +2,23 @@
 //! the files sometimes changed behind its back, against what the hint of
 //! each key said the key would do.
 
-use std::{
-    cell::Cell, cmp::Ordering, collections::HashMap, fs, path::Path, rc::Rc,
-};
+use std::{cell::Cell, collections::HashMap, fs, rc::Rc};
 
 use jiff::{SignedDuration, Timestamp};
 use lsty_core::{
     config::{Config, Hidden},
-    errs::{Nr, Source},
+    errs::Source,
     keys::{Action, Matcher, Mode, Outcome, parse_keys},
     todotxt::{Line, TokenView},
 };
 use tempfile::TempDir;
 
+mod behind;
 mod claims;
 mod said;
 mod twins;
 
+use behind::{followed, rewrites, rewriting};
 use claims::{Claim, Held, Reopen, back_to, claim_cut, echoes_held};
 use said::{Clause, Kind, Link, Message, Name, Of, Said, Via, Waits};
 
@@ -28,10 +28,11 @@ use crate::{
     hints::dim,
     history::Again,
     insert::Draft,
-    messages::Tone,
+    messages::{self, Tone},
     model::{Lost, Model},
     msg::Msg,
     press::{Answer, Command, opens_field, repeats_over, writes_line},
+    prompt::Kind as PromptKind,
     rows::Row,
     test_util::{
         Board, NOW, alone, deps, files, instant, keys, load_of, reload,
@@ -136,8 +137,8 @@ const KEYS: [(&str, &str); 38] = [
     ("<C-w>2", ""),
     ("<C-w>3", ""),
     ("<C-w>1", ""),
-    ("gd", "2030-01-01<CR>"),
-    ("gt", "k:v<CR>"),
+    DATED,
+    TAGGED,
     ("a", "Z<CR>"),
 ];
 
@@ -172,6 +173,26 @@ const MINUTE: u8 = 0xB0;
 
 /// The step byte for the clock a day later. The next key finds the day.
 const DAY: u8 = 0xB1;
+
+/// The step byte for a count or a selection, an outside edit, then a key
+/// that opens a prompt on the tasks they covered and the text that ends it
+/// (see `OPENERS`). The edit is as one at `REWRITE` with the low four bits
+/// of the byte after the line. The byte is none of those the seeds hold.
+const OPENER: u8 = 0xB3;
+
+/// The keys of `KEYS` and `UNOWN` that open a prompt, each with the text
+/// that fills it: what `OPENER` presses.
+const OPENERS: [(&str, &str); 3] = [DATED, TAGGED, UNOWNED];
+
+/// The keys of `KEYS` that open a prompt, each with the text that fills it.
+const DATED: (&str, &str) = ("gd", "2030-01-01<CR>");
+const TAGGED: (&str, &str) = ("gt", "k:v<CR>");
+
+/// `UNOWN`'s key, with the text that fills its prompt.
+const UNOWNED: (&str, &str) = ("gT", "owner:agent2<CR>");
+
+/// A line no file has: what a prompt that may write on none is given.
+const NOWHERE: (usize, usize) = (usize::MAX, usize::MAX);
 
 /// A step byte in this range is a rewrite as one at `REWRITE` is, but the
 /// key pressed after it is an undo, or with bit 3 a redo, and no byte
@@ -396,6 +417,10 @@ impl Side {
         let Some((action, _)) = asked(m, key) else {
             return Vec::new();
         };
+        // A prompt right after a selection a reading ended is on no task.
+        if m.lost == Lost::Selection && PromptKind::of(action).is_some() {
+            return vec![NOWHERE];
+        }
         let lost = m.lost != Lost::None && !opens_field(action);
         if lost || !writes_line(m.aimed(action)) {
             return Vec::new();
@@ -932,117 +957,6 @@ fn writes(model: &Model, action: Action) -> bool {
     (history || writes_line(action)) && !unsure
 }
 
-/// Changes the todo file in `dir` as another writer would: a line `arg`
-/// picks gets more text, goes, or gets a twin, or a line comes first.
-/// Tells where each line went: none when it changed, went or got a twin, or
-/// a twin of it went (no reader can tell which one); and where its task
-/// went: an edited line stays, and a line with the text of one that came or
-/// went may be any line of its run of equal lines now.
-fn rewrite(dir: &Path, op: u8, arg: usize) -> (Wents, Wents) {
-    let path = dir.join("todo.txt");
-    let text = fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let n = lines.len();
-    let at = arg % n.max(1);
-    let matches = op >= REWRITE && op & 8 != 0;
-    let op = if at < n { op % 4 } else { 3 };
-    let before = lines.clone();
-    let twin = match op {
-        // With bit 3, the text added is one the search `A` matches.
-        0 => {
-            lines[at].push_str(if matches { " +A" } else { " +r" });
-            None
-        }
-        1 => Some(lines.remove(at)),
-        2 => {
-            lines.insert(at, lines[at].clone());
-            Some(lines[at].clone())
-        }
-        _ => {
-            lines.insert(0, LINES[arg % LINES.len()].into());
-            Some(lines[0].clone())
-        }
-    };
-    let text = lines.iter().fold(String::new(), |all, l| all + l + "\n");
-    fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
-    let went = |i: usize| match (op, i.cmp(&at)) {
-        _ if op == 1 && twin.as_ref() == Some(&before[i]) => Vec::new(),
-        (0..=2, Ordering::Equal) => Vec::new(),
-        (1, Ordering::Greater) => vec![i - 1],
-        (2, Ordering::Greater) | (3, _) => vec![i + 1],
-        _ => vec![i],
-    };
-    let moved: Wents = (0..n).map(went).collect();
-    let kept = same_task([&before, &lines], twin.as_deref(), at, &moved);
-    (moved, kept)
-}
-
-/// Where each task went, given where each line did: see `rewrite`. With
-/// no `twin`, the line `at` was edited and stays; else a line with the text
-/// that came or went may be any line of its run of equal lines now: those
-/// just after where the nearest earlier line with other text went.
-fn same_task(
-    [before, after]: [&[String]; 2],
-    twin: Option<&str>,
-    at: usize,
-    moved: &Wents,
-) -> Wents {
-    let task = |(i, to): (usize, &Vec<usize>)| match twin {
-        None if i == at => vec![i],
-        Some(t) if before[i] == t => {
-            let from = (0..i).rev().find(|&k| before[k] != t);
-            let from = from.map_or(0, |k| moved[k][0] + 1);
-            (from..after.len()).take_while(|&j| after[j] == t).collect()
-        }
-        _ => to.clone(),
-    };
-    moved.iter().enumerate().map(task).collect()
-}
-
-/// For each line of a file, the lines it may now be.
-type Wents = Vec<Vec<usize>>;
-
-/// The places a sticky row at `at` may be at after a reading, given where
-/// each line of the todo file went.
-fn followed(at: Place, kept: Option<&[Vec<usize>]>) -> Vec<Place> {
-    match kept {
-        Some(map) if at.source == Source::Todo => map
-            .get(at.nr.index())
-            .into_iter()
-            .flatten()
-            .filter_map(|&i| Nr::from_index(i))
-            .map(|nr| Place { nr, ..at })
-            .collect(),
-        _ => vec![at],
-    }
-}
-
-/// Another writer changes the file between the count and the key, and the
-/// list reads it then when `op` says the watcher does, else only after the
-/// key.
-fn behind(
-    side: &mut Side,
-    (op, arg, count, key): (u8, usize, &str, &str),
-    trail: &[String],
-) {
-    if side.model.matchers.values().any(Matcher::cancels) {
-        keys(&mut side.model, "<Esc>");
-    }
-    keys(&mut side.model, count);
-    let (moved, kept) = rewrite(side.dir.path(), op, arg);
-    if op & 4 == 0 {
-        side.moved = Some(moved);
-    } else {
-        side.reading(Some(&kept), |m| drop(reload(m)), trail);
-    }
-    side.checked(key, trail);
-    side.moved = None;
-    // A key that read the file left every line where the list now has it;
-    // one that did not leaves the reading to move the sticky rows.
-    let unread = !side.read();
-    side.reading(unread.then_some(&kept[..]), |m| drop(reload(m)), trail);
-}
-
 /// A minute tick, its reading done at once.
 fn minute(model: &mut Model) {
     let msg = load_of(model.update(Msg::Minute)).read();
@@ -1190,7 +1104,7 @@ fn with_id(files: &Files, id: &str, name: &str) -> Option<(usize, usize)> {
 
 /// The line `(file, at)` of `files`, when it has one.
 fn line_at(files: &Files, (file, at): (usize, usize)) -> Option<&[u8]> {
-    files[file].split(|b| *b == b'\n').nth(at)
+    files.get(file)?.split(|b| *b == b'\n').nth(at)
 }
 
 /// Whether `then` and `now` are the same task: the same bytes, for one back
@@ -1478,7 +1392,8 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// count and the key pressed then. One in `AFTER` is the same with an undo
 /// or a redo pressed then, and one byte after it. One in `COLON` is, while
 /// the list is shown, a `:` command instead (see `colon`): the next byte
-/// picks its row. `MINUTE` and `DAY` are the clock moving instead; `DUE` and
+/// picks its row. `OPENER` is a count, an outside edit and a prompt on the
+/// count's tasks. `MINUTE` and `DAY` are the clock moving instead; `DUE` and
 /// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` adds `x`.
 ///
 /// # Panics
@@ -1526,16 +1441,8 @@ fn step(
         key_step(side, op, trail);
     } else if COLON.contains(&op) {
         colon(side, op, bytes.next().unwrap_or(0), trail);
-    } else if op >= REWRITE || AFTER.contains(&op) {
-        let mut next = || usize::from(bytes.next().unwrap_or(0));
-        let arg = next();
-        let (count, key) = if op >= REWRITE {
-            (["", "2", "3"][next() % 3], STALE[next() % STALE.len()])
-        } else {
-            ("", ["u", "<C-r>"][usize::from(op & 8 != 0)])
-        };
-        trail.push(format!("rewrite {op} {arg} {count}{key}"));
-        behind(side, (op, arg, count, key), trail);
+    } else if rewrites(op) {
+        rewriting(side, op, bytes, trail);
     } else {
         key_step(side, op, trail);
     }
@@ -1550,7 +1457,7 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
     let creation = side.model.deps.config.include_creation;
     let (key, then) = match op {
         DUE => ("gD", ""),
-        UNOWN => ("gT", "owner:agent2<CR>"),
+        UNOWN => UNOWNED,
         BARE => {
             side.model.deps.config.include_creation = false;
             ("o", "x<CR>")
@@ -1559,11 +1466,92 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
     };
     trail.push(key.to_owned());
     side.checked(key, trail);
+    fill(side, then, None, trail);
+    side.model.deps.config.include_creation = creation;
+}
+
+/// Checks that the prompt `then` filled wrote each line it was to write on
+/// that it changes, from the files `before` it.
+fn wrote_each(side: &Side, then: &str, before: &Files, trail: &[String]) {
+    let after = side.files();
+    for &at in &side.opened {
+        let was = line_at(before, at).unwrap_or_default();
+        let left = !changes(then, was) || line_at(&after, at) != Some(was);
+        assert!(left, "{then} left {at:?} as it was: {trail:?}");
+    }
+}
+
+/// Whether the prompt that `then` fills changes `line`: a due date on a
+/// task not done, a tag on a line without it, an `owner:` taken off one
+/// with it; none on a bare `x`, which a word after would mark done.
+fn changes(then: &str, line: &[u8]) -> bool {
+    if line == b"x" {
+        return false;
+    }
+    let has =
+        |word: &str| line.split(|b| *b == b' ').any(|w| w == word.as_bytes());
+    let word = then.trim_end_matches("<CR>");
+    match then {
+        _ if then == DATED.1 => {
+            !has(&format!("due:{word}")) && !line.starts_with(b"x ")
+        }
+        _ if then == UNOWNED.1 => has(word),
+        _ => !has(word),
+    }
+}
+
+/// Types `then` into the field a key opened, if one is open, and ends it:
+/// the `<CR>` is checked against `side.opened`, the lines the key was to
+/// write on, and against `refuses`, whether the first one refuses, when
+/// that is known with whether the prompt opened before the list read the
+/// edit. A prompt that writes on no line refuses both; when it opened
+/// first, its `<Esc>` leaves no refusal behind.
+fn fill(
+    side: &mut Side,
+    then: &str,
+    refuses: Option<(bool, bool)>,
+    trail: &mut Vec<String>,
+) {
     let text = then.strip_suffix("<CR>").filter(|_| side.typing());
     if let Some(text) = text {
         trail.push(format!("{text}<CR>"));
         keys(&mut side.model, text);
+        // A field that adds a task writes none of `opened`.
+        let prompt = side.model.prompt().is_some();
+        let before = side.files();
+        commit(side, refuses, trail);
+        if prompt {
+            wrote_each(side, then, &before, trail);
+        }
+    }
+    if !side.typing() {
+        side.opened.clear();
+    }
+}
+
+/// Presses `<CR>` in the open prompt, and a second when the first left it
+/// open, each checked as [`fill`] says.
+fn commit(
+    side: &mut Side,
+    refuses: Option<(bool, bool)>,
+    trail: &mut Vec<String>,
+) {
+    let nowhere = side.opened == [NOWHERE];
+    side.checked("<CR>", trail);
+    let looked = side.model.message.text() == Some(messages::REFUSED);
+    if let Some((refuses, _)) = refuses {
+        assert_eq!(looked, refuses || nowhere, "first <CR>: {trail:?}");
+    }
+    // A `<CR>` that was refused leaves the prompt open: the next one
+    // writes, or is refused again.
+    if side.typing() {
+        trail.push("<CR>".to_owned());
         side.checked("<CR>", trail);
     }
-    side.model.deps.config.include_creation = creation;
+    let open = side.typing();
+    assert!(!nowhere || refuses.is_none() || open, "{trail:?}");
+    if nowhere && refuses.is_some_and(|(_, first)| first) {
+        trail.push("<Esc>".to_owned());
+        keys(&mut side.model, "<Esc>");
+    }
 }
