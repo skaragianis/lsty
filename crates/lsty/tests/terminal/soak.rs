@@ -14,6 +14,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use lsty_core::todotxt::Line;
+
 use super::{
     Check, Duration, Failed, Instant, Path, ROWS, Screen, Work, start_with,
 };
@@ -274,11 +276,12 @@ impl Soak<'_> {
         let count = expected(&text).len();
         let mut ids: Ids = text
             .lines()
-            .filter(|line| !line.contains(" dep:"))
             .filter_map(|line| {
-                let id =
-                    line.split_whitespace().find(|w| w.starts_with("id:"))?;
-                Some((id.to_owned(), line.starts_with("x ")))
+                let line = Line::parse(line.as_bytes());
+                let tags = line.tags();
+                let id = String::from_utf8_lossy(tags.id?);
+                let waits = !tags.deps.is_empty();
+                (!waits).then(|| (format!("id:{id}"), line.is_done()))
             })
             .collect();
         let (size, together) = (1 + self.rng.below(6), self.rng.below(2) == 0);
