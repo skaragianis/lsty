@@ -560,8 +560,8 @@ impl Run {
     }
 
     /// Rule 4 for the cursor: it stands after the cells drawn before it
-    /// on its row; in a prompt, drawn on one line, after all those
-    /// before it.
+    /// on its row and never at or past the width; in a prompt, drawn on
+    /// one line, after all those before it.
     fn cursor_holds(&self, layout: &Layout, all: &[Cluster<'_>]) {
         let field = &self.field;
         let trail = &self.trail;
@@ -572,6 +572,7 @@ impl Run {
             .filter(|c| c.row == cursor.row && c.bytes.end <= at);
         let cells: usize = before.map(|c| c.cells).sum();
         assert_eq!(cursor.col, cells, "rule 4 cursor {trail:?}");
+        assert!(cursor.col < self.w, "rule 4 inside {trail:?}");
         if self.kind != Kind::Insert {
             let drawn_before =
                 drawn(&field.slice(Field::start()..field.cursor));
