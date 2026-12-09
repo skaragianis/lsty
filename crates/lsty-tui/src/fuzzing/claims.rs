@@ -10,6 +10,7 @@ use lsty_core::{
 
 use super::{
     Files, Press, but_tags, line_of,
+    name::Name,
     said::{archived, deleted},
 };
 
@@ -115,18 +116,19 @@ impl<'a> Claim<'a> {
             .iter()
             .zip([Note::Is, Note::Was, Note::TakenOver])
             .find_map(|(w, how)| note.split_once(w).map(|p| (how, p)))?;
-        let (n, row) = (n.trim(), n.trim().parse().ok());
+        let name = Name::parse(n.trim());
+        let row = name.row();
         // A count in place of `N deleted` leaves the notes.
-        let deleted = deleted(Some(body)).iter().any(|d| d == n);
-        let left = row.is_some()
-            && (deleted || archived(body).iter().any(|a| a == n));
+        let deleted = deleted(Some(body)).contains(&name);
+        let left =
+            row.is_some() && (deleted || archived(body).contains(&name));
         let gone = press.way != Some(Action::Undo)
             && (press.cut || deleted)
             && row.is_some();
         Some(Self {
             holder,
             row,
-            at: line_of(n, now),
+            at: line_of(&name, now),
             note: how,
             yours: false,
             gone,
@@ -168,8 +170,8 @@ pub(super) enum Link {
 /// it names, how, and, for a stop, whose claim it ended when it says
 /// (`(was claimed by X)`).
 pub(super) struct Waits {
-    pub(super) task: String,
-    pub(super) names: Vec<String>,
+    pub(super) task: Name,
+    pub(super) names: Vec<Name>,
     pub(super) link: Link,
     pub(super) holder: Option<String>,
 }
@@ -191,8 +193,8 @@ impl Waits {
         };
         let holder = by.and_then(|b| b.strip_suffix(')')).map(str::to_owned);
         Some(Self {
-            task: task.to_owned(),
-            names: names.split(", ").map(str::to_owned).collect(),
+            task: Name::parse(task),
+            names: names.split(", ").map(Name::parse).collect(),
             link,
             holder,
         })
@@ -238,9 +240,9 @@ pub(super) fn back_to(after: &Held) -> Option<Back<'_>> {
 /// it for the same task: whose claim it is back to, and a stop.
 pub(super) struct Reopen<'a> {
     /// The place of the task now.
-    pub(super) now: &'a str,
+    pub(super) now: Name,
     /// The place of the task before the key, when a clause then stopped it.
-    pub(super) stopped: Option<&'a str>,
+    pub(super) stopped: Option<Name>,
     pub(super) back: Option<Back<'a>>,
 }
 
@@ -252,12 +254,12 @@ impl<'a> Reopen<'a> {
         notes: &mut Peekable<impl Iterator<Item = &'a str>>,
     ) -> Option<Self> {
         let (from, rest) = note.split_once(" reopened")?;
-        let now = rest.strip_prefix(" as ").unwrap_or(from);
+        let now = Name::parse(rest.strip_prefix(" as ").unwrap_or(from));
         let back = notes.peek().and_then(|n| Back::of(n));
         notes.next_if(|_| back.is_some());
         let stop = notes.peek().and_then(|n| Waits::of(n));
         let stop = stop.filter(|s| s.link == Link::Stopped && s.task == now);
-        let stopped = stop.map(|_| from);
+        let stopped = stop.map(|_| Name::parse(from));
         Some(Self { now, stopped, back })
     }
 }

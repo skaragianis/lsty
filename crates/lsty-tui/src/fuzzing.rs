@@ -16,14 +16,16 @@ use lsty_core::{
 use tempfile::TempDir;
 
 mod claims;
+mod name;
 mod said;
 
 use claims::{
     CLAIMS, Claim, Held, Link, NOW_YOURS, Reopen, Waits, back_to, claim_cut,
 };
+use name::Name;
 use said::{
-    MOVED_BACK, MOVED_TO, MOVES, REOPENED_AS, Went, after, archived_to,
-    archiving, clauses, deleted, moves, rows_moved,
+    MOVED_BACK, MOVED_TO, MOVES, Move, REOPENED_AS, Went, after, archived_to,
+    archiving, clauses, deleted, moves,
 };
 
 pub use crate::field::fuzz::field_property;
@@ -338,9 +340,9 @@ impl Side {
         let lines = after(Some(said), "finished an interrupted move of ");
         // A task named by its id is not followed: its twins are what is
         // counted.
-        let named: Vec<_> = (lines.iter())
-            .filter(|n| !n.starts_with("id:"))
-            .map(|n| line_named(n, &now, &wrote, &name))
+        let named: Vec<_> = (lines.iter().map(|n| Name::parse(n)))
+            .filter(|n| !matches!(n, Name::Id(_)))
+            .map(|n| line_named(&n, &now, &wrote, &name))
             .collect();
         let finished = self.finished(&named, &before.0, &seen);
         let seen = [&seen, &finished[..]].concat();
@@ -476,7 +478,7 @@ impl Side {
         let mut earlier = deleted(Some(said));
         let places = named_places(said, false);
         let from = places.iter().filter(|p| p.2 == At::Before);
-        earlier.extend(from.map(|p| p.0.to_string()));
+        earlier.extend(from.map(|p| Name::Row(p.0)));
         let gone: Vec<_> = earlier
             .iter()
             .map(|n| self.stood(press, before, n))
@@ -491,8 +493,9 @@ impl Side {
         let dependents =
             ["unblocked ", "relinked "].map(|word| after(Some(said), word));
         let dependents = dependents.concat().into_iter();
-        let all = dependents
-            .map(|n| (line_named(&n, &now, &wrote, name), Same::Deps));
+        let all = dependents.map(|n| {
+            (line_named(&Name::parse(&n), &now, &wrote, name), Same::Deps)
+        });
         let stops: Vec<_> = clauses(said).filter_map(Waits::of).collect();
         for s in &stops {
             waits_on(&wrote, &now, name, s);
@@ -519,11 +522,14 @@ impl Side {
         let (said, name) = (press.said.unwrap_or_default(), press.name);
         let undo = press.way == Some(Action::Undo);
         let mut went = Vec::new();
-        for (from, to, how) in moves(said) {
+        for Move { from, to, how } in moves(said) {
             let reopened = how != Went::Moved;
             let flip = reopened && undo;
             let (was, here) = if flip { (to, from) } else { (from, to) };
-            assert!(!reopened || !here.starts_with("id:"), "{here}: {name}");
+            assert!(
+                !reopened || !matches!(here, Name::Id(_)),
+                "{here}: {name}"
+            );
             let moved = self.stood(press, before, &was);
             let here = line_named(&here, now, wrote, name);
             let line = line_at(wrote, here);
@@ -554,9 +560,9 @@ impl Side {
         &self,
         press: &Press<'_>,
         before: &Files,
-        n: &str,
+        n: &Name,
     ) -> Vec<(usize, usize)> {
-        if !unshown(n) {
+        if n.row().is_some() {
             return self.follow(line_named(n, press.was, before, press.name));
         }
         let read: Rows = press
@@ -594,10 +600,10 @@ impl Side {
         let undo = press.way == Some(Action::Undo);
         // `named` checks the line of a task that moved from a row to
         // another; one that stayed on its row changed like any other.
-        let moved: Vec<String> = rows_moved(body)
+        let moved: Vec<_> = moves(body)
             .into_iter()
-            .filter(|m| m.0 != m.1)
-            .flat_map(|m| [m.0, m.1])
+            .filter_map(Move::shifted)
+            .flatten()
             .collect();
         for (n, said, at) in named_places(body, undo) {
             let lists = at.lists(&now, press.was);
@@ -616,7 +622,7 @@ impl Side {
             };
             assert!(
                 said != Said::Changed
-                    || moved.contains(&n.to_string())
+                    || moved.contains(&Name::Row(n))
                     || idle
                     || rows.iter().any(|row| changed(**row)),
                 "{n} unchanged: {}",
@@ -692,17 +698,17 @@ impl Side {
         reopen: &Reopen<'_>,
     ) {
         if press.way == Some(Action::Undo) {
-            let (now, name) = (reopen.now, press.name);
+            let (now, name) = (&reopen.now, press.name);
             assert_eq!(reopen.back, None, "{now} reopened, undone: {name}");
             return;
         }
-        let held = if let Some(from) = reopen.stopped {
+        let held = if let Some(from) = &reopen.stopped {
             let [at] = self.stood(press, files.0, from)[..] else {
                 return;
             };
             Some(Held::at(files.0, at).reopened())
         } else {
-            line_of(reopen.now, now).map(|at| Held::at(files.1, at))
+            line_of(&reopen.now, now).map(|at| Held::at(files.1, at))
         };
         let said = held.as_ref().and_then(back_to);
         let name = press.name;
@@ -767,7 +773,10 @@ impl Side {
             || !claim.gone && at.is_some_and(|at| press.seen.contains(&at))
             || was.is_some_and(|&at| self.acted(press.seen, at, false))
             || claim.row.is_some_and(|r| {
-                rows_moved(body).iter().any(|m| m.1 == r.to_string())
+                let to = Name::Row(r);
+                moves(body)
+                    .iter()
+                    .any(|m| m.how == Went::Moved && m.to == to)
             })
     }
 
@@ -1099,24 +1108,13 @@ fn shown(model: &Model) -> Rows {
 /// The line a name in a message stands for: the line of the row it is the
 /// place of in `rows`, or the one a task no row shows is named by (`line N`,
 /// `done:N`); none for a place that is no row.
-fn line_of(
-    name: &str,
-    rows: &HashMap<usize, (usize, usize)>,
-) -> Option<(usize, usize)> {
-    let line = |n: &str| n.parse::<usize>().ok().map(|n| n.saturating_sub(1));
-    match name.strip_prefix("line ") {
-        Some(n) => Some((0, line(n)?)),
-        None => match name.strip_prefix("done:") {
-            Some(n) => Some((1, line(n)?)),
-            None => rows.get(&name.parse().ok()?).copied(),
-        },
+fn line_of(name: &Name, rows: &Rows) -> Option<(usize, usize)> {
+    match name {
+        Name::Row(row) => rows.get(row).copied(),
+        Name::Line(n) => Some((0, n.saturating_sub(1))),
+        Name::Done(n) => Some((1, n.saturating_sub(1))),
+        Name::Id(_) | Name::Other(_) => None,
     }
-}
-
-/// Whether the name `n` is of a task no row shows (`line N`, `done:N`,
-/// `id:`): of a line of the file as the key read it, not of a row.
-fn unshown(n: &str) -> bool {
-    n.parse::<usize>().is_err()
 }
 
 /// The line of `rows` that the name `n` in a message is the place of; a
@@ -1125,19 +1123,20 @@ fn unshown(n: &str) -> bool {
 /// A task named by its `id:` is the line of `files` that holds it (`with_id`);
 /// any other name fails.
 fn line_named(
-    n: &str,
-    rows: &HashMap<usize, (usize, usize)>,
+    n: &Name,
+    rows: &Rows,
     files: &Files,
     name: &str,
 ) -> (usize, usize) {
     let Some(at) = line_of(n, rows) else {
-        let id = n.strip_prefix("id:");
-        assert!(id.is_some(), "no row {n}: {name}");
-        let at = id.and_then(|id| with_id(files, id, name));
+        let Name::Id(id) = n else {
+            panic!("no row {n}: {name}");
+        };
+        let at = with_id(files, id, name);
         assert!(at.is_some(), "no line holds {n}: {name}");
         return at.unwrap_or_default();
     };
-    if unshown(n) {
+    if n.row().is_none() {
         assert!(!rows.values().any(|r| *r == at), "{n} is a row: {name}");
     }
     at
@@ -1194,10 +1193,12 @@ fn held_as(
 /// line after the write, one it says no longer waits has none; they are named
 /// by a row of the list shown now or by their `id:`.
 fn waits_on(wrote: &Files, now: &Rows, name: &str, said: &Waits) {
-    let id = |w: &String| match w.strip_prefix("id:") {
-        Some(id) => Some(id.as_bytes().to_vec()),
-        None => line_at(wrote, line_named(w, now, wrote, name))
-            .and_then(|l| Line::parse(l).tags().id.map(<[u8]>::to_vec)),
+    let id = |w: &Name| {
+        if let Name::Id(id) = w {
+            return Some(id.as_bytes().to_vec());
+        }
+        line_at(wrote, line_named(w, now, wrote, name))
+            .and_then(|l| Line::parse(l).tags().id.map(<[u8]>::to_vec))
     };
     let at = line_named(&said.task, now, wrote, name);
     let line = Line::parse(line_at(wrote, at).unwrap_or_default());
@@ -1280,7 +1281,7 @@ fn archived_as(
 ) {
     let wrote_on = |at| touched(files.0, files.1, at) || seen.contains(&at);
     for name in archived_to(said) {
-        assert!(!name.starts_with("id:"), "archived as {name}: {said}");
+        assert!(!matches!(name, Name::Id(_)), "archived as {name}: {said}");
         let at = line_named(&name, now, files.1, said);
         assert!(
             at.0 == 1 && wrote_on(at),
@@ -1306,7 +1307,7 @@ fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
         let skip = usize::from(words[0] == "task");
         let verb = words.get(skip + 1).copied();
         let counted = verb.is_some_and(|n| ["task", "tasks"].contains(&n));
-        let first = words[skip].parse().ok().filter(|_| !counted);
+        let first = Name::parse(words[skip]).row().filter(|_| !counted);
         let said = said_of(c);
         let turned = turned(c, archived);
         let side = |at: At| match at {
@@ -1318,7 +1319,7 @@ fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
             let names: Vec<_> =
                 words.iter().flat_map(|w| after(Some(c), w)).collect();
             let numbers: Vec<usize> =
-                names.iter().filter_map(|n| n.parse().ok()).collect();
+                names.iter().filter_map(|n| Name::parse(n).row()).collect();
             let mut once = numbers.clone();
             once.sort_unstable();
             once.dedup();

@@ -6,7 +6,8 @@ use std::panic::catch_unwind;
 use super::*;
 use crate::fuzzing::{
     held_as, line_named,
-    said::{clauses, moves, rows_moved},
+    name::Name,
+    said::{Move, clauses, moves},
 };
 
 const CLAIM: &str = "G started:2026-09-29T0700Z owner:agent2";
@@ -184,7 +185,10 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     ];
     for (note, notes, want) in reopens {
         let r = Reopen::of(note, &mut clauses(notes).peekable()).unwrap();
-        assert_eq!((r.now, r.stopped, r.back), want, "{note}");
+        let got =
+            (r.now.to_string(), r.stopped.map(|n| n.to_string()), r.back);
+        let want = (want.0.to_owned(), want.1.map(str::to_owned), want.2);
+        assert_eq!(got, want, "{note}");
     }
     assert!(Reopen::of("4 deleted", &mut clauses("").peekable()).is_none());
 }
@@ -213,9 +217,9 @@ fn a_task_back_from_the_done_file_is_open_unless_said_still_done() {
         (undone, true, "H", "H", false),
     ];
     for (note, undo, was, now, want) in went {
-        let (from, to, how) = moves(note).remove(0);
-        assert_eq!((&from[..], &to[..]), ("3", "1"), "{note}");
-        assert!(rows_moved(note).is_empty(), "{note}");
+        assert!(moves(note).remove(0).shifted().is_none(), "{note}");
+        let Move { from, to, how } = moves(note).remove(0);
+        assert_eq!((from, to), (Name::Row(3), Name::Row(1)), "{note}");
         let held =
             held_as(how, undo, Some(was.as_bytes()), Some(now.as_bytes()));
         assert_eq!(held, want, "{note}: {was} -> {now}");
@@ -244,11 +248,11 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
     let said = said.unwrap();
     assert_eq!(said.holder.as_deref(), Some("agent2"));
     assert_eq!(
-        (said.task.as_str(), said.names),
-        ("2", ["1", "3"].map(String::from).to_vec())
+        (said.task, said.names),
+        (Name::Row(2), vec![Name::Row(1), Name::Row(3)])
     );
     let said = Waits::of("2 no longer waits for id:a").unwrap();
-    assert!(said.link == Link::No && said.names == ["id:a"]);
+    assert!(said.link == Link::No && said.names == [Name::Id("a".into())]);
     assert!(
         Waits::of("2 stopped: waits for 1")
             .unwrap()
@@ -263,8 +267,9 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
     ];
     let rows = HashMap::from([(1, (0, 0))]);
     let lines = ["id:a", "id:c", "id:e", "1"]
-        .map(|n| line_named(n, &rows, &files, ""));
+        .map(|n| line_named(&Name::parse(n), &rows, &files, ""));
     assert_eq!(lines, [(0, 0), (0, 2), (1, 1), (0, 0)]);
-    let twins = catch_unwind(|| line_named("id:f", &rows, &files, ""));
+    let twins =
+        catch_unwind(|| line_named(&Name::parse("id:f"), &rows, &files, ""));
     assert!(twins.is_err());
 }
