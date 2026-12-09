@@ -1,8 +1,8 @@
 use std::fs;
 
 use super::{
-    Actor, ClaimOpts, EditPlan, Target, edit, joined_lines, parse_one,
-    prepare_edit,
+    Actor, ClaimOpts, EditPlan, Target, append, edit, joined_lines, parse_one,
+    parse_refs, prepare_edit, prepend, replace,
     test_util::{Dir, folder, parts, said},
 };
 use crate::{
@@ -265,6 +265,7 @@ const JOINED: &[Joined] = &[
     (b"", b""),
     (b"caf\xe9 x\n", b"caf\xe9 x"),
     (b"one line", b"one line"),
+    (b"a\xe2\x80\xa8b\xc2\x85\xffc\x0b", b"a b \xffc"),
 ];
 
 #[test]
@@ -272,6 +273,19 @@ fn lines_are_trimmed_and_joined_with_spaces() {
     for (data, want) in JOINED {
         assert_eq!(joined_lines(data), *want, "{data:?}");
     }
+}
+
+#[test]
+fn a_task_that_holds_a_break_keeps_it_unless_replaced() {
+    let dir = folder("a\u{2028}b\n", None);
+    let env = dir.env();
+    let one = parse_refs("1").expect("refs");
+    append(&env, &one, "X").expect("appended");
+    assert_eq!(dir.todo(), "a\u{2028}b X\n");
+    prepend(&env, &one, "Y").expect("prepended");
+    assert_eq!(dir.todo(), "Y a\u{2028}b X\n");
+    replace(&env, &one, "Z", ClaimOpts::default()).expect("replaced");
+    assert_eq!(dir.todo(), "Z\n");
 }
 
 #[test]

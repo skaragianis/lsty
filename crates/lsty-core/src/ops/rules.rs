@@ -42,9 +42,7 @@ pub(super) fn edit_line(
     if text.is_empty() {
         return Err(Error::new(Code::Usage, format!("{action} needs text")));
     }
-    if text.iter().any(|b| matches!(b, b'\r' | b'\n')) {
-        return Err(super::newline::invalid_text("a task is one line", ""));
-    }
+    super::newline::refuse_break(text, "a task", "")?;
     resolve_line(text, today)
 }
 

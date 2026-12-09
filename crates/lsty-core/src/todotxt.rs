@@ -32,7 +32,7 @@ pub(crate) use parse::{BOM, is_date};
 pub use parse::{inside_span, is_gap};
 pub use tags::{Rec, Tags, is_claim_key, is_structural};
 pub(crate) use tags::{RecUnit, is_single_valued, parse_stamp};
-pub use trim::{one_line, trim, trim_range};
+pub use trim::{BREAKS, one_line, trim, trim_range, unbroken};
 pub(crate) use url::url_in;
 
 pub(crate) use crate::errs::ID_ALPHABET;

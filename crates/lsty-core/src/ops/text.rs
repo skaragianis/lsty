@@ -6,7 +6,7 @@ use super::{
     claim::{ClaimMode, Guard},
     env::Env,
     lifecycle::ClaimOpts,
-    newline::invalid_text,
+    newline::refuse_break,
     refs::Target,
     result::Outcome,
     rules::edit_text,
@@ -226,9 +226,7 @@ fn term_text(raw: &str) -> Result<&str> {
     if term.is_empty() {
         return Err(Error::new(Code::Usage, "del needs a term"));
     }
-    if term.contains(['\r', '\n']) {
-        return Err(invalid_text("a term is one line", ""));
-    }
+    refuse_break(term.as_bytes(), "a term", "")?;
     Ok(term)
 }
 

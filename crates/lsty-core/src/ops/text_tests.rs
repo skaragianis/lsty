@@ -1723,6 +1723,34 @@ fn refusals_name_the_field() {
     assert_eq!(err.text("field"), Some("text"));
     let err = due(&env, &targets, "someday").expect_err("refused");
     assert_eq!(err.text("field"), Some("due"));
+    for c in crate::todotxt::BREAKS {
+        let text = format!("a{c}b");
+        let refused = |err: Error, what: &str| {
+            assert_eq!(err.code(), Code::InvalidValue, "{c:?}");
+            assert_eq!(err.message(), format!("{what} is one line"), "{c:?}");
+            assert_eq!(err.text("field"), Some("text"), "{c:?}");
+        };
+        let one = std::slice::from_ref(&text);
+        let key = [format!("k{c}:")];
+        refused(
+            append(&env, &targets, &text).expect_err("refused"),
+            "a task",
+        );
+        refused(tag(&env, &targets, one).expect_err("refused"), "a tag");
+        refused(untag(&env, &targets, one).expect_err("refused"), "a tag");
+        refused(untag(&env, &targets, &key).expect_err("refused"), "a tag");
+        refused(
+            del_term(&env, &targets, &text).expect_err("refused"),
+            "a term",
+        );
+        let beside = [b"\xff".as_slice(), text.as_bytes()].concat();
+        refused(
+            super::edit_typed(&env, &super::Target::todo(1), &beside, &[])
+                .expect_err("refused"),
+            "a task",
+        );
+    }
+    assert_eq!(dir.todo(), "Call\n");
 }
 
 #[test]

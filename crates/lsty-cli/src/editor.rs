@@ -51,8 +51,9 @@ fn run_edit(
     let path = temp_file(env, call.ops.ids, plan.raw())?;
     env.edit(&path)
         .map_err(|why| keep_text(Error::new(Code::Io, why), &path))?;
-    let text = edited_text(&path).map_err(|e| keep_text(e, &path))?;
-    if text.is_empty() || text == plan.raw() {
+    let left = edited_text(&path).map_err(|e| keep_text(e, &path))?;
+    let text = joined_lines(&left);
+    if text.is_empty() || plan.untouched(&left) {
         drop(fs::remove_file(&path));
         let line = format!("{} unchanged", plan.handle());
         return Ok(Output::lines([line]));
@@ -114,19 +115,18 @@ fn create_unique(
     }
 }
 
-/// What the editor left: the lines trimmed and joined with spaces.
+/// What the editor left in the temp file.
 fn edited_text(path: &Path) -> Result<Vec<u8>> {
-    match fs::read(path) {
-        Ok(data) => Ok(joined_lines(&data)),
-        Err(e) => Err(Error::new(
+    fs::read(path).map_err(|e| {
+        Error::new(
             Code::Io,
             format!(
                 "read the edited text: open {}: {}",
                 errs::lossy_path(path),
                 errs::io_text(&e)
             ),
-        )),
-    }
+        )
+    })
 }
 
 /// The error with the path of the temp file in its hint, so that nothing

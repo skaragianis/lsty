@@ -2,6 +2,7 @@
 
 use super::{
     env::Env,
+    newline::refuse_break,
     refs::Target,
     result::Outcome,
     rules::{SETTABLE_KEYS, resolve_line},
@@ -61,6 +62,7 @@ pub fn tag(
 
 /// The tag `arg` is, or a usage error.
 pub(super) fn parse_tag(arg: &str) -> Result<Tag> {
+    refuse_break(arg.as_bytes(), "a tag", "")?;
     let line = Line::parse(arg);
     let mut toks = line.tokens();
     match (toks.next(), toks.next()) {
@@ -193,6 +195,7 @@ pub fn untag(
 }
 
 fn parse_untag(arg: &str) -> Result<Untag> {
+    refuse_break(arg.as_bytes(), "a tag", "")?;
     let (key, given) = match arg.strip_suffix(':') {
         None => (None, lossy(&parse_tag(arg)?.text)),
         Some(key) => match parse_tag(&format!("{key}:x")) {

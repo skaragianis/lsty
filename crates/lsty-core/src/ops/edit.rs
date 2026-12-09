@@ -17,7 +17,7 @@ use crate::{
     errs::{Code, Error, Name, Result, Source},
     lineid::follow,
     list::{Snapshot, TaskId},
-    todotxt::{Line, trim},
+    todotxt::{BREAKS, Line, trim},
 };
 
 /// A task picked for an edit, with the lines of the todo file as they
@@ -42,6 +42,13 @@ impl EditPlan {
     /// How messages name the task.
     pub fn handle(&self) -> &str {
         &self.name.typed
+    }
+
+    /// Whether `data`, what the editor left, is the line as it was picked:
+    /// only the line ends and the white space around them may differ. A
+    /// break inside the line is part of it.
+    pub fn untouched(&self, data: &[u8]) -> bool {
+        joined(data) == joined(&self.raw)
     }
 }
 
@@ -85,8 +92,20 @@ pub fn prepare_edit(
 }
 
 /// The text of an edited file: its lines without the whitespace around
-/// them, the empty ones left out, joined with single spaces.
+/// them, the empty ones left out, joined with single spaces. Every line
+/// break ends a line, as in a paste.
 pub fn joined_lines(data: &[u8]) -> Vec<u8> {
+    let mut flat = Vec::with_capacity(data.len());
+    for chunk in data.utf8_chunks() {
+        flat.extend(chunk.valid().replace(BREAKS, "\n").bytes());
+        flat.extend(chunk.invalid());
+    }
+    joined(&flat)
+}
+
+/// The lines of `data`, trimmed, the empty ones left out, joined with
+/// single spaces.
+fn joined(data: &[u8]) -> Vec<u8> {
     let lines: Vec<&[u8]> = data
         .split(|b| *b == b'\n')
         .map(trim)

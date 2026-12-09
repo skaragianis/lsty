@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use lsty_core::{
     keys::{Action, Fed, Key, Mods, Named, Outcome, Stroke},
-    todotxt::{Line, is_gap, one_line},
+    todotxt::{BREAKS, Line, is_gap, one_line},
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -158,6 +158,12 @@ fn cut(token: &str, free: &str) -> Vec<Range<usize>> {
 /// Whether `c` is there and is no separator.
 fn runs_on(c: Option<char>) -> bool {
     c.is_some_and(|c| !is_sep(c))
+}
+
+/// Whether a typed character goes in the field: not a control, not a line
+/// break.
+fn typable(c: char) -> bool {
+    !c.is_control() && !BREAKS.contains(&c)
 }
 
 impl Field {
@@ -508,7 +514,7 @@ impl Field {
         self.col = None;
         let plain = stroke.mods.without(Mods::SHIFT) == Mods::NONE;
         match stroke.key {
-            Key::Char(c) if plain && !c.is_control() => {
+            Key::Char(c) if plain && typable(c) => {
                 self.splice(
                     self.cursor..self.cursor,
                     c.encode_utf8(&mut [0; 4]),

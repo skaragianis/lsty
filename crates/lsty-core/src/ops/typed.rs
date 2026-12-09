@@ -10,7 +10,7 @@ use super::{
     env::Env,
     grant::{Grant, grant_ids},
     lifecycle::ClaimOpts,
-    newline::invalid_text,
+    newline::refuse_break,
     refs::Target,
     result::Outcome,
     run::{Rules, run_with},
@@ -42,9 +42,7 @@ pub fn edit_typed(
     draft: &[u8],
     grants: &[Grant],
 ) -> Result<Outcome> {
-    if draft.iter().any(|b| matches!(b, b'\r' | b'\n')) {
-        return Err(invalid_text("a task is one line", ""));
-    }
+    refuse_break(draft, "a task", "")?;
     run_with(env, "edit", false, Rules::WarnCycles, |tx| {
         let id = tx.anchor(target)?;
         tx.mark_primary(id)?;

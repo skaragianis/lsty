@@ -512,6 +512,15 @@ const ROWS: &[Row] = &[
         10,
     ),
     (
+        "a typed line break is dropped",
+        "",
+        0,
+        Do::Then(&Do::Type('\u{2028}'), &Do::Type('\u{2029}')),
+        1,
+        "",
+        0,
+    ),
+    (
         "a paste turns a tab into a space",
         "",
         0,
