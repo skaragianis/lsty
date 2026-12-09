@@ -271,6 +271,12 @@ impl Model {
         self.rows.iter().position(|r| r.place() == at)
     }
 
+    /// The row that shows each line, found once for many lookups.
+    pub(crate) fn row_index(&self) -> BTreeMap<Place, usize> {
+        let rows = self.rows.iter().enumerate();
+        rows.map(|(i, row)| (row.place(), i)).collect()
+    }
+
     /// The place the cursor row is drawn at: for an archived task that is
     /// sticky, where it stood in the todo file.
     pub(crate) fn drawn_cursor(&self) -> Option<Place> {

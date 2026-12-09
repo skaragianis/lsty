@@ -12,12 +12,14 @@ use lsty_core::{
 use tempfile::TempDir;
 
 use crate::{
+    Notice,
     hints::dim,
     messages::PUT_BACK,
     model::Model,
+    msg::Msg,
     test_util::{
-        alone, cursor_text, held_lock, keys, model_of, press, reload, todo_of,
-        workdir, workdir_model,
+        alone, cursor_text, held_lock, keys, model_of, model_with, press,
+        reload, todo_of, workdir, workdir_model,
     },
 };
 
@@ -427,6 +429,32 @@ fn bulk_changes_and_their_undos_grow_with_the_lines() {
         press(&mut model, "u");
         eprintln!("{count} lines: ggVGx {did:?}, u {:?}", start.elapsed());
     }
+}
+
+// An outside edit that hides a long run of rows below the cursor is read
+// in time in proportion to the rows.
+#[test]
+#[ignore = "timing, run by hand"]
+fn an_outside_edit_hiding_many_rows_is_read_in_proportion_to_the_rows() {
+    let task = |n: usize, done: &str| format!("{done}T{n}\n");
+    let list: String = (0..40_000).map(|n| task(n, "")).collect();
+    let dir = workdir(&list);
+    let config = Config {
+        hidden_tasks: vec![Hidden::Done],
+        ..alone()
+    };
+    let mut model = model_with(dir.path(), config);
+    keys(&mut model, "G");
+    let after: String = (0..40_000)
+        .map(|n| task(n, if n < 20_000 { "" } else { "x 2026-12-03 " }))
+        .collect();
+    fs::write(dir.path().join("todo.txt"), after)
+        .unwrap_or_else(|e| panic!("{e}"));
+    model.update(Msg::Notice(Notice::Changed));
+    let start = Instant::now();
+    reload(&mut model);
+    eprintln!("read of 20000 hidden rows: {:?}", start.elapsed());
+    assert_eq!(cursor_text(&model), "T19999");
 }
 
 /// A name, a file, the keys typed on it, the text under the cursor.

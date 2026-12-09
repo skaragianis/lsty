@@ -1,7 +1,7 @@
 //! VISUAL mode: a selection of whole shown rows, from the anchor to the
 //! cursor, that an action takes as its tasks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use lsty_core::{
     keys::{Action, Mode},
@@ -277,12 +277,7 @@ impl Model {
         let Some(Selected(lines)) = ends else {
             return;
         };
-        let row_of: BTreeMap<Place, usize> = self
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, row)| (row.place(), i))
-            .collect();
+        let row_of = self.row_index();
         let shown: Vec<usize> = lines
             .into_iter()
             .filter_map(|at| row_of.get(&at?).copied())

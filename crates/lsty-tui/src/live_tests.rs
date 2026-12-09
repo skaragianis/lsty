@@ -336,13 +336,15 @@ type Outside = (
     isize,
 );
 
-const OUTSIDE_EDITS: [Outside; 18] = [
+const OUTSIDE_EDITS: [Outside; 19] = [
     ("20j", &[("T02", "T02\nNew")], "T21 dep:b", 0),
     ("20j", &[("T02\n", "")], "T21 dep:b", 0),
     ("20j", &[("T21", "T21 +agent")], "T21 +agent dep:b", 0),
     ("20j", &[("T21 dep:b\n", "")], "T22", 0),
     ("Gk", &[("T29\n", "")], "T30", 1),
     ("G", &[("T30\n", "")], "T29", 0),
+    // It is done, and so hidden, at the end of the list.
+    ("G", &[("T30", "x 2026-12-03 T30")], "T29", 0),
     // Changed, with a line added after it: the end of the list moves up a row.
     ("G", &[("T30", "T30 b\nN1")], "T30 b", -1),
     // It is unchanged and hidden now, as the new task blocks it.

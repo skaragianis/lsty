@@ -448,6 +448,7 @@ impl Model {
         if !moves.outside() {
             return moves.follow(at);
         }
+        let shown = self.row_index();
         let aim = |at: Place| {
             let (Went::To(j) | Went::Near(j)) = moves.went(at) else {
                 return None;
@@ -456,7 +457,7 @@ impl Model {
                 source: at.source,
                 nr: Nr::from_index(j)?,
             };
-            self.row_at(to).map(|_| to)
+            shown.contains_key(&to).then_some(to)
         };
         if moves.went(at) == Went::Unknown {
             return None;
