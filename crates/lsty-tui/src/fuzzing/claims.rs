@@ -1,42 +1,24 @@
 //! The notes of a claim a message says, read against the lines the write
 //! touched.
 
-use std::{collections::HashMap, iter::Peekable};
+use std::iter::Peekable;
 
 use lsty_core::{
+    clip::Pasteboard,
+    errs::lossy,
     keys::Action,
-    todotxt::{Kind, Line, TokenView, is_claim_key},
+    ops::Pass,
+    todotxt::{Kind as Token, Line, TokenView, is_claim_key},
 };
 
 use super::{
-    Files, Press, but_tags, line_of,
-    name::Name,
-    said::{archived, deleted},
+    Files, Press, Rows, but_tags, line_at, line_named, line_of,
+    said::{
+        Back, Clause, Count, Echo, Kind, Link, Message, Name, Note, Of, PASSES,
+    },
+    with_id,
 };
-
-/// What a message says of a dependent a reopening stopped.
-const STOPPED: &str = " stopped: waits for ";
-
-/// The words of a note of a claim: kept, ended or taken over.
-pub(super) const CLAIMS: [&str; 3] =
-    [" is claimed by ", " was claimed by ", " taken over from "];
-
-/// Which note of a claim a clause is.
-#[derive(Clone, Copy)]
-pub(super) enum Note {
-    /// `N is claimed by X`: the line after the write holds X's claim.
-    Is,
-    /// `N was claimed by X`: the line before held X's claim, the line after
-    /// does not.
-    Was,
-    /// `N taken over from X`: the line before held X's claim, the line
-    /// after has `started:` and another owner first.
-    TakenOver,
-}
-
-/// The clause after a `was claimed by` that says the owner went and the
-/// start stayed.
-pub(super) const NOW_YOURS: &str = "now yours";
+use crate::{messages::name_of, press::Command};
 
 /// What a line holds of a claim, as the core reads it: whether it is done,
 /// has `started:`, and who its first `owner:` names, if anyone. A deleted
@@ -91,8 +73,10 @@ impl Held {
 pub(super) struct Claim<'a> {
     pub(super) holder: &'a str,
     pub(super) row: Option<usize>,
-    /// The line of the task in the list shown now, if it is one.
-    pub(super) at: Option<(usize, usize)>,
+    /// The line of the task before the key and after it, in the files read
+    /// and the files written; the same line for a row of the list shown now.
+    pub(super) before: Option<(usize, usize)>,
+    pub(super) after: Option<(usize, usize)>,
     pub(super) note: Note,
     /// The note is followed by `now yours`.
     pub(super) yours: bool,
@@ -108,32 +92,33 @@ pub(super) struct Claim<'a> {
 impl<'a> Claim<'a> {
     pub(super) fn of(
         press: &Press<'_>,
-        now: &HashMap<usize, (usize, usize)>,
-        body: &str,
-        note: &'a str,
-    ) -> Option<Self> {
-        let (how, (n, holder)) = CLAIMS
-            .iter()
-            .zip([Note::Is, Note::Was, Note::TakenOver])
-            .find_map(|(w, how)| note.split_once(w).map(|p| (how, p)))?;
-        let name = Name::parse(n.trim());
+        (now, files): (&Rows, (&Files, &Files)),
+        body: &Message,
+        (name, note, holder): (&Name, Note, &'a str),
+    ) -> Self {
         let row = name.row();
         // A count in place of `N deleted` leaves the notes.
-        let deleted = deleted(Some(body)).contains(&name);
-        let left =
-            row.is_some() && (deleted || archived(body).contains(&name));
+        let deleted = body.named(Of::Deleted).any(|n| n == name);
+        let left = row.is_some()
+            && (deleted || body.named(Of::Archived).any(|n| n == name));
         let gone = press.way != Some(Action::Undo)
             && (press.cut || deleted)
             && row.is_some();
-        Some(Self {
+        // A task named by its `id:` is where each file set holds it.
+        let by_id = |files| match name {
+            Name::Id(id) => with_id(files, id, press.name),
+            Name::Row(_) | Name::Line(_) | Name::Done(_) => line_of(name, now),
+        };
+        Self {
             holder,
             row,
-            at: line_of(&name, now),
-            note: how,
+            before: by_id(files.0),
+            after: by_id(files.1),
+            note,
             yours: false,
             gone,
             left,
-        })
+        }
     }
 
     /// Whether the note is true of a line, as it stood before the write and
@@ -157,82 +142,24 @@ impl<'a> Claim<'a> {
     }
 }
 
-/// How a clause links its task to the tasks it names: it stopped waiting
-/// for them (and lost its claim), now waits for them, or no longer does.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Link {
-    Stopped,
-    Now,
-    No,
-}
-
-/// A clause that says a task waits for others or not: the task, the tasks
-/// it names, how, and, for a stop, whose claim it ended when it says
-/// (`(was claimed by X)`).
-pub(super) struct Waits {
-    pub(super) task: Name,
-    pub(super) names: Vec<Name>,
-    pub(super) link: Link,
-    pub(super) holder: Option<String>,
-}
-
-impl Waits {
-    pub(super) fn of(note: &str) -> Option<Self> {
-        let words = [
-            (STOPPED, Link::Stopped),
-            (" now waits for ", Link::Now),
-            (" no longer waits for ", Link::No),
-        ];
-        let (task, rest, link) = words.iter().find_map(|(w, link)| {
-            let (task, rest) = note.split_once(w)?;
-            Some((task, rest, *link))
-        })?;
-        let (names, by) = match rest.split_once(" (was claimed by ") {
-            Some((names, by)) => (names, Some(by)),
-            None => (rest, None),
-        };
-        let holder = by.and_then(|b| b.strip_suffix(')')).map(str::to_owned);
-        Some(Self {
-            task: Name::parse(task),
-            names: names.split(", ").map(Name::parse).collect(),
-            link,
-            holder,
-        })
-    }
-}
-
 /// A dependent stopped is its line before without its claim tags, and the
 /// clause names the owner of that line when it was started, none when it
 /// was not.
 pub(super) fn claim_cut(holder: Option<&str>, now: &[u8], was: &[u8]) -> bool {
     let held = Held::of(was);
-    let claim = |t: &TokenView<'_>| t.kind == Kind::Tag && is_claim_key(t.key);
+    let claim =
+        |t: &TokenView<'_>| t.kind == Token::Tag && is_claim_key(t.key);
     now.split(|b| *b == b' ').collect::<Vec<_>>() == but_tags(was, claim)
         && held.owner.filter(|_| held.started).as_deref() == holder
-}
-
-/// Whose claim a reopened task says it is back to.
-#[derive(Debug, PartialEq)]
-pub(super) enum Back<'a> {
-    To(&'a str),
-    YoursAgain,
-}
-
-impl<'a> Back<'a> {
-    fn of(note: &'a str) -> Option<Self> {
-        match note.strip_prefix("back to ") {
-            Some(owner) => Some(Self::To(owner)),
-            None => (note == "yours again").then_some(Self::YoursAgain),
-        }
-    }
 }
 
 /// What a reopened task says of its claim, by the line after the write:
 /// back to its first owner, or the person's own start, when it is open and
 /// started; nothing when it is not.
-pub(super) fn back_to(after: &Held) -> Option<Back<'_>> {
+pub(super) fn back_to(after: &Held) -> Option<Back> {
     let open = after.started && !after.done;
-    let back = after.owner.as_deref().map_or(Back::YoursAgain, Back::To);
+    let owner = after.owner.clone();
+    let back = owner.map_or(Back::YoursAgain, Back::To);
     open.then_some(back)
 }
 
@@ -240,28 +167,301 @@ pub(super) fn back_to(after: &Held) -> Option<Back<'_>> {
 /// it for the same task: whose claim it is back to, and a stop.
 pub(super) struct Reopen<'a> {
     /// The place of the task now.
-    pub(super) now: Name,
+    pub(super) now: &'a Name,
     /// The place of the task before the key, when a clause then stopped it.
-    pub(super) stopped: Option<Name>,
-    pub(super) back: Option<Back<'a>>,
+    pub(super) stopped: Option<&'a Name>,
+    pub(super) back: Option<&'a Back>,
 }
 
 impl<'a> Reopen<'a> {
-    /// Reads the clause `note`, and takes the clause after it that says
-    /// whose claim the task is back to from `notes`.
+    /// Reads the clause `clause`, and takes the clause after it that says
+    /// whose claim the task is back to from `rest`.
     pub(super) fn of(
-        note: &'a str,
-        notes: &mut Peekable<impl Iterator<Item = &'a str>>,
+        clause: &'a Clause,
+        rest: &mut Peekable<impl Iterator<Item = &'a Clause>>,
     ) -> Option<Self> {
-        let (from, rest) = note.split_once(" reopened")?;
-        let now = Name::parse(rest.strip_prefix(" as ").unwrap_or(from));
-        let back = notes.peek().and_then(|n| Back::of(n));
-        notes.next_if(|_| back.is_some());
-        let stop = notes.peek().and_then(|n| Waits::of(n));
-        let stop = stop.filter(|s| s.link == Link::Stopped && s.task == now);
-        let stopped = stop.map(|_| Name::parse(from));
-        Some(Self { now, stopped, back })
+        let (from, now) = match (&clause.kind, &clause.name) {
+            (Kind::Reopened, Some(task)) => (task, task),
+            (Kind::Moved(m), _) if m.via.reopens() => (&m.from, &m.to),
+            _ => return None,
+        };
+        let back = rest.next_if(|c| matches!(c.kind, Kind::Back(_)));
+        let back = match back.map(|c| &c.kind) {
+            Some(Kind::Back(back)) => Some(back),
+            _ => None,
+        };
+        let stop = match rest.peek() {
+            Some(Clause {
+                kind: Kind::Waits(w),
+                name: Some(task),
+                ..
+            }) if w.link == Link::Stopped && task == now => Some(from),
+            _ => None,
+        };
+        Some(Self {
+            now,
+            stopped: stop,
+            back,
+        })
     }
+}
+
+/// Each clause that echoes a line holds of it: an edit, the line as
+/// written; an echo, what [`echo_held`] reads. The line is the one its task
+/// has after the key, or for an undo, which put back the lines before the
+/// key it undoes, the one its row stands on after it. A line that left the
+/// list is found by its words among the done lines (a line another writer
+/// moved is not where the list showed it): one the key archived among
+/// those after the key, one more than before, a closed task a key refused
+/// among those before.
+pub(super) fn echoes_held(press: &Press<'_>, files: [&Files; 2], now: &Rows) {
+    let undo = press.way == Some(Action::Undo);
+    for c in &press.said.clauses {
+        // The line of the task and the line at its place on the other side
+        // of the key, and whether it is a line of done.txt.
+        let lines = |task, after| {
+            let at = line_named(task, now, files[after], press.name);
+            let lines = [after, 1 - after]
+                .map(|f| line_at(files[f], at).unwrap_or_default());
+            (lines, at.0 == 1)
+        };
+        let held = match (&c.name, &c.kind) {
+            (Some(task), Kind::Edited(line)) => {
+                lines(task, usize::from(!undo)).0[0] == line.as_bytes()
+            }
+            (Some(_), Kind::Echo(Echo::Done { state, text, .. }))
+                if c.kind.turned() && !undo =>
+            {
+                let held = |l: &Line| {
+                    lossy(&l.text()) == *text && in_state(*state, l, false, "")
+                };
+                let [then, now] =
+                    files.map(|f| done_lines(f).filter(held).count());
+                now > then
+            }
+            (Some(task), Kind::Echo(echo)) => {
+                let (lines, kept) = lines(task, 1);
+                let [line, was] = lines.map(Line::parse);
+                echo_held(echo, [&line, &was], undo, kept)
+            }
+            (None, Kind::Closed(words)) => {
+                done_lines(files[0]).any(|l| name_of(&l) == *words)
+            }
+            _ => continue,
+        };
+        assert!(held, "unknown clause {c:?}: {}", press.name);
+    }
+}
+
+/// Whether `line`, the line of a task, holds what `echo` says of it, and
+/// `was`, the line at its place on the other side of the key, held it
+/// already when the echo says so, and did not when it says the key did
+/// it (or, for a new priority, the priority it had). For an `undo`,
+/// `line` is the line it put back, which holds the words of a task done
+/// and nothing else the key wrote. `done_file`: both are lines of done.txt.
+fn echo_held(
+    echo: &Echo,
+    [line, was]: [&Line; 2],
+    undo: bool,
+    done_file: bool,
+) -> bool {
+    let kept = |holds: &dyn Fn(&Line) -> bool, already: bool| {
+        holds(line) && holds(was) == already
+    };
+    let tagged =
+        |l: &Line, tag: &str| l.tokens().any(|t| t.text == tag.as_bytes());
+    match echo {
+        Echo::Done { state, text, .. } => {
+            let held = in_state(*state, line, false, "");
+            lossy(&line.text()) == *text && (undo || held)
+        }
+        _ if undo => true,
+        Echo::Underway(on) => {
+            let underway =
+                |l: &Line| in_state(Pass::Underway, l, done_file, "");
+            kept(&|l| underway(l) == *on, false)
+        }
+        Echo::Passed { why, due } => {
+            let due = due.as_deref().unwrap_or_default();
+            kept(&|l| in_state(*why, l, done_file, due), true)
+        }
+        Echo::Tag { tag, has, already } => {
+            kept(&|l| tagged(l, tag) == *has, *already)
+        }
+        Echo::Priority { to, already } => {
+            kept(&|l| l.priority() == *to, *already)
+        }
+        Echo::Prioritized { from, to } => {
+            line.priority() == Some(*to) && was.priority() == *from
+        }
+    }
+}
+
+/// Each count a message says is the number it counts. A yank counts the
+/// lines it put on the clipboard (`board`); a paste the lines it added, one
+/// a task, but a task it moved adds one only when it was cut. For a key
+/// that is no undo or redo (those say again what their key said), see
+/// [`tasks_held`].
+pub(super) fn counts_held(
+    press: &Press<'_>,
+    files: [&Files; 2],
+    runs: Option<Command>,
+    board: &impl Pasteboard,
+) {
+    let undo = press.way == Some(Action::Undo);
+    let lines = |f: &Files| f.iter().map(|t| non_empty(t)).sum::<usize>();
+    let [then, now] = [undo, !undo].map(|f| lines(files[usize::from(f)]));
+    for (c, n, count) in counts(press) {
+        let held = match count {
+            Count::Yanked => n == non_empty(&board.read().unwrap_or_default()),
+            Count::Pasted { moved } => {
+                (then + n - moved..=then + n).contains(&now)
+            }
+            Count::Did(_)
+            | Count::Changed(_)
+            | Count::Moved
+            | Count::Passed(_) => true,
+        };
+        assert!(held, "the count {c:?} is wrong: {}", press.name);
+    }
+    if press.way.is_none() {
+        tasks_held(press, files, runs);
+    }
+}
+
+/// A key counts the lines it acted on: each count of what it did is of a
+/// line it changed into the state its command (`runs`) leaves (or left
+/// empty, archived), from another; each count of tasks it passed over is of
+/// a reason its command gives ([`PASSES`]), and of a line it left as it was
+/// in that state; a prompt's counts of the lines it changed or left
+/// unchanged are exact. All its counts of tasks together are at most those
+/// lines, and with the tasks it names one by one cover them all (a name can
+/// also be a note on a counted task).
+fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
+    let today = press.today.to_string();
+    // Each seen line before and after the key, and whether it is of done.txt.
+    let lines: Vec<_> = press
+        .seen
+        .iter()
+        .filter_map(|&at| {
+            let [was, line] = files.map(|f| line_at(f, at));
+            Some((was?, line?, at.0 == 1))
+        })
+        .collect();
+    let kept = lines.iter().filter(|(was, line, _)| was == line).count();
+    let changed = [kept, press.seen.len() - kept];
+    let mut tasks = 0;
+    for (c, n, count) in counts(press) {
+        let held = match count {
+            Count::Did(_) | Count::Passed(_) => {
+                in_count(count, runs, &lines, &today).is_some_and(|m| n <= m)
+            }
+            Count::Changed(c) => n == changed[usize::from(*c)],
+            Count::Moved | Count::Pasted { .. } | Count::Yanked => true,
+        };
+        tasks += if count.of_tasks() { n } else { 0 };
+        assert!(held, "the count {c:?} is wrong: {}", press.name);
+    }
+    let names: Vec<_> = press
+        .said
+        .clauses
+        .iter()
+        .filter_map(|c| c.name.as_ref())
+        .collect();
+    let first = |(i, n): &(usize, &&Name)| !names[..*i].contains(n);
+    let apart = names.iter().enumerate().filter(first).count();
+    let seen = press.seen.len();
+    let all = tasks == 0 || (tasks <= seen && seen <= tasks + apart);
+    assert!(all, "{tasks} tasks counted: {}", press.name);
+}
+
+/// The counts a message says, each with its clause and number.
+fn counts<'a>(
+    press: &'a Press<'_>,
+) -> impl Iterator<Item = (&'a Clause, usize, &'a Count)> {
+    press.said.clauses.iter().filter_map(|c| {
+        let Kind::Count(n, count) = &c.kind else {
+            return None;
+        };
+        Some((c, *n, count))
+    })
+}
+
+/// A line seen before and after a key, and whether it is of done.txt.
+type Seen<'a> = (&'a [u8], &'a [u8], bool);
+
+/// How many of `lines` are of what `count`, of `Did` or `Passed`, says,
+/// when the command `runs` says it ([`PASSES`]): lines changed into the
+/// state the command leaves, or left as they were in the reason it gives.
+fn in_count(
+    count: &Count,
+    runs: Option<Command>,
+    lines: &[Seen<'_>],
+    today: &str,
+) -> Option<usize> {
+    let r = runs?;
+    let (row, already) = match *count {
+        Count::Did(c) => {
+            (PASSES.iter().find(|(_, cs)| cs[0] == c && c == r), false)
+        }
+        Count::Passed(why) => (
+            PASSES.iter().find(|(p, cs)| *p == why && cs.contains(&r)),
+            true,
+        ),
+        Count::Changed(_)
+        | Count::Moved
+        | Count::Pasted { .. }
+        | Count::Yanked => (None, false),
+    };
+    let (state, _) = row?;
+    let held = lines.iter().filter(|l| is_in(*state, already, l, today));
+    Some(held.count())
+}
+
+/// Whether `line` is in `state` after the key, left as it was (`already`)
+/// in it, or changed into it from another; a line done is empty if
+/// archived.
+fn is_in(
+    state: Pass,
+    already: bool,
+    &(was, line, d): &Seen<'_>,
+    today: &str,
+) -> bool {
+    let is = |l| in_state(state, &Line::parse(l), d, today);
+    let left = match line {
+        [] => matches!(state, Pass::AlreadyDone | Pass::AlreadyWontdo),
+        _ => is(line),
+    };
+    (was == line) == already && is(was) == already && left
+}
+
+/// Whether `line` is in the state `why` names, as the core reads it: a
+/// line is done when marked or a line of done.txt (`done_file`), won't do
+/// when done with `wontdo:`, underway when started and not done, already
+/// due when open and due on `due`.
+fn in_state(why: Pass, line: &Line, done_file: bool, due: &str) -> bool {
+    let done = line.is_done() || done_file;
+    let tags = line.tags();
+    match why {
+        Pass::AlreadyDone => done && !line.has_wontdo(),
+        Pass::AlreadyWontdo => done && line.has_wontdo(),
+        Pass::Underway => tags.underway && !done,
+        Pass::NotUnderway => !tags.underway || done,
+        Pass::AlreadyDue => !done && tags.due == Some(due),
+    }
+}
+
+/// The done lines of `files`.
+fn done_lines(files: &Files) -> impl Iterator<Item = Line> {
+    let lines = files.iter().flat_map(|f| f.split(|b| *b == b'\n'));
+    lines.map(Line::parse).filter(Line::is_done)
+}
+
+/// The lines of `text` that are not empty.
+fn non_empty(text: &[u8]) -> usize {
+    text.split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .count()
 }
 
 #[cfg(test)]
