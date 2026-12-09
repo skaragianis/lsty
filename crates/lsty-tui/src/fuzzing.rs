@@ -152,7 +152,7 @@ struct Side {
     model: Model,
     /// Where each line of the file another writer changed went, while the
     /// list has not read it: none when it changed, went or got a twin. None
-    /// once it has read it, which an empty file shows as no lines too.
+    /// once `behind` has checked the key, whether or not the list read.
     moved: Option<Vec<Vec<usize>>>,
     /// While the field a key opened is open, the lines that key was to
     /// write on.
@@ -234,6 +234,11 @@ impl Side {
                 row.place()
             );
         }
+    }
+
+    /// Whether the list holds the todo file as it is on disk.
+    fn read(&self) -> bool {
+        self.model.snap.todo().to_bytes() == self.files()[0]
     }
 
     fn files(&self) -> [Vec<u8>; 2] {
@@ -509,7 +514,7 @@ impl Side {
             press.name
         );
         self.claims_held(press, (before, &after), &now, body);
-        let read = self.model.snap.todo().to_bytes() == after[0];
+        let read = self.read();
         let undo = press.way == Some(Action::Undo);
         // `named` checks the line of a task that moved from a row to
         // another; one that stayed on its row changed like any other.
@@ -874,7 +879,10 @@ fn behind(
     }
     side.checked(key, trail);
     side.moved = None;
-    side.reading(None, |m| drop(reload(m)), trail);
+    // A key that read the file left every line where the list now has it;
+    // one that did not leaves the reading to move the sticky rows.
+    let unread = !side.read();
+    side.reading(unread.then_some(&kept[..]), |m| drop(reload(m)), trail);
 }
 
 /// A minute tick, its reading done at once.
