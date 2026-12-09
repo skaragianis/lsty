@@ -176,6 +176,8 @@ pub enum NoteKind {
     IdGiven,
     /// The steps that open a task that came back still done: its name.
     StillDone,
+    /// A task was reopened: its last part says whose claim it is back to.
+    BackTo,
 }
 
 /// A message: a template of text and the tasks it names, in order, and
@@ -258,6 +260,27 @@ impl Msg {
         Self::of(NoteKind::Claim(how), said)
     }
 
+    /// Says that `reopened` task is back to a claim, as `back` says; with
+    /// no `back` it says no more than `reopened`.
+    pub fn back_to(reopened: Self, back: Vec<u8>) -> Self {
+        if back.is_empty() {
+            reopened
+        } else {
+            Self::of(NoteKind::BackTo, reopened.then(back))
+        }
+    }
+
+    /// The task and the holder, when this is a note of a claim.
+    pub fn claim_of(&self) -> Option<(&Name, &[u8])> {
+        match (self.kind, &self.parts[..]) {
+            (
+                Some(NoteKind::Claim(_)),
+                [Part::Name(name), _, Part::Text(holder), ..],
+            ) => Some((name, holder)),
+            _ => None,
+        }
+    }
+
     /// Says a move the other way, as when it is undone or done again: the
     /// task is where it was, then the row it left. Tells which of its names
     /// is the row the task is at, when this says where a task moved.
@@ -270,7 +293,8 @@ impl Msg {
             | NoteKind::NextAdded
             | NoteKind::Claim(_)
             | NoteKind::IdGiven
-            | NoteKind::StillDone => {
+            | NoteKind::StillDone
+            | NoteKind::BackTo => {
                 return None;
             }
         };

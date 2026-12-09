@@ -14,7 +14,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{NOW_YOURS, Result, Source},
+    errs::{Msg, NOW_YOURS, Result, Source},
     list::{State, TaskId},
     todotxt::{Line, is_wontdo},
 };
@@ -71,7 +71,7 @@ fn reopen_task(
     }
     let (open, back) = unfinished(tx, env, (id, &line), opts)?;
     tx.set(id, open.raw(), Path::Action);
-    tx.did(name.clone().then(" reopened").then(back));
+    tx.did(Msg::back_to(name.clone().then(" reopened"), back));
     if line.tags().rec.is_some() && !line.has_wontdo() {
         tx.note(name.then(" has rec:; its next occurrence stays in the list"));
     }

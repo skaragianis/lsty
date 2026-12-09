@@ -529,8 +529,44 @@ const COUNTED: &[Counted] = &[
         "2tu<C-r>",
         "redid: 1 was claimed by agent2; now yours; 2 started",
     ),
+    // An undo says a claim only as the lines hold it after, a reopen's too.
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\n",
+        "2tu",
+        "undid: 1 started; 2 is claimed by agent2",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\n",
+        ":start 2<CR>",
+        "2 was claimed by agent2; now yours",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\n",
+        ":start 2<CR>u",
+        "undid: 2 is claimed by agent2",
+    ),
+    (
+        "A\nG started:2026-09-29T0700Z owner:agent2\n",
+        ":start 2<CR>u<C-r>",
+        "redid: 2 was claimed by agent2; now yours",
+    ),
+    (
+        "A\nx 2026-09-28 B started:2026-09-29T0800Z owner:agent2\n",
+        "jx",
+        "2 reopened; back to agent2",
+    ),
+    (
+        "A\nx 2026-09-28 B started:2026-09-29T0800Z owner:agent2\n",
+        "jxu",
+        "undid: 2 reopened",
+    ),
+    (
+        "A\nx 2026-09-28 B started:2026-09-29T0800Z owner:agent2\n",
+        "jxu<C-r>",
+        "redid: 2 reopened; back to agent2",
+    ),
     // A redo of a move, a delete or a count says the claim by the row the
-    // task is on now; an undo does not.
+    // task is on now; an undo of them says none.
     (
         "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
         "jJu",
