@@ -1,14 +1,17 @@
 //! The notes of a claim a message says, read against the lines the write
 //! touched.
 
-use std::{collections::HashMap, iter::Peekable, str::Split};
+use std::{collections::HashMap, iter::Peekable};
 
 use lsty_core::{
     keys::Action,
     todotxt::{Kind, Line, TokenView, is_claim_key},
 };
 
-use super::{Files, Press, archived, but_tags, deleted, line_of};
+use super::{
+    Files, Press, but_tags, line_of,
+    said::{archived, deleted},
+};
 
 /// What a message says of a dependent a reopening stopped.
 const STOPPED: &str = " stopped: waits for ";
@@ -152,20 +155,45 @@ impl<'a> Claim<'a> {
     }
 }
 
-/// A clause that says a dependent stopped: its task, and whose claim it
-/// ended when it says (`(was claimed by X)`).
-pub(super) struct Stopped {
+/// How a clause links its task to the tasks it names: it stopped waiting
+/// for them (and lost its claim), now waits for them, or no longer does.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Link {
+    Stopped,
+    Now,
+    No,
+}
+
+/// A clause that says a task waits for others or not: the task, the tasks
+/// it names, how, and, for a stop, whose claim it ended when it says
+/// (`(was claimed by X)`).
+pub(super) struct Waits {
     pub(super) task: String,
+    pub(super) names: Vec<String>,
+    pub(super) link: Link,
     pub(super) holder: Option<String>,
 }
 
-impl Stopped {
+impl Waits {
     pub(super) fn of(note: &str) -> Option<Self> {
-        let (task, rest) = note.split_once(STOPPED)?;
-        let by = rest.split_once(" (was claimed by ").map(|p| p.1);
+        let words = [
+            (STOPPED, Link::Stopped),
+            (" now waits for ", Link::Now),
+            (" no longer waits for ", Link::No),
+        ];
+        let (task, rest, link) = words.iter().find_map(|(w, link)| {
+            let (task, rest) = note.split_once(w)?;
+            Some((task, rest, *link))
+        })?;
+        let (names, by) = match rest.split_once(" (was claimed by ") {
+            Some((names, by)) => (names, Some(by)),
+            None => (rest, None),
+        };
         let holder = by.and_then(|b| b.strip_suffix(')')).map(str::to_owned);
         Some(Self {
-            task: task.trim().to_owned(),
+            task: task.to_owned(),
+            names: names.split(", ").map(str::to_owned).collect(),
+            link,
             holder,
         })
     }
@@ -221,14 +249,15 @@ impl<'a> Reopen<'a> {
     /// whose claim the task is back to from `notes`.
     pub(super) fn of(
         note: &'a str,
-        notes: &mut Peekable<Split<'a, &str>>,
+        notes: &mut Peekable<impl Iterator<Item = &'a str>>,
     ) -> Option<Self> {
         let (from, rest) = note.split_once(" reopened")?;
         let now = rest.strip_prefix(" as ").unwrap_or(from);
         let back = notes.peek().and_then(|n| Back::of(n));
         notes.next_if(|_| back.is_some());
-        let stop = notes.peek().and_then(|n| Stopped::of(n));
-        let stopped = stop.filter(|s| s.task == now).map(|_| from);
+        let stop = notes.peek().and_then(|n| Waits::of(n));
+        let stop = stop.filter(|s| s.link == Link::Stopped && s.task == now);
+        let stopped = stop.map(|_| from);
         Some(Self { now, stopped, back })
     }
 }
