@@ -139,7 +139,7 @@ fn the_detail_panel_shows_the_lines_its_view_starts_at() {
 /// position the text cursor goes to.
 type Place = (&'static str, usize, usize, usize, usize);
 
-const PLACES: [(&str, Place); 9] = [
+const PLACES: [(&str, Place); 15] = [
     // 42.29
     ("inside the text", ("A +work", 40, 0, 3, 3)),
     // 42.30
@@ -175,13 +175,36 @@ const PLACES: [(&str, Place); 9] = [
         "on the second row of an id with wide letters wrapped over two",
         ("ab id:xy\u{65E5}\u{65E5}\u{65E5}", 6, 2, 0, 3),
     ),
+    // Rows of 8: "one two " / "three " / "four".
+    (
+        "on the first row of a wrapped line",
+        ("one two three four", 8, 0, 4, 4),
+    ),
+    ("inside the second row", ("one two three four", 8, 1, 2, 10)),
+    (
+        "past the end of the second row",
+        ("one two three four", 8, 1, 7, 13),
+    ),
+    (
+        "past the end of the last row",
+        ("one two three four", 8, 2, 9, 18),
+    ),
+    (
+        "between the two places of a token, the lower",
+        ("a id:x b", 20, 0, 4, 2),
+    ),
+    (
+        "on a mark's cell, the place after it of two as near",
+        ("\u{301}b", 40, 0, 0, 1),
+    ),
 ];
 
 #[test]
 fn a_press_in_the_field_rests_on_the_nearest_editable_place() {
     for (name, (raw, w, row, col, want)) in PLACES {
-        let field = line_field(raw, 0);
-        assert_eq!(field.chars(field.place_at(w, row, col)), want, "{name}");
+        let mut field = line_field(raw, 0);
+        field.place(field.place_at(w, row, col));
+        assert_eq!(field.chars(field.cursor()), want, "{name}");
     }
 }
 
