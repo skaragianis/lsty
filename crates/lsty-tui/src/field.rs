@@ -109,8 +109,14 @@ fn word_end(
 /// with no separator, and the token ends in none or its last cluster
 /// would take what `free` starts with.
 fn glued(token: &str, free: &str) -> bool {
-    let joins = || cut(token, free).first().is_none_or(|c| c.start > 0);
-    runs_on(free.chars().next()) && (runs_on(token.chars().last()) || joins())
+    runs_on(free.chars().next())
+        && (runs_on(token.chars().last()) || joins(token, free))
+}
+
+/// Whether the last cluster of `before` would take what `after` starts
+/// with.
+fn joins(before: &str, after: &str) -> bool {
+    cut(before, after).first().is_none_or(|c| c.start > 0)
 }
 
 /// How many separators end `text`.
@@ -120,8 +126,8 @@ fn run_len(text: &str) -> usize {
 
 /// Puts a space in front of `free` when it would run into the token
 /// `lead` before it, and one at its end when it `closes` on a token and
-/// ends in no separator. How many bytes went in front of what `with` put
-/// comes back.
+/// ends in no separator (an empty `free` ends where `lead` does). How
+/// many bytes went in front of what `with` put comes back.
 fn space_out(
     lead: Option<&str>,
     free: &mut String,
@@ -133,7 +139,8 @@ fn space_out(
         free.insert(0, ' ');
         ahead = usize::from(!with.is_empty());
     }
-    if closes && runs_on(free.chars().last()) {
+    let last = free.chars().last();
+    if closes && runs_on(last.or_else(|| lead?.chars().last())) {
         free.push(' ');
     }
     ahead
@@ -345,6 +352,13 @@ impl Field {
         span.start.0.max(self.floor.0.saturating_sub(reach))
     }
 
+    /// Whether the last cluster of `before` would take what the token at
+    /// the piece `end` starts with, if there is one.
+    fn joins_next(&self, before: &str, end: usize) -> bool {
+        let next = self.pieces.get(end).map(|_| &self.text[self.token(end)]);
+        next.is_some_and(|next| joins(before, next))
+    }
+
     /// Puts `with` in place of the pieces from `span.start` up to
     /// `span.end`, with the cursor after it. A token stays whole: what is
     /// replaced ends at the next one, and from a token only the free text
@@ -354,7 +368,8 @@ impl Field {
     /// it brings there: what is put loses the separators at its end
     /// first, then the free text after it, and when what is put lost some
     /// the cursor goes after the gap. The free text around is cut
-    /// into clusters again, as what is put may join them.
+    /// into clusters again, as what is put may join them. When that would
+    /// join the first cluster of the token after it, nothing changes.
     pub(crate) fn splice(&mut self, span: Range<Stop>, with: &str) {
         let len = self.pieces.len();
         let lo = self.edit_from(&span);
@@ -377,12 +392,8 @@ impl Field {
         let ends = end < len;
         let now = run_len(&format!("{}{with}{tail}", &self.text[..from]));
         let fresh = run_len(&format!("{with}{tail}"));
-        let over = if ends {
-            let was = run_len(&self.text[..stop]).max(1);
-            now.saturating_sub(was).min(fresh)
-        } else {
-            0
-        };
+        let was = run_len(&self.text[..stop]).max(1);
+        let over = usize::from(ends) * now.saturating_sub(was).min(fresh);
         let lost = over.min(run_len(with));
         let put = &with[..with.len() - lost];
         let tail = &tail[..tail.len() - (over - lost)];
@@ -392,6 +403,11 @@ impl Field {
         at += space_out(lead, &mut free, put, hi == end && ends);
         if lost > 0 {
             at = free.len();
+        }
+        if self
+            .joins_next(&format!("{}{free}", &self.text[token.clone()]), end)
+        {
+            return;
         }
         let clusters = cut(&self.text[token.clone()], &free);
         let base = token.end;
