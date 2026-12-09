@@ -316,10 +316,13 @@ impl Model {
                 .flatten()
                 .for_each(|at| self.sticky.hold(at));
             let view = self.view_offset();
+            // A selection holds its own tasks; the keys typed are told.
+            let typed = self.typed_lines().filter(|_| self.visual.is_none());
             self.keeping_selection(|m| {
                 m.rebuild_rows();
                 m.follow(place, view);
             });
+            self.check_typed(typed, Some);
             self.unseen = true;
         }
     }
