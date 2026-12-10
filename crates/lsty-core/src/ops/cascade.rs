@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    claim::other_holder,
+    claim::other_holders,
     env::{Actor, Env},
     staged::{LineRef, Path, Row},
     tokens::is_claim_tag,
@@ -87,8 +87,7 @@ impl Tx {
     /// Takes the claim off every task of the todo file that the write
     /// leaves started and blocked when it was not both before, and gives
     /// the clause of each stop: `2 stopped: waits for 1`, with whose claim
-    /// its line held when read. A task that was both when read, by an
-    /// outside edit, stays as it is.
+    /// its line held when read.
     pub(super) fn stop_blocked(
         &mut self,
         env: &Env<'_>,
@@ -130,29 +129,33 @@ impl Tx {
         name.clone().then(" stopped: waits for ").and_list(waits)
     }
 
-    /// `said`, with whose claim the line of row `index` held when read,
-    /// when it is not the actor's.
+    /// `said`, with every holder but the actor of the claim the line of
+    /// row `index` held when read.
     fn with_holder(&self, said: Msg, index: usize, actor: &Actor) -> Msg {
         let was = self.todo.rows().get(index).and_then(Row::was);
         let read = was.and_then(|id| self.line(id));
-        match read.and_then(|l| other_holder(l, actor)) {
-            Some(holder) => {
-                said.then(" (was claimed by ").then(holder).then(")")
-            }
+        let holders = read.map(|l| other_holders(l, actor).join(&b", "[..]));
+        match holders.filter(|h| !h.is_empty()) {
+            Some(h) => said.then(" (was claimed by ").then(h).then(")"),
             None => said,
         }
     }
 
-    /// The line of row `index` and the line without its claim, when the
-    /// row was not started and blocked when read.
+    /// The line of row `index` and the line without its claim, unless the
+    /// row was started and blocked when read and keeps that claim: an owner,
+    /// when it had one (the write gives it no new claim, the rules refuse
+    /// that).
     fn stopped(&self, index: usize, today: Stamp) -> Option<(Line, Line)> {
         let row = self.todo.rows().get(index)?;
+        let line = Line::parse_shared(&row.raw);
         // The row's own task as read, not the line a move came from.
         let was = row.task.and_then(|id| self.snap.task(id));
-        if was.is_some_and(|t| t.state() == State::Doing && t.blocked()) {
+        let held = was.filter(|t| t.state() == State::Doing && t.blocked());
+        let owned = |l: &Line| l.tags().owner.is_some();
+        let kept = |t: &Task| owned(&line) || !owned(self.snap.line(t));
+        if held.is_some_and(kept) {
             return None;
         }
-        let line = Line::parse_shared(&row.raw);
         let stopped = anchored(&line.parts(), today, |l| l.cut(is_claim_tag));
         Some((line, stopped))
     }

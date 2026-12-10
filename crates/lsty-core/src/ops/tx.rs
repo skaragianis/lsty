@@ -172,6 +172,18 @@ impl Tx {
         source.pick(&self.todo, &self.done)
     }
 
+    /// Every row of both files whose text is not the one read, with its
+    /// place.
+    pub(super) fn edited_rows(&self) -> impl Iterator<Item = (LineRef, &Row)> {
+        [Source::Todo, Source::Done]
+            .into_iter()
+            .flat_map(move |source| {
+                let rows = self.file(source).rows().iter().enumerate();
+                rows.filter(|(_, row)| row.edited())
+                    .map(move |(index, row)| (LineRef { source, index }, row))
+            })
+    }
+
     pub(super) fn file_mut(&mut self, source: Source) -> &mut StagedFile {
         source.pick(&mut self.todo, &mut self.done)
     }

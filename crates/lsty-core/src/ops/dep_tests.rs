@@ -727,10 +727,18 @@ const DEL_ROWS: &[Case] = &[
     },
 ];
 
+const BLOCKED_2: Want = Want::Refused(Refused {
+    code: Code::Blocked,
+    message: Some("task 2 is blocked by 1 (A)"),
+    hint: Some("finish what it waits for first"),
+    ..REFUSED
+});
+
 const CLAIM_ROWS: &[Case] = &[
     Case {
-        name: "agent dep on a claimed task",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent2\nB id:b\n",
+        name: "agent dep on a task it shares names the other owner",
+        todo: "A id:a started:2026-09-29T0800Z owner:agent1 owner:agent2\n\
+               B id:b\n",
         done: None,
         steps: &[as_agent(
             "agent1",
@@ -761,6 +769,44 @@ const CLAIM_ROWS: &[Case] = &[
                 ],
             ),
         )],
+    },
+    Case {
+        name: "a replace that gives a blocked task a new claim is refused, \
+               one that keeps it is written",
+        todo: "A id:a\nB dep:a started:2026-09-29T0800Z owner:agent2\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Replace(
+                    "2",
+                    "B dep:a started:2026-09-29T0900Z owner:agent3",
+                ),
+                BLOCKED_2,
+            ),
+            // The claim is its owners too.
+            step(
+                Call::Replace(
+                    "2",
+                    "B dep:a started:2026-09-29T0800Z owner:agent3",
+                ),
+                BLOCKED_2,
+            ),
+            // The claim it keeps stays, as the line held it.
+            step(
+                Call::Replace(
+                    "2",
+                    "B more owner:agent2 dep:a started:2026-09-29T0800Z",
+                ),
+                said_ok(
+                    "A id:a\nB more owner:agent2 dep:a \
+                     started:2026-09-29T0800Z\n",
+                    &[
+                        "2 B more owner:agent2 dep:a started:2026-09-29T0800Z",
+                        "2 is claimed by agent2",
+                    ],
+                ),
+            ),
+        ],
     },
     Case {
         name: "agent del of a claimed task",
