@@ -972,6 +972,28 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
+        name: "21.30 restore of a priority word, by its id",
+        todo: "A\n",
+        done: Some("x 2026-09-28 (B) Fix id:k\n"),
+        op: Op::Restore(false),
+        refs: "id:k",
+        after: ("A\n(B) Fix id:k\n", Some("x 2026-09-28 (B) Fix id:k\n")),
+        retry: ("A\n(B) Fix id:k\n", Some("\n")),
+        msgs: &["finished an interrupted move of id:k"],
+        ..CRASH_BASE
+    },
+    CrashRow {
+        name: "21.30 restore of a priority word, by its place",
+        todo: "A\n",
+        done: Some("x 2026-09-28 (B) Fix id:k\n"),
+        op: Op::Restore(false),
+        refs: "done:1",
+        after: ("A\n(B) Fix id:k\n", Some("x 2026-09-28 (B) Fix id:k\n")),
+        retry: ("A\n(B) Fix id:k\n", Some("\n")),
+        msgs: &["finished an interrupted move of id:k"],
+        ..CRASH_BASE
+    },
+    CrashRow {
         name: "21.31 restore, crash after the second",
         todo: "A\n",
         done: Some(FIX_DONE),
