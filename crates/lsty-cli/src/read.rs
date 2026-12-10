@@ -11,8 +11,7 @@ use lsty_core::{
     ops::counted,
     query::{Category, Context, Query},
     theme::Slot,
-    todotxt::Id,
-    todotxt::{Kind, Line},
+    todotxt::{Id, Kind, Line},
 };
 
 use crate::{

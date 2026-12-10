@@ -20,8 +20,6 @@ mod tokens;
 mod trim;
 mod url;
 
-pub(crate) use crate::errs::ID_ALPHABET;
-pub use crate::errs::Id;
 pub(crate) use build::{Parts, build};
 pub use file::File;
 pub use filelink::FileLink;
@@ -36,6 +34,9 @@ pub use tags::{Rec, Tags, is_claim_key, is_structural};
 pub(crate) use tags::{RecUnit, is_single_valued, parse_stamp};
 pub use trim::{one_line, trim, trim_range};
 pub(crate) use url::url_in;
+
+pub(crate) use crate::errs::ID_ALPHABET;
+pub use crate::errs::Id;
 
 /// A slice shared by an `Arc`. An empty slice shares one static
 /// allocation (`Arc::from(&[][..])` makes a new one each time).
