@@ -550,7 +550,7 @@ const COUNTED: &[Counted] = &[
     (
         "A due:2026-09-30\nB\n",
         "Vj:append due:2026-10-01<CR>",
-        "2 tasks changed; 1 already has due:2026-09-30; the first one counts",
+        "1 already has due:2026-09-30; the first one counts; 2 tasks changed",
     ),
     (
         "A id:a\nB id:a\n",

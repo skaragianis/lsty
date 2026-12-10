@@ -273,8 +273,7 @@ impl Model {
         let heads = said_again(&outcome);
         if outcome.no_op() {
             then(self);
-            let said = self.placed(&msgs, &was);
-            self.message.put(said.clone(), self.visual.is_some());
+            let said = self.put_said(&msgs, &was);
             self.live.no_op = Some((msgs, self.message.count()));
             return said;
         }
@@ -292,8 +291,7 @@ impl Model {
             self.keep_links(record);
         }
         then(self);
-        let said = self.placed(&msgs, &was);
-        self.message.put(said.clone(), self.visual.is_some());
+        let said = self.put_said(&msgs, &was);
         if !landed {
             self.stick_cursor(&touched, from);
         }
@@ -305,6 +303,30 @@ impl Model {
             let said = heard(&msgs, &heads);
             self.hist.record(record, said, pairs);
         }
+        said
+    }
+
+    /// Puts up `msgs` as `placed` says them, a warning about the text a
+    /// write was given first and in the warning tone: the status line then
+    /// gives it the whole width, before the line it echoes.
+    fn put_said(&mut self, msgs: &[Msg], was: &Places) -> Vec<Msg> {
+        let warns = |m: &Msg| {
+            m.clauses().iter().any(|c| {
+                matches!(
+                    c,
+                    Clause::Of(_, Of::FirstCounts(_))
+                        | Clause::NotValid(_)
+                        | Clause::NotADate(_)
+                )
+            })
+        };
+        let mut msgs = msgs.to_vec();
+        msgs.sort_by_key(|m| !warns(m));
+        if msgs.first().is_some_and(warns) {
+            self.message.tone = self.message.tone.max(Tone::Warning);
+        }
+        let said = self.placed(&msgs, was);
+        self.message.put(said.clone(), self.visual.is_some());
         said
     }
 

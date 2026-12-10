@@ -1,25 +1,42 @@
-size 190 10
+size 80 10
 start
 keys a
 type ␣due:fri
 keys <CR>
 frame a-frame
 file todo.txt a-file
+keys a
+type ␣due:sat␣class:a␣class:b␣x:1␣x:2
+keys <CR>
+frame b-frame
 -- config.toml --
 show_sidebar = false
 show_detail = false
 -- todo.txt --
 (A) 2026-09-20 Call client +work id:c1 due:2026-10-01
+Draft reply started:2026-09-29T0700Z owner:agent1
 -- a-frame --
-┌[1]─"~/todo.txt"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│  1   (A) Call client +work                                                                                                                                                         thu  c1 │
-│                                                                                                                                                                                            │
-│                                                                                                                                                                                            │
-│                                                                                                                                                                                            │
-│                                                                                                                                                                                            │
-│                                                                                                                                                                                            │
-│                                                                                                                                                                                            │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 (A) 2026-09-20 Call client +work id:c1 due:2026-10-01 due:2026-10-02; 1 already has due:2026-10-01; the first one counts  n new  x done  t start  T wont       1|1  9.9.9
+┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
+│  1   (A) Call client +work                                       thu  c1     │
+│  1 ▶     Draft reply                                                      2h │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ N  1 already has due:2026-10-01; the first one counts; 1 (A) 2026-09-20 Call c…
 -- a-file --
 (A) 2026-09-20 Call client +work id:c1 due:2026-10-01 due:2026-10-02
+Draft reply started:2026-09-29T0700Z owner:agent1
+-- b-frame --
+┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────┐
+│  1   (A) Call client +work class:a class:b x:1 x:2               thu  c1     │
+│  1 ▶     Draft reply                                                      2h │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ N  1 already has due:2026-10-01, class:a, x:1; the first one counts; 1 (A) 202…
