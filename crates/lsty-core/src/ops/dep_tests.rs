@@ -448,22 +448,18 @@ const DEL_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Del("2", PLAIN),
-            no_op("A\n\nC\n", &["2 already deleted"]),
+            no_op("A\n\nC\n", &["2 already gone"]),
         )],
     },
     Case {
-        name: "del empties a line of white space, still already deleted",
+        name: "del empties a line of white space, still already gone",
         todo: "A\n \t\nC\n",
         done: None,
         steps: &[step(
             Call::Del("3,2,2", PLAIN),
             Want::Done(Done {
                 file: "A\n\n\n",
-                msgs: Some(&[
-                    "3 deleted",
-                    "2 already deleted",
-                    "2 already deleted",
-                ]),
+                msgs: Some(&["3 deleted", "2 already gone", "2 already gone"]),
                 before: Some(&[3]),
                 ..DONE
             }),

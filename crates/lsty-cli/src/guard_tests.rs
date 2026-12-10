@@ -28,6 +28,21 @@ const AGENT_NUMBERS: &[(&[&str], &str)] = &[
          hint: use id: \u{2014} lsty id 2 --expect \"Call client\"\n",
     ),
     (
+        &["del", "3"],
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty id 3 --expect \"Call client\"\n",
+    ),
+    (
+        &["del", "1", "--expect", "Call client"],
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty id 1 --expect \"Call client\"\n",
+    ),
+    (
+        &["reopen", "1", "--expect", "Call client"],
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty id 1 --expect \"Call client\"\n",
+    ),
+    (
         &["id", "1"],
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty id 1 --expect \"Call client\"\n",

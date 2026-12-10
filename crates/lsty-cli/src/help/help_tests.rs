@@ -136,7 +136,10 @@ fn several_commands_are_told_apart_by_a_blank_line() {
 #[test]
 fn a_command_with_two_matrix_rows_names_each() {
     let text = help_text(&["help", "del"]);
-    assert!(text.contains("\n  del REF:\n"), "{text}");
+    let ref_row =
+        "\n  del REF:\n  Agent reference: id:, or done:NR + --expect\n";
+    assert!(text.contains(ref_row), "{text}");
+    assert!(text.contains("  Checks: claim guard\n  Files: todo, done\n"));
     assert!(text.contains("\n  del REF TERM:\n"));
     let text = help_text(&["help", "dep"]);
     assert!(text.contains("\n  dep, undep:") || !text.contains("\n  dep:\n"));

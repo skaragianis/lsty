@@ -24,8 +24,9 @@ use crate::{
 };
 
 /// The tasks, in the order of the rows. The first stays in the list, since
-/// the second waits for it; the last two are archived.
-const KINDS: [&str; 11] = [
+/// the second waits for it; the last three are archived, the last of them
+/// with nothing left to reopen.
+const KINDS: [&str; 12] = [
     "Blocker id:blk",
     "Plain",
     "Waits dep:blk",
@@ -37,8 +38,13 @@ const KINDS: [&str; 11] = [
     "x 2026-09-01 Skip wontdo:true",
     "x 2026-09-01 Old",
     "x 2026-09-01 Old skip wontdo:true",
+    "x 2026-09-01 pri:A",
 ];
 const IN_DONE_FILE: usize = 9;
+
+fn write(dir: &TempDir, name: &str, text: &str) {
+    fs::write(dir.path().join(name), text).unwrap_or_else(|e| panic!("{e}"));
+}
 
 fn config() -> Config {
     Config {
@@ -51,15 +57,14 @@ fn config() -> Config {
 /// first of `kinds`.
 fn list(kinds: &[usize]) -> (TempDir, Model) {
     let lines = |file: fn(usize) -> bool| -> String {
-        let chosen = kinds.iter().copied().filter(|k| file(*k));
-        let all = std::iter::once(0).chain(chosen.filter(|k| *k != 0));
-        let lines = all.filter(|k| file(*k)).filter_map(|k| KINDS.get(k));
+        let chosen = kinds.iter().copied().filter(|k| *k != 0);
+        let all = std::iter::once(0).chain(chosen).filter(|k| file(*k));
+        let lines = all.filter_map(|k| KINDS.get(k));
         lines.fold(String::new(), |out, line| out + line + "\n")
     };
     let dir = workdir(lines(|k| k < IN_DONE_FILE));
     let done = lines(|k| k >= IN_DONE_FILE);
-    fs::write(dir.path().join("done.txt"), done)
-        .unwrap_or_else(|e| panic!("{e}"));
+    write(&dir, "done.txt", &done);
     let mut model = started(deps(dir.path(), config()));
     if !kinds.contains(&0) {
         press(&mut model, "j");
@@ -79,10 +84,7 @@ fn begin(way: Way, kinds: &[usize]) -> (TempDir, Model, usize) {
     let n = kinds.len();
     let count = match way {
         Way::Selection => {
-            press(&mut model, "v");
-            for _ in 1..n {
-                press(&mut model, "j");
-            }
+            keys(&mut model, &format!("v{}", "j".repeat(n - 1)));
             1
         }
         Way::Count => n,
@@ -154,7 +156,10 @@ impl Pressed<'_> {
         let (Err(e), expected) = self.on_a_copy(command) else {
             panic!("{name}: {command:?} did not refuse");
         };
-        assert_eq!(self.model.message.text(), Some(e.message()), "{name}");
+        // A task is named by the place the list shows for it.
+        let said = e.said().cloned().unwrap_or_else(|| e.message().into());
+        let want = self.model.rendered(&[said], &self.model.lines());
+        assert_eq!(self.model.message.text(), Some(&*want.concat()), "{name}");
         assert_eq!(expected, self.before, "{name}: the command wrote");
     }
 
@@ -329,13 +334,8 @@ fn watched(
     board: &Board,
 ) -> (TempDir, Model, Rc<Cell<usize>>) {
     let dir = workdir(todo);
-    fs::write(dir.path().join("done.txt"), done)
-        .unwrap_or_else(|e| panic!("{e}"));
-    fs::write(
-        dir.path().join("keys.toml"),
-        "[insert]\ncancel = [\"<C-x>\"]\n",
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    write(&dir, "done.txt", done);
+    write(&dir, "keys.toml", "[insert]\ncancel = [\"<C-x>\"]\n");
     let opened = Rc::new(Cell::new(0));
     let runs = Rc::clone(&opened);
     let deps = Deps {
@@ -1014,8 +1014,7 @@ fn a_message_names_tasks_by_their_place() {
         let (first, rest) = key.split_once('|').unwrap_or(("", key));
         keys(&mut model, first);
         if !outside.is_empty() {
-            fs::write(dir.path().join("todo.txt"), outside)
-                .unwrap_or_else(|e| panic!("{e}"));
+            write(&dir, "todo.txt", outside);
         }
         keys(&mut model, rest);
         assert_eq!(model.message.text(), Some(said), "{name}");
@@ -1051,7 +1050,7 @@ fn the_rule() {
         ToggleComplete as X, ToggleStart as Toggle, Wontdo, Yank,
     };
     const STEP: Command = Command::Step { forward: true };
-    let rows: [Rule; 44] = [
+    let rows: [Rule; 48] = [
         (X, &[1], Answer::Resolved(Command::Do)),
         (X, &[1, 7], Answer::Resolved(Command::Do)),
         (X, &[1, 3], Answer::Resolved(Command::Do)),
@@ -1086,6 +1085,10 @@ fn the_rule() {
         (Stop, &[3, 7], Answer::Resolved(Command::Stop)),
         (Delete, &[1, 7], Answer::Resolved(Command::Delete)),
         (Delete, &[1, 9], Answer::Refused(Refusal::Archived)),
+        (Delete, &[11], Answer::Resolved(Command::Delete)),
+        (Delete, &[9, 11], Answer::Refused(Refusal::Emptied)),
+        (X, &[11], Answer::Refused(Refusal::Emptied)),
+        (X, &[9, 11], Answer::Refused(Refusal::Emptied)),
         (Step, &[1, 3], Answer::Resolved(STEP)),
         (Step, &[7], Answer::CoreRefuses(STEP)),
         (Step, &[9], Answer::Refused(Refusal::Closed)),
@@ -1186,11 +1189,7 @@ fn a_blocker_in_the_press_is_done_first_by_x_only() {
 #[test]
 fn a_failed_completion_keeps_the_cursor() {
     let (dir, mut model) = list(&[1, 7]);
-    fs::write(
-        dir.path().join("todo.txt"),
-        format!("{}\nChanged\n", KINDS[0]),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    write(&dir, "todo.txt", &format!("{}\nChanged\n", KINDS[0]));
     let cursor = model.cursor;
     press(&mut model, "2x");
     assert_eq!(model.message.tone, Tone::Alert);

@@ -519,7 +519,7 @@ fn refused_id_change(ctx: &Ctx<'_>) -> bool {
 // -------------------------------------------------------------- success
 
 /// A command with nothing to do succeeds in lsty, which says so and leaves
-/// the files, and fails in todo.sh: a blank target ("already deleted"),
+/// the files, and fails in todo.sh: a blank target ("already gone"),
 /// `do` on a done task, `pri` with the priority it has, `depri` without
 /// one, `del N TERM` with a term the task lacks, `deduplicate` with
 /// nothing to remove. The files are then settled by the other rules.
@@ -528,7 +528,7 @@ fn nothing_to_do(ctx: &Ctx<'_>) -> bool {
         "already done",
         "has no ",
         "already has priority",
-        "already deleted",
+        "already gone",
         "no duplicates",
     ];
     if !ctx.lsty.ok
@@ -881,7 +881,7 @@ fn lowercase_priority(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
 }
 
 /// A line of white space only is a blank line to lsty (a task that is
-/// already deleted); todo.sh treats it as a task unless it is empty.
+/// already gone); todo.sh treats it as a task unless it is empty.
 fn white_space_line(_: &Ctx<'_>, line: &Line<'_>) -> bool {
     white(line.before.as_bytes()) && line.mine == line.before
 }

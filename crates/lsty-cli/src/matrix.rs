@@ -209,10 +209,10 @@ pub(crate) const MATRIX: &[Row] = &[
     },
     Row {
         command: "del REF",
-        agent_ref: "id:",
+        agent_ref: "id:, or done:NR + --expect",
         retry: retry(RetryKind::Detected),
         checks: &["claim guard"],
-        files: TODO,
+        files: TODO_AND_DONE,
         effects: &[
             "the line is blanked and the numbers stay",
             "dep: references to its id are removed",

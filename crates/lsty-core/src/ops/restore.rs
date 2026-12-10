@@ -112,7 +112,7 @@ fn move_back(
     let (open, back) = if still {
         claimed(tx, env, (id, &line, line.clone()), opts)?
     } else {
-        unfinished(tx, env, (id, &line), opts)?
+        unfinished(tx, env, id, opts)?
     };
     let (line_ref, _) = tx.send_to(Source::Todo, id, open.shared())?;
     let at = tx.written_name(line_ref)?;
