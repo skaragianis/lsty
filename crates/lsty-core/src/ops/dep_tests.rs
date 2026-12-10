@@ -266,6 +266,18 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
+        name: "a done task never waits for itself",
+        todo: "x 2026-09-28 H id:h dep:b\nB id:b\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Dep("1", "1", None),
+                cycle("1 → 1 would be a dependency cycle", &[1, 1]),
+            ),
+            step(Call::Tag("1", "dep:h"), refused(Code::Cycle)),
+        ],
+    },
+    Case {
         name: "dep that closes a longer loop",
         todo: "A id:a dep:b\nB id:b dep:c\nC id:c\n",
         done: None,

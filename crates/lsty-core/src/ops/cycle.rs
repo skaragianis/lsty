@@ -100,12 +100,16 @@ impl Tx {
     }
 
     /// The loop through the row's task that one of its new `dep:`
-    /// tokens closes: the task, then the tasks around back to it.
+    /// tokens closes: the task, then the tasks around back to it. A task
+    /// that waits for itself closes one, done or not.
     fn loop_of(&self, after: &Snapshot, row: &DepRow) -> Option<Vec<TaskId>> {
         let line = self.file(row.at.source).line_ref(row.at.index);
         let found = self.tasks_after(after, [line]);
         let id = *found.first()?;
         let task = after.task(id)?;
+        if row.added.iter().any(|a| after.id_of(task) == Some(a)) {
+            return Some(vec![id, id]);
+        }
         for &pre in task.blockers() {
             let named = after.task(pre).and_then(|p| after.id_of(p));
             if !named.is_some_and(|n| row.added.iter().any(|a| a == n)) {

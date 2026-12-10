@@ -66,7 +66,7 @@ fn in_cycle(files: &Files, at: Spot) -> bool {
 /// `already` (`waits`) and `no longer`, `does not` (not `waits`): its line
 /// after has a `dep:` on each task named exactly when it `waits`, and its
 /// line before had one exactly when it says (`had`). `stopped: waits for`:
-/// its line after has the `dep:`.
+/// its line after has the `dep:`. A `now` names no task but itself.
 pub(super) fn waits_on(
     press: &Press<'_>,
     now: &Rows,
@@ -90,6 +90,9 @@ pub(super) fn waits_on(
         if let Some(had) = had {
             let was = waits_for(before, at, id);
             assert_eq!(was, had, "{w:?} before {at:?}: {key}");
+        }
+        if waits && had == Some(false) {
+            assert_ne!(place(w), at, "{at:?} now waits for itself: {key}");
         }
     }
 }
