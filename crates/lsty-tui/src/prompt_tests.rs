@@ -778,6 +778,36 @@ const COUNTED: &[Counted] = &[
         ":reopen done:1<CR>/zzz<CR>u",
         "undid: 1 reopened as line 3; hides at the next key or in 2 seconds",
     ),
+    (
+        "A\nB id:b\n|x 2026-09-01 D id:b\n",
+        ":reopen done:1<CR>",
+        "3 reopened as 3; id:b is on 2 lines of todo.txt",
+    ),
+    (
+        "A\nB id:b\n|x 2026-09-01 D id:b\n",
+        ":restore done:1<CR>",
+        "3 reopened as 3; id:b is on 2 lines of todo.txt",
+    ),
+    (
+        "A\nB id:b\n|x 2026-09-01 D id:b\n",
+        ":reopen done:1<CR>u",
+        "undid: 3 reopened as 3",
+    ),
+    (
+        "A\nB id:b\n|x 2026-09-01 D id:b\n",
+        ":reopen done:1<CR>u<C-r>",
+        "redid: 3 reopened as 3",
+    ),
+    (
+        "A\nB id:b\n|x 2026-09-01 D id:b\n",
+        ":restore done:1<CR>u",
+        "undid: 3 reopened as 3",
+    ),
+    (
+        "A\nB id:b\n|x 2026-09-01 D id:b\n",
+        ":restore done:1<CR>u<C-r>",
+        "redid: 3 reopened as 3",
+    ),
 ];
 
 #[test]
