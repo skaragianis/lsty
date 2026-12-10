@@ -58,6 +58,7 @@ pub use dep::{dep, undep};
 pub use due::due;
 pub use edit::{EditPlan, edit, joined_lines, prepare_edit};
 pub use env::{Actor, Env, Owner, Toggle, Unmarked};
+pub use expect::id_hint;
 pub use finish::finish;
 pub use grant::{DEAD_DEP, Grant};
 pub use id::id;

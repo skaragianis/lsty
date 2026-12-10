@@ -27,4 +27,4 @@ x 2026-09-28 2026-09-20 Old task +work
 
 -- stderr.want --
 lsty: agents name tasks by id
-hint: use id: — lsty reopen done:1 --expect "Call client"
+hint: use id: — lsty reopen done:1 --expect 'Old task'

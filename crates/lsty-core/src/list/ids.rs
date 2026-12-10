@@ -7,6 +7,7 @@ use super::snapshot::{Snapshot, Task};
 use crate::{
     errs::{
         Code, Error, Field, Id, Nr, Ref, Result, Source, lossy, lossy_path,
+        squash_bytes,
     },
     fsio,
 };
@@ -236,7 +237,8 @@ pub(crate) fn twin_error(
     let error = match named {
         Some((r, task)) => {
             let at = r.source.pick(r.nr.to_string(), format!("done:{}", r.nr));
-            let expect = lossy(&snap.line(task).text()).replace('\'', "'\\''");
+            let expect = lossy(&squash_bytes(&snap.line(task).text()))
+                .replace('\'', "'\\''");
             error.with_hint(format!(
                 "use lsty id {at} --expect '{expect}' to give one a new id"
             ))

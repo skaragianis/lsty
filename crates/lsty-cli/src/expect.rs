@@ -3,7 +3,7 @@
 
 use lsty_core::{
     errs::{At, Error, Result, Source},
-    ops::{Target, parse_some},
+    ops::{Target, id_hint, parse_some},
 };
 
 use crate::{
@@ -141,10 +141,9 @@ impl Call<'_> {
             (true, true) => name,
             (true, false) => "reopen",
         };
-        Err(usage("agents name tasks by id").with_hint(format!(
-            "use id: \u{2014} lsty {verb} {} --expect \"Call client\"",
-            first.handle()
-        )))
+        let hint = self.ops.load().ok().and_then(|s| id_hint(&s, first, verb));
+        Err(usage("agents name tasks by id")
+            .with_hint(hint.unwrap_or_default()))
     }
 }
 

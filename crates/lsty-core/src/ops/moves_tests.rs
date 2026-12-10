@@ -384,6 +384,18 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "named: the hint spells the line as --expect reads it",
+        todo: "x 2026-09-28 B\u{85}c\u{b}\u{a0}d id:k\nA id:k\n",
+        op: Op::ArchiveNamed,
+        refs: "1",
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on 2",
+            "use lsty id 1 --expect 'B c d' to give one a new id",
+        )),
+        ..BASE
+    },
+    Case {
         name: "dependent kept",
         todo: "A id:a\nx 2026-09-28 B dep:a\n",
         want_todo: "A id:a\n",
