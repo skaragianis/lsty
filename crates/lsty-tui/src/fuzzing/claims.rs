@@ -212,8 +212,8 @@ impl<'a> Reopen<'a> {
 /// key it undoes, the one its row stands on after it. A line that left the
 /// list is found by its words among the done lines (a line another writer
 /// moved is not where the list showed it): one the key archived among
-/// those after the key, one more than before, a closed task a key refused
-/// among those before.
+/// those of done.txt after the key, one more than before, a closed task a
+/// key refused among those before.
 pub(super) fn echoes_held(press: &Press<'_>, files: [&Files; 2], now: &Rows) {
     let undo = press.way == Some(Action::Undo);
     for c in &press.said.clauses {
@@ -235,9 +235,7 @@ pub(super) fn echoes_held(press: &Press<'_>, files: [&Files; 2], now: &Rows) {
                 let held = |l: &Line| {
                     lossy(&l.text()) == *text && in_state(*state, l, false, "")
                 };
-                let [then, now] =
-                    files.map(|f| done_lines(f).filter(held).count());
-                now > then
+                archived(files, held) > 0
             }
             (Some(task), Kind::Echo(echo)) => {
                 let (lines, kept) = lines(task, 1);
@@ -331,16 +329,16 @@ pub(super) fn counts_held(
 
 /// A key counts the lines it acted on: each count of what it did is of a
 /// line it changed into the state its command (`runs`) leaves (or left
-/// empty, archived), from another; each count of tasks it passed over is of
-/// a reason its command gives ([`PASSES`]), and of a line it left as it was
-/// in that state; a prompt's counts of the lines it changed or left
-/// unchanged are exact. All its counts of tasks together are at most those
-/// lines, and with the tasks it names one by one cover them all (a name can
-/// also be a note on a counted task).
+/// empty, archived to done.txt in that state), from another; each count of
+/// tasks it passed over is of a reason its command gives ([`PASSES`]), and
+/// of a line it left as it was in that state; a prompt's counts of the
+/// lines it changed or left unchanged are exact. All its counts of tasks
+/// together are at most those lines, and with the tasks it names one by one
+/// cover them all (a name can also be a note on a counted task).
 fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
     let today = press.today.to_string();
     // Each seen line before and after the key, and whether it is of done.txt.
-    let lines: Vec<_> = press
+    let mut lines: Vec<_> = press
         .seen
         .iter()
         .filter_map(|&at| {
@@ -349,6 +347,7 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
         })
         .collect();
     let kept = lines.iter().filter(|(was, line, _)| was == line).count();
+    drop_unarchived(&mut lines, files, runs);
     let changed = [kept, press.seen.len() - kept];
     let mut tasks = 0;
     for (c, n, count) in counts(press) {
@@ -373,6 +372,28 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
     let seen = press.seen.len();
     let all = tasks == 0 || (tasks <= seen && seen <= tasks + apart);
     assert!(all, "{tasks} tasks counted: {}", press.name);
+}
+
+/// Drops the lines the key emptied beyond the done lines it wrote in the
+/// state its command (`runs`) leaves with their words: one pool over all
+/// the emptied lines, taken in seen order.
+fn drop_unarchived(
+    lines: &mut Vec<Seen<'_>>,
+    files: [&Files; 2],
+    runs: Option<Command>,
+) {
+    let emptied = |(was, line, _): &Seen<'_>| line.is_empty() && was != line;
+    let words: Vec<_> = (lines.iter().filter(|l| emptied(l)))
+        .map(|(was, ..)| Line::parse(was).text())
+        .collect();
+    let state = runs.and_then(|r| PASSES.iter().find(|(_, cs)| cs[0] == r));
+    let held = |l: &Line, state| {
+        words.contains(&l.text()) && in_state(state, l, false, "")
+    };
+    let mut spare = state.map_or(0, |&(s, _)| archived(files, |l| held(l, s)));
+    lines.retain(|l| {
+        !emptied(l) || spare.checked_sub(1).inspect(|s| spare = *s).is_some()
+    });
 }
 
 /// The counts a message says, each with its clause and number.
@@ -452,9 +473,16 @@ fn in_state(why: Pass, line: &Line, done_file: bool, due: &str) -> bool {
 }
 
 /// The done lines of `files`.
-fn done_lines(files: &Files) -> impl Iterator<Item = Line> {
+fn done_lines(files: &[Vec<u8>]) -> impl Iterator<Item = Line> {
     let lines = files.iter().flat_map(|f| f.split(|b| *b == b'\n'));
     lines.map(Line::parse).filter(Line::is_done)
+}
+
+/// How many more done lines of done.txt hold `held` after the key than
+/// before: what the key archived.
+fn archived(files: [&Files; 2], held: impl Fn(&Line) -> bool) -> usize {
+    let [then, now] = files.map(|f| done_lines(&f[1..]).filter(&held).count());
+    now.saturating_sub(then)
 }
 
 /// The lines of `text` that are not empty.
