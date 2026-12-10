@@ -418,8 +418,9 @@ fn copy_that_would_make_a_stamp_is_refused() {
     let mut config = dir.config.clone();
     config.include_creation = false;
     let env = Env::new(&dir.found, &config, &dir.clock);
-    let line = Line::parse("owner:z x 2026-09-01 foo");
-    assert!(spawn(&env, &line).is_none());
+    for text in ["owner:z x 2026-09-01 foo", "x 2026-09-28 x Fix rec:1w"] {
+        assert!(spawn(&env, &Line::parse(text)).is_none(), "{text}");
+    }
 }
 
 #[test]

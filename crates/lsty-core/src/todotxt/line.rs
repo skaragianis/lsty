@@ -302,11 +302,10 @@ impl Line {
     /// done line counts as the open line a reopen writes of it.
     pub(crate) fn copy_of(&self, other: &Self) -> bool {
         let words = |line: &Self| {
-            let open = if line.is_done() {
-                line.reopened()
-            } else {
-                line.clone()
-            };
+            let open = line
+                .reopened()
+                .filter(|_| line.is_done())
+                .unwrap_or_else(|| line.clone());
             open.tokens()
                 .filter(|t| t.kind != Kind::Tag)
                 .map(|t| t.text.to_vec())
@@ -317,14 +316,16 @@ impl Line {
 
     /// This line as a reopen first writes it: the mark and the completion
     /// date gone, the priority back (see `restored_priority`), the creation
-    /// date and the description as they were.
-    pub(crate) fn reopened(&self) -> Self {
-        Self::parse(build(&Parts {
+    /// date and the description as they were. `None` when that would read
+    /// as done again, as a description that starts `x ` does.
+    pub(crate) fn reopened(&self) -> Option<Self> {
+        let open = Self::parse(build(&Parts {
             priority: self.restored_priority(),
             created: self.created(),
             description: self.description(),
             ..Parts::default()
-        }))
+        }));
+        (!open.is_done()).then_some(open)
     }
 
     /// The `(X)` field, or else the first valid `pri:`.

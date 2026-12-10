@@ -537,6 +537,16 @@ const ERRORS: &[ErrRow] = &[
         "done",
     ),
     (
+        "reopen of a text that starts as done",
+        "x 2026-09-28 x Fix id:k\n",
+        "1",
+        Op::Reopen,
+        Code::WrongState,
+        "1: a text edit can't change a stamp",
+        STAMP_WORD_HINT,
+        "done",
+    ),
+    (
         "stop a claim before a done mark word",
         "started:2026-09-29T0900Z x marks spot\n",
         "1",

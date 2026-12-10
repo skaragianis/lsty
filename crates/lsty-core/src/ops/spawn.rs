@@ -21,7 +21,8 @@ use crate::{
 /// configuration asks for one, the priority (restored from `pri:` for a
 /// done line, which also leaves its `wontdo:true` behind), and every token
 /// but `id:`, `started:` and `owner:` as it was. Dates are left alone.
-/// `None` when removing a token would turn a word into a stamp.
+/// `None` when removing a token would turn a word into a stamp, or the
+/// copy would read as done.
 pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
     let today = env.clock.today().to_string();
     let mut out = Line::parse(build(&Parts {
@@ -37,7 +38,8 @@ pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
     if line.is_done() {
         out = cut_where(&out, |t| is_pri_tag(t) || is_wontdo(t))?.0;
     }
-    cut_where(&out, is_structure_tag).map(|(line, _)| line)
+    let (open, _) = cut_where(&out, is_structure_tag)?;
+    (!open.is_done()).then_some(open)
 }
 
 fn is_structure_tag(tok: &TokenView<'_>) -> bool {
