@@ -99,7 +99,9 @@ fn a_twin_refusal_must_name_the_other_twins_by_the_rows_shown() {
             let press = Press {
                 said: Message::of(&format!("id:{said}")),
                 was: &rows,
+                listed: &files,
                 closed: None,
+                rows: seen,
                 seen,
                 aim: None,
                 today: Date::parse("2026-09-30").unwrap(),

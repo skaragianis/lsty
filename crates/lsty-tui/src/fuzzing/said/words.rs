@@ -40,12 +40,11 @@ const ALONE: [&str; 20] = [
 ];
 
 /// The same after a task: what it is, or why the key left it.
-const OF_TASK: [&str; 7] = [
+const OF_TASK: [&str; 6] = [
     " would be empty",
     " is already there",
     " is in todo.txt and done.txt",
     " has no due date",
-    " due date cleared",
     " is done",
     " is archived",
 ];
@@ -152,8 +151,14 @@ pub(in crate::fuzzing) const PASSES: [(Pass, &[Command]); 5] = [
     (Pass::AlreadyDue, &[Due]),
 ];
 
+/// The state the command `c` leaves a task in, as the reason it passes
+/// over one already so ([`PASSES`]), if it says what it did.
+pub(in crate::fuzzing) fn left_by(c: Command) -> Option<Pass> {
+    PASSES.iter().find(|(_, cs)| cs[0] == c).map(|&(p, _)| p)
+}
+
 /// What a clause says the line of its task holds once the key wrote it.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::fuzzing) enum Echo {
     /// ` started`, or (`false`) ` stopped`: whether it is underway (started,
     /// not done), and was not before the key.
@@ -270,7 +275,7 @@ impl Echo {
 }
 
 /// What a count says it counts.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::fuzzing) enum Count {
     /// `N task(s) <word>`: tasks the key did, as [`Command::did`] says.
     Did(Command),

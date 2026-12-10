@@ -1,7 +1,10 @@
 //! The notes of a claim a message says, read against the lines the write
 //! touched.
 
-use std::{cmp::Ordering, iter::Peekable};
+use std::{
+    cmp::Ordering,
+    iter::{Peekable, repeat_n},
+};
 
 use lsty_core::{
     clip::Pasteboard,
@@ -12,10 +15,11 @@ use lsty_core::{
 };
 
 use super::{
-    Files, Press, Rows, but_deps, but_tags, line_at, line_named, line_of,
+    At, Files, Press, Rows, but_deps, but_tags, line_at, line_named, line_of,
+    own,
     said::{
         Back, Clause, Count, Echo, Kind, Message, Name, Note, Of, PASSES,
-        Said, Via,
+        Said, Via, left_by,
     },
     with_id,
 };
@@ -360,7 +364,7 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
     for (c, n, count) in counts(press) {
         let held = match count {
             Count::Did(_) | Count::Passed(_) => {
-                in_count(count, runs, &lines, &today).is_some_and(|m| n <= m)
+                in_count(count, runs, &lines, &today) == Some(n)
             }
             Count::Changed(c) => n == changed[usize::from(*c)],
             Count::Moved => n == shifted(files, press.seen),
@@ -380,6 +384,242 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
     let seen = press.seen.len();
     let all = tasks == 0 || (tasks <= seen && seen <= tasks + apart);
     assert!(all, "{tasks} tasks counted: {}", press.name);
+}
+
+/// What each step of the undo and redo stacks counted when its key ran,
+/// checked then, which an undo or a redo of it says again.
+#[derive(Default)]
+pub(super) struct Steps([Vec<Counted>; 2]);
+
+/// A clause as an undo or a redo says it again: what it says past the
+/// tasks it names ([`Kind::key`]), the words of the task it names, if it
+/// names one, and of each task it links.
+#[derive(Debug, PartialEq)]
+pub(super) struct Head {
+    kind: Kind,
+    task: Option<Vec<u8>>,
+    linked: Vec<Vec<u8>>,
+}
+
+/// What a message counts: what a key did by count, and each other count
+/// as said: what a paste wrote, tasks a prompt changed or moved, tasks
+/// passed over; with the tasks it names by their lines, each once
+/// (`lines`, see [`lines_named`]), the state it says each task it counts
+/// or names is left in (`left`), and each clause it says, but a count
+/// ([`Head`]), apart from its notes ([`leads`]).
+#[derive(Debug, Default)]
+struct Counted {
+    wrote: Vec<(usize, Count)>,
+    tasks: usize,
+    lines: usize,
+    left: Vec<Option<Pass>>,
+    heads: [Vec<Head>; 2],
+}
+
+impl Counted {
+    fn of(said: &Message, heads: [Vec<Head>; 2]) -> Self {
+        let mut counted = Self {
+            lines: lines_named(said),
+            heads,
+            ..Self::default()
+        };
+        for c in &said.clauses {
+            if c.name.is_some() && !c.kind.redone_only() {
+                counted.left.push(c.kind.left());
+            }
+            let Kind::Count(n, count) = &c.kind else {
+                continue;
+            };
+            if let Count::Did(command) = count {
+                counted.tasks += n;
+                counted.left.extend(repeat_n(left_by(*command), *n));
+            } else {
+                counted.wrote.push((*n, count.clone()));
+            }
+        }
+        counted
+    }
+
+    /// What a step keeps of what its key counted: each task's line and its
+    /// notes, never a count of tasks passed (`heard` in actions.rs).
+    fn kept(mut self) -> Self {
+        self.wrote.retain(|(_, c)| !matches!(c, Count::Passed(_)));
+        self
+    }
+
+    /// Whether, when the key counted what it did, this leaves its tasks in
+    /// the states the key did, each as many times: a clause of this that
+    /// says none (`None`) matches nothing.
+    fn leaves(&self, step: &Self) -> bool {
+        let (mut said, mut key) = (self.left.clone(), step.left.clone());
+        key.retain(Option::is_some);
+        said.sort_unstable();
+        key.sort_unstable();
+        step.tasks == 0 || said == key
+    }
+
+    /// Whether an undo or a redo that said this says the key of `step`
+    /// again, each part as the key said it ([`Kind::key`] turns an undo's):
+    /// each count; each clause, in order, but when the key counted what it
+    /// did, the tasks it names by their lines, which count as many and say
+    /// each task left in the state the key's count did; a redo's notes, and
+    /// of an undo's only `now yours` (`claims_held`).
+    fn retells(&self, step: &Self, redo: bool) -> bool {
+        let counted = step.tasks > 0;
+        let lines = usize::from(counted) * self.lines;
+        let tasks = self.tasks + lines == step.tasks;
+        let left = self.leaves(step);
+        let unnamed = |h: &&Head| !counted || h.task.is_none();
+        let [heads, notes] = &self.heads;
+        let said = heads.iter().filter(unnamed);
+        let said = said.eq(step.heads[0].iter().filter(unnamed));
+        let notes = if redo {
+            *notes == step.heads[1]
+        } else {
+            notes.iter().all(|h| h.kind == Kind::Yours)
+        };
+        self.wrote == step.wrote && tasks && left && said && notes
+    }
+}
+
+/// The tasks an undo or a redo names by their lines, each once: a key that
+/// counted tasks may name each again by its own line (a count of one comes
+/// back as a name), but not by a note an undo drops and a redo says again
+/// on a task already named or counted, a claim or a stop (`repeats` of the
+/// step's notes).
+fn lines_named(said: &Message) -> usize {
+    let lines = said.clauses.iter().filter(|c| !c.kind.redone_only());
+    let mut names: Vec<&Name> = Vec::new();
+    for name in lines.filter_map(|c| c.name.as_ref()) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.len()
+}
+
+/// The clauses `press` says ([`Head`]), as an undo or a redo says them
+/// again: the first task of a clause, by its words in the list its row is
+/// of (one no row shows, by its line of the files before the key or after
+/// it), and the tasks it links or unblocked or relinked, by their words
+/// now; apart, its notes, which an undo drops, and a claim note may name
+/// after its task is gone (`claims_held` and `history_named` read the
+/// task, `waits_on` the one a stop waits for). The row a task moved or
+/// was reopened to names none: the task itself; nor does a task it left as
+/// it was, which a step does not keep (`heard` in actions.rs).
+pub(super) fn heads(
+    press: &Press<'_>,
+    now: &Rows,
+    [before, after]: [&Files; 2],
+) -> [Vec<Head>; 2] {
+    let undo = press.aim == Some(Action::Undo);
+    let no_rows = Rows::new();
+    // A row before the key is one of the list it read; a line, of the file.
+    let words = |n: &Name, of: Option<&Clause>| {
+        let at = of.map_or(At::After, |c| own(c, undo));
+        let (rows, files) = match (at, n.row()) {
+            (At::Before, Some(_)) => (press.was, press.listed),
+            (At::Before, None) => (&no_rows, before),
+            (At::After | At::Placed, _) => (now, after),
+        };
+        let line = line_at(files, line_named(n, rows, files, press.name));
+        Line::parse(line.unwrap_or_default()).text()
+    };
+    heads_of(&press.said, undo, words)
+}
+
+/// Whether the clause `c` is a note on the line `lead`, the last one before
+/// it (`heard` in actions.rs). A claim is one only on that line's task
+/// (`subject`: where a move went, else the first task it names; any after a
+/// count); a step says any other again, as a line of its own. A task's
+/// notes follow its line, so no claim on a line's task comes after another.
+fn leads<'a>(c: &'a Clause, lead: &mut Option<&'a Clause>) -> bool {
+    if !c.kind.redone_only() {
+        *lead = Some(c);
+        return false;
+    }
+    let on = lead.is_some_and(|l| {
+        let moved = if let Kind::Moved(m) = &l.kind {
+            m.named()
+        } else {
+            None
+        };
+        let task = moved.or(l.name.as_ref());
+        task.is_none() || task == c.name.as_ref()
+    });
+    on || !matches!(c.kind, Kind::Claim { .. })
+}
+
+/// The clauses of `said`, an undo's (`undo`) or not, as [`heads`] keeps
+/// them, the words of each task from `words`, given the clause whose first
+/// task it is, if it is one.
+pub(super) fn heads_of(
+    said: &Message,
+    undo: bool,
+    mut words: impl FnMut(&Name, Option<&Clause>) -> Vec<u8>,
+) -> [Vec<Head>; 2] {
+    let mut heads = [Vec::new(), Vec::new()];
+    let kept =
+        |k: &Kind| k.said() != Said::Already && !matches!(k, Kind::Count(..));
+    let mut lead = None;
+    for c in &said.clauses {
+        let note = leads(c, &mut lead);
+        if !kept(&c.kind) {
+            continue;
+        }
+        // a note names a task its step names already, maybe gone since
+        let name = c.name.as_ref().filter(|_| !note);
+        let task = name.map(|n| words(n, Some(c)));
+        let linked = c.kind.linked().iter().map(|n| words(n, None)).collect();
+        let mut kind = c.kind.key(undo);
+        if let Kind::Claim { how, .. } = &mut kind
+            && !note
+        {
+            *how = Note::Is; // as the line holds it then: `claims_held`
+        }
+        heads[usize::from(note)].push(Head { kind, task, linked });
+    }
+    heads
+}
+
+impl Steps {
+    /// Follows the stacks through `press`, which named `heads` (read only
+    /// for a press that writes a step or takes one), their lengths now
+    /// `stacks`: a key that put a step on the undo stack keeps what it
+    /// counted there and empties the redo stack; an undo or a redo
+    /// takes the step on top of its stack and says it again
+    /// ([`Counted::retells`]).
+    pub(super) fn follow(
+        &mut self,
+        press: &Press<'_>,
+        stacks: [usize; 2],
+        heads: impl FnOnce() -> [Vec<Head>; 2],
+    ) {
+        let said = || Counted::of(&press.said, heads());
+        let from = usize::from(press.aim == Some(Action::Redo));
+        if !press.history() && stacks[0] > self.0[0].len() {
+            self.0[0].push(said().kept());
+            self.0[1].clear();
+        } else if press.history() && stacks[from] < self.0[from].len() {
+            let (said, step) = (said(), self.take(from, stacks));
+            let held = step.is_none_or(|s| said.retells(s, from == 1));
+            assert!(held, "{said:?} not of {step:?}: {}", press.name);
+        }
+        let kept = self.0.each_ref().map(Vec::len);
+        assert_eq!(kept, stacks, "the stacks went otherwise: {}", press.name);
+    }
+
+    /// Takes the step on top of stack `from` and puts it on the other one;
+    /// drops it when the stacks say the undo or redo was refused.
+    fn take(&mut self, from: usize, stacks: [usize; 2]) -> Option<&Counted> {
+        let to = 1 - from;
+        let step = self.0[from].pop().unwrap_or_default();
+        if stacks[to] == self.0[to].len() {
+            return None;
+        }
+        self.0[to].push(step);
+        self.0[to].last()
+    }
 }
 
 /// Whether the line `at` (a file and a line) is not as it was: another text
@@ -428,8 +668,9 @@ pub(super) fn said_of_lines(
         let outside = clip
             .of(c.of.as_deref())
             .any(|l| l.changed_since(after, &[&at], before));
-        let held = said_held(c.said, touched(before, after, at), outside);
-        assert!(held, "{:?} said {:?}: {}", c.name, c.said, press.name);
+        let said = c.kind.said();
+        let held = said_held(said, touched(before, after, at), outside);
+        assert!(held, "{:?} said {said:?}: {}", c.name, press.name);
     }
 }
 
@@ -636,11 +877,11 @@ fn drop_unarchived(
     let words: Vec<_> = (lines.iter().filter(|l| emptied(l)))
         .map(|(was, ..)| Line::parse(was).text())
         .collect();
-    let state = runs.and_then(|r| PASSES.iter().find(|(_, cs)| cs[0] == r));
+    let state = runs.and_then(left_by);
     let held = |l: &Line, state| {
         words.contains(&l.text()) && in_state(state, l, false, "")
     };
-    let mut spare = state.map_or(0, |&(s, _)| archived(files, |l| held(l, s)));
+    let mut spare = state.map_or(0, |s| archived(files, |l| held(l, s)));
     lines.retain(|l| {
         !emptied(l) || spare.checked_sub(1).inspect(|s| spare = *s).is_some()
     });
@@ -671,21 +912,20 @@ fn in_count(
     today: &str,
 ) -> Option<usize> {
     let r = runs?;
-    let (row, already) = match *count {
-        Count::Did(c) => {
-            (PASSES.iter().find(|(_, cs)| cs[0] == c && c == r), false)
+    let (state, already) = match *count {
+        Count::Did(c) => (left_by(c).filter(|_| c == r), false),
+        Count::Passed(why) => {
+            let gives =
+                PASSES.iter().any(|(p, cs)| *p == why && cs.contains(&r));
+            (gives.then_some(why), true)
         }
-        Count::Passed(why) => (
-            PASSES.iter().find(|(p, cs)| *p == why && cs.contains(&r)),
-            true,
-        ),
         Count::Changed(_)
         | Count::Moved
         | Count::Pasted { .. }
         | Count::Yanked => (None, false),
     };
-    let (state, _) = row?;
-    let held = lines.iter().filter(|l| is_in(*state, already, l, today));
+    let state = state?;
+    let held = lines.iter().filter(|l| is_in(state, already, l, today));
     Some(held.count())
 }
 

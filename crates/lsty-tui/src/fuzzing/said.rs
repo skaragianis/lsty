@@ -1,14 +1,18 @@
 //! What a message says: its clauses, each read once into what it says of the
 //! tasks it names.
 
-use lsty_core::config::Hidden;
+use lsty_core::{config::Hidden, ops::Pass};
 
-use crate::{messages::STICKY, sidebar::TOGGLES};
+use crate::{
+    messages::STICKY,
+    press::Command::{Due, Start, Stop},
+    sidebar::TOGGLES,
+};
 
 mod words;
 
 use words::Words;
-pub(super) use words::{Count, Echo, PASSES};
+pub(super) use words::{Count, Echo, PASSES, left_by};
 
 /// The task a message names.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,20 +86,29 @@ impl Name {
 }
 
 /// The words that tell where a task went.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Via {
-    /// `2 moved to 4`: from 2 to 4.
+    /// `2 moved to 4`: from 2 to 4; `2 moved`: it stays on its row.
     To,
-    /// `4 moved back from 2`: from 2 to 4.
+    /// `4 moved back from 2`: from 2 to 4; `2 moved back`: it stays.
     Back,
-    /// `2 moved` and `2 moved back`: it stays on its row.
-    Stayed,
     /// `3 reopened as 1`: from 3 to 1.
     Reopened,
 }
 
+impl Via {
+    /// The way an undo (`undo`) of the move says it: the other way.
+    const fn turned(self, undo: bool) -> Self {
+        match self {
+            Self::To if undo => Self::Back,
+            Self::Back if undo => Self::To,
+            Self::To | Self::Back | Self::Reopened => self,
+        }
+    }
+}
+
 /// The place a task of a message went from and to, as it names them.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Move {
     pub(super) from: Name,
     pub(super) to: Name,
@@ -113,10 +126,10 @@ impl Move {
             go(task(), Name::first(to), Via::To)
         } else if let Some(from) = rest.strip_prefix(" moved back from ") {
             go(Name::first(from), task(), Via::Back)
-        } else if matches!(rest, " moved" | " moved back") {
-            go(task(), task(), Via::Stayed)
         } else {
-            None
+            let stays = [(" moved", Via::To), (" moved back", Via::Back)];
+            let (_, via) = stays.into_iter().find(|(w, _)| *w == rest)?;
+            go(task(), task(), via)
         }
     }
 
@@ -135,16 +148,18 @@ impl Move {
 
     /// The task its words name after them, if they do.
     pub(super) fn named(&self) -> Option<&Name> {
-        match self.via {
-            Via::To | Via::Reopened => Some(&self.to),
-            Via::Back => Some(&self.from),
-            Via::Stayed => None,
-        }
+        let named = if self.via == Via::Back {
+            &self.from
+        } else {
+            &self.to
+        };
+        (self.via == Via::Reopened || self.from != self.to).then_some(named)
     }
 }
 
-/// What a clause says of the task it names: changed, already as asked, or
-/// left alone by a paste (`changed since`).
+/// What a clause says of the task it names: changed, left as it was by the
+/// key (already as asked, or a note or refusal of it), or left alone by a
+/// paste (`changed since`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Said {
     Changed,
@@ -152,15 +167,8 @@ pub(super) enum Said {
     Left,
 }
 
-impl Said {
-    /// Whether the clause says the key left its task's line as it was.
-    pub(super) const fn leaves(self) -> bool {
-        matches!(self, Self::Already | Self::Left)
-    }
-}
-
 /// Which note of a claim a clause is.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Note {
     /// `N is claimed by X`: the line after the write holds X's claim.
     Is,
@@ -184,7 +192,7 @@ pub(super) enum Link {
 /// A clause that says a task waits for others or not: the tasks it names,
 /// how, and, for a stop, whose claim it ended when it says
 /// (`(was claimed by X)`).
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Waits {
     pub(super) names: Vec<Name>,
     pub(super) link: Link,
@@ -217,7 +225,7 @@ impl Waits {
 /// What a message says of a task on N lines: ` is on N lines`, then of a
 /// refusal the other lines of the id or what hides them, and the step that
 /// gives one a new id.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Twins {
     pub(super) lines: usize,
     pub(super) left: Left,
@@ -226,7 +234,7 @@ pub(super) struct Twins {
 }
 
 /// What a refusal of a twin says of the other lines of the id.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Left {
     /// `, also on 2, 3`.
     Named(Vec<Name>),
@@ -284,12 +292,14 @@ pub(super) enum Of {
     Archived,
     /// `archived to done.txt as N`.
     ArchivedTo,
-    /// `unblocked N` and `relinked N`.
+    /// `unblocked N`.
     Dependents,
+    /// `relinked N`, a note a redo says again.
+    Relinked,
 }
 
 /// What a clause is, past the task it starts with.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Kind {
     /// A note of a claim: `1 is claimed by agent2`.
     Claim {
@@ -310,6 +320,10 @@ pub(super) enum Kind {
     Reopened,
     /// `4 deleted`.
     Deleted,
+    /// `4 changed since`: a paste left the task another writer changed.
+    Left,
+    /// `4 due date cleared`.
+    DueCleared,
     /// What the line of the task holds after the key.
     Echo(Echo),
     /// The tasks a clause lists after the one it starts with.
@@ -350,9 +364,12 @@ impl Kind {
         let text = words.text;
         let after = |w: &str| text.strip_prefix(w);
         let dependents =
-            ["unblocked ", "relinked "].into_iter().find_map(after);
-        if let Some(list) = dependents {
-            Some(Self::Names(Of::Dependents, Name::list(list)))
+            [("unblocked ", Of::Dependents), ("relinked ", Of::Relinked)];
+        let dependents = dependents
+            .into_iter()
+            .find_map(|(w, of)| Some((after(w)?, of)));
+        if let Some((list, of)) = dependents {
+            Some(Self::Names(of, Name::list(list)))
         } else if let Some(n) = after("finished an interrupted move of ") {
             Some(Self::Finished(Name::first(n)))
         } else if let Some(to) = after("archived to ") {
@@ -404,10 +421,116 @@ impl Kind {
         match rest {
             " reopened" => Some(Self::Reopened),
             " deleted" => Some(Self::Deleted),
+            " changed since" => Some(Self::Left),
+            " due date cleared" => Some(Self::DueCleared),
             _ if added => Some(Self::Added),
             _ if words.told_of() => Some(Self::Told),
             _ => Echo::of(&words, archived).map(Self::Echo),
         }
+    }
+
+    /// What the clause says of the task it names: words that only tell and
+    /// echoes of a line already so leave it as it was.
+    pub(super) const fn said(&self) -> Said {
+        match self {
+            Self::Left => Said::Left,
+            Self::Told
+            | Self::Twins(_)
+            | Self::Echo(
+                Echo::Passed { .. }
+                | Echo::Tag { already: true, .. }
+                | Echo::Priority { already: true, .. },
+            ) => Said::Already,
+            Self::Claim { .. }
+            | Self::Yours
+            | Self::Back(_)
+            | Self::Waits(_)
+            | Self::Moved(_)
+            | Self::Reopened
+            | Self::Deleted
+            | Self::DueCleared
+            | Self::Echo(_)
+            | Self::Names(..)
+            | Self::Added
+            | Self::Finished(_)
+            | Self::Count(..)
+            | Self::Closed(_)
+            | Self::Unrestored(_)
+            | Self::Edited(_) => Said::Changed,
+        }
+    }
+
+    /// Whether the clause may be a note on a task its step names already,
+    /// which a redo says again and an undo drops (`repeats` and `moved` in
+    /// actions.rs, `undone` in history.rs; a claim only as `leads` says): a
+    /// claim, a stop, a relink, a move finished, where a task was archived
+    /// to, whose claim a reopened task is back to.
+    pub(super) const fn redone_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Claim { .. }
+                | Self::Yours
+                | Self::Back(_)
+                | Self::Finished(_)
+                | Self::Names(Of::ArchivedTo | Of::Relinked, _)
+                | Self::Waits(Waits {
+                    link: Link::Stopped,
+                    ..
+                })
+        )
+    }
+
+    /// What the clause says past the tasks it names, as an undo (`undo`)
+    /// or a redo of its key says it again: each part as the key said it,
+    /// but on an undo a move the other way (`moved to` and `moved back
+    /// from`), and a task done with no word of where it was archived to,
+    /// which only the note after says.
+    pub(super) fn key(&self, undo: bool) -> Self {
+        let mut key = self.clone();
+        if let Self::Waits(w) = &mut key {
+            w.names.clear();
+        } else if let Self::Names(_, names) = &mut key {
+            names.clear();
+        } else if let Self::Moved(m) = &mut key {
+            (m.from, m.to) = (Name::Row(0), Name::Row(0));
+            m.via = m.via.turned(undo);
+        } else if let Self::Echo(Echo::Done { archived, .. }) = &mut key {
+            *archived = false;
+        }
+        key
+    }
+
+    /// The state the clause says the key left its task in, as the reason
+    /// a key passes over a task already so: what a count of the command
+    /// that leaves it there says of each task ([`left_by`]).
+    pub(super) fn left(&self) -> Option<Pass> {
+        if let Self::Echo(Echo::Underway(on)) = self {
+            left_by(if *on { Start } else { Stop })
+        } else if let Self::Echo(Echo::Done { state, .. }) = self {
+            Some(*state)
+        } else if let Self::Echo(Echo::Tag {
+            tag,
+            has: true,
+            already: false,
+        }) = self
+            && tag.starts_with("due:")
+        {
+            left_by(Due)
+        } else {
+            None
+        }
+    }
+
+    /// The tasks the clause links its task to, stops or says it unblocked
+    /// or relinked.
+    pub(super) fn linked(&self) -> &[Name] {
+        if let Self::Names(Of::Dependents | Of::Relinked, names) = self {
+            return names;
+        }
+        if let Self::Waits(w) = self {
+            return &w.names;
+        }
+        &[]
     }
 
     /// Whether the clause names its task by the row it had before the key.
@@ -422,7 +545,6 @@ impl Kind {
 /// A clause of a message, read once.
 #[derive(Debug)]
 pub(super) struct Clause {
-    pub(super) said: Said,
     /// The task it starts with: not a count, `N tasks`.
     pub(super) name: Option<Name>,
     pub(super) kind: Kind,
@@ -435,7 +557,6 @@ impl Clause {
     /// The clause `text`, which `archived` says an archive clause follows.
     fn of(text: &str, archived: bool) -> Self {
         let mut clause = Self {
-            said: Said::Changed,
             name: None,
             kind: Kind::Told,
             of: None,
@@ -460,13 +581,8 @@ impl Clause {
                 .unwrap_or_else(|| panic!("unknown clause: {text:?}"));
             return clause;
         };
-        let said =
-            [(" already ", Said::Already), (" changed since", Said::Left)];
-        let said = said.iter().find(|(w, _)| rest.contains(w));
-        clause.said = said.map_or(Said::Changed, |s| s.1);
-        clause.kind = Kind::named(&name, rest, archived)
-            .or_else(|| (clause.said == Said::Left).then_some(Kind::Told))
-            .unwrap_or_else(|| {
+        clause.kind =
+            Kind::named(&name, rest, archived).unwrap_or_else(|| {
                 Kind::Edited(rest.strip_prefix(' ').unwrap_or(rest).to_owned())
             });
         clause.name = Some(name);
@@ -510,7 +626,7 @@ impl Message {
             .filter(|t| !t.is_empty())
             .map(|t| {
                 let mut clause = Clause::of(t, archived);
-                if clause.said == Said::Left {
+                if clause.kind == Kind::Left {
                     clause.of = unrestored.take();
                 }
                 archived =
