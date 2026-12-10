@@ -217,11 +217,10 @@ impl Msg {
         Self::of(NoteKind::MovedTo, from.then(MOVED_TO).and(to))
     }
 
-    /// Says that a retry finished the interrupted move of the task `named`,
-    /// as `unplaced` names it.
-    pub fn finished_move(named: &str) -> Self {
+    /// Says that a retry finished the interrupted move of the task `at`.
+    pub fn finished_move(at: Name) -> Self {
         let said = Self::default().then("finished an interrupted move of ");
-        Self::of(NoteKind::FinishedMove, said.then(named))
+        Self::of(NoteKind::FinishedMove, said.and(at))
     }
 
     /// Says that the dependents of the moved lines `nrs` were linked again.

@@ -238,9 +238,11 @@ impl Side {
             name: &name,
         };
         let written = self.named(&press, &before.0);
-        let seen =
-            [&seen, &self.finished(said, &before.0, &seen)[..]].concat();
         let (now, said) = (shown(&self.model), said.unwrap_or_default());
+        let names = after(Some(said), "finished an interrupted move of ");
+        let named = lines_of(&names, &now, said);
+        let finished = self.finished(&named, &before.0, &seen);
+        let seen = [&seen, &finished[..]].concat();
         archived_as(&now, said, (&before.0, &wrote), &seen);
         assert!(
             history || kept_lines(&before.0, &wrote, &seen, &written, !moves),
@@ -296,17 +298,26 @@ impl Side {
         .collect()
     }
 
-    /// The lines of the done file that carry the `id:` of a move `said`
-    /// finished: the copy an interrupted move left there, which finishing it
-    /// writes over. After, no more lines carry each id than the lines the key
-    /// acted on (`seen`) did, or than carried it before.
+    /// The lines of the done file that carry the `id:` of the `named` tasks
+    /// of a move finished: the copy an interrupted move left there, which
+    /// finishing it writes over. After, no more lines carry each id than the
+    /// lines the key acted on (`seen`) did, or than carried it before.
     fn finished(
         &self,
-        said: Option<&str>,
+        named: &[(usize, usize)],
         before: &Files,
         seen: &[(usize, usize)],
     ) -> Vec<(usize, usize)> {
-        let ids = after(said, "finished an interrupted move of ");
+        let files = self.files();
+        let ids: Vec<String> = named
+            .iter()
+            .filter_map(|&(file, at)| {
+                files[file].split(|b| *b == b'\n').nth(at)
+            })
+            .flat_map(|line| line.split(|b| *b == b' '))
+            .filter(|w| w.starts_with(b"id:"))
+            .map(|w| String::from_utf8_lossy(w).into_owned())
+            .collect();
         let carries = |l: &[u8], id: &str| {
             l.split(|b| *b == b' ').any(|w| w == id.as_bytes())
         };
@@ -329,7 +340,7 @@ impl Side {
             let (twins, before) = (done(&self.files(), id), done(before, id));
             assert!(
                 twins.len() <= acted.max(before.len()).max(1),
-                "{said:?} left a twin of {id}: {twins:?}"
+                "{named:?} left a twin of {id}: {twins:?}"
             );
             had.extend(before);
         }

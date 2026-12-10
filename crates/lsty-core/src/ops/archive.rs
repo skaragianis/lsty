@@ -4,7 +4,8 @@
 use std::{collections::HashSet, sync::Arc};
 
 use super::{
-    counted, env::Env, refs::Target, result::Outcome, run::run, tally, tx::Tx,
+    counted, env::Env, refs::Target, result::Outcome, run::run,
+    staged::LineRef, tally, tx::Tx,
 };
 use crate::{
     errs::{Result, Source},
@@ -69,8 +70,8 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
     if blanks > 0 {
         tx.did(format!("removed {}", counted(blanks, "blank line")));
     }
-    for id in finished {
-        tx.say_interrupted(&id);
+    for at in finished {
+        tx.say_interrupted(at)?;
     }
     Ok(())
 }
@@ -92,18 +93,18 @@ fn say_ignored(tx: &mut Tx, named: &HashSet<TaskId>, moved: usize) {
     }
 }
 
-/// How many lines moved, and the ids of those that went over a copy.
+/// How many lines moved, and the lines of those that went over a copy.
 pub(super) struct Moved {
     /// How many lines moved.
     pub(super) moved: usize,
-    /// The ids of those that went over a copy.
-    finished: Vec<String>,
+    /// The lines of those that went over a copy.
+    finished: Vec<LineRef>,
 }
 
 impl Tx {
     /// Sends each done line of the todo file, or of `named`, to the done
-    /// file. Gives how many it moved and the ids of the ones that went over
-    /// a copy.
+    /// file. Gives how many it moved and the lines of the ones that went
+    /// over a copy.
     pub(super) fn move_done_lines(
         &mut self,
         named: Option<&HashSet<TaskId>>,
@@ -122,7 +123,7 @@ impl Tx {
                 self.stage_in(Source::Done, id, Arc::clone(raw))?;
             self.push_primary(line);
             if over {
-                finished.extend(self.id_name(id));
+                finished.push(line);
             }
         }
         Ok(Moved {

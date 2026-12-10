@@ -12,7 +12,7 @@ use crate::{
     errs::{self, Code, Nr, Source},
     list::{self, Params, TaskId},
     lock::{Cancel, Mode, tests::held_lock},
-    todotxt::Priority,
+    todotxt::{Id, Priority},
 };
 
 fn id(tx: &Tx, source: Source, nr: u32) -> TaskId {
@@ -79,10 +79,7 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         let new = tx.insert(Source::Todo, 0, *b"new id:zz", Path::Action);
         let refused = tx.row_name(new);
         assert_eq!(
-            (
-                refused.place,
-                refused.id.as_ref().map(crate::todotxt::Id::as_str)
-            ),
+            (refused.place, refused.id.as_ref().map(Id::as_str)),
             (None, Some("zz"))
         );
         super::id::put_id(tx, c, "q9")?;
@@ -102,7 +99,7 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
             "{n:?}"
         );
         assert_eq!(
-            (n.source, n.id.as_ref().map(crate::todotxt::Id::as_str)),
+            (n.source, n.id.as_ref().map(Id::as_str)),
             (Source::Done, None)
         );
         Ok(())

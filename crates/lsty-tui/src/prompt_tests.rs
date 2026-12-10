@@ -399,7 +399,7 @@ const COUNTED: &[Counted] = &[
     (
         "x 2026-09-01 P id:k\n|x 2026-09-01 P id:k\nx 2026-09-01 Q\n",
         "/is:archived<CR>Vj:restore<CR>",
-        "2 tasks changed; finished an interrupted move of id:k; hides at the next key or in 2 seconds",
+        "2 tasks changed; finished an interrupted move of 1; hides at the next key or in 2 seconds",
     ),
     (
         CLAIMED,
