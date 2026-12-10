@@ -91,7 +91,7 @@ pub(super) fn unfinished(
     (id, line): (TaskId, &Line),
     opts: ClaimOpts,
 ) -> Result<(Line, Vec<u8>)> {
-    let open = reopened(tx, &env.actor, id, line)?;
+    let open = reopened(tx, env, id, line)?;
     if hollowed(line, &open) {
         return Err(emptied(tx, id));
     }
@@ -130,10 +130,11 @@ fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
 /// priority back and its `pri:` and `ended:` tags gone, and the `owner:` of a
 /// decision on a task never started, which only says who decided (those kept
 /// when removing them would change a stamp).
-fn reopened(tx: &Tx, actor: &Actor, id: TaskId, line: &Line) -> Result<Line> {
+fn reopened(tx: &Tx, env: &Env<'_>, id: TaskId, line: &Line) -> Result<Line> {
+    let today = env.clock.today().to_string();
     let open = line
-        .reopened()
-        .ok_or_else(|| read_as_done(tx, actor, (id, line)))?;
+        .reopened(&today)
+        .ok_or_else(|| read_as_done(tx, &env.actor, (id, line)))?;
     let (open, _) = tx.remove_where(id, &open, is_wontdo)?;
     let decided = line.has_wontdo() && !line.tags().underway;
     let cut = tx.remove_where(id, &open, |t| {

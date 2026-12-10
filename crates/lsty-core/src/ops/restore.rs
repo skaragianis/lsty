@@ -108,7 +108,7 @@ fn move_back(
     let line = tx.snapshot().line(task).clone();
     // Reopened it would read as done: it comes back as it stands, where
     // `replace` can reword it.
-    let still = line.reopened().is_none();
+    let still = line.reopened(&env.clock.today().to_string()).is_none();
     let (open, back) = if still {
         claimed(tx, env, (id, &line, line.clone()), opts)?
     } else {

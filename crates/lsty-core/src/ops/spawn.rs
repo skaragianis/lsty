@@ -14,7 +14,7 @@ use crate::{
     dates::Date,
     errs::{Code, Error, Field, Msg, Result, Source},
     list::TaskId,
-    todotxt::{Line, Parts, Rec, RecUnit, TokenView, build, is_wontdo},
+    todotxt::{Line, Parts, Rec, RecUnit, TokenView, anchored, is_wontdo},
 };
 
 /// A fresh open copy of `line`: today's creation date when the
@@ -24,7 +24,7 @@ use crate::{
 /// `None` when removing a token would turn a word into a stamp.
 pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
     let today = env.clock.today().to_string();
-    let mut out = Line::parse(build(&Parts {
+    let parts = Parts {
         priority: if line.is_done() {
             line.restored_priority()
         } else {
@@ -33,7 +33,8 @@ pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
         created: env.config.include_creation.then_some(today.as_str()),
         description: line.description(),
         ..Parts::default()
-    }));
+    };
+    let mut out = anchored(&parts, &today);
     if line.is_done() {
         out = cut_where(&out, |t| is_pri_tag(t) || is_wontdo(t))?.0;
     }
