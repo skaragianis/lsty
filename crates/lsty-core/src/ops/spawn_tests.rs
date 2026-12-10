@@ -434,7 +434,7 @@ fn spawn_that_would_make_a_stamp_completes_without_a_next() {
         out.messages(),
         said(&[
             "1 done: x 2026-09-01 foo",
-            "1 has rec:; its next would read as done; no next occurrence"
+            "1 has rec:; its next would read as done"
         ])
     );
     assert_eq!(dir.todo(), "x 2026-09-29 x 2026-09-01 foo rec:1w\n");
