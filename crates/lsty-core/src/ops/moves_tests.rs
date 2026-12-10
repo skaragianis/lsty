@@ -953,6 +953,7 @@ struct CrashRow {
     todo: &'static str,
     done: Option<&'static str>,
     auto: bool,
+    drop_priority: bool,
     agent: &'static str,
     op: Op,
     refs: &'static str,
@@ -974,6 +975,7 @@ const CRASH_BASE: CrashRow = CrashRow {
     todo: "",
     done: None,
     auto: false,
+    drop_priority: false,
     agent: "",
     op: Op::Archive,
     refs: "1",
@@ -1051,6 +1053,22 @@ const CRASH_ROWS: &[CrashRow] = &[
         retry: ("\n", Some(DONE_A)),
         msgs: &["a is already done"],
         no_op: true,
+        ..CRASH_BASE
+    },
+    CrashRow {
+        name: "do of a priority word, dropping the priority, crash after the first",
+        todo: "(A) (B) Fix id:k\n",
+        auto: true,
+        drop_priority: true,
+        op: Op::Do(Toggle::Config),
+        refs: "id:k",
+        after: ("(A) (B) Fix id:k\n", Some("x 2026-09-29 (B) Fix id:k\n")),
+        retry: ("\n", Some("x 2026-09-29 (B) Fix id:k\n")),
+        msgs: &[
+            "k done: (B) Fix",
+            "archived to done.txt as done:1",
+            "finished an interrupted move of id:k",
+        ],
         ..CRASH_BASE
     },
     CrashRow {
@@ -1155,6 +1173,7 @@ const CRASH_ROWS: &[CrashRow] = &[
 fn crash_dir(row: &CrashRow) -> Dir {
     let mut dir = folder(row.todo, row.done);
     dir.config.auto_archive = row.auto;
+    dir.config.keep_priority = !row.drop_priority;
     dir
 }
 
