@@ -395,6 +395,12 @@ const WRITTEN: &[Aimed] = &[
         "N\nA\n|x 2026-09-01 Z\nOther rec:1w\n",
         "N\n\n|x 2026-09-01 Z\nOther rec:1w\n{D}A\n",
     ),
+    (
+        "|x 2026-09-01 Old\n",
+        "V:Wontdo<CR>",
+        "N id:n\n|x 2026-09-01 Old\n",
+        "N id:n\n|x 2026-09-01 Old\n says Old is archived",
+    ),
 ];
 
 /// A model on the files `shown`, with `outside` written and not read.
@@ -470,6 +476,11 @@ fn a_key_on_a_line_that_only_shifted_writes_where_it_stands() {
         assert!(said.contains(says), "{typed} {outside}: {said}");
         let want = latin(&want.replace("{D}", "x 2026-09-29 "));
         assert_eq!(files_of(&dir), want, "{typed} {outside}");
+        let shown =
+            (model.snap.todo().to_bytes(), model.snap.done().to_bytes());
+        let read = |f| fs::read(dir.path().join(f)).unwrap_or_default();
+        let files = (read("todo.txt"), read("done.txt"));
+        assert_eq!(shown, files, "{typed} {outside}: read");
     }
 }
 
