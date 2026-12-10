@@ -402,7 +402,10 @@ fn check_restored_outlasts_its_seconds() {
     let dir = workdir("X Gap\nA\n");
     fs::write(dir.path().join("done.txt"), RESTORED).unwrap();
     let mut model = model_of(dir.path(), config(&hidden));
-    keys(&mut model, ":restore done:1 done:3<CR>:sort alpha<CR>/-zz<CR>j");
+    keys(
+        &mut model,
+        ":restore done:1 done:3<CR>:sort alpha<CR>/-zz<CR>j",
+    );
     let step = keys(&mut model, "a zz<CR>");
     model.update(expiry(&step).unwrap_or_else(|| panic!("no timer")));
     keys(&mut model, "zz");
