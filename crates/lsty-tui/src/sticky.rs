@@ -31,9 +31,13 @@ pub(crate) struct Sticky {
     held: BTreeMap<Place, bool>,
     /// The number the todo file had for the line of an archived task.
     origin: BTreeMap<Place, Nr>,
-    /// The lines that stay while the cursor is on one of them: archived
-    /// tasks that came back still done, which the next steps name by row.
+    /// The lines that stay while the cursor is on one of them or between
+    /// them: archived tasks that came back still done, which the next steps
+    /// name by row.
     pinned: BTreeSet<Place>,
+    /// The lines pinned together, those the view shows since among them:
+    /// the first and last bound where the cursor keeps the others.
+    span: BTreeSet<Place>,
 }
 
 impl Sticky {
@@ -67,18 +71,21 @@ impl Sticky {
         });
         self.origin.retain(|at, _| self.held.contains_key(at));
         self.pinned.retain(|at| self.held.contains_key(at));
+        if self.pinned.is_empty() {
+            self.span.clear();
+        }
         self.held.len() != before
     }
 
     /// Moves the places to the new reading; those of lines that are gone
     /// are dropped.
     pub(crate) fn remap(&mut self, moved: &Remap) {
+        let track = |set: &BTreeSet<Place>| {
+            set.iter().filter_map(|&at| moved.track(at)).collect()
+        };
         let mut next = Self {
-            pinned: self
-                .pinned
-                .iter()
-                .filter_map(|&at| moved.track(at))
-                .collect(),
+            pinned: track(&self.pinned),
+            span: track(&self.span),
             ..Self::default()
         };
         for (&at, &fresh) in &self.held {
@@ -209,6 +216,7 @@ impl Model {
             self.cursor = i;
             self.scroll();
         }
+        self.sticky.span.extend(&pinned);
         self.sticky.pinned.extend(pinned);
     }
 
@@ -300,10 +308,10 @@ impl Model {
         let place = self.drawn_cursor();
         let view = self.view_offset();
         let [going_on, visual, press] = self.under_way();
-        if !self
-            .cursor_place()
-            .is_some_and(|at| self.sticky.pinned.contains(&at))
-        {
+        let span = self.sticky.span.iter().filter_map(|&at| self.row_at(at));
+        let (lo, hi) =
+            span.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i)));
+        if !(lo..=hi).contains(&self.cursor) {
             self.sticky.pinned.clear();
         }
         let keep = [keep, going_on, visual, press];

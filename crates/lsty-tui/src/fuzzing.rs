@@ -44,10 +44,18 @@ const LINES: [&str; 12] = [
     "",
 ];
 
-/// The done file, shown when the config shows archived tasks; its last
-/// line comes back still done.
-const DONE: &str =
-    "x 2026-09-01 Old\nx 2026-09-01 Kept id:o\nx 2026-09-01 x Again\n";
+/// The done file, shown when the config shows archived tasks.
+const DONE: &str = "x 2026-09-01 Old\nx 2026-09-01 Kept id:o\n";
+
+/// A done line that comes back still done: the done file ends with it, and
+/// the done tasks are hidden, when the top three bits of the first byte are
+/// `AGAIN_TOP` and the archived tasks are shown (no saved seed has both, so
+/// the others keep their files).
+const AGAIN: &str = "x 2026-09-01 x Again\n";
+
+/// The top three bits of the first byte that, with the archived tasks
+/// shown, add `AGAIN`.
+const AGAIN_TOP: u8 = 0b100;
 
 /// `stop` has no default key; `+` and `-` step the priority, as they did when
 /// the seeds were found.
@@ -136,13 +144,29 @@ struct Side {
 }
 
 impl Side {
-    fn new(todo: &[u8], config: &Config, width: u16) -> Self {
+    /// A list of `todo` in the config the first byte `setup` picks (see
+    /// [`hints_property`]).
+    fn new(todo: &[u8], setup: u8) -> Self {
+        let again = setup >> 5 == AGAIN_TOP && setup & 2 != 0;
+        let config = Config {
+            show_sidebar: setup & 1 != 0,
+            show_detail: setup & 8 != 0,
+            auto_archive: setup & 16 != 0,
+            hidden_tasks: match (setup & 2 != 0, again) {
+                (false, _) => alone().hidden_tasks,
+                (true, false) => Vec::new(),
+                (true, true) => vec![Hidden::Done],
+            },
+            ..alone()
+        };
         let dir = workdir(todo);
-        for (name, text) in [("keys.toml", BINDINGS), ("done.txt", DONE)] {
+        let done = [DONE, if again { AGAIN } else { "" }].concat();
+        for (name, text) in [("keys.toml", BINDINGS), ("done.txt", &done)] {
             fs::write(dir.path().join(name), text)
                 .unwrap_or_else(|e| panic!("{e}"));
         }
-        let mut model = started(deps(dir.path(), config.clone()));
+        let mut model = started(deps(dir.path(), config));
+        let width = if setup & 4 == 0 { 60 } else { 120 };
         model.update(Msg::Resize(width, 24));
         let (moved, opened) = (None, Vec::new());
         Self {
@@ -1234,10 +1258,10 @@ fn but_claim(line: &[u8]) -> Vec<&[u8]> {
 /// file behind the list's back.
 ///
 /// The first byte picks the config, one bit each: the sidebar (1), the
-/// archived tasks (2), the width (4), the detail panel (8), the automatic
-/// archive (16) and, with the archived tasks, the done ones hidden (32).
-/// The second, modulo 7 and capped at the bytes left, is how many bytes
-/// follow it, each picking a line of the file. Each byte after
+/// archived tasks (2), the width (4), the detail panel (8) and the automatic
+/// archive (16); its top three bits, when `AGAIN_TOP` with the archived
+/// tasks, add `AGAIN`. The second, modulo 7 and capped at the bytes left, is
+/// how many bytes follow it, each picking a line of the file. Each byte after
 /// those is a key; one at `0xF0` and above is, while the list is shown, a
 /// rewrite instead, its low bits picking which (see `rewrite`, `behind`): the
 /// next byte picks the line, the two after it the count and the key pressed
@@ -1257,19 +1281,7 @@ pub fn hints_property(data: &[u8]) {
     let todo = picked.iter().fold(String::new(), |all, b| {
         all + LINES[usize::from(*b) % LINES.len()] + "\n"
     });
-    let config = Config {
-        show_sidebar: setup & 1 != 0,
-        show_detail: setup & 8 != 0,
-        auto_archive: setup & 16 != 0,
-        hidden_tasks: match (setup & 2 != 0, setup & 32 != 0) {
-            (false, _) => alone().hidden_tasks,
-            (true, false) => Vec::new(),
-            (true, true) => vec![Hidden::Done],
-        },
-        ..alone()
-    };
-    let width = if setup & 4 == 0 { 60 } else { 120 };
-    let mut side = Side::new(todo.as_bytes(), &config, width);
+    let mut side = Side::new(todo.as_bytes(), *setup);
     let mut trail = vec![format!("{todo:?} {setup}")];
     let mut bytes = steps.iter().copied();
     while let Some(op) = bytes.next() {

@@ -284,20 +284,21 @@ fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
     }
 }
 
-const RESTORED: &str = "x 2026-09-28 x Fix\nx 2026-09-28 x Pay\n";
+const RESTORED: &str =
+    "x 2026-09-28 x Fix\nx 2026-09-28 Open\nx 2026-09-28 x Pay\n";
 const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
 
 /// The rows of the archived tasks that come back still done.
 const RESTORES: [(&str, &str, &str); 3] = [
     (
-        ":restore done:1 done:2<CR>:replace 4 Pay<CR>",
-        "A|B|x 2026-09-28 x Fix*|x 2026-09-28 Pay*",
-        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nx 2026-09-28 Pay\n",
+        ":restore done:1 done:2 done:3<CR>j:replace 5 Pay<CR>k",
+        "A|B|x 2026-09-28 x Fix*|Open|x 2026-09-28 Pay*",
+        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nOpen\nx 2026-09-28 Pay\n",
     ),
     (
-        ":restore done:1<CR>:replace 3 Fix<CR>:reopen 3<CR>",
-        "A|B|Fix",
-        "A\nB\nx 2026-09-29 C\nFix\n",
+        ":restore done:1 done:2 done:3<CR>:replace 3 Fix<CR>:reopen 3<CR>jj",
+        "A|B|Fix|Open|x 2026-09-28 x Pay*",
+        "A\nB\nx 2026-09-29 C\nFix\nOpen\nx 2026-09-28 x Pay\n",
     ),
     (":restore done:1<CR>k", "A|B", BACK_FILE),
 ];
