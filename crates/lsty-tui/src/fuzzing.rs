@@ -21,7 +21,7 @@ mod twins;
 use behind::{followed, rewrites, rewriting};
 use claims::{
     Claim, Clip, Held, Reopen, back_to, claim_cut, clip_held, echoes_held,
-    said_held, said_of_lines, touched,
+    heads, said_held, said_of_lines, touched,
 };
 use said::{Clause, Kind, Link, Message, Name, Of, Said, Via, Waits};
 
@@ -219,6 +219,8 @@ struct Side {
     board: Board,
     /// The dependents the lines of the clipboard hold.
     clip: Clip,
+    /// The counts of each step of the undo and redo stacks.
+    steps: claims::Steps,
 }
 
 impl Side {
@@ -261,6 +263,7 @@ impl Side {
             clock,
             board,
             clip: Clip::default(),
+            steps: claims::Steps::default(),
         }
     }
 
@@ -312,7 +315,7 @@ impl Side {
     /// Presses `key` and checks it against its hint: a dim key changes
     /// nothing but its message (see [`Side::dim_kept`]); a lit one that writes
     /// tasks either writes, or writes nothing and says why as an alert; and
-    /// a key writes only on the lines the person saw (see [`Side::seen`]).
+    /// a key writes only on the lines the person saw (see [`Side::rows`]).
     /// A key its mode reads as two, one that acts or is dropped before its
     /// last stroke (`dd` in VISUAL: `d`, then a `d` of NORMAL), is checked
     /// as each in turn.
@@ -340,7 +343,8 @@ impl Side {
         let history = matches!(aim, Some(Action::Undo | Action::Redo));
         let moves =
             matches!(aim, Some(Action::MoveTaskDown | Action::MoveTaskUp));
-        let seen = self.seen(key);
+        let rows = self.rows(key);
+        let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let before = self.kept();
         let day = self.model.day_behind().is_some();
@@ -349,33 +353,29 @@ impl Side {
         let at = last_stroke(key).unwrap_or(0);
         keys(&mut self.model, &key[..at]);
         let action = asked.map(|(a, _)| a);
-        let (was, closed) =
-            (shown(&self.model), claims::closed(&self.model, action));
+        let (was, listed) = (shown(&self.model), files_read(&self.model));
+        let closed = claims::closed(&self.model, action);
         self.board.take(&keys(&mut self.model, &key[at..]));
         screen(&self.model, self.model.width, self.model.height);
         self.open(&seen);
-        let m = &self.model;
+        let (m, wrote) = (&self.model, self.files());
         let said = m.message.text();
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
-        let wrote = self.files();
         let press = Press {
             said: Message::of(said.unwrap_or_default()),
             was: &was,
+            listed: &listed,
             closed,
+            rows: &rows,
             seen: &seen,
             aim,
             today: self.model.today().date,
             name: &name,
         };
-        let written = self.named(&press, &before.0);
-        let now = shown(&self.model);
+        let (written, now) = (self.named(&press, &before.0), shown(m));
         let finished = self.finished(&press, &before.0, &now);
         let seen = [&seen, &finished[..]].concat();
-        echoes_held(&press, [&before.0, &wrote], &now);
-        // a twin's switch is read off the switches alone: no filter asks
-        assert!(self.model.scope().asked.is_empty(), "asked: {name}");
-        twins::held(&press, &wrote, &now, self.model.shows);
-        claims::counts_held(&press, [&before.0, &wrote], runs, &self.board);
+        self.told(&press, [&before.0, &wrote], &now, runs);
         archived_as(&now, &press, (&before.0, &wrote), &seen);
         assert!(
             history || kept_lines(&before.0, &wrote, &seen, &written, !moves),
@@ -387,8 +387,9 @@ impl Side {
                 assert_eq!(kept, before, "dim {name}");
             }
             Some(_) if writes && !self.typing() => {
-                let alert = m.message.tone == Tone::Alert
-                    && m.message.text().is_some();
+                let message = &self.model.message;
+                let alert =
+                    message.tone == Tone::Alert && message.text().is_some();
                 assert!(alert || wrote != before.0, "lit {name}");
             }
             _ => {}
@@ -396,6 +397,27 @@ impl Side {
         let files = (&before.0, &wrote);
         self.clip =
             clip_held(take(&mut self.clip), &press, files, &self.board);
+    }
+
+    /// The message of `press` holds of the `files` before and after it, of
+    /// the rows shown `now` and of the command it `runs`, and its step
+    /// follows the undo and redo stacks.
+    fn told(
+        &mut self,
+        press: &Press<'_>,
+        files: [&Files; 2],
+        now: &Rows,
+        runs: Option<Command>,
+    ) {
+        echoes_held(press, files, now);
+        // a twin's switch is read off the switches alone: no filter asks
+        assert!(self.model.scope().asked.is_empty(), "asked: {}", press.name);
+        twins::held(press, files[1], now, self.model.shows);
+        claims::counts_held(press, files, runs, &self.board);
+        let hist = &self.model.hist;
+        let stacks = [hist.undo.len(), hist.redo.len()];
+        self.steps
+            .follow(press, stacks, || heads(press, now, files));
     }
 
     /// The command a key the hint `asked` of runs; for `.`, what it repeats.
@@ -410,40 +432,39 @@ impl Side {
         Some(answer.runs()?.0)
     }
 
-    /// The lines on disk a lit `key` may write on, as a file and a line:
-    /// those of the rows it acts on, followed to where another writer moved
-    /// them when the list has not read its change; for `<CR>`, those of the
-    /// key that opened the field. None once a reading changed the lines
-    /// under the keys typed or the selection, but for a key that opens a
-    /// field.
-    fn seen(&self, key: &str) -> Vec<(usize, usize)> {
+    /// The lines a lit `key` acts on, as a file and a line of the list it
+    /// reads: those of its rows; for `<CR>`, those of the key that opened
+    /// the field. None once a reading changed the lines under the keys
+    /// typed or the selection, but for a key that opens a field or a dim
+    /// one, which runs on the rows as they are.
+    fn rows(&self, key: &str) -> Vec<(usize, usize)> {
         if !self.opened.is_empty() {
             return self.opened.clone();
         }
         let m = &self.model;
-        let Some((action, _)) = asked(m, key) else {
+        let Some((action, answer)) = asked(m, key) else {
             return Vec::new();
         };
         // A prompt right after a selection a reading ended is on no task.
         if m.lost == Lost::Selection && PromptKind::of(action).is_some() {
             return vec![NOWHERE];
         }
-        let lost = m.lost != Lost::None && !opens_field(action);
+        let lost =
+            m.lost != Lost::None && !opens_field(action) && !dim(answer);
         if lost || !writes_line(m.aimed(action)) {
             return Vec::new();
         }
         let rows = m.rows_of(claims::count(m, Some(action))).iter();
-        rows.flat_map(|r| {
-            let at = (usize::from(r.source == Source::Done), r.nr.index());
-            self.follow(at)
-        })
-        .collect()
+        let at =
+            |r: &Row| (usize::from(r.source == Source::Done), r.nr.index());
+        rows.map(at).collect()
     }
 
-    /// The lines of the done file that carry the `id:` of the `named` tasks
-    /// of a move finished: the copy an interrupted move left there, which
-    /// finishing it writes over. After, no more lines carry each id than the
-    /// lines the key acted on (`seen`) did, or than carried it before.
+    /// The lines of the done file that carry the `id:` of the tasks of a
+    /// move finished: the copy an interrupted move left there, which
+    /// finishing it writes over: the key wrote, and after, no more lines
+    /// carry each id than the lines the key acted on (`seen`) did, or than
+    /// carried it before.
     fn finished(
         &self,
         press: &Press<'_>,
@@ -451,19 +472,22 @@ impl Side {
         now: &Rows,
     ) -> Vec<(usize, usize)> {
         let files = self.files();
-        // A task named by its id is not followed: its twins are what is
-        // counted.
-        let named = press.said.clauses.iter().filter_map(|c| {
-            let Kind::Finished(n) = &c.kind else {
-                return None;
-            };
-            (!matches!(n, Name::Id(_)))
-                .then(|| line_named(n, now, &files, press.name))
-        });
-        let ids: Vec<String> = named
-            .filter_map(|at| line_at(&files, at))
-            .filter_map(|l| Some(Line::parse(l).tags().id?.to_vec()))
-            .map(|id| String::from_utf8_lossy(&id).into_owned())
+        // A task named by its place is the id of its line now; one named by
+        // its id is not followed: its twins are what is counted.
+        let id_of = |n: &Name| {
+            let at = line_named(n, now, &files, press.name);
+            let line = Line::parse(line_at(&files, at)?);
+            Some(String::from_utf8_lossy(line.tags().id?).into_owned())
+        };
+        let ids: Vec<String> = press
+            .said
+            .clauses
+            .iter()
+            .filter_map(|c| match &c.kind {
+                Kind::Finished(Name::Id(id)) => Some(id.clone()),
+                Kind::Finished(n) => id_of(n),
+                _ => None,
+            })
             .collect();
         let done = |files: &Files, id: &str| -> Vec<(usize, usize)> {
             let lines = files[1].split(|b| *b == b'\n').enumerate();
@@ -474,17 +498,17 @@ impl Side {
         };
         let line =
             |at: &(usize, usize)| line_at(before, *at).unwrap_or_default();
-        let mut had = Vec::new();
+        let (mut had, after) = (Vec::new(), self.files());
         for id in &ids {
             let seen = press.seen;
             let acted = seen.iter().filter(|at| has_id(line(at), id)).count();
-            let (twins, before) = (done(&self.files(), id), done(before, id));
+            let (twins, was) = (done(&after, id), done(before, id));
             assert!(
-                twins.len() <= acted.max(before.len()).max(1),
-                "left a twin of {id}: {twins:?}: {}",
+                *before != after && twins.len() <= acted.max(was.len()).max(1),
+                "wrote nothing or left a twin of {id}: {twins:?}: {}",
                 press.name
             );
-            had.extend(before);
+            had.extend(was);
         }
         had
     }
@@ -514,6 +538,10 @@ impl Side {
         // A moved task is the same line at the row it moved to.
         let wrote = self.files();
         self.moved(press, (before, &wrote), &now);
+        let stops: Vec<_> = said.waits().collect();
+        for (task, w) in &stops {
+            waits_on(&wrote, &now, name, (task, w));
+        }
         if said.undone {
             return Vec::new();
         }
@@ -521,21 +549,12 @@ impl Side {
         let places = named_places(said, false);
         let from = places.iter().filter(|p| p.2 == At::Before);
         earlier.extend(from.map(|p| Name::Row(p.0)));
-        let gone: Vec<_> = earlier
-            .iter()
-            .map(|n| self.stood(press, before, n))
-            .collect();
         assert!(
-            press.seen.is_empty()
-                || gone.iter().all(|to| acted(press.seen, to)),
+            earlier.iter().all(|n| self.acted_on(press, before, n)),
             "named a row the key did not act on: {name}"
         );
-        let all = said.named(Of::Dependents);
+        let all = said.named(Of::Dependents).chain(said.named(Of::Relinked));
         let all = all.map(|n| (line_named(n, &now, &wrote, name), Same::Deps));
-        let stops: Vec<_> = said.waits().collect();
-        for (task, w) in &stops {
-            waits_on(&wrote, &now, name, (task, w));
-        }
         // A dependent stopped, named by its place now, loses its claim.
         let cut = stops.into_iter().filter(|(_, w)| w.link == Link::Stopped);
         let cut = cut.map(|(task, w)| {
@@ -571,13 +590,11 @@ impl Side {
                 !reopened || !matches!(here, Name::Id(_)),
                 "{here:?}: {name}"
             );
-            let moved = self.stood(press, before, was);
+            let (files, at) = self.stood(press, before, was);
             let here = line_named(here, now, wrote, name);
             let line = line_at(wrote, here);
-            let held =
-                |&at| held_as(reopened, flip, line_at(before, at), line);
             assert!(
-                moved.is_empty() || moved.iter().any(held),
+                held_as(reopened, flip, line_at(files, at), line),
                 "moved to a row of another line: {name}"
             );
             assert!(
@@ -594,34 +611,48 @@ impl Side {
         assert_eq!(went.len(), tasks, "two tasks went to one line: {name}");
     }
 
-    /// The lines on disk the task `n` stood on before the key: the line of a
-    /// row of the list before it, followed (`follow`), or for a task no row
-    /// shows, a line of the file as the key read it (`before`) that no row,
-    /// followed, stands on.
-    fn stood(
+    /// The line the task `n` stood on before the key, and the files it is
+    /// a line of: the line of a row of the list before it, of the files
+    /// that list read (`listed`), or for a task no row shows, a line of the
+    /// file as the key read it (`before`) that no row, followed, stands on.
+    fn stood<'f>(
         &self,
-        press: &Press<'_>,
-        before: &Files,
+        press: &Press<'f>,
+        before: &'f Files,
         n: &Name,
-    ) -> Vec<(usize, usize)> {
+    ) -> (&'f Files, (usize, usize)) {
+        let (was, name) = (press.was, press.name);
         if n.row().is_some() {
-            return self.follow(line_named(n, press.was, before, press.name));
+            return (press.listed, line_named(n, was, press.listed, name));
         }
         let read: Vec<_> =
-            press.was.values().flat_map(|&at| self.follow(at)).collect();
-        vec![unshown(n, &read, before, press.name)]
+            was.values().flat_map(|&at| self.follow(at)).collect();
+        (before, unshown(n, &read, before, name))
+    }
+
+    /// Whether the key acted on the task `n` (see `stood`): a row of its
+    /// own, or a line on disk it acts on.
+    fn acted_on(&self, press: &Press<'_>, before: &Files, n: &Name) -> bool {
+        let (_, at) = self.stood(press, before, n);
+        let on = if n.row().is_some() {
+            press.rows
+        } else {
+            press.seen
+        };
+        on.contains(&at)
     }
 
     /// Every task a message names by its place (see `named_places`) is a
     /// row, of the list shown now or of the one before the key, and, unless
-    /// its clause says the task was already as asked or left alone (`changed
-    /// since`), or a key that is no undo or redo wrote nothing, a line the
-    /// write changed on disk. In such a clause of an ordinary press, other
-    /// than `changed since`, the task is a row the key acted on, of the list
-    /// before the key or, for a refusal, of the list it read and shows now.
-    /// For a press of a file that changed behind the list, the tasks it
-    /// unblocked or relinked are rows of the list it left, and the row a
-    /// task moved or was reopened from is one of the list before the key.
+    /// its clause says the key left the task as it was, a line the write
+    /// changed on disk, or one a paste that wrote left alone (`changed
+    /// since`): a key that is no undo or redo and wrote nothing changed
+    /// none. A task a clause says the key left as it was is a row the key
+    /// acted on, of the list before the key or, for a key that wrote
+    /// nothing, of the list it read and shows now. For a press of a file
+    /// that changed behind the list, the tasks it unblocked or relinked are
+    /// rows of the list it left, and the row a task moved or was reopened
+    /// from is one of the list before the key.
     fn history_named(
         &self,
         press: &Press<'_>,
@@ -639,30 +670,24 @@ impl Side {
         let read = self.read();
         let undo = press.aim == Some(Action::Undo);
         for (n, c, at) in named_places(body, undo) {
-            let said = c.said;
+            let said = c.kind.said();
             let lists = at.lists(&now, press.was);
             let rows: Vec<_> =
                 lists.iter().filter_map(|r| r.get(&n)).collect();
             assert!(!rows.is_empty(), "no row {n}: {}", press.name);
-            // A row of the list before is a line another writer may have
-            // moved; one it changed cannot be followed.
-            let changed = |row| {
-                let lines = match at {
-                    At::Before => self.follow(row),
-                    At::After | At::Placed => vec![row],
-                };
-                lines.is_empty()
-                    || lines.iter().any(|l| touched(before, &after, *l))
+            let changed = |&row| match at {
+                At::Before => self.wrote_row(press, (before, &after), row),
+                At::After | At::Placed => touched(before, &after, row),
             };
-            let moved = rows.iter().any(|row| changed(**row));
+            let moved = rows.iter().any(|r| changed(*r));
             // `named` checks the line of a task that moved from a row to
             // another; one that stayed on its row changed like any other.
             let row = Name::Row(n);
+            let did = said == Said::Left
+                || body.moves().any(|m| m.shifts(&row))
+                || moved;
             assert!(
-                said.leaves()
-                    || body.moves().any(|m| m.shifts(&row))
-                    || idle
-                    || moved,
+                said == Said::Already || (!idle && did),
                 "{n} unchanged: {}",
                 press.name
             );
@@ -671,20 +696,14 @@ impl Side {
                 links.any(|l| l.changed_since(&after, &rows, before));
             let held = said_held(said, moved, outside);
             assert!(held, "{n} said {said:?}: {}", press.name);
-            let asked = said == Said::Already || (idle && said != Said::Left);
             // A key that wrote nothing names its rows by the list shown
-            // now; any other, by the list the key read. Another writer may
-            // have moved the lines of a list not read since (one it
-            // changed cannot be followed).
-            let (list, read) = if idle {
-                (&now, read)
-            } else {
-                (press.was, false)
-            };
+            // now; any other, by the list the key read. A list read since
+            // the key is one of the lines on disk.
+            let list = if idle { &now } else { press.was };
+            let on = if idle && read { press.seen } else { press.rows };
             assert!(
-                !asked
-                    || press.history()
-                    || self.row_acted(press.seen, list.get(&n), read),
+                said != Said::Already
+                    || list.get(&n).is_some_and(|at| on.contains(at)),
                 "{n} not acted on: {}",
                 press.name
             );
@@ -692,19 +711,24 @@ impl Side {
         said_of_lines(press, (before, &after), &self.clip, body);
     }
 
-    /// Whether the task at `at` of a list is one of `seen` (or there is no
-    /// `seen`); `read` says the list is the one now, not one to follow.
-    fn row_acted(
+    /// Whether the key changed the line on disk of the row at `row` of the
+    /// list before it: the line, followed, or, for one another writer
+    /// changed, took or twinned while the list had not read it, any line of
+    /// its file with the words the list read.
+    fn wrote_row(
         &self,
-        seen: &[(usize, usize)],
-        at: Option<&(usize, usize)>,
-        read: bool,
+        press: &Press<'_>,
+        (before, after): (&Files, &Files),
+        row: (usize, usize),
     ) -> bool {
-        seen.is_empty()
-            || at.is_some_and(|&at| {
-                let to = if read { vec![at] } else { self.follow(at) };
-                acted(seen, &to)
-            })
+        let lines = self.follow(row);
+        if !lines.is_empty() {
+            return lines.into_iter().any(|l| touched(before, after, l));
+        }
+        let text = line_at(press.listed, row);
+        let lines = before[row.0].split(|b| *b == b'\n').enumerate();
+        let mut twins = lines.filter(|(_, l)| Some(*l) == text);
+        twins.any(|(i, _)| touched(before, after, (row.0, i)))
     }
 
     /// Every note of a claim in `body` is true of the lines of its task, as
@@ -741,9 +765,9 @@ impl Side {
             claim.yours =
                 notes.next_if(|c| matches!(c.kind, Kind::Yours)).is_some();
             claim.gone = claim.gone || self.left_blank(press, files.1, &claim);
-            let held = self.claim_held(press, files, &claim);
+            let held = Self::claim_held(press, files, &claim);
             assert!(held, "{kind:?} not held: {name}");
-            let acted = self.claim_acted(press, body, &claim);
+            let acted = self.claim_acted(press, files, (body, &claim));
             assert!(acted, "{kind:?} not acted on: {name}");
         }
     }
@@ -791,7 +815,6 @@ impl Side {
     /// Whether the note of `claim` is true of the line of its task before
     /// the key and after it; a task the key deleted holds no line after.
     fn claim_held(
-        &self,
         press: &Press<'_>,
         (before, after): (&Files, &Files),
         claim: &Claim<'_>,
@@ -799,13 +822,9 @@ impl Side {
         let held = |l| Held::at(before, l);
         if claim.gone {
             let was = claim.row.and_then(|n| press.was.get(&n));
-            let to = was.map(|&at| self.follow(at));
-            return to.is_some_and(|to| {
-                to.is_empty()
-                    || to
-                        .into_iter()
-                        .any(|l| claim.true_of(&held(l), &Held::default()))
-            });
+            let then = |&at| Held::at(press.listed, at);
+            return was
+                .is_some_and(|at| claim.true_of(&then(at), &Held::default()));
         }
         let later = claim
             .after
@@ -816,18 +835,27 @@ impl Side {
     }
 
     /// Whether the task of `claim` is one the key acted on: its line now,
-    /// its row before the key, or the row it moved to.
+    /// its row before the key, or the row it moved to; for an undo or a
+    /// redo, its line or its row one it wrote (`files`, before and after).
     fn claim_acted(
         &self,
         press: &Press<'_>,
-        body: &Message,
-        claim: &Claim<'_>,
+        files: (&Files, &Files),
+        (body, claim): (&Message, &Claim<'_>),
     ) -> bool {
-        let at = claim.before;
-        let was = claim.row.and_then(|n| press.was.get(&n));
-        press.seen.is_empty()
-            || !claim.gone && at.is_some_and(|at| press.seen.contains(&at))
-            || was.is_some_and(|&at| acted(press.seen, &self.follow(at)))
+        let at = claim.before.filter(|_| !claim.gone);
+        let was = claim.row.and_then(|n| press.was.get(&n)).copied();
+        let (line, row) = if press.history() {
+            let line = at.is_some_and(|at| touched(files.0, files.1, at));
+            (
+                line,
+                was.is_some_and(|row| self.wrote_row(press, files, row)),
+            )
+        } else {
+            let line = at.is_some_and(|at| press.seen.contains(&at));
+            (line, was.is_some_and(|at| press.rows.contains(&at)))
+        };
+        line || row
             || claim.row.is_some_and(|r| {
                 let row = Name::Row(r);
                 body.moves().any(|m| m.lands(&row))
@@ -899,10 +927,15 @@ struct Press<'a> {
     said: Message,
     /// The places of the rows before the key.
     was: &'a Rows,
+    /// The files as the list before the key read them.
+    listed: &'a Files,
     /// How a message names the done task the key acts on, as the list
     /// showed it before the key.
     closed: Option<String>,
-    /// The lines the key acts on.
+    /// The lines the key acts on, of the list before it (`was`).
+    rows: &'a [(usize, usize)],
+    /// The lines on disk the key acts on: `rows`, followed to where another
+    /// writer moved them while the list has not read it.
     seen: &'a [(usize, usize)],
     /// What the key does; for `.`, what it repeats.
     aim: Option<Action>,
@@ -1038,14 +1071,13 @@ impl Same {
     }
 }
 
-/// Whether a task that stood on the lines `to` is one of `seen`; one that
-/// stood on none (it changed, went or got a twin) cannot be followed.
-fn acted(seen: &[(usize, usize)], to: &[(usize, usize)]) -> bool {
-    to.is_empty() || to.iter().any(|l| seen.contains(l))
-}
-
 /// A line a press says it wrote, with how it may differ.
 type Written = ((usize, usize), Same);
+
+/// The files as the list read them.
+fn files_read(model: &Model) -> Files {
+    [model.snap.todo().to_bytes(), model.snap.done().to_bytes()]
+}
 
 /// The file and line of each row shown, by its place.
 fn shown(model: &Model) -> Rows {
@@ -1246,21 +1278,26 @@ fn places(c: &Clause, undo: bool) -> Vec<(usize, &Clause, At)> {
     }
     let turned = c.kind.turned();
     let side = |at: At| at.seen(undo, turned);
-    // The task an undo takes out was a row of the list before it.
-    let own = if undo && matches!(c.kind, Kind::Added) {
-        At::Before
-    } else {
-        side(if turned { At::Before } else { At::After })
-    };
+    let own = own(c, undo);
     let (rows, list) = listed(&c.kind, side).unwrap_or((Vec::new(), own));
     let named = rows.into_iter().map(|n| (n, c, list));
     let first = c.name.as_ref().and_then(Name::row);
     named.chain(first.map(|n| (n, c, own))).collect()
 }
 
+/// The list the first task of `c` is a row of, in an undo or not.
+fn own(c: &Clause, undo: bool) -> At {
+    let turned = c.kind.turned();
+    // The task an undo takes out was a row of the list before it.
+    if undo && matches!(c.kind, Kind::Added) {
+        return At::Before;
+    }
+    (if turned { At::Before } else { At::After }).seen(undo, turned)
+}
+
 /// The rows a clause names besides its first, and the list they are of.
 fn listed(kind: &Kind, side: impl Fn(At) -> At) -> Option<(Vec<usize>, At)> {
-    if let Kind::Names(Of::Dependents, names) = kind {
+    if let Kind::Names(Of::Dependents | Of::Relinked, names) = kind {
         return Some((dependents(names), At::After));
     }
     let Kind::Moved(m) = kind else {

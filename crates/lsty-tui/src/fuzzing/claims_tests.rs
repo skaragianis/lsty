@@ -10,19 +10,27 @@ use lsty_core::dates::Date;
 
 use super::*;
 use crate::{
-    fuzzing::{Link, Side, held_as, line_named},
+    fuzzing::{
+        At, Link, Said, Side, held_as, line_named, named_places, shown,
+    },
     history::Again,
-    test_util::keys,
+    test_util::{Board, keys},
 };
+
+/// Files that hold nothing.
+static NONE: Files = [Vec::new(), Vec::new()];
 
 const CLAIM: &str = "G started:2026-09-29T0700Z owner:agent2";
 
-/// A press that read the row 1 on the line 0 and acted on `seen`.
+/// A press that read the row 1 on the line 0 and acted on `seen`, of
+/// files no one changed behind the list.
 fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
     Press {
         said: Message::of(""),
         was: rows,
+        listed: &NONE,
         closed: None,
+        rows: seen,
         seen,
         aim: None,
         today: Date::parse("2026-09-30").unwrap(),
@@ -30,17 +38,21 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
     }
 }
 
+/// The lines a key acted on, and whether it was an undo or a redo.
+type Acted<'a> = (&'a [(usize, usize)], Option<Action>);
+
 /// The note of a claim on line 0, as the check reads it against the files
 /// before and after the write: true of the lines it names, and of a task
-/// the key acted on (`seen`, any when none).
+/// the key acted on (`seen`), or an undo or a redo (`way`) wrote.
 fn says(
     side: &Side,
     (note, yours): (&str, bool),
     files: (&Files, &Files),
-    seen: &[(usize, usize)],
+    (seen, way): Acted<'_>,
 ) -> bool {
     let rows = HashMap::from([(1, (0, 0))]);
-    let press = press(&rows, seen);
+    let mut press = press(&rows, seen);
+    (press.listed, press.aim) = (files.0, way);
     let body = Message::of(note);
     let (Some(name), Kind::Claim { how, holder }) =
         (&body.clauses[0].name, &body.clauses[0].kind)
@@ -50,8 +62,8 @@ fn says(
     let mut claim =
         Claim::of(&press, (&rows, files), &body, (name, *how, holder));
     claim.yours = yours;
-    side.claim_held(&press, files, &claim)
-        && side.claim_acted(&press, &body, &claim)
+    Side::claim_held(&press, files, &claim)
+        && side.claim_acted(&press, files, (&body, &claim))
 }
 
 const IS: &str = "1 is claimed by agent2";
@@ -171,8 +183,8 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     let side = Side::new(b"A", 0);
     let files = |line: &str| [line.as_bytes().to_vec(), Vec::new()];
     for (note, yours, before, after, want) in ROWS {
-        let got =
-            says(&side, (note, yours), (&files(before), &files(after)), &[]);
+        let files = (&files(before), &files(after));
+        let got = says(&side, (note, yours), files, (&[(0, 0)], None));
         assert_eq!(got, want, "{note} {yours}: {before} -> {after}");
     }
     // A note that names its task by its `id:` is read where each set of files
@@ -182,9 +194,15 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     let after = [b"B".to_vec(), done.as_bytes().to_vec()];
     let at = |seen| {
         let note = "id:g taken over from agent2";
-        says(&side, (note, false), (&before, &after), seen)
+        says(&side, (note, false), (&before, &after), (seen, None))
     };
-    assert!(at(&[(0, 0)]) && !at(&[(0, 1)]));
+    assert!(at(&[(0, 0)]) && !at(&[(0, 1)]) && !at(&[]));
+    // An undo or a redo acted on a task whose line it wrote.
+    let redo = |after: &str| {
+        let files = (&files(CLAIM), &files(after));
+        says(&side, (IS, false), files, (&[], Some(Action::Redo)))
+    };
+    assert!(redo(&format!("{CLAIM} +p")) && !redo(CLAIM));
     // a reopened task says whose claim it is back to, by the line after
     let open = "H started:2026-09-29T0700Z";
     let yours = Some(Back::YoursAgain);
@@ -288,16 +306,15 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
     assert!(twins.is_err() && counted.is_err());
     // A task no row shows is named by a line no row of the list read stands
     // on, whichever of the lines another writer's copy of the row went to: a
-    // line of a twin is a row too. A row stands on every line its copy
-    // went to.
+    // line of a twin is a row too. A row is its line of the list read.
     let mut side = Side::new(b"A\nB\nC", 0);
     side.moved = Some(vec![vec![0, 1], vec![2], vec![3]]);
     let press = press(&rows, &[]);
     let at =
         |n| catch_unwind(AssertUnwindSafe(|| side.stood(&press, &files, &n)));
     assert!(at(Name::Line(2)).is_err());
-    assert_eq!(at(Name::Line(3)).unwrap(), [(0, 2)]);
-    assert_eq!(at(Name::Row(1)).unwrap(), [(0, 0), (0, 1)]);
+    assert_eq!(at(Name::Line(3)).unwrap(), (&files, (0, 2)));
+    assert_eq!(at(Name::Row(1)).unwrap(), (&NONE, (0, 0)));
     edits_say_their_row(&files);
     counts_say_their_lines(&files);
     reopens_are_read_once();
@@ -337,6 +354,352 @@ fn a_refusal_names_a_done_task_the_list_showed() {
     // A task with no id, archived, is named the same way.
     let text = "Old is archived and has no id — x reopens it first";
     assert!(matches!(Message::of(text).clauses[0].kind, Kind::Closed(_)));
+}
+
+/// A press says only what it did: of the rows it names, of the copies of a
+/// move it finished, in its counts.
+#[test]
+fn a_press_says_only_what_it_did() {
+    undos_count_what_their_key_did();
+    places_say_what_their_clause_does();
+    lost_rows_are_read_against_the_list();
+    finished_moves_leave_one_copy_of_each_id();
+    a_prompt_a_move_and_a_yank_count_what_they_did();
+}
+
+/// A key's message and the words of each task it names by its line, an
+/// undo's or a redo's and its words, the stacks after it, and whether it
+/// says the key again.
+type Retold = (&'static str, Texts, &'static str, Texts, Stacks);
+type Texts = &'static [&'static str];
+type Stacks = ([usize; 2], bool);
+
+const COUNTED: &str = "2 tasks done; 1 task already done";
+
+/// An undo or a redo says what its key did: the tasks it counted, by count
+/// or by each task's line, but no task it passed over; else each task it
+/// named, by its words, with what it said of it. Each press leaves the
+/// stacks as they hold the steps.
+const RETOLD: [Retold; 26] = [
+    (COUNTED, &[], "undid: 2 tasks done", &[], ([0, 1], true)),
+    (
+        COUNTED,
+        &[],
+        "undid: 1 done: A; 2 done: B",
+        &["A", "B"],
+        ([0, 1], true),
+    ),
+    (
+        COUNTED,
+        &[],
+        "undid: 2 tasks done; 1 is claimed by agent2",
+        &[],
+        ([0, 1], false),
+    ),
+    (
+        COUNTED,
+        &[],
+        "undid: 1 done: A; 2 won't do: B",
+        &["A", "B"],
+        ([0, 1], false),
+    ),
+    (COUNTED, &[], "undid: ", &[], ([0, 1], false)),
+    (COUNTED, &[], "undid: 1 task done", &[], ([0, 1], false)),
+    (COUNTED, &[], "undid: 1 done: A", &["A"], ([0, 1], false)),
+    (
+        COUNTED,
+        &[],
+        "undid: 2 tasks done; 1 task already done",
+        &[],
+        ([0, 1], false),
+    ),
+    (COUNTED, &[], "undid: 2 tasks done", &[], ([1, 1], false)),
+    (COUNTED, &[], "1 task done", &[], ([2, 0], true)),
+    (
+        "1 deleted",
+        &["A"],
+        "undid: 2 deleted",
+        &["A"],
+        ([0, 1], true),
+    ),
+    (
+        "1 deleted",
+        &["A"],
+        "undid: 2 deleted",
+        &["B"],
+        ([0, 1], false),
+    ),
+    (
+        "1 deleted",
+        &["A"],
+        "undid: 2 done: A",
+        &["A"],
+        ([0, 1], false),
+    ),
+    ("1 deleted", &["A"], "undid: ", &[], ([0, 1], false)),
+    (
+        "1 deleted; 2 deleted",
+        &["A", "B"],
+        "undid: 1 deleted",
+        &["A"],
+        ([0, 1], false),
+    ),
+    (
+        "1 deleted; 2 deleted",
+        &["A", "B"],
+        "undid: 3 deleted; 1 deleted",
+        &["B", "A"],
+        ([0, 1], false),
+    ),
+    (
+        "1 deleted; 1 was claimed by agent2; relinked 2",
+        &["A"],
+        "redid: 1 deleted; 1 was claimed by agent2",
+        &["A"],
+        ([1, 0], false),
+    ),
+    (
+        "1 deleted; relinked 2, 3",
+        &["A", "B", "CD"],
+        "redid: 1 deleted; relinked 2, 3",
+        &["A", "BC", "D"],
+        ([1, 0], false),
+    ),
+    (
+        "1 prioritized (A)",
+        &["A"],
+        "undid: 1 prioritized (B)",
+        &["A"],
+        ([0, 1], false),
+    ),
+    (
+        "2 no longer waits for 1",
+        &["B"],
+        "redid: 2 now waits for 1",
+        &["B"],
+        ([1, 0], false),
+    ),
+    (
+        "1 done: A; archived to done.txt as 1",
+        &["A"],
+        "undid: 1 done: A; archived to done.txt as 1",
+        &["A"],
+        ([0, 1], false),
+    ),
+    (
+        "3 tasks changed",
+        &[],
+        "undid: 1 deleted; 2 deleted; 3 deleted",
+        &["A", "B", "C"],
+        ([0, 1], false),
+    ),
+    (
+        "1 started; 2 was claimed by agent2; now yours",
+        &["A", "G"],
+        "undid: 1 started",
+        &["A"],
+        ([0, 1], false),
+    ),
+    (
+        "1 task done; id:b is on 2 lines",
+        &[],
+        "undid: 1 deleted",
+        &["A"],
+        ([0, 1], false),
+    ),
+    (
+        "1 task done; id:b is on 2 lines",
+        &[],
+        "undid: 1 done: A",
+        &["A"],
+        ([0, 1], true),
+    ),
+    (
+        "2 tasks done; 1 task started",
+        &[],
+        "undid: 1 done: A; 2 done: B; 3 done: C",
+        &["A", "B", "C"],
+        ([0, 1], false),
+    ),
+];
+
+/// The clauses `press` says, each task named by the next of `words`.
+fn heads(press: &Press<'_>, words: Texts) -> [Vec<Head>; 2] {
+    let mut words = words.iter().map(|w| w.as_bytes().to_vec());
+    let undo = press.aim == Some(Action::Undo);
+    heads_of(&press.said, undo, |_, _| words.next().unwrap_or_default())
+}
+
+fn undos_count_what_their_key_did() {
+    let rows = HashMap::new();
+    for (key, named, said, words, (stacks, holds)) in RETOLD {
+        let mut steps = Steps::default();
+        let mut press = press(&rows, &[]);
+        press.said = Message::of(key);
+        steps.follow(&press, [1, 0], || heads(&press, named));
+        press.said = Message::of(said);
+        // A redo takes the step an undo put on its stack.
+        let redo = said.starts_with("redid: ");
+        if redo {
+            steps.0.swap(0, 1);
+        }
+        let way = if redo { Action::Redo } else { Action::Undo };
+        press.aim = press.said.undone.then_some(way);
+        let follow = || steps.follow(&press, stacks, || heads(&press, words));
+        let held = catch_unwind(AssertUnwindSafe(follow)).is_ok();
+        assert_eq!(held, holds, "{key} {said} {stacks:?}");
+    }
+}
+
+/// A message, the file before its key, the lines the key acted on, and
+/// whether the message holds of them.
+type Seen = (&'static str, &'static [u8], &'static [(usize, usize)], bool);
+
+/// The todo file before a finish, the copies the done file held before and
+/// holds after, the lines acted on, and whether the finish holds.
+type Finish = (&'static [u8], usize, &'static [(usize, usize)], usize, bool);
+
+/// A clause names its own row, and says whether it changed it, found it
+/// already so, or left it (`changed since`), besides the rows it moves to.
+fn places_say_what_their_clause_does() {
+    let rows = [
+        (
+            "1 is already done",
+            [(1, Said::Already, At::After)].to_vec(),
+        ),
+        ("2 changed since", [(2, Said::Left, At::After)].to_vec()),
+        ("2 has no owner:a", [(2, Said::Already, At::After)].to_vec()),
+        ("2 is archived", [(2, Said::Already, At::After)].to_vec()),
+        (
+            "2 due date cleared",
+            [(2, Said::Changed, At::After)].to_vec(),
+        ),
+        ("2 A already B", [(2, Said::Changed, At::After)].to_vec()),
+        (
+            "3 moved to 1",
+            [
+                (1, Said::Changed, At::Placed),
+                (3, Said::Changed, At::Before),
+            ]
+            .to_vec(),
+        ),
+    ];
+    for (said, want) in rows {
+        let body = Message::of(said);
+        let places = named_places(&body, false).into_iter();
+        let places = places.map(|(n, c, at)| (n, c.kind.said(), at));
+        assert!(places.eq(want), "{said}");
+    }
+    places_hold_of_their_rows();
+}
+
+/// Each clause says what it does to the check of a press on the lines `seen`
+/// of a file that is `A\nB` now and was `before`: a row the key did not act
+/// on is refused when its clause says the key left the task as it was, and a
+/// row it changed is a line that changed; a key that wrote nothing changed or
+/// left none.
+fn places_hold_of_their_rows() {
+    let (first, second, same) = (b"X\nB", b"A\nX", b"A\nB");
+    let rows: [Seen; 11] = [
+        ("1 is already done", second, &[(0, 1)], false),
+        ("1 is already done", second, &[(0, 0)], true),
+        ("1 zz", second, &[], false),
+        ("1 zz", first, &[], true),
+        ("1 deleted", same, &[], false),
+        ("1 changed since", same, &[(0, 1)], false),
+        (
+            "1 changed since; dep:b not restored",
+            second,
+            &[(0, 1)],
+            true,
+        ),
+        ("1 deleted", first, &[(0, 1)], false),
+        ("1 deleted", first, &[(0, 0)], true),
+        ("1 deleted", first, &[], false),
+        ("1 is already done", same, &[], false),
+    ];
+    let mut side = Side::new(b"A\nB", 9);
+    // A cut unlinked `H` from `b`, and row 1, `A`, is not as it left it.
+    let (cut, unlinked) = (
+        [b"B id:b\nH dep:b".to_vec(), vec![]],
+        [b"H".to_vec(), vec![]],
+    );
+    side.clip =
+        clip_after(side.clip, false, (&cut, &unlinked), (b"B id:b", 0));
+    let was = shown(&side.model);
+    for (said, before, seen, holds) in rows {
+        let before = [before.to_vec(), side.files()[1].clone()];
+        let mut press = press(&was, seen);
+        press.said = Message::of(said);
+        press.listed = &before;
+        let named = || side.named(&press, &before);
+        let held = catch_unwind(AssertUnwindSafe(named)).is_ok();
+        assert_eq!(held, holds, "{said} on {seen:?}");
+    }
+}
+
+/// A message of a delete, where each line went, the files before and after
+/// the key, and whether the message holds.
+type Lost = (
+    &'static str,
+    Vec<Vec<usize>>,
+    &'static [u8],
+    &'static [u8],
+    bool,
+);
+
+/// A row whose line another writer changed, twinned or took while the list
+/// had not read it is read against the list (`A\nB`): a line with its words
+/// that the key wrote, and the claim it held there.
+fn lost_rows_are_read_against_the_list() {
+    let gone = "1 deleted";
+    let claimed = "1 deleted; 1 was claimed by agent2";
+    let lost: [Lost; 4] = [
+        (gone, vec![vec![], vec![1]], b"A\nB", b"A\nB", false),
+        (gone, vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", true),
+        (gone, vec![vec![], vec![1]], b"A +r\nB", b"B", false),
+        (claimed, vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", false),
+    ];
+    let mut side = Side::new(b"A\nB", 9);
+    let (was, listed) = (shown(&side.model), side.files());
+    for (said, moved, before, after, holds) in lost {
+        side.moved = Some(moved);
+        std::fs::write(side.dir.path().join("todo.txt"), after).unwrap();
+        let mut press = press(&was, &[]);
+        (press.said, press.rows) = (Message::of(said), &[(0, 0)]);
+        press.listed = &listed;
+        let before = [before.to_vec(), listed[1].clone()];
+        let named = || side.named(&press, &before);
+        let held = catch_unwind(AssertUnwindSafe(named)).is_ok();
+        assert_eq!(held, holds, "{before:?} -> {after:?}");
+    }
+}
+
+/// A key that finishes an interrupted move writes, and leaves no more done
+/// lines with its id than it acted on, or than the done file held before,
+/// or one: the todo file before the key, the copies the done file held
+/// before and holds after, the lines acted on.
+fn finished_moves_leave_one_copy_of_each_id() {
+    let side = Side::new(b"A", 9);
+    let copies = |n: usize| b"x 2026-09-01 Kept id:o\n".repeat(n);
+    let rows: [Finish; 6] = [
+        (b"B", 2, &[], 2, true),
+        (b"A", 1, &[], 1, false),
+        (b"A", 0, &[], 2, false),
+        (b"A id:o\nB id:o", 0, &[(0, 0), (0, 1)], 2, true),
+        (b"A id:o\nB", 0, &[(0, 0), (0, 1)], 2, false),
+        (b"A", 0, &[], 1, true),
+    ];
+    let shown = HashMap::new();
+    for (todo, was, seen, now, holds) in rows {
+        let mut press = press(&shown, seen);
+        press.said = Message::of("finished an interrupted move of id:o");
+        std::fs::write(side.dir.path().join("done.txt"), copies(now)).unwrap();
+        let before = [todo.to_vec(), copies(was)];
+        let finish = || side.finished(&press, &before, &shown);
+        let held = catch_unwind(AssertUnwindSafe(finish)).is_ok();
+        assert_eq!(held, holds, "{todo:?} {was} {seen:?} {now}");
+    }
 }
 
 /// The clauses of a reopen are read once.
@@ -389,6 +752,7 @@ fn edits_say_their_row(files: &Files) {
         "1 has no dep:a",
         "1 deprioritized",
         "id:e is on 2 lines of todo.txt",
+        "1 due date cleared",
     ];
     let wrong = [
         "1 id:a",
@@ -418,6 +782,7 @@ fn edits_say_their_row(files: &Files) {
 /// A key counts the lines it changed and left, each in its state.
 fn counts_say_their_lines(files: &Files) {
     let rows = HashMap::from([(1, (0, 0))]);
+    let board = Board::default();
     let todo = b"(A) A started:2026-09-29T0700Z\nB dep:a".as_slice();
     // A key that left `x E id:e` and changed the line 0 counts each on its
     // side: a reason its command gives that the line left holds, and the
@@ -430,7 +795,8 @@ fn counts_say_their_lines(files: &Files) {
         press.said = Message::of(said);
         let [before, mut after] = todo.map(|t| [t.to_vec(), files[1].clone()]);
         after[1].extend_from_slice(archive);
-        let held = || tasks_held(&press, [&before, &after], Some(runs));
+        let held =
+            || counts_held(&press, [&before, &after], Some(runs), &board);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     let count = |said, todo, seen| count_in(said, todo, seen, b"");
@@ -457,6 +823,12 @@ fn counts_say_their_lines(files: &Files) {
         (Command::Do, "1 task started; 1 task already done"),
     ];
     assert!(!wrong.into_iter().any(|said| count(said, x, done)));
+    // Each count is exact: a name covers the second task, not the count.
+    let both = |said| {
+        let lines = [b"A\nB".as_slice(), b"x A\nx B"];
+        count((Command::Do, said), lines, &[(0, 0), (0, 1)])
+    };
+    assert!(both("2 tasks done") && !both("1 task done; id:b is on 2 lines"));
     // A line that became `A id:a` from `A` is in none of the states, and
     // the one due today is already due.
     let wrong = [
@@ -483,7 +855,7 @@ fn counts_say_their_lines(files: &Files) {
 fn a_clipboard_line_keeps_what_its_unlink_left() {
     let said = |text: &str| -> Vec<(Said, Option<String>)> {
         let clauses = Message::of(text).clauses;
-        clauses.into_iter().map(|c| (c.said, c.of)).collect()
+        clauses.into_iter().map(|c| (c.kind.said(), c.of)).collect()
     };
     let says = |text, want: &[(Said, Option<&str>)]| {
         let want: Vec<_> = want
@@ -592,4 +964,34 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     assert_eq!(missing("moved 1 task; dep:p not restored", b"H +r"), 1);
     assert_eq!(missing(told, b"H +r"), 0);
     assert_eq!(missing("moved 1 task; a dependent of b is gone", b"A"), 0);
+}
+
+/// A prompt counts the lines it changed, left and moved, exactly (a line
+/// whose text changed did not move), of the two it acted on; a yank counts
+/// the lines on the clipboard.
+fn a_prompt_a_move_and_a_yank_count_what_they_did() {
+    let rows = HashMap::new();
+    let board = Board::default();
+    board.set("A\nB\n");
+    let counts = [
+        ("1 task changed; 1 task unchanged", b"X\nB", true),
+        ("2 tasks changed", b"X\nY", true),
+        ("2 tasks unchanged", b"X\nY", false),
+        ("2 tasks moved", b"B\nA", true),
+        ("2 tasks moved", b"A\nB", false),
+        ("2 tasks moved", b"X\nY", false),
+        ("1 task moved; id:b is on 2 lines", b"B\nA", false),
+        ("yanked 2 tasks", b"A\nB", true),
+        ("yanked 1 task", b"A\nB", false),
+        ("yanked 3 tasks", b"A\nB", false),
+    ];
+    let before = [b"A\nB".to_vec(), Vec::new()];
+    for (said, after, holds) in counts {
+        let mut press = press(&rows, &[(0, 0), (0, 1)]);
+        press.said = Message::of(said);
+        let after = [after.to_vec(), Vec::new()];
+        let held = || counts_held(&press, [&before, &after], None, &board);
+        let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+        assert_eq!(held, holds, "{said} on {after:?}");
+    }
 }
