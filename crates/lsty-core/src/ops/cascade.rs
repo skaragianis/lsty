@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    claim::other_holders,
+    claim::other_holder,
     env::{Actor, Env},
     staged::{LineRef, Path, Row},
     tokens::is_claim_tag,
@@ -111,8 +111,8 @@ impl Tx {
             self.restate(&name, &line, &stopped);
             let waits = after.blockers_of(task);
             let waits = waits.map(|b| self.name_written(&after, b)).collect();
-            let holders = self.holders(index, &env.actor);
-            let said = name.of(Of::Stopped(waits, holders));
+            let holder = self.holder(index, &env.actor);
+            let said = name.of(Of::Stopped(waits, holder));
             if let Some(row) = self.todo.rows_mut().get_mut(index) {
                 row.raw = stopped.shared();
             }
@@ -124,13 +124,13 @@ impl Tx {
         stops
     }
 
-    /// Every holder but the actor of the claim the line of row `index`
-    /// held when read, none when it had none.
-    fn holders(&self, index: usize, actor: &Actor) -> Option<Vec<u8>> {
+    /// Whose claim the line of row `index` held when read, when it is not
+    /// the actor's.
+    fn holder(&self, index: usize, actor: &Actor) -> Option<Vec<u8>> {
         let was = self.todo.rows().get(index).and_then(Row::was);
         let read = was.and_then(|id| self.line(id));
-        let holders = read.map(|l| other_holders(l, actor).join(&b", "[..]));
-        holders.filter(|h| !h.is_empty())
+        read.and_then(|l| other_holder(l, actor))
+            .map(<[u8]>::to_vec)
     }
 
     /// The line of row `index` and the line without its claim, unless the

@@ -236,22 +236,6 @@ pub(super) fn other_holder<'l>(
     other.then_some(if owner.is_empty() { HUMAN_NAME } else { owner })
 }
 
-/// Every holder but `actor` of the claim `line` carries, done or not: its
-/// owners, the human for a claim without one.
-pub(super) fn other_holders<'l>(
-    line: &'l Line,
-    actor: &Actor,
-) -> Vec<&'l [u8]> {
-    let owners = line.tokens().filter(|t| t.is_tag(b"owner"));
-    let mut held: Vec<_> = owners.map(|t| t.value).collect();
-    if held.is_empty() {
-        held.push(b"");
-    }
-    held.retain(|&o| line.tags().underway && o != actor.name().as_bytes());
-    let name = |o: &'l [u8]| if o.is_empty() { HUMAN_NAME } else { o };
-    held.into_iter().map(name).collect()
-}
-
 /// What a line says of the claim of `owner`.
 enum Held {
     /// It still holds it.

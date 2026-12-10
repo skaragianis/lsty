@@ -234,12 +234,10 @@ fn of_task(w: W, of: &Of) -> W {
         }
         Of::Due(day) => w.t(format!(" due {day}")),
         Of::Waits(how, names) => w.t(waits(*how)).list(names),
-        Of::Stopped(names, holders) => w
+        Of::Stopped(names, holder) => w
             .t(" stopped: waits for ")
             .list(names)
-            .opt(holders.as_ref(), |w, h| {
-                w.t(" (was claimed by ").t(h).t(")")
-            }),
+            .opt(holder.as_ref(), |w, h| w.t(" (was claimed by ").t(h).t(")")),
         Of::WasBlockedBy(names) => w.t(" was blocked by ").list(names),
         Of::BlockedBy(blockers, cycle) => w.blocked(blockers, *cycle),
         Of::Line(raw) => w.t(" ").t(raw),

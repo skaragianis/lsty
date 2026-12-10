@@ -179,8 +179,8 @@ const CUTS: [Cut; 9] = [
     (CLAIM, Some("agent2"), true),
     (CLAIM, None, false),
     (CLAIM, Some("agent3"), false),
-    (TWO, Some("agent2, agent3"), true),
-    (TWO, Some("agent2"), false),
+    (TWO, Some("agent2"), true),
+    (TWO, Some("agent2, agent3"), false),
     ("G started:2026-09-29T0700Z", None, true),
     ("G started:2026-09-29T0700Z", Some("agent2"), false),
     ("G", Some("agent2"), false),
@@ -320,7 +320,7 @@ fn ids_are_given_as_put_id_gives_them() {
 }
 
 /// A dependent stopped is its line without the claim tags, and its clause
-/// names the owner of the line when it was started, none when it was not.
+/// names the owner of the line.
 #[test]
 fn a_stopped_clause_names_the_claim_the_line_held() {
     for (was, holder, want) in CUTS {

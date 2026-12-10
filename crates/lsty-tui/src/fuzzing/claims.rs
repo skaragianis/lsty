@@ -34,23 +34,23 @@ use crate::{
 };
 
 /// What a line holds of a claim, as the core reads it: whether it is done,
-/// has `started:`, and who its `owner:` tags name, first first. A deleted
+/// has `started:`, and who its first `owner:` names, if anyone. A deleted
 /// task holds none.
 #[derive(Default)]
 pub(super) struct Held {
     done: bool,
     started: bool,
-    owners: Vec<String>,
+    owner: Option<String>,
 }
 
 impl Held {
     pub(super) fn of(line: &[u8]) -> Self {
         let line = Line::parse(line);
-        let owners = line.tokens().filter(|t| t.is_tag(b"owner"));
+        let tags = line.tags();
         Self {
             done: line.is_done(),
-            started: line.tags().underway,
-            owners: owners.map(|t| lossy(t.value)).collect(),
+            started: tags.underway,
+            owner: tags.owner.map(lossy),
         }
     }
 
@@ -63,13 +63,13 @@ impl Held {
     /// Whether the line holds the claim of `holder`: `started:` and the
     /// holder as its first `owner:`.
     fn held_by(&self, holder: &str) -> bool {
-        self.started && self.owners.first().is_some_and(|o| o == holder)
+        self.started && self.owner.as_deref() == Some(holder)
     }
 
     /// Whether the line is the person's own start: open, with `started:`
     /// and no owner.
     fn yours(&self) -> bool {
-        self.started && self.owners.is_empty() && !self.done
+        self.started && self.owner.is_none() && !self.done
     }
 }
 
@@ -144,24 +144,21 @@ impl<'a> Claim<'a> {
 }
 
 /// A dependent stopped is its line before without its claim tags, and the
-/// clause names every owner of that line when it was started, none when it
-/// was not.
+/// clause names the owner of that line. Only a started line is stopped, so
+/// its owner is always the one who held it.
 pub(super) fn claim_cut(holder: Option<&str>, now: &[u8], was: &[u8]) -> bool {
-    let held = Held::of(was);
     let claim =
         |t: &TokenView<'_>| t.kind == Token::Tag && is_claim_key(t.key);
-    let named = held.started && !held.owners.is_empty();
     now.split(|b| *b == b' ').collect::<Vec<_>>() == but_tags(was, claim)
-        && named.then(|| held.owners.join(", ")).as_deref() == holder
+        && Held::of(was).owner.as_deref() == holder
 }
 
 /// What a reopened task says of its claim, by the line after the write:
 /// back to its first owner, or the person's own start, when it is open and
 /// started; nothing when it is not.
 pub(super) fn back_to(after: &Held) -> Option<Back> {
-    let first = after.owners.first().cloned();
     let open = after.started && !after.done;
-    open.then(|| first.map_or(Back::YoursAgain, Back::To))
+    open.then(|| after.owner.clone().map_or(Back::YoursAgain, Back::To))
 }
 
 /// A clause `N reopened` (or `N reopened as M`) and the clause that follows
