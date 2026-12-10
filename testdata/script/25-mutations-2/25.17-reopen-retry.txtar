@@ -20,7 +20,7 @@ cmp done.txt blank
 cp half-todo-done todo.txt
 cp half-done done.txt
 exec lsty reopen done:1 --human --no-config
-stdout '^finished an interrupted move of id:k$'
+stdout '^finished an interrupted move of 1$'
 stdout '^1 reopened$'
 cmp todo.txt open
 cmp done.txt blank
@@ -68,9 +68,9 @@ Fix id:k
 -- blank --
 
 -- out3 --
-finished an interrupted move of id:k
+finished an interrupted move of 1
 -- out5 --
-finished an interrupted move of id:k
+finished an interrupted move of 1
 1 reopened
 -- claimed --
 Fix id:k dep:b started:2026-12-01T0900Z owner:alice
