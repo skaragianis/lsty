@@ -181,6 +181,15 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "next whose text starts as a priority is dated",
+        todo: "2026-09-01 (B) Fix rec:1w\n",
+        creation: false,
+        want: "x 2026-09-29 2026-09-01 (B) Fix rec:1w\n\
+               2026-09-29 (B) Fix rec:1w due:2026-10-06\n",
+        msgs: &["1 done: (B) Fix", "2 next: (B) Fix (due 2026-10-06)"],
+        ..BASE
+    },
+    Case {
         name: "next that would read as done completes alone",
         todo: "2026-09-01 x Fix rec:1w\n",
         creation: false,

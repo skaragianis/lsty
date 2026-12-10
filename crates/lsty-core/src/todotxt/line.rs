@@ -1,7 +1,7 @@
 use std::{fmt, sync::Arc};
 
 use super::{
-    build::{Parts, build},
+    build::{Parts, anchored},
     is_gap,
     name::trim_name,
     parse, share,
@@ -313,15 +313,19 @@ impl Line {
 
     /// This line as a reopen first writes it: the mark and the completion
     /// date gone, the priority back (see `restored_priority`), the creation
-    /// date and the description as they were. `None` when that would read
-    /// as done again, as a description that starts `x ` does.
-    pub(crate) fn reopened(&self) -> Option<Self> {
-        let open = Self::parse(build(&Parts {
-            priority: self.restored_priority(),
-            created: self.created(),
-            description: self.description(),
-            ..Parts::default()
-        }));
+    /// date and the description as they were (see `anchored`). `None` when
+    /// that would read as done again, as a description that starts `x `
+    /// does.
+    pub(crate) fn reopened(&self, today: &str) -> Option<Self> {
+        let open = anchored(
+            &Parts {
+                priority: self.restored_priority(),
+                created: self.created(),
+                description: self.description(),
+                ..Parts::default()
+            },
+            today,
+        );
         (!open.is_done()).then_some(open)
     }
 

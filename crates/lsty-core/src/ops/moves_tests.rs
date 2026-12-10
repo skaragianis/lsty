@@ -1187,8 +1187,11 @@ const CRASH_ROWS: &[CrashRow] = &[
         done: Some("x 2026-09-28 (B) Fix id:k\n"),
         op: Op::Restore(false),
         refs: "id:k",
-        after: ("A\n(B) Fix id:k\n", Some("x 2026-09-28 (B) Fix id:k\n")),
-        retry: ("A\n(B) Fix id:k\n", Some("\n")),
+        after: (
+            "A\n2026-09-29 (B) Fix id:k\n",
+            Some("x 2026-09-28 (B) Fix id:k\n"),
+        ),
+        retry: ("A\n2026-09-29 (B) Fix id:k\n", Some("\n")),
         msgs: &["finished an interrupted move of id:k"],
         ..CRASH_BASE
     },
@@ -1198,8 +1201,11 @@ const CRASH_ROWS: &[CrashRow] = &[
         done: Some("x 2026-09-28 (B) Fix id:k\n"),
         op: Op::Restore(false),
         refs: "done:1",
-        after: ("A\n(B) Fix id:k\n", Some("x 2026-09-28 (B) Fix id:k\n")),
-        retry: ("A\n(B) Fix id:k\n", Some("\n")),
+        after: (
+            "A\n2026-09-29 (B) Fix id:k\n",
+            Some("x 2026-09-28 (B) Fix id:k\n"),
+        ),
+        retry: ("A\n2026-09-29 (B) Fix id:k\n", Some("\n")),
         msgs: &["finished an interrupted move of id:k"],
         ..CRASH_BASE
     },

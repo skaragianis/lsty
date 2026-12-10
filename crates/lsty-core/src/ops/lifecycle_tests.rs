@@ -329,6 +329,15 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "reopen of a text that starts as a priority dates it",
+        todo: "x 2026-09-28 (B) Fix\n",
+        ops: &[Op::Reopen],
+        want: "2026-09-29 (B) Fix\n",
+        msgs: &["1 reopened"],
+        state: Some(State::Todo),
+        ..BASE
+    },
+    Case {
         name: "17.26 reopen open",
         todo: "Buy\n",
         ops: &[Op::Reopen],
