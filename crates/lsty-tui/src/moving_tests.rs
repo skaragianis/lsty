@@ -272,7 +272,11 @@ fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
     assert_eq!(rows_of(&model).join("|"), rows, "{typed}");
     assert_eq!(todo_of(dir.path()), file, "{typed}");
     let held = rows.ends_with('*');
-    assert_eq!(model.rows[model.cursor].sticky, held, "{typed}");
+    assert_eq!(
+        model.rows.get(model.cursor).is_some_and(|r| r.sticky),
+        held,
+        "{typed}"
+    );
     // A field on the row draws it as the field, never `filtered`.
     if model
         .edit
@@ -289,7 +293,7 @@ const RESTORED: &str =
 const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
 
 /// The rows of the archived tasks that come back still done.
-const RESTORES: [(&str, &str, &str); 7] = [
+const RESTORES: [(&str, &str, &str); 8] = [
     (
         ":restore done:1 done:2 done:3<CR>j:replace 5 Pay<CR>k",
         "A|B|x 2026-09-28 x Fix*|Open|x 2026-09-28 Pay*",
@@ -315,6 +319,11 @@ const RESTORES: [(&str, &str, &str); 7] = [
         ":restore done:1<CR>:sort due<CR>",
         "A|B|x 2026-09-28 x Fix*",
         BACK_FILE,
+    ),
+    (
+        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>",
+        "",
+        "A\nB\nx 2026-09-29 C\nOther\n",
     ),
     (
         ":restore done:1<CR>:set hidden_tasks=later<CR>\
