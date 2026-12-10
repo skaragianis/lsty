@@ -99,7 +99,8 @@ pub(super) fn waits_on(
 /// row, else by the `id:` it is found by, and its text, as `N (text)`; then
 /// ` (dependency cycle)` exactly when the line is in one. The hint of a do
 /// (`x`, `:do`) repeats it with `--ignore-blocked` over its targets, none
-/// in a selection; of a start (a field, a prompt, `t`), `START_HINT`.
+/// in a selection; of a start (a field, a prompt, `t`, a `.` of either of
+/// the last two), `START_HINT`.
 pub(super) fn blocked(press: &Press<'_>, now: &Rows, task: &Name, said: &str) {
     let (listed, key) = (press.files[1], press.name);
     let at = line_named(task, now, listed, key);
