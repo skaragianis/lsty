@@ -16,5 +16,5 @@ x 2026-09-28 Old +spec02
 -- want --
 2 (B) Write docs +spec02 id:wd1 dep:parser started:2026-09-29T0900Z owner:agent1
 wd1 resumed: Write docs
-wd1 is blocked by 4 (Write parser); work on the blocker or stop the claim
+wd1 is blocked by id:parser (Write parser); work on the blocker or stop the claim
 1 stale claim skipped
