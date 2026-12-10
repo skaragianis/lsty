@@ -65,12 +65,21 @@ pub use id::id;
 pub use ids::{IdSource, OsIds, fresh_id};
 pub use landing::{LIST_CHANGED, Landing};
 pub use lifecycle::{ClaimOpts, DoOpts};
+/// The refusal of a new task that starts with a done mark.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const NEW_DONE: &str = newline::NEW_DONE;
 pub use next::{NextParams, Reading, Started, Survey, next_read, next_start};
 pub use order::{Placement, deduplicate, down, reorder, up};
 pub use paste::{PasteLine, paste};
 pub use pri::{PriPair, depri, parse_letter, pri};
 pub use refs::{Target, parse_one, parse_refs, parse_some, resolve};
 pub use relink::Relink;
+/// The words a dependent no line holds any longer is named after.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const DEPENDENT_OF: &str = relink::DEPENDENT_OF;
+/// The words a `dep:` a paste could not put back ends with.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const NOT_RESTORED: &str = relink::NOT_RESTORED;
 pub use reopen::{reopen, reopens_empty};
 pub use report::report;
 pub use restore::restore;

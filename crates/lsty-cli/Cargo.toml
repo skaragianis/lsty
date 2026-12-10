@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# The texts the fuzz check of the list reads.
+fuzzing = []
+
 [lints]
 workspace = true
 

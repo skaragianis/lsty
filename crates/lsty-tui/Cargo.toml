@@ -12,7 +12,7 @@ repository.workspace = true
 # tests only; it is unstable and not part of the supported interface.
 harness = ["dep:regex", "dep:tempfile", "lsty-core/harness"]
 # The property the fuzz target checks, with the helpers of the unit tests.
-fuzzing = ["dep:tempfile"]
+fuzzing = ["dep:tempfile", "lsty-cli/fuzzing", "lsty-core/fuzzing"]
 
 [dependencies]
 jiff.workspace = true
@@ -29,6 +29,8 @@ notify.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+lsty-cli = { workspace = true, features = ["fuzzing"] }
+lsty-core = { workspace = true, features = ["fuzzing"] }
 lsty-scripttest.workspace = true
 tempfile.workspace = true
 

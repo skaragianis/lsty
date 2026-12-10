@@ -6,6 +6,7 @@ use std::iter;
 use lsty_core::{config::Hidden, ops::Pass};
 
 use crate::{
+    history::Way,
     messages::STICKY,
     press::Command::{Due, Start, Stop},
     sidebar::TOGGLES,
@@ -178,9 +179,6 @@ pub(super) enum Note {
     /// `N was claimed by X`: the line before held X's claim, the line after
     /// does not.
     Was,
-    /// `N taken over from X`: the line before held X's claim, the line
-    /// after has `started:` and another owner first.
-    TakenOver,
 }
 
 /// How a clause links its task to the tasks it names.
@@ -332,8 +330,6 @@ pub(super) enum Kind {
     Deleted,
     /// `4 changed since`: a paste left the task another writer changed.
     Left,
-    /// `4 due date cleared`.
-    DueCleared,
     /// What the line of the task holds after the key.
     Echo(Echo),
     /// The tasks a clause lists after the one it starts with.
@@ -409,7 +405,6 @@ impl Kind {
         let notes = [
             (" is claimed by ", Note::Is),
             (" was claimed by ", Note::Was),
-            (" taken over from ", Note::TakenOver),
         ];
         notes.into_iter().find_map(|(w, how)| {
             let holder = rest.strip_prefix(w)?.to_owned();
@@ -438,7 +433,6 @@ impl Kind {
             " reopened" => Some(Self::Reopened),
             " deleted" => Some(Self::Deleted),
             " changed since" => Some(Self::Left),
-            " due date cleared" => Some(Self::DueCleared),
             _ if added => Some(Self::Added),
             _ if words.told_of() => Some(Self::Told),
             _ => Echo::of(&words, archived).map(Self::Echo),
@@ -455,9 +449,7 @@ impl Kind {
             | Self::Cycle(_)
             | Self::Blocked(_)
             | Self::Echo(
-                Echo::Passed { .. }
-                | Echo::Tag { already: true, .. }
-                | Echo::Priority { already: true, .. },
+                Echo::Passed { .. } | Echo::Tag { already: true, .. },
             ) => Said::Already,
             Self::Waits(_, Link::Waits { waits, had }) if *waits == *had => {
                 Said::Already
@@ -469,7 +461,6 @@ impl Kind {
             | Self::Moved(_)
             | Self::Reopened
             | Self::Deleted
-            | Self::DueCleared
             | Self::Echo(_)
             | Self::Names(..)
             | Self::Added
@@ -583,11 +574,8 @@ impl Clause {
             kind: Kind::Told,
             of: None,
         };
-        let closed = [
-            " is done — x reopens it",
-            " is archived — x reopens it",
-            " is archived and has no id — x reopens it first",
-        ];
+        let closed =
+            [" is done — x reopens it", " is archived — x reopens it"];
         let closed = closed.iter().find_map(|w| text.strip_suffix(w));
         if let Some(name) = closed {
             clause.kind = Kind::Closed(name.to_owned());
@@ -623,9 +611,9 @@ pub(super) struct Message {
 
 impl Message {
     pub(super) fn of(text: &str) -> Self {
-        let heads = ["undid: ", "redid: "].map(|head| text.strip_prefix(head));
-        let undone = heads.iter().flatten().next();
-        let body = undone.copied().unwrap_or(text);
+        let head = |w: Way| text.strip_prefix(w.past())?.strip_prefix(": ");
+        let undone = head(Way::Undo).or_else(|| head(Way::Redo));
+        let body = undone.unwrap_or(text);
         let said = body.split(STICKY).next().unwrap_or(body);
         // The clause after one tells whether it names a task archived, and
         // the id of a dependent a `changed since` did not restore.

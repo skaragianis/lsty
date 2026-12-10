@@ -102,6 +102,10 @@ pub(super) fn waits_on(
     let undo = usize::from(press.aim == Some(Action::Undo));
     let [before, after] = [press.files[undo], press.files[1 - undo]];
     for w in names {
+        // `does not wait for M` is true of any M with no id: M is the task
+        // the step typed after `on`, which `link` opens last.
+        let typed = press.rows.last() == Some(&place(w));
+        assert!(waits || had != Some(false) || typed, "{w:?}: {key}");
         let id = id_at(after, place(w));
         let id = id.as_deref();
         assert_eq!(waits_for(after, at, id), waits, "{w:?} and {at:?}: {key}");

@@ -146,7 +146,7 @@ impl Way {
         }
     }
 
-    const fn past(self) -> &'static str {
+    pub(crate) const fn past(self) -> &'static str {
         match self {
             Self::Undo => "undid",
             Self::Redo => "redid",

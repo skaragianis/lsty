@@ -1,13 +1,17 @@
 //! The words of a clause past the task it names: words that only tell,
 //! what the line of its task holds, and counts.
 
+use lsty_cli::UNKNOWN_COMMAND;
 use lsty_core::{
-    ops::{LIST_CHANGED, Pass},
+    dates::{ACCEPTED, NOT_A_DATE},
+    list::NO_TASK,
+    ops::{DEPENDENT_OF, LIST_CHANGED, NEW_DONE, NOT_RESTORED, Pass},
     todotxt::Priority,
 };
 
 use super::Name;
 use crate::{
+    fuzzing::UNOWNED,
     messages,
     press::Command::{self, Do, Due, Start, Stop, Wontdo},
 };
@@ -16,43 +20,43 @@ use crate::{
 /// refusal, a note of a key, an undo that could not run, a twin id, and
 /// the forms a date takes after the first. The product's own constant
 /// where it has one; [`messages::REFUSED`] is two clauses.
-const ALONE: [&str; 20] = [
+const ALONE: [&str; 22] = [
     LIST_CHANGED,
     messages::REFUSED,
     messages::NO_PASTE,
+    messages::NO_LAST_VISUAL,
+    messages::VISUAL_NOT_SHOWN,
     messages::PUT_BACK,
     messages::ALREADY_DUE_TODAY,
     messages::CLOSED_TASKS,
     messages::SOME_ARCHIVED,
     messages::SOME_DONE,
     messages::NO_LINK,
-    "nothing to undo",
-    "nothing to redo",
-    "no filters to clear",
-    "filters cleared",
-    "a new task can't start as done",
+    messages::NO_UNDO,
+    messages::NO_REDO,
+    messages::NO_FILTERS,
+    messages::FILTERS_CLEARED,
+    NEW_DONE,
     "can't undo: the list changed",
     "can't redo: the list changed",
     "using the todo.txt copy",
-    "a weekday: monday … sunday, mon … sun",
-    "an offset: 3d, +2w, -1m, 1y, 5b",
-    "a date: YYYY-MM-DD",
+    ACCEPTED[1],
+    ACCEPTED[2],
+    ACCEPTED[3],
 ];
 
 /// The same after a task: what it is, or why the key left it.
-const OF_TASK: [&str; 6] = [
-    " would be empty",
+const OF_TASK: [&str; 4] = [
     " is already there",
     " is in todo.txt and done.txt",
-    " has no due date",
     " is done",
     " is archived",
 ];
 
-/// The words a clause starts with whose rest is the person's own data: a
-/// date they typed, the field the list is sorted by. (A command they typed
-/// comes quoted after `unknown command `.)
-const DATA: [&str; 2] = ["not a date: ", "sorted by "];
+/// The words a clause starts with whose rest is data, not a task: a date
+/// the person typed, the field the list is sorted by, the link opened. (A
+/// command they typed comes quoted after [`UNKNOWN_COMMAND`].)
+const DATA: [&str; 3] = [NOT_A_DATE, messages::SORTED_BY, messages::OPENED];
 
 /// The words a refusal ends with, the hint after ` — ` aside, whose front
 /// is what the person typed (quoted, or one word, after `id ` for an id)
@@ -87,8 +91,8 @@ impl<'a> Words<'a> {
         let whole = |w: &str| w.split(" — ").next() == Some(self.whole);
         ALONE.iter().flat_map(|w| w.split("; ")).any(whole)
             || DATA.iter().any(|w| self.text.starts_with(w))
-            || after("unknown command ").is_some_and(quoted)
-            || after("no task ").or(reopen).is_some_and(Name::whole)
+            || after(UNKNOWN_COMMAND).is_some_and(quoted)
+            || after(NO_TASK).or(reopen).is_some_and(Name::whole)
             || self.landed_dependent(" changed since").is_some()
             || self.refused()
     }
@@ -98,7 +102,7 @@ impl<'a> Words<'a> {
     /// of ID is gone`.
     pub(super) fn unrestored(&self) -> Option<&'a str> {
         let id = self.whole.strip_prefix("dep:");
-        let id = id.and_then(|t| t.strip_suffix(" not restored"));
+        let id = id.and_then(|t| t.strip_suffix(NOT_RESTORED));
         id.and_then(word)
             .or_else(|| self.landed_dependent(" is gone"))
     }
@@ -106,7 +110,7 @@ impl<'a> Words<'a> {
     /// The id of `a dependent of ID` and `end` they are: a dependent no row
     /// shows.
     fn landed_dependent(&self, end: &str) -> Option<&'a str> {
-        let id = self.whole.strip_prefix("a dependent of ")?;
+        let id = self.whole.strip_prefix(DEPENDENT_OF)?;
         id.strip_suffix(end).and_then(word)
     }
 
@@ -173,17 +177,16 @@ pub(in crate::fuzzing) enum Echo {
         archived: bool,
     },
     /// ` tagged X`, ` due D` (the tag `due:D`) and ` is id:I` (a task given
-    /// an id), or (`has` false)
-    /// ` untagged X`: whether it holds the tag; ` already has X`, ` has no X`
-    /// (`already`): and did before the key.
+    /// an id), or (`has` false) ` untagged X`: whether it holds the tag;
+    /// ` already has X`, ` has no X` (`already`): and did before the key.
+    /// The tag of ` untagged X` or ` has no X` is read only for `UNOWNED`'s.
     Tag {
         tag: String,
         has: bool,
         already: bool,
     },
-    /// ` deprioritized` (none): the priority it has; ` already has priority
-    /// (A)`, ` has no priority` (`already`): and had before the key.
-    Priority { to: Option<Priority>, already: bool },
+    /// ` deprioritized`: it has no priority.
+    Deprioritized,
     /// ` prioritized (A)` (from none) or ` re-prioritized from (B) to (A)`:
     /// the priority it had and has.
     Prioritized {
@@ -237,7 +240,10 @@ impl Echo {
         let tag = || {
             tags.into_iter().find_map(|(w, key, has, already)| {
                 let tag = format!("{key}{}", after(w)?);
-                Some(Self::Tag { tag, has, already })
+                // A clause that the line lacks a tag is true of any tag it
+                // lacks: only the one the fuzz takes off is read.
+                let read = has || tag == UNOWNED.1;
+                read.then_some(Self::Tag { tag, has, already })
             })
         };
         underway
@@ -256,12 +262,8 @@ impl Echo {
             let &[p] = p.as_bytes() else { return None };
             Priority::new(p)
         };
-        let priority = |to, already| Some(Self::Priority { to, already });
-        let none = " has no priority";
-        if rest == " deprioritized" || rest == none {
-            priority(None, rest == none)
-        } else if let Some(to) = after(" already has priority ") {
-            priority(Some(letter(to)?), true)
+        if rest == " deprioritized" {
+            Some(Self::Deprioritized)
         } else if let Some(to) = after(" prioritized ") {
             let to = letter(to)?;
             Some(Self::Prioritized { from: None, to })
@@ -286,8 +288,8 @@ pub(in crate::fuzzing) enum Count {
     /// `N task(s) <word>`: tasks the key passed over, as [`Pass::short`]
     /// says why.
     Passed(Pass),
-    /// `pasted N task(s)`, with a tail: ` (M tasks moved)`, ` (joined from
-    /// K lines)`; `moved N task(s)`: lines a paste wrote, `moved` of them
+    /// `pasted N task(s)`, with a tail: ` (M tasks moved)`; `moved N
+    /// task(s)`: lines a paste wrote, `moved` of them
     /// tasks it moved.
     Pasted { moved: usize },
     /// `yanked N task(s)`: lines on the clipboard.
@@ -352,16 +354,13 @@ impl Count {
     }
 
     /// How many tasks a paste moved, as the words `tail` after its count
-    /// say: none, ` (M tasks moved)`, ` (joined from K lines)`.
+    /// say: none or ` (M tasks moved)`.
     fn moved(tail: &str) -> Option<usize> {
         if tail.is_empty() {
             return Some(0);
         }
         let t = tail.strip_prefix(" (")?.strip_suffix(')')?;
-        if let Some((m, " moved")) = Self::lead(t) {
-            return Some(m);
-        }
-        let k = t.strip_prefix("joined from ")?.strip_suffix(" lines")?;
-        k.parse::<usize>().ok().map(|_| 0)
+        let (m, rest) = Self::lead(t)?;
+        (rest == " moved").then_some(m)
     }
 }

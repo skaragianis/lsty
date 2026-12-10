@@ -1,6 +1,8 @@
 //! The `:` steps of the `hints` property: a command typed on one row, or
 //! linking two.
 
+use lsty_core::list::NO_TASK;
+
 use super::{
     Kind, Message, Name, Side, id_at, in_todo, keys, line_named, said::Left,
     shown,
@@ -73,7 +75,7 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
     side.checked("<CR>", trail);
     let said = side.model.message.text();
     let Some(row) = row else {
-        let want = format!("no task {place}");
+        let want = format!("{NO_TASK}{place}");
         assert_eq!(said, Some(want.as_str()), "{trail:?}");
         return;
     };
@@ -116,6 +118,7 @@ fn link(side: &mut Side, op: u8, at: [u8; 2], trail: &mut Vec<String>) {
         format!("{} {waits} on {on}", ["dep", "undep"][usize::from(op & 1)]);
     trail.push(format!("{text}<CR>"));
     keys(&mut side.model, &text);
+    // `on` last: `waits_on` reads the task typed after `on` there.
     side.opened = [waits, on]
         .iter()
         .filter_map(|p| rows.get(p).copied())

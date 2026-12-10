@@ -429,7 +429,7 @@ const fn quiet(lit: bool) -> Answer {
 /// `gc`: lit while the filter text, which every panel pick writes into,
 /// is there to clear.
 fn clear_filters(m: &Model) -> Answer {
-    lit_if(!m.search.is_empty(), Refusal::Says("no filters to clear"))
+    lit_if(!m.search.is_empty(), Refusal::Says(messages::NO_FILTERS))
 }
 
 /// `*`: lit while the cursor task has a project or context to filter by.
@@ -634,11 +634,11 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         Action::OpenLink => return open_link(m, s),
         Action::Undo => {
             let lit = m.kept.is_some() || !m.hist.undo.is_empty();
-            return lit_if(lit, Refusal::Says("nothing to undo"));
+            return lit_if(lit, Refusal::Says(messages::NO_UNDO));
         }
         Action::Redo => {
             let lit = !m.hist.redo.is_empty();
-            return lit_if(lit, Refusal::Says("nothing to redo"));
+            return lit_if(lit, Refusal::Says(messages::NO_REDO));
         }
         Action::Repeat => return repeat(m, s.count),
         Action::DeleteChar

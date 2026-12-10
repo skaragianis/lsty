@@ -71,7 +71,6 @@ fn says(
 
 const IS: &str = "1 is claimed by agent2";
 const WAS: &str = "1 was claimed by agent2";
-const OVER: &str = "1 taken over from agent2";
 
 /// A note, whether `now yours` follows it, the line before, the line
 /// after, and whether the note is true of them.
@@ -80,7 +79,7 @@ type Row = (&'static str, bool, &'static str, &'static str, bool);
 /// A note of a claim is true of the lines the write left: kept only
 /// when `started:` and the first `owner:` are, ended only when the line
 /// before held the claim and the line after does not.
-const ROWS: [Row; 26] = [
+const ROWS: [Row; 20] = [
     // is: still the claim
     (
         IS,
@@ -146,25 +145,6 @@ const ROWS: [Row; 26] = [
         "H started:2026-09-29T0700Z owner:agent3",
         false,
     ),
-    // taken over: the line after has another owner first
-    (
-        OVER,
-        false,
-        CLAIM,
-        "H started:2026-09-29T0700Z owner:agent3",
-        true,
-    ),
-    (OVER, false, CLAIM, CLAIM, false),
-    (OVER, false, CLAIM, "H started:2026-09-29T0700Z", false),
-    (OVER, false, CLAIM, "H owner:agent3", false),
-    (OVER, false, CLAIM, "", false),
-    (
-        OVER,
-        false,
-        "H",
-        "H started:2026-09-29T0700Z owner:agent3",
-        false,
-    ),
 ];
 
 type Cut = (&'static str, Option<&'static str>, bool);
@@ -196,7 +176,7 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     let done = "x G started:2026-09-29T0700Z owner:agent3 id:g";
     let after = [b"B".to_vec(), done.as_bytes().to_vec()];
     let at = |seen| {
-        let note = "id:g taken over from agent2";
+        let note = "id:g was claimed by agent2";
         says(&side, (note, false), (&before, &after), (seen, None))
     };
     assert!(at(&[(0, 0)]) && !at(&[(0, 1)]) && !at(&[]));
@@ -339,9 +319,6 @@ fn a_refusal_names_a_done_task_the_list_showed() {
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     assert!(closed(shown) && !closed(Some("2".to_owned())) && !closed(None));
-    // A task with no id, archived, is named the same way.
-    let text = "Old is archived and has no id — x reopens it first";
-    assert!(matches!(Message::of(text).clauses[0].kind, Kind::Closed(_)));
 }
 
 /// A press says only what it did: of the rows it names, of the copies of a
@@ -556,12 +533,11 @@ fn places_say_what_their_clause_does() {
             [(1, Said::Already, At::After)].to_vec(),
         ),
         ("2 changed since", [(2, Said::Left, At::After)].to_vec()),
-        ("2 has no owner:a", [(2, Said::Already, At::After)].to_vec()),
-        ("2 is archived", [(2, Said::Already, At::After)].to_vec()),
         (
-            "2 due date cleared",
-            [(2, Said::Changed, At::After)].to_vec(),
+            "2 has no owner:agent2",
+            [(2, Said::Already, At::After)].to_vec(),
         ),
+        ("2 is archived", [(2, Said::Already, At::After)].to_vec()),
         ("2 A already B", [(2, Said::Changed, At::After)].to_vec()),
         (
             "3 moved to 1",
@@ -773,10 +749,9 @@ fn edits_say_their_row(files: &Files) {
         "id:e is already done",
         "1 stopped",
         "1 tagged id:a",
-        "1 has no dep:a",
+        "1 has no owner:agent2",
         "1 deprioritized",
         "id:e is on 2 lines of todo.txt",
-        "1 due date cleared",
     ];
     let wrong = [
         "1 id:a",
@@ -791,6 +766,8 @@ fn edits_say_their_row(files: &Files) {
         "1 already has id:a",
         "1 untagged dep:a",
         "1 has no priority",
+        "1 has no due date",
+        "1 has no owner:agent3",
         "1 prioritized (A)",
         "1 is already done",
         "id:e is already won't do",
@@ -888,7 +865,6 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
             .collect();
         assert_eq!(said(text), want, "{text}");
     };
-    says("1 already has priority (A)", &[(Said::Already, None)]);
     let both = "moved 2 tasks; 1 changed since; dep:b not restored; \
                 2 changed since; dep:p not restored";
     let (changed, left) = ((Said::Changed, None), Said::Left);

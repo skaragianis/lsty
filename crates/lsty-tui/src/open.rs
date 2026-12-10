@@ -11,7 +11,8 @@ use lsty_core::{
 };
 
 use crate::{
-    focus::Focus, hit::Target, model::Model, msg::Cmd, picker::Picker,
+    focus::Focus, hit::Target, messages::OPENED, model::Model, msg::Cmd,
+    picker::Picker,
 };
 
 /// The sign of a file that exists or does not.
@@ -107,7 +108,7 @@ impl Model {
         let started = (self.deps.opener)(path);
         let shown = lossy_path(path);
         match &started {
-            Ok(()) => self.message.say(format!("opened {shown}")),
+            Ok(()) => self.message.say(format!("{OPENED}{shown}")),
             Err(reason) => self.alert(format!("can't open {shown}: {reason}")),
         }
         started.is_ok()
