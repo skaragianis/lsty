@@ -286,14 +286,20 @@ fn text_with_no_description_is_refused() {
 
 #[test]
 fn a_copy_that_would_start_with_a_stamp_refuses_the_paste() {
-    let held = "owner:z x 2026-09-01 foo\n";
-    let mut dir = folder(held, None);
-    dir.config.include_creation = false;
-    let lines = [foreign("B"), own("owner:z x 2026-09-01 foo")];
-    let err = paste_at(&dir, &lines, &Place::End).expect_err("refused");
-    assert_eq!(err.code(), Code::InvalidValue);
-    assert_eq!(err.message(), "can't copy owner:z x 2026-09-01 foo");
-    assert_eq!(dir.todo(), held);
+    for held in [
+        "owner:z x 2026-09-01 foo",
+        "x 2026-09-28 x Fix",
+        "2026-09-01 x Pay",
+    ] {
+        let todo = format!("{held}\n");
+        let mut dir = folder(&todo, None);
+        dir.config.include_creation = false;
+        let lines = [foreign("B"), own(held)];
+        let err = paste_at(&dir, &lines, &Place::End).expect_err(held);
+        assert_eq!(err.code(), Code::InvalidValue, "{held}");
+        assert_eq!(err.message(), format!("can't copy {held}"));
+        assert_eq!(dir.todo(), todo);
+    }
 }
 
 #[test]
