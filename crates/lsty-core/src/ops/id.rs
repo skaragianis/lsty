@@ -14,7 +14,7 @@ use super::{
 use crate::{
     errs::{Code, Error, Msg, Result, lossy},
     list::TaskId,
-    todotxt::{Id, Line},
+    todotxt::Id,
 };
 
 /// Gives each target an id: the one chosen, or else a random one. A
@@ -92,28 +92,20 @@ pub(super) fn chosen_or_drawn(
     })
 }
 
-/// Puts `id:ID` on the task and says so.
+/// Puts `id:ID` on the task, in place of the id it has, and says so.
 pub(super) fn put_id(tx: &mut Tx, task: TaskId, id: &str) -> Result<()> {
     let line = tx.current(task).ok_or_else(gone)?;
-    let was = line.tags().id.map(<[u8]>::to_vec);
-    let line = with_id(tx, task, &line, id)?;
-    tx.set(task, line.raw(), Path::Action);
-    tx.say(Msg::id_given(tx.name(task), id, was.as_deref()));
-    Ok(())
-}
-
-/// `line` of the task with `id:ID`, in place of the id it has.
-pub(super) fn with_id(
-    tx: &Tx,
-    task: TaskId,
-    line: &Line,
-    id: &str,
-) -> Result<Line> {
     let token = format!("id:{id}");
-    match first_of_key(line, b"id") {
-        Some(at) => line.replace_token(at, token.as_bytes()).ok_or_else(gone),
-        None => tx.append_tok(task, line, token.as_bytes()),
-    }
+    let new = match first_of_key(&line, b"id") {
+        Some(at) => {
+            line.replace_token(at, token.as_bytes()).ok_or_else(gone)?
+        }
+        None => tx.append_tok(task, &line, token.as_bytes())?,
+    };
+    let was = line.tags().id;
+    tx.set(task, new.raw(), Path::Action);
+    tx.say(Msg::id_given(tx.name(task), id, was));
+    Ok(())
 }
 
 /// Refuses `chosen` for a task that has the id `have`, unless it is

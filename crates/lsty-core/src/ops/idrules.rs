@@ -89,11 +89,15 @@ impl Tx {
         Line::parse_shared(&row.raw).tags().id.map(<[u8]>::to_vec)
     }
 
-    /// The id of the task `id` when it finds the task in the files as
-    /// read (see `Snapshot::id_finding`).
+    /// The id of the task `id` when `id:<it>` finds that task in the files
+    /// as read: one lsty may write, on no other line of its file, nor on
+    /// a todo line when the task is done.
     pub(super) fn usable_id(&self, id: TaskId) -> Option<Vec<u8>> {
-        let task = self.snap.task(id)?;
-        self.snap.id_finding(task).map(<[u8]>::to_vec)
+        let finds = |have: &Vec<u8>| {
+            Id::is_valid(have)
+                && self.snap.by_id(have).is_ok_and(|t| t.task_id() == id)
+        };
+        self.id_bytes(id).filter(finds)
     }
 
     /// Whether `id:<id>` finds the line `at` in the files as written, for

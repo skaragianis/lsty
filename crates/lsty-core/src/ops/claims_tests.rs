@@ -1,13 +1,11 @@
 use super::{
-    Actor, ClaimOpts, DoOpts, Env, NextParams, Outcome, PriPair, append, del,
-    del_term, depri, due, finish, id, next_start, parse_refs, pri, reopen,
-    replace, start, stop, tag,
+    Actor, ClaimOpts, DoOpts, Env, Outcome, PriPair, append, del, del_term,
+    depri, due, finish, id, parse_refs, pri, reopen, replace, start, stop,
+    tag,
     test_util::{folder, parts, said},
 };
 use crate::{
     errs::{Code, Error, Field},
-    list::SortField,
-    query::Query,
     todotxt::Priority,
 };
 
@@ -30,7 +28,6 @@ enum Op {
     Tag(&'static str),
     Append(&'static str),
     Id,
-    Next,
 }
 
 /// What a step gives.
@@ -94,13 +91,6 @@ fn call(env: &Env<'_>, refs: &str, op: Op) -> Result<Outcome, Error> {
         Op::Tag(t) => tag(env, &targets, &[t.to_owned()]),
         Op::Append(t) => append(env, &targets, t),
         Op::Id => id(env, &targets, None),
-        Op::Next => {
-            let params = NextParams {
-                filter: Query::default(),
-                sort: SortField::File,
-            };
-            next_start(env, &params).map(|s| s.outcome)
-        }
     }
 }
 
@@ -875,35 +865,6 @@ const REOPEN_ROWS: &[Case] = &[
                 ),
             ),
         ],
-    },
-    Case {
-        name: "agent next on a line whose id does not find it",
-        todo: "A id:old/key\n",
-        steps: &[step(
-            "agent1",
-            "",
-            Op::Next,
-            Want::Done(
-                "A started:2026-09-29T0900Z owner:agent1 id:aaaa\n",
-                &[
-                    "1 is now id:aaaa (was id:old/key)",
-                    "aaaa started by agent1: A",
-                ],
-            ),
-        )],
-    },
-    Case {
-        name: "agent next resumes a claim whose id another line has",
-        todo: "B started:2026-09-29T0800Z owner:agent1 id:t\nC id:t\n",
-        steps: &[step(
-            "agent1",
-            "",
-            Op::Next,
-            Want::Done(
-                "B started:2026-09-29T0800Z owner:agent1 id:aaaa\nC id:t\n",
-                &["1 is now id:aaaa (was id:t)", "aaaa resumed: B"],
-            ),
-        )],
     },
     Case {
         name: "18.32 agent starts a stale claim",
