@@ -58,7 +58,7 @@ fn edit(fake: &Fake, args: &[&str]) -> Ran {
 type Change = (&'static str, &'static str, &'static str);
 
 /// Name, what the editor writes, and the change.
-const CHANGES: [(&str, &str, Change); 14] = [
+const CHANGES: [(&str, &str, Change); 15] = [
     (
         "changed",
         "Ring client +work\n",
@@ -120,6 +120,15 @@ const CHANGES: [(&str, &str, Change); 14] = [
             "Call client id:k\nBuy milk id:k\n",
             "Ring client id:k\nBuy milk id:k\n",
             "1 Ring client id:k\nid:k is on 2 lines of todo.txt\n",
+        ),
+    ),
+    (
+        "a twin takes a new id",
+        "Ring client id:m\n",
+        (
+            "Call client id:k\nBuy milk id:k\n",
+            "Ring client id:m\nBuy milk id:k\n",
+            "1 Ring client id:m\n",
         ),
     ),
     (

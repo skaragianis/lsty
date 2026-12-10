@@ -930,7 +930,7 @@ const ROWS: &[Row] = &[
 #[test]
 fn a_field_edits_around_its_read_only_parts() {
     for (name, raw, at, what, times, want, cursor) in ROWS {
-        let mut field = line_field(raw, 0);
+        let mut field = line_field(raw, 0, true);
         put(&mut field, *at);
         for _ in 0..*times {
             apply(&mut field, *what);
@@ -976,7 +976,7 @@ fn a_line_has_segments_that_cannot_be_changed() {
             floor: *floor,
             desc: *desc,
         };
-        assert_eq!(Segments::of(raw), want, "{name}");
+        assert_eq!(Segments::of(raw, true), want, "{name}");
     }
 }
 
@@ -1340,7 +1340,7 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
         (" B", text),
     ];
     assert_eq!(spans, want);
-    let marked = line_field("x \u{301}y", 0).lines(9, Parts::default());
+    let marked = line_field("x \u{301}y", 0, true).lines(9, Parts::default());
     assert_eq!(marked[0][0].text, "x \u{301}", "a cluster is one span");
     // a done task shows no overdue date
     let date = Date::parse("2026-01-01").expect("date");

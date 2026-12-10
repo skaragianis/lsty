@@ -83,6 +83,14 @@ const STAMPS: &[StampRow] = &[
     ("id changed", "Buy id:k3f9\n", "Buy id:zzzz", "", ID_MSG),
     ("id removed", "Buy id:k3f9\n", "Buy", "", ID_MSG),
     (
+        "twin changed",
+        "Buy id:k\nBuy id:k\n",
+        "Buy id:zzzz",
+        "",
+        "",
+    ),
+    ("twin removed", "Buy id:k\nBuy id:k\n", "Buy", "", ""),
+    (
         "priority and text changed, id kept",
         "(A) Buy id:k3f9\n",
         "(B) Buy milk id:k3f9",
@@ -127,7 +135,8 @@ fn text_edits() {
         let result = set_text(&dir, set);
         if msg.is_empty() {
             result.expect(name);
-            assert_eq!(dir.todo(), format!("{set}\n"), "{name}");
+            let first = todo.lines().next().unwrap_or_default();
+            assert_eq!(dir.todo(), todo.replacen(first, set, 1), "{name}");
             continue;
         }
         let err = result.unwrap_err();

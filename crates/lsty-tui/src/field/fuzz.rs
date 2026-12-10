@@ -152,7 +152,7 @@ pub fn field_property(data: &[u8]) {
         _ => Kind::Command,
     };
     let (field, floor) = if kind == Kind::Insert {
-        (line_field(&text, at), Segments::of(&text).floor)
+        (line_field(&text, at, true), Segments::of(&text, true).floor)
     } else {
         (Field::locked(&text, &[], 0, at), 0)
     };

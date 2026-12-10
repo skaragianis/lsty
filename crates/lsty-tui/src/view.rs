@@ -2,6 +2,7 @@
 //! at once.
 
 use lsty_core::{
+    config::Hidden,
     list::{Snapshot, Task},
     query::{self, Category, Query},
 };
@@ -23,6 +24,11 @@ impl Scope<'_> {
     pub(crate) fn holds(&self, snap: &Snapshot, task: &Task) -> bool {
         self.shows.holds(task, &self.asked)
             && self.query.matches(snap, task, &self.ctx)
+    }
+
+    /// The switch that keeps `task` out of the list, if one does.
+    pub(crate) fn hiding(&self, task: &Task) -> Option<Hidden> {
+        self.shows.hiding(task, &self.asked)
     }
 }
 

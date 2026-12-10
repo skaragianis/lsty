@@ -680,3 +680,17 @@ fn a_command_on_other_rows_keeps_the_cursor_while_they_stay_in_view() {
         }
     }
 }
+
+#[test]
+fn the_id_of_a_twin_is_changed_in_the_field_and_undone() {
+    // An id on two lines names no task, so the field lets it change; undo
+    // makes the line its twin again, and redo changes it.
+    let list = "Buy id:k\nCall id:k\n";
+    let (dir, mut model) = workdir_model(list, alone());
+    keys(&mut model, "A<End>m<CR>");
+    assert_eq!(todo_of(dir.path()), "Buy id:km\nCall id:k\n");
+    press(&mut model, "u");
+    assert_eq!(todo_of(dir.path()), list);
+    keys(&mut model, "<C-r>");
+    assert_eq!(todo_of(dir.path()), "Buy id:km\nCall id:k\n");
+}

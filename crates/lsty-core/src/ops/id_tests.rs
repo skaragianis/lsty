@@ -264,6 +264,112 @@ fn a_task_with_an_id_keeps_it() {
     );
 }
 
+/// What `lsty id` does for an id on two lines: the todo and done files
+/// after, or the message of the refusal.
+enum Then {
+    Files(&'static str, &'static str),
+    Refused(&'static str),
+}
+
+const DONE: &str = "x 2026-09-01 A id:k\nx 2026-09-01 B id:k\n";
+
+/// (name, todo, done, references, chosen id, what follows)
+type Row = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    Then,
+);
+
+const TWIN_ROWS: [Row; 7] = {
+    use Then::{Files, Refused};
+    [
+        (
+            "drawn",
+            "A id:k\nB id:k\n",
+            "",
+            "2",
+            None,
+            Files("A id:k\nB id:aaaa\n", ""),
+        ),
+        (
+            "chosen",
+            "A id:k\nB id:k\nC id:z\n",
+            "",
+            "1",
+            Some("c"),
+            Files("A id:c\nB id:k\nC id:z\n", ""),
+        ),
+        (
+            "both: one changes, and a dep on the id stays",
+            "A id:k\nB id:k\nC dep:k\n",
+            "",
+            "1,2",
+            None,
+            Files("A id:aaaa\nB id:k\nC dep:k\n", ""),
+        ),
+        (
+            "one line: refused",
+            "A id:k\nB id:z\n",
+            "",
+            "1",
+            Some("c"),
+            Refused("1 already has id:k"),
+        ),
+        (
+            "archived twin",
+            "C dep:k\n",
+            DONE,
+            "done:2",
+            None,
+            Files(
+                "C dep:k\n",
+                "x 2026-09-01 A id:k\nx 2026-09-01 B id:aaaa\n",
+            ),
+        ),
+        (
+            "archived, one line: checked",
+            "",
+            "x 2026-09-01 A id:k\n",
+            "done:1",
+            None,
+            Files("", "x 2026-09-01 A id:k\n"),
+        ),
+        (
+            "archived, one line: refused as never changed",
+            "",
+            "x 2026-09-01 A id:k\n",
+            "done:1",
+            Some("c"),
+            Refused("done:1 already has id:k"),
+        ),
+    ]
+};
+
+#[test]
+fn a_twin_gets_a_new_id_by_lsty_id() {
+    use Then::{Files, Refused};
+    for (name, todo, done, arg, chosen, then) in TWIN_ROWS {
+        let dir = folder(todo, Some(done).filter(|d| !d.is_empty()));
+        let got = id_with(&dir, &abc(), arg, chosen);
+        match then {
+            Files(want_todo, want_done) => {
+                got.expect(name);
+                assert_eq!(dir.todo(), want_todo, "{name}");
+                if !want_done.is_empty() {
+                    assert_eq!(dir.done(), want_done, "{name}");
+                }
+            }
+            Refused(message) => {
+                let err = got.expect_err(name);
+                assert_eq!(err.message(), message, "{name}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_taken_id_names_its_holder() {
     let dir = folder("A id:parser\nB\n", None);

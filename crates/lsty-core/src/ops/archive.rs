@@ -73,7 +73,7 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
     }
     say_left(tx, &left);
     if let Some(named) = named {
-        say_ignored(tx, named, moved);
+        say_ignored(tx, named, moved + left.len());
     }
     if blanks > 0 {
         tx.did(format!("removed {}", counted(blanks, "blank line")));
@@ -101,7 +101,7 @@ fn say_left(tx: &mut Tx, left: &[TaskId]) {
 }
 
 /// Says how many of the `named` tasks were left alone, and why, after
-/// `moved` of them went to the done file.
+/// `moved` of them went to the done file or were left in the todo one.
 fn say_ignored(tx: &mut Tx, named: &HashSet<TaskId>, moved: usize) {
     let in_done = |id: &&TaskId| {
         let task = tx.snap.task(**id);
@@ -131,22 +131,24 @@ pub(super) struct Moved {
 impl Tx {
     /// Sends each done line of the todo file, or of `named`, to the done
     /// file. Gives how many it moved and the lines of the ones that went
-    /// over a copy. All the done lines also leave behind those whose id a
-    /// line that stays carries.
+    /// over a copy. Those whose id a line that stays carries are left
+    /// behind, unless they are all there is to move, and `named`.
     pub(super) fn move_done_lines(
         &mut self,
         named: Option<&HashSet<TaskId>>,
     ) -> Result<Moved> {
-        let (done, left): (Vec<_>, Vec<_>) = self
+        let (mut done, mut left): (Vec<_>, Vec<_>) = self
             .snap
             .in_source(Source::Todo)
             .iter()
             .filter(|task| task.state() == State::Done)
             .filter(|task| named.is_none_or(|n| n.contains(&task.task_id())))
             .map(|task| (task.task_id(), self.snap.line(task).shared()))
-            .partition(|&(id, _)| {
-                named.is_some() || self.moves_with_twins(id)
-            });
+            .partition(|&(id, _)| self.moves_with_twins(id, named));
+        // Named twins and nothing else: the move is refused, not passed over.
+        if named.is_some() && done.is_empty() {
+            done = std::mem::take(&mut left);
+        }
         let mut finished = Vec::new();
         for &(id, ref raw) in &done {
             let (line, over) =
@@ -163,15 +165,23 @@ impl Tx {
         })
     }
 
-    /// Whether every line of the todo file with the id of `id` is done.
-    fn moves_with_twins(&self, id: TaskId) -> bool {
+    /// Whether every line of the todo file with the id of `id` is done, and
+    /// among `named` when it names any.
+    fn moves_with_twins(
+        &self,
+        id: TaskId,
+        named: Option<&HashSet<TaskId>>,
+    ) -> bool {
         let Some(key) = self.id_bytes(id) else {
             return true;
         };
         let twins = self.snap.tasks_with_id(&key);
         twins
             .filter(|task| task.source() == Source::Todo)
-            .all(|task| task.state() == State::Done)
+            .all(|task| {
+                task.state() == State::Done
+                    && named.is_none_or(|n| n.contains(&task.task_id()))
+            })
     }
 
     /// How many lines of the todo file were blank when read.

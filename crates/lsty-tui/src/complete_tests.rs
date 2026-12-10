@@ -107,7 +107,7 @@ fn a_token_is_swapped_wherever_it_stands() {
         ("a +a  +a id:1", 0, "a id:1", 0),
         ("+a \u{301}x", 0, " \u{301}x", 0),
     ] {
-        let mut field = line_field(line, at);
+        let mut field = line_field(line, at, true);
         field.swap_token("+a", "");
         assert_eq!(field.text(), text);
         assert_eq!(field.chars(field.cursor()), want, "{line} {at}");
@@ -119,7 +119,7 @@ fn a_token_is_swapped_wherever_it_stands() {
         ("dep:a \u{301}dep:a", "dep:b \u{301}dep:a"),
         ("dep:a\u{600} dep:a", "dep:a\u{600} dep:b"),
     ] {
-        let mut field = line_field(line, 0);
+        let mut field = line_field(line, 0, true);
         field.swap_token("dep:a", "dep:b");
         assert_eq!(field.text(), want, "{line:?}");
     }

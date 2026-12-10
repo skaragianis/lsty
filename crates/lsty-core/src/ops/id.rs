@@ -8,10 +8,11 @@ use super::{
     result::Outcome,
     run::run,
     staged::{LineRef, Path},
-    tx::{Tx, gone},
+    tokens::first_of_key,
+    tx::{Tx, closed, gone},
 };
 use crate::{
-    errs::{Code, Error, Msg, Result, lossy},
+    errs::{Code, Error, Msg, Result, Source, lossy},
     list::TaskId,
     todotxt::Id,
 };
@@ -31,7 +32,10 @@ pub fn id(
     chosen: Option<&str>,
 ) -> Result<Outcome> {
     check_chosen(chosen, targets.len())?;
-    run(env, "id", false, |tx| give_ids(tx, env, targets, chosen))
+    let archived = targets
+        .iter()
+        .any(|t| t.line().is_some_and(|(source, _)| source == Source::Done));
+    run(env, "id", archived, |tx| give_ids(tx, env, targets, chosen))
 }
 
 pub(super) fn check_chosen(chosen: Option<&str>, count: usize) -> Result<()> {
@@ -54,7 +58,9 @@ fn give_ids(
     chosen: Option<&str>,
 ) -> Result<()> {
     let mut taken = Taken::new(tx.edited_ids());
-    tx.each_edit(targets, &env.actor, |tx, task| {
+    let targets: Vec<_> =
+        targets.iter().map(|t| t.clone().archived()).collect();
+    tx.each_edit(&targets, &env.actor, |tx, task| {
         give_id(tx, env, task, chosen, &mut taken)
     })
 }
@@ -66,14 +72,26 @@ fn give_id(
     chosen: Option<&str>,
     taken: &mut Taken,
 ) -> Result<()> {
-    if let Some(have) = tx.id_bytes(task) {
-        keep_id(tx, task, &have, chosen)?;
-        let have = lossy(&have);
-        tx.say(tx.name(task).then(format!(" is id:{have} (unchanged)")));
-        return Ok(());
+    // An archived task is closed: its id is checked, or a twin's changed,
+    // but one it lacks would be written into it.
+    let Some(have) = tx.id_bytes(task) else {
+        let found = tx.task(task).ok_or_else(gone)?;
+        if found.source() == Source::Done {
+            let said = (tx.name(task), tx.given(task));
+            return Err(closed(tx.snapshot(), found, (said.0, &said.1)));
+        }
+        let id = chosen_or_drawn(tx, env, chosen, taken)?;
+        return put_id(tx, task, &id);
+    };
+    if keep_id(tx, task, &have, chosen)?
+        && chosen.is_none_or(|c| c.as_bytes() != have)
+    {
+        let id = chosen_or_drawn(tx, env, chosen, taken)?;
+        return put_id(tx, task, &id);
     }
-    let id = chosen_or_drawn(tx, env, chosen, taken)?;
-    put_id(tx, task, &id)
+    let have = lossy(&have);
+    tx.say(tx.name(task).then(format!(" is id:{have} (unchanged)")));
+    Ok(())
 }
 
 /// The id for a task that has none: `chosen`, which an agent may not
@@ -91,24 +109,32 @@ pub(super) fn chosen_or_drawn(
     })
 }
 
-/// Appends `id:ID` to the task and says so.
+/// Gives the task `id:ID`, in place of the one it has, and says so.
 pub(super) fn put_id(tx: &mut Tx, task: TaskId, id: &str) -> Result<()> {
     let line = tx.current(task).ok_or_else(gone)?;
-    let line = tx.append_tok(task, &line, format!("id:{id}").as_bytes())?;
+    let token = format!("id:{id}");
+    let line = match first_of_key(&line, b"id") {
+        Some(at) => {
+            line.replace_token(at, token.as_bytes()).ok_or_else(gone)?
+        }
+        None => tx.append_tok(task, &line, token.as_bytes())?,
+    };
     tx.set(task, line.raw(), Path::Action);
     tx.say(Msg::id_given(tx.name(task), id));
     Ok(())
 }
 
 /// Refuses `chosen` for a task that has the id `have`, unless it is
-/// the same.
+/// the same or the id is a twin's, which a text edit may change too. Says
+/// whether it is a twin's.
 pub(super) fn keep_id(
     tx: &Tx,
     task: TaskId,
     have: &[u8],
     chosen: Option<&str>,
-) -> Result<()> {
+) -> Result<bool> {
     match (tx.task(task), chosen) {
+        (Some(found), _) if tx.twinned(found) => Ok(true),
         (Some(found), Some(c)) if c.as_bytes() != have => {
             let at = LineRef {
                 source: found.source(),
@@ -116,6 +142,6 @@ pub(super) fn keep_id(
             };
             Err(tx.id_kept_error(at, have))
         }
-        _ => Ok(()),
+        _ => Ok(false),
     }
 }
