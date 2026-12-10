@@ -8,7 +8,7 @@ use super::{
     env::{Actor, Env},
     id::with_drawn_id,
     ids::Taken,
-    lifecycle::{and_blockers, by_nr, with_claim},
+    lifecycle::{and_blockers, by_actor, undep_hint, with_claim},
     result::Outcome,
     run::run,
     staged::Path,
@@ -237,9 +237,19 @@ fn self_notes(
     notes
 }
 
+/// `said` and the blockers of the agent's own `task`, by id; then the step
+/// it can take: on a cycle, where no blocker can be worked on, to take
+/// off its `dep:` on each that leads back.
 fn blocked_note(snap: &Snapshot, task: &Task, said: Msg) -> Msg {
-    and_blockers(snap, task, said, &by_nr(snap))
-        .then("; work on the blocker or stop the claim")
+    let name = by_actor(snap, false);
+    let said = and_blockers(snap, task, said, &name);
+    match undep_hint(snap, task.task_id(), name(task), false) {
+        Some(undep) => said
+            .then(" (dependency cycle); ")
+            .join(undep)
+            .then(", or stop the claim"),
+        None => said.then("; work on the blocker or stop the claim"),
+    }
 }
 
 fn stale_note(count: usize) -> Option<Msg> {

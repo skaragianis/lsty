@@ -75,28 +75,32 @@ pub(super) fn refuse_blocked(
     Err(err.with_hint(hint))
 }
 
-/// What a refusal to start the blocked task `id` tells to do: in a
-/// cycle, where nothing it waits for can be finished first, to take off
-/// its `dep:` on each prerequisite that leads back, named by id for an
-/// agent.
+/// What a refusal to start the blocked task `id` tells to do: on a
+/// cycle, its `undep_hint`.
 pub(super) fn start_hint(tx: &Tx, id: TaskId, human: bool) -> Msg {
-    let snap = tx.snapshot();
-    let name = |b: &Task| match snap.id_of(b) {
-        Some(i) if !human => snap.name(b, format!("id:{}", lossy(i))),
-        _ => by_nr(snap)(b),
-    };
-    let backs = snap.paths_back(id).filter_map(|p| snap.task(*p.first()?));
-    let backs: Vec<Name> = backs.map(name).collect();
-    if backs.is_empty() {
-        return BLOCKED_HINT.into();
-    }
-    let hint = Msg::from("use ").lsty().then("undep ").and(tx.typed(id));
-    let hint = backs
-        .into_iter()
-        .fold(hint.then(" on"), |h, b| h.then(" ").and(b));
-    hint.then(" first")
+    let undep = undep_hint(tx.snapshot(), id, tx.typed(id), human);
+    undep.unwrap_or_else(|| BLOCKED_HINT.into())
 }
 
+/// For the task `id`, named `task`, on a cycle, where nothing it waits
+/// for can be finished first: to take off its `dep:` on each
+/// prerequisite that leads back, named `by_actor`. `None` off a cycle.
+pub(super) fn undep_hint(
+    snap: &Snapshot,
+    id: TaskId,
+    task: Name,
+    human: bool,
+) -> Option<Msg> {
+    let backs = snap.paths_back(id).filter_map(|p| snap.task(*p.first()?));
+    let mut backs = backs.map(by_actor(snap, human)).peekable();
+    backs.peek()?;
+    let hint = Msg::from("use ")
+        .lsty()
+        .then("undep ")
+        .and(task)
+        .then(" on");
+    Some(backs.fold(hint, |h, b| h.then(" ").and(b)).then(" first"))
+}
 /// That `task`, named `name`, is blocked as `snap` has it, with each
 /// blocker named by `blocker`.
 pub(super) fn blocked_said(
@@ -116,6 +120,18 @@ pub(super) fn blocked_said(
 /// A task of `snap` named by its number.
 pub(super) fn by_nr(snap: &Snapshot) -> impl Fn(&Task) -> Name {
     |b| snap.name(b, b.nr().to_string())
+}
+
+/// A task of `snap` named by its `id:` for an agent, by its number for
+/// the `human` or when it has none.
+pub(super) fn by_actor(
+    snap: &Snapshot,
+    human: bool,
+) -> impl Fn(&Task) -> Name {
+    move |b| match snap.id_of(b) {
+        Some(i) if !human => snap.name(b, format!("id:{}", lossy(i))),
+        _ => by_nr(snap)(b),
+    }
 }
 
 /// `said` and the blockers of `task`, each named by `name`, with its text.

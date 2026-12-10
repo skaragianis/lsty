@@ -150,12 +150,28 @@ const READS: &[Case] = &[
         nr: Some(1),
         messages: &[
             "a1 resumed: A",
-            "a1 is blocked by 2 (B); work on the blocker or stop the claim",
+            "a1 is blocked by id:b (B); work on the blocker or stop the claim",
             "a1 starts on 2026-10-05",
         ],
         stale: &[],
         later: 0,
         blocked: 0,
+        ..BASE
+    },
+    Case {
+        name: "an own claim on a cycle",
+        todo: "A id:a1 dep:c dep:b started:2026-09-29T0800Z owner:agent1\n\
+               B id:b dep:a1\nC\n",
+        owner: "agent1",
+        nr: Some(1),
+        messages: &[
+            "a1 resumed: A",
+            "a1 is blocked by id:b (B) (dependency cycle); \
+             use lsty undep id:a1 on id:b first, or stop the claim",
+        ],
+        stale: &[],
+        later: 0,
+        blocked: 1,
         ..BASE
     },
     Case {
