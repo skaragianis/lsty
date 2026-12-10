@@ -153,10 +153,7 @@ impl Tx {
         let Some(id) = self.snap.id_of(task) else {
             return false;
         };
-        let own = LineRef {
-            source: task.source(),
-            index: task.nr().index(),
-        };
+        let own = task.line_ref();
         self.live_ids().any(|(at, held)| {
             at != own && at.source == own.source && held == id
         })
@@ -275,7 +272,7 @@ impl Tx {
             at.source,
             place,
         );
-        name.row = Some((at.source, at.index));
+        name.row = Some(at);
         name
     }
 

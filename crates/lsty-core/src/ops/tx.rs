@@ -204,7 +204,7 @@ impl Tx {
     /// The reference to the line of a task.
     pub(super) fn line_ref(&self, id: TaskId) -> Result<LineRef> {
         let task = self.snap.task(id).ok_or_else(gone)?;
-        Ok(self.file(task.source()).line_ref(task.nr().index()))
+        Ok(task.line_ref())
     }
 
     /// The task as a message names it: by the reference its target used,

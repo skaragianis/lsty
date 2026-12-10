@@ -65,10 +65,7 @@ impl Tx {
             let Some(cut) = self.unlink(index, &lost, today) else {
                 continue;
             };
-            let at = LineRef {
-                source: Source::Todo,
-                index,
-            };
+            let at = self.todo.line_ref(index);
             let nr = self.row_nr(at).map_or(0, Nr::get);
             let name = self.row_name(at).typed(nr.to_string());
             for id in cut {

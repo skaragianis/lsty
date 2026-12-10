@@ -304,7 +304,7 @@ impl Tx {
     fn place_names(&self, messages: &mut [Msg], after: &Snapshot) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
         for name in messages.iter_mut().flat_map(Msg::names_mut) {
-            let Some((source, index)) = name.row.take() else {
+            let Some(LineRef { source, index }) = name.row.take() else {
                 continue;
             };
             let row = self.file(source).rows().get(index);

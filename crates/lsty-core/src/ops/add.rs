@@ -416,9 +416,7 @@ fn announce(tx: &mut Tx, env: &Env<'_>, placed: &[Placed]) -> Result<()> {
 
 fn named(after: &Snapshot, (task, at): (&Task, LineRef)) -> Name {
     let nr = task.nr();
-    after
-        .name(task, nr.to_string())
-        .written(nr, (at.source, at.index))
+    after.name(task, nr.to_string()).written(nr, at)
 }
 
 fn message(how: How, after: &Snapshot, task: &Task, name: &Name) -> Msg {

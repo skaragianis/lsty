@@ -15,7 +15,7 @@ use crate::{
     config::Config,
     dates::{Clock, format_elapsed},
     discover::Found,
-    errs::{Name, Nr, Place, Ref, Source, lossy},
+    errs::{LineRef, Name, Nr, Place, Ref, Source, lossy},
     todotxt::{File, Line, Tags},
 };
 
@@ -116,6 +116,14 @@ impl Task {
     /// The file the task lives in.
     pub const fn source(&self) -> Source {
         self.source
+    }
+
+    /// The line of the task, as a write names it.
+    pub(crate) fn line_ref(&self) -> LineRef {
+        LineRef {
+            source: self.source,
+            index: self.nr.index(),
+        }
     }
 
     /// How a reference names the task by its line: `12`, or `done:12`
@@ -435,7 +443,7 @@ impl Snapshot {
             task.source,
             Some(Place::Read(task.nr)),
         );
-        name.row = Some((task.source, task.nr.index()));
+        name.row = Some(task.line_ref());
         name
     }
 

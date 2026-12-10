@@ -2,10 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{
-    staged::{LineRef, Path},
-    tx::Tx,
-};
+use super::{staged::Path, tx::Tx};
 use crate::{
     errs::{Msg, Name, Nr, Source, lossy},
     todotxt::{Line, share},
@@ -112,10 +109,7 @@ impl Tx {
         else {
             return gone(&text);
         };
-        let at = LineRef {
-            source: Source::Todo,
-            index,
-        };
+        let at = self.todo.line_ref(index);
         let Ok(name) = self.written_name(at) else {
             return gone(&text);
         };

@@ -45,7 +45,7 @@ pub struct Name {
     /// The line, if it has one.
     pub place: Option<Place>,
     /// The staged row it is, while the operation runs.
-    pub(crate) row: Option<(Source, usize)>,
+    pub(crate) row: Option<LineRef>,
     /// The line the task had before the write, for a name that says where
     /// the task went.
     pub from: Option<(Source, Place)>,
@@ -119,7 +119,7 @@ impl Name {
 
     /// This name for the line `row` of the list the write leaves, which is
     /// line `nr` of it.
-    pub(crate) fn written(mut self, nr: Nr, row: (Source, usize)) -> Self {
+    pub(crate) fn written(mut self, nr: Nr, row: LineRef) -> Self {
         self.place = Some(Place::Written(nr));
         self.row = Some(row);
         self
@@ -152,6 +152,14 @@ impl Name {
     pub fn then(self, text: impl AsRef<[u8]>) -> Msg {
         Msg::from(self).then(text)
     }
+}
+
+/// Names a line of the snapshot, or one staged, for the whole
+/// transaction, however lines are inserted, moved or removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineRef {
+    pub(crate) source: Source,
+    pub(crate) index: usize,
 }
 
 /// A piece of a message.

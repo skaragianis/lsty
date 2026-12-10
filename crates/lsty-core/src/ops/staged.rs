@@ -9,6 +9,7 @@ use std::{
     },
 };
 
+pub(super) use crate::errs::LineRef;
 use crate::{
     errs::{Nr, Source},
     list::{Snapshot, Task, TaskId},
@@ -25,14 +26,6 @@ pub(super) enum Path {
     Typed,
     /// Text a person typed; stamps must be left alone.
     Text,
-}
-
-/// Names a line of the snapshot, or one staged, for the whole
-/// transaction, however lines are inserted, moved or removed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct LineRef {
-    pub(super) source: Source,
-    pub(super) index: usize,
 }
 
 /// One line of a staged file.
