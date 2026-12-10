@@ -10,7 +10,7 @@ use lsty_core::{
 
 use super::{
     AFTER, AMID, AMIDST, LINES, Matcher, Model, NOWHERE, OPENER, OPENERS,
-    Place, REWRITE, Row, STALE, Side, asked, dim, fill, keys, reload,
+    Place, REWRITE, Row, STALE, Side, asked, dim, fill, keys, line, reload,
 };
 
 /// Changes the todo file in `dir` as another writer would: a line `arg`
@@ -326,9 +326,9 @@ fn open(
     } else {
         (one_run(&rows), counted || edited || !all)
     };
-    let at = |p: &Place| (p.source as usize, p.nr.index());
     let writes = writes && !twin;
-    side.opened = on.iter().filter(|_| writes).map(|(p, _)| at(p)).collect();
+    let on = on.iter().filter(|_| writes);
+    side.opened = on.map(|&(p, _)| line(p)).collect();
     if side.opened.is_empty() {
         side.opened = vec![NOWHERE];
     }
