@@ -190,15 +190,16 @@ impl<'a> Reopen<'a> {
     }
 }
 
-/// The count `action` runs with: the one typed, or for `.` what the action it
-/// repeats runs over.
+/// The count `action` runs with: the one typed, one for an action that
+/// does not read it (a move acts on the cursor task), or for `.` what the
+/// action it repeats runs over.
 pub(super) fn count(model: &Model, action: Option<Action>) -> usize {
-    let again = model
-        .again
-        .as_ref()
-        .filter(|_| action == Some(Action::Repeat));
     let typed = model.typed_count();
-    again.map_or(typed, |a| repeats_over(a, typed))
+    match (action, &model.again) {
+        (Some(Action::Repeat), Some(a)) => repeats_over(a, typed),
+        (Some(a), _) if !a.counts_tasks() => 1,
+        _ => typed,
+    }
 }
 
 /// How a message names the one done task `action` acts on, as the list
