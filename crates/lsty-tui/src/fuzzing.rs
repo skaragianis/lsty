@@ -172,6 +172,22 @@ const UNOWN: u8 = 0xED;
 /// `N added: x`, with no id. No seed holds it, so the seeds keep their keys.
 const BARE: u8 = 0xE8;
 
+/// The step byte that puts text of another program on the clipboard: the
+/// next byte picks it from `FOREIGN`. No seed held it, so the seeds keep
+/// their keys.
+const CLIP: u8 = 0xBA;
+
+/// The texts `CLIP` puts on the clipboard: line breaks of each kind, a
+/// carriage return and line feed, an empty line, a trailing line feed. No
+/// line of the pool is one, so none is the last yank.
+const FOREIGN: [&str; 5] = [
+    "w1\nw2",
+    "w1\r\nw2\n",
+    "w1\n\nw2",
+    "w1\rw2\u{2028}w3",
+    " w1 \n",
+];
+
 /// The step byte that hides blocked tasks and shows archived ones, by
 /// `:set`. No other seed holds it, so the others keep their keys.
 const HIDE: u8 = 0xB4;
@@ -1460,7 +1476,8 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// picks its row. One in `DEP` is `:dep` or `:undep` between two rows the next
 /// two bytes pick. `OPENER` is a count, an outside edit and a prompt on the
 /// count's tasks; `AMID` an edit while a field or prompt is open. `MINUTE`
-/// and `DAY` are the clock moving instead; `DUE` and
+/// and `DAY` are the clock moving instead; `CLIP` another program's text
+/// on the clipboard, the next byte picking it; `DUE` and
 /// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` adds `x`.
 ///
 /// # Panics
@@ -1504,6 +1521,12 @@ fn step(
         trail.push("day".to_owned());
         let day = SignedDuration::from_hours(24);
         side.clock.set(side.clock.get() + day);
+    } else if op == CLIP {
+        let text =
+            FOREIGN[usize::from(bytes.next().unwrap_or(0)) % FOREIGN.len()];
+        trail.push(format!("clipboard {text:?}"));
+        side.board.set(text);
+        side.clip = Clip::default();
     } else if !side.list() {
         key_step(side, op, trail);
     } else if colon::is(op) {

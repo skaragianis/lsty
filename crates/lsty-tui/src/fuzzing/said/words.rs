@@ -297,10 +297,11 @@ pub(in crate::fuzzing) enum Count {
     /// `N task(s) <word>`: tasks the key passed over, as [`Pass::short`]
     /// says why.
     Passed(Pass),
-    /// `pasted N task(s)`, with a tail: ` (M tasks moved)`; `moved N
-    /// task(s)`: lines a paste wrote, `moved` of them
-    /// tasks it moved.
-    Pasted { moved: usize },
+    /// `pasted N task(s)`, with a tail: ` (M tasks moved)`, M from 1 to
+    /// N - 1, or ` (joined from K lines)` of one task, K at least 2; `moved
+    /// N task(s)`: lines a paste wrote, `moved` of them tasks it moved, and
+    /// the lines of foreign text it `joined` into one task, or 0.
+    Pasted { moved: usize, joined: usize },
     /// `yanked N task(s)`: lines on the clipboard.
     Yanked,
 }
@@ -336,14 +337,19 @@ impl Count {
             return Some((n, Self::Yanked));
         }
         if let Some(n) = alone("moved ") {
-            return Some((n, Self::Pasted { moved: n }));
+            return Some((
+                n,
+                Self::Pasted {
+                    moved: n,
+                    joined: 0,
+                },
+            ));
         }
         let (n, tail) = Self::lead(text.strip_prefix("pasted ")?)?;
+        let pasted = Self::pasted(n, tail);
         Some((
             n,
-            Self::Pasted {
-                moved: Self::moved(tail)?,
-            },
+            pasted.unwrap_or_else(|| panic!("unknown clause: {text:?}")),
         ))
     }
 
@@ -362,14 +368,23 @@ impl Count {
         }
     }
 
-    /// How many tasks a paste moved, as the words `tail` after its count
-    /// say: none or ` (M tasks moved)`.
-    fn moved(tail: &str) -> Option<usize> {
+    /// What a paste of `n` tasks did, as the words `tail` after its count
+    /// say: none, ` (M tasks moved)` or ` (joined from K lines)`.
+    fn pasted(n: usize, tail: &str) -> Option<Self> {
         if tail.is_empty() {
-            return Some(0);
+            return Some(Self::Pasted {
+                moved: 0,
+                joined: 0,
+            });
         }
         let t = tail.strip_prefix(" (")?.strip_suffix(')')?;
-        let (m, rest) = Self::lead(t)?;
-        (rest == " moved").then_some(m)
+        if let Some(k) = t.strip_prefix("joined from ") {
+            let joined = k.strip_suffix(" lines")?.parse().ok()?;
+            return (n == 1 && joined > 1)
+                .then_some(Self::Pasted { moved: 0, joined });
+        }
+        let (moved, rest) = Self::lead(t)?;
+        (rest == " moved" && (1..n).contains(&moved))
+            .then_some(Self::Pasted { moved, joined: 0 })
     }
 }

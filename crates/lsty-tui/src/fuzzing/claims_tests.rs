@@ -15,6 +15,7 @@ use crate::{
         waits::{blocked_at, closes},
     },
     history::Again,
+    msg::Cmd,
     test_util::{Board, keys},
 };
 
@@ -238,6 +239,19 @@ fn a_task_back_from_the_done_file_is_open() {
     }
 }
 
+/// A paste's count reads its tail into its own value.
+fn pastes_are_read() {
+    let pasted = |s| Message::of(s).clauses.swap_remove(0).kind;
+    let count =
+        |n, moved, joined| Kind::Count(n, Count::Pasted { moved, joined });
+    assert_eq!(
+        pasted("pasted 1 task (joined from 3 lines)"),
+        count(1, 0, 3)
+    );
+    assert_eq!(pasted("pasted 3 tasks (2 tasks moved)"), count(3, 2, 0));
+    assert_eq!(pasted("moved 2 tasks"), count(2, 2, 0));
+}
+
 /// A dependent stopped is its line without the claim tags, and its clause
 /// names the owner of the line when it was started, none when it was not.
 #[test]
@@ -272,12 +286,18 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
         "archived to a.txt",
         "archived to done.txt zz",
         "2 stopped: waits for 1 (was claimed by a",
+        // a paste says each tail only where it can hold
+        "pasted 1 task (1 task moved)",
+        "pasted 2 tasks (2 tasks moved)",
+        "pasted 2 tasks (joined from 2 lines)",
+        "pasted 1 task (joined from 1 lines)",
     ];
     assert!(twins.is_err());
     assert!(
         said.into_iter()
             .all(|s| catch_unwind(|| Message::of(s)).is_err())
     );
+    pastes_are_read();
     // A task no row shows is named by a line no row of the list read stands
     // on, whichever of the lines another writer's copy of the row went to: a
     // line of a twin is a row too. A row is its line of the list read.
@@ -1064,12 +1084,18 @@ fn kept_cycles_are_read(files: &impl Fn(&[u8]) -> Files) {
 
 /// A prompt counts the lines it changed, left and moved, exactly (a line
 /// whose text changed did not move), of the two it acted on; a yank counts
-/// the lines on the clipboard.
+/// the lines on the clipboard, and a paste that joined another program's
+/// lines into one task says how many (its undo says it again), one of what
+/// the list copied never.
 fn a_prompt_a_move_and_a_yank_count_what_they_did() {
     let rows = HashMap::new();
-    let board = Board::default();
-    board.set("A\nB\n");
-    let counts = [
+    let (board, copied) = (Board::default(), Board::default());
+    board.set("A\r\nB\n");
+    // The list writes what it copies, and the terminal takes it.
+    let yank = b"A\nB".to_vec();
+    copied.write(&yank).unwrap_or_else(|e| panic!("{e}"));
+    copied.take(&[Cmd::Copy(yank)]);
+    let counts: &[(_, &[u8], _)] = &[
         ("1 task changed; 1 task unchanged", b"X\nB", true),
         ("2 tasks changed", b"X\nY", true),
         ("2 tasks unchanged", b"X\nY", false),
@@ -1080,15 +1106,32 @@ fn a_prompt_a_move_and_a_yank_count_what_they_did() {
         ("yanked 2 tasks", b"A\nB", true),
         ("yanked 1 task", b"A\nB", false),
         ("yanked 3 tasks", b"A\nB", false),
+        ("pasted 1 task (joined from 2 lines)", b"A\nB\nA B", true),
+        ("pasted 1 task (joined from 3 lines)", b"A\nB\nA B", false),
+        ("pasted 1 task", b"A\nB\nA B", false),
+    ];
+    let pasted: &[(_, &[u8], _)] = &[
+        ("pasted 2 tasks", b"A\nB\nA\nB", true),
+        ("pasted 1 task (joined from 2 lines)", b"A\nB\nA B", false),
     ];
     let before = [b"A\nB".to_vec(), Vec::new()];
-    for (said, after, holds) in counts {
-        let mut press = press(&rows, &[(0, 0), (0, 1)]);
-        press.said = Message::of(said);
-        let after = [after.to_vec(), Vec::new()];
-        press.files = [&before, &after];
-        let held = || counts_held(&press, None, &board);
-        let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
-        assert_eq!(held, holds, "{said} on {after:?}");
+    let boards = [&board, &copied];
+    for (board, counts) in boards.into_iter().zip([counts, pasted]) {
+        for &(said, after, holds) in counts {
+            let mut press = press(&rows, &[(0, 0), (0, 1)]);
+            press.said = Message::of(said);
+            let after = [after.to_vec(), Vec::new()];
+            press.files = [&before, &after];
+            let held = || counts_held(&press, None, board);
+            let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+            assert_eq!(held, holds, "{said} on {after:?}");
+        }
     }
+    // An undo says again what the paste said, whatever the clipboard holds.
+    let mut press = press(&rows, &[(0, 0), (0, 1)]);
+    press.said = Message::of("undid: pasted 1 task (joined from 3 lines)");
+    press.aim = Some(Action::Undo);
+    let pasted = [b"A\nB\nA B".to_vec(), Vec::new()];
+    press.files = [&pasted, &before];
+    counts_held(&press, None, &board);
 }
