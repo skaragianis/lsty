@@ -11,8 +11,8 @@ use lsty_core::dates::Date;
 use super::*;
 use crate::{
     fuzzing::{
-        At, Link, Said, Side, held_as, line_named, named_places, shown,
-        waits::blocked_at,
+        At, Link, Said, Side, line_named, named_places, shown,
+        waits::{blocked_at, closes},
     },
     history::Again,
     test_util::{Board, keys},
@@ -232,7 +232,8 @@ fn a_task_back_from_the_done_file_is_open() {
         assert_eq!((&m.from, &m.to), (&from, &to), "{note}");
         assert!(!m.shifts(&from), "{note}");
         let (was, now) = (Some(was.as_bytes()), Some(now.as_bytes()));
-        let held = held_as(m.via == Via::Reopened, undo, was, now);
+        let held =
+            crate::fuzzing::held_as(m.via == Via::Reopened, undo, was, now);
         assert_eq!(held, want, "{note}: {was:?} -> {now:?}");
     }
 }
@@ -952,6 +953,11 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
             changed,
         ],
     );
+    // A cycle that kept a `dep:` out is one clause, its `;` and all.
+    let kept = "moved 2 tasks; 1: dep:b would close a cycle; not restored; \
+                2 changed since; dep:p not restored";
+    let kept_one = (Said::Already, None);
+    says(kept, &[changed, kept_one, (left, Some("p")), changed]);
     assert!(
         said_held(Said::Already, false, false)
             && !said_held(Said::Already, true, false)
@@ -1038,6 +1044,22 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     assert_eq!(missing("moved 1 task; dep:p not restored", b"H +r"), 1);
     assert_eq!(missing(told, b"H +r"), 0);
     assert_eq!(missing("moved 1 task; a dependent of b is gone", b"A"), 0);
+    let cycle = "moved 1 task; id:h: dep:b would close a cycle; not restored";
+    assert_eq!(missing(cycle, b"H +r"), 0);
+    kept_cycles_are_read(files);
+}
+
+/// A dependent a paste kept out as a cycle holds when a path of `dep:`
+/// leads from the id back to the dependent, done lines too, and the
+/// dependent has no `dep:` on it.
+fn kept_cycles_are_read(files: &impl Fn(&[u8]) -> Files) {
+    let closes = |todo: &[u8]| {
+        let files = files(todo);
+        catch_unwind(|| closes(&files, (0, 0), "b", "")).is_ok()
+    };
+    assert!(closes(b"H id:h\nB id:b dep:c\nx C id:c dep:h"));
+    assert!(!closes(b"H id:h\nB id:b dep:c\nC id:c"));
+    assert!(!closes(b"H id:h dep:b\nB id:b dep:h"));
 }
 
 /// A prompt counts the lines it changed, left and moved, exactly (a line
