@@ -396,6 +396,19 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "named: a twin only in the done file is spelled done:N",
+        todo: "A\n",
+        done: Some("x 2026-09-01 B id:k\nx 2026-09-02 C id:k\n"),
+        op: Op::ArchiveNamed,
+        refs: "id:k",
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines",
+            "use lsty id done:1 --expect 'B' to give one a new id",
+        )),
+        ..BASE
+    },
+    Case {
         name: "dependent kept",
         todo: "A id:a\nx 2026-09-28 B dep:a\n",
         want_todo: "A id:a\n",

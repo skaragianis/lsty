@@ -5,7 +5,7 @@ use crate::{
     errs::{
         Code, Error, Field, Msg, Result, Source, lossy, quote, squash_bytes,
     },
-    list::{Snapshot, Task},
+    list::{Snapshot, Task, expect_arg},
     query::contains,
 };
 
@@ -14,12 +14,11 @@ use crate::{
 /// works. None when the target names no task.
 pub fn id_hint(snap: &Snapshot, target: &Target, verb: &str) -> Option<Msg> {
     let task = resolve(snap, target).ok()?;
-    let text = lossy(&squash_bytes(&snap.line(task).text()));
-    let expect = text.replace('\'', "'\\''");
+    let expect = expect_arg(snap, task);
     Some(
         Msg::from("use id: \u{2014} ")
             .lsty()
-            .then(format!("{verb} {} --expect '{expect}'", target.handle())),
+            .then(format!("{verb} {} {expect}", target.handle())),
     )
 }
 
