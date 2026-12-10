@@ -18,7 +18,11 @@ use super::{
     },
     with_id,
 };
-use crate::{messages::name_of, press::Command};
+use crate::{
+    messages::name_of,
+    model::Model,
+    press::{Command, repeats_over},
+};
 
 /// What a line holds of a claim, as the core reads it: whether it is done,
 /// has `started:`, and who its first `owner:` names, if anyone. A deleted
@@ -206,6 +210,27 @@ impl<'a> Reopen<'a> {
     }
 }
 
+/// The count `action` runs with: the one typed, or for `.` what the action it
+/// repeats runs over.
+pub(super) fn count(model: &Model, action: Option<Action>) -> usize {
+    let again = model
+        .again
+        .as_ref()
+        .filter(|_| action == Some(Action::Repeat));
+    let typed = model.typed_count();
+    again.map_or(typed, |a| repeats_over(a, typed))
+}
+
+/// How a message names the one done task the key acts on, as the list shows
+/// it, over the rows of the `count` the key runs with.
+pub(super) fn closed(model: &Model, count: usize) -> Option<String> {
+    let [row] = model.rows_of(count) else {
+        return None;
+    };
+    let line = model.snap.line(model.snap.at(row.source, row.nr)?);
+    line.is_done().then(|| name_of(line))
+}
+
 /// Each clause that echoes a line holds of it: an edit, the line as
 /// written; an echo, what [`echo_held`] reads. The line is the one its task
 /// has after the key, or for an undo, which put back the lines before the
@@ -243,7 +268,7 @@ pub(super) fn echoes_held(press: &Press<'_>, files: [&Files; 2], now: &Rows) {
                 echo_held(echo, [&line, &was], undo, kept)
             }
             (None, Kind::Closed(words)) => {
-                done_lines(files[0]).any(|l| name_of(&l) == *words)
+                press.closed.as_ref() == Some(words)
             }
             _ => continue,
         };

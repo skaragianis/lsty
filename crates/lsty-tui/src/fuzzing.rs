@@ -320,7 +320,9 @@ impl Side {
         // of the sticky tasks: a message names the rows left after them.
         let at = last_stroke(key).unwrap_or(0);
         keys(&mut self.model, &key[..at]);
-        let was = shown(&self.model);
+        let count = claims::count(&self.model, asked.map(|(a, _)| a));
+        let (was, closed) =
+            (shown(&self.model), claims::closed(&self.model, count));
         self.board.take(&keys(&mut self.model, &key[at..]));
         screen(&self.model, self.model.width, self.model.height);
         let m = &self.model;
@@ -331,6 +333,7 @@ impl Side {
         let press = Press {
             said: Message::of(said.unwrap_or_default()),
             was: &was,
+            closed,
             seen: &seen,
             way,
             cut: aim == Some(Action::Delete),
@@ -392,10 +395,7 @@ impl Side {
         if lost || !writes_line(m.aimed(action)) {
             return Vec::new();
         }
-        let again = m.again.as_ref().filter(|_| action == Action::Repeat);
-        let typed = m.typed_count();
-        let count = again.map_or(typed, |a| repeats_over(a, typed));
-        let rows = m.rows_of(count).iter();
+        let rows = m.rows_of(claims::count(m, Some(action))).iter();
         rows.flat_map(|r| {
             let at = (usize::from(r.source == Source::Done), r.nr.index());
             self.follow(at)
@@ -856,6 +856,9 @@ struct Press<'a> {
     said: Message,
     /// The places of the rows before the key.
     was: &'a Rows,
+    /// How a message names the done task the key acts on, as the list
+    /// showed it before the key.
+    closed: Option<String>,
     /// The lines the key acts on.
     seen: &'a [(usize, usize)],
     /// Undo or redo, when the key is one.
