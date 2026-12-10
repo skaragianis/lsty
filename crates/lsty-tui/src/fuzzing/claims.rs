@@ -11,7 +11,7 @@ use lsty_core::{
     errs::{Source, lossy},
     keys::Action,
     ops::Pass,
-    todotxt::{Kind as Token, Line, TokenView, is_claim_key},
+    todotxt::{Kind as Token, Line, TokenView, is_claim_key, one_line, trim},
 };
 
 use super::{
@@ -306,23 +306,31 @@ fn echo_held(
 
 /// Each count a message says is the number it counts. A yank counts the
 /// lines it put on the clipboard (`board`); a paste the lines it added, one
-/// a task, but a task it moved adds one only when it was cut. For a key
-/// that is no undo or redo (those say again what their key said), see
-/// [`tasks_held`].
+/// a task, but a task it moved adds one only when it was cut, and when the
+/// clipboard holds another program's text, not what the list last copied,
+/// the lines it joined into one task when more than one
+/// ([`joined_from`]), which an undo or a redo says again whatever the
+/// clipboard holds since. For a key that is no undo or redo (those say
+/// again what their key said), see [`tasks_held`].
 pub(super) fn counts_held(
     press: &Press<'_>,
     runs: Option<Command>,
-    board: &impl Pasteboard,
+    board: &Board,
 ) {
     let files = press.files;
     let undo = press.aim == Some(Action::Undo);
     let lines = |f: &Files| f.iter().map(|t| non_empty(t)).sum::<usize>();
     let [then, now] = [undo, !undo].map(|f| lines(files[usize::from(f)]));
+    let text = board.read().unwrap_or_default();
+    let from = joined_from(&text);
+    let foreign = board.written().last() != Some(&text);
+    let joins = if foreign && from > 1 { from } else { 0 };
     for (c, n, count) in counts(press) {
         let held = match count {
-            Count::Yanked => n == non_empty(&board.read().unwrap_or_default()),
-            Count::Pasted { moved } => {
+            Count::Yanked => n == non_empty(&text),
+            Count::Pasted { moved, joined } => {
                 (then + n - moved..=then + n).contains(&now)
+                    && (*joined == joins || press.history())
             }
             Count::Did(_)
             | Count::Changed(_)
@@ -1011,6 +1019,12 @@ fn archived(
     };
     let [then, now] = files;
     count(now, false).saturating_sub(count(then, false)) + count(now, true)
+}
+
+/// The lines of the clipboard `text` a paste joins into one task: one past
+/// each line break of it trimmed ([`one_line`]).
+fn joined_from(text: &[u8]) -> usize {
+    1 + one_line(&String::from_utf8_lossy(trim(text))).1
 }
 
 /// The lines of `text` that are not empty.
