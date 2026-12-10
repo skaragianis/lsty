@@ -227,8 +227,8 @@ pub(super) fn closed(model: &Model, action: Option<Action>) -> Option<String> {
 /// moved is not where the list showed it): one the key archived among
 /// those of done.txt after the key, one more than before, a closed task a
 /// key refused among those before.
-pub(super) fn echoes_held(press: &Press<'_>, files: [&Files; 2], now: &Rows) {
-    let undo = press.aim == Some(Action::Undo);
+pub(super) fn echoes_held(press: &Press<'_>, now: &Rows) {
+    let (files, undo) = (press.files, press.aim == Some(Action::Undo));
     for c in &press.said.clauses {
         // The line of the task and the line at its place on the other side
         // of the key, and whether it is a line of done.txt.
@@ -313,10 +313,10 @@ fn echo_held(
 /// [`tasks_held`].
 pub(super) fn counts_held(
     press: &Press<'_>,
-    files: [&Files; 2],
     runs: Option<Command>,
     board: &impl Pasteboard,
 ) {
+    let files = press.files;
     let undo = press.aim == Some(Action::Undo);
     let lines = |f: &Files| f.iter().map(|t| non_empty(t)).sum::<usize>();
     let [then, now] = [undo, !undo].map(|f| lines(files[usize::from(f)]));

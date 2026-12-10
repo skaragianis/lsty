@@ -18,13 +18,15 @@ mod claims;
 mod colon;
 mod said;
 mod twins;
+mod waits;
 
 use behind::{followed, rewrites, rewriting};
 use claims::{
     Claim, Clip, Held, Reopen, back_to, claim_cut, clip_held, echoes_held,
     heads, said_held, said_of_lines, touched,
 };
-use said::{Clause, Kind, Link, Message, Name, Of, Said, Via, Waits};
+use said::{Clause, Kind, Link, Message, Name, Of, Said, Via};
+use waits::{blocked, cycle_in, waits_on};
 
 pub use crate::field::fuzz::field_property;
 use crate::{
@@ -32,6 +34,7 @@ use crate::{
     hints::dim,
     history::Again,
     insert::Draft,
+    line::LineKind,
     messages::{self, Tone},
     model::{Lost, Model},
     msg::Msg,
@@ -101,10 +104,10 @@ cycle_priority = [\"gp\", \"+\"]\ncycle_priority_back = [\"gP\", \"-\"]\n\
 [visual]\nstop = [\"<F9>\"]\n\
 cycle_priority = [\"gp\", \"+\"]\ncycle_priority_back = [\"gP\", \"-\"]\n";
 
-/// The keys pressed: a key, and what is typed after it. A step byte picks
-/// one by its remainder of the length, which the type fixes: the saved
-/// seeds depend on it, so an entry is never added or moved here. Another key
-/// takes a byte of its own, as `DUE` and `UNOWN` do.
+/// The keys pressed: a key, and what is typed after it, then `<CR>`. A step
+/// byte picks one by its remainder of the length, which the type fixes: the
+/// saved seeds depend on it, so an entry is never added or moved here.
+/// Another key takes a byte of its own, as `DUE` and `UNOWN` do.
 const KEYS: [(&str, &str); 38] = [
     ("x", ""),
     ("t", ""),
@@ -136,14 +139,14 @@ const KEYS: [(&str, &str); 38] = [
     ("3", ""),
     ("s", ""),
     ("gc", ""),
-    ("/", "A<CR>"),
-    ("/", "zzz<CR>"),
+    ("/", "A"),
+    ("/", "zzz"),
     ("<C-w>2", ""),
     ("<C-w>3", ""),
     ("<C-w>1", ""),
     DATED,
     TAGGED,
-    ("a", "Z<CR>"),
+    ("a", "Z"),
 ];
 
 /// The keys pressed on a list whose file changed behind its back; fixed
@@ -166,6 +169,15 @@ const UNOWN: u8 = 0xED;
 /// `N added: x`, with no id. No seed holds it, so the seeds keep their keys.
 const BARE: u8 = 0xE8;
 
+/// The step byte that hides blocked tasks and shows archived ones, by
+/// `:set`. No other seed holds it, so the others keep their keys.
+const HIDE: u8 = 0xB4;
+
+/// The step bytes that start the task under the cursor by typing its
+/// `started:`, into the field of `a`, then into the prompt of `gt`. No
+/// other seed holds them, so the others keep their keys.
+const STARTS: std::ops::RangeInclusive<u8> = 0xB5..=0xB6;
+
 /// The step byte for the clock reaching a minute, whatever has the keys.
 /// It and `DAY` are none of the bytes the other seeds hold.
 const MINUTE: u8 = 0xB0;
@@ -184,11 +196,15 @@ const OPENER: u8 = 0xB3;
 const OPENERS: [(&str, &str); 3] = [DATED, TAGGED, UNOWNED];
 
 /// The keys of `KEYS` that open a prompt, each with the text that fills it.
-const DATED: (&str, &str) = ("gd", "2030-01-01<CR>");
-const TAGGED: (&str, &str) = ("gt", "k:v<CR>");
+const DATED: (&str, &str) = ("gd", "2030-01-01");
+const TAGGED: (&str, &str) = ("gt", "k:v");
+
+/// What `STARTS` types into the field of `a`; the prompt of `gt` takes it
+/// without its space.
+const START: &str = " started:2026-09-29T0900Z";
 
 /// `UNOWN`'s key, with the text that fills its prompt.
-const UNOWNED: (&str, &str) = ("gT", "owner:agent2<CR>");
+const UNOWNED: (&str, &str) = ("gT", "owner:agent2");
 
 /// A line no file has: what a prompt that may write on none is given.
 const NOWHERE: (usize, usize) = (usize::MAX, usize::MAX);
@@ -204,7 +220,7 @@ struct Side {
     model: Model,
     /// Where each line of the file another writer changed went, while the
     /// list has not read it: none when it changed, went or got a twin. None
-    /// once `behind` has checked the key, whether or not the list read.
+    /// once the key left it unread, and once `behind` has checked the key.
     moved: Option<Vec<Vec<usize>>>,
     /// While the field a key opened is open, the lines that key was to
     /// write on.
@@ -299,6 +315,20 @@ impl Side {
         }
     }
 
+    /// The list shown, while it has not read the files on disk: the key
+    /// left them as they were (`files`, before and after it). The checks
+    /// then read the lines of the list, which follow nowhere.
+    fn unread(&mut self, files: [&Files; 2], name: &str) -> Option<Files> {
+        let read = self.read();
+        assert!(read || files[0] == files[1], "wrote, list unread: {name}");
+        if read {
+            return None;
+        }
+        self.moved = None;
+        let snap = &self.model.snap;
+        Some([snap.todo().to_bytes(), snap.done().to_bytes()])
+    }
+
     /// Whether the list holds the todo file as it is on disk.
     fn read(&self) -> bool {
         self.model.snap.todo().to_bytes() == self.files()[0]
@@ -336,11 +366,9 @@ impl Side {
         let writes = asked.is_some_and(|(a, _)| self.commits(a));
         let aim = asked.map(|(a, _)| self.model.aimed(a));
         let runs = self.runs(asked);
-        let history = matches!(aim, Some(Action::Undo | Action::Redo));
         let moves =
             matches!(aim, Some(Action::MoveTaskDown | Action::MoveTaskUp));
-        let rows = self.rows(key);
-        let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
+        let (rows, colon) = (self.rows(key), self.on_colon());
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let before = self.kept();
         let day = self.model.day_behind().is_some();
@@ -348,35 +376,39 @@ impl Side {
         // of the sticky tasks: a message names the rows left after them.
         let at = last_stroke(key).unwrap_or(0);
         keys(&mut self.model, &key[..at]);
-        let action = asked.map(|(a, _)| a);
         let (was, listed) = (shown(&self.model), files_read(&self.model));
-        let closed = claims::closed(&self.model, action);
+        let closed = claims::closed(&self.model, asked.map(|(a, _)| a));
         self.board.take(&keys(&mut self.model, &key[at..]));
         screen(&self.model, self.model.width, self.model.height);
-        self.open(&seen);
-        let (m, wrote) = (&self.model, self.files());
-        let said = m.message.text();
+        self.open(&rows);
+        let said = self.model.message.text();
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
+        let said = Message::of(said.unwrap_or_default());
+        let wrote = self.files();
+        let unread = self.unread([&before.0, &wrote], &name);
+        let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
         let press = Press {
-            said: Message::of(said.unwrap_or_default()),
+            said,
             was: &was,
             listed: &listed,
             closed,
             rows: &rows,
             seen: &seen,
             aim,
+            colon,
+            selected: self.model.visual.is_some(),
             today: self.model.today().date,
             name: &name,
+            files: unread.as_ref().map_or([&before.0, &wrote], |l| [l, l]),
         };
-        let (written, now) = (self.named(&press, &before.0), shown(m));
+        let (written, now) =
+            (self.named(&press, &before.0), shown(&self.model));
         let finished = self.finished(&press, &before.0, &now);
         let seen = [&seen, &finished[..]].concat();
-        self.told(&press, [&before.0, &wrote], &now, runs);
-        archived_as(&now, &press, (&before.0, &wrote), &seen);
-        assert!(
-            history || kept_lines(&before.0, &wrote, &seen, &written, !moves),
-            "wrote on lines not seen: {name}"
-        );
+        self.told(&press, &now, runs);
+        archived_as(&now, &press, &seen);
+        let kept = || kept_lines(&before.0, &wrote, &seen, &written, !moves);
+        assert!(press.history() || kept(), "wrote on lines not seen: {name}");
         match asked {
             Some((_, answer)) if dim(answer) => {
                 let kept = self.dim_kept(&before, sticky, day);
@@ -395,25 +427,19 @@ impl Side {
             clip_held(take(&mut self.clip), &press, files, &self.board);
     }
 
-    /// The message of `press` holds of the `files` before and after it, of
+    /// The message of `press` holds of its files before and after it, of
     /// the rows shown `now` and of the command it `runs`, and its step
     /// follows the undo and redo stacks.
-    fn told(
-        &mut self,
-        press: &Press<'_>,
-        files: [&Files; 2],
-        now: &Rows,
-        runs: Option<Command>,
-    ) {
-        echoes_held(press, files, now);
+    fn told(&mut self, press: &Press<'_>, now: &Rows, runs: Option<Command>) {
+        echoes_held(press, now);
         // a twin's switch is read off the switches alone: no filter asks
         assert!(self.model.scope().asked.is_empty(), "asked: {}", press.name);
-        twins::held(press, files[1], now, self.model.shows);
-        claims::counts_held(press, files, runs, &self.board);
+        twins::held(press, now, self.model.shows);
+        claims::counts_held(press, runs, &self.board);
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
         self.steps
-            .follow(press, stacks, || heads(press, now, files));
+            .follow(press, stacks, || heads(press, now, press.files));
     }
 
     /// The command a key the hint `asked` of runs; for `.`, what it repeats.
@@ -534,9 +560,15 @@ impl Side {
         // A moved task is the same line at the row it moved to.
         let wrote = self.files();
         self.moved(press, (before, &wrote), &now);
-        let stops: Vec<_> = said.waits().collect();
-        for (task, w) in &stops {
-            waits_on(&wrote, &now, name, (task, w));
+        for c in &said.clauses {
+            match (&c.name, &c.kind) {
+                (Some(t), Kind::Waits(n, l)) => {
+                    waits_on(press, &now, (t, n, l));
+                }
+                (Some(t), Kind::Blocked(by)) => blocked(press, &now, t, by),
+                (_, Kind::Cycle(path)) => cycle_in(press, &now, path),
+                _ => {}
+            }
         }
         if said.undone {
             return Vec::new();
@@ -549,13 +581,17 @@ impl Side {
             earlier.iter().all(|n| self.acted_on(press, before, n)),
             "named a row the key did not act on: {name}"
         );
+        let at = |n| line_named(n, &now, press.files[1], name);
         let all = said.named(Of::Dependents).chain(said.named(Of::Relinked));
-        let all = all.map(|n| (line_named(n, &now, &wrote, name), Same::Deps));
+        let all = all.map(|n| (at(n), Same::Deps));
         // A dependent stopped, named by its place now, loses its claim.
-        let cut = stops.into_iter().filter(|(_, w)| w.link == Link::Stopped);
-        let cut = cut.map(|(task, w)| {
-            let holder = w.holder.clone();
-            (line_named(task, &now, &wrote, name), Same::Cut(holder))
+        let cut = said.clauses.iter().filter_map(|c| {
+            let (Some(task), Kind::Waits(_, Link::Stopped(holder))) =
+                (&c.name, &c.kind)
+            else {
+                return None;
+            };
+            Some((at(task), Same::Cut(holder.clone())))
         });
         all.chain(cut).collect()
     }
@@ -662,7 +698,7 @@ impl Side {
             "moved, but wrote nothing: {}",
             press.name
         );
-        self.claims_held(press, (before, &after), &now, body);
+        self.claims_held(press, &now, body);
         let read = self.read();
         let undo = press.aim == Some(Action::Undo);
         for (n, c, at) in named_places(body, undo) {
@@ -733,13 +769,8 @@ impl Side {
     /// by its row before the key (the line it stood on, followed), any other
     /// by its row now; a task no row shows is named by its line (`line N`).
     /// `now yours` follows a note of a claim and nothing else.
-    fn claims_held(
-        &self,
-        press: &Press<'_>,
-        files: (&Files, &Files),
-        now: &Rows,
-        body: &Message,
-    ) {
+    fn claims_held(&self, press: &Press<'_>, now: &Rows, body: &Message) {
+        let files = (press.files[0], press.files[1]);
         let mut notes = body.clauses.iter().peekable();
         while let Some(clause) = notes.next() {
             let (name, kind) = (press.name, &clause.kind);
@@ -875,6 +906,12 @@ impl Side {
         matches!(self.model.keys_to(), Keys::Field | Keys::Line)
     }
 
+    /// Whether the `:` line has the keys, not a prompt or the search.
+    fn on_colon(&self) -> bool {
+        let kind = self.model.line.as_ref().map(|l| &l.kind);
+        matches!(kind, Some(LineKind::Command))
+    }
+
     /// What a dim key kept, less what the timer or the day changes. `before`
     /// is what it kept before the key, `sticky` whether a row was sticky
     /// then, and `day` whether the key was the first of a new day.
@@ -935,9 +972,18 @@ struct Press<'a> {
     seen: &'a [(usize, usize)],
     /// What the key does; for `.`, what it repeats.
     aim: Option<Action>,
+    /// Whether the key was typed into the `:` line.
+    colon: bool,
+    /// Whether a selection is on as the message is said: its hint then
+    /// names no task.
+    selected: bool,
     /// The day the key ran on.
     today: lsty_core::dates::Date,
     name: &'a str,
+    /// The files whose lines a message names, before and after the key; the
+    /// list shown, on both sides, when it has not read them (the key wrote
+    /// nothing). `kept_lines`, `named` and `moved` read the files on disk.
+    files: [&'a Files; 2],
 }
 
 impl Press<'_> {
@@ -1174,27 +1220,6 @@ fn held_as(
     text(&then) == text(&now) && done(&then) != back && done(&now) == back
 }
 
-/// A task a clause says waits for others has a `dep:` on each of them on its
-/// line after the write, one it says no longer waits has none; they are named
-/// by a row of the list shown now or by their `id:`.
-fn waits_on(wrote: &Files, now: &Rows, name: &str, said: (&Name, &Waits)) {
-    let (task, said) = said;
-    let id = |w: &Name| {
-        if let Name::Id(id) = w {
-            return Some(id.as_bytes().to_vec());
-        }
-        line_at(wrote, line_named(w, now, wrote, name))
-            .and_then(|l| Line::parse(l).tags().id.map(<[u8]>::to_vec))
-    };
-    let at = line_named(task, now, wrote, name);
-    let line = Line::parse(line_at(wrote, at).unwrap_or_default());
-    let deps = line.tags().deps;
-    for w in &said.names {
-        let dep = id(w).is_some_and(|id| deps.contains(&&id[..]));
-        assert_eq!(dep, said.link != Link::No, "{w:?} and {at:?}: {name}");
-    }
-}
-
 /// The place of each row of a list: its file and its line.
 type Rows = HashMap<usize, (usize, usize)>;
 
@@ -1237,17 +1262,13 @@ impl At {
 /// its `id:`) is on a line of the done file the key wrote on: one not as it
 /// was in `files` (before, after), or a line `seen` (a finished move may
 /// write the same bytes over its copy).
-fn archived_as(
-    now: &Rows,
-    press: &Press<'_>,
-    files: (&Files, &Files),
-    seen: &[(usize, usize)],
-) {
-    let wrote_on = |at| touched(files.0, files.1, at) || seen.contains(&at);
+fn archived_as(now: &Rows, press: &Press<'_>, seen: &[(usize, usize)]) {
+    let files = press.files;
+    let wrote_on = |at| touched(files[0], files[1], at) || seen.contains(&at);
     let said = press.name;
     for name in press.said.named(Of::ArchivedTo) {
         assert!(!matches!(name, Name::Id(_)), "archived as {name:?}: {said}");
-        let at = line_named(name, now, files.1, said);
+        let at = line_named(name, now, files[1], said);
         assert!(
             at.0 == 1 && wrote_on(at),
             "{at:?} is not the line the key archived to: {said}"
@@ -1431,8 +1452,11 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
         UNOWN => UNOWNED,
         BARE => {
             side.model.deps.config.include_creation = false;
-            ("o", "x<CR>")
+            ("o", "x")
         }
+        HIDE => (":", "set hidden_tasks=later,blocked"),
+        _ if STARTS.contains(&op) => [("a", START), ("gt", &START[1..])]
+            [usize::from(op - STARTS.start())],
         _ => KEYS[usize::from(op) % KEYS.len()],
     };
     trail.push(key.to_owned());
@@ -1441,33 +1465,45 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
     side.model.deps.config.include_creation = creation;
 }
 
-/// Checks that the prompt `then` filled wrote each line it was to write on
-/// that it changes, from the files `before` it.
-fn wrote_each(side: &Side, then: &str, before: &Files, trail: &[String]) {
-    let after = side.files();
-    for &at in &side.opened {
+/// Checks that the prompt of `kind` filled with `word` wrote each line it
+/// was to write on (`opened`) that it changes, from the files `before` it to
+/// those `after`; a start of tasks one of which waits for an open task is
+/// refused, and writes none.
+fn wrote_each(
+    (kind, word): (PromptKind, &str),
+    opened: &[(usize, usize)],
+    [before, after]: [&Files; 2],
+    trail: &[String],
+) {
+    let blocked = |at: &_| waits::blocked_at(before, *at);
+    let refused = word.starts_with("started:") && opened.iter().any(blocked);
+    for &at in opened {
         let was = line_at(before, at).unwrap_or_default();
-        let left = !changes(then, was) || line_at(&after, at) != Some(was);
-        assert!(left, "{then} left {at:?} as it was: {trail:?}");
+        let wrote = line_at(after, at) != Some(was);
+        let held = if refused {
+            !wrote
+        } else {
+            wrote || !changes(kind, word, was)
+        };
+        assert!(held, "{word} on {at:?} wrote {wrote}: {trail:?}");
     }
 }
 
-/// Whether the prompt that `then` fills changes `line`: a due date on a
-/// task not done, a tag on a line without it, an `owner:` taken off one
+/// Whether the prompt of `kind` filled with `word` changes `line`: a due
+/// date on a task not done, a tag on a line without it, a tag taken off one
 /// with it; none on a bare `x`, which a word after would mark done.
-fn changes(then: &str, line: &[u8]) -> bool {
+fn changes(kind: PromptKind, word: &str, line: &[u8]) -> bool {
     if line == b"x" {
         return false;
     }
     let has =
         |word: &str| line.split(|b| *b == b' ').any(|w| w == word.as_bytes());
-    let word = then.trim_end_matches("<CR>");
-    match then {
-        _ if then == DATED.1 => {
+    match kind {
+        PromptKind::SetDue => {
             !has(&format!("due:{word}")) && !line.starts_with(b"x ")
         }
-        _ if then == UNOWNED.1 => has(word),
-        _ => !has(word),
+        PromptKind::RemoveTag => has(word),
+        PromptKind::AddTag => !has(word),
     }
 }
 
@@ -1483,16 +1519,16 @@ fn fill(
     refuses: Option<(bool, bool)>,
     trail: &mut Vec<String>,
 ) {
-    let text = then.strip_suffix("<CR>").filter(|_| side.typing());
-    if let Some(text) = text {
-        trail.push(format!("{text}<CR>"));
-        keys(&mut side.model, text);
+    if !then.is_empty() && side.typing() {
+        trail.push(format!("{then}<CR>"));
+        keys(&mut side.model, then);
         // A field that adds a task writes none of `opened`.
-        let prompt = side.model.prompt().is_some();
-        let before = side.files();
+        let kind = side.model.prompt().map(|p| p.kind);
+        let (before, opened) = (side.files(), side.opened.clone());
         commit(side, refuses, trail);
-        if prompt {
-            wrote_each(side, then, &before, trail);
+        if let Some(kind) = kind {
+            let files = [&before, &side.files()];
+            wrote_each((kind, then), &opened, files, trail);
         }
     }
     if !side.typing() {

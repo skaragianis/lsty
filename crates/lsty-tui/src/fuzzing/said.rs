@@ -1,6 +1,8 @@
 //! What a message says: its clauses, each read once into what it says of the
 //! tasks it names.
 
+use std::iter;
+
 use lsty_core::{config::Hidden, ops::Pass};
 
 use crate::{
@@ -55,11 +57,12 @@ impl Name {
         Self::lead(text).is_some_and(|(_, rest)| rest.is_empty())
     }
 
-    /// The name `text` starts with; a text that names no task fails.
+    /// The name `text` is; a text that is no name fails.
     fn first(text: &str) -> Self {
-        Self::lead(text)
-            .unwrap_or_else(|| panic!("{text:?} names no task"))
-            .0
+        match Self::lead(text) {
+            Some((name, "")) => name,
+            _ => panic!("{text:?} names no task"),
+        }
     }
 
     /// The tasks a list of names gives: `1, 3`.
@@ -180,45 +183,42 @@ pub(super) enum Note {
     TakenOver,
 }
 
-/// How a clause links its task to the tasks it names: it stopped waiting
-/// for them (and lost its claim), now waits for them, or no longer does.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Link {
-    Stopped,
-    Now,
-    No,
-}
-
-/// A clause that says a task waits for others or not: the tasks it names,
-/// how, and, for a stop, whose claim it ended when it says
-/// (`(was claimed by X)`).
+/// How a clause links its task to the tasks it names.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Waits {
-    pub(super) names: Vec<Name>,
-    pub(super) link: Link,
-    pub(super) holder: Option<String>,
+pub(super) enum Link {
+    /// `stopped: waits for 1, 3`: it lost its claim, whose when it says
+    /// (`(was claimed by X)`).
+    Stopped(Option<String>),
+    /// `now`, `already`, `no longer` or `does not` `wait(s) for 1, 3`:
+    /// whether its line has the `dep:` after the key, and had it before.
+    Waits { waits: bool, had: bool },
 }
 
-impl Waits {
-    /// The clause the words `rest` that follow a task make, if they say it.
-    fn of(rest: &str) -> Option<Self> {
+impl Link {
+    /// The tasks and the link the words `rest` that follow a task say.
+    fn of(rest: &str) -> Option<(Vec<Name>, Self)> {
+        if let Some(rest) = rest.strip_prefix(" stopped: waits for ") {
+            let (rest, holder) = match rest.split_once(" (was claimed by ") {
+                Some((rest, by)) => {
+                    let by = by.strip_suffix(')');
+                    (rest, Some(by.unwrap_or_else(|| panic!("{rest:?} (was"))))
+                }
+                None => (rest, None),
+            };
+            let holder = holder.map(str::to_owned);
+            return Some((Name::list(rest), Self::Stopped(holder)));
+        }
         let words = [
-            (" stopped: waits for ", Link::Stopped),
-            (" now waits for ", Link::Now),
-            (" no longer waits for ", Link::No),
+            (" now waits for ", true, false),
+            (" already waits for ", true, true),
+            (" no longer waits for ", false, true),
+            (" does not wait for ", false, false),
         ];
-        let (rest, link) = words
-            .iter()
-            .find_map(|(w, link)| Some((rest.strip_prefix(w)?, *link)))?;
-        let (waits, by) = match rest.split_once(" (was claimed by ") {
-            Some((waits, by)) => (waits, by.strip_suffix(')')),
-            None => (rest, None),
-        };
-        Some(Self {
-            names: Name::list(waits),
-            link,
-            holder: by.map(str::to_owned),
-        })
+        let (rest, waits, had) =
+            words.iter().find_map(|(w, waits, had)| {
+                Some((rest.strip_prefix(w)?, *waits, *had))
+            })?;
+        Some((Name::list(rest), Self::Waits { waits, had }))
     }
 }
 
@@ -238,9 +238,10 @@ pub(super) struct Twins {
 pub(super) enum Left {
     /// `, also on 2, 3`.
     Named(Vec<Name>),
-    /// Nothing: the line count and the step, or ` of todo.txt`, which only
-    /// tells.
-    Bare,
+    /// Nothing: the line count of the first file that has more than one,
+    /// and the step; or ` of todo.txt` (the file 0, or 1 for done.txt),
+    /// which only tells.
+    Bare(Option<usize>),
     /// `, none shown`: the switch that shows them, or none for `gc`.
     Hidden(Option<Hidden>),
 }
@@ -259,20 +260,23 @@ impl Twins {
         let hidden = (hint == "gc shows them")
             .then_some(None)
             .or_else(|| switch.map(|(what, _)| Some(*what)));
+        let step = hint.strip_prefix(":id ");
+        let step = step.and_then(|s| s.strip_suffix(" gives one a new id"));
         let left = match twins {
-            "" | " of todo.txt" | " of done.txt" => Some(Left::Bare),
             ", none shown" => hidden.map(Left::Hidden),
+            // any other hint is the `:id` step, or none
+            _ if !hint.is_empty() && step.is_none() => None,
+            "" => Some(Left::Bare(None)),
+            " of todo.txt" => Some(Left::Bare(Some(0))),
+            " of done.txt" => Some(Left::Bare(Some(1))),
             _ => twins
                 .strip_prefix(", also on ")
                 .map(|names| Left::Named(Name::list(names))),
         };
         let left =
             left.unwrap_or_else(|| panic!("unknown twin refusal: {rest:?}"));
-        Some(Self {
-            lines,
-            left,
-            step: hint.strip_prefix(":id ").map(Name::first),
-        })
+        let step = step.map(Name::first);
+        Some(Self { lines, left, step })
     }
 }
 
@@ -310,12 +314,18 @@ pub(super) enum Kind {
     Yours,
     /// Whose claim a reopened task is back to.
     Back(Back),
-    /// A task waits for others, or does not.
-    Waits(Waits),
+    /// A task waits for the tasks named, or does not.
+    Waits(Vec<Name>, Link),
     /// A task whose id another line holds: a key refused for it, or a
     /// warning.
     Twins(Twins),
     Moved(Move),
+    /// `1 → 2 → 1 would be a dependency cycle`: the tasks of the path, the
+    /// first again at the end.
+    Cycle(Vec<Name>),
+    /// `is blocked by` and the words after it: `1 (A), 3 (C)` and what
+    /// follows them.
+    Blocked(String),
     /// `4 reopened`.
     Reopened,
     /// `4 deleted`.
@@ -372,9 +382,10 @@ impl Kind {
             Some(Self::Names(of, Name::list(list)))
         } else if let Some(n) = after("finished an interrupted move of ") {
             Some(Self::Finished(Name::first(n)))
-        } else if let Some(to) = after("archived to ") {
-            let to = to.split_once(" as ");
-            let to = to.map_or_else(Vec::new, |(_, to)| Name::list(to));
+        } else if let Some(tail) = after("archived to done.txt") {
+            let to =
+                tail.strip_prefix(" as ").map_or_else(Vec::new, Name::list);
+            assert!(!to.is_empty() || tail.is_empty(), "archived to {tail:?}");
             Some(Self::Names(Of::ArchivedTo, to))
         } else {
             Self::back(words)
@@ -410,8 +421,13 @@ impl Kind {
     /// says the clause after it tells where the task was archived to.
     fn named(name: &Name, rest: &str, archived: bool) -> Option<Self> {
         let said = Self::claim(rest)
-            .or_else(|| Waits::of(rest).map(Self::Waits))
+            .or_else(|| Link::of(rest).map(|(n, link)| Self::Waits(n, link)))
+            .or_else(|| {
+                let by = rest.strip_prefix(" is blocked by ")?;
+                Some(Self::Blocked(by.to_owned()))
+            })
             .or_else(|| Twins::of(rest).map(Self::Twins))
+            .or_else(|| Self::cycle(name, rest))
             .or_else(|| Move::of(name, rest).map(Self::Moved));
         if said.is_some() {
             return said;
@@ -436,15 +452,20 @@ impl Kind {
             Self::Left => Said::Left,
             Self::Told
             | Self::Twins(_)
+            | Self::Cycle(_)
+            | Self::Blocked(_)
             | Self::Echo(
                 Echo::Passed { .. }
                 | Echo::Tag { already: true, .. }
                 | Echo::Priority { already: true, .. },
             ) => Said::Already,
+            Self::Waits(_, Link::Waits { waits, had }) if *waits == *had => {
+                Said::Already
+            }
             Self::Claim { .. }
             | Self::Yours
             | Self::Back(_)
-            | Self::Waits(_)
+            | Self::Waits(..)
             | Self::Moved(_)
             | Self::Reopened
             | Self::Deleted
@@ -473,10 +494,7 @@ impl Kind {
                 | Self::Back(_)
                 | Self::Finished(_)
                 | Self::Names(Of::ArchivedTo | Of::Relinked, _)
-                | Self::Waits(Waits {
-                    link: Link::Stopped,
-                    ..
-                })
+                | Self::Waits(_, Link::Stopped(_))
         )
     }
 
@@ -487,9 +505,7 @@ impl Kind {
     /// which only the note after says.
     pub(super) fn key(&self, undo: bool) -> Self {
         let mut key = self.clone();
-        if let Self::Waits(w) = &mut key {
-            w.names.clear();
-        } else if let Self::Names(_, names) = &mut key {
+        if let Self::Names(_, names) | Self::Waits(names, _) = &mut key {
             names.clear();
         } else if let Self::Moved(m) = &mut key {
             (m.from, m.to) = (Name::Row(0), Name::Row(0));
@@ -524,13 +540,19 @@ impl Kind {
     /// The tasks the clause links its task to, stops or says it unblocked
     /// or relinked.
     pub(super) fn linked(&self) -> &[Name] {
-        if let Self::Names(Of::Dependents | Of::Relinked, names) = self {
+        if let Self::Names(Of::Dependents | Of::Relinked, names)
+        | Self::Waits(names, _) = self
+        {
             return names;
         }
-        if let Self::Waits(w) = self {
-            return &w.names;
-        }
         &[]
+    }
+
+    /// The path of a refusal that a `dep:` would close a cycle.
+    fn cycle(name: &Name, rest: &str) -> Option<Self> {
+        let rest = rest.strip_suffix(" would be a dependency cycle")?;
+        let path = rest.strip_prefix(" → ")?.split(" → ").map(Name::first);
+        Some(Self::Cycle(iter::once(name.clone()).chain(path).collect()))
     }
 
     /// Whether the clause names its task by the row it had before the key.
@@ -655,16 +677,6 @@ impl Message {
             } else {
                 None
             }
-        })
-    }
-
-    /// The tasks and what each says of the others it waits for.
-    pub(super) fn waits(&self) -> impl Iterator<Item = (&Name, &Waits)> {
-        self.clauses.iter().filter_map(|c| {
-            let (Some(task), Kind::Waits(w)) = (&c.name, &c.kind) else {
-                return None;
-            };
-            Some((task, w))
         })
     }
 

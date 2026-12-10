@@ -191,7 +191,7 @@ impl Completion {
 #[derive(Debug)]
 pub(crate) struct Prompt {
     /// What the prompt writes.
-    kind: Kind,
+    pub(crate) kind: Kind,
     /// The count the prompt was opened with.
     count: usize,
     /// The lines of the tasks, as they stand in the reading drawn.

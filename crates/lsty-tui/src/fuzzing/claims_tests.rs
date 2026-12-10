@@ -33,8 +33,11 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         rows: seen,
         seen,
         aim: None,
+        colon: false,
+        selected: false,
         today: Date::parse("2026-09-30").unwrap(),
         name: "",
+        files: [&NONE; 2],
     }
 }
 
@@ -257,33 +260,7 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
         let cut = claim_cut(holder, b"G", was.as_bytes());
         assert_eq!(cut, want, "{holder:?}: {was}");
     }
-    let id = Name::Id("a".into());
-    let waits = [
-        (
-            "2 stopped: waits for 1, 3 (was claimed by agent2)",
-            (
-                Link::Stopped,
-                vec![Name::Row(1), Name::Row(3)],
-                Some("agent2"),
-            ),
-        ),
-        ("2 no longer waits for id:a", (Link::No, vec![id], None)),
-        (
-            "2 stopped: waits for 1",
-            (Link::Stopped, vec![Name::Row(1)], None),
-        ),
-    ];
-    for (text, (link, names, holder)) in waits {
-        let clause = Message::of(text).clauses.remove(0);
-        let Kind::Waits(w) = clause.kind else {
-            panic!("{text} is no wait");
-        };
-        let got = (w.link, w.names, w.holder.as_deref());
-        assert_eq!(
-            (clause.name, got),
-            (Some(Name::Row(2)), (link, names, holder))
-        );
-    }
+    waits_name_their_tasks();
     // A stopped task named by its `id:` is the line that holds it, the todo
     // file's first; an id two lines of a file hold names no task.
     let files = [
@@ -301,9 +278,20 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
     assert_eq!(lines, [(0, 0), (0, 2), (1, 1), (0, 0)]);
     let id = Name::Id("f".into());
     let twins = catch_unwind(|| line_named(&id, &rows, &files, ""));
-    // A count of tasks said in words no check knows stops the run.
-    let counted = catch_unwind(|| Message::of("2 tasks zz"));
-    assert!(twins.is_err() && counted.is_err());
+    // A count of tasks said in words no check knows stops the run, and so
+    // do a file archived to that is not done.txt, words after it, or a
+    // holder left open.
+    let said = [
+        "2 tasks zz",
+        "archived to a.txt",
+        "archived to done.txt zz",
+        "2 stopped: waits for 1 (was claimed by a",
+    ];
+    assert!(twins.is_err());
+    assert!(
+        said.into_iter()
+            .all(|s| catch_unwind(|| Message::of(s)).is_err())
+    );
     // A task no row shows is named by a line no row of the list read stands
     // on, whichever of the lines another writer's copy of the row went to: a
     // line of a twin is a row too. A row is its line of the list read.
@@ -347,7 +335,7 @@ fn a_refusal_names_a_done_task_the_list_showed() {
         let mut press = press(&rows, &[]);
         press.closed = name;
         press.said = Message::of("1 is done — x reopens it");
-        let held = || echoes_held(&press, [&Files::default(); 2], &rows);
+        let held = || echoes_held(&press, &rows);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     assert!(closed(shown) && !closed(Some("2".to_owned())) && !closed(None));
@@ -702,6 +690,42 @@ fn finished_moves_leave_one_copy_of_each_id() {
     }
 }
 
+/// Each way a message says a task waits for others or not, read once.
+fn waits_name_their_tasks() {
+    let rows = |n: &[usize]| n.iter().map(|n| Name::Row(*n)).collect();
+    let stop = |names, holder: Option<&str>| {
+        Kind::Waits(names, Link::Stopped(holder.map(str::to_owned)))
+    };
+    let waits =
+        |names, waits, had| Kind::Waits(names, Link::Waits { waits, had });
+    let blocked = "1 (A, b), 3 (C) — finish what it waits for first";
+    let blocked_by = format!("is blocked by {blocked}");
+    let waits = [
+        (
+            "stopped: waits for 1, 3 (was claimed by agent2)",
+            stop(rows(&[1, 3]), Some("agent2")),
+        ),
+        ("stopped: waits for 1", stop(rows(&[1]), None)),
+        ("now waits for 1", waits(rows(&[1]), true, false)),
+        ("already waits for 1", waits(rows(&[1]), true, true)),
+        (
+            "no longer waits for id:a",
+            waits(vec![Name::Id("a".into())], false, true),
+        ),
+        ("does not wait for 1", waits(rows(&[1]), false, false)),
+        (blocked_by.as_str(), Kind::Blocked(blocked.to_owned())),
+        (
+            "→ 1 → 2 would be a dependency cycle",
+            Kind::Cycle(rows(&[2, 1, 2])),
+        ),
+    ];
+    for (text, kind) in waits {
+        let clause = Message::of(&format!("2 {text}")).clauses.remove(0);
+        let got = (clause.name, clause.kind);
+        assert_eq!(got, (Some(Name::Row(2)), kind), "{text}");
+    }
+}
+
 /// The clauses of a reopen are read once.
 fn reopens_are_read_once() {
     let reopens = [
@@ -735,8 +759,8 @@ fn edits_say_their_row(files: &Files) {
     let before = [todo.to_vec(), files[1].clone()];
     let echo = |said, before: &Files| {
         let mut press = press(&rows, &[]);
-        press.said = Message::of(said);
-        let held = || echoes_held(&press, [before, files], &rows);
+        (press.said, press.files) = (Message::of(said), [before, files]);
+        let held = || echoes_held(&press, &rows);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     let edit = |said| echo(said, &before);
@@ -795,8 +819,8 @@ fn counts_say_their_lines(files: &Files) {
         press.said = Message::of(said);
         let [before, mut after] = todo.map(|t| [t.to_vec(), files[1].clone()]);
         after[1].extend_from_slice(archive);
-        let held =
-            || counts_held(&press, [&before, &after], Some(runs), &board);
+        press.files = [&before, &after];
+        let held = || counts_held(&press, Some(runs), &board);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     let count = |said, todo, seen| count_in(said, todo, seen, b"");
@@ -990,7 +1014,8 @@ fn a_prompt_a_move_and_a_yank_count_what_they_did() {
         let mut press = press(&rows, &[(0, 0), (0, 1)]);
         press.said = Message::of(said);
         let after = [after.to_vec(), Vec::new()];
-        let held = || counts_held(&press, [&before, &after], None, &board);
+        press.files = [&before, &after];
+        let held = || counts_held(&press, None, &board);
         let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
         assert_eq!(held, holds, "{said} on {after:?}");
     }
