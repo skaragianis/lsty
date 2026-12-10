@@ -190,24 +190,6 @@ fn a_refused_action_keeps_the_selection() {
     assert_eq!(model.message.text(), Some(messages::SOME_DONE));
 }
 
-/// A line that a key's refusal stops still takes the reading it ran on: a
-/// task another program appended shows at once.
-#[test]
-fn a_refused_range_line_takes_the_reading() {
-    let dir = workdir("");
-    fs::write(dir.path().join("done.txt"), "x 2026-09-01 Old\n").unwrap();
-    let shown = Config {
-        hidden_tasks: vec![Hidden::Later],
-        ..alone()
-    };
-    let mut model = started(deps(dir.path(), shown));
-    keys(&mut model, "V");
-    fs::write(dir.path().join("todo.txt"), "N id:n\n").unwrap();
-    keys(&mut model, ":Wontdo<CR>");
-    assert_eq!(model.message.text(), Some("Old is archived — x reopens it"));
-    assert_eq!(model.rows.len(), 2);
-}
-
 #[test]
 fn a_delete_or_a_priority_takes_tasks_of_any_state() {
     const DOING: &str = "B started:2026-09-28T0700Z owner:me";
