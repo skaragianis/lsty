@@ -2,7 +2,7 @@
 //! a moved line with the copy an interrupted move left behind, and
 //! putting a line into the done file.
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use super::{
     staged::{LineRef, Path},
@@ -12,6 +12,7 @@ use crate::{
     errs::{Msg, Name, Nr, Result, Source, lossy_path},
     fsio,
     list::{Task, TaskId},
+    todotxt::Line,
 };
 
 impl Tx {
@@ -26,9 +27,11 @@ impl Tx {
         self.snap.id_of(task).map(<[u8]>::to_vec)
     }
 
-    /// The first line of `source` that is a copy of the task `id` and that
-    /// no other line has taken, now taken. A line without an id has no
-    /// copy, and nor has a line that only shares the id.
+    /// The first line of `source` that is a copy of the task `id` as the
+    /// move writes it, and that no other line has taken, now taken. A line
+    /// without an id has no copy, and nor has a line that only shares the
+    /// id. A move to the todo file writes a done line as a reopen does,
+    /// so both lines are compared as they read open.
     pub(super) fn copy_in(
         &mut self,
         source: Source,
@@ -36,15 +39,27 @@ impl Tx {
     ) -> Option<TaskId> {
         let key = self.id_bytes(id)?;
         let mine = self.snap.line(self.snap.task(id)?);
+        let mine = self.as_written(mine);
         let found = self
             .snap
             .tasks_with_id(&key)
             .filter(|task| task.source() == source)
-            .filter(|task| self.snap.line(task).copy_of(mine))
+            .filter(|task| {
+                self.as_written(self.snap.line(task)).copy_of(&mine)
+            })
             .map(Task::task_id)
             .find(|id| !self.paired.contains(id))?;
         self.paired.insert(found);
         Some(found)
+    }
+
+    /// `line` as the move leaves it in its destination: a done line that
+    /// goes to the todo file reads as a reopen writes it.
+    fn as_written<'a>(&self, line: &'a Line) -> Cow<'a, Line> {
+        let reopened = Some(line)
+            .filter(|l| self.dest == Some(Source::Todo) && l.is_done())
+            .and_then(Line::reopened);
+        reopened.map_or(Cow::Borrowed(line), Cow::Owned)
     }
 
     /// Makes `now` the line the operation is about in place of `old`.
