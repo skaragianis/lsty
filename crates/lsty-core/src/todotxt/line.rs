@@ -1,6 +1,7 @@
 use std::{fmt, sync::Arc};
 
 use super::{
+    build::{Parts, build},
     is_gap,
     name::trim_name,
     parse, share,
@@ -297,18 +298,45 @@ impl Line {
     }
 
     /// Whether `other` is a copy of this task, as a move leaves it: the same
-    /// words, projects and contexts, whatever its marks, dates and tags.
+    /// words, projects and contexts, whatever its marks, dates and tags. A
+    /// done line counts as the open line a reopen writes of it.
     pub(crate) fn copy_of(&self, other: &Self) -> bool {
-        // As an open line reads them: a `(B)` word of a done line is the
-        // priority of its reopened line.
         let words = |line: &Self| {
-            let open = Self::parse(line.description());
+            let open = if line.is_done() {
+                line.reopened()
+            } else {
+                line.clone()
+            };
             open.tokens()
                 .filter(|t| t.kind != Kind::Tag)
                 .map(|t| t.text.to_vec())
                 .collect::<Vec<_>>()
         };
         words(self) == words(other)
+    }
+
+    /// This line as a reopen first writes it: the mark and the completion
+    /// date gone, the priority back (see `restored_priority`), the creation
+    /// date and the description as they were.
+    pub(crate) fn reopened(&self) -> Self {
+        Self::parse(build(&Parts {
+            priority: self.restored_priority(),
+            created: self.created(),
+            description: self.description(),
+            ..Parts::default()
+        }))
+    }
+
+    /// The `(X)` field, or else the first valid `pri:`.
+    pub(crate) fn restored_priority(&self) -> Option<Priority> {
+        self.priority().or_else(|| {
+            self.tokens().filter(|t| t.is_tag(b"pri")).find_map(|t| {
+                match t.value {
+                    [letter] => Priority::new(*letter),
+                    _ => None,
+                }
+            })
+        })
     }
 
     fn stamps(&self) -> Stamps {

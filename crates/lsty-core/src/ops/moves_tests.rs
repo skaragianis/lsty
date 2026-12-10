@@ -207,6 +207,21 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "an older record with a date word is kept",
+        todo: "x 2026-09-29 2026-09-01 2026-08-01 Fix id:k\n",
+        done: Some("x 2026-09-28 Fix id:k\n"),
+        want_todo: "",
+        want_done: Some(
+            "x 2026-09-28 Fix id:k\n\
+             x 2026-09-29 2026-09-01 2026-08-01 Fix id:k\n",
+        ),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
         name: "a line with other projects and contexts is kept",
         todo: "x 2026-09-28 +proj id:k\n",
         done: Some("x 2026-09-01 @other +x id:k\n"),
@@ -590,6 +605,21 @@ const RESTORE_ROWS: &[Case] = &[
         refs: "id:k",
         want_todo: "Fix id:k\n",
         want_done: Some("x 2026-09-28 Old id:k\n"),
+        msgs: &[
+            "k is already in todo.txt",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        no_op: true,
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "a done line with a date and a stamp-like word is kept",
+        todo: "Fix id:k\n",
+        done: Some("x 2026-09-28 2026-09-01 (B) Fix id:k\n"),
+        refs: "id:k",
+        want_todo: "Fix id:k\n",
+        want_done: Some("x 2026-09-28 2026-09-01 (B) Fix id:k\n"),
         msgs: &[
             "k is already in todo.txt",
             "id:k is in todo.txt and done.txt; using the todo.txt copy",
@@ -990,6 +1020,34 @@ const CRASH_ROWS: &[CrashRow] = &[
         refs: "done:1",
         after: ("A\n(B) Fix id:k\n", Some("x 2026-09-28 (B) Fix id:k\n")),
         retry: ("A\n(B) Fix id:k\n", Some("\n")),
+        msgs: &["finished an interrupted move of id:k"],
+        ..CRASH_BASE
+    },
+    CrashRow {
+        name: "21.30 restore of a priority tag over a word, by its id",
+        todo: "A\n",
+        done: Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
+        op: Op::Restore(false),
+        refs: "id:k",
+        after: (
+            "A\n(C) (B) Fix id:k\n",
+            Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
+        ),
+        retry: ("A\n(C) (B) Fix id:k\n", Some("\n")),
+        msgs: &["finished an interrupted move of id:k"],
+        ..CRASH_BASE
+    },
+    CrashRow {
+        name: "21.30 restore of a priority tag over a word, by its place",
+        todo: "A\n",
+        done: Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
+        op: Op::Restore(false),
+        refs: "done:1",
+        after: (
+            "A\n(C) (B) Fix id:k\n",
+            Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
+        ),
+        retry: ("A\n(C) (B) Fix id:k\n", Some("\n")),
         msgs: &["finished an interrupted move of id:k"],
         ..CRASH_BASE
     },

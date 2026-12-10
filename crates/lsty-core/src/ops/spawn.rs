@@ -6,7 +6,6 @@ use super::{
     env::Env,
     ids::Taken,
     lifecycle::is_pri_tag,
-    reopen::restored_priority,
     staged::{LineRef, Path},
     tokens::{cut_where, first_of_key, is_claim_tag},
     tx::{Tx, gone},
@@ -27,7 +26,7 @@ pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
     let today = env.clock.today().to_string();
     let mut out = Line::parse(build(&Parts {
         priority: if line.is_done() {
-            restored_priority(line)
+            line.restored_priority()
         } else {
             line.priority()
         },

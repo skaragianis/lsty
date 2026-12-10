@@ -14,7 +14,7 @@ use super::{
 use crate::{
     errs::{NOW_YOURS, Result, Source},
     list::{State, TaskId},
-    todotxt::{Line, Parts, Priority, build, is_wontdo},
+    todotxt::{Line, is_wontdo},
 };
 
 /// Un-completes each done target; an archived one moves back to the todo
@@ -120,28 +120,10 @@ fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
 /// decision on a task never started, which only says who decided (those kept
 /// when removing them would change a stamp).
 fn reopened(tx: &Tx, id: TaskId, line: &Line) -> Result<Line> {
-    let open = Line::parse(build(&Parts {
-        priority: restored_priority(line),
-        created: line.created(),
-        description: line.description(),
-        ..Parts::default()
-    }));
-    let (open, _) = tx.remove_where(id, &open, is_wontdo)?;
+    let (open, _) = tx.remove_where(id, &line.reopened(), is_wontdo)?;
     let decided = line.has_wontdo() && !line.tags().underway;
     let cut = tx.remove_where(id, &open, |t| {
         is_pri_tag(t) || t.is_tag(b"ended") || (decided && t.is_tag(b"owner"))
     });
     Ok(cut.map_or(open, |(bare, _)| bare))
-}
-
-/// The `(X)` field, or else the first valid `pri:`.
-pub(super) fn restored_priority(line: &Line) -> Option<Priority> {
-    line.priority().or_else(|| {
-        line.tokens()
-            .filter(is_pri_tag)
-            .find_map(|t| match t.value {
-                [letter] => Priority::new(*letter),
-                _ => None,
-            })
-    })
 }
