@@ -81,9 +81,10 @@ impl Refusal<'_> {
     /// line of its file that holds the id and was not pressed being named,
     /// or, when every line named is in its file and it has a copy with the
     /// id in the other file, which a move finishes, the first line named;
-    /// for a bare one, the first line it counts. Which pressed lines a key
-    /// moves is not known here, so a pressed twin a key leaves in place is
-    /// checked by the key itself (`dep_held` for `:dep`).
+    /// for a bare one, the first line it counts that a row shows, else the
+    /// first it counts. Which pressed lines a key moves is not known here,
+    /// so a pressed twin a key leaves in place is checked by the key itself
+    /// (`dep_held` for `:dep`).
     fn read(&self, twins: &Twins) {
         let (rows, files, name) =
             (self.rows, self.press.files[1], self.press.name);
@@ -133,7 +134,9 @@ impl Refusal<'_> {
         let held = held.unwrap_or_default();
         let (n, name) = (held.len(), self.press.name);
         assert!(n == lines, "{n}, not {lines} lines: {name}");
-        let first = held.first().copied();
+        let shown =
+            |at: &&(usize, usize)| self.rows.values().any(|r| r == *at);
+        let first = held.iter().find(shown).or_else(|| held.first()).copied();
         assert!(step.is_none_or(|at| Some(at) == first), "{name}");
     }
 
