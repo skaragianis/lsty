@@ -380,11 +380,15 @@ impl Model {
                 false
             }
             Ok(shown) => {
-                // A line that did nothing says what its key says.
+                // A line that did nothing says what its key says, with the
+                // reading it ran on taken.
                 let refusal = range
                     .and_then(|r| Some((r.refusal?, &r.chosen)))
                     .filter(|_| no_op(&shown.0));
-                if let Some((why, chosen)) = refusal {
+                if let (Some((why, chosen)), (Inline::Wrote(out), clock)) =
+                    (refusal, &shown)
+                {
+                    self.accept_read(out.read(), clock);
                     self.refuse(why, chosen);
                     return false;
                 }
