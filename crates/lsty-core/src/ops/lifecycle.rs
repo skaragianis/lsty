@@ -91,7 +91,7 @@ pub(super) fn undep_hint(
     task: Name,
     human: bool,
 ) -> Option<Msg> {
-    let backs = snap.paths_back(id).filter_map(|p| snap.task(*p.first()?));
+    let backs = snap.blockers_back(id).filter_map(|b| snap.task(b));
     let mut backs = backs.map(by_actor(snap, human)).peekable();
     backs.peek()?;
     let hint = Msg::from("use ")

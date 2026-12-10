@@ -38,8 +38,8 @@ pub(super) enum Rules {
     Apply,
     /// The plan restores what was there and nothing is checked.
     Skip,
-    /// As `Apply`, but a dependency cycle is a warning, so that typing
-    /// is never lost.
+    /// As `Apply`, but a `dep:` that closes a loop, through tasks open or
+    /// done, is only said, so that typing is never lost.
     WarnCycles,
 }
 
@@ -132,11 +132,14 @@ where
         tx.check_ids()?;
         tx.check_stamps()?;
         // A task that waits for itself is told as a loop, not as blocked.
-        tx.check_cycles(env, rules)?;
+        if rules == Rules::Apply {
+            tx.check_cycles(env)?;
+        }
         tx.check_not_blocked(env, &started)?;
         let stops = tx.stop_blocked(env);
         tx.say_claims(&env.actor, stops);
     }
+    tx.say_cycles_back(env);
     Ok(())
 }
 

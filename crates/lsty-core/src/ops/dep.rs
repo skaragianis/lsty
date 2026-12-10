@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     errs::{Result, Source},
-    list::TaskId,
+    list::{Task, TaskId},
     todotxt::{Id, Line, anchored},
 };
 
@@ -56,10 +56,8 @@ fn no_loop(tx: &mut Tx, waiting: &[Target], pres: &[TaskId]) -> Result<()> {
             continue;
         };
         let snap = &tx.snap;
-        if let Some(mut path) =
-            pres.iter().find_map(|&p| snap.path_to(p, task))
-        {
-            path.insert(0, task);
+        let pres = pres.iter().copied();
+        if let Some(path) = snap.loop_through(task, pres, Task::waits) {
             return Err(tx.cycle_error(snap, &path));
         }
     }

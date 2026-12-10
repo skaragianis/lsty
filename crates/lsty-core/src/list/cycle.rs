@@ -1,8 +1,13 @@
 //! Dependency cycles among open tasks.
 
+use std::collections::VecDeque;
+
 use super::snapshot::{Snapshot, Task, TaskId};
 
 const UNSEEN: usize = usize::MAX;
+
+/// Which links of a task a walk follows: `Task::waits` or `Task::blockers`.
+pub(crate) type Links = fn(&Task) -> &[TaskId];
 
 /// Whether each task is part of a cycle: a path of one or more blocker
 /// edges leads from it back to itself. Linear in tasks and edges.
@@ -118,25 +123,26 @@ impl Tarjan<'_> {
 }
 
 impl Snapshot {
-    /// The members of `task`'s dependency cycle in edge order, starting
-    /// with `task`, or `None` when it is not part of one.
+    /// The members of `task`'s shortest dependency cycle in edge order,
+    /// starting with `task`, or `None` when it is not part of one.
     pub fn cycle_path(&self, task: TaskId) -> Option<Vec<TaskId>> {
-        let mut path = self.paths_back(task).next()?;
+        let on_cycle = self.task(task).filter(|t| t.cycle())?;
+        let blockers = on_cycle.blockers().iter().copied();
+        let mut path = self.loop_through(task, blockers, Task::blockers)?;
         path.pop();
-        path.insert(0, task);
         Some(path)
     }
 
-    /// Each path from a task `task` waits for back to it, one per such
-    /// prerequisite, in `dep:` order; none, without a walk, for a task on
-    /// no cycle.
-    pub(crate) fn paths_back(
+    /// The blockers of `task` that lead back to it, in `dep:` order; none,
+    /// without a walk, for a task on no cycle.
+    pub(crate) fn blockers_back(
         &self,
         task: TaskId,
-    ) -> impl Iterator<Item = Vec<TaskId>> + '_ {
+    ) -> impl Iterator<Item = TaskId> + '_ {
         let on_cycle = self.task(task).filter(|t| t.cycle());
         let blockers = on_cycle.map_or(&[][..], Task::blockers);
-        blockers.iter().filter_map(move |&b| self.path_to(b, task))
+        let back = move |&b: &TaskId| self.path_to(b, task, Task::blockers);
+        blockers.iter().copied().filter(move |b| back(b).is_some())
     }
 
     /// Whether each task is `to` or waits for it, at any depth, by task
@@ -161,56 +167,77 @@ impl Snapshot {
         found
     }
 
-    /// The blocker path from one task to another, both included, or
-    /// `None` when there is none. The search takes the blockers of each
-    /// task in order and visits a task once.
+    /// The shortest loop a link from `task` to one of `pres` closes along
+    /// `links`: `task`, then the tasks around back to it. A task that
+    /// waits for itself closes one. Of loops as short, the one through the
+    /// first of `pres`, then the first links of each task.
+    pub(crate) fn loop_through(
+        &self,
+        task: TaskId,
+        pres: impl Iterator<Item = TaskId>,
+        links: Links,
+    ) -> Option<Vec<TaskId>> {
+        let mut path = self.shortest(pres, task, links)?;
+        path.insert(0, task);
+        Some(path)
+    }
+
+    /// The shortest path from one task to another along the links `links`
+    /// gives, both included, or `None` when there is none.
     pub(crate) fn path_to(
         &self,
         from: TaskId,
         to: TaskId,
+        links: Links,
     ) -> Option<Vec<TaskId>> {
-        let mut seen = vec![false; self.tasks.len()];
-        let mut path = vec![(from, 0)];
-        while let Some(&(node, pos)) = path.last() {
-            if node == to {
-                return Some(path.iter().map(|&(n, _)| n).collect());
+        self.shortest([from].into_iter(), to, links)
+    }
+
+    /// The shortest path from any of `starts` to `to` along `links`, both
+    /// ends included: a breadth-first walk that visits a task once.
+    fn shortest(
+        &self,
+        starts: impl Iterator<Item = TaskId>,
+        to: TaskId,
+        links: Links,
+    ) -> Option<Vec<TaskId>> {
+        let mut came = vec![None; self.tasks.len()];
+        let mut queue = VecDeque::new();
+        for start in starts {
+            reach((&mut came, &mut queue), start, None);
+        }
+        while let Some(at) = queue.pop_front() {
+            if at == to {
+                return Some(path_back(&came, to));
             }
-            if let Some(flag) = seen.get_mut(node.index()) {
-                *flag = true;
-            }
-            match self.unseen_blocker(node, pos, &seen) {
-                Some((at, next)) => descend(&mut path, at, next),
-                None => {
-                    path.pop();
-                }
+            for &next in self.task(at).map_or(&[][..], links) {
+                reach((&mut came, &mut queue), next, Some(at));
             }
         }
         None
     }
+}
 
-    /// The first blocker of `node` from position `pos` on that is not yet
-    /// seen, with its position.
-    fn unseen_blocker(
-        &self,
-        node: TaskId,
-        pos: usize,
-        seen: &[bool],
-    ) -> Option<(usize, TaskId)> {
-        let blockers = self.task(node)?.blockers();
-        blockers
-            .iter()
-            .enumerate()
-            .skip(pos)
-            .find(|(_, b)| seen.get(b.index()) != Some(&true))
-            .map(|(at, &b)| (at, b))
+/// How the walk reached each task, by index: from which task, none for a
+/// start; `None` while unreached.
+type Came = Vec<Option<Option<TaskId>>>;
+
+/// Reaches `at` from `from`, unless the walk reached it already.
+fn reach(
+    (came, queue): (&mut Came, &mut VecDeque<TaskId>),
+    at: TaskId,
+    from: Option<TaskId>,
+) {
+    if let Some(slot @ None) = came.get_mut(at.index()) {
+        *slot = Some(from);
+        queue.push_back(at);
     }
 }
 
-/// Remembers that the top frame goes on after blocker `at`, and enters
-/// `next`.
-fn descend(path: &mut Vec<(TaskId, usize)>, at: usize, next: TaskId) {
-    if let Some(top) = path.last_mut() {
-        top.1 = at + 1;
-    }
-    path.push((next, 0));
+/// The path the walk took to `to`, from its start.
+fn path_back(came: &Came, to: TaskId) -> Vec<TaskId> {
+    let back = |t: &TaskId| came.get(t.index()).copied().flatten().flatten();
+    let mut path: Vec<_> = std::iter::successors(Some(to), back).collect();
+    path.reverse();
+    path
 }

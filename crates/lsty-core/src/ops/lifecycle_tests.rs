@@ -110,6 +110,19 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "a reopen that brings a loop back says it",
+        todo: "B id:b dep:h\n",
+        done: Some("x 2026-09-28 H id:h dep:b\n"),
+        refs: "done:1",
+        ops: &[Op::Reopen],
+        want: "B id:b dep:h\nH id:h dep:b\n",
+        msgs: &[
+            "done:1 reopened as 2",
+            "2 → 1 → 2 is now a dependency cycle",
+        ],
+        ..BASE
+    },
+    Case {
         name: "a finish keeps another's owner: that is the only word",
         todo: "owner:bob\n",
         ops: &[Op::Do],

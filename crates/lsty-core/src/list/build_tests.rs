@@ -297,7 +297,7 @@ fn waiting_on_agrees_with_the_blocker_paths() {
             let waiting = snap.waiting_on(to.task_id());
             for from in snap.tasks() {
                 let (a, b) = (from.task_id(), to.task_id());
-                let path = snap.path_to(a, b).is_some();
+                let path = snap.path_to(a, b, Task::blockers).is_some();
                 let same = a == b;
                 let got = waiting.get(a.index()) == Some(&true);
                 assert!(same || got == path, "{}", row.name);

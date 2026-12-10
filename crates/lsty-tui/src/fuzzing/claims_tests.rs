@@ -697,6 +697,10 @@ fn waits_name_their_tasks() {
             "→ 1 → 2 would be a dependency cycle",
             Kind::Cycle(rows(&[2, 1, 2])),
         ),
+        (
+            "→ done:1 → 2 is now a dependency cycle",
+            Kind::Loop(vec![Name::Row(2), Name::Done(1), Name::Row(2)]),
+        ),
     ];
     for (text, kind) in waits {
         let clause = Message::of(&format!("2 {text}")).clauses.remove(0);

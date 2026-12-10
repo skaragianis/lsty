@@ -197,6 +197,7 @@ fn task(line: &Line, tags: &Tags<'_>, at: &Place, when: &When) -> Task {
         state,
         claim,
         blockers: Vec::new(),
+        waits: Vec::new(),
         dangling: Vec::new(),
         cycle: false,
         later: date(tags.threshold).is_some_and(|d| d > when.today),
@@ -226,8 +227,8 @@ fn tag_value(line: &Line, key: &[u8], value: &[u8]) -> Option<Range<usize>> {
     Some(start..start + value.len())
 }
 
-/// Resolves every `dep:`: a prerequisite that is open blocks an open task,
-/// and an id that is nowhere is dangling.
+/// Resolves every `dep:`: the task waits for its prerequisite, which
+/// blocks it when both are open, and an id that is nowhere is dangling.
 fn link(lines: &mut Lines<'_>, by_id: &[usize], serial: u32) {
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
     let open = |r: &Row<'_>| r.open;
@@ -237,6 +238,7 @@ fn link(lines: &mut Lines<'_>, by_id: &[usize], serial: u32) {
                 task.dangling.extend(tag_value(row.line, b"dep", dep));
                 continue;
             };
+            task.waits.push(TaskId::new(pre, serial));
             if open(row) && lines.rows.get(pre).is_some_and(open) {
                 task.blockers.push(TaskId::new(pre, serial));
             }

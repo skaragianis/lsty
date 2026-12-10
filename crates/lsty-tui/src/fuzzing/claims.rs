@@ -566,8 +566,11 @@ pub(super) fn heads_of(
     mut words: impl FnMut(&Name, Option<&Clause>) -> Vec<u8>,
 ) -> [Vec<Head>; 2] {
     let mut heads = [Vec::new(), Vec::new()];
-    let kept =
-        |k: &Kind| k.said() != Said::Already && !matches!(k, Kind::Count(..));
+    // `loops_said` checks a loop as the files hold it.
+    let kept = |k: &Kind| {
+        k.said() != Said::Already
+            && !matches!(k, Kind::Count(..) | Kind::Loop(_))
+    };
     let mut lead = None;
     for c in &said.clauses {
         let note = leads(c, &mut lead);

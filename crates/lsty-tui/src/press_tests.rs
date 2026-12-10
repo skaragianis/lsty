@@ -880,8 +880,8 @@ fn a_message_names_tasks_by_their_place() {
             "A id:a dep:b\nB id:b started:2026-09-29T0800Z\n",
             "",
             "ja dep:a<CR>",
-            "2 B id:b dep:a; 2 is now part of a \
-             dependency cycle; 2 stopped: waits for 1",
+            "2 B id:b dep:a; 2 stopped: waits for 1; 2 → 1 → 2 is now a \
+             dependency cycle",
         ),
         // a move names the task by the row it left, and a note of its claim
         // by the row it is on
