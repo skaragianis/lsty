@@ -176,7 +176,7 @@ fn edit_task(
         tx.say(name.then(" unchanged"));
         return Ok(());
     }
-    let raw = tx.set_edited_on(&env.actor, id, raw, Path::Typed)?;
+    let raw = tx.set_edited_on(env, id, raw, Path::Typed)?;
     tx.did(name.clone().then(" ").then(&raw));
     tx.say_repeats(&name, &old, &raw);
     Ok(())

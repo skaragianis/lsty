@@ -82,10 +82,10 @@ const DEPENDENTS_TOP: u8 = 0b101;
 /// The done file, shown when the config shows archived tasks.
 const DONE: &str = "x 2026-09-01 Old\nx 2026-09-01 Kept id:o\n";
 
-/// A done line that comes back still done: the done file ends with it, and
-/// the done tasks are hidden, when the top three bits of the first byte are
-/// `AGAIN_TOP` and the archived tasks are shown (no saved seed has both, so
-/// the others keep their files).
+/// A done line whose text starts as the done mark, which a reopen dates:
+/// the done file ends with it, and the done tasks are hidden, when the top
+/// three bits of the first byte are `AGAIN_TOP` and the archived tasks are
+/// shown (no saved seed has both, so the others keep their files).
 const AGAIN: &str = "x 2026-09-01 x Again\n";
 
 /// The top three bits of the first byte that, with the archived tasks
@@ -560,7 +560,7 @@ impl Side {
         let undo = press.aim == Some(Action::Undo);
         let mut went = Vec::new();
         for m in said.moves() {
-            let reopened = m.via.reopens();
+            let reopened = m.via == Via::Reopened;
             let flip = reopened && undo;
             let (was, here) = if flip {
                 (&m.to, &m.from)
@@ -574,7 +574,8 @@ impl Side {
             let moved = self.stood(press, before, was);
             let here = line_named(here, now, wrote, name);
             let line = line_at(wrote, here);
-            let held = |&at| held_as(m.via, flip, line_at(before, at), line);
+            let held =
+                |&at| held_as(reopened, flip, line_at(before, at), line);
             assert!(
                 moved.is_empty() || moved.iter().any(held),
                 "moved to a row of another line: {name}"
@@ -1127,26 +1128,21 @@ fn line_at(files: &Files, (file, at): (usize, usize)) -> Option<&[u8]> {
     files.get(file)?.split(|b| *b == b'\n').nth(at)
 }
 
-/// Whether `then` and `now` are the same task: the same bytes, for one back
-/// still done of a done line whose own text reads as done too, or for a
-/// reopening the same words, `then` done and `now` open (the other way for
-/// an undo, `back`).
+/// Whether `then` and `now` are the same task: the same bytes, or for a
+/// reopening the same words, `then` done and `now` open (the other way for an
+/// undo, `back`).
 fn held_as(
-    via: Via,
+    reopened: bool,
     back: bool,
     then: Option<&[u8]>,
     now: Option<&[u8]>,
 ) -> bool {
-    let same = then == now;
+    if !reopened {
+        return then == now;
+    }
     let [then, now] = [then, now].map(|l| l.map(Line::parse));
     let done = |l: &Option<Line>| l.as_ref().is_some_and(Line::is_done);
     let text = |l: &Option<Line>| l.as_ref().map(Line::text);
-    let own = |l: Line| Line::parse(l.description()).is_done();
-    match via {
-        Via::To | Via::Back | Via::Stayed => return same,
-        Via::StillDone => return same && done(&now) && now.is_some_and(own),
-        Via::Reopened => {}
-    }
     text(&then) == text(&now) && done(&then) != back && done(&now) == back
 }
 
@@ -1270,7 +1266,7 @@ fn listed(kind: &Kind, side: impl Fn(At) -> At) -> Option<(Vec<usize>, At)> {
     let Kind::Moved(m) = kind else {
         return None;
     };
-    let reopened = m.via.reopens();
+    let reopened = m.via == Via::Reopened;
     let list = if reopened {
         side(At::After)
     } else {

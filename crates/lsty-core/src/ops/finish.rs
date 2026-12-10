@@ -6,9 +6,7 @@ use super::{
     claim::{ClaimMode, Guard},
     env::{Actor, Env, Unmarked},
     ids::Taken,
-    lifecycle::{
-        DoOpts, refuse_blocked, refuse_unstarted, say_was_blocked, with_end,
-    },
+    lifecycle::{DoOpts, refuse_blocked, refuse_unstarted, say_was_blocked},
     refs::{Target, find},
     result::{Outcome, Pass},
     run::run,
@@ -19,7 +17,7 @@ use super::{
 use crate::{
     errs::{Msg, Result, Source},
     list::{Task, TaskId},
-    todotxt::{Line, Parts, build},
+    todotxt::{Line, Parts, anchored},
 };
 
 /// What the refusal of a blocked task tells to do.
@@ -98,7 +96,7 @@ fn finish_task(
         return Ok(());
     }
     refuse_unready(tx, &env.actor, task, fin)?;
-    let done = completion(tx, env, id, &line, opts.wontdo)?;
+    let done = completion(env, &line, opts.wontdo);
     let said = if opts.wontdo {
         " won't do: "
     } else {
@@ -212,56 +210,48 @@ fn archive_done(tx: &mut Tx, id: TaskId, done: Arc<[u8]>) -> Result<()> {
 }
 
 /// `line` completed: the mark and the date in front, the creation date
-/// after them, `wontdo:true` when asked for and not there yet, and the
-/// priority as a `pri:` tag when it is kept.
-fn completion(
-    tx: &Tx,
-    env: &Env<'_>,
-    id: TaskId,
-    line: &Line,
-    wontdo: bool,
-) -> Result<Line> {
-    let today = env.clock.today().to_string();
-    let head = Line::parse(build(&Parts {
+/// after them, `wontdo:true` when asked for and not there yet, a new
+/// `ended:` for a started task, and the priority as a `pri:` tag when it is
+/// kept. A text that then starts like a stamp gets today's creation date.
+fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
+    let today = env.clock.today_stamp();
+    let parts = Parts {
         done: true,
-        completed: Some(&today),
-        created: line.created(),
-        description: line.description(),
-        ..Parts::default()
-    }));
-    let mut done = finished_by(tx, &env.actor, id, line, head)?;
-    if wontdo && !done.has_wontdo() {
-        done = tx.append_tok(id, &done, b"wontdo:true")?;
-    }
-    if line.tags().underway {
-        done = with_end(tx, id, &done, &env.clock.stamp())?;
-    }
-    let Some(priority) = line.priority().filter(|_| env.config.keep_priority)
-    else {
-        return Ok(done);
+        priority: None,
+        completed: Some(today),
+        ..line.parts()
     };
-    let (bare, _) = tx.remove_where(id, &done, |t| t.is_tag(b"pri"))?;
-    let tag = format!("pri:{priority}");
-    tx.append_tok(id, &bare, tag.as_bytes())
+    anchored(&parts, today, |done| {
+        let mut done = finished_by(&env.actor, line, done);
+        if wontdo && !done.has_wontdo() {
+            done = done.with_token(b"wontdo:true");
+        }
+        if line.tags().underway {
+            let ended = format!("ended:{}", env.clock.stamp());
+            done = done
+                .cut(|t| t.is_tag(b"ended"))
+                .with_token(ended.as_bytes());
+        }
+        match line.priority().filter(|_| env.config.keep_priority) {
+            Some(priority) => done
+                .cut(|t| t.is_tag(b"pri"))
+                .with_token(format!("pri:{priority}").as_bytes()),
+            None => done,
+        }
+    })
 }
 
 /// `done` with the `owner:` of whoever finished the task: kept when it is
 /// the actor's, otherwise dropped and, for an agent, replaced.
-fn finished_by(
-    tx: &Tx,
-    actor: &Actor,
-    id: TaskId,
-    line: &Line,
-    done: Line,
-) -> Result<Line> {
+fn finished_by(actor: &Actor, line: &Line, done: Line) -> Line {
     let owner = line.tags().owner.unwrap_or_default();
     let name = actor.name();
     if owner == name.as_bytes() {
-        return Ok(done);
+        return done;
     }
-    let (bare, _) = tx.remove_where(id, &done, |t| t.is_tag(b"owner"))?;
+    let bare = done.cut(|t| t.is_tag(b"owner"));
     if actor.is_human() {
-        return Ok(bare);
+        return bare;
     }
-    tx.append_tok(id, &bare, format!("owner:{name}").as_bytes())
+    bare.with_token(format!("owner:{name}").as_bytes())
 }

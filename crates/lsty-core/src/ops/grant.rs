@@ -4,6 +4,7 @@
 use super::{
     dep::give_id,
     env::Env,
+    id::NewId,
     landing::{Landing, list_changed},
     refs::Target,
     tx::Tx,
@@ -109,5 +110,5 @@ fn grant_id(tx: &mut Tx, env: &Env<'_>, g: &Grant) -> Result<()> {
     if has == Some(id.as_bytes()) {
         return Ok(());
     }
-    give_id(tx, env, pre, id)
+    give_id(tx, env, pre, &NewId::Drawn(g.id.clone()))
 }

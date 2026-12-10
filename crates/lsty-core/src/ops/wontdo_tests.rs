@@ -207,6 +207,13 @@ const DECIDING: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "a text that is one date word is dated",
+        todo: "2026-01-01\n",
+        want: "x 2026-09-29 2026-09-29 2026-01-01 wontdo:true\n",
+        msgs: &["1 won't do: 2026-01-01"],
+        ..BASE
+    },
+    Case {
         name: "a comma list",
         todo: "A\nB\nC\n",
         refs: "1,3",
@@ -484,26 +491,37 @@ const REOPENING: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "reopen keeps an owner that holds a stamp off",
+        name: "reopen takes an owner off and dates the text it held off",
         op: Op::Reopen,
         todo: "x 2026-09-28 owner:bob wontdo:true 2026-01-01 A\n",
-        want: "owner:bob 2026-01-01 A\n",
+        want: "2026-09-29 2026-01-01 A\n",
         msgs: &["1 reopened"],
         ..BASE
     },
     Case {
-        name: "reopen refuses to make a stamp",
+        name: "reopen anchors a text that starts like a priority",
         op: Op::Reopen,
-        todo: "x 2026-09-28 wontdo:true 2026-01-01 A\n",
-        refused: Some(("1: a text edit can't change a stamp", STAMP)),
+        todo: "x 2026-09-28 (B) Fix\n",
+        want: "2026-09-29 (B) Fix\n",
+        msgs: &["1 reopened"],
         ..BASE
     },
     Case {
-        name: "restore refuses to make a stamp",
+        name: "reopen anchors a text that would start with a stamp",
+        op: Op::Reopen,
+        todo: "x 2026-09-28 wontdo:true 2026-01-01 A\n",
+        want: "2026-09-29 2026-01-01 A\n",
+        msgs: &["1 reopened"],
+        ..BASE
+    },
+    Case {
+        name: "restore anchors a text that would start with a stamp",
         op: Op::Restore,
         done: "x 2026-09-28 wontdo:true 2026-01-01 A\n",
         refs: "done:1",
-        refused: Some(("done:1: a text edit can't change a stamp", STAMP)),
+        want: "2026-09-29 2026-01-01 A\n",
+        want_done: "\n",
+        msgs: &["done:1 reopened as 1"],
         ..BASE
     },
     Case {

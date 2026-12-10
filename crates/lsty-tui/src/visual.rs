@@ -271,18 +271,15 @@ impl Model {
 
     /// Runs `list`, which lists the rows again, the lines staying, and puts
     /// the selection back on the tasks it held: rows the new list shows
-    /// between its ends are not in it. The cursor is shown when that moved it,
-    /// and stays among the pinned rows (see `keeping_span`).
+    /// between its ends are not in it. The cursor is shown when that moved it.
     pub(crate) fn keeping_selection(&mut self, list: impl FnOnce(&mut Self)) {
         let held = self.held();
-        self.keeping_span(|m| {
-            list(m);
-            let at = m.cursor;
-            m.resume(held);
-            if m.cursor != at {
-                m.scroll();
-            }
-        });
+        list(self);
+        let at = self.cursor;
+        self.resume(held);
+        if self.cursor != at {
+            self.scroll();
+        }
     }
 
     /// The lines of the selection, when there is one.

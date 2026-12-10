@@ -14,7 +14,7 @@ use super::{
 use crate::{
     errs::{Code, Error, Msg, Result, Source, lossy},
     list::TaskId,
-    todotxt::Id,
+    todotxt::{Id, Line, Stamp, anchored},
 };
 
 /// Gives each target an id: the one chosen, or else a random one. A
@@ -31,31 +31,35 @@ pub fn id(
     targets: &[Target],
     chosen: Option<&str>,
 ) -> Result<Outcome> {
-    check_chosen(chosen, targets.len())?;
+    let chosen = check_chosen(chosen, targets.len())?;
     let archived = targets
         .iter()
         .any(|t| t.line().is_some_and(|(source, _)| source == Source::Done));
-    run(env, "id", archived, |tx| give_ids(tx, env, targets, chosen))
+    run(env, "id", archived, |tx| {
+        give_ids(tx, env, targets, chosen.as_ref())
+    })
 }
 
-pub(super) fn check_chosen(chosen: Option<&str>, count: usize) -> Result<()> {
+/// The id `chosen` names, for `count` tasks.
+pub(super) fn check_chosen(
+    chosen: Option<&str>,
+    count: usize,
+) -> Result<Option<Id>> {
     let Some(chosen) = chosen else {
-        return Ok(());
+        return Ok(None);
     };
-    if !Id::is_valid(chosen) {
-        return Err(invalid_id(chosen));
-    }
+    let id = Id::new(chosen).ok_or_else(|| invalid_id(chosen))?;
     if count != 1 {
         return Err(Error::new(Code::Usage, "a chosen id takes one task"));
     }
-    Ok(())
+    Ok(Some(id))
 }
 
 fn give_ids(
     tx: &mut Tx,
     env: &Env<'_>,
     targets: &[Target],
-    chosen: Option<&str>,
+    chosen: Option<&Id>,
 ) -> Result<()> {
     let mut taken = Taken::new(tx.edited_ids());
     let targets: Vec<_> =
@@ -69,7 +73,7 @@ fn give_id(
     tx: &mut Tx,
     env: &Env<'_>,
     task: TaskId,
-    chosen: Option<&str>,
+    chosen: Option<&Id>,
     taken: &mut Taken,
 ) -> Result<()> {
     // An archived task is closed: its id is checked, or a twin's changed,
@@ -81,17 +85,32 @@ fn give_id(
             return Err(closed(tx.snapshot(), found, (said.0, &said.1)));
         }
         let id = chosen_or_drawn(tx, env, chosen, taken)?;
-        return put_id(tx, task, &id);
+        return put_id(tx, env, task, &id);
     };
     if keep_id(tx, task, &have, chosen)?
-        && chosen.is_none_or(|c| c.as_bytes() != have)
+        && chosen.is_none_or(|c| c.as_str().as_bytes() != have)
     {
         let id = chosen_or_drawn(tx, env, chosen, taken)?;
-        return put_id(tx, task, &id);
+        return put_id(tx, env, task, &id);
     }
     let have = lossy(&have);
     tx.say(tx.name(task).then(format!(" is id:{have} (unchanged)")));
     Ok(())
+}
+
+/// An id for a task that has none, and who worded it.
+pub(super) enum NewId {
+    /// Typed by the person, as a tag is.
+    Chosen(Id),
+    /// Drawn by lsty.
+    Drawn(Id),
+}
+
+impl NewId {
+    pub(super) const fn id(&self) -> &Id {
+        let (Self::Chosen(id) | Self::Drawn(id)) = self;
+        id
+    }
 }
 
 /// The id for a task that has none: `chosen`, which an agent may not
@@ -99,29 +118,48 @@ fn give_id(
 pub(super) fn chosen_or_drawn(
     tx: &Tx,
     env: &Env<'_>,
-    chosen: Option<&str>,
+    chosen: Option<&Id>,
     taken: &mut Taken,
-) -> Result<String> {
+) -> Result<NewId> {
     refuse_agent_id(&env.actor, chosen.is_some())?;
     Ok(match chosen {
-        Some(chosen) => chosen.to_owned(),
-        None => taken.draw(tx.snapshot(), env.ids)?.to_string(),
+        Some(chosen) => NewId::Chosen(chosen.clone()),
+        None => NewId::Drawn(taken.draw(tx.snapshot(), env.ids)?),
     })
 }
 
-/// Gives the task `id:ID`, in place of the one it has, and says so.
-pub(super) fn put_id(tx: &mut Tx, task: TaskId, id: &str) -> Result<()> {
+/// Gives the task `id:ID`, in place of the one it has, and says so. A
+/// drawn id that leaves the text starting like a stamp puts today's
+/// creation date in front; a chosen one is refused there, as a tag is.
+pub(super) fn put_id(
+    tx: &mut Tx,
+    env: &Env<'_>,
+    task: TaskId,
+    id: &NewId,
+) -> Result<()> {
     let line = tx.current(task).ok_or_else(gone)?;
-    let token = format!("id:{id}");
-    let line = match first_of_key(&line, b"id") {
-        Some(at) => {
-            line.replace_token(at, token.as_bytes()).ok_or_else(gone)?
+    let token = || format!("id:{}", id.id());
+    let line = match (first_of_key(&line, b"id"), id) {
+        (Some(at), _) => line
+            .replace_token(at, token().as_bytes())
+            .ok_or_else(gone)?,
+        (None, NewId::Chosen(_)) => {
+            tx.append_tok(task, &line, token().as_bytes())?
         }
-        None => tx.append_tok(task, &line, token.as_bytes())?,
+        (None, NewId::Drawn(id)) => {
+            with_drawn_id(&line, id, env.clock.today_stamp())
+        }
     };
     tx.set(task, line.raw(), Path::Action);
-    tx.say(Msg::id_given(tx.name(task), id));
+    tx.say(Msg::id_given(tx.name(task), id.id()));
     Ok(())
+}
+
+/// `line` with the drawn `id` appended. A text that then starts like a
+/// stamp gets `today` as its creation date in front.
+pub(super) fn with_drawn_id(line: &Line, id: &Id, today: Stamp) -> Line {
+    let token = format!("id:{id}");
+    anchored(&line.parts(), today, |l| l.with_token(token.as_bytes()))
 }
 
 /// Refuses `chosen` for a task that has the id `have`, unless it is
@@ -131,11 +169,11 @@ pub(super) fn keep_id(
     tx: &Tx,
     task: TaskId,
     have: &[u8],
-    chosen: Option<&str>,
+    chosen: Option<&Id>,
 ) -> Result<bool> {
     match (tx.task(task), chosen) {
         (Some(found), _) if tx.twinned(found) => Ok(true),
-        (Some(found), Some(c)) if c.as_bytes() != have => {
+        (Some(found), Some(c)) if c.as_str().as_bytes() != have => {
             let at = LineRef {
                 source: found.source(),
                 index: found.nr().index(),

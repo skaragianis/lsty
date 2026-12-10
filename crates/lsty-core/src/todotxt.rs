@@ -20,11 +20,11 @@ mod tokens;
 mod trim;
 mod url;
 
-pub(crate) use build::{Parts, build};
+pub(crate) use build::{Parts, anchored, build};
 pub use file::File;
 pub use filelink::FileLink;
 pub(crate) use filelink::clean;
-pub(crate) use line::{Eol, is_wontdo};
+pub(crate) use line::{Eol, Stamp, is_wontdo};
 pub use line::{Kind, Line, Priority, TokenView};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};
 pub(crate) use name::{holds_name, name_has_prefix, trim_name};

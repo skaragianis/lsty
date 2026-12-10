@@ -6,39 +6,43 @@ use super::{
     env::Env,
     ids::Taken,
     staged::{LineRef, Path},
-    tokens::{cut_where, first_of_key, is_claim_tag},
+    tokens::{first_of_key, is_claim_tag},
     tx::{Tx, gone},
 };
 use crate::{
     dates::Date,
     errs::{Code, Error, Field, Msg, Result, Source},
     list::TaskId,
-    todotxt::{Line, Parts, Rec, RecUnit, is_wontdo},
+    todotxt::{Line, Parts, Rec, RecUnit, anchored, is_wontdo},
 };
 
 /// A fresh open copy of `line`: today's creation date when the
 /// configuration asks for one, the priority (restored from `pri:` for a
 /// done line, which also leaves its `wontdo:true` behind), and every token
-/// but `id:`, `started:` and `owner:` as it was. Dates are left alone.
-/// `None` when removing a token would turn a word into a stamp.
-pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
-    let today = env.clock.today().to_string();
+/// but `id:`, `started:` and `owner:` as it was. Dates are left alone. A
+/// text that starts like a stamp gets the creation date of `line` (today
+/// when it has none) in front, so that it stays text.
+pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Line {
+    let today = env.clock.today_stamp();
+    let done = line.is_done();
     let parts = Parts {
-        priority: if line.is_done() {
+        priority: if done {
             line.restored_priority()
         } else {
             line.priority()
         },
-        created: env.config.include_creation.then_some(today.as_str()),
+        created: env.config.include_creation.then_some(today),
         description: line.description(),
         ..Parts::default()
     };
-    let mut out = Line::anchored(&parts, &today);
-    if line.is_done() {
-        out = cut_where(&out, |t| t.is_tag(b"pri") || is_wontdo(t))?.0;
-    }
-    cut_where(&out, |t| t.is_tag(b"id") || is_claim_tag(t))
-        .map(|(line, _)| line)
+    let anchor = line.parts().created.unwrap_or(today);
+    anchored(&parts, anchor, |l| {
+        l.cut(|t| {
+            t.is_tag(b"id")
+                || is_claim_tag(t)
+                || (done && (t.is_tag(b"pri") || is_wontdo(t)))
+        })
+    })
 }
 
 /// A spawn whose message waits for its final line number.
@@ -76,12 +80,7 @@ pub(super) fn spawn_next(
     }
     let (source, after) = (task.source(), task.nr().index() + 1);
     let origin = tx.snapshot().ref_of(task);
-    let copy = spawn(env, line).ok_or_else(|| tx.stamp_word_refusal(id))?;
-    if copy.is_done() {
-        let said = " has rec:; its next would read as done";
-        tx.note(tx.name(id).then(said));
-        return Ok(None);
-    }
+    let copy = spawn(env, line);
     let next = advanced(&copy, rec, env.clock.today())
         .map_err(|e| e.with_task(origin))?;
     let raw = drawn_id(tx, env, taken, &next)?;

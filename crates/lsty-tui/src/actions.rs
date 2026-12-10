@@ -301,7 +301,6 @@ impl Model {
         if !landed {
             self.stick_cursor(&touched, from);
         }
-        self.pin_still_done(&msgs);
         self.keep_sticky(&touched);
         // Any write empties redo, one with nothing to undo too.
         self.hist.redo.clear();
@@ -634,17 +633,13 @@ fn subject(line: &Msg) -> Option<errs::Name> {
 }
 
 /// Whether a message is a note that a redo says again: a retry finished an
-/// interrupted move, dependents were linked again, a task came back still
-/// done, a task was stopped, or the claim of the task `task` of the first
-/// message was touched; with no such task (a count), the claim of any task
-/// of the step.
+/// interrupted move, dependents were linked again, a task was stopped, or
+/// the claim of the task `task` of the first message was touched; with no
+/// such task (a count), the claim of any task of the step.
 fn repeats(msg: &Msg, task: Option<&errs::Name>) -> bool {
     match msg.note() {
         Some(
-            Note::FinishedMove { .. }
-            | Note::Relinked(_)
-            | Note::StillDone(_)
-            | Note::Stopped(_),
+            Note::FinishedMove { .. } | Note::Relinked(_) | Note::Stopped(_),
         ) => true,
         Some(Note::Claim { name, .. }) => task
             .is_none_or(|t| (t.source, t.place) == (name.source, name.place)),
@@ -715,9 +710,6 @@ fn worth_saying(
 ) -> Option<String> {
     match msg.note() {
         Some(Note::IdGiven { name: n, .. }) if !shows(n) => None,
-        Some(Note::StillDone(steps)) if let Some(n) = steps.first_name() => {
-            Some(messages::still_done(&name(&n)))
-        }
         _ => Some(errs::lossy(&msg.render(name))),
     }
 }

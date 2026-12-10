@@ -693,6 +693,68 @@ const HUMAN_ROWS: &[Case] = &[
             Want::Done("A owner:agent1 +x\n", &["1 tagged +x"]),
         )],
     },
+    Case {
+        name: "human starts a text that is one date word",
+        todo: "2026-01-01\n",
+        steps: &[step(
+            "",
+            "1",
+            Op::Start(PLAIN),
+            Want::Done(
+                "2026-09-29 2026-01-01 started:2026-09-29T0900Z\n",
+                &["1 started"],
+            ),
+        )],
+    },
+    Case {
+        name: "human starts a text that is one done mark word",
+        todo: "x\n",
+        steps: &[step(
+            "",
+            "1",
+            Op::Start(PLAIN),
+            Want::Done(
+                "2026-09-29 x started:2026-09-29T0900Z\n",
+                &["1 started"],
+            ),
+        )],
+    },
+    Case {
+        name: "deleting the claim drops an owner and dates the text it held off",
+        todo: "owner:agent2 started:2026-09-29T0800Z 2026-01-01 Work\n",
+        steps: &[step(
+            "",
+            "1",
+            Op::DelTerm("started:2026-09-29T0800Z"),
+            Want::Done(
+                "2026-09-29 2026-01-01 Work\n",
+                &["1 2026-09-29 2026-01-01 Work", "1 was claimed by agent2"],
+            ),
+        )],
+    },
+    Case {
+        name: "an id given to a text that is one date word dates it",
+        todo: "2026-01-01\n",
+        steps: &[step(
+            "",
+            "1",
+            Op::Id,
+            Want::Done("2026-09-29 2026-01-01 id:aaaa\n", &["1 is id:aaaa"]),
+        )],
+    },
+    Case {
+        name: "a done line is dated by its own completion, never after it",
+        todo: "x 2026-09-28 2026-01-01\n",
+        steps: &[step(
+            "",
+            "1",
+            Op::Id,
+            Want::Done(
+                "x 2026-09-28 2026-09-28 2026-01-01 id:aaaa\n",
+                &["1 is id:aaaa"],
+            ),
+        )],
+    },
 ];
 
 const GONE1: &str =
@@ -735,6 +797,33 @@ const REOPEN_ROWS: &[Case] = &[
             Op::Reopen(TAKEOVER),
             Want::Done(
                 "A started:2026-09-29T0900Z\n",
+                &["1 reopened; now yours"],
+            ),
+        )],
+    },
+    Case {
+        name: "a takeover reopen cuts the claim and dates the text it held off",
+        todo: "x 2026-09-28 owner:agent2 2026-01-01 Fix id:a\n",
+        steps: &[step(
+            "agent1",
+            REF,
+            Op::Reopen(TAKEOVER),
+            Want::Done(
+                "2026-09-29 2026-01-01 Fix started:2026-09-29T0900Z \
+                 owner:agent1 id:a\n",
+                &["a reopened; now yours"],
+            ),
+        )],
+    },
+    Case {
+        name: "a takeover reopen dates a text its claim would make a stamp",
+        todo: "x 2026-09-28 (B)\n",
+        steps: &[step(
+            "",
+            "1",
+            Op::Reopen(TAKEOVER),
+            Want::Done(
+                "2026-09-29 (B) started:2026-09-29T0900Z\n",
                 &["1 reopened; now yours"],
             ),
         )],
@@ -787,40 +876,6 @@ const REOPEN_ROWS: &[Case] = &[
                 &["a reopened; now yours"],
             ),
         )],
-    },
-    Case {
-        name: "agent reopens by number a line that would read as done",
-        todo: "x 2026-09-28 x Fix id:k\nx 2026-09-28 x Pay $HOME `now` it's\n\
-               x 2026-09-28 x Odd \u{1} ctl\nx 2026-09-28 x Bad id:old/key\n\
-               x 2026-09-28 x Twin id:t\nTwin id:t\n",
-        steps: &[
-            step(
-                "agent1",
-                "1",
-                Op::Reopen(PLAIN),
-                Want::WrongState(
-                    "use lsty replace id:k, then lsty reopen id:k",
-                ),
-            ),
-            step(
-                "agent1",
-                "2",
-                Op::Reopen(PLAIN),
-                Want::WrongState(
-                    "use lsty id 2 --expect 'x Pay $HOME `now` it'\\''s', then replace and reopen it by that id",
-                ),
-            ),
-            step(
-                "agent1",
-                "3",
-                Op::Reopen(PLAIN),
-                Want::WrongState(
-                    "use lsty id 3 with the --expect you gave, then replace and reopen it by that id",
-                ),
-            ),
-            step("agent1", "4", Op::Reopen(PLAIN), Want::WrongState("")),
-            step("agent1", "5", Op::Reopen(PLAIN), Want::WrongState("")),
-        ],
     },
     Case {
         name: "agent starts a stale claim",
@@ -934,32 +989,26 @@ fn a_holder_with_invalid_bytes_gets_one_replacement_per_byte() {
 }
 
 #[test]
-fn a_human_finish_drops_an_owner_before_a_date_word_with_a_refusal() {
+fn a_human_finish_drops_an_owner_before_a_date_word_and_keeps_the_word() {
     let dir = folder("owner:bob 2026-09-01 foo\n", None);
     let mut config = dir.config.clone();
     config.include_creation = false;
     let env = Env::new(&dir.found, &config, &dir.clock);
-    let err = call(&env, "1", Op::Do(PLAIN)).expect_err("refused");
-    assert_eq!(
-        parts(&err),
-        (
-            Code::WrongState,
-            "1: a text edit can't change a stamp",
-            "the text would start with a stamp-like word; reword it first"
-        )
-    );
-    assert_eq!(dir.todo(), "owner:bob 2026-09-01 foo\n");
+    call(&env, "1", Op::Do(PLAIN)).expect("done");
+    assert_eq!(dir.todo(), "x 2026-09-29 2026-09-29 2026-09-01 foo\n");
 }
 
 #[test]
-fn a_takeover_that_exposes_a_done_mark_word_is_refused() {
-    let todo = "owner:bob started:2026-09-29T0900Z x marks spot\n";
-    let dir = folder(todo, None);
+fn a_takeover_that_exposes_a_done_mark_word_dates_the_line() {
+    let dir =
+        folder("owner:bob started:2026-09-29T0900Z x marks spot\n", None);
     let mut env = dir.env();
     env.actor = Actor::named("alice").expect("actor");
-    let err = call(&env, "1", Op::Start(TAKEOVER)).expect_err("refused");
-    assert_eq!(err.code(), Code::WrongState);
-    assert_eq!(dir.todo(), todo);
+    call(&env, "1", Op::Start(TAKEOVER)).expect("started");
+    assert_eq!(
+        dir.todo(),
+        "2026-09-29 x marks spot started:2026-09-29T0900Z owner:alice\n"
+    );
 }
 
 #[test]

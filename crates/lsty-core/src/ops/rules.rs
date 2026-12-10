@@ -15,7 +15,7 @@ use crate::{
     dates::{self, Date},
     errs::{Code, Error, Field, Msg, Name, Result, Source, lossy},
     list::{Snapshot, Task, TaskId},
-    todotxt::{Kind, Line, Rec, TokenView, trim},
+    todotxt::{Kind, Line, Rec, TokenView, anchored, trim},
 };
 
 /// The keys a text may set once; a repeat of one of them is warned about.
@@ -159,46 +159,38 @@ impl Tx {
     /// staged.
     pub(super) fn set_edited(
         &mut self,
-        actor: &Actor,
+        env: &Env<'_>,
         id: TaskId,
         raw: Vec<u8>,
     ) -> Result<Vec<u8>> {
-        self.set_edited_on(actor, id, raw, Path::Text)
+        self.set_edited_on(env, id, raw, Path::Text)
     }
 
-    /// [`Tx::set_edited`] on the given path.
+    /// [`Tx::set_edited`] on the given path. When the owner it drops gives
+    /// the text a date in front, the stamps are checked here, on the text
+    /// as edited, and the dates of the row are then not.
     pub(super) fn set_edited_on(
         &mut self,
-        actor: &Actor,
+        env: &Env<'_>,
         id: TaskId,
         raw: Vec<u8>,
         path: Path,
     ) -> Result<Vec<u8>> {
         let old = self.line_of(id)?;
-        let raw = self.without_claim(actor, id, old, raw)?;
-        let new = Line::parse(&raw);
-        check_typed_ids(actor, old, &new)?;
-        if raw != old.raw() && !new.has_text() {
+        let edited = Line::parse(raw);
+        let new = without_claim(env, old, &edited);
+        let path = if new.created() == edited.created() {
+            path
+        } else {
+            self.stamp_error(id, &edited, path)?;
+            path.min(Path::Typed)
+        };
+        check_typed_ids(&env.actor, old, &new)?;
+        if new.raw() != old.raw() && !new.has_text() {
             return Err(emptied(self, id));
         }
-        self.set(id, &raw, path);
-        Ok(raw)
-    }
-
-    /// `raw` without its owners, when a human ends the work on `id`.
-    pub(super) fn without_claim(
-        &self,
-        actor: &Actor,
-        id: TaskId,
-        old: &Line,
-        raw: Vec<u8>,
-    ) -> Result<Vec<u8>> {
-        let cur = Line::parse(&raw);
-        if !actor.is_human() || !old.tags().underway || cur.tags().underway {
-            return Ok(raw);
-        }
-        let (out, _) = self.remove_where(id, &cur, |t| t.is_tag(b"owner"))?;
-        Ok(out.raw().to_vec())
+        self.set(id, new.raw(), path);
+        Ok(new.raw().to_vec())
     }
 
     /// Checks the claim tokens of every edited line against the actor's
@@ -281,4 +273,16 @@ impl Tx {
         }
         Ok(())
     }
+}
+
+/// `edited` without its owners when a human ends the work `old` held; a
+/// text that then starts like a stamp gets today's creation date in front.
+pub(super) fn without_claim(env: &Env<'_>, old: &Line, edited: &Line) -> Line {
+    let ended = old.tags().underway && !edited.tags().underway;
+    if !ended || !env.actor.is_human() {
+        return edited.clone();
+    }
+    anchored(&edited.parts(), env.clock.today_stamp(), |l| {
+        l.cut(|t| t.is_tag(b"owner"))
+    })
 }

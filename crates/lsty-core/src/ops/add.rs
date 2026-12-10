@@ -188,11 +188,11 @@ fn compose(env: &Env<'_>, p: &AddParams, raw: &str) -> Result<NewLine> {
     // A date typed in front is the creation date, so none is added.
     let typed = backdated(body);
     let body = typed.unwrap_or(body);
-    let created = (stamp && typed.is_none()).then(|| today.to_string());
+    let created = (stamp && typed.is_none()).then(|| env.clock.today_stamp());
     let body = expand_first(body, today)?;
     let raw = build(&Parts {
         priority: own.or(p.pri).or(env.config.default_priority),
-        created: created.as_deref(),
+        created,
         description: &body,
         ..Parts::default()
     });

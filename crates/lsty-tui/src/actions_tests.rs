@@ -129,6 +129,7 @@ fn cases() -> Vec<Case> {
         ("restore", LIST, "x 2026-09-01 Old\n", archive, "jjjjjx"),
         ("spawn", spawn, "", alone(), "jx"),
         ("archive", LIST, "", auto, "jx"),
+        ("gO", "2026-01-01\n", "", alone(), "gOPre<CR>"),
     ]
 }
 

@@ -2,15 +2,15 @@
 //! check and the edits of a line's claim and priority tokens.
 
 use super::{
-    env::{Actor, Toggle},
+    env::{Actor, Env, Toggle},
     rules::blocked_error,
     tokens::is_claim_tag,
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Error, Id, Msg, Name, Result, lossy},
+    errs::{Error, Msg, Name, Result},
     list::{Claim, Snapshot, Task, TaskId},
-    todotxt::Line,
+    todotxt::{Line, anchored},
 };
 
 /// The flags that decide what happens to a claim.
@@ -44,29 +44,6 @@ pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
 
 /// The refusal of a change that would leave a task with no description.
 pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
-    let hint = format!("use lsty del {}", tx.given(id));
-    would(tx, id, " would be empty", hint)
-}
-
-/// The refusal of a reopen of `line`, the task `id`, whose line would read
-/// as done, with the steps that get out.
-pub(super) fn read_as_done(
-    tx: &Tx,
-    actor: &Actor,
-    (id, line): (TaskId, &Line),
-) -> Error {
-    let mut name = tx.name(id).typed(tx.given(id));
-    // The refusal leaves the files as read: the id must find the task there.
-    let snap = tx.snapshot();
-    let found =
-        |k: &Id| snap.by_id(k.as_str()).is_ok_and(|t| t.task_id() == id);
-    name.id = name.id.filter(found);
-    let steps = reopen_steps(actor, name, line).map(|s| lossy(&s.cli()));
-    would(tx, id, " would read as done", steps.unwrap_or_default())
-}
-
-/// The refusal that says what the task `id` would become, with `hint`.
-fn would(tx: &Tx, id: TaskId, said: &'static str, hint: String) -> Error {
     let Some(task) = tx.task(id) else {
         return gone();
     };
@@ -74,49 +51,9 @@ fn would(tx: &Tx, id: TaskId, said: &'static str, hint: String) -> Error {
         tx.snapshot(),
         task,
         task.state(),
-        tx.name(id).then(said),
-        hint,
+        tx.name(id).then(" would be empty"),
+        format!("use lsty del {}", tx.given(id)),
     )
-}
-
-/// The `replace` then `reopen` that open the task `name`, whose line `line`
-/// would read as done, named as `actor` can run them: by its id when it has
-/// one lsty may write and that finds it, else by its line; an agent, who
-/// names a task by id, gives one first to a line without one, with the
-/// text to paste when no control character in it is drawn as another,
-/// else with the `--expect` that named it. None for an agent when the line
-/// has an id that does not find it: `lsty id` keeps that id, so only a
-/// person, who names a task by line, can reword it.
-pub(super) fn reopen_steps(
-    actor: &Actor,
-    name: Name,
-    line: &Line,
-) -> Option<Msg> {
-    let name = match name.id.clone() {
-        Some(id) => name.typed(format!("id:{id}")),
-        None if actor.is_human() => name,
-        None if line.tags().id.is_some() => return None,
-        None => {
-            let text = line.text();
-            let guard = str::from_utf8(&text)
-                .ok()
-                .filter(|t| !t.contains(char::is_control))
-                .map_or_else(|| "with the --expect you gave".into(), expect);
-            let given = name.cli();
-            return Some(format!("use lsty id {given} {guard}, then replace and reopen it by that id").into());
-        }
-    };
-    let steps = Msg::from("use lsty replace ")
-        .and(name.clone())
-        .then(", then lsty reopen ")
-        .and(name);
-    Some(steps)
-}
-
-/// `--expect` and `text`, one word of a shell: in single quotes, each `'`
-/// as `'\''`.
-fn expect(text: &str) -> String {
-    format!("--expect '{}'", text.replace('\'', r"'\''"))
 }
 
 /// Refuses a task that waits for another open task, with `hint`.
@@ -166,33 +103,23 @@ pub(super) fn and_blockers(
     said
 }
 
-/// `line` with a new claim for `actor`: `started:` at `stamp`, and
-/// `owner:` when the actor is an agent. Any `ended:` is dropped.
-pub(super) fn with_claim(
-    tx: &Tx,
-    id: TaskId,
-    line: &Line,
-    actor: &Actor,
-    stamp: &str,
-) -> Result<Line> {
-    let (bare, _) = tx.remove_where(id, line, is_claim_tag)?;
-    let started =
-        tx.append_tok(id, &bare, format!("started:{stamp}").as_bytes())?;
-    let Actor::Agent(owner) = actor else {
-        return Ok(started);
-    };
-    tx.append_tok(id, &started, format!("owner:{}", owner.as_str()).as_bytes())
+/// `line` with a new claim for the actor in place of its old one, and a
+/// text that then starts like a stamp given today's creation date.
+pub(super) fn with_claim(line: &Line, env: &Env<'_>) -> Line {
+    anchored(&line.parts(), env.clock.today_stamp(), |line| {
+        claimed(&line.cut(is_claim_tag), env)
+    })
 }
 
-/// `line` with its `ended:` replaced by one at `stamp`.
-pub(super) fn with_end(
-    tx: &Tx,
-    id: TaskId,
-    line: &Line,
-    stamp: &str,
-) -> Result<Line> {
-    let (bare, _) = tx.remove_where(id, line, |t| t.is_tag(b"ended"))?;
-    tx.append_tok(id, &bare, format!("ended:{stamp}").as_bytes())
+/// `line` with `started:` now and, when the actor is an agent, its
+/// `owner:` appended.
+pub(super) fn claimed(line: &Line, env: &Env<'_>) -> Line {
+    let started = format!("started:{}", env.clock.stamp());
+    let line = line.with_token(started.as_bytes());
+    let Actor::Agent(owner) = &env.actor else {
+        return line;
+    };
+    line.with_token(format!("owner:{}", owner.as_str()).as_bytes())
 }
 
 /// Refuses an agent that completes a task it has not started; `task` is

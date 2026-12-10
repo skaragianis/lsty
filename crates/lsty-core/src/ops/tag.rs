@@ -115,7 +115,7 @@ fn tag_task(
         let said = name.clone().then(said);
         tx.report(changed, said);
     }
-    tx.set_edited(&env.actor, id, line.raw().to_vec())?;
+    tx.set_edited(env, id, line.raw().to_vec())?;
     Ok(())
 }
 
@@ -226,6 +226,6 @@ fn untag_task(
         }
         tx.did(name.clone().then(format!(" untagged {}", removal.given)));
     }
-    tx.set_edited(&env.actor, id, line.raw().to_vec())?;
+    tx.set_edited(env, id, line.raw().to_vec())?;
     Ok(())
 }

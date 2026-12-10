@@ -14,7 +14,7 @@ use crate::{
     msg::Msg,
     test_util::{
         alone, click, expiry, keys, load_of, model_with, press, reload,
-        screen, settled, todo_of, workdir, workdir_model,
+        screen, todo_of, workdir, workdir_model,
     },
 };
 
@@ -266,24 +266,17 @@ fn archive_rows_stay_last_in_every_sort_but_done() {
     }
 }
 
-/// `typed` after completing the last of three tasks with done tasks hidden
-/// and one archived whose text reads as done: the rows, the file, and the
-/// cursor on the row that is held, if the last is.
+/// `typed` after completing the last of three tasks with done tasks hidden:
+/// the rows, the file, and the cursor on the row that is held, if the last
+/// is.
 fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
-    let dir = workdir("A\nB\nC\n");
-    fs::write(dir.path().join("done.txt"), RESTORED)
-        .unwrap_or_else(|e| panic!("{e}"));
-    let mut model = hiding(dir.path(), &DONE_TOO);
+    let (dir, mut model) = workdir_model("A\nB\nC\n", config(&DONE_TOO));
     press(&mut model, "Gx");
     keys(&mut model, typed);
     assert_eq!(rows_of(&model).join("|"), rows, "{typed}");
     assert_eq!(todo_of(dir.path()), file, "{typed}");
     let held = rows.ends_with('*');
-    assert_eq!(
-        model.rows.get(model.cursor).is_some_and(|r| r.sticky),
-        held,
-        "{typed}"
-    );
+    assert_eq!(model.rows[model.cursor].sticky, held, "{typed}");
     // A field on the row draws it as the field, never `filtered`.
     if model
         .edit
@@ -295,135 +288,7 @@ fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
     }
 }
 
-const RESTORED: &str =
-    "x 2026-09-28 x Fix\nx 2026-09-28 Open\nx 2026-09-28 x Pay\n";
-const OTHER_FILE: &str = "A\nB\nx 2026-09-29 C\nOther\n";
-const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
-
-/// The rows of the archived tasks that come back still done.
-const RESTORES: [(&str, &str, &str); 15] = [
-    (
-        ":restore done:1 done:2 done:3<CR>j:replace 5 Pay<CR>k",
-        "A|B|x 2026-09-28 x Fix*|Open|x 2026-09-28 Pay*",
-        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nOpen\nx 2026-09-28 Pay\n",
-    ),
-    (
-        ":restore done:1 done:2 done:3<CR>:replace 3 Fix<CR>:reopen 3<CR>jj",
-        "A|B|Fix|Open|x 2026-09-28 x Pay*",
-        "A\nB\nx 2026-09-29 C\nFix\nOpen\nx 2026-09-28 x Pay\n",
-    ),
-    (":restore done:1<CR>k", "A|B", BACK_FILE),
-    (
-        ":restore done:3 done:2<CR>:replace 3 Pay<CR>:reopen 3 done:1<CR>k",
-        "A|B|Pay|Open",
-        "A\nB\nx 2026-09-29 C\nPay\nOpen\nx 2026-09-28 x Fix\n",
-    ),
-    (
-        ":restore done:1<CR>/A<CR>",
-        "A|x 2026-09-28 x Fix*",
-        BACK_FILE,
-    ),
-    (
-        ":restore done:1<CR>:sort due<CR>",
-        "A|B|x 2026-09-28 x Fix*",
-        BACK_FILE,
-    ),
-    (
-        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>",
-        "Other*",
-        OTHER_FILE,
-    ),
-    (
-        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>j",
-        "",
-        OTHER_FILE,
-    ),
-    (
-        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>u<C-r>",
-        "Other*",
-        OTHER_FILE,
-    ),
-    (
-        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>juj",
-        "x 2026-09-28 Other*",
-        "A\nB\nx 2026-09-29 C\nx 2026-09-28 Other\n",
-    ),
-    (
-        ":restore done:1<CR>:set hidden_tasks=later<CR>\
-         :set hidden_tasks=done,later,archive<CR>",
-        "A|B|x 2026-09-28 x Fix*",
-        BACK_FILE,
-    ),
-    // A pinned row taken out from under the cursor leaves it among the
-    // others, which stay.
-    (
-        ":restore done:1 done:2 done:3<CR>dd<Esc>j",
-        "A|B|Open|x 2026-09-28 x Pay*",
-        "A\nB\nx 2026-09-29 C\n\nOpen\nx 2026-09-28 x Pay\n",
-    ),
-    // So does a sort that puts the row under it apart from them.
-    (
-        ":restore done:1 done:2 done:3<CR>j:sort alpha<CR>j",
-        "A|B|Open|x 2026-09-28 x Fix*|x 2026-09-28 x Pay*",
-        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nOpen\nx 2026-09-28 x Pay\n",
-    ),
-    // Until the cursor leaves that row: a step off them, or back to it,
-    // hides them.
-    (
-        ":restore done:1 done:2 done:3<CR>j:sort alpha<CR>k",
-        "A|B|Open",
-        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nOpen\nx 2026-09-28 x Pay\n",
-    ),
-    (
-        ":restore done:1 done:2 done:3<CR>j:sort alpha<CR>jk",
-        "A|B|Open",
-        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nOpen\nx 2026-09-28 x Pay\n",
-    ),
-];
-
-/// The restored row outlasts the 2 seconds of its message, a redo
-/// brings it back as the restore did, and the Done switch turned on and
-/// off again keeps it.
-fn check_restored_outlasts_its_seconds() {
-    let dir = workdir("A\n");
-    fs::write(dir.path().join("done.txt"), RESTORED).unwrap();
-    let mut model = hiding(dir.path(), &DONE_TOO);
-    let steps = "is back as 2, still done; use :replace 2, then :reopen 2; \
-                 hides when the cursor leaves it";
-    let restored = format!("done:1 {steps}");
-    let redone = format!("redid: 2 {steps}");
-    for (typed, said) in
-        [(":restore done:1<CR>", restored), ("u<C-r>", redone)]
-    {
-        let step = keys(&mut model, typed);
-        assert_eq!(model.message.text(), Some(said.as_str()));
-        model.update(expiry(&step).unwrap_or_else(|| panic!("no timer")));
-        assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
-    }
-    settled(&mut model, "<C-w>5x");
-    settled(&mut model, "x");
-    assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
-    // A row the seconds take from under the cursor, between them in the
-    // view, leaves it among them where it lands.
-    let dir = workdir("X Gap\nA\n");
-    fs::write(dir.path().join("done.txt"), RESTORED).unwrap();
-    let mut model = hiding(dir.path(), &DONE_TOO);
-    keys(
-        &mut model,
-        ":restore done:1 done:3<CR>:sort alpha<CR>/-zz<CR>j",
-    );
-    let step = keys(&mut model, "a zz<CR>");
-    model.update(expiry(&step).unwrap_or_else(|| panic!("no timer")));
-    keys(&mut model, "zz");
-    assert_eq!(
-        rows_of(&model),
-        ["A", "x 2026-09-28 x Fix*", "x 2026-09-28 x Pay*"]
-    );
-}
-
 // Sticky until the next key, or the end of what it starts.
-// Archived tasks that come back still done stay while the cursor is on one of
-// them, whatever keys or seconds pass, so that their next steps find them.
 #[test]
 fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
     const HELD: &str = "A|B|x 2026-09-29 C*";
@@ -473,10 +338,9 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
         ("<C-r>", GONE, FILE),
         (".", "A|B|C", "A\nB\nC\n"),
     ];
-    for (typed, rows, file) in cases.into_iter().chain(RESTORES) {
+    for (typed, rows, file) in cases {
         check_after_completing_the_last(typed, rows, file);
     }
-    check_restored_outlasts_its_seconds();
     let dir = workdir("A\nB\nC\n");
     let mut model = hiding(dir.path(), &DONE_TOO);
     press(&mut model, "Gxvk");
@@ -914,30 +778,29 @@ fn an_outside_change_keeps_the_task_sticky_with_its_new_text() {
     assert_eq!(rows_of(&model), ["x 2026-09-29 A2*", "B"]);
 }
 
-/// A step after the keys: a write that finishes the tasks named, read on
-/// a reload of the watch or on the minute's tick (which derives the list
-/// again and then reads the files); a reload of a write of this text; or
-/// keys pressed.
+/// How an outside change reaches the list: a reload of the watch, or the
+/// minute's tick, which derives the list again and then reads the files.
 #[derive(Clone, Copy)]
-enum Step {
-    Reload(&'static str),
-    Minute(&'static str),
-    Write(&'static str),
-    Keys(&'static str),
+enum Via {
+    Reload,
+    Minute,
 }
 
-/// The keys, the steps, and then the rows, whether a selection is left,
-/// the cursor row.
-type Case = (&'static str, &'static [Step], &'static str, bool, usize);
+/// The keys, the steps (which tasks the files finish, how that arrives),
+/// and then the rows, whether a selection is left, the cursor row.
+type Case = (
+    &'static str,
+    &'static [(&'static str, Via)],
+    &'static str,
+    bool,
+    usize,
+);
 
-fn land(model: &mut Model, dir: &Path, step: Step) {
-    let (msg, text) = match step {
-        Step::Reload(ids) => (Msg::Reload, finished(ids)),
-        Step::Minute(ids) => (Msg::Minute, finished(ids)),
-        Step::Write(text) => (Msg::Reload, text.to_owned()),
-        Step::Keys(typed) => return drop(keys(model, typed)),
+fn land(model: &mut Model, via: Via) {
+    let msg = match via {
+        Via::Reload => Msg::Reload,
+        Via::Minute => Msg::Minute,
     };
-    fs::write(dir.join("todo.txt"), text).unwrap_or_else(|e| panic!("{e}"));
     let read = load_of(model.update(msg)).read();
     model.update(read);
 }
@@ -953,60 +816,39 @@ fn finished(ids: &str) -> String {
         .collect()
 }
 
-// The restored rows without one of them.
-const NO_FIX: Step = Step::Write("A\nB\nC\nD\nE\nOpen\nx 2026-09-28 x Pay\n");
-const NO_PAY: Step = Step::Write("A\nB\nC\nD\nE\nx 2026-09-28 x Fix\nOpen\n");
-const RESTORE: &str = ":restore done:1 done:2 done:3<CR>";
-
 // An outside change hides at once what the view does not match,
 // whatever is under way, however it arrives and however many times: not
 // one row an outside change takes out of the view is sticky, a selection
 // end and the cursor's row included.
 #[test]
 fn an_outside_change_is_never_sticky() {
-    use Step::{Keys as K, Minute as M, Reload as R};
-    let table: [Case; 14] = [
-        ("j", &[R("B")], "A|C|D|E", false, 1),
-        ("jvj", &[R("BC")], "A|D|E", false, 1),
-        ("jvj", &[M("BC")], "A|D|E", false, 1),
+    use Via::{Minute as M, Reload as R};
+    let table: [Case; 12] = [
+        ("j", &[("B", R)], "A|C|D|E", false, 1),
+        ("jvj", &[("BC", R)], "A|D|E", false, 1),
+        ("jvj", &[("BC", M)], "A|D|E", false, 1),
         // Two readings apart, with a minute between them.
-        ("jvj", &[R("B"), M("B"), R("BC")], "A|D|E", false, 1),
-        ("jvj", &[R("B"), M("B"), M("BC")], "A|D|E", false, 1),
+        ("jvj", &[("B", R), ("B", M), ("BC", R)], "A|D|E", false, 1),
+        ("jvj", &[("B", R), ("B", M), ("BC", M)], "A|D|E", false, 1),
         // One end of the selection, its middle.
-        ("jvj", &[M("C")], "A|B|D|E", true, 1),
-        ("jvj", &[M("B")], "A|C|D|E", true, 1),
-        ("vjj", &[M("B")], "A|C|D|E", true, 1),
+        ("jvj", &[("C", M)], "A|B|D|E", true, 1),
+        ("jvj", &[("B", M)], "A|C|D|E", true, 1),
+        ("vjj", &[("B", M)], "A|C|D|E", true, 1),
         // Keys under way, a count.
-        ("jd", &[M("B")], "A|C|D|E", false, 1),
-        ("j3", &[M("B")], "A|C|D|E", false, 1),
+        ("jd", &[("B", M)], "A|C|D|E", false, 1),
+        ("j3", &[("B", M)], "A|C|D|E", false, 1),
         // A prompt open, a command line open over the selection.
-        ("jgt", &[M("B")], "A|C|D|E", false, 1),
-        ("jvj:", &[M("BC")], "A|D|E", false, 1),
-        // A pinned row it takes away from under the cursor leaves the
-        // cursor among the pinned rows: the other stays.
-        (
-            RESTORE,
-            &[NO_FIX, K("<Esc>")],
-            "A|B|C|D|E|Open|x 2026-09-28 x Pay*",
-            false,
-            5,
-        ),
-        (
-            RESTORE,
-            &[K("jj"), NO_PAY, K("<Esc>")],
-            "A|B|C|D|E|x 2026-09-28 x Fix*|Open",
-            false,
-            6,
-        ),
+        ("jgt", &[("B", M)], "A|C|D|E", false, 1),
+        ("jvj:", &[("BC", M)], "A|D|E", false, 1),
     ];
     for (typed, steps, rows, selecting, cursor) in table {
         let dir = workdir("A\nB\nC\nD\nE\n");
-        fs::write(dir.path().join("done.txt"), RESTORED)
-            .unwrap_or_else(|e| panic!("{e}"));
         let mut model = hiding(dir.path(), &DONE_TOO);
         keys(&mut model, typed);
-        for step in steps {
-            land(&mut model, dir.path(), *step);
+        for (ids, via) in steps {
+            fs::write(dir.path().join("todo.txt"), finished(ids))
+                .unwrap_or_else(|e| panic!("{e}"));
+            land(&mut model, *via);
         }
         let name = format!("{typed} {}", steps.len());
         assert_eq!(rows_of(&model).join("|"), rows, "{name}");

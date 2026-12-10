@@ -10,7 +10,7 @@ use lsty_core::dates::Date;
 
 use super::*;
 use crate::{
-    fuzzing::{Link, Side, held_as, line_named, said::Name},
+    fuzzing::{Link, Side, held_as, line_named},
     history::Again,
     test_util::keys,
 };
@@ -204,28 +204,19 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     }
 }
 
-/// A task said reopened is open, one said back still done is as it was and
-/// done; an undo puts either back.
+/// A task said reopened is the same one, open; an undo puts it back done.
 #[test]
-fn a_task_back_from_the_done_file_is_open_unless_said_still_done() {
+fn a_task_back_from_the_done_file_is_open() {
     let (done, twice) = ("x 2026-09-01 H", "x 2026-09-01 x H");
-    let still = "3 is back as 1, still done; use :replace 1, then :reopen 1";
-    let undone =
-        "undid: 3 is back as 1, still done; use :replace 1, then :reopen 1";
+    let undone = "undid: 3 reopened as 1";
     let went = [
         ("3 reopened as 1", false, done, "H", true),
+        ("3 reopened as 1", false, twice, "2026-09-01 x H", true),
+        ("3 reopened as 1", false, twice, "2026-09-01 x J", false),
         ("3 reopened as 1", false, twice, twice, false),
-        ("undid: 3 reopened as 1", true, "H", done, true),
-        ("undid: 3 reopened as 1", true, twice, twice, false),
-        ("3 is back as 1", false, twice, twice, false),
-        (still, false, twice, twice, true),
-        (still, false, "H", "H", false),
-        (still, false, done, "H", false),
-        (still, false, done, done, false),
-        (still, false, "2026-09-01 x H", "2026-09-01 x H", false),
-        (still, false, twice, "x 2026-09-01 x J", false),
-        (still, false, twice, done, false),
-        (undone, true, twice, twice, true),
+        ("3 reopened as 1", false, "H", "H", false),
+        (undone, true, "H", done, true),
+        (undone, true, twice, twice, false),
         (undone, true, "H", "H", false),
     ];
     for (note, undo, was, now, want) in went {
@@ -234,9 +225,9 @@ fn a_task_back_from_the_done_file_is_open_unless_said_still_done() {
         let (from, to) = (Name::Row(3), Name::Row(1));
         assert_eq!((&m.from, &m.to), (&from, &to), "{note}");
         assert!(!m.shifts(&from) && !m.lands(&to), "{note}");
-        let held =
-            held_as(m.via, undo, Some(was.as_bytes()), Some(now.as_bytes()));
-        assert_eq!(held, want, "{note}: {was} -> {now}");
+        let (was, now) = (Some(was.as_bytes()), Some(now.as_bytes()));
+        let held = held_as(m.via == Via::Reopened, undo, was, now);
+        assert_eq!(held, want, "{note}: {was:?} -> {now:?}");
     }
 }
 
@@ -362,11 +353,6 @@ fn reopens_are_read_once() {
         (
             "3 reopened as 2; 2 now waits for 1",
             Some((Name::Row(2), None)),
-        ),
-        (
-            "3 is back as 2, still done; back to a; \
-             use :replace 2, then :reopen 2; hides when the cursor leaves it",
-            Some((Name::Row(2), Some(Back::To("a".into())))),
         ),
         ("4 deleted", None),
     ];

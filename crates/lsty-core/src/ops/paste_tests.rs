@@ -288,21 +288,23 @@ fn text_with_no_description_is_refused() {
 }
 
 #[test]
-fn a_copy_that_would_start_with_a_stamp_refuses_the_paste() {
-    for held in [
-        "owner:z x 2026-09-01 foo",
-        "x 2026-09-28 x Fix",
-        "2026-09-01 x Pay",
-    ] {
-        let todo = format!("{held}\n");
-        let mut dir = folder(&todo, None);
-        dir.config.include_creation = false;
-        let lines = [foreign("B"), own(held)];
-        let err = paste_at(&dir, &lines, &Place::End).expect_err(held);
-        assert_eq!(err.code(), Code::InvalidValue, "{held}");
-        assert_eq!(err.message(), format!("can't copy {held}"));
-        assert_eq!(dir.todo(), todo);
-    }
+fn a_copy_that_would_start_with_a_stamp_keeps_its_text() {
+    let held = "owner:z x 2026-09-01 foo\n2026-01-01\n";
+    let mut dir = folder(held, None);
+    dir.config.include_creation = false;
+    let lines = [
+        foreign("B"),
+        own("owner:z x 2026-09-01 foo"),
+        own("2026-01-01"),
+    ];
+    paste_at(&dir, &lines, &Place::End).expect("pasted");
+    assert_eq!(
+        dir.todo(),
+        format!(
+            "{held}B id:aaaa\n2026-09-29 x 2026-09-01 foo id:bbbb\n\
+             2026-09-29 2026-01-01 id:cccc\n"
+        )
+    );
 }
 
 #[test]

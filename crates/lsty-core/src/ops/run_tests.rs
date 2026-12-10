@@ -82,7 +82,12 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
             (refused.place, refused.id.as_ref().map(Id::as_str)),
             (None, Some("zz"))
         );
-        super::id::put_id(tx, c, "q9")?;
+        super::id::put_id(
+            tx,
+            &dir.env(),
+            c,
+            &super::id::NewId::Chosen(Id::new("q9").expect("id")),
+        )?;
         tx.send_to(Source::Done, b, *b"x 2026-09-29 b")?;
         tx.say(kept.then(" kept"));
         tx.say(gone.then(" archived"));

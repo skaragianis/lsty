@@ -120,8 +120,9 @@ fn cut_priority(s: &[u8]) -> Option<Priority> {
 
 /// A date and the space after it, at the start of `s`.
 fn cut_date(s: &[u8]) -> Option<Stamp> {
-    let head: &[u8; 10] = s.get(..10)?.try_into().ok()?;
-    (s.get(10) == Some(&b' ') && is_date(head)).then_some(Stamp(*head))
+    (s.get(10) == Some(&b' '))
+        .then(|| Stamp::parse(s.get(..10)?))
+        .flatten()
 }
 
 /// Whether `s` is `YYYY-MM-DD` and a real calendar date.
