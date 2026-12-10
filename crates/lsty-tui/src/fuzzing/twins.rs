@@ -3,7 +3,9 @@
 use lsty_core::{config::Hidden, dates::Date, todotxt::Line};
 
 use super::{
-    Files, Message, Press, Rows, has_id, id_at, in_todo, line_at, line_named,
+    Files, Message, Press, Rows,
+    claims::passed_over,
+    has_id, id_at, in_todo, line_at, line_named,
     said::{Kind, Left, Name, Twins},
 };
 use crate::{rows::Shows, sidebar::TOGGLES};
@@ -77,13 +79,15 @@ impl Refusal<'_> {
     /// one counts the lines of its file, or of the first file that has more
     /// than one, todo.txt first, as a lookup by the id finds them. The `:id`
     /// step must name a line whose new id clears the refusal: for one that
-    /// names the other lines, a line pressed that it does not name, every
-    /// line of its file that holds the id and was not pressed being named,
-    /// or, when every line named is in its file and it has a copy with the
-    /// id in the other file, which a move finishes, the first line named;
-    /// for a bare one, the first line it counts that a row shows, else the
-    /// first it counts. Which pressed lines a key moves is not known here,
-    /// so a pressed twin a key leaves in place is checked by the key itself
+    /// names the other lines, a line pressed that it does not name and the
+    /// command the key runs, if it runs one, does not pass over (a line a
+    /// key moves is one it changes), every line of its file that holds the
+    /// id and was not pressed being named, or, when every line named is in
+    /// the file of a pressed line the command changes and that line has a
+    /// copy with the id in the other file, which a move finishes, the first
+    /// line named; for a bare one, the first line it counts that a row
+    /// shows, else the first it counts. A `:` command runs none here, so a
+    /// pressed twin it leaves in place is checked by the command itself
     /// (`dep_held` for `:dep`).
     fn read(&self, twins: &Twins) {
         let (rows, files, name) =
@@ -113,6 +117,16 @@ impl Refusal<'_> {
             }
             Left::Bare(file) => self.bare(twins.lines, *file, at),
         }
+    }
+
+    /// Whether the command the key runs, if any, changes the line `at`.
+    fn changes(&self, at: (usize, usize)) -> bool {
+        let (press, today) = (self.press, self.press.today.to_string());
+        let line =
+            Line::parse(line_at(press.files[1], at).unwrap_or_default());
+        press
+            .runs
+            .is_none_or(|c| !passed_over(c, &line, at.0 == 1, &today))
     }
 
     fn holds(&self, at: (usize, usize)) -> bool {
@@ -162,12 +176,11 @@ impl Refusal<'_> {
             "{names:?} leaves no line pressed: {name}"
         );
         let home = |p: (usize, usize)| at.iter().all(|a| a.0 == p.0);
-        let moved = || pressed.iter().any(|&&p| home(p) && self.copied(p));
-        let first = |s| at.first() == Some(&s) && moved();
-        assert!(
-            step.is_none_or(|s| pressed.contains(&&s) || first(s)),
-            "{name}"
-        );
+        let moved = |p| home(p) && self.changes(p) && self.copied(p);
+        let copy = || pressed.iter().any(|&&p| moved(p));
+        let first = |s| at.first() == Some(&s) && copy();
+        let own = |s| pressed.contains(&&s) && self.changes(s);
+        assert!(step.is_none_or(|s| own(s) || first(s)), "{name}");
         let told = |l: &(usize, usize)| seen.contains(l) || at.contains(l);
         let mut file = pressed.iter().flat_map(|(f, _)| self.on(*f));
         assert!(file.all(|l| told(&l)), "{names:?} leaves a twin: {name}");

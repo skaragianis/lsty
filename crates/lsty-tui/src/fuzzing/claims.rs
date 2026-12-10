@@ -312,11 +312,7 @@ fn echo_held(
 /// ([`joined_from`]), which an undo or a redo says again whatever the
 /// clipboard holds since. For a key that is no undo or redo (those say
 /// again what their key said), see [`tasks_held`].
-pub(super) fn counts_held(
-    press: &Press<'_>,
-    runs: Option<Command>,
-    board: &Board,
-) {
+pub(super) fn counts_held(press: &Press<'_>, board: &Board) {
     let files = press.files;
     let undo = press.aim == Some(Action::Undo);
     let lines = |f: &Files| f.iter().map(|t| non_empty(t)).sum::<usize>();
@@ -340,20 +336,20 @@ pub(super) fn counts_held(
         assert!(held, "the count {c:?} is wrong: {}", press.name);
     }
     if !press.history() {
-        tasks_held(press, files, runs);
+        tasks_held(press, files);
     }
 }
 
 /// A key counts the lines it acted on: each count of what it did is of a
-/// line it changed into the state its command (`runs`) leaves (or left
+/// line it changed into the state its command (`press.runs`) leaves (or left
 /// empty, archived to done.txt in that state), from another; each count of
 /// tasks it passed over is of a reason its command gives ([`PASSES`]), and
 /// of a line it left as it was in that state; a prompt's counts of the
 /// lines it changed or left unchanged are exact. All its counts of tasks
 /// together are at most those lines, and with the tasks it names one by one
 /// cover them all (a name can also be a note on a counted task).
-fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
-    let today = press.today.to_string();
+fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
+    let (today, runs) = (press.today.to_string(), press.runs);
     // Each seen line before and after the key, and whether it is of done.txt.
     let mut lines: Vec<_> = press
         .seen
@@ -993,6 +989,19 @@ fn in_state(why: Pass, line: &Line, done_file: bool, due: &str) -> bool {
         Pass::NotUnderway => !tags.underway || done,
         Pass::AlreadyDue => !done && tags.due == Some(due),
     }
+}
+
+/// Whether the command `runs` passes over `line` (of done.txt when
+/// `done_file`): it is already in a state the command gives ([`PASSES`]).
+pub(super) fn passed_over(
+    runs: Command,
+    line: &Line,
+    done_file: bool,
+    today: &str,
+) -> bool {
+    PASSES.iter().any(|&(p, cs)| {
+        cs.contains(&runs) && in_state(p, line, done_file, today)
+    })
 }
 
 /// The done lines of `files`.
