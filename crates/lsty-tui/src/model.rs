@@ -696,7 +696,9 @@ impl Model {
     pub(crate) fn reshow(&mut self) {
         let place = self.drawn_cursor();
         self.sticky.age();
-        self.sticky.drop_aged(&[]);
+        let snap = &self.snap;
+        self.sticky
+            .drop_aged(&[], |at| crate::sticky::is_done(snap, at));
         self.keeping_selection(|m| {
             m.rebuild_rows();
             m.settle_cursor(place);
