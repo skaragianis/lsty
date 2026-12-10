@@ -6,8 +6,8 @@ use std::path::Path;
 use super::snapshot::{Snapshot, Task};
 use crate::{
     errs::{
-        Code, Error, Field, Id, Nr, Ref, Result, Source, lossy, lossy_path,
-        squash_bytes,
+        Code, Error, Field, Id, Msg, Nr, Ref, Result, Source, lossy,
+        lossy_path, squash_bytes,
     },
     fsio,
 };
@@ -237,17 +237,27 @@ pub(crate) fn twin_error(
     let error = match named {
         Some((r, task)) => {
             let at = r.source.pick(r.nr.to_string(), format!("done:{}", r.nr));
-            let expect = lossy(&squash_bytes(&snap.line(task).text()))
-                .replace('\'', "'\\''");
-            error.with_hint(format!(
-                "use lsty id {at} --expect '{expect}' to give one a new id"
-            ))
+            let expect = expect_arg(snap, task);
+            error.with_hint(
+                Msg::from("use ")
+                    .lsty()
+                    .then("id ")
+                    .and(snap.name(task, at))
+                    .then(format!(" {expect} to give one a new id")),
+            )
         }
         None => error,
     };
     error
         .with_field("id", Field::Str(text))
         .with_field("refs", Field::Refs(refs))
+}
+
+/// The `--expect` argument a hint gives to guard `task` by its own text,
+/// quoted so that a shell reads it back as that text.
+pub(crate) fn expect_arg(snap: &Snapshot, task: &Task) -> String {
+    let text = lossy(&squash_bytes(&snap.line(task).text()));
+    format!("--expect '{}'", text.replace('\'', "'\\''"))
 }
 
 pub(crate) fn no_task(id: &[u8]) -> Error {
