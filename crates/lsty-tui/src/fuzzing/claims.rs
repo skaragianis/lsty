@@ -848,7 +848,7 @@ fn unrestored<'c>(
         .map(|(id, _)| id)
         .collect();
     for c in &said.clauses {
-        if let Kind::Unrestored(id) = &c.kind {
+        if let Kind::Unrestored(id) | Kind::Closes(id) = &c.kind {
             take(&mut missing, id.as_bytes());
         }
     }

@@ -27,7 +27,7 @@ use claims::{
     heads, said_held, said_of_lines, touched,
 };
 use said::{Clause, Kind, Link, Message, Name, Of, Said, Via};
-use waits::{blocked, cycle_in, loop_in, loops_said, waits_on};
+use waits::{blocked, closes, cycle_in, loop_in, loops_said, waits_on};
 
 pub use crate::field::fuzz::field_property;
 use crate::{
@@ -596,6 +596,10 @@ impl Side {
                 (_, Kind::Cycle(path)) => cycle_in(press, &now, path),
                 (_, Kind::Loop(path)) => {
                     paths.push(loop_in(press, &now, path));
+                }
+                (Some(t), Kind::Closes(id)) => {
+                    let at = line_named(t, &now, &wrote, name);
+                    closes(&wrote, at, id, name);
                 }
                 _ => {}
             }
@@ -1358,8 +1362,9 @@ fn named_places(body: &Message, undo: bool) -> Vec<(usize, &Clause, At)> {
 
 /// The places `named_places` finds in a clause.
 fn places(c: &Clause, undo: bool) -> Vec<(usize, &Clause, At)> {
-    // `claims_held` checks a note of a claim, `loop_in` one of a loop.
-    if matches!(c.kind, Kind::Claim { .. } | Kind::Loop(_)) {
+    // `claims_held` checks a note of a claim, `loop_in` one of a loop,
+    // `closes` a kept cycle.
+    if matches!(c.kind, Kind::Claim { .. } | Kind::Loop(_) | Kind::Closes(_)) {
         return Vec::new();
     }
     let turned = c.kind.turned();

@@ -3,7 +3,10 @@
 
 use std::iter;
 
-use lsty_core::{config::Hidden, ops::Pass};
+use lsty_core::{
+    config::Hidden,
+    ops::{CLOSES_CYCLE, Pass},
+};
 
 use crate::{
     history::Way,
@@ -319,6 +322,9 @@ pub(super) enum Kind {
     /// `2 → 1 → 2 is now a dependency cycle`: a loop the key brought in,
     /// the tasks of its path.
     Loop(Vec<Name>),
+    /// `1: dep:b would close a cycle; not restored`: a dependent a paste did
+    /// not put back, by the id it waited for.
+    Closes(String),
     /// `is blocked by` and the words after it: `1 (A), 3 (C)` and what
     /// follows them.
     Blocked(String),
@@ -451,6 +457,7 @@ impl Kind {
             | Self::Unselectable
             | Self::Twins(_)
             | Self::Cycle(_)
+            | Self::Closes(_)
             | Self::Blocked(_)
             | Self::Echo(
                 Echo::Passed { .. } | Echo::Tag { already: true, .. },
@@ -583,6 +590,14 @@ pub(super) struct Clause {
 }
 
 impl Clause {
+    /// The task and the id of `N: dep:ID would close a cycle; not restored`.
+    fn closes(text: &str) -> Option<(Name, &str)> {
+        let (front, id) =
+            text.strip_suffix(CLOSES_CYCLE)?.split_once(": dep:")?;
+        let (name, rest) = Name::lead(front)?;
+        (rest.is_empty() && !id.contains(' ')).then_some((name, id))
+    }
+
     /// The clause `text`, which `archived` says an archive clause follows.
     fn of(text: &str, archived: bool) -> Self {
         let mut clause = Self {
@@ -595,6 +610,11 @@ impl Clause {
         let closed = closed.iter().find_map(|w| text.strip_suffix(w));
         if let Some(name) = closed {
             clause.kind = Kind::Closed(name.to_owned());
+            return clause;
+        }
+        if let Some((name, id)) = Self::closes(text) {
+            clause.name = Some(name);
+            clause.kind = Kind::Closes(id.to_owned());
             return clause;
         }
         let words = Words::new(text);
@@ -613,6 +633,27 @@ impl Clause {
             });
         clause.name = Some(name);
         clause
+    }
+}
+
+/// Where the clause `rest` starts with ends: at its `;`, past the `;` of a
+/// dependent a cycle kept, or at the end when a hint (` — `) comes first:
+/// its own `;` do not split it.
+fn clause_end(rest: &str) -> usize {
+    let Some(semi) = rest.find(';') else {
+        return rest.len();
+    };
+    if rest.find(" — ").is_some_and(|dash| dash < semi) {
+        return rest.len();
+    }
+    let from = semi.saturating_sub(CLOSES_CYCLE.find(';').unwrap_or(0));
+    let kept = rest
+        .get(from..)
+        .is_some_and(|t| t.starts_with(CLOSES_CYCLE));
+    if kept {
+        from + CLOSES_CYCLE.len()
+    } else {
+        semi
     }
 }
 
@@ -637,12 +678,7 @@ impl Message {
         let mut texts = Vec::new();
         let mut rest = said;
         while !rest.is_empty() {
-            let end = match (rest.find(';'), rest.find(" — ")) {
-                // A hint runs to the end: its own `;` do not split it.
-                (Some(semi), Some(dash)) if dash < semi => rest.len(),
-                (Some(semi), _) => semi,
-                (None, _) => rest.len(),
-            };
+            let end = clause_end(rest);
             texts.push(rest[..end].trim_start());
             rest = rest.get(end + 1..).unwrap_or("");
         }

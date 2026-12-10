@@ -80,6 +80,10 @@ pub const DEPENDENT_OF: &str = relink::DEPENDENT_OF;
 /// The words a `dep:` a paste could not put back ends with.
 #[cfg(any(test, feature = "fuzzing"))]
 pub const NOT_RESTORED: &str = relink::NOT_RESTORED;
+/// The words after a dependent and its `dep:` a paste did not put back
+/// because it would close a cycle.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const CLOSES_CYCLE: &str = relink::CLOSES_CYCLE;
 pub use reopen::{reopen, reopens_empty};
 pub use report::report;
 pub use restore::restore;

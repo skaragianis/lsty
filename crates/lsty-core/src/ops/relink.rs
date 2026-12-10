@@ -12,6 +12,10 @@ pub(crate) const DEPENDENT_OF: &str = "a dependent of ";
 
 pub(crate) const NOT_RESTORED: &str = " not restored";
 
+/// The words after a dependent and its `dep:` that a paste did not put
+/// back because it would close a cycle.
+pub(crate) const CLOSES_CYCLE: &str = " would close a cycle; not restored";
+
 /// The `dep:` links of the todo file as staged: for each id, the ids it
 /// waits for.
 pub(super) type Graph = HashMap<Vec<u8>, Vec<Vec<u8>>>;
@@ -126,9 +130,7 @@ impl Tx {
         }
         let graph = graph.get_or_insert_with(|| graph_of(self));
         if closes_cycle(graph, id, &dependent) {
-            let why =
-                format!(": dep:{text} would close a cycle; not restored");
-            return Err(name.then(why));
+            return Err(name.then(format!(": dep:{text}{CLOSES_CYCLE}")));
         }
         if !dependent.is_empty() {
             graph.entry(dependent).or_default().push(id.to_vec());
