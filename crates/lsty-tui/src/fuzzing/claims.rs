@@ -449,9 +449,11 @@ impl Counted {
     }
 
     /// What a step keeps of what its key counted: each task's line and its
-    /// notes, never a count of tasks passed (`heard` in actions.rs).
+    /// notes, never a count of tasks passed nor a note [`Kind::dropped`]
+    /// (`heard` in actions.rs).
     fn kept(mut self) -> Self {
         self.wrote.retain(|(_, c)| !matches!(c, Count::Passed(_)));
+        self.heads[0].retain(|h| !h.kind.dropped());
         self
     }
 
