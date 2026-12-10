@@ -277,10 +277,16 @@ fn the_kept_links_are_used_by_one_paste() {
 }
 
 // What the first paste took of the cascade is not given to the next, also
-// when the first was undone and redone.
+// when the first was undone and redone, nor what an undo of the cut gave
+// back.
 #[test]
 fn a_second_paste_does_not_link_the_dependents_again() {
-    for first in ["Gp", "Gpu<C-r>"] {
+    let pasted = "\nB dep:a\nC\nA id:a\n";
+    for (first, file) in [
+        ("Gp", pasted),
+        ("Gpu<C-r>", pasted),
+        ("u", "A id:a\nB dep:a\nC\n"),
+    ] {
         let dir = workdir("A id:a\nB dep:a\nC\n");
         let board = Board::default();
         let mut model = model_with(dir.path(), &board);
@@ -288,7 +294,7 @@ fn a_second_paste_does_not_link_the_dependents_again() {
         fs::write(dir.path().join("todo.txt"), "\nB\nC\n").unwrap();
         reload(&mut model);
         keys(&mut model, first);
-        assert_eq!(todo_of(dir.path()), "\nB dep:a\nC\nA id:a\n", "{first}");
+        assert_eq!(todo_of(dir.path()), file, "{first}");
         fs::write(dir.path().join("todo.txt"), "\nB\nC\n").unwrap();
         reload(&mut model);
         keys(&mut model, "Gp");

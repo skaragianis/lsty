@@ -70,13 +70,19 @@ impl Yank {
 
     /// Keeps with the blanked lines of `changes` that are in the yank
     /// the dependents that the changes unlinked, and takes them from the
-    /// lines of the yank that the changes bring back with their
-    /// dependents linked.
+    /// lines of the yank that the changes bring back onto an empty line,
+    /// with their dependents linked.
     fn keep(&mut self, changes: &[Change]) {
         let unlinked = unlinked_by_id(changes);
-        let relinked = relinked_ids(changes);
+        // With no link kept there is none to take.
+        let kept = self.lines.iter().any(|l| !l.links.is_empty());
+        let relinked = if kept {
+            relinked_ids(changes)
+        } else {
+            HashSet::new()
+        };
         let back = |c: &&Change| {
-            c.kind == ChangeKind::Added
+            trim(&c.before).is_empty()
                 && id_of(&c.after).is_some_and(|id| relinked.contains(&id))
         };
         for change in changes.iter().filter(back) {
