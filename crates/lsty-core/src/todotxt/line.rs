@@ -298,26 +298,17 @@ impl Line {
     }
 
     /// Whether `other` is a copy of this task, as a move leaves it: the same
-    /// words, projects and contexts, whatever its marks, dates and tags. A
-    /// done line counts as it is and as the open line a reopen writes of it
-    /// (which reads a leading `(B)` word as its priority).
+    /// words, projects and contexts, whatever its marks, priority, dates
+    /// and tags. A leading `(B)` of a done line is text, as `do` and
+    /// `reopen` keep it.
     pub(crate) fn copy_of(&self, other: &Self) -> bool {
-        let forms = |line: &Self| {
-            let words = |l: &Self| {
-                l.tokens()
-                    .filter(|t| t.kind != Kind::Tag)
-                    .map(|t| t.text.to_vec())
-                    .collect::<Vec<_>>()
-            };
-            let open = Some(line).filter(|l| l.is_done());
-            open.and_then(Self::reopened)
-                .iter()
-                .chain([line])
-                .map(words)
+        let words = |line: &Self| {
+            line.tokens()
+                .filter(|t| t.kind != Kind::Tag)
+                .map(|t| t.text.to_vec())
                 .collect::<Vec<_>>()
         };
-        let theirs = forms(other);
-        forms(self).iter().any(|f| theirs.contains(f))
+        words(self) == words(other)
     }
 
     /// This line as a reopen first writes it: the mark and the completion
