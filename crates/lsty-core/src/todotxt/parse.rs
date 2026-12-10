@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     file::File,
-    line::{Eol, Kind, Line, Priority, Stamp},
+    line::{Eol, Kind, Line, Priority, Stamp, starts_key},
     name::trim_name,
     share,
     tokens::{Builder, Token, Tokens},
@@ -269,7 +269,10 @@ fn classify(word: &[u8], start: usize) -> Token {
         (Some(b'+'), _) if named() => token.kind = Kind::Project,
         (Some(b'@'), _) if named() => token.kind = Kind::Context,
         (_, Some(c))
-            if c > 0 && c + 1 < word.len() && one_colon(c) && !url(c) =>
+            if starts_key(word)
+                && c + 1 < word.len()
+                && one_colon(c)
+                && !url(c) =>
         {
             token.kind = Kind::Tag;
             token.colon = start + c;

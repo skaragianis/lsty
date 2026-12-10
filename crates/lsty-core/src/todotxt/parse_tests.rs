@@ -285,14 +285,20 @@ const TOKEN_ROWS: &[TokenRow] = &[
     ),
     (
         "colons",
-        "See https://x a:b:c :x x: 12:30",
+        "See https://x a:b:c :x x: 12:30 2:1 _k:v -k:v é:1 k2:v €:5",
         &[
             (Word, "See", "", ""),
             (Word, "https://x", "", ""),
             (Word, "a:b:c", "", ""),
             (Word, ":x", "", ""),
             (Word, "x:", "", ""),
-            (Tag, "12:30", "12", "30"),
+            (Word, "12:30", "", ""),
+            (Word, "2:1", "", ""),
+            (Word, "_k:v", "", ""),
+            (Word, "-k:v", "", ""),
+            (Tag, "é:1", "é", "1"),
+            (Tag, "k2:v", "k2", "v"),
+            (Tag, "€:5", "€", "5"),
         ],
     ),
     (

@@ -216,6 +216,8 @@ const WORDS: &[Row] = &[
     ("unicode case", "émile", "Call Émile", true),
     ("description has dates", "2026", "2026-09-22 X", false),
     ("description has tags", "due:", "X due:2026-10-02", true),
+    ("a time is a word", "10:30", "Meet 10:30", true),
+    ("a time is no tag", "10:30", "Meet 10:45", false),
     ("done mark is not described", "x", "x 2026-09-28 Fib", false),
     ("negated dash word", "--3d", "move -3d", false),
     ("negated dash word, none", "--3d", "X", true),

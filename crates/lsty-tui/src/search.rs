@@ -8,6 +8,7 @@ use lsty_core::{
     case::lower,
     keys::{Action, Fed, Outcome},
     query::{in_open_quote, split_sigil, state_words},
+    todotxt::starts_key,
 };
 
 use crate::{
@@ -259,7 +260,9 @@ impl Model {
             self.file_pool(word).into()
         } else if starts_state(word) {
             Cow::Owned(state_words().map(|w| format!("is:{w}")).collect())
-        } else if let Some((key, _)) = word.split_once(':') {
+        } else if let Some((key, _)) =
+            word.split_once(':').filter(|_| starts_key(word.as_bytes()))
+        {
             self.value_pool(key).into()
         } else {
             Cow::default()
