@@ -1,2 +1,2 @@
 reviews:
-  path_filters: ["!testdata/**", "!**/*_tests.rs", "!**/tests.rs", "!**/test_util.rs", "!**/tests/**", "!fuzz/seeds/**"]
+  path_filters: ["!testdata/**", "!fuzz/seeds/**"]
