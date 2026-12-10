@@ -389,6 +389,12 @@ const WRITTEN: &[Aimed] = &[
         "{D}A\n2026-09-29 Rec rec:1w due:2026-10-06 id:t001\n\
          |N\n{D}Rec rec:1w\n",
     ),
+    (
+        "A\n|x 2026-09-01 Z\nOther rec:1w\n",
+        ":set auto_archive<CR>VGx",
+        "N\nA\n|x 2026-09-01 Z\nOther rec:1w\n",
+        "N\n\n|x 2026-09-01 Z\nOther rec:1w\n{D}A\n",
+    ),
 ];
 
 /// A model on the files `shown`, with `outside` written and not read.

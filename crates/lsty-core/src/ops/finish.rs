@@ -48,7 +48,7 @@ pub fn finish(
     // there once archiving is applied.
     run(env, action, true, |tx| {
         let archive = opts.archive.resolve(env.config.auto_archive)
-            && !spawns_from_done(tx, &targets, opts.wontdo);
+            && !spawns_from_done(tx, env, &targets, opts.wontdo);
         let guard = Guard {
             actor: &env.actor,
             mode: ClaimMode::Ends,
@@ -173,9 +173,16 @@ pub(super) fn already_done(
 }
 
 /// Whether a target is an open line of the done file that spawns. The
-/// run then completes todo tasks in place.
-fn spawns_from_done(tx: &Tx, targets: &[Target], wontdo: bool) -> bool {
-    targets.iter().any(|target| {
+/// run then completes todo tasks in place. A press leaves such a line be:
+/// nothing spawns.
+fn spawns_from_done(
+    tx: &Tx,
+    env: &Env<'_>,
+    targets: &[Target],
+    wontdo: bool,
+) -> bool {
+    let left_be = env.unmarked == Unmarked::PassOver;
+    targets.iter().filter(|_| !left_be).any(|target| {
         let found = tx.landed(target);
         let Ok(Some(task)) = found.and_then(|t| find(tx.snapshot(), &t))
         else {
