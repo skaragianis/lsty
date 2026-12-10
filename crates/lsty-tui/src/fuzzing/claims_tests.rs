@@ -194,7 +194,7 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
         (CLAIM, by("agent2")),
         ("H owner:agent2", None),
         ("H", None),
-        ("x 2026-09-29 H started:2026-09-29T0700Z", None),
+        ("x 2026-09-29 H started:2026-09-29T0700Z owner:agent2", None),
         ("", None),
         ("H started:2026-09-29T0700Z owner:a:b", yours),
     ];
@@ -310,8 +310,8 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
 fn a_refusal_names_a_done_task_the_list_showed() {
     let rows = HashMap::new();
     let mut side = Side::new(b"x D\nx E", 0);
-    let shown = closed(&side.model, 1);
-    assert_eq!(shown.as_deref(), Some("D"));
+    let shown = closed(&side.model, None);
+    assert_eq!(shown.as_deref(), Some("1"));
     // `.` of a move repeats over one row, whatever count is typed.
     let again = Again::Task {
         action: Action::MoveTaskDown,
@@ -324,16 +324,16 @@ fn a_refusal_names_a_done_task_the_list_showed() {
         count(&side.model, Some(Action::Repeat)),
     );
     assert_eq!((typed, repeat), (2, 1));
-    assert!(closed(&side.model, typed).is_none());
-    assert_eq!(closed(&side.model, repeat), shown);
+    assert!(closed(&side.model, None).is_none());
+    assert_eq!(closed(&side.model, Some(Action::Repeat)), shown);
     let closed = |name: Option<String>| {
         let mut press = press(&rows, &[]);
         press.closed = name;
-        press.said = Message::of("D is done — x reopens it");
+        press.said = Message::of("1 is done — x reopens it");
         let held = || echoes_held(&press, [&Files::default(); 2], &rows);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
-    assert!(closed(shown) && !closed(Some("E".to_owned())) && !closed(None));
+    assert!(closed(shown) && !closed(Some("2".to_owned())) && !closed(None));
     // A task with no id, archived, is named the same way.
     let text = "Old is archived and has no id — x reopens it first";
     assert!(matches!(Message::of(text).clauses[0].kind, Kind::Closed(_)));

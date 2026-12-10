@@ -9,7 +9,7 @@ use super::{
     result::Outcome,
     run::run,
     staged::Path,
-    tx::{Picked, Tx, closed, gone},
+    tx::{Picked, Tx, gone},
 };
 use crate::{
     errs::{Result, Source},
@@ -88,11 +88,7 @@ fn prerequisite_id(
         return Ok(have);
     }
     if task.source() == Source::Done {
-        return Err(closed(
-            tx.snapshot(),
-            task,
-            (tx.name(pre), &tx.given(pre)),
-        ));
+        return Err(tx.closed(task));
     }
     let id = chosen_or_drawn(tx, env, chosen, taken)?;
     give_id(tx, env, pre, &id)?;

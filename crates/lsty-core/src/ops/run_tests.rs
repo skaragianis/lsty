@@ -93,7 +93,8 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         tx.say(gone.then(" archived"));
         let err = tx.target(&Target::at(Source::Done, 1)).unwrap_err();
         let n = err.said().and_then(errs::Msg::first_name);
-        let (Some(n), Some("use lsty reopen done:1 first")) = (n, err.hint())
+        let (Some(n), Some("use lsty reopen done:1 first")) =
+            (n, err.hint().as_deref())
         else {
             panic!("{err:?}");
         };

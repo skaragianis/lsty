@@ -10,7 +10,7 @@ use super::{
     result::{Outcome, Pass},
     run::run,
     staged::Path,
-    tx::{Tx, closed, gone},
+    tx::{Tx, gone},
 };
 use crate::{
     errs::{Msg, Result},
@@ -45,8 +45,7 @@ fn start_task(
     let line = tx.snapshot().line(task).clone();
     match task.state() {
         State::Done => {
-            let said = (name, &*tx.given(id));
-            return Err(closed(tx.snapshot(), task, said));
+            return Err(tx.closed(task));
         }
         State::Doing => {
             return restart_task(tx, env, (id, &line), opts);

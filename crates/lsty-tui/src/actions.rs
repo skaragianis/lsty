@@ -30,7 +30,6 @@ use crate::{
 pub(crate) struct Chosen {
     source: Source,
     nr: Nr,
-    name: String,
     priority: Option<Priority>,
     /// Done, with nothing to reopen.
     emptied: bool,
@@ -166,11 +165,7 @@ impl Model {
         match result {
             Ok((outcome, clock)) => Some(self.adopt(outcome, clock)),
             Err(e) => {
-                if e.code() == Code::Ambiguous {
-                    self.fail_hinted(&e);
-                } else {
-                    self.fail(&e);
-                }
+                self.fail(&e);
                 None
             }
         }
@@ -184,7 +179,6 @@ impl Model {
                 Some(Chosen {
                     source: task.source(),
                     nr: task.nr(),
-                    name: messages::name_of(line),
                     priority: line.effective_priority(),
                     emptied: press::emptied(&self.snap, task),
                 })
@@ -382,7 +376,8 @@ impl Model {
                 .map_or_else(|| unshown(&self.snap, name), usize::to_string),
         };
         let shows = |n: &errs::Name| row(n.source, n.place).is_some();
-        let text = |msg: &Msg| worth_saying(msg, &name, &shows);
+        let selected = self.visual.is_some() && !self.live.unranged;
+        let text = |msg: &Msg| worth_saying(msg, &name, &shows, selected);
         msgs.iter()
             .filter_map(|msg| match moved(msg) {
                 Some(Moved {
@@ -431,12 +426,16 @@ impl Model {
                 self.emptied(tasks)
             }
             Refusal::Closed | Refusal::Archived => {
-                named(tasks, messages::archived_task, archived)
+                self.named(tasks, messages::archived_task, archived)
             }
-            Refusal::NoId => named(tasks, messages::archived_no_id, archived),
-            Refusal::AllDone => {
-                named(tasks, messages::closed_task, messages::CLOSED_TASKS)
+            Refusal::NoId => {
+                self.named(tasks, messages::archived_no_id, archived)
             }
+            Refusal::AllDone => self.named(
+                tasks,
+                messages::closed_task,
+                messages::CLOSED_TASKS,
+            ),
             Refusal::DueToday => messages::ALREADY_DUE_TODAY.to_owned(),
             Refusal::SomeDone => messages::SOME_DONE.to_owned(),
             Refusal::Changed => return self.look_again(ops::LIST_CHANGED),
@@ -456,15 +455,46 @@ impl Model {
     /// ones with nothing to reopen.
     fn emptied(&self, tasks: &[Chosen]) -> String {
         let alone = tasks.iter().all(|task| task.emptied);
+        let at = self.places_of(tasks.iter().filter(|task| task.emptied));
+        messages::emptied(&at, alone)
+    }
+
+    /// The places of `tasks` in the list shown.
+    fn places_of<'a>(
+        &self,
+        tasks: impl Iterator<Item = &'a Chosen>,
+    ) -> Vec<String> {
         let places = self.lines();
-        let at = tasks.iter().filter(|task| task.emptied).filter_map(|task| {
+        let at = tasks.filter_map(|task| {
             places.get(&Place {
                 source: task.source,
                 nr: task.nr,
             })
         });
-        let at: Vec<_> = at.map(usize::to_string).collect();
-        messages::emptied(&at, alone)
+        at.map(usize::to_string).collect()
+    }
+
+    /// A refusal: `one` of the name of a lone task, `many` of several (or
+    /// of one the reading no longer holds). The task is named by its row,
+    /// or by its words when it is archived: it has no row number in the
+    /// todo file.
+    fn named(
+        &self,
+        tasks: &[Chosen],
+        one: fn(&str) -> String,
+        many: &str,
+    ) -> String {
+        let lone = match tasks {
+            [task] => self.snap.at(task.source, task.nr),
+            _ => None,
+        };
+        let Some(task) = lone else {
+            return many.to_owned();
+        };
+        let todo = task.source() == Source::Todo;
+        let place = todo.then(|| self.lines().get(&place_of(task)).copied());
+        let words = || messages::name_of(self.snap.line(task));
+        one(&place.flatten().map_or_else(words, |at| at.to_string()))
     }
 
     /// Shows a refusal of the keys in the error style.
@@ -486,9 +516,9 @@ impl Model {
         self.message.say(text);
     }
 
-    /// Shows why an operation did not run; one refused on lines that
-    /// changed also ends a selection, and one that says so asks to look
-    /// again.
+    /// Shows why an operation did not run, followed by what to do about it
+    /// when the error says; one refused on lines that changed also ends a
+    /// selection, and one that says so asks to look again.
     pub(crate) fn fail(&mut self, e: &errs::Error) {
         if e.code() == Code::ExpectMismatch {
             self.exit_visual();
@@ -507,19 +537,6 @@ impl Model {
         } else {
             self.alert(text);
         }
-    }
-
-    /// What follows the message of a refusal: `hint`, its twins named
-    /// by `places` or by what keeps them out of the list.
-    fn hint_tail(&self, hint: &Hint, places: &Places) -> String {
-        let scope = self.scope();
-        let task = |at: &errs::At| self.snap.at(at.source, at.nr);
-        hint.tail(places, |at| task(at).and_then(|t| scope.hiding(t)))
-    }
-
-    /// `fail`, followed by what to do about it when the error says.
-    pub(crate) fn fail_hinted(&mut self, e: &errs::Error) {
-        self.fail(e);
         if let Some(hint) = Hint::of(e) {
             let tail = self.hint_tail(&hint, &self.lines());
             self.message.edit(|message| format!("{message}{tail}"));
@@ -527,6 +544,17 @@ impl Model {
                 *said = Some(hint);
             }
         }
+    }
+
+    /// What follows the message of a refusal: `hint`, its twins named
+    /// by `places` or by what keeps them out of the list.
+    fn hint_tail(&self, hint: &Hint, places: &Places) -> String {
+        let scope = self.scope();
+        let task = |at: &errs::At| self.snap.at(at.source, at.nr);
+        let said = |msg: &Msg| {
+            self.rendered(std::slice::from_ref(msg), places).concat()
+        };
+        hint.tail(places, |at| task(at).and_then(|t| scope.hiding(t)), said)
     }
 }
 
@@ -693,24 +721,17 @@ pub(crate) fn places(snap: &Snapshot, ids: &[TaskId]) -> Vec<Place> {
         .collect()
 }
 
-/// A refusal: `one` of the name of a lone task, `many` of several.
-fn named(tasks: &[Chosen], one: fn(&str) -> String, many: &str) -> String {
-    match tasks {
-        [task] => one(&task.name),
-        _ => many.to_owned(),
-    }
-}
-
 /// The message with names written by `name`, or none if it only says that a
 /// task is the id it was named by and no row `shows` the task.
 fn worth_saying(
     msg: &Msg,
     name: &impl Fn(&errs::Name) -> String,
     shows: &impl Fn(&errs::Name) -> bool,
+    selected: bool,
 ) -> Option<String> {
     match msg.note() {
         Some(Note::IdGiven { name: n, .. }) if !shows(n) => None,
-        _ => Some(errs::lossy(&msg.render(name))),
+        _ => Some(errs::lossy(&msg.render(name, ":", selected))),
     }
 }
 

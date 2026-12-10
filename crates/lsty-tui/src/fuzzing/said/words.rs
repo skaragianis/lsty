@@ -84,7 +84,7 @@ impl<'a> Words<'a> {
     pub(super) fn told(&self) -> bool {
         let after = |w: &str| self.whole.strip_prefix(w);
         let reopen =
-            after("use lsty reopen ").and_then(|n| n.strip_suffix(" first"));
+            after("use :reopen ").and_then(|n| n.strip_suffix(" first"));
         let whole = |w: &str| w.split(" — ").next() == Some(self.whole);
         ALONE.iter().flat_map(|w| w.split("; ")).any(whole)
             || DATA.iter().any(|w| self.text.starts_with(w))

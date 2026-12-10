@@ -18,8 +18,8 @@ use crate::{
     model::Model,
     press::{Answer, Command, Refusal, decide},
     test_util::{
-        Board, NOW, Ran, alone, already_tail, deps, files, instant, keys,
-        named, press, started, todo_of, workdir,
+        Board, NOW, Ran, alone, already_tail, assert_says, deps, files,
+        instant, keys, named, press, started, todo_of, workdir,
     },
 };
 
@@ -156,10 +156,7 @@ impl Pressed<'_> {
         let (Err(e), expected) = self.on_a_copy(command) else {
             panic!("{name}: {command:?} did not refuse");
         };
-        // A task is named by the place the list shows for it.
-        let said = e.said().cloned().unwrap_or_else(|| e.message().into());
-        let want = self.model.rendered(&[said], &self.model.lines());
-        assert_eq!(self.model.message.text(), Some(&*want.concat()), "{name}");
+        assert_says(&self.model, &e, name);
         assert_eq!(expected, self.before, "{name}: the command wrote");
     }
 
@@ -768,7 +765,9 @@ fn a_refused_key_says_what_it_always_said() {
     const SOME: &str = "some are archived — nothing changed";
     const DUE_DONE: &str = "A due:2026-09-29\nx 2026-09-01 B\n";
     const NUMBERS: &str = "the selected tasks are the only tasks — leave out the task numbers or ids";
-    const BLOCKED: &str = "task 2 is blocked by 1 (A)";
+    const BLOCKED: &str = "task 2 is blocked by 1 (A) — finish what it waits for first, or use :do --ignore-blocked";
+    // a blank line first, with a block between the tasks
+    const WAITS: &str = "\nA id:a\nB dep:a\nC dep:a\n";
     const SORTED: &str = "sorted by priority — press s for manual order";
     let rows = [
         ("", OLD, "", "a", ONE, true),
@@ -800,8 +799,7 @@ fn a_refused_key_says_what_it_always_said() {
         (TODO, "", "", "p", "nothing to paste", false),
         (TODO, "", "", "gx", "no link on this task", false),
         (TODO, OLD, "gtk:v<CR>j", ".", ONE, true),
-        // a blank line first, with a block between the tasks
-        ("\nA id:a\nB dep:a\nC\n", "", "jv", "x", BLOCKED, true),
+        (WAITS, "", "jvj", "x", BLOCKED, true),
     ];
     for (todo, done, first, key, said, alert) in rows {
         let name = format!("{key} on {todo:?} {done:?} after {first}");
@@ -922,7 +920,7 @@ fn a_message_names_tasks_by_their_place() {
             "2 added as id:t001: hides at the next key or in 2 seconds",
         ),
         // a dependent that is only its dep: tag would be left with no text
-        ("A id:a\ndep:a\n", "", "dd", "2 would be empty"),
+        ("A id:a\ndep:a\n", "", "dd", "2 would be empty — use :del 2"),
         // a repeat that changes nothing lets go of the rows kept in sight
         (
             "A +x\nB +x\n",
@@ -1090,7 +1088,7 @@ fn the_rule() {
         (X, &[11], Answer::Refused(Refusal::Emptied)),
         (X, &[9, 11], Answer::Refused(Refusal::Emptied)),
         (Step, &[1, 3], Answer::Resolved(STEP)),
-        (Step, &[7], Answer::CoreRefuses(STEP)),
+        (Step, &[7], Answer::Refused(Refusal::AllDone)),
         (Step, &[9], Answer::Refused(Refusal::Closed)),
         (SetDue, &[1, 7], Answer::Applies),
         (SetDue, &[9], Answer::Refused(Refusal::Closed)),

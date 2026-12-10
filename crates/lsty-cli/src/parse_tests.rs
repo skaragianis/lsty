@@ -1,4 +1,4 @@
-use lsty_core::errs::{Code, Error, HELP_HINT};
+use lsty_core::errs::{Code, Error, help_hint};
 
 use crate::parse::{Opt, Parsed, parse};
 
@@ -128,7 +128,11 @@ fn malformed_options_are_usage_errors() {
         let e = failed(line);
         assert_eq!(e.code(), Code::Usage, "{line}");
         assert_eq!(e.message(), message, "{line}");
-        assert_eq!(e.hint(), Some("usage: lsty ls [TERM…]"), "{line}");
+        assert_eq!(
+            e.hint().as_deref(),
+            Some("usage: lsty ls [TERM…]"),
+            "{line}"
+        );
     }
 }
 
@@ -261,15 +265,18 @@ fn errors_without_a_command_keep_the_generic_hint() {
     for line in ["--frob", "--json --raw", "--sort", "-z"] {
         let e = failed(line);
         assert_eq!(e.code(), Code::Usage, "{line}");
-        assert_eq!(e.hint(), Some(HELP_HINT), "{line}");
+        assert_eq!(e.hint_said(), Some(&help_hint()), "{line}");
     }
 }
 
 #[test]
 fn a_command_gives_its_synopsis_as_the_hint() {
-    assert_eq!(failed("add --frob").hint(), Some("usage: lsty add TEXT…"));
     assert_eq!(
-        failed("do --json --raw").hint(),
+        failed("add --frob").hint().as_deref(),
+        Some("usage: lsty add TEXT…")
+    );
+    assert_eq!(
+        failed("do --json --raw").hint().as_deref(),
         Some("usage: lsty do REFS…")
     );
 }

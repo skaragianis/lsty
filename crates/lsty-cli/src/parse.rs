@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use lsty_core::{
-    errs::{Code, Error, Field, HELP_HINT, Result, quote},
+    errs::{Code, Error, Field, Msg, Result, help_hint, quote},
     list::SortField,
 };
 
@@ -237,7 +237,7 @@ pub(crate) enum Last {
 
 /// A usage error with the generic hint.
 pub(crate) fn usage(message: impl Into<String>) -> Error {
-    Error::new(Code::Usage, message).with_hint(HELP_HINT)
+    Error::new(Code::Usage, message).with_hint(help_hint())
 }
 
 /// The usage error of a command that lacks an argument.
@@ -253,7 +253,7 @@ pub(crate) fn too_many() -> Error {
 /// A usage error takes the synopsis of `command` as its hint.
 pub(crate) fn with_synopsis(err: Error, command: &Command) -> Error {
     if err.code() == Code::Usage {
-        err.with_hint(format!("usage: lsty {}", command.synopsis))
+        err.with_hint(Msg::from("usage: ").lsty().then(command.synopsis))
     } else {
         err
     }
@@ -261,7 +261,7 @@ pub(crate) fn with_synopsis(err: Error, command: &Command) -> Error {
 
 /// Like [`with_synopsis`], but keeps a hint the error has of its own.
 pub(crate) fn with_generic_synopsis(err: Error, command: &Command) -> Error {
-    if err.hint() == Some(HELP_HINT) {
+    if err.hint_said() == Some(&help_hint()) {
         with_synopsis(err, command)
     } else {
         err

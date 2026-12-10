@@ -345,6 +345,7 @@ impl Model {
         }
         let step = self.refilter.serial;
         self.live.wrote = false;
+        self.live.unranged = false;
         self.live.no_op = None;
         let mut cmds = self.dispatch(msg);
         self.show_read();

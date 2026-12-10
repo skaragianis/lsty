@@ -9,7 +9,7 @@ use super::{
     run::run,
     staged::{LineRef, Path},
     tokens::first_of_key,
-    tx::{Tx, closed, gone},
+    tx::{Tx, gone},
 };
 use crate::{
     errs::{Code, Error, Msg, Result, Source, lossy},
@@ -81,8 +81,7 @@ fn give_id(
     let Some(have) = tx.id_bytes(task) else {
         let found = tx.task(task).ok_or_else(gone)?;
         if found.source() == Source::Done {
-            let said = (tx.name(task), tx.given(task));
-            return Err(closed(tx.snapshot(), found, (said.0, &said.1)));
+            return Err(tx.closed(found));
         }
         let id = chosen_or_drawn(tx, env, chosen, taken)?;
         return put_id(tx, env, task, &id);

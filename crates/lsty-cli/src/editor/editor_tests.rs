@@ -478,12 +478,15 @@ fn a_temp_file_that_stays_does_not_fail_a_saved_edit() {
 fn keeping_the_text_extends_a_hint() {
     let path = Path::new("/tmp/x.txt");
     let plain = keep_text(Error::new(Code::EditConflict, "changed"), path);
-    assert_eq!(plain.hint(), Some("your text is in /tmp/x.txt"));
+    assert_eq!(plain.hint().as_deref(), Some("your text is in /tmp/x.txt"));
     let hinted = keep_text(
         Error::new(Code::WrongState, "no").with_hint("reword it"),
         path,
     );
-    assert_eq!(hinted.hint(), Some("reword it; your text is in /tmp/x.txt"));
+    assert_eq!(
+        hinted.hint().as_deref(),
+        Some("reword it; your text is in /tmp/x.txt")
+    );
 }
 
 #[test]

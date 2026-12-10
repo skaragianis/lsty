@@ -399,6 +399,23 @@ const COUNTED: &[Counted] = &[
     ("A\nB\n", "Vjgt+x<CR>", "2 tasks changed"),
     (
         "A\nB\n",
+        "Vj:append pri:B<CR>",
+        "1: a priority isn't set by tag \u{2014} use :pri B",
+    ),
+    // a line typed without the range does not run over the selection
+    (
+        "A\nB\nC\n",
+        "Vj:<C-u>append 3 pri:B<CR>",
+        "3: a priority isn't set by tag \u{2014} use :pri 3 B",
+    ),
+    // and the next key over the selection does
+    (
+        "A\nB\nC\n",
+        ":append 3 pri:B<CR><Esc>Vjgtpri:B<CR>",
+        "1: a priority isn't set by tag \u{2014} use :pri B",
+    ),
+    (
+        "A\nB\n",
         "gt+x<CR>Vjgt+x<CR>",
         "1 task changed; 1 task unchanged",
     ),
@@ -646,6 +663,22 @@ const COUNTED: &[Counted] = &[
         "A\nx 2026-09-28 B started:2026-09-29T0800Z owner:agent2\n",
         "jxu",
         "undid: 2 reopened",
+    ),
+    // A move between the files is undone and redone in the words it had.
+    (
+        "A\nx 2026-09-28 B\n",
+        ":archive<CR>",
+        "archived 1 task to done.txt; hides at the next key or in 2 seconds",
+    ),
+    (
+        "A\nx 2026-09-28 B\n",
+        ":archive<CR>u",
+        "undid: archived 1 task to done.txt",
+    ),
+    (
+        "A\nx 2026-09-28 B\n",
+        ":archive<CR>u<C-r>",
+        "redid: archived 1 task to done.txt; hides at the next key or in 2 seconds",
     ),
     (
         "A\nx 2026-09-28 B started:2026-09-29T0800Z owner:agent2\n",

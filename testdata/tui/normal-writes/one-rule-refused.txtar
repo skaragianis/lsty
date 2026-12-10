@@ -41,7 +41,7 @@ Blocker id:w
 │                                                                                                                      │
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  task 3 is blocked by 5 (Blocker)  sort(manual)  x done  <Esc> exit  t start  T wont  d delete          4|5│2  9.9.9
+ V  task 3 is blocked by 5 (Blocker) — finish what it waits for first  sort(manual)  x done  <Esc> exit    4|5│2  9.9.9
 -- t-file --
 Open
 x 2026-09-01 Closed

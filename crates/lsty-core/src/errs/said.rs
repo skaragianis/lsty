@@ -17,6 +17,20 @@ pub enum Place {
     Read(Nr),
 }
 
+/// What a name is in a hint to run a command again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// A task named in the message.
+    #[default]
+    Plain,
+    /// A target of the call the command repeats: a selection is the
+    /// command's tasks already, so it names none.
+    Call,
+    /// The only task the command is for, which a selection would widen:
+    /// the hint is left out there.
+    Alone,
+}
+
 /// A task a message names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Name {
@@ -35,6 +49,7 @@ pub struct Name {
     /// The line the task had before the write, for a name that says where
     /// the task went.
     pub from: Option<(Source, Place)>,
+    pub(crate) role: Role,
 }
 
 impl Name {
@@ -65,7 +80,41 @@ impl Name {
             place,
             row: None,
             from: None,
+            role: Role::Plain,
         }
+    }
+
+    /// What a message says for this name, `name` writing a task: a target
+    /// of a call is left out where a task is `selected`, and a task a
+    /// command is for alone leaves the whole message out (`None`).
+    fn said(
+        &self,
+        name: &impl Fn(&Self) -> String,
+        selected: bool,
+    ) -> Option<String> {
+        if self.role == Role::Plain {
+            return Some(name(self));
+        }
+        let text = if selected { String::new() } else { name(self) };
+        match (self.role, text.is_empty()) {
+            (Role::Alone, true) => None,
+            (_, true) => Some(text),
+            _ => Some(format!(" {text}")),
+        }
+    }
+
+    /// This name as a target of the call a hint repeats.
+    #[must_use]
+    pub(crate) fn called(mut self) -> Self {
+        self.role = Role::Call;
+        self
+    }
+
+    /// This name as the only task a hint's command is for.
+    #[must_use]
+    pub(crate) fn alone(mut self) -> Self {
+        self.role = Role::Alone;
+        self
     }
 
     /// This name for the line `row` of the list the write leaves, which is
@@ -112,6 +161,9 @@ pub enum Part {
     Text(Vec<u8>),
     /// A task.
     Name(Name),
+    /// The program a command a message names runs in: `lsty ` on the
+    /// command line, `:` in the TUI.
+    Lsty,
 }
 
 /// What a note of a claim a human's key ended says last when the human has
@@ -326,7 +378,7 @@ impl Msg {
                 .iter_mut()
                 .filter_map(|part| match part {
                     Part::Name(name) => Some(name),
-                    Part::Text(_) => None,
+                    Part::Text(_) | Part::Lsty => None,
                 })
                 .collect(),
             Body::Note(note) => note.names_mut(),
@@ -337,7 +389,7 @@ impl Msg {
     pub fn first_name(&self) -> Option<Name> {
         self.parts_ref().iter().find_map(|part| match part {
             Part::Name(name) => Some(name.clone()),
-            Part::Text(_) => None,
+            Part::Text(_) | Part::Lsty => None,
         })
     }
 
@@ -447,7 +499,7 @@ impl Msg {
         let parts = reopened.parts_ref();
         let last = parts.iter().rev().find_map(|part| match part {
             Part::Name(n) => Some(n),
-            Part::Text(_) => None,
+            Part::Text(_) | Part::Lsty => None,
         });
         (last.is_some_and(|n| n.row.is_some() && n.row == name.row))
             .then(|| reopened.clone())
@@ -487,6 +539,23 @@ impl Msg {
         self.push(Some(Part::Name(name)))
     }
 
+    /// This message and the program a command runs in: the command it goes
+    /// on with is written for the caller.
+    #[must_use]
+    pub fn lsty(self) -> Self {
+        self.push(Some(Part::Lsty))
+    }
+
+    /// This message and what `other` says.
+    #[must_use]
+    pub fn join(self, other: Self) -> Self {
+        let mut parts = self.into_parts();
+        parts.extend(other.into_parts());
+        Self {
+            body: Body::Free(parts),
+        }
+    }
+
     fn push(self, part: Option<Part>) -> Self {
         let mut parts = self.into_parts();
         parts.extend(part);
@@ -507,13 +576,25 @@ impl Msg {
         self
     }
 
-    /// The bytes of the message, with `name` writing each task.
-    pub fn render(&self, name: impl Fn(&Name) -> String) -> Vec<u8> {
+    /// The bytes of the message, with `name` writing each task and `lsty`
+    /// the program of a command. Where the person has `selected` tasks, a
+    /// command is aimed at them: the targets of a call are left out, and a
+    /// message for one task alone says nothing.
+    pub fn render(
+        &self,
+        name: impl Fn(&Name) -> String,
+        lsty: &str,
+        selected: bool,
+    ) -> Vec<u8> {
         let mut out = Vec::new();
         for part in &*self.parts_ref() {
             match part {
                 Part::Text(text) => out.extend_from_slice(text),
-                Part::Name(n) => out.extend_from_slice(name(n).as_bytes()),
+                Part::Name(n) => match n.said(&name, selected) {
+                    Some(text) => out.extend_from_slice(text.as_bytes()),
+                    None => return Vec::new(),
+                },
+                Part::Lsty => out.extend_from_slice(lsty.as_bytes()),
             }
         }
         out
@@ -521,7 +602,7 @@ impl Msg {
 
     /// The bytes the command line prints.
     pub fn cli(&self) -> Vec<u8> {
-        self.render(Name::cli)
+        self.render(Name::cli, "lsty ", false)
     }
 }
 
@@ -567,6 +648,22 @@ mod tests {
             .and(name("k3f9", Place::Written(nr)))
             .then(" \u{1}%n{}");
         assert_eq!(said.cli(), b"done:4 and k3f9 \x01%n{}");
-        assert_eq!(said.render(|_| "X".into()), b"X and X \x01%n{}");
+        assert_eq!(
+            said.render(|_| "X".into(), ":", false),
+            b"X and X \x01%n{}"
+        );
+        let run = Msg::from("use ")
+            .lsty()
+            .then("do")
+            .and(name("2", Place::Read(nr)).called());
+        assert_eq!(run.cli(), b"use lsty do 2");
+        assert_eq!(run.render(|_| "9".into(), ":", false), b"use :do 9");
+        assert_eq!(run.render(|_| "9".into(), ":", true), b"use :do");
+        let alone =
+            Msg::from("use del").and(name("2", Place::Read(nr)).alone());
+        assert_eq!(alone.render(|_| "9".into(), ":", true), b"");
+        assert_eq!(alone.render(|_| String::new(), ":", false), b"");
+        let none = run.render(|_| String::new(), ":", false);
+        assert_eq!(none, b"use :do");
     }
 }

@@ -11,7 +11,7 @@ use super::{
     rules::edit_line,
     run::run,
     staged::Path,
-    tx::{Picked, Tx, closed},
+    tx::{Picked, Tx, closed, run_hint},
 };
 use crate::{
     errs::{Code, Error, Name, Result, Source},
@@ -70,7 +70,9 @@ pub fn prepare_edit(
     let handle = target.handle();
     if task.source() == Source::Done {
         let name = snap.name(task, handle);
-        return Err(closed(snap, task, (name, &target.reference())));
+        let typed = name.clone().typed(target.reference());
+        let hint = run_hint("reopen", [typed.alone()], " first");
+        return Err(closed(snap, task, name, hint));
     }
     check_task_claim(snap, actor, task, &handle, opts)?;
     let before = snap

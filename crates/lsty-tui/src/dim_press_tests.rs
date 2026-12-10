@@ -311,18 +311,20 @@ fn a_press_on_a_list_emptied_outside_looks_again() {
 /// true of the list still shown, though the files now let it write.
 #[test]
 fn a_refused_press_does_not_wait_for_a_held_lock() {
-    let done = Some("A is done — x reopens it");
-    let blocked = Some("task 2 is blocked by 1 (Blocker)");
-    let reopen = Some("1 is done");
+    let done = Some("1 is done — x reopens it");
+    let blocked = "task 2 is blocked by 1 (Blocker) — finish what it waits \
+                   for first";
+    let by_x = Some(&*format!("{blocked}, or use :do --ignore-blocked"));
+    let blocked = Some(blocked);
     for (shown, first, to, key, says) in [
         (CLOSED, "gg", REOPENED, "T", done),
         ("", "", "New\n", "x", None),
         ("", "", "New\n", "dd", None),
-        (BLOCKED, "jVj", NO_BLOCKER, "x", blocked),
+        (BLOCKED, "jVj", NO_BLOCKER, "x", by_x),
         (BLOCKED, "j", FREED, "t", blocked),
         (REOPENED, "ggVj", CLAIMS.1, "<F9>", Some(NOT_UNDERWAY)),
-        (CLOSED, "gg", REOPENED, "<C-a>", reopen),
-        (CLOSED, "gg", REOPENED, "<C-x>", reopen),
+        (CLOSED, "gg", REOPENED, "<C-a>", done),
+        (CLOSED, "gg", REOPENED, "<C-x>", done),
     ] {
         let dir = bound(shown, STOP_BOUND);
         let config = Config {

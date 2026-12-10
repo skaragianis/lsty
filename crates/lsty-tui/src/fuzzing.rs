@@ -348,9 +348,9 @@ impl Side {
         // of the sticky tasks: a message names the rows left after them.
         let at = last_stroke(key).unwrap_or(0);
         keys(&mut self.model, &key[..at]);
-        let count = claims::count(&self.model, asked.map(|(a, _)| a));
+        let action = asked.map(|(a, _)| a);
         let (was, closed) =
-            (shown(&self.model), claims::closed(&self.model, count));
+            (shown(&self.model), claims::closed(&self.model, action));
         self.board.take(&keys(&mut self.model, &key[at..]));
         screen(&self.model, self.model.width, self.model.height);
         self.open(&seen);

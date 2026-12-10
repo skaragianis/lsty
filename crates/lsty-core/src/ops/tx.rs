@@ -97,6 +97,8 @@ pub(super) struct Tx {
     /// The list as the staged bytes would leave it, once built. Only
     /// [`Tx::snapshot_after`] sets it, with the states it was built from.
     after: Option<Rebuilt>,
+    /// The targets of the call being run, which a hint to repeat it names.
+    called: Vec<Target>,
 }
 
 /// The list built from staged lines, kept with the states of both files
@@ -162,6 +164,7 @@ impl Tx {
             log: None,
             modes: (None, None),
             after: None,
+            called: Vec::new(),
         }
     }
 
@@ -257,16 +260,10 @@ impl Tx {
     /// Whether `target` names a line of the done file that reopening
     /// would leave empty.
     pub(super) fn names_emptied(&self, target: &Target) -> bool {
-        let Ok(target) = self.landed(target) else {
-            return false;
-        };
-        find(&self.snap, &target)
-            .ok()
-            .flatten()
-            .is_some_and(|task| {
-                task.source() == Source::Done
-                    && reopens_empty(self.snap.line(task))
-            })
+        self.found(target).is_some_and(|task| {
+            task.source() == Source::Done
+                && reopens_empty(self.snap.line(task))
+        })
     }
 
     /// Finds the task `target` names. A blank line is gone; a line that
@@ -284,7 +281,9 @@ impl Tx {
         };
         if task.source() == Source::Done && !target.archived {
             let name = self.snap.name(task, handle);
-            return Err(closed(&self.snap, task, (name, &target.reference())));
+            let typed = name.clone().typed(target.reference());
+            let hint = self.reopen_hint((task.task_id(), typed), " first");
+            return Err(closed(&self.snap, task, name, hint));
         }
         let (source, index, id) =
             (task.source(), task.nr().index(), task.task_id());
@@ -359,6 +358,7 @@ impl Tx {
         F: FnMut(&mut Self, TaskId) -> Result<()>,
     {
         let mut seen = HashSet::new();
+        self.call_on(targets);
         for target in targets {
             let Some(id) = self.pick(target)? else {
                 continue;
@@ -468,14 +468,20 @@ impl Tx {
 
     /// Adds a message that says why a task was left as it was: the
     /// reason, then `tail`.
-    pub(super) fn pass(&mut self, id: TaskId, why: Pass, tail: &str) {
+    pub(super) fn pass(
+        &mut self,
+        id: TaskId,
+        why: Pass,
+        tail: impl Into<Msg>,
+    ) {
         // Every pass is of the task the call is on, the last one marked.
         self.passes.push(Passed {
             at: self.primary.len().saturating_sub(1),
             why,
             message_at: Some(self.messages.len()),
         });
-        self.say(self.name(id).then(format!(" is {}{tail}", why.short())));
+        let said = self.name(id).then(format!(" is {}", why.short()));
+        self.say(said.join(tail.into()));
     }
 
     /// Adds a message that is also a note.
@@ -528,7 +534,7 @@ pub(super) fn wrong_state(
     task: &Task,
     state: State,
     said: Msg,
-    hint: String,
+    hint: impl Into<Msg>,
 ) -> Error {
     Error::named(Code::WrongState, said)
         .with_hint(hint)
@@ -536,15 +542,113 @@ pub(super) fn wrong_state(
         .with_field("state", Field::Str(state.as_str().to_owned()))
 }
 
-/// The refusal of a change to a done or archived `task`, which `name` and
-/// `given` call as the caller did.
+/// A hint to run `verb` on `names`, then `after`: `use lsty reopen 3
+/// first`, where the TUI writes the command its own way and the tasks by
+/// their rows; each name's role says what a selection makes of it.
+pub(super) fn run_hint(
+    verb: &str,
+    names: impl IntoIterator<Item = Name>,
+    after: &str,
+) -> Msg {
+    let mut hint = Msg::from("use ").lsty().then(verb);
+    for name in names {
+        hint = hint.and(name);
+    }
+    hint.then(after)
+}
+
+/// Whether the command a hint names takes a task: a call is named whole
+/// only when it takes each of its targets.
+pub(super) type Takes<'a> = &'a dyn Fn(&Task) -> bool;
+
+impl Tx {
+    /// Notes `targets` as those of the call, which a hint to repeat it
+    /// names.
+    pub(super) fn call_on(&mut self, targets: &[Target]) {
+        self.called = targets.to_vec();
+    }
+
+    /// The task `target` names, where one is found.
+    pub(super) fn found(&self, target: &Target) -> Option<&Task> {
+        find(&self.snap, &self.landed(target).ok()?).ok()?
+    }
+
+    /// The task each target of the call names, where one is found.
+    pub(super) fn called_tasks(
+        &self,
+    ) -> impl Iterator<Item = Option<&Task>> + '_ {
+        self.called.iter().map(|t| self.found(t))
+    }
+
+    /// The task `id` as the caller typed it.
+    pub(super) fn typed(&self, id: TaskId) -> Name {
+        self.name(id).typed(self.given(id))
+    }
+
+    /// The refusal of a change to the done or archived `task`.
+    pub(super) fn closed(&self, task: &Task) -> Error {
+        let id = task.task_id();
+        let hint = self.reopen_hint((id, self.typed(id)), " first");
+        closed(&self.snap, task, self.name(id), hint)
+    }
+
+    /// The hint to reopen `refused` as [`Self::call_hint`] gives it: a
+    /// reopen refuses a line it would empty.
+    pub(super) fn reopen_hint(
+        &self,
+        refused: (TaskId, Name),
+        after: &str,
+    ) -> Msg {
+        let takes = |t: &Task| !reopens_empty(self.snap.line(t));
+        self.call_hint(("reopen", &takes), refused, after)
+    }
+
+    /// A hint to run `verb` on the task `id` alone, then `after`, led by
+    /// `lead`: nothing is said for a selection, which `verb` would take as
+    /// a whole.
+    pub(super) fn task_hint(
+        &self,
+        (lead, verb): (&str, &str),
+        id: TaskId,
+        after: &str,
+    ) -> Msg {
+        let said = Msg::from(lead).then("use ").lsty().then(verb);
+        said.and(self.typed(id).alone()).then(after)
+    }
+
+    /// A hint to run `verb` again as the call that was refused ran: over
+    /// every target of it, when `takes` each of them. Else `refused`, as
+    /// `name` calls it, is named alone, which a selection leaves out.
+    pub(super) fn call_hint(
+        &self,
+        (verb, takes): (&str, Takes<'_>),
+        (refused, name): (TaskId, Name),
+        after: &str,
+    ) -> Msg {
+        let tasks: Vec<_> = self.called_tasks().collect();
+        let inside = tasks.iter().flatten().any(|f| f.task_id() == refused);
+        let each = tasks.iter().flatten().all(|f| takes(f));
+        let names: Vec<Name> = if inside && each {
+            let name = |(t, f): (&Target, Option<&Task>)| {
+                Some(self.snap.name(f?, t.reference()).called())
+            };
+            self.called.iter().zip(tasks).filter_map(name).collect()
+        } else {
+            vec![name.alone()]
+        };
+        run_hint(verb, names, after)
+    }
+}
+
+/// The refusal of a change to a done or archived `task`, which `name`
+/// calls as the caller did; `hint` tells how to reopen it.
 pub(super) fn closed(
     snap: &Snapshot,
     task: &Task,
-    (name, given): (Name, &str),
+    name: Name,
+    hint: Msg,
 ) -> Error {
     let said = task.source().pick(" is done", " is archived");
-    let hint = format!("use lsty reopen {given} first");
     wrong_state(snap, task, State::Done, name.then(said), hint)
 }
 
@@ -553,7 +657,7 @@ pub(super) fn stamped(
     snap: &Snapshot,
     id: TaskId,
     handle: &str,
-    hint: &str,
+    hint: impl Into<Msg>,
 ) -> Error {
     let Some(task) = snap.task(id) else {
         return gone();
@@ -561,5 +665,5 @@ pub(super) fn stamped(
     let said = snap
         .name(task, handle.to_owned())
         .then(": a text edit can't change a stamp");
-    wrong_state(snap, task, task.state(), said, hint.to_owned())
+    wrong_state(snap, task, task.state(), said, hint)
 }

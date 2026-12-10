@@ -5,7 +5,7 @@ use std::{cmp::Ordering, iter::Peekable};
 
 use lsty_core::{
     clip::Pasteboard,
-    errs::lossy,
+    errs::{Source, lossy},
     keys::Action,
     ops::Pass,
     todotxt::{Kind as Token, Line, TokenView, is_claim_key},
@@ -156,9 +156,7 @@ pub(super) fn claim_cut(holder: Option<&str>, now: &[u8], was: &[u8]) -> bool {
 /// started; nothing when it is not.
 pub(super) fn back_to(after: &Held) -> Option<Back> {
     let open = after.started && !after.done;
-    let owner = after.owner.clone();
-    let back = owner.map_or(Back::YoursAgain, Back::To);
-    open.then_some(back)
+    open.then(|| after.owner.clone().map_or(Back::YoursAgain, Back::To))
 }
 
 /// A clause `N reopened` (or `N reopened as M`) and the clause that follows
@@ -201,14 +199,20 @@ pub(super) fn count(model: &Model, action: Option<Action>) -> usize {
     again.map_or(typed, |a| repeats_over(a, typed))
 }
 
-/// How a message names the one done task the key acts on, as the list shows
-/// it, over the rows of the `count` the key runs with.
-pub(super) fn closed(model: &Model, count: usize) -> Option<String> {
-    let [row] = model.rows_of(count) else {
+/// How a message names the one done task `action` acts on, as the list
+/// shows it, over the rows of the [`count`] it runs with: by its place on a
+/// row of the todo file, else (archived) by its words.
+pub(super) fn closed(model: &Model, action: Option<Action>) -> Option<String> {
+    let [row] = model.rows_of(count(model, action)) else {
         return None;
     };
     let line = model.snap.line(model.snap.at(row.source, row.nr)?);
-    line.is_done().then(|| name_of(line))
+    if !line.is_done() {
+        return None;
+    }
+    let lines = (row.source == Source::Todo).then(|| model.lines());
+    let place = lines.and_then(|l| l.get(&row.place()).copied());
+    Some(place.map_or_else(|| name_of(line), |at| at.to_string()))
 }
 
 /// Each clause that echoes a line holds of it: an edit, the line as
@@ -247,9 +251,7 @@ pub(super) fn echoes_held(press: &Press<'_>, files: [&Files; 2], now: &Rows) {
                 let [line, was] = lines.map(Line::parse);
                 echo_held(echo, [&line, &was], undo, kept)
             }
-            (None, Kind::Closed(words)) => {
-                press.closed.as_ref() == Some(words)
-            }
+            (None, Kind::Closed(name)) => press.closed.as_ref() == Some(name),
             _ => continue,
         };
         assert!(held, "unknown clause {c:?}: {}", press.name);

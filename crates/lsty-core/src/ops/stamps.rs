@@ -4,13 +4,15 @@
 
 use super::{
     cycle::new_deps,
+    env::Actor,
+    finish::do_hint,
     lifecycle::{emptied, hollowed},
-    pri::{parse_letter, reopen_first},
+    pri::parse_letter,
     staged::{Path, Row},
-    tx::{Tx, gone, stamped, wrong_state},
+    tx::{Tx, gone, run_hint, stamped, wrong_state},
 };
 use crate::{
-    errs::{Code, Error, Field, Result, Source, lossy},
+    errs::{Code, Error, Field, Msg, Result, Source, lossy},
     list::{State, Task, TaskId},
     todotxt::{Line, Priority},
 };
@@ -18,11 +20,11 @@ use crate::{
 impl Tx {
     /// Checks every line staged on the text path against the line it
     /// replaces, and refuses any write that leaves a task with no text.
-    pub(super) fn check_stamps(&self) -> Result<()> {
+    pub(super) fn check_stamps(&self, actor: &Actor) -> Result<()> {
         for source in [Source::Todo, Source::Done] {
             for row in self.file(source).rows() {
                 self.check_emptied(row)?;
-                self.check_row(row)?;
+                self.check_row(row, actor)?;
             }
         }
         Ok(())
@@ -42,47 +44,73 @@ impl Tx {
         Ok(())
     }
 
-    fn check_row(&self, row: &Row) -> Result<()> {
+    fn check_row(&self, row: &Row, actor: &Actor) -> Result<()> {
         let Some(cur) = row.edited_line() else {
             return Ok(());
         };
         if row.added {
             new_line_error(&cur)?;
         } else if let Some(id) = row.task {
-            self.stamp_error(id, &cur, row.path)?;
+            self.stamp_error((id, actor), &cur, row.path)?;
         }
         self.check_written_tags(row, &cur)
     }
 
     /// Refuses a change `cur` makes to the stamps of task `id` that a text
-    /// on `path` may not make.
+    /// by `actor` on `path` may not make.
     pub(super) fn stamp_error(
         &self,
-        id: TaskId,
+        (id, actor): (TaskId, &Actor),
         cur: &Line,
         path: Path,
     ) -> Result<()> {
         let handle = self.handle(id);
-        let given = self.given(id);
         let task = self.snap.task(id).ok_or_else(gone)?;
         let old = self.snap.line(task);
-        if let Some(hint) = life_hint(old, cur, &given, path == Path::Typed) {
-            return Err(stamped(&self.snap, id, &handle, &hint));
+        if let Some(hint) =
+            self.life_hint(cur, (id, actor), path == Path::Typed)
+        {
+            return Err(stamped(&self.snap, id, &handle, hint));
         }
         if self.id_fixed(task, cur) {
-            let said = (": an id is never changed", String::new());
+            let said = (": an id is never changed", Msg::default());
             return Err(self.refused(task, handle, said));
         }
         if old.is_done()
             && old.effective_priority() != cur.effective_priority()
         {
-            return Err(reopen_first(self, id, task));
+            return Err(self.closed(task));
         }
         Ok(())
     }
 }
 
 impl Tx {
+    /// The hint for a change of the done mark or, unless the dates are
+    /// `typed` text, of a date, if there is one.
+    fn life_hint(
+        &self,
+        cur: &Line,
+        (id, actor): (TaskId, &Actor),
+        typed: bool,
+    ) -> Option<Msg> {
+        let old = self.line(id)?;
+        let named = || (id, self.typed(id));
+        if !old.is_done() && cur.is_done() {
+            Some(do_hint(self, actor, id))
+        } else if old.is_done() && !cur.is_done() {
+            Some(self.reopen_hint(named(), ""))
+        } else if typed {
+            None
+        } else if old.completed() != cur.completed() {
+            Some("the completion date is stamped".into())
+        } else if old.created() != cur.created() {
+            Some("the creation date is stamped".into())
+        } else {
+            None
+        }
+    }
+
     /// Whether `cur` changes the id of `task`, which only a twin may.
     fn id_fixed(&self, task: &Task, cur: &Line) -> bool {
         self.snap
@@ -96,7 +124,7 @@ impl Tx {
         &self,
         task: &Task,
         handle: String,
-        (said, hint): (&str, String),
+        (said, hint): (&str, Msg),
     ) -> Error {
         let said = self.snap.name(task, handle).then(said);
         wrong_state(&self.snap, task, task.state(), said, hint)
@@ -120,13 +148,16 @@ impl Tx {
         let Some(id) = row.task else {
             return new_line(
                 &format!("a new line can't carry pri:{priority}"),
-                format!("give the priority first, as ({priority})"),
+                Msg::from(format!("give the priority first, as ({priority})")),
             );
         };
         let Some(task) = self.snap.task(id) else {
             return gone();
         };
-        let hint = format!("use lsty pri {} {priority}", self.given(id));
+        // `pri` gives one priority to each task named: the refused one, or
+        // under a selection every task of it
+        let name = self.typed(id).called();
+        let hint = run_hint("pri", [name], &format!(" {priority}"));
         let said = (": a priority isn't set by tag", hint);
         self.refused(task, self.handle(id), said)
     }
@@ -144,41 +175,18 @@ fn new_pri(old: &Line, cur: &Line) -> Result<Option<Priority>> {
         .transpose()
 }
 
-/// The hint for a change of the done mark or, unless the dates are
-/// `typed` text, of a date, if there is one.
-fn life_hint(
-    old: &Line,
-    cur: &Line,
-    given: &str,
-    typed: bool,
-) -> Option<String> {
-    if !old.is_done() && cur.is_done() {
-        Some(format!("use lsty do {given}"))
-    } else if old.is_done() && !cur.is_done() {
-        Some(format!("use lsty reopen {given}"))
-    } else if typed {
-        None
-    } else if old.completed() != cur.completed() {
-        Some("the completion date is stamped".to_owned())
-    } else if old.created() != cur.created() {
-        Some("the creation date is stamped".to_owned())
-    } else {
-        None
-    }
-}
-
 fn new_line_error(cur: &Line) -> Result<()> {
     if !cur.is_done() {
         return Ok(());
     }
     Err(new_line(
         "a new line can't start as done",
-        "add it open, then use lsty do".to_owned(),
+        Msg::from("add it open, then use ").lsty().then("do"),
     ))
 }
 
 /// The refusal of a new line, which no task holds yet.
-fn new_line(said: &str, hint: String) -> Error {
+fn new_line(said: &str, hint: Msg) -> Error {
     Error::new(Code::WrongState, said)
         .with_hint(hint)
         .with_field("state", Field::Str(State::Todo.as_str().to_owned()))

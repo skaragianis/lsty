@@ -163,6 +163,13 @@ fn depri_done() {
         (Code::WrongState, "1 is done", "use lsty reopen 1 first")
     );
     assert_eq!(err.text("state"), Some("done"));
+    // the hint repeats the whole call with the reopen
+    let dir = folder("x 2026-09-28 (A) Fix\n(B) Plan\n", None);
+    let err = depri(&dir.env(), &[Target::todo(2), Target::todo(1)]);
+    assert_eq!(parts(&err.unwrap_err()).2, "use lsty reopen 2 1 first");
+    let pairs = [pair(2, None), pair(1, None)];
+    let err = pri(&dir.env(), &pairs).unwrap_err();
+    assert_eq!(parts(&err).2, "use lsty reopen 2 1 first");
 }
 
 #[test]

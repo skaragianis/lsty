@@ -337,6 +337,16 @@ pub(crate) fn files(dir: &Path) -> [Vec<u8>; 2] {
         .map(|name| fs::read(dir.join(name)).unwrap_or_default())
 }
 
+/// Checks that the status line says the refusal `e`: its message, its
+/// hint, and the tasks of both named by the places the list shows.
+pub(crate) fn assert_says(model: &Model, e: &errs::Error, name: &str) {
+    let say = |m| model.rendered(&[m], &model.lines()).concat();
+    let hint = e.hint_said().map(|h| format!(" — {}", say(h.clone())));
+    let said = e.said().cloned().unwrap_or_else(|| e.message().into());
+    let want = say(said) + &hint.unwrap_or_default();
+    assert_eq!(model.message.text(), Some(&*want), "{name}");
+}
+
 /// The hint of `action` is `fresh`, what a list that read the files says;
 /// without one, lit.
 pub(crate) fn hint_is(

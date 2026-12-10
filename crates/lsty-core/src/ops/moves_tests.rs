@@ -1199,7 +1199,10 @@ fn restore_refuses_an_emptied_line() {
             del(&dir.env(), &parse_refs(refs).unwrap(), ClaimOpts::default())
         };
         let old = del("done:2").unwrap_err();
-        assert_eq!(old.hint(), Some("use lsty reopen done:2 first"));
+        assert_eq!(
+            old.hint().as_deref(),
+            Some("use lsty reopen done:2 first")
+        );
         let deleted = del("done:1").unwrap().messages();
         assert_eq!(deleted, said(&["done:1 deleted"]));
         assert_eq!(dir.done(), "\nx 2026-09-28 Old\n");

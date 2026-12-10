@@ -129,7 +129,7 @@ where
         tx.check_claims(env)?;
         // Ids first: a clash is told as one, not as a dep that names it.
         tx.check_ids()?;
-        tx.check_stamps()?;
+        tx.check_stamps(&env.actor)?;
         tx.check_cycles(env, rules)?;
         tx.stop_blocked(env);
     }
