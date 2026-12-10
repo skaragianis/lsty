@@ -1235,8 +1235,9 @@ fn but_claim(line: &[u8]) -> Vec<&[u8]> {
 ///
 /// The first byte picks the config, one bit each: the sidebar (1), the
 /// archived tasks (2), the width (4), the detail panel (8), the automatic
-/// archive (16) and, with the archived tasks, the done ones hidden (32). The second, modulo 7 and capped at the bytes left, is how
-/// many bytes follow it, each picking a line of the file. Each byte after
+/// archive (16) and, with the archived tasks, the done ones hidden (32).
+/// The second, modulo 7 and capped at the bytes left, is how many bytes
+/// follow it, each picking a line of the file. Each byte after
 /// those is a key; one at `0xF0` and above is, while the list is shown, a
 /// rewrite instead, its low bits picking which (see `rewrite`, `behind`): the
 /// next byte picks the line, the two after it the count and the key pressed
