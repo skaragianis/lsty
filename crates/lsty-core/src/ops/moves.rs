@@ -9,10 +9,9 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, Name, Nr, Result, Source, lossy_path, unplaced},
+    errs::{Msg, Name, Nr, Result, Source, lossy_path},
     fsio,
     list::{Task, TaskId},
-    todotxt::Id,
 };
 
 impl Tx {
@@ -56,19 +55,13 @@ impl Tx {
         }
     }
 
-    /// How a message names the task `id` when it has an `id:`, as a
-    /// command takes it back (see `unplaced`).
-    pub(super) fn id_name(&self, id: TaskId) -> Option<String> {
-        let task = self.snap.task(id)?;
-        let have = self.snap.id_of(task)?;
-        Some(unplaced(task.source(), task.nr(), Id::new(have).as_ref()))
-    }
-
     /// Says that a retry has finished what a crash left half done to the
-    /// task `named` (see `id_name`).
-    pub(super) fn say_interrupted(&mut self, named: &str) {
-        self.note(Msg::finished_move(named));
+    /// task now at `at`.
+    pub(super) fn say_interrupted(&mut self, at: LineRef) -> Result<()> {
+        let at = self.written_name(at)?;
+        self.note(Msg::finished_move(at));
         self.did_last();
+        Ok(())
     }
 
     /// Stages `raw` as the line of the task `id` in `dest`: over the copy

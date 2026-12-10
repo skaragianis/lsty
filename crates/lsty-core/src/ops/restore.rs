@@ -95,10 +95,7 @@ pub(super) fn finish_restore(
         tx.file_mut(now.source).rows_mut()[now.index].origin = Some(left);
     }
     tx.blank(left);
-    if let Some(named) = tx.id_name(left) {
-        tx.say_interrupted(&named);
-    }
-    Ok(())
+    tx.say_interrupted(now)
 }
 
 fn move_back(

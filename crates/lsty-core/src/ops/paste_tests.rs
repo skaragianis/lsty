@@ -3,7 +3,10 @@ use super::{
     paste,
     test_util::{Dir, folder, parts, said},
 };
-use crate::errs::{Code, Nr, Result};
+use crate::{
+    errs::{Code, Nr, Result},
+    todotxt::Id,
+};
 
 fn own(raw: &str) -> PasteLine {
     own_with(raw, Vec::new())
@@ -431,7 +434,7 @@ fn a_dependency_cycle_in_pasted_text_is_warned_about() {
     else {
         panic!("{:?}", out.said());
     };
-    assert_eq!(name.id.as_ref().map(crate::todotxt::Id::as_str), Some("b"));
+    assert_eq!(name.id.as_ref().map(Id::as_str), Some("b"));
 }
 
 #[test]

@@ -210,8 +210,8 @@ fn archive_done(tx: &mut Tx, id: TaskId, done: Arc<[u8]>) -> Result<()> {
             .then(" as ")
             .and(at),
     );
-    if over && let Some(named) = tx.id_name(id) {
-        tx.say_interrupted(&named);
+    if over {
+        tx.say_interrupted(line)?;
     }
     Ok(())
 }
