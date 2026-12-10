@@ -48,7 +48,7 @@ pub fn finish(
     // there once archiving is applied.
     run(env, action, true, |tx| {
         let archive = opts.archive.resolve(env.config.auto_archive)
-            && !spawns_from_done(tx, env, &targets, opts.wontdo);
+            && !spawns_from_done(tx, &targets, env.unmarked, opts.wontdo);
         let guard = Guard {
             actor: &env.actor,
             mode: ClaimMode::Ends,
@@ -177,17 +177,18 @@ pub(super) fn already_done(
 /// nothing spawns.
 fn spawns_from_done(
     tx: &Tx,
-    env: &Env<'_>,
     targets: &[Target],
+    unmarked: Unmarked,
     wontdo: bool,
 ) -> bool {
-    let left_be = env.unmarked == Unmarked::PassOver;
-    targets.iter().filter(|_| !left_be).any(|target| {
+    if unmarked == Unmarked::PassOver {
+        return false;
+    }
+    let task = |target| {
         let found = tx.landed(target);
-        let Ok(Some(task)) = found.and_then(|t| find(tx.snapshot(), &t))
-        else {
-            return false;
-        };
+        found.and_then(|t| find(tx.snapshot(), &t)).ok().flatten()
+    };
+    targets.iter().filter_map(task).any(|task| {
         let line = tx.snapshot().line(task);
         task.source() == Source::Done
             && !line.is_done()
