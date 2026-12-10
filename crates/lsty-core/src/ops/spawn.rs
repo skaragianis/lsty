@@ -14,7 +14,7 @@ use crate::{
     dates::Date,
     errs::{Code, Error, Field, Msg, Result, Source},
     list::TaskId,
-    todotxt::{Line, Parts, Rec, RecUnit, TokenView, anchored, is_wontdo},
+    todotxt::{Line, Parts, Rec, RecUnit, TokenView, is_wontdo},
 };
 
 /// A fresh open copy of `line`: today's creation date when the
@@ -34,7 +34,7 @@ pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
         description: line.description(),
         ..Parts::default()
     };
-    let mut out = anchored(&parts, &today);
+    let mut out = Line::anchored(&parts, &today);
     if line.is_done() {
         out = cut_where(&out, |t| is_pri_tag(t) || is_wontdo(t))?.0;
     }
