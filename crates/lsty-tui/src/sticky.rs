@@ -18,7 +18,7 @@ use crate::{
     model::Model,
     motion::View,
     rows::Row,
-    track::{Moves, Place, Remap, Touched, place_of},
+    track::{Place, Remap, Touched, place_of},
 };
 
 /// The text that takes the place of the date and claim columns.
@@ -39,10 +39,6 @@ pub(crate) struct Sticky {
     /// the first and last bound where the cursor keeps the others. It
     /// starts again at the first pin after none is left.
     span: BTreeSet<Place>,
-    /// The pinned lines an own write took out of the list, by file and
-    /// text: the write that brings one back done (an undo, a redo, a paste
-    /// of a cut) pins and holds it again.
-    parked: BTreeSet<Text>,
 }
 
 impl Sticky {
@@ -83,38 +79,26 @@ impl Sticky {
         self.held.len() != before
     }
 
-    /// Moves the places to `new`, the next reading; those of lines that
-    /// are gone are dropped. A pinned line an own write took out is parked
-    /// until one brings a line with its text back; an outside edit is never
-    /// sticky.
-    pub(crate) fn remap(&mut self, moves: &Moves<'_>, new: &Snapshot) {
-        let (remap, old, own) = (&moves.remap, moves.old, !moves.outside());
+    /// Moves the places to the new reading; those of lines that are gone
+    /// are dropped.
+    pub(crate) fn remap(&mut self, moved: &Remap) {
         let track = |set: &BTreeSet<Place>| {
-            set.iter().filter_map(|&at| remap.track(at)).collect()
+            set.iter().filter_map(|&at| moved.track(at)).collect()
         };
-        let gone = self.pinned.iter().filter(|&&at| remap.track(at).is_none());
-        let lines = gone.filter_map(|at| old.at(at.source, at.nr));
-        if own {
-            self.parked.extend(lines.map(|task| text_of(old, task)));
-        }
         let mut next = Self {
             pinned: track(&self.pinned),
             span: track(&self.span),
-            parked: std::mem::take(&mut self.parked),
             ..Self::default()
         };
-        if own {
-            next.unpark(old, new);
-        }
         for (&at, &fresh) in &self.held {
-            let Some(now) = remap.track(at) else {
+            let Some(now) = moved.track(at) else {
                 continue;
             };
             next.held.insert(now, fresh);
             if let Some(&was) = self.origin.get(&at) {
                 next.origin.insert(
                     now,
-                    remap
+                    moved
                         .place(Place {
                             source: Source::Todo,
                             nr: was,
@@ -124,23 +108,6 @@ impl Sticky {
             }
         }
         *self = next;
-    }
-
-    /// Pins and holds again each parked line that `new` has more of, done,
-    /// than `old`.
-    fn unpark(&mut self, old: &Snapshot, new: &Snapshot) {
-        let mut back = Vec::new();
-        self.parked.retain(|line| {
-            let now = done_as(new, line);
-            let away = now.len() <= done_as(old, line).len();
-            if !away {
-                back.extend(now);
-            }
-            away
-        });
-        self.held.extend(back.iter().map(|&at| (at, true)));
-        self.pinned.extend(&back);
-        self.span.extend(back);
     }
 
     /// `tasks` with the archived tasks that are sticky put back among
@@ -356,9 +323,8 @@ impl Model {
         let span = self.sticky.span.iter().filter_map(|&at| self.row_at(at));
         let (lo, hi) =
             span.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i)));
-        if lo <= hi && !(lo..=hi).contains(&self.cursor) {
+        if !(lo..=hi).contains(&self.cursor) {
             self.sticky.pinned.clear();
-            self.sticky.parked.clear();
         }
         let keep = [keep, going_on, visual, press];
         let top = self.rows.get(self.top).map(Row::place);
@@ -380,19 +346,4 @@ impl Model {
 pub(crate) fn is_done(snap: &Snapshot, at: Place) -> bool {
     snap.at(at.source, at.nr)
         .is_some_and(|task| !task.is_open())
-}
-
-/// A line by its file and its text.
-type Text = (Source, Vec<u8>);
-
-fn text_of(snap: &Snapshot, task: &Task) -> Text {
-    (task.source(), snap.line(task).raw().to_vec())
-}
-
-/// The places of the done tasks of `snap` whose line is `line`.
-fn done_as(snap: &Snapshot, line: &Text) -> Vec<Place> {
-    let done = snap.in_source(line.0).iter().filter(|t| !t.is_open());
-    done.filter(|t| text_of(snap, t) == *line)
-        .map(place_of)
-        .collect()
 }
