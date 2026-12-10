@@ -212,7 +212,8 @@ fn archive_done(tx: &mut Tx, id: TaskId, done: Arc<[u8]>) -> Result<()> {
 /// `line` completed: the mark and the date in front, the creation date
 /// after them, `wontdo:true` when asked for and not there yet, a new
 /// `ended:` for a started task, and the priority as a `pri:` tag when it is
-/// kept. A text that then starts like a stamp gets today's creation date.
+/// kept. A text that then starts like a stamp gets today's creation date;
+/// a line the finish would leave with no text keeps the `owner:` it had.
 fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
     let today = env.clock.today_stamp();
     let parts = Parts {
@@ -222,6 +223,7 @@ fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
         ..line.parts()
     };
     anchored(&parts, today, |done| {
+        let owned = done.clone();
         let mut done = finished_by(&env.actor, line, done);
         if wontdo && !done.has_wontdo() {
             done = done.with_token(b"wontdo:true");
@@ -232,12 +234,13 @@ fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
                 .cut(|t| t.is_tag(b"ended"))
                 .with_token(ended.as_bytes());
         }
-        match line.priority().filter(|_| env.config.keep_priority) {
+        let done = match line.priority().filter(|_| env.config.keep_priority) {
             Some(priority) => done
                 .cut(|t| t.is_tag(b"pri"))
                 .with_token(format!("pri:{priority}").as_bytes()),
             None => done,
-        }
+        };
+        Some(done).filter(Line::has_text).unwrap_or(owned)
     })
 }
 

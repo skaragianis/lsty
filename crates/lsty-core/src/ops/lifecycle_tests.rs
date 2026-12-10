@@ -110,6 +110,15 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "a finish keeps another's owner: that is the only word",
+        todo: "owner:bob\n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 owner:bob\n",
+        msgs: &["1 done: "],
+        state: Some(State::Done),
+        ..BASE
+    },
+    Case {
         name: "stop",
         todo: "A started:2026-09-29T0800Z owner:agent1 +w\n",
         ops: &[Op::Stop],

@@ -130,6 +130,7 @@ fn cases() -> Vec<Case> {
         ("spawn", spawn, "", alone(), "jx"),
         ("archive", LIST, "", auto, "jx"),
         ("gO", "2026-01-01\n", "", alone(), "gOPre<CR>"),
+        ("x on owner: alone", "owner:bob\n", "", alone(), "x"),
     ]
 }
 

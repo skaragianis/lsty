@@ -6,7 +6,7 @@ use std::io::Write as _;
 use super::{
     env::{Actor, Env},
     idrules::check_typed_ids,
-    lifecycle::{BLOCKED_HINT, blocked_refusal, emptied},
+    lifecycle::{BLOCKED_HINT, blocked_refusal},
     staged::{LineRef, Path, Row},
     tokens::{ENDED_HINT, claim_tokens},
     tx::{Tx, gone, wrong_state},
@@ -186,9 +186,6 @@ impl Tx {
             path.min(Path::Typed)
         };
         check_typed_ids(&env.actor, old, &new)?;
-        if new.raw() != old.raw() && !new.has_text() {
-            return Err(emptied(self, id));
-        }
         self.set(id, new.raw(), path);
         Ok(new.raw().to_vec())
     }
