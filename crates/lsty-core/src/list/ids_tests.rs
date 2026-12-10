@@ -31,7 +31,7 @@ const BASE: Row = Row {
 
 const ROWS: &[Row] = &[
     Row {
-        name: "08.15 both files",
+        name: "both files",
         todo: &["A id:k"],
         done: &["x 2026-09-28 A id:k"],
         found: Some((Source::Todo, 1)),
@@ -41,7 +41,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        name: "08.16 two lines of the todo file",
+        name: "two lines of the todo file",
         todo: &["A id:k", "B id:k"],
         code: Some(Code::Ambiguous),
         refs: &[1, 2],
@@ -49,7 +49,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        name: "08.18 two lines of the done file",
+        name: "two lines of the done file",
         done: &["x 2026-09-28 A id:k", "x 2026-09-28 B id:k"],
         code: Some(Code::Ambiguous),
         refs: &[1, 2],

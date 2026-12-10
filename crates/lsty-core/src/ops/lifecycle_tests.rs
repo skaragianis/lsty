@@ -66,7 +66,7 @@ const BASE: Case = Case {
 
 const CASES_A: &[Case] = &[
     Case {
-        name: "17.1 start",
+        name: "start",
         todo: "(A) Call client +work\n",
         ops: &[Op::Start],
         want: "(A) Call client +work started:2026-09-29T0900Z\n",
@@ -75,7 +75,7 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.2 start again",
+        name: "start again",
         todo: "(A) Call client +work\n",
         ops: &[Op::Start, Op::Start],
         want: "(A) Call client +work started:2026-09-29T0900Z\n",
@@ -85,7 +85,7 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.7 dangling dep does not block",
+        name: "dangling dep does not block",
         todo: "B dep:zz\n",
         ops: &[Op::Start],
         want: "B dep:zz started:2026-09-29T0900Z\n",
@@ -102,7 +102,7 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.8 stop",
+        name: "stop",
         todo: "A started:2026-09-29T0800Z owner:agent1 +w\n",
         ops: &[Op::Stop],
         want: "A +w\n",
@@ -111,7 +111,7 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.9 stop a task",
+        name: "stop a task",
         todo: "A\n",
         ops: &[Op::Stop],
         want: "A\n",
@@ -121,7 +121,7 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.9 stop a done",
+        name: "stop a done",
         todo: "x 2026-09-28 A started:2026-09-29T0800Z\n",
         ops: &[Op::Stop],
         want: "x 2026-09-28 A started:2026-09-29T0800Z\n",
@@ -131,7 +131,7 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.10 stop a blocked",
+        name: "stop a blocked",
         todo: "A id:a\nB dep:a started:2026-09-29T0800Z\n",
         refs: "2",
         ops: &[Op::Stop],
@@ -144,7 +144,7 @@ const CASES_A: &[Case] = &[
 
 const CASES_B: &[Case] = &[
     Case {
-        name: "17.11 do",
+        name: "do",
         todo: "(A) 2026-09-20 Call client +work started:2026-09-29T0900Z\n",
         ops: &[Op::Do],
         want: "x 2026-09-29 2026-09-20 Call client +work \
@@ -184,7 +184,7 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.12 do plain",
+        name: "do plain",
         todo: "Buy milk\n",
         ops: &[Op::Do],
         want: "x 2026-09-29 Buy milk\n",
@@ -193,7 +193,7 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.13 do without keep_priority",
+        name: "do without keep_priority",
         todo: "(A) Call\n",
         keep: false,
         ops: &[Op::Do],
@@ -203,7 +203,7 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.14 do replaces pri tags",
+        name: "do replaces pri tags",
         todo: "(A) Call pri:C\n",
         ops: &[Op::Do],
         want: "x 2026-09-29 Call pri:A\n",
@@ -212,7 +212,7 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.15 do again",
+        name: "do again",
         todo: "Buy\n",
         ops: &[Op::Do, Op::Do],
         want: "x 2026-09-29 Buy\n",
@@ -222,7 +222,7 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.17 do blocked with ignore",
+        name: "do blocked with ignore",
         todo: "A id:a\nB dep:a\n",
         refs: "2",
         ops: &[Op::DoIgnoring],
@@ -232,7 +232,7 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.19 do mixed",
+        name: "do mixed",
         todo: "A\nx 2026-09-28 B\n",
         refs: "1,2",
         ops: &[Op::Do],
@@ -241,7 +241,7 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.19 do two",
+        name: "do two",
         todo: "A\nB\n",
         refs: "1,2",
         ops: &[Op::Do],
@@ -250,7 +250,7 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.20 do archived",
+        name: "do archived",
         todo: "A\n",
         done: Some("x 2026-09-28 B\n"),
         refs: "done:1",
@@ -262,7 +262,7 @@ const CASES_B: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.31 crlf",
+        name: "crlf",
         todo: "A\r\nB\r\nC",
         ops: &[Op::Do],
         want: "x 2026-09-29 A\r\nB\r\nC",
@@ -274,7 +274,7 @@ const CASES_B: &[Case] = &[
 
 const CASES_C: &[Case] = &[
     Case {
-        name: "17.21 reopen",
+        name: "reopen",
         todo: "x 2026-09-29 2026-09-20 Call +work started:2026-09-29T0900Z \
                ended:2026-09-29T1000Z pri:A\n",
         ops: &[Op::Reopen],
@@ -284,7 +284,7 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.22 reopen never started",
+        name: "reopen never started",
         todo: "x 2026-09-29 Buy\n",
         ops: &[Op::Reopen],
         want: "Buy\n",
@@ -293,7 +293,7 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.23 reopen first valid pri",
+        name: "reopen first valid pri",
         todo: "x 2026-09-29 Buy pri:b pri:C\n",
         ops: &[Op::Reopen],
         want: "(C) Buy\n",
@@ -311,7 +311,7 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.24 reopen keeps a left priority",
+        name: "reopen keeps a left priority",
         todo: "x (A) 2026-09-28 Fix pri:B\n",
         ops: &[Op::Reopen],
         want: "(A) Fix\n",
@@ -320,7 +320,7 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.25 reopen without date",
+        name: "reopen without date",
         todo: "x Fix\n",
         ops: &[Op::Reopen],
         want: "Fix\n",
@@ -338,7 +338,7 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.26 reopen open",
+        name: "reopen open",
         todo: "Buy\n",
         ops: &[Op::Reopen],
         want: "Buy\n",
@@ -348,7 +348,7 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.28 reopen blocked",
+        name: "reopen blocked",
         todo: "A id:a\nx 2026-09-29 B dep:a\n",
         refs: "2",
         ops: &[Op::Reopen],
@@ -359,7 +359,7 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "17.29 do then reopen",
+        name: "do then reopen",
         todo: "(B) 2026-09-20 Call +w @p due:2026-10-01\n",
         ops: &[Op::Do, Op::Reopen],
         want: "(B) 2026-09-20 Call +w @p due:2026-10-01\n",
@@ -388,10 +388,10 @@ const CASES_C: &[Case] = &[
 ];
 
 const BLANK: &[(&str, Op)] = &[
-    ("17.30 start blank", Op::Start),
-    ("17.30 stop blank", Op::Stop),
-    ("17.30 do blank", Op::Do),
-    ("17.30 reopen blank", Op::Reopen),
+    ("start blank", Op::Start),
+    ("stop blank", Op::Stop),
+    ("do blank", Op::Do),
+    ("reopen blank", Op::Reopen),
 ];
 
 fn check(case: &Case) -> Outcome {
@@ -476,7 +476,7 @@ const STAMP_WORD_HINT: &str =
 
 const ERRORS: &[ErrRow] = &[
     (
-        "17.3 start done",
+        "start done",
         "x 2026-09-28 Fix\n",
         "1",
         Op::Start,
@@ -486,7 +486,7 @@ const ERRORS: &[ErrRow] = &[
         "done",
     ),
     (
-        "17.4 start blocked",
+        "start blocked",
         "A id:a\nB dep:a\n",
         "2",
         Op::Start,
@@ -496,7 +496,7 @@ const ERRORS: &[ErrRow] = &[
         "",
     ),
     (
-        "17.6 start in a cycle",
+        "start in a cycle",
         "A id:a dep:b\nB id:b dep:a\n",
         "1",
         Op::Start,
@@ -586,7 +586,7 @@ const ERRORS: &[ErrRow] = &[
         "todo",
     ),
     (
-        "17.16 do blocked",
+        "do blocked",
         "A id:a\nB dep:a\n",
         "2",
         Op::Do,
@@ -596,7 +596,7 @@ const ERRORS: &[ErrRow] = &[
         "",
     ),
     (
-        "17.18 do several with a blocked one",
+        "do several with a blocked one",
         "A id:a\nB dep:a\nC\n",
         "3,2",
         Op::Do,

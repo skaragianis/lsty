@@ -27,7 +27,7 @@ struct TasksRow {
 
 const TASKS: &[TasksRow] = &[
     TasksRow {
-        name: "08.1 numbers and states",
+        name: "numbers and states",
         todo: &[
             "Buy",
             "",
@@ -38,7 +38,7 @@ const TASKS: &[TasksRow] = &[
         states: &[State::Todo, State::Done, State::Doing],
     },
     TasksRow {
-        name: "08.2 bad started is still doing",
+        name: "bad started is still doing",
         todo: &["Add started:yes"],
         nrs: &[1],
         states: &[State::Doing],
@@ -72,7 +72,7 @@ fn order_and_at() {
         (Source::Done, 1),
         (Source::Done, 2),
     ];
-    assert_eq!(got, want, "08.30");
+    assert_eq!(got, want);
     assert_eq!(snap.at(Source::Done, nr(2)), snap.tasks().get(3));
     assert_eq!(snap.at(Source::Todo, nr(3)), None);
     let task = snap.tasks().get(2).expect("task");
@@ -97,7 +97,7 @@ struct BlockRow {
 
 const BLOCKING: &[BlockRow] = &[
     BlockRow {
-        name: "08.3 open prerequisite",
+        name: "open prerequisite",
         todo: &["A id:a", "B dep:a"],
         done: &[],
         blocked: &[false, true],
@@ -105,7 +105,7 @@ const BLOCKING: &[BlockRow] = &[
         dangling: &[],
     },
     BlockRow {
-        name: "08.4 done prerequisite",
+        name: "done prerequisite",
         todo: &["x 2026-09-28 A id:a", "B dep:a"],
         done: &[],
         blocked: &[false, false],
@@ -113,7 +113,7 @@ const BLOCKING: &[BlockRow] = &[
         dangling: &[],
     },
     BlockRow {
-        name: "08.5 prerequisite done in the done file",
+        name: "prerequisite done in the done file",
         todo: &["B dep:a"],
         done: &["x 2026-09-28 A id:a"],
         blocked: &[false],
@@ -129,7 +129,7 @@ const BLOCKING: &[BlockRow] = &[
         dangling: &[&[]],
     },
     BlockRow {
-        name: "08.6 dangling",
+        name: "dangling",
         todo: &["B dep:zz"],
         done: &[],
         blocked: &[false],
@@ -137,7 +137,7 @@ const BLOCKING: &[BlockRow] = &[
         dangling: &[&["zz"]],
     },
     BlockRow {
-        name: "08.7 ids are case sensitive",
+        name: "ids are case sensitive",
         todo: &["B dep:PARSER", "A id:parser"],
         done: &[],
         blocked: &[false, false],
@@ -145,7 +145,7 @@ const BLOCKING: &[BlockRow] = &[
         dangling: &[&["PARSER"], &[]],
     },
     BlockRow {
-        name: "08.8 mixed deps",
+        name: "mixed deps",
         todo: &["A id:a", "x 2026-09-28 C id:c", "B dep:c dep:a dep:zz"],
         done: &[],
         blocked: &[false, false, true],
@@ -153,7 +153,7 @@ const BLOCKING: &[BlockRow] = &[
         dangling: &[&[], &[], &["zz"]],
     },
     BlockRow {
-        name: "08.9 done tasks are never blocked",
+        name: "done tasks are never blocked",
         todo: &["x 2026-09-28 B dep:a", "A id:a"],
         done: &[],
         blocked: &[false, false],
@@ -161,7 +161,7 @@ const BLOCKING: &[BlockRow] = &[
         dangling: &[],
     },
     BlockRow {
-        name: "08.17 first line with the id decides",
+        name: "first line with the id decides",
         todo: &["x 2026-09-28 A id:k", "B id:k", "C dep:k"],
         done: &[],
         blocked: &[false, false, false],
@@ -215,35 +215,35 @@ struct CycleRow {
 
 const CYCLES: &[CycleRow] = &[
     CycleRow {
-        name: "08.10 two tasks",
+        name: "two tasks",
         todo: &["A id:a dep:b", "B id:b dep:a"],
         blocked: &[true, true],
         cycle: &[true, true],
         first_path: Some(&[1, 2]),
     },
     CycleRow {
-        name: "08.11 self dependency",
+        name: "self dependency",
         todo: &["A id:a dep:a"],
         blocked: &[true],
         cycle: &[true],
         first_path: Some(&[1]),
     },
     CycleRow {
-        name: "08.12 waiting on a cycle",
+        name: "waiting on a cycle",
         todo: &["A id:a dep:b", "B id:b dep:a", "C dep:a"],
         blocked: &[true, true, true],
         cycle: &[true, true, false],
         first_path: Some(&[1, 2]),
     },
     CycleRow {
-        name: "08.13 done task breaks the cycle",
+        name: "done task breaks the cycle",
         todo: &["A id:a dep:b", "x 2026-09-28 B id:b dep:a"],
         blocked: &[false, false],
         cycle: &[false, false],
         first_path: None,
     },
     CycleRow {
-        name: "08.14 three tasks",
+        name: "three tasks",
         todo: &["A id:a dep:b", "B id:b dep:c", "C id:c dep:a"],
         blocked: &[true, true, true],
         cycle: &[true, true, true],
@@ -311,7 +311,7 @@ fn cycle_path_from_the_middle() {
     let snap =
         snapshot(&["A id:a dep:b", "B id:b dep:c", "C id:c dep:a"], &[]);
     let path = snap.cycle_path(snap.id_for(1)).expect("cycle");
-    assert_eq!(nrs(&snap, &path), [2, 3, 1], "08.14");
+    assert_eq!(nrs(&snap, &path), [2, 3, 1]);
 }
 
 #[test]
@@ -343,7 +343,7 @@ struct FlagRow {
 
 const FLAGS: &[FlagRow] = &[
     FlagRow {
-        name: "08.19 threshold",
+        name: "threshold",
         todo: &["Pay t:2026-09-30", "Pay t:2026-09-29", "Pay t:soon"],
         later: &[true, false, false],
         overdue: &[],
@@ -351,7 +351,7 @@ const FLAGS: &[FlagRow] = &[
         claim: &[],
     },
     FlagRow {
-        name: "08.20 done and later",
+        name: "done and later",
         todo: &["x 2026-09-28 Pay t:2026-10-30"],
         later: &[true],
         overdue: &[],
@@ -359,7 +359,7 @@ const FLAGS: &[FlagRow] = &[
         claim: &[],
     },
     FlagRow {
-        name: "08.21 overdue",
+        name: "overdue",
         todo: &[
             "Pay due:2026-09-28",
             "Pay due:2026-09-29",
@@ -371,7 +371,7 @@ const FLAGS: &[FlagRow] = &[
         claim: &[],
     },
     FlagRow {
-        name: "08.22 stale",
+        name: "stale",
         todo: &["A started:2026-09-29T0459Z owner:agent1"],
         later: &[],
         overdue: &[],
@@ -379,7 +379,7 @@ const FLAGS: &[FlagRow] = &[
         claim: &[],
     },
     FlagRow {
-        name: "08.23 exactly the limit",
+        name: "exactly the limit",
         todo: &["A started:2026-09-29T0500Z owner:agent1"],
         later: &[],
         overdue: &[],
@@ -387,7 +387,7 @@ const FLAGS: &[FlagRow] = &[
         claim: &[],
     },
     FlagRow {
-        name: "08.24 human claim",
+        name: "human claim",
         todo: &["A started:2026-09-28T0500Z"],
         later: &[],
         overdue: &[],
@@ -395,7 +395,7 @@ const FLAGS: &[FlagRow] = &[
         claim: &[Claim::Human],
     },
     FlagRow {
-        name: "08.25 done keeps its claim",
+        name: "done keeps its claim",
         todo: &["x 2026-09-29 A started:2026-09-28T0500Z owner:agent1"],
         later: &[],
         overdue: &[],
@@ -442,12 +442,12 @@ struct ElapsedRow {
 
 const ELAPSED: &[ElapsedRow] = &[
     ElapsedRow {
-        name: "08.26 half an hour",
+        name: "half an hour",
         line: "A started:2026-09-29T0830Z owner:agent1",
         want: Some(30 * 60),
     },
     ElapsedRow {
-        name: "08.27 future start",
+        name: "future start",
         line: "A started:2026-09-29T1000Z",
         want: Some(0),
     },

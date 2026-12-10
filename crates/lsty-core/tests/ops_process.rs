@@ -51,12 +51,13 @@ fn main() -> ExitCode {
         _ => {}
     }
     let trials = vec![
-        Trial::test("12.29 processes do not lose lines", || Ok(processes()?)),
-        Trial::test("14.42 processes add distinct tasks", || Ok(adders()?)),
-        Trial::test("21.33 a reader during moves", || Ok(moves_and_reader()?)),
-        Trial::test("21.34 archiving into one done file", || {
-            Ok(shared_done_file()?)
-        }),
+        Trial::test("processes do not lose lines", || Ok(processes()?)),
+        Trial::test("processes add distinct tasks", || Ok(adders()?)),
+        Trial::test("a reader during moves", || Ok(moves_and_reader()?)),
+        Trial::test(
+            "archiving into one done file",
+            || Ok(shared_done_file()?),
+        ),
     ];
     libtest_mimic::run(&Arguments::from_args(), trials).exit_code()
 }

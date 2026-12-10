@@ -72,7 +72,6 @@ fn golden_of(file: &File) -> Value {
 
 #[test]
 fn round_trip() -> io::Result<()> {
-    // 01.24
     for path in fixtures()? {
         let data = fs::read(&path)?;
         assert_eq!(File::parse(&data).to_bytes(), data, "{path:?}");
@@ -82,7 +81,6 @@ fn round_trip() -> io::Result<()> {
 
 #[test]
 fn golden_fields() -> io::Result<()> {
-    // 01.25
     for path in fixtures()? {
         let data = fs::read(&path)?;
         let want = fs::read_to_string(path.with_extension("golden.json"))?;

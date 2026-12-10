@@ -39,7 +39,6 @@ fn copy(text: &str) -> Vec<Cmd> {
     vec![Cmd::Copy(text.as_bytes().to_vec())]
 }
 
-// 43.5
 #[test]
 fn a_yank_asks_the_terminal_to_copy_the_lines() {
     let rows: [(&str, &str, &str); 4] = [
@@ -73,7 +72,6 @@ fn repeating_a_delete_copies_the_next_task() {
     assert_eq!(press(&mut model, "."), copy("Buy milk +home"));
 }
 
-// 43.1, 43.3
 #[test]
 fn a_yank_writes_nothing_and_is_not_an_undo_step() {
     for yank in ["y", "Y"] {
@@ -123,7 +121,6 @@ fn a_refused_delete_yanks_nothing_and_keeps_the_last_yank() {
     assert_eq!(todo_of(dir.path()), "A\n2026-09-29 A id:t001\n");
 }
 
-// 43.21, 43.24
 #[test]
 fn nothing_to_paste_without_text_or_yank() {
     let dir = workdir("A\n");
@@ -137,7 +134,6 @@ fn nothing_to_paste_without_text_or_yank() {
     assert_eq!(todo_of(dir.path()), "A\n");
 }
 
-// 43.23
 #[test]
 fn an_unreadable_clipboard_pastes_the_last_yank() {
     let dir = workdir("A\nB\n");
@@ -206,7 +202,7 @@ const OUTSIDE_EDITS: &[OutsideEdit] = &[
     ),
 ];
 
-// 43.37: the dependent is relinked where it stands when it only shifted, and
+// The dependent is relinked where it stands when it only shifted, and
 // otherwise left out and named, whether the reading has drawn the edit or not.
 #[test]
 fn a_kept_dependent_through_an_outside_change() {
@@ -246,7 +242,7 @@ fn a_refused_delete_leaves_the_kept_dependents_to_follow_their_lines() {
     assert_eq!(todo_of(dir.path()), "X\nY\n\nB dep:a\nC\nA id:a\n");
 }
 
-// 43.41: what the cascade kept is used once; undoing its paste gives it back
+// What the cascade kept is used once; undoing its paste gives it back
 // and a redo takes it again.
 #[test]
 fn the_kept_links_are_used_by_one_paste() {

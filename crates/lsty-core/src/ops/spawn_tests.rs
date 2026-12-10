@@ -56,7 +56,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.1 monthly",
+        name: "monthly",
         todo: "(B) 2026-09-01 Pay rent +home due:2026-09-30 rec:1m\n",
         want: "x 2026-09-29 2026-09-01 Pay rent +home due:2026-09-30 \
                rec:1m pri:B\n\
@@ -65,7 +65,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.2 strict monthly",
+        name: "strict monthly",
         todo: "(B) 2026-09-01 Pay rent +home due:2026-09-30 rec:+1m\n",
         want: "x 2026-09-29 2026-09-01 Pay rent +home due:2026-09-30 \
                rec:+1m pri:B\n\
@@ -74,7 +74,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.3 strict with threshold",
+        name: "strict with threshold",
         todo: "Water due:2026-10-10 t:2026-10-08 rec:+1w\n",
         want: "x 2026-09-29 Water due:2026-10-10 t:2026-10-08 rec:+1w\n\
                2026-09-29 Water due:2026-10-17 t:2026-10-15 rec:+1w\n",
@@ -82,7 +82,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.4 loose with threshold",
+        name: "loose with threshold",
         todo: "Water due:2026-10-10 t:2026-10-08 rec:1w\n",
         want: "x 2026-09-29 Water due:2026-10-10 t:2026-10-08 rec:1w\n\
                2026-09-29 Water due:2026-10-06 t:2026-10-04 rec:1w\n",
@@ -90,7 +90,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.5 threshold only",
+        name: "threshold only",
         todo: "Water t:2026-09-25 rec:2w\n",
         want: "x 2026-09-29 Water t:2026-09-25 rec:2w\n\
                2026-09-29 Water t:2026-10-13 rec:2w\n",
@@ -98,7 +98,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.5 threshold only strict",
+        name: "threshold only strict",
         todo: "Water t:2026-09-25 rec:+2w\n",
         want: "x 2026-09-29 Water t:2026-09-25 rec:+2w\n\
                2026-09-29 Water t:2026-10-09 rec:+2w\n",
@@ -106,7 +106,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.6 neither date",
+        name: "neither date",
         todo: "Stretch rec:1d\n",
         want: "x 2026-09-29 Stretch rec:1d\n\
                2026-09-29 Stretch rec:1d due:2026-09-30\n",
@@ -114,7 +114,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.7 month clamps",
+        name: "month clamps",
         todo: "Report due:2026-01-31 rec:+1m\n",
         want: "x 2026-09-29 Report due:2026-01-31 rec:+1m\n\
                2026-09-29 Report due:2026-02-28 rec:+1m\n",
@@ -122,7 +122,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.8 business days",
+        name: "business days",
         todo: "Standup due:2026-10-02 rec:+1b\n",
         want: "x 2026-09-29 Standup due:2026-10-02 rec:+1b\n\
                2026-09-29 Standup due:2026-10-05 rec:+1b\n",
@@ -130,7 +130,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.9 strict in the past",
+        name: "strict in the past",
         todo: "Old due:2026-08-01 rec:+1w\n",
         want: "x 2026-09-29 Old due:2026-08-01 rec:+1w\n\
                2026-09-29 Old due:2026-08-08 rec:+1w\n",
@@ -138,7 +138,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.10 bad due is overwritten",
+        name: "bad due is overwritten",
         todo: "A due:soon rec:1w\n",
         want: "x 2026-09-29 A due:soon rec:1w\n\
                2026-09-29 A due:2026-10-06 rec:1w\n",
@@ -146,7 +146,7 @@ const DATES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.26 lead time is kept",
+        name: "lead time is kept",
         todo: "Report due:2026-01-31 t:2026-01-29 rec:+1m\n",
         want: "x 2026-09-29 Report due:2026-01-31 t:2026-01-29 rec:+1m\n\
                2026-09-29 Report due:2026-02-28 t:2026-02-26 rec:+1m\n",
@@ -157,7 +157,7 @@ const DATES: &[Case] = &[
 
 const SHAPE: &[Case] = &[
     Case {
-        name: "20.11 bad rec",
+        name: "bad rec",
         todo: "A rec:often\n",
         want: "x 2026-09-29 A rec:often\n",
         msgs: &["1 done: A", "1 has a bad rec: value; no next occurrence"],
@@ -165,7 +165,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.12 first rec counts",
+        name: "first rec counts",
         todo: "A rec:1w rec:1d\n",
         want: "x 2026-09-29 A rec:1w rec:1d\n\
                2026-09-29 A rec:1w rec:1d due:2026-10-06\n",
@@ -173,7 +173,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.14 no creation date",
+        name: "no creation date",
         todo: "2026-09-01 A rec:1w\n",
         creation: false,
         want: "x 2026-09-29 2026-09-01 A rec:1w\nA rec:1w due:2026-10-06\n",
@@ -199,7 +199,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.15 default priority is not applied",
+        name: "default priority is not applied",
         todo: "A rec:1w\n",
         priority: Some('C'),
         want: "x 2026-09-29 A rec:1w\n\
@@ -208,7 +208,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.16 spawn goes below",
+        name: "spawn goes below",
         todo: "A rec:1w\nB\nC\n",
         want: "x 2026-09-29 A rec:1w\n\
                2026-09-29 A rec:1w due:2026-10-06\nB\nC\n",
@@ -217,7 +217,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.17 spawn at the end",
+        name: "spawn at the end",
         todo: "B\nA rec:1w\n",
         refs: "2",
         want: "B\nx 2026-09-29 A rec:1w\n\
@@ -227,7 +227,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.18 retry is a no-op",
+        name: "retry is a no-op",
         todo: "A rec:1w\nB\nC\n",
         ops: &[Op::Do, Op::Do],
         want: "x 2026-09-29 A rec:1w\n\
@@ -237,7 +237,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.19 several spawn",
+        name: "several spawn",
         todo: "A rec:1w\nB rec:1d\n",
         refs: "1,2",
         want: "x 2026-09-29 A rec:1w\n\
@@ -254,7 +254,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.20 spawn has no id",
+        name: "spawn has no id",
         todo: "A id:a rec:1w\nB dep:a\n",
         want: "x 2026-09-29 A id:a rec:1w\n\
                2026-09-29 A rec:1w due:2026-10-06\nB dep:a\n",
@@ -263,7 +263,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.22 done task makes no spawn",
+        name: "done task makes no spawn",
         todo: "x 2026-09-28 A rec:1w\n",
         want: "x 2026-09-28 A rec:1w\n",
         msgs: &["1 is already done"],
@@ -271,7 +271,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.25 crlf",
+        name: "crlf",
         todo: "A rec:1w\r\nB\r\n",
         want: "x 2026-09-29 A rec:1w\r\n\
                2026-09-29 A rec:1w due:2026-10-06\r\nB\r\n",
@@ -280,7 +280,7 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "20.21 reopen leaves the spawn",
+        name: "reopen leaves the spawn",
         todo: "(B) 2026-09-01 Pay rent due:2026-09-30 rec:1m\n",
         ops: &[Op::Do, Op::Reopen],
         want: "(B) 2026-09-01 Pay rent due:2026-09-30 rec:1m\n\
@@ -327,7 +327,7 @@ fn check(case: &Case) {
         .map(|task| task.nr().get())
         .collect();
     assert_eq!(spawned, case.spawned, "{}", case.name);
-    if case.name.starts_with("20.19") {
+    if case.name == "several spawn" {
         assert_eq!(out.undo().map(|u| u.files.len()), Some(1));
     }
 }
@@ -418,8 +418,12 @@ const COPY: &str = "x 2026-09-28 2026-09-20 Fix +w id:a \
 #[test]
 fn copy_of_a_done_line() {
     for (name, creation, want) in [
-        ("20.23", true, "(B) 2026-09-29 Fix +w due:2026-10-01"),
-        ("20.24", false, "(B) Fix +w due:2026-10-01"),
+        (
+            "copy with a creation date",
+            true,
+            "(B) 2026-09-29 Fix +w due:2026-10-01",
+        ),
+        ("copy without one", false, "(B) Fix +w due:2026-10-01"),
     ] {
         let dir = folder("", None);
         let mut config = dir.config.clone();

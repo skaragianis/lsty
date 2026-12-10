@@ -8,12 +8,12 @@ fn text(raw: &str) -> String {
 fn text_drops_projects_contexts_and_tags() {
     let rows = [
         (
-            "01.16 project, context and tag removed",
+            "project, context and tag removed",
             "(A) 2026-09-20 Call client +work @phone due:2026-09-29",
             "Call client",
         ),
         (
-            "01.17 runs of spaces collapse",
+            "runs of spaces collapse",
             "Add  CLI +spec02   ls id:k3f9",
             "Add CLI ls",
         ),
@@ -86,12 +86,12 @@ fn with_eol(raw: &str, eol: Eol) -> Line {
 fn remove_token() {
     let rows = [
         remove(
-            "01.27 context from 01.1",
+            "context from the middle",
             "(A) 2026-09-20 Call client +work @phone due:2026-09-29",
             3,
             "(A) 2026-09-20 Call client +work due:2026-09-29",
         ),
-        remove("01.27 first word", "Call client", 0, "client"),
+        remove("first word", "Call client", 0, "client"),
         remove("last word", "Call client", 1, "Call"),
         remove(
             "first word after priority and date",

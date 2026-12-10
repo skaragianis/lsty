@@ -66,18 +66,17 @@ type Move = (
 );
 
 const MOVES: [Move; 8] = [
-    // 34a.1, 34a.2
     ("down", "A\nB\nC\n", "J", "B\nA\nC\n", 1),
     ("up", "A\nB\nC\n", "jjK", "A\nC\nB\n", 1),
-    // 34a.3: one write for a count
+    // One write for a count
     ("count", "A\nB\nC\nD\n", "2J", "B\nC\nA\nD\n", 2),
-    // 34a.4: as far as it goes
+    // As far as it goes
     ("past the end", "A\nB\nC\n", "9J", "B\nC\nA\n", 2),
     ("past the top", "A\nB\nC\n", "jj9K", "C\nA\nB\n", 0),
-    // 34a.5: the ends
+    // The ends
     ("last row", "A\nB\nC\n", "jjJ", "A\nB\nC\n", 2),
     ("first row", "A\nB\nC\n", "K", "A\nB\nC\n", 0),
-    // 34a.7: a blank line stays
+    // A blank line stays
     ("blank line", "A\n\nB\n", "J", "\nB\nA\n", 1),
 ];
 
@@ -92,7 +91,7 @@ fn j_and_k_move_the_task_and_the_cursor_follows() {
     }
 }
 
-// 34a.3: one write is one undo step.
+// One write is one undo step.
 #[test]
 fn a_count_move_is_one_write() {
     let dir = workdir("A\nB\nC\nD\n");
@@ -101,7 +100,7 @@ fn a_count_move_is_one_write() {
     assert_eq!(model.hist.undo.len(), 1);
 }
 
-// 34a.5, 34a.10: nothing happens, nothing is written.
+// Nothing happens, nothing is written.
 #[test]
 fn a_move_that_cannot_go_writes_nothing() {
     let dir = workdir("A\nB\n");
@@ -131,7 +130,7 @@ fn moving_in_a_list_without_a_file_creates_none() {
     assert!(!dir.path().join("todo.txt").exists());
 }
 
-// 34a.6: tasks that are not shown keep their place.
+// Tasks that are not shown keep their place.
 #[test]
 fn hidden_tasks_are_not_passed() {
     let dir = workdir("A +x\nH1\nH2\nB +x\nC +x\n");
@@ -148,7 +147,7 @@ fn hidden_tasks_are_not_passed() {
     assert_eq!(todo_of(dir.path()), "H1\nH2\nB +x\nA +x\nC +x\n");
 }
 
-// 34a.8: the warning of a claimed task.
+// The warning of a claimed task.
 #[test]
 fn moving_a_claimed_task_warns() {
     let todo = "A started:2026-09-29T0800Z owner:agent1\nB\n";
@@ -163,7 +162,7 @@ fn moving_a_claimed_task_warns() {
     assert!(said.contains("is claimed by agent1"), "{said}");
 }
 
-// 34a.9: archive rows are not passed and cannot be moved.
+// Archive rows are not passed and cannot be moved.
 #[test]
 fn archive_rows_are_not_moved_or_passed() {
     let dir = workdir("A\nB\n");
@@ -183,7 +182,7 @@ fn archive_rows_are_not_moved_or_passed() {
     assert_eq!(model.message.tone, Tone::Alert);
 }
 
-// 34a.12: a sorted view does not move, and does not write.
+// A sorted view does not move, and does not write.
 #[test]
 fn a_sorted_view_refuses_to_move() {
     let dir = workdir("A\n(A) B\n");
@@ -212,7 +211,7 @@ const CYCLE: [(SortField, &str); 5] = [
     (SortField::File, "manual"),
 ];
 
-// 34a.13: the order of the cycle, and the file is never written.
+// The order of the cycle, and the file is never written.
 #[test]
 fn s_cycles_the_orders_without_writing() {
     let dir = workdir("A\n(A) B\n");
@@ -235,7 +234,7 @@ fn s_cycles_the_orders_without_writing() {
     assert_eq!(model.sort, SortField::Created);
 }
 
-// 34a.14: the cursor stays on its task.
+// The cursor stays on its task.
 #[test]
 fn the_cursor_stays_on_its_task_when_the_sort_changes() {
     let dir = workdir("A\nB\n(A) C\n");
@@ -247,7 +246,7 @@ fn the_cursor_stays_on_its_task_when_the_sort_changes() {
     assert_eq!(rows_of(&model)[model.cursor], "(A) C");
 }
 
-// 34a.15: archive rows come after the todo rows in every sort but
+// Archive rows come after the todo rows in every sort but
 // done, where a done task of the archive is placed by its date.
 #[test]
 fn archive_rows_stay_last_in_every_sort_but_done() {
@@ -422,7 +421,7 @@ fn check_restored_outlasts_its_seconds() {
     );
 }
 
-// 34a.16, 34a.17: sticky until the next key, or the end of what it starts.
+// Sticky until the next key, or the end of what it starts.
 // Archived tasks that come back still done stay while the cursor is on one of
 // them, whatever keys or seconds pass, so that their next steps find them.
 #[test]
@@ -804,7 +803,7 @@ fn escape_releases_the_row_held() {
     assert_eq!(rows_of(&model), ["B", "C"]);
 }
 
-// 34a.18: the next action keeps the row held; the task it acts on is the one
+// The next action keeps the row held; the task it acts on is the one
 // now under the cursor, and it is held too.
 #[test]
 fn the_next_action_keeps_the_row_held_and_holds_its_own() {
@@ -815,7 +814,7 @@ fn the_next_action_keeps_the_row_held_and_holds_its_own() {
     assert_eq!(todo_of(dir.path()), "x 2026-09-29 A\nx 2026-09-29 B\n");
 }
 
-// 34a.19: a toggle, a sort, a search or a filter drops sticky tasks.
+// A toggle, a sort, a search or a filter drops sticky tasks.
 #[test]
 fn a_change_of_the_view_drops_the_sticky_tasks() {
     for (name, keys) in [("sort", "s"), ("toggle", ""), ("search", "/B\r")] {
@@ -838,7 +837,7 @@ fn a_change_of_the_view_drops_the_sticky_tasks() {
     }
 }
 
-// 34a.20: a changed priority under a filter.
+// A changed priority under a filter.
 #[test]
 fn a_priority_that_leaves_the_filter_stays() {
     let dir = workdir("(A) X\nY\n");
@@ -864,7 +863,7 @@ fn a_priority_that_leaves_the_filter_stays() {
     assert_eq!(todo_of(dir.path()), "(C) X +r\nY\n");
 }
 
-// 34a.21: an archived task stays among the todo rows.
+// An archived task stays among the todo rows.
 #[test]
 fn an_archived_task_keeps_its_place_in_manual_order() {
     let dir = workdir("A\nB\nC\n");
@@ -880,7 +879,7 @@ fn an_archived_task_keeps_its_place_in_manual_order() {
     assert_eq!(rows_of(&model), ["A", "C"]);
 }
 
-// 34a.22: each task of one action is sticky.
+// Each task of one action is sticky.
 #[test]
 fn several_tasks_are_sticky_together() {
     let dir = workdir("A\nB\nC\nD\n");
@@ -892,7 +891,7 @@ fn several_tasks_are_sticky_together() {
     assert_eq!(rows_of(&model), ["C", "D"]);
 }
 
-// 34a.23: deleted tasks are gone at once.
+// Deleted tasks are gone at once.
 #[test]
 fn a_deleted_task_is_not_sticky() {
     let dir = workdir("A\nB\n");
@@ -903,7 +902,7 @@ fn a_deleted_task_is_not_sticky() {
     assert_eq!(todo_of(dir.path()), "\nB\n");
 }
 
-// 34a.24: an outside change to a sticky task keeps it sticky.
+// An outside change to a sticky task keeps it sticky.
 #[test]
 fn an_outside_change_keeps_the_task_sticky_with_its_new_text() {
     let dir = workdir("A\nB\n");
@@ -959,7 +958,7 @@ const NO_FIX: Step = Step::Write("A\nB\nC\nD\nE\nOpen\nx 2026-09-28 x Pay\n");
 const NO_PAY: Step = Step::Write("A\nB\nC\nD\nE\nx 2026-09-28 x Fix\nOpen\n");
 const RESTORE: &str = ":restore done:1 done:2 done:3<CR>";
 
-// 34a.24: an outside change hides at once what the view does not match,
+// An outside change hides at once what the view does not match,
 // whatever is under way, however it arrives and however many times: not
 // one row an outside change takes out of the view is sticky, a selection
 // end and the cursor's row included.
@@ -1016,7 +1015,7 @@ fn an_outside_change_is_never_sticky() {
     }
 }
 
-// 34a.21: a sticky archived task keeps its place across outside writes.
+// A sticky archived task keeps its place across outside writes.
 #[test]
 fn an_archived_task_keeps_its_place_across_an_outside_write() {
     let dir = workdir("A\nB\nC\n");

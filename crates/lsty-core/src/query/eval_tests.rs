@@ -13,57 +13,42 @@ use crate::{
 type Row = (&'static str, &'static str, &'static str, bool);
 
 const NAMES: &[Row] = &[
-    ("09.1 empty", "", "Anything", true),
-    ("09.2 exact", "+work", "A +work", true),
-    ("09.2 dotted child", "+work", "A +work.acme", true),
-    ("09.2 slash child", "+work", "A +work/q3", true),
-    ("09.2 full stop after it", "+work", "A +work.", true),
+    ("empty", "", "Anything", true),
+    ("exact", "+work", "A +work", true),
+    ("dotted child", "+work", "A +work.acme", true),
+    ("slash child", "+work", "A +work/q3", true),
+    ("full stop after it", "+work", "A +work.", true),
+    ("full stop after a child", "+work", "A +work.acme.", true),
+    ("full stop in the filter", "+work.", "A +work", true),
+    ("comma after a context", "@phone", "A @phone,", true),
+    ("comma in the context filter", "@phone,", "A @phone", true),
+    ("no phantom child", "+work.", "A +work.acme", true),
+    ("a run of punctuation", "+work", "A +work.!", true),
+    ("punctuation only is the word", "+.", "A +.", true),
+    ("punctuation only, no project", "+.", "A +work", false),
     (
-        "09.2 full stop after a child",
-        "+work",
-        "A +work.acme.",
-        true,
-    ),
-    ("09.2 full stop in the filter", "+work.", "A +work", true),
-    ("09.2 comma after a context", "@phone", "A @phone,", true),
-    (
-        "09.2 comma in the context filter",
-        "@phone,",
-        "A @phone",
-        true,
-    ),
-    ("09.2 no phantom child", "+work.", "A +work.acme", true),
-    ("09.2 a run of punctuation", "+work", "A +work.!", true),
-    ("09.2 punctuation only is the word", "+.", "A +.", true),
-    ("09.2 punctuation only, no project", "+.", "A +work", false),
-    (
-        "09.2 a tab or a backtick span in a name is the word",
+        "a tab or a backtick span in a name is the word",
         "+a`b`\t",
         "A +a`b`\t",
         true,
     ),
-    ("09.3 case", "+work", "A +Work", false),
-    ("09.3 longer name", "+work", "A +workshop", false),
-    ("09.3 dash", "+work", "A +work-q3", false),
-    ("09.3 context", "+work", "A @work", false),
-    ("09.4 any project", "+", "Call +work", true),
-    ("09.4 any project none", "+", "Call", false),
-    ("09.4 no project", "-+", "Call +work", false),
-    ("09.4 no project none", "-+", "Call", true),
-    ("09.5 and, one", "+ @", "Call +work", false),
-    ("09.5 and, both", "+ @", "Call +work @phone", true),
-    ("09.5 or, one", "+|@", "Call +work", true),
-    ("09.5 or, both", "+|@", "Call +work @phone", true),
-    ("09.6 negated context", "+work -@waiting", "A +work", true),
-    (
-        "09.6 negated hit",
-        "+work -@waiting",
-        "A +work @waiting",
-        false,
-    ),
-    ("09.7 phone", "-@phone|@errand", "A @phone", false),
-    ("09.7 errand", "-@phone|@errand", "A @errand", false),
-    ("09.7 home", "-@phone|@errand", "A @home", true),
+    ("case", "+work", "A +Work", false),
+    ("longer name", "+work", "A +workshop", false),
+    ("dash", "+work", "A +work-q3", false),
+    ("context", "+work", "A @work", false),
+    ("any project", "+", "Call +work", true),
+    ("any project none", "+", "Call", false),
+    ("no project", "-+", "Call +work", false),
+    ("no project none", "-+", "Call", true),
+    ("and, one", "+ @", "Call +work", false),
+    ("and, both", "+ @", "Call +work @phone", true),
+    ("or, one", "+|@", "Call +work", true),
+    ("or, both", "+|@", "Call +work @phone", true),
+    ("negated context", "+work -@waiting", "A +work", true),
+    ("negated hit", "+work -@waiting", "A +work @waiting", false),
+    ("phone", "-@phone|@errand", "A @phone", false),
+    ("errand", "-@phone|@errand", "A @errand", false),
+    ("home", "-@phone|@errand", "A @home", true),
     ("context prefix", "@home", "A @home.kitchen", true),
     ("quoted project", "+p", "A `+p` b", false),
     ("quoted context", "@c", "A `@c`", false),
@@ -81,92 +66,82 @@ const NAMES: &[Row] = &[
         true,
     ),
     (
-        "09.8 in range",
+        "in range",
         "pri:A|pri:B due:<=+3d",
         "(A) X due:2026-10-02",
         true,
     ),
     (
-        "09.8 wrong pri",
+        "wrong pri",
         "pri:A|pri:B due:<=+3d",
         "(C) X due:2026-10-02",
         false,
     ),
     (
-        "09.8 too late",
+        "too late",
         "pri:A|pri:B due:<=+3d",
         "(B) X due:2026-10-03",
         false,
     ),
-    ("09.8 no due", "pri:A|pri:B due:<=+3d", "(A) X", false),
-    (
-        "09.10 done pri tag",
-        "pri:B",
-        "x 2026-09-28 Fix pri:B",
-        true,
-    ),
-    ("09.9 pri: with", "pri:", "(C) X", true),
-    ("09.9 pri: without", "pri:", "X", false),
+    ("no due", "pri:A|pri:B due:<=+3d", "(A) X", false),
+    ("done pri tag", "pri:B", "x 2026-09-28 Fix pri:B", true),
+    ("pri: with", "pri:", "(C) X", true),
+    ("pri: without", "pri:", "X", false),
 ];
 
 const DATES: &[Row] = &[
-    ("09.11 today", "due:today", "X due:2026-09-29", true),
-    ("09.11 today other", "due:today", "X due:2026-10-02", false),
-    ("09.11 weekday", "due:fri", "X due:2026-10-02", true),
-    ("09.11 weekday other", "due:fri", "X due:2026-09-29", false),
-    ("09.11 iso", "due:2026-10-02", "X due:2026-10-02", true),
-    ("09.12 before", "due:<today", "X due:2026-09-28", true),
-    ("09.12 no field", "due:<today", "X", false),
-    ("09.12 bad value", "due:<today", "X due:soon", false),
-    ("09.13 negated no field", "-due:<today", "X", true),
-    ("09.14 created in", "created:>=-7d", "2026-09-22 X", true),
-    ("09.14 created out", "created:>=-7d", "2026-09-21 X", false),
-    ("09.14 created none", "created:>=-7d", "X", false),
+    ("today", "due:today", "X due:2026-09-29", true),
+    ("today other", "due:today", "X due:2026-10-02", false),
+    ("weekday", "due:fri", "X due:2026-10-02", true),
+    ("weekday other", "due:fri", "X due:2026-09-29", false),
+    ("iso", "due:2026-10-02", "X due:2026-10-02", true),
+    ("before", "due:<today", "X due:2026-09-28", true),
+    ("no field", "due:<today", "X", false),
+    ("bad value", "due:<today", "X due:soon", false),
+    ("negated no field", "-due:<today", "X", true),
+    ("created in", "created:>=-7d", "2026-09-22 X", true),
+    ("created out", "created:>=-7d", "2026-09-21 X", false),
+    ("created none", "created:>=-7d", "X", false),
+    ("completed", "completed:=yesterday", "x 2026-09-28 X", true),
     (
-        "09.15 completed",
-        "completed:=yesterday",
-        "x 2026-09-28 X",
-        true,
-    ),
-    (
-        "09.15 completed today",
+        "completed today",
         "completed:=yesterday",
         "x 2026-09-29 X",
         false,
     ),
-    ("09.15 completed none", "completed:=yesterday", "x X", false),
+    ("completed none", "completed:=yesterday", "x X", false),
     (
-        "09.17 started before",
+        "started before",
         "is:doing started:<-2d",
         "X started:2026-09-26T0900Z",
         true,
     ),
     (
-        "09.17 started after",
+        "started after",
         "is:doing started:<-2d",
         "X started:2026-09-28T0900Z",
         false,
     ),
     (
-        "09.18 owner",
+        "owner",
         "owner:agent1",
         "X started:2026-09-29T0800Z owner:agent1",
         true,
     ),
     (
-        "09.18 owner any",
+        "owner any",
         "owner:",
         "X started:2026-09-29T0800Z owner:agent1",
         true,
     ),
     (
-        "09.18 started any",
+        "started any",
         "started:",
         "X started:2026-09-29T0800Z owner:agent1",
         true,
     ),
     (
-        "09.19 owner case",
+        "owner case",
         "owner:Agent1",
         "X started:2026-09-29T0800Z owner:agent1",
         false,
@@ -176,9 +151,9 @@ const DATES: &[Row] = &[
     ("threshold", "t:<=today", "X t:2026-09-29", true),
     ("greater", "due:>today", "X due:2026-09-30", true),
     ("greater equal", "due:>=today", "X due:2026-09-29", true),
-    ("09.20 any dep", "dep:b", "X dep:a dep:b", true),
+    ("any dep", "dep:b", "X dep:a dep:b", true),
     (
-        "09.21 first counts",
+        "first counts",
         "due:2026-10-01",
         "X due:2026-11-01 due:2026-10-01",
         false,
@@ -224,17 +199,17 @@ const DATES: &[Row] = &[
 ];
 
 const WORDS: &[Row] = &[
-    ("09.23 smartcase lower", "invoice", "Send Invoice", true),
-    ("09.23 other", "invoice", "Send bill", false),
-    ("09.24 upper on lower", "Invoice", "Send invoice", false),
-    ("09.24 upper on upper", "Invoice", "Send Invoice", true),
-    ("09.25 phrase", "\"two words\"", "one two words", true),
-    ("09.25 phrase spacing", "\"two words\"", "two  words", false),
-    ("09.26 tag text", "k3f9", "X id:k3f9", true),
-    ("09.26 fri is a word", "fri", "X due:2026-10-02", false),
-    ("09.27 quoted dash", "\"-3d\"", "move -3d", true),
-    ("09.27 quoted project", "\"+work\"", "X +work", true),
-    ("09.27 quoted project none", "\"+work\"", "X", false),
+    ("smartcase lower", "invoice", "Send Invoice", true),
+    ("other", "invoice", "Send bill", false),
+    ("upper on lower", "Invoice", "Send invoice", false),
+    ("upper on upper", "Invoice", "Send Invoice", true),
+    ("phrase", "\"two words\"", "one two words", true),
+    ("phrase spacing", "\"two words\"", "two  words", false),
+    ("tag text", "k3f9", "X id:k3f9", true),
+    ("fri is a word", "fri", "X due:2026-10-02", false),
+    ("quoted dash", "\"-3d\"", "move -3d", true),
+    ("quoted project", "\"+work\"", "X +work", true),
+    ("quoted project none", "\"+work\"", "X", false),
     ("substring", "voic", "Send invoice", true),
     ("phrase alternative", "\"a b\"|zzz", "x a b", true),
     ("negated phrase", "-\"a b\"", "x a b", false),
@@ -303,7 +278,7 @@ fn started_uses_the_local_date() {
     let zone = TimeZone::get("Australia/Sydney").expect("zone");
     let q = parse("started:today");
     let line = "X started:2026-09-29T1500Z";
-    assert!(hits_on(&q, line, date(2026, 9, 30), &zone), "09.16 sydney");
+    assert!(hits_on(&q, line, date(2026, 9, 30), &zone), "sydney");
     assert!(
         !hits_on(&q, line, date(2026, 9, 30), &TimeZone::UTC),
         "utc is the 29th"
@@ -342,11 +317,8 @@ fn ended_is_a_date_field_like_started() {
 fn a_saved_filter_follows_the_calendar() {
     let q = parse("due:today");
     let line = "X due:2026-09-30";
-    assert!(!hits(&q, line), "09.35 29th");
-    assert!(
-        hits_on(&q, line, date(2026, 9, 30), &TimeZone::UTC),
-        "09.35 30th"
-    );
+    assert!(!hits(&q, line), "29th");
+    assert!(hits_on(&q, line, date(2026, 9, 30), &TimeZone::UTC), "30th");
 }
 
 const TODO: &[&str] = &[
@@ -387,9 +359,9 @@ fn states_match_their_own_task() {
     for &(query, own) in STATES {
         let q = parse(query);
         let task = named(own).expect("task");
-        assert!(q.matches(&snap, task, &ctx), "09.22 {query} on {own}");
+        assert!(q.matches(&snap, task, &ctx), "{query} on {own}");
         let on_plain = q.matches(&snap, plain, &ctx);
-        assert_eq!(on_plain, own == "Plain", "09.22 {query} on Plain");
+        assert_eq!(on_plain, own == "Plain", "{query} on Plain");
     }
 }
 
@@ -443,7 +415,7 @@ const OVERRIDES: &[(&str, &[Category])] = &[
 #[test]
 fn overrides_name_the_categories_asked_for() {
     for &(query, want) in OVERRIDES {
-        assert_eq!(parse(query).overrides(), want, "09.30 {query}");
+        assert_eq!(parse(query).overrides(), want, "{query}");
     }
 }
 

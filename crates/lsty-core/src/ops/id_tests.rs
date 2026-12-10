@@ -51,7 +51,7 @@ fn abc() -> Sequence {
 #[test]
 fn parses_one_reference_each() {
     let nrs = refs("12");
-    assert_eq!(nrs[0].line(), Some((Source::Todo, 12))); // 13.1
+    assert_eq!(nrs[0].line(), Some((Source::Todo, 12)));
     let by_id = &refs("id:k3f9")[0];
     assert_eq!(by_id.id().map(Id::as_str), Some("k3f9"));
     let done = &refs("done:12")[0];
@@ -99,7 +99,7 @@ fn refuses_what_is_not_a_reference() {
             "{arg:?}"
         );
     }
-    // 13.4: the second element is the bad one.
+    // The second element is the bad one.
     let err = parse_refs("id:a,b").unwrap_err();
     assert_eq!(err.message(), "\"b\" is not a reference");
 }
@@ -140,11 +140,9 @@ fn resolved(dir: &Dir, arg: &str) -> Result<String, Error> {
 
 #[test]
 fn resolves_ids() {
-    // 13.7
     let dir = folder("A id:k3f9\n", None);
     assert_eq!(resolved(&dir, "id:k3f9").unwrap(), "k3f9 prioritized (C)");
     assert_eq!(dir.todo(), "(C) A id:k3f9\n");
-    // 13.11
     let err = resolved(&dir, "id:zzzz").unwrap_err();
     assert_eq!(parts(&err).1, "no task id:zzzz");
     assert_eq!(err.text("id"), Some("zzzz"));
@@ -153,7 +151,6 @@ fn resolves_ids() {
 
 #[test]
 fn an_id_in_both_files_finds_the_todo_task() {
-    // 13.9
     let dir = folder("A id:k\n", Some("x 2026-09-01 2026-08-01 A id:k\n"));
     let msgs = resolved(&dir, "id:k").unwrap();
     assert_eq!(dir.todo(), "(C) A id:k\n");
@@ -165,14 +162,14 @@ fn an_id_that_cannot_be_resolved_is_an_error() {
     // (row, todo, done, the id asked for, the error)
     let rows = [
         (
-            "13.8 archived",
+            "archived",
             "B\n",
             Some("x 2026-09-01 2026-08-01 A id:k3f9\n"),
             "id:k3f9",
             Code::WrongState,
         ),
         (
-            "13.10 on two lines",
+            "on two lines",
             "A id:k\nB id:k\n",
             None,
             "id:k",
@@ -187,7 +184,6 @@ fn an_id_that_cannot_be_resolved_is_an_error() {
 
 #[test]
 fn the_same_task_twice_counts_once() {
-    // 13.12
     let dir = folder("A id:k3f9\n", None);
     let env = dir.env();
     let pairs: Vec<PriPair> = refs("1,id:k3f9")
@@ -208,18 +204,15 @@ fn the_same_task_twice_counts_once() {
 
 #[test]
 fn gives_a_random_id() {
-    // 13.13
     let dir = folder("A\n", None);
     let out = id_with(&dir, &abc(), "1", None).unwrap();
     assert_eq!(dir.todo(), "A id:aaaa\n");
     assert_eq!(out.messages(), said(&["1 is id:aaaa"]));
     assert_eq!(task_ids(&out), ["aaaa"]);
-    // 13.14
     let dir = folder("A id:aaaa\nB\n", None);
     let out = id_with(&dir, &abc(), "2", None).unwrap();
     assert_eq!(dir.todo(), "A id:aaaa\nB id:bbbb\n");
     assert_eq!(task_ids(&out), ["bbbb"]);
-    // 13.15
     let dir = folder("B\n", Some("x 2026-09-01 2026-08-01 Z id:aaaa\n"));
     let out = id_with(&dir, &abc(), "1", None).unwrap();
     assert_eq!(dir.todo(), "B id:bbbb\n");
@@ -235,7 +228,6 @@ fn a_later_id_token_is_avoided() {
 
 #[test]
 fn the_length_grows_after_sixteen_clashes() {
-    // 13.16
     let mut ids = vec!["aaaa"; 16];
     ids.push("aaaab");
     let dir = folder("A\nB id:aaaa\n", None);
@@ -245,7 +237,6 @@ fn the_length_grows_after_sixteen_clashes() {
 
 #[test]
 fn a_chosen_id() {
-    // 13.17
     let dir = folder("A\n", None);
     let out = id_with(&dir, &abc(), "1", Some("parser")).unwrap();
     assert_eq!(dir.todo(), "A id:parser\n");
@@ -254,7 +245,6 @@ fn a_chosen_id() {
 
 #[test]
 fn a_task_with_an_id_keeps_it() {
-    // 13.18
     let dir = folder("A id:parser\n", None);
     let out = id_with(&dir, &abc(), "1", Some("parser")).unwrap();
     assert_eq!(out.messages(), said(&["1 is id:parser (unchanged)"]));
@@ -263,7 +253,6 @@ fn a_task_with_an_id_keeps_it() {
     let out = id_with(&dir, &abc(), "1", None).unwrap();
     assert_eq!(out.messages(), said(&["1 is id:parser (unchanged)"]));
     assert_eq!(task_ids(&out), ["parser"]);
-    // 13.19
     let err = id_with(&dir, &abc(), "1", Some("other")).unwrap_err();
     assert_eq!(
         parts(&err),
@@ -277,7 +266,6 @@ fn a_task_with_an_id_keeps_it() {
 
 #[test]
 fn a_taken_id_names_its_holder() {
-    // 13.20
     let dir = folder("A id:parser\nB\n", None);
     let err = id_with(&dir, &abc(), "2", Some("parser")).unwrap_err();
     assert_eq!(err.code(), Code::IdTaken);
@@ -286,7 +274,6 @@ fn a_taken_id_names_its_holder() {
     assert_eq!((holder.nr.get(), holder.source), (1, Source::Todo));
     assert_eq!(holder.id.as_deref(), Some("parser"));
     assert_eq!(dir.todo(), "A id:parser\nB\n");
-    // 13.21
     let dir = folder("B\n", Some("x 2026-09-01 2026-08-01 A id:parser\n"));
     let err = id_with(&dir, &abc(), "1", Some("parser")).unwrap_err();
     assert_eq!(err.code(), Code::IdTaken);
@@ -304,17 +291,15 @@ fn a_bad_chosen_id_or_a_list() {
         assert_eq!(err.text("field"), Some("id"));
     }
     let err = id_with(&dir, &abc(), "1,2", Some("parser")).unwrap_err();
-    assert_eq!(err.code(), Code::Usage); // 13.23
+    assert_eq!(err.code(), Code::Usage);
 }
 
 #[test]
 fn several_targets_in_one_write() {
-    // 13.24
     let dir = folder("A\nB\n", None);
     let out = id_with(&dir, &abc(), "1,2", None).unwrap();
     assert_eq!(dir.todo(), "A id:aaaa\nB id:bbbb\n");
     assert_eq!(task_ids(&out), ["aaaa", "bbbb"]);
-    // 13.25
     let dir = folder("A\nB\n", None);
     let err = id_with(&dir, &abc(), "1,9", None).unwrap_err();
     assert_eq!(err.code(), Code::NoTask);
@@ -323,12 +308,10 @@ fn several_targets_in_one_write() {
 
 #[test]
 fn a_done_task_in_the_todo_file_may_get_an_id() {
-    // 13.26
     let dir = folder("x 2026-09-28 A\n", None);
     let out = id_with(&dir, &abc(), "1", None).unwrap();
     assert_eq!(dir.todo(), "x 2026-09-28 A id:aaaa\n");
     assert_eq!(task_ids(&out), ["aaaa"]);
-    // 13.27
     let dir = folder("B\n", Some("x 2026-09-01 2026-08-01 A\n"));
     let err = id_with(&dir, &abc(), "done:1", None).unwrap_err();
     assert_eq!(
@@ -354,7 +337,6 @@ fn set_pri(dir: &Dir) -> Result<Outcome, Error> {
 
 #[test]
 fn another_tools_id_is_kept() {
-    // 13.28
     let dir = folder("A id:a,b\n", None);
     set_pri(&dir).unwrap();
     assert_eq!(dir.todo(), "(B) A id:a,b\n");
@@ -362,7 +344,7 @@ fn another_tools_id_is_kept() {
 
 #[test]
 fn a_second_id_is_refused() {
-    // 13.29: the text path adds a second token.
+    // The text path adds a second token.
     let dir = folder("A id:k3f9\n", None);
     let out = id_with(&dir, &abc(), "1", None).unwrap();
     assert!(out.no_op());
@@ -389,7 +371,6 @@ fn text_edit(dir: &Dir, raw: &[u8]) -> Result<Outcome, Error> {
 
 #[test]
 fn two_staged_lines_with_one_id() {
-    // 13.30
     let dir = folder("A\nB\n", None);
     let err = run(&dir.env(), "test", false, |tx| {
         for nr in [1, 2] {
@@ -430,7 +411,6 @@ fn an_added_line_with_a_bad_id() {
 
 #[test]
 fn the_default_source_draws_from_the_alphabet() {
-    // 13.31
     let mut seen = [false; 32];
     for _ in 0..10_000 {
         let id = OsIds.next(4).unwrap();

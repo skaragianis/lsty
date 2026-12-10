@@ -33,7 +33,7 @@ fn mode_of(model: &Model) -> String {
     rows.last().cloned().unwrap_or_default()
 }
 
-// 38.7: nothing is written when nothing changed; a stray blank is no
+// Nothing is written when nothing changed; a stray blank is no
 // mistake either.
 #[test]
 fn a_draft_that_was_not_changed_writes_nothing() {
@@ -55,7 +55,7 @@ fn a_draft_that_was_not_changed_writes_nothing() {
     }
 }
 
-// 38.7 with a line that is not UTF-8: the field shows it lossily, and
+// With a line that is not UTF-8: the field shows it lossily, and
 // nothing is written while it is not changed. A line break in a line shows
 // as a space, and is written as one once the line changes.
 #[test]
@@ -74,7 +74,7 @@ fn a_line_that_is_not_utf8_is_left_alone_when_unchanged() {
     assert_eq!(todo_of(dir.path()), "A x y z\n");
 }
 
-// 38.24 in an empty list: the first task.
+// In an empty list: the first task.
 #[test]
 fn o_creates_the_first_task_of_an_empty_list() {
     let dir = workdir("");
@@ -143,7 +143,7 @@ fn a_new_task_ends_insert_mode_unless_keep_adding_is_on() {
     assert!(model.cursor_at().is_none());
 }
 
-// 38.26: nothing typed, nothing created.
+// Nothing typed, nothing created.
 #[test]
 fn a_new_task_with_only_spaces_is_not_created() {
     let dir = workdir(LIST);
@@ -153,7 +153,7 @@ fn a_new_task_with_only_spaces_is_not_created() {
     assert_eq!(model.message.text(), None);
 }
 
-// 38.34 and 38.35: the draft comes back with `u`, once.
+// The draft comes back with `u`, once.
 #[test]
 fn u_brings_a_discarded_draft_back_once() {
     let (dir, mut model) = workdir_model(LIST, alone());
@@ -169,7 +169,7 @@ fn u_brings_a_discarded_draft_back_once() {
     assert_eq!(todo_of(dir.path()), LIST);
 }
 
-// 38.35: the task is gone when `u` brings the draft back.
+// The task is gone when `u` brings the draft back.
 #[test]
 fn a_kept_draft_of_a_deleted_task_says_so() {
     let (dir, mut model) = workdir_model(LIST, alone());
@@ -183,7 +183,7 @@ fn a_kept_draft_of_a_deleted_task_says_so() {
     assert_eq!(model.message.text(), Some("nothing to undo"));
 }
 
-// 38.33: the edit actions do not open on an archive row.
+// The edit actions do not open on an archive row.
 #[test]
 fn an_archived_task_cannot_be_edited() {
     let dir = workdir("Open\n");
@@ -198,7 +198,7 @@ fn an_archived_task_cannot_be_edited() {
     assert_eq!(model.message.text(), Some("Old is archived — x reopens it"));
 }
 
-// 38.48: a paste is one event, and breaks in it are spaces; it goes into the
+// A paste is one event, and breaks in it are spaces; it goes into the
 // open field or text line, and nowhere else.
 #[test]
 fn a_paste_goes_into_the_open_input_only() {
@@ -257,7 +257,7 @@ fn a_paste_goes_into_the_open_input_only() {
     assert_eq!(model.rows.len(), 1);
 }
 
-// 38.44: a lock timeout keeps the draft open; commit again retries.
+// A lock timeout keeps the draft open; commit again retries.
 #[test]
 fn a_busy_lock_keeps_the_draft() {
     let dir = workdir(LIST);

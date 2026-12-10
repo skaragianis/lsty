@@ -31,67 +31,67 @@ struct Case {
 
 const CASES: &[Case] = &[
     Case {
-        name: "26a.1 line added",
+        name: "line added",
         old: "a b c",
         new: "a x b c",
         want: &[Some(0), Some(2), Some(3)],
     },
     Case {
-        name: "26a.2 line removed",
+        name: "line removed",
         old: "a b c",
         new: "a c",
         want: &[Some(0), N, Some(1)],
     },
     Case {
-        name: "26a.3 line moved",
+        name: "line moved",
         old: "a b c",
         new: "c a b",
         want: &[Some(1), Some(2), Some(0)],
     },
     Case {
-        name: "26a.4 line changed",
+        name: "line changed",
         old: "a b",
         new: "a B",
         want: &[Some(0), N],
     },
     Case {
-        name: "26a.5 two new partners",
+        name: "two new partners",
         old: "a m b c",
         new: "a b c m m",
         want: &[Some(0), N, Some(1), Some(2)],
     },
     Case {
-        name: "26a.6 two old partners",
+        name: "two old partners",
         old: "a b m m",
         new: "m a b",
         want: &[Some(1), Some(2), N, N],
     },
     Case {
-        name: "26a.7 blank compacted",
+        name: "blank compacted",
         old: "a _ b",
         new: "a b",
         want: &[Some(0), N, Some(1)],
     },
     Case {
-        name: "26a.8 blank and move",
+        name: "blank and move",
         old: "a _ b",
         new: "_ b a",
         want: &[Some(2), Some(0), Some(1)],
     },
     Case {
-        name: "26a.9 identical",
+        name: "identical",
         old: "a b c",
         new: "a b c",
         want: &[Some(0), Some(1), Some(2)],
     },
     Case {
-        name: "26a.9 empty new",
+        name: "empty new",
         old: "a b",
         new: ".",
         want: &[N, N],
     },
     Case {
-        name: "26a.9 empty old",
+        name: "empty old",
         old: ".",
         new: "a b",
         want: &[],
@@ -109,9 +109,9 @@ fn remap_table() {
 #[test]
 fn follow_table() {
     let rows = [
-        ("26a.10 added", "a b c", "a x b c", 1, Some(2)),
-        ("26a.11 changed", "a b", "a B", 1, N),
-        ("26a.11 removed", "a b", "a", 1, N),
+        ("added", "a b c", "a x b c", 1, Some(2)),
+        ("changed", "a b", "a B", 1, N),
+        ("removed", "a b", "a", 1, N),
         ("out of range", "a b", "a b", 2, N),
     ];
     for (name, old, new, i, want) in rows {
@@ -176,6 +176,6 @@ fn line_endings_play_no_part() {
     let crlf = File::parse(b"a\r\nb\r\n");
     let lf = File::parse(b"a\nb\n");
     let want = vec![Some(0), Some(1)];
-    assert_eq!(remap(&crlf.lines, &lf.lines), want, "26a.14");
-    assert_eq!(remap(&lf.lines, &crlf.lines), want, "26a.14");
+    assert_eq!(remap(&crlf.lines, &lf.lines), want);
+    assert_eq!(remap(&lf.lines, &crlf.lines), want);
 }

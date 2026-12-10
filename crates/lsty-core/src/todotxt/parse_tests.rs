@@ -43,7 +43,7 @@ fn open(description: &'static str) -> Fields {
 fn line_fields() {
     let rows: Vec<(&str, &str, Fields)> = vec![
         (
-            "01.1 open with priority and created",
+            "open with priority and created",
             "(A) 2026-09-20 Call client +work @phone due:2026-09-29",
             Fields {
                 priority: Some(b'A'),
@@ -53,7 +53,7 @@ fn line_fields() {
             },
         ),
         (
-            "01.2 done with both dates",
+            "done with both dates",
             "x 2026-09-28 2026-09-20 Fix bug +work pri:B",
             Fields {
                 done: true,
@@ -64,7 +64,7 @@ fn line_fields() {
             },
         ),
         (
-            "01.3 done with completion date only",
+            "done with completion date only",
             "x 2026-09-28 Fix bug",
             Fields {
                 done: true,
@@ -74,7 +74,7 @@ fn line_fields() {
             },
         ),
         (
-            "01.4 done with no dates",
+            "done with no dates",
             "x Fix bug",
             Fields {
                 done: true,
@@ -83,7 +83,7 @@ fn line_fields() {
             },
         ),
         (
-            "01.5 done with priority and both dates",
+            "done with priority and both dates",
             "x (A) 2016-05-20 2016-04-30 measure space",
             Fields {
                 done: true,
@@ -94,23 +94,23 @@ fn line_fields() {
                 ..Fields::default()
             },
         ),
-        ("01.6 uppercase X is open", "X Fix", open("X Fix")),
-        ("01.6 x without space is open", "xFix", open("xFix")),
+        ("uppercase X is open", "X Fix", open("X Fix")),
+        ("x without space is open", "xFix", open("xFix")),
         (
-            "01.6 word starting with x is open",
+            "word starting with x is open",
             "xylophone lesson",
             open("xylophone lesson"),
         ),
-        ("01.7 lowercase priority", "(a) Buy", open("(a) Buy")),
-        ("01.7 two-letter priority", "(AB) Buy", open("(AB) Buy")),
-        ("01.7 priority without space", "(A)Buy", open("(A)Buy")),
+        ("lowercase priority", "(a) Buy", open("(a) Buy")),
+        ("two-letter priority", "(AB) Buy", open("(AB) Buy")),
+        ("priority without space", "(A)Buy", open("(A)Buy")),
         (
-            "01.7 priority not in position",
+            "priority not in position",
             "Buy (A) milk",
             open("Buy (A) milk"),
         ),
         (
-            "01.8 two spaces after priority",
+            "two spaces after priority",
             "(A)  Buy",
             Fields {
                 priority: Some(b'A'),
@@ -118,33 +118,21 @@ fn line_fields() {
                 ..Fields::default()
             },
         ),
+        ("impossible day", "2026-02-30 Buy", open("2026-02-30 Buy")),
+        ("impossible month", "2026-13-01 Buy", open("2026-13-01 Buy")),
         (
-            "01.9 impossible day",
-            "2026-02-30 Buy",
-            open("2026-02-30 Buy"),
-        ),
-        (
-            "01.9 impossible month",
-            "2026-13-01 Buy",
-            open("2026-13-01 Buy"),
-        ),
-        (
-            "01.9 unpadded month and day",
+            "unpadded month and day",
             "2026-9-1 Buy",
             open("2026-9-1 Buy"),
         ),
+        ("date alone on a line", "2026-09-29", open("2026-09-29")),
         (
-            "01.10 date alone on a line",
-            "2026-09-29",
-            open("2026-09-29"),
-        ),
-        (
-            "01.11 date at the end",
+            "date at the end",
             "Buy milk 2026-09-29",
             open("Buy milk 2026-09-29"),
         ),
         (
-            "01.15 empty line",
+            "empty line",
             "",
             Fields {
                 blank: true,
@@ -152,7 +140,7 @@ fn line_fields() {
             },
         ),
         (
-            "01.15 spaces",
+            "spaces",
             "   ",
             Fields {
                 blank: true,
@@ -160,15 +148,15 @@ fn line_fields() {
             },
         ),
         (
-            "01.15 tabs",
+            "tabs",
             "\t\t",
             Fields {
                 blank: true,
                 ..Fields::default()
             },
         ),
-        ("01.15 carriage return is text", " \r", open(" \r")),
-        ("01.15 no-break space is text", "\u{a0}", open("\u{a0}")),
+        ("carriage return is text", " \r", open(" \r")),
+        ("no-break space is text", "\u{a0}", open("\u{a0}")),
         (
             "leap day of a year whose century digits count",
             "2104-02-29 Buy",
@@ -261,7 +249,7 @@ type TokenRow = (&'static str, &'static str, &'static [Tok]);
 
 const TOKEN_ROWS: &[TokenRow] = &[
     (
-        "01.1 words, project, context and tag",
+        "words, project, context and tag",
         "(A) 2026-09-20 Call client +work @phone due:2026-09-29",
         &[
             (Word, "Call", "", ""),
@@ -272,7 +260,7 @@ const TOKEN_ROWS: &[TokenRow] = &[
         ],
     ),
     (
-        "01.2 tag on a done line",
+        "tag on a done line",
         "x 2026-09-28 2026-09-20 Fix bug +work pri:B",
         &[
             (Word, "Fix", "", ""),
@@ -282,12 +270,12 @@ const TOKEN_ROWS: &[TokenRow] = &[
         ],
     ),
     (
-        "01.10 date alone is one word",
+        "date alone is one word",
         "2026-09-29",
         &[(Word, "2026-09-29", "", "")],
     ),
     (
-        "01.11 trailing date is a word",
+        "trailing date is a word",
         "Buy milk 2026-09-29",
         &[
             (Word, "Buy", "", ""),
@@ -296,7 +284,7 @@ const TOKEN_ROWS: &[TokenRow] = &[
         ],
     ),
     (
-        "01.12 colons",
+        "colons",
         "See https://x a:b:c :x x: 12:30",
         &[
             (Word, "See", "", ""),
@@ -308,7 +296,7 @@ const TOKEN_ROWS: &[TokenRow] = &[
         ],
     ),
     (
-        "01.13 plus and at signs",
+        "plus and at signs",
         "+work Call +a:b + @ a@b.com 1+1",
         &[
             (Project, "+work", "", "work"),
@@ -321,7 +309,7 @@ const TOKEN_ROWS: &[TokenRow] = &[
         ],
     ),
     (
-        "01.14 names are case-sensitive",
+        "names are case-sensitive",
         "Call +Work +work",
         &[
             (Word, "Call", "", ""),
@@ -330,7 +318,7 @@ const TOKEN_ROWS: &[TokenRow] = &[
         ],
     ),
     (
-        "01.8 the extra space is not a token",
+        "the extra space is not a token",
         "(A)  Buy",
         &[(Word, "Buy", "", "")],
     ),

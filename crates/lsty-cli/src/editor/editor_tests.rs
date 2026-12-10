@@ -60,7 +60,7 @@ type Change = (&'static str, &'static str, &'static str);
 /// Name, what the editor writes, and the change.
 const CHANGES: [(&str, &str, Change); 14] = [
     (
-        "27.13 changed",
+        "changed",
         "Ring client +work\n",
         (
             "Call client +work\nBuy milk\n",
@@ -69,17 +69,17 @@ const CHANGES: [(&str, &str, Change); 14] = [
         ),
     ),
     (
-        "27.14 nothing changed",
+        "nothing changed",
         "Call client +work\n",
         (FIXTURE, FIXTURE, "1 unchanged\n"),
     ),
     (
-        "27.14 nothing changed on a line with a break",
+        "nothing changed on a line with a break",
         "A x\u{2028}y \n",
         ("A x\u{2028}y \n", "A x\u{2028}y \n", "1 unchanged\n"),
     ),
     (
-        "27.14 only the line ends and the white space at the ends differ",
+        "only the line ends and the white space at the ends differ",
         " A\r\nx\u{2028}y\t\r\n\r\n",
         ("A x\u{2028}y \n", "A x\u{2028}y \n", "1 unchanged\n"),
     ),
@@ -98,14 +98,14 @@ const CHANGES: [(&str, &str, Change); 14] = [
         "A x\ny\n",
         ("A x\u{2029}y\n", "A x y\n", "1 A x y\n"),
     ),
-    ("27.14 emptied", "", (FIXTURE, FIXTURE, "1 unchanged\n")),
+    ("emptied", "", (FIXTURE, FIXTURE, "1 unchanged\n")),
     (
-        "27.15 two lines are joined",
+        "two lines are joined",
         "Ring\nclient\n",
         (FIXTURE, "Ring client\nBuy milk\n", "1 Ring client\n"),
     ),
     (
-        "27.21 relative date",
+        "relative date",
         "Call client due:fri\n",
         (
             FIXTURE,
@@ -255,7 +255,7 @@ type Failure = (
 
 const FAILURES: [Failure; 6] = [
     (
-        "27.16 changed by another writer",
+        "changed by another writer",
         "Phone client\nBuy milk\n",
         "Ring client\n",
         3,
@@ -263,7 +263,7 @@ const FAILURES: [Failure; 6] = [
         "Phone client\nBuy milk\n",
     ),
     (
-        "27.18 deleted",
+        "deleted",
         "Buy milk\n",
         "Ring client\n",
         3,
@@ -271,7 +271,7 @@ const FAILURES: [Failure; 6] = [
         "Buy milk\n",
     ),
     (
-        "27.19 stamp",
+        "stamp",
         "",
         "x 2026-09-29 Call client\n",
         3,
@@ -279,7 +279,7 @@ const FAILURES: [Failure; 6] = [
         FIXTURE,
     ),
     (
-        "27.20 id changed",
+        "id changed",
         "",
         "Call client +work id:zzzz\n",
         3,
@@ -300,12 +300,12 @@ const FAILURES: [Failure; 6] = [
 #[test]
 fn a_failure_keeps_the_text_and_names_the_file() {
     for (name, other, typed, exit, message, after) in FAILURES {
-        let start = if name.contains("27.20") {
+        let start = if name == "id changed" {
             "Call client +work id:k3f9\nBuy milk\n"
         } else {
             FIXTURE
         };
-        let after = if name.contains("27.20") { start } else { after };
+        let after = if name == "id changed" { start } else { after };
         let fake = fake(start);
         let todo_path = fake.path().join("todo.txt");
         let fake = fake.editing(move |path| {
@@ -345,7 +345,7 @@ fn an_editor_that_fails_changes_nothing_and_keeps_the_file() {
     let fake =
         fake(FIXTURE).editing(|_| Err(io::Error::other("exit status 1")));
     let ran = edit(&fake, &["1"]);
-    assert_eq!(ran.code, 1, "27.24");
+    assert_eq!(ran.code, 1);
     assert_eq!(fake.todo(), FIXTURE);
     let files = temp_files(&fake);
     assert_eq!(files.len(), 1);
@@ -367,7 +367,7 @@ const HELD_TYPED: &str =
 fn a_held_claim_stops_an_agent_before_the_editor_starts() {
     let fake = typing(fake(HELD), HELD_TYPED);
     let ran = edit(&fake, &["id:k3f9", "--owner", "agent1"]);
-    assert_eq!(ran.code, 3, "27.22: {}", ran.err);
+    assert_eq!(ran.code, 3, "{}", ran.err);
     assert!(ran.err.contains("is claimed by agent2"), "{}", ran.err);
     assert_eq!(ran.edited().len(), 0);
     assert_eq!(temp_files(&fake).len(), 0);

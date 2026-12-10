@@ -83,14 +83,14 @@ type NamesRow = (
 const EXTRA: &[&str] = &["mine"];
 
 const NAMES_ROWS: [NamesRow; 3] = [
-    ("29.1 without user themes", &[], false, &[]),
+    ("without user themes", &[], false, &[]),
     (
-        "29.13 user themes and an override",
+        "user themes and an override",
         &["mine", "nord"],
         false,
         EXTRA,
     ),
-    ("29.17 no config ignores user themes", &["mine"], true, &[]),
+    ("no config ignores user themes", &["mine"], true, &[]),
 ];
 
 #[test]
@@ -128,14 +128,14 @@ fn every_built_in_theme_loads_cleanly_and_defines_every_slot() {
     for (name, text) in BUILTIN {
         let (_, warnings) =
             parse(name, text.as_bytes(), &builtin_theme("ansi"));
-        assert_eq!(warnings, vec![], "29.2 {name}");
+        assert_eq!(warnings, vec![], "{name}");
         let slots = text
             .lines()
             .skip_while(|l| *l != "[slots]")
             .take_while(|l| *l != "[cursorline_slots]")
             .filter(|l| l.contains('='))
             .count();
-        assert_eq!(slots, Slot::ALL.len(), "29.2 {name}: slots in the file");
+        assert_eq!(slots, Slot::ALL.len(), "{name}: slots in the file");
         let theme = builtin_theme(name);
         let own = Slot::ALL.map(|s| theme.cursor_style(s) != theme.style(s));
         assert_eq!(own.contains(&true), name == "lsty-80s", "{name}");
@@ -204,7 +204,7 @@ fn ids_are_the_colour_of_the_normal_mode_label_in_every_built_in_theme() {
 fn done_is_struck_and_faint_in_every_built_in_theme() {
     for name in BUILTIN_NAMES {
         let done = builtin_theme(name).style(Slot::Done);
-        assert!(done.strike && done.faint, "29.3 {name}: {done:?}");
+        assert!(done.strike && done.faint, "{name}: {done:?}");
     }
 }
 
@@ -213,10 +213,10 @@ fn ansi_uses_only_the_terminals_own_colours() {
     let ansi = builtin_theme("ansi");
     for slot in Slot::ALL {
         let style = ansi.style(slot);
-        assert_eq!(style.bg, None, "29.4 {slot:?}");
+        assert_eq!(style.bg, None, "{slot:?}");
         assert!(
             matches!(style.fg, None | Some(Colour::Index(0..=15))),
-            "29.4 {slot:?}: {:?}",
+            "{slot:?}: {:?}",
             style.fg
         );
     }
@@ -229,7 +229,7 @@ fn mocha_mauve_is_as_published() {
         .find(|&&(n, _)| n == "catppuccin-mocha")
         .map(|&(_, t)| t)
         .unwrap();
-    assert!(text.contains("mauve     = \"#cba6f7\""), "29.5");
+    assert!(text.contains("mauve     = \"#cba6f7\""));
     assert_eq!(
         fg(&builtin_theme("catppuccin-mocha"), Slot::Project),
         Some(Colour::Rgb(0xcb, 0xa6, 0xf7))
@@ -255,9 +255,8 @@ cursorline = { bg = "surface0" }
     assert_eq!(
         fg(&theme, Slot::Project),
         Some(Colour::Rgb(0xcb, 0xa6, 0xf7)),
-        "29.6"
     );
-    assert!(theme.style(Slot::PriorityA).bold, "29.6");
+    assert!(theme.style(Slot::PriorityA).bold);
     assert_eq!(
         texts(&warnings),
         [
@@ -273,18 +272,18 @@ cursorline = { bg = "surface0" }
 type ColourRow = (&'static str, &'static str, Option<Colour>);
 
 const COLOURS: [ColourRow; 15] = [
-    ("29.7 short hex", "#fff", Some(Colour::Rgb(255, 255, 255))),
+    ("short hex", "#fff", Some(Colour::Rgb(255, 255, 255))),
     (
-        "29.7 upper case hex",
+        "upper case hex",
         "#FFFFFF",
         Some(Colour::Rgb(255, 255, 255)),
     ),
-    ("29.7 low number", "7", Some(Colour::Index(7))),
-    ("29.7 high number", "255", Some(Colour::Index(255))),
-    ("29.8 number too high", "256", None),
-    ("29.8 unknown name", "red", None),
-    ("29.8 bad hex digits", "#ggg", None),
-    ("29.8 bad hex length", "#12345", None),
+    ("low number", "7", Some(Colour::Index(7))),
+    ("high number", "255", Some(Colour::Index(255))),
+    ("number too high", "256", None),
+    ("unknown name", "red", None),
+    ("bad hex digits", "#ggg", None),
+    ("bad hex length", "#12345", None),
     ("a sign is no digit", "+5", None),
     ("a minus is no digit", "-1", None),
     ("too many digits with zeros", "0255", None),
@@ -334,12 +333,8 @@ fn a_palette_entry_may_name_another() {
         "mine",
         "[palette]\na = \"b\"\nb = \"#112233\"\n[slots]\ntext = \"a\"\n",
     );
-    assert_eq!(warnings, vec![], "29.9");
-    assert_eq!(
-        fg(&theme, Slot::Text),
-        Some(Colour::Rgb(0x11, 0x22, 0x33)),
-        "29.9"
-    );
+    assert_eq!(warnings, vec![]);
+    assert_eq!(fg(&theme, Slot::Text), Some(Colour::Rgb(0x11, 0x22, 0x33)));
 }
 
 #[test]
@@ -359,24 +354,15 @@ muted   = "c"
 "##,
     );
     let ansi = builtin_theme("ansi");
-    assert_eq!(
-        fg(&theme, Slot::Muted),
-        Some(Colour::Rgb(0x44, 0x55, 0x66)),
-        "29.10"
-    );
-    assert_eq!(theme.style(Slot::Text), ansi.style(Slot::Text), "29.10");
-    assert_eq!(
-        theme.style(Slot::Project),
-        ansi.style(Slot::Project),
-        "29.10"
-    );
+    assert_eq!(fg(&theme, Slot::Muted), Some(Colour::Rgb(0x44, 0x55, 0x66)));
+    assert_eq!(theme.style(Slot::Text), ansi.style(Slot::Text));
+    assert_eq!(theme.style(Slot::Project), ansi.style(Slot::Project));
     assert_eq!(
         texts(&warnings),
         [
             r#"themes/mine.toml|text: bad colour "a""#,
             r#"themes/mine.toml|project: bad colour "b""#,
         ],
-        "29.10"
     );
 }
 
@@ -385,12 +371,8 @@ const ONLY_PROJECT: &str = "[slots]\nproject = \"#010203\"\n";
 #[test]
 fn a_user_theme_falls_back_to_the_built_in_one_of_its_name_or_ansi() {
     for (case, name, base) in [
-        ("29.11 a new theme falls back to ansi", "mine", "ansi"),
-        (
-            "29.12 an override falls back to the built-in",
-            "nord",
-            "nord",
-        ),
+        ("a new theme falls back to ansi", "mine", "ansi"),
+        ("an override falls back to the built-in", "nord", "nord"),
     ] {
         let (theme, warnings) = load_user(name, ONLY_PROJECT);
         assert_eq!(warnings, vec![], "{case}");
@@ -693,8 +675,8 @@ fn an_unknown_theme_warns_and_loads_the_default() {
         source: "config.toml".to_owned(),
         message: "theme: no theme \"nope\"".to_owned(),
     }];
-    assert_eq!(warnings, want, "29.14");
-    assert_eq!(theme, builtin_theme("catppuccin-frappe"), "29.14");
+    assert_eq!(warnings, want);
+    assert_eq!(theme, builtin_theme("catppuccin-frappe"));
 }
 
 #[test]
@@ -716,7 +698,6 @@ context = { fg = "#fff", bold = "yes" }
             r#"themes/mine.toml|project: unknown key "blink""#,
             "themes/mine.toml|context: bold: expected bool",
         ],
-        "29.15"
     );
     let ansi = builtin_theme("ansi");
     assert_eq!(theme.style(Slot::Context), ansi.style(Slot::Context));
@@ -728,12 +709,12 @@ context = { fg = "#fff", bold = "yes" }
 fn a_syntax_error_keeps_the_base() {
     for (name, base) in [("mine", "ansi"), ("nord", "nord")] {
         let (theme, warnings) = load_user(name, "[slots\nproject = 1\n");
-        assert_eq!(warnings.len(), 1, "29.16 {name}");
+        assert_eq!(warnings.len(), 1, "{name}");
         assert_eq!(warnings[0].source, format!("themes/{name}.toml"));
         assert!(warnings[0].message.starts_with("line "), "{warnings:?}");
         let want = builtin_theme(base);
         for slot in Slot::ALL {
-            assert_eq!(theme.style(slot), want.style(slot), "29.16 {name}");
+            assert_eq!(theme.style(slot), want.style(slot), "{name}");
         }
     }
 }

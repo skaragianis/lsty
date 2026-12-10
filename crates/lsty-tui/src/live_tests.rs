@@ -123,7 +123,6 @@ fn a_sync_conflict_copy_is_said_while_it_is_there() {
     );
 }
 
-// 33.6
 #[test]
 fn three_events_within_the_debounce_start_one_reload() {
     let dir = workdir(LIST);
@@ -138,7 +137,6 @@ fn three_events_within_the_debounce_start_one_reload() {
     assert_eq!(changed(&mut model), debounce());
 }
 
-// 33.7
 #[test]
 fn an_event_during_a_reload_owes_one_more() {
     let dir = workdir(LIST);
@@ -169,7 +167,6 @@ fn first_task(model: &Model) -> *const lsty_core::list::Task {
     model.snap.tasks().as_ptr()
 }
 
-// 33.28
 #[test]
 fn an_outside_write_within_the_debounce_of_the_models_own_is_shown() {
     let dir = workdir(LIST);
@@ -197,7 +194,6 @@ fn a_reload_that_finds_the_same_content_changes_nothing() {
     assert!(std::ptr::eq(first_task(&model), before));
 }
 
-// 33.27
 #[test]
 fn an_own_write_read_back_builds_nothing() {
     let dir = workdir(LIST);

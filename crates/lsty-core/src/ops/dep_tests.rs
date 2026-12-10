@@ -134,7 +134,7 @@ const HELD1_DEP: &str =
 
 const DEP_ROWS: &[Case] = &[
     Case {
-        name: "19.1 dep gives the prerequisite an id",
+        name: "dep gives the prerequisite an id",
         todo: "A\nB\n",
         done: None,
         steps: &[step(
@@ -150,7 +150,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.2 dep keeps an existing id",
+        name: "dep keeps an existing id",
         todo: "A id:parser\nB\n",
         done: None,
         steps: &[step(
@@ -176,7 +176,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.3 dep again is a no-op",
+        name: "dep again is a no-op",
         todo: "A id:parser\nB dep:parser\n",
         done: None,
         steps: &[step(
@@ -185,7 +185,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.4 dep with a chosen id",
+        name: "dep with a chosen id",
         todo: "A\nB\n",
         done: None,
         steps: &[step(
@@ -197,7 +197,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.5 dep with a chosen id that differs",
+        name: "dep with a chosen id that differs",
         todo: "A id:x1\nB\n",
         done: None,
         steps: &[step(
@@ -206,7 +206,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.6 dep for two waiting tasks",
+        name: "dep for two waiting tasks",
         todo: "A\nB\nC\n",
         done: None,
         steps: &[step(
@@ -218,7 +218,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.7 dep on two prerequisites",
+        name: "dep on two prerequisites",
         todo: "A\nB\nC\n",
         done: None,
         steps: &[step(
@@ -227,7 +227,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.8 dep on two with a chosen id",
+        name: "dep on two with a chosen id",
         todo: "A\nB\nC\n",
         done: None,
         steps: &[step(
@@ -236,7 +236,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.9 dep that closes a loop",
+        name: "dep that closes a loop",
         todo: "A id:a dep:b\nB id:b\n",
         done: None,
         steps: &[step(
@@ -245,7 +245,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.10 dep on itself",
+        name: "dep on itself",
         todo: "A\n",
         done: None,
         steps: &[step(
@@ -254,7 +254,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.11 dep that closes a longer loop",
+        name: "dep that closes a longer loop",
         todo: "A id:a dep:b\nB id:b dep:c\nC id:c\n",
         done: None,
         steps: &[step(
@@ -263,7 +263,7 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.12 an old cycle does not refuse",
+        name: "an old cycle does not refuse",
         todo: "A id:a dep:b\nB id:b dep:a\nC\nD\n",
         done: None,
         steps: &[step(
@@ -284,25 +284,25 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.13 tag that closes a loop",
+        name: "tag that closes a loop",
         todo: "A id:a dep:b\nB id:b\n",
         done: None,
         steps: &[step(Call::Tag("2", "dep:a"), refused(Code::Cycle))],
     },
     Case {
-        name: "19.13 append that closes a loop",
+        name: "append that closes a loop",
         todo: "A id:a dep:b\nB id:b\n",
         done: None,
         steps: &[step(Call::Append("2", "dep:a"), refused(Code::Cycle))],
     },
     Case {
-        name: "19.13 replace that closes a loop",
+        name: "replace that closes a loop",
         todo: "A id:a dep:b\nB id:b\n",
         done: None,
         steps: &[step(Call::Replace("2", "B dep:a"), refused(Code::Cycle))],
     },
     Case {
-        name: "19.13 add that closes a loop",
+        name: "add that closes a loop",
         todo: "A id:a dep:b\n",
         done: None,
         steps: &[step(
@@ -311,13 +311,13 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.13 prepend that closes a loop",
+        name: "prepend that closes a loop",
         todo: "A id:a dep:b\nB id:b\n",
         done: None,
         steps: &[step(Call::Prepend("2", "dep:a"), refused(Code::Cycle))],
     },
     Case {
-        name: "19.15 a done prerequisite does not block",
+        name: "a done prerequisite does not block",
         todo: "x 2026-09-28 A id:a\nB\n",
         done: None,
         steps: &[step(
@@ -330,13 +330,13 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.16 a done-file prerequisite by id",
+        name: "a done-file prerequisite by id",
         todo: "B\n",
         done: Some(GONE1_NL),
         steps: &[step(Call::Dep("1", "id:a", None), ok("B dep:a\n"))],
     },
     Case {
-        name: "19.17 a done-file prerequisite without an id",
+        name: "a done-file prerequisite without an id",
         todo: "B\n",
         done: Some("x 2026-09-28 A\n"),
         steps: &[step(
@@ -398,7 +398,7 @@ const DEP_ROWS: &[Case] = &[
 
 const UNDEP_ROWS: &[Case] = &[
     Case {
-        name: "19.18 undep",
+        name: "undep",
         todo: "A id:a\nB dep:a dep:c\n",
         done: None,
         steps: &[step(
@@ -407,7 +407,7 @@ const UNDEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.19 undep without an id",
+        name: "undep without an id",
         todo: "A\nB\n",
         done: None,
         steps: &[step(
@@ -416,7 +416,7 @@ const UNDEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.19 undep without that dep",
+        name: "undep without that dep",
         todo: "A id:a\nB\n",
         done: None,
         steps: &[step(
@@ -428,7 +428,7 @@ const UNDEP_ROWS: &[Case] = &[
 
 const DEL_ROWS: &[Case] = &[
     Case {
-        name: "19.20 del blanks the line",
+        name: "del blanks the line",
         todo: "A\nB\nC\n",
         done: None,
         steps: &[step(
@@ -443,7 +443,7 @@ const DEL_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.21 del again",
+        name: "del again",
         todo: "A\n\nC\n",
         done: None,
         steps: &[step(
@@ -476,7 +476,7 @@ const DEL_ROWS: &[Case] = &[
         steps: &[step(Call::Del("1", PLAIN), ok(""))],
     },
     Case {
-        name: "19.22 del cascades, and a retry by id finds nothing",
+        name: "del cascades, and a retry by id finds nothing",
         todo: "A id:a\nB dep:a\nC dep:a dep:x\n",
         done: None,
         steps: &[
@@ -493,7 +493,7 @@ const DEL_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "19.24 del keeps dependents when the id survives",
+        name: "del keeps dependents when the id survives",
         todo: "A id:a\nA2 id:a\nB dep:a\n",
         done: None,
         steps: &[step(
@@ -507,19 +507,19 @@ const DEL_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.25 del keeps dependents when the done file has the id",
+        name: "del keeps dependents when the done file has the id",
         todo: "A id:a\nB dep:a\n",
         done: Some(GONE1_NL),
         steps: &[step(Call::Del("1", PLAIN), ok("\nB dep:a\n"))],
     },
     Case {
-        name: "19.26 del leaves done-file dependents",
+        name: "del leaves done-file dependents",
         todo: "A id:a\n",
         done: Some("x 2026-09-28 B dep:a\n"),
         steps: &[step(Call::Del("1", PLAIN), ok("\n"))],
     },
     Case {
-        name: "19.28 del of both ends",
+        name: "del of both ends",
         todo: "A id:a\nB dep:a\n",
         done: None,
         steps: &[step(
@@ -528,13 +528,13 @@ const DEL_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.29 del of a done task",
+        name: "del of a done task",
         todo: "x 2026-09-28 A\n",
         done: None,
         steps: &[step(Call::Del("1", PLAIN), ok("\n"))],
     },
     Case {
-        name: "19.30 del of an archived task",
+        name: "del of an archived task",
         todo: "A\n",
         done: Some("x 2026-09-28 B\n"),
         steps: &[step(
@@ -547,7 +547,7 @@ const DEL_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.31 del with a missing reference",
+        name: "del with a missing reference",
         todo: "A\nB\n",
         done: None,
         steps: &[step(Call::Del("1,9", PLAIN), refused(Code::NoTask))],
@@ -556,7 +556,7 @@ const DEL_ROWS: &[Case] = &[
 
 const CLAIM_ROWS: &[Case] = &[
     Case {
-        name: "19.32 agent dep on a claimed task",
+        name: "agent dep on a claimed task",
         todo: "A id:a started:2026-09-29T0800Z owner:agent2\nB id:b\n",
         done: None,
         steps: &[as_agent(
@@ -572,7 +572,7 @@ const CLAIM_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "19.33 agent del of a claimed task",
+        name: "agent del of a claimed task",
         todo: HELD2,
         done: None,
         steps: &[
@@ -589,7 +589,7 @@ const CLAIM_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "19.34 human del of an agent's task",
+        name: "human del of an agent's task",
         todo: HELD1_DEP,
         done: None,
         steps: &[step(

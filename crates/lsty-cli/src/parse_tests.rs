@@ -29,7 +29,7 @@ fn args(p: &Parsed) -> Vec<&str> {
     p.args.iter().map(String::as_str).collect()
 }
 
-/// 10.1, 10.3, 10.4, 10.14: `--` ends the options.
+/// `--` ends the options.
 type Case = (&'static str, &'static str, &'static [&'static str]);
 
 const DOUBLE_DASH: [Case; 5] = [

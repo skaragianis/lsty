@@ -169,7 +169,7 @@ const fn step(
 
 const AGENT_ROWS: &[Case] = &[
     Case {
-        name: "18.1 agent starts",
+        name: "agent starts",
         todo: "A id:a\n",
         steps: &[step(
             "agent1",
@@ -182,7 +182,7 @@ const AGENT_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.2 agent starts its own",
+        name: "agent starts its own",
         todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[step(
             "agent1",
@@ -195,7 +195,7 @@ const AGENT_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.3 agent starts another's",
+        name: "agent starts another's",
         todo: "A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[step(
             "agent1",
@@ -205,7 +205,7 @@ const AGENT_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.4 agent takes over a start",
+        name: "agent takes over a start",
         todo: "A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[step(
             "agent1",
@@ -218,7 +218,7 @@ const AGENT_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.5 agent starts the human's",
+        name: "agent starts the human's",
         todo: "A started:2026-09-29T0800Z id:a\n",
         steps: &[
             step(
@@ -239,7 +239,7 @@ const AGENT_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "18.6 agent does an unstarted",
+        name: "agent does an unstarted",
         todo: "A id:a\n",
         steps: &[step(
             "agent1",
@@ -249,7 +249,7 @@ const AGENT_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.7 agent does an unstarted with takeover",
+        name: "agent does an unstarted with takeover",
         todo: "A id:a\n",
         steps: &[step(
             "agent1",
@@ -259,7 +259,7 @@ const AGENT_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.8 agent does its own",
+        name: "agent does its own",
         todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[step(
             "agent1",
@@ -273,7 +273,7 @@ const AGENT_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.9 agent does another's",
+        name: "agent does another's",
         todo: "A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[
             step(
@@ -295,7 +295,7 @@ const AGENT_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "18.10 agent does the human's with takeover",
+        name: "agent does the human's with takeover",
         todo: "A started:2026-09-29T0800Z id:a\n",
         steps: &[step(
             "agent1",
@@ -309,7 +309,7 @@ const AGENT_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.11 agent does a done",
+        name: "agent does a done",
         todo: "x 2026-09-28 A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[step(
             "agent1",
@@ -329,7 +329,7 @@ const HELD2_AT: &str = "2026-09-29T08:00:00Z";
 
 const AGENT_GUARDS: &[Case] = &[
     Case {
-        name: "18.12 agent stop of another's",
+        name: "agent stop of another's",
         todo: HELD2,
         steps: &[step(
             "agent1",
@@ -339,7 +339,7 @@ const AGENT_GUARDS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.12 agent replace of another's",
+        name: "agent replace of another's",
         todo: HELD2,
         steps: &[step(
             "agent1",
@@ -349,7 +349,7 @@ const AGENT_GUARDS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.12 agent del of another's",
+        name: "agent del of another's",
         todo: HELD2,
         steps: &[step(
             "agent1",
@@ -359,7 +359,7 @@ const AGENT_GUARDS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.13 agent del with takeover",
+        name: "agent del with takeover",
         todo: HELD2,
         steps: &[step(
             "agent1",
@@ -369,7 +369,7 @@ const AGENT_GUARDS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.13 agent stop with takeover",
+        name: "agent stop with takeover",
         todo: HELD2,
         steps: &[step(
             "agent1",
@@ -379,7 +379,7 @@ const AGENT_GUARDS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.13 agent replace with takeover",
+        name: "agent replace with takeover",
         todo: HELD2,
         steps: &[step(
             "agent1",
@@ -395,7 +395,7 @@ const AGENT_GUARDS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.14 agent stops an unstarted",
+        name: "agent stops an unstarted",
         todo: "A id:a\n",
         steps: &[step(
             "agent1",
@@ -405,7 +405,7 @@ const AGENT_GUARDS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.15 agent edits another's metadata",
+        name: "agent edits another's metadata",
         todo: HELD2,
         steps: &[
             step(
@@ -454,7 +454,7 @@ const AGENT_GUARDS: &[Case] = &[
         ],
     },
     Case {
-        name: "18.15 agent depri, del term and id on another's",
+        name: "agent depri, del term and id on another's",
         todo: "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[
             step(
@@ -487,7 +487,7 @@ const AGENT_GUARDS: &[Case] = &[
         ],
     },
     Case {
-        name: "18.16 agent edits the human's",
+        name: "agent edits the human's",
         todo: "A started:2026-09-29T0800Z id:a\n",
         steps: &[step(
             "agent1",
@@ -500,7 +500,7 @@ const AGENT_GUARDS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.17 agent edits its own",
+        name: "agent edits its own",
         todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[step(
             "agent1",
@@ -513,7 +513,7 @@ const AGENT_GUARDS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.18 agent does several with a claimed one",
+        name: "agent does several with a claimed one",
         todo: "A started:2026-09-29T0800Z owner:agent2 id:a\nB id:b\n",
         steps: &[
             step(
@@ -538,7 +538,7 @@ const AGENT_GUARDS: &[Case] = &[
 
 const HUMAN_ROWS: &[Case] = &[
     Case {
-        name: "18.19 human starts",
+        name: "human starts",
         todo: "A ended:2026-09-29T0700Z\n",
         steps: &[step(
             "",
@@ -548,7 +548,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.20 human takes over a start",
+        name: "human takes over a start",
         todo: "A started:2026-09-29T0800Z owner:agent1\n",
         steps: &[step(
             "",
@@ -561,7 +561,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.21 agent does after a human takeover",
+        name: "agent does after a human takeover",
         todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[
             step(
@@ -582,7 +582,7 @@ const HUMAN_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "18.22 human does",
+        name: "human does",
         todo: "A\n",
         steps: &[step(
             "",
@@ -592,7 +592,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.23 human does an agent's",
+        name: "human does an agent's",
         todo: "A started:2026-09-29T0800Z owner:agent1\n",
         steps: &[step(
             "",
@@ -606,7 +606,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.24 human stops an agent's",
+        name: "human stops an agent's",
         todo: "A started:2026-09-29T0800Z owner:agent1 ended:2026-09-29T0700Z\n",
         steps: &[step(
             "",
@@ -616,7 +616,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.24 human dels an agent's",
+        name: "human dels an agent's",
         todo: "A started:2026-09-29T0800Z owner:agent1\n",
         steps: &[step(
             "",
@@ -626,7 +626,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.24 human replaces an agent's",
+        name: "human replaces an agent's",
         todo: "A started:2026-09-29T0800Z owner:agent1\n",
         steps: &[step(
             "",
@@ -642,7 +642,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.25 human edits an agent's",
+        name: "human edits an agent's",
         todo: "A started:2026-09-29T0800Z owner:agent1\n",
         steps: &[step(
             "",
@@ -655,7 +655,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.25 human tags an agent's task that has the tag",
+        name: "human tags an agent's task that has the tag",
         todo: "A started:2026-09-29T0800Z owner:agent1 +x\n",
         steps: &[step(
             "",
@@ -668,7 +668,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.25 human's replace gives the task another owner",
+        name: "human's replace gives the task another owner",
         todo: "A started:2026-09-29T0800Z owner:agent1\n",
         steps: &[step(
             "",
@@ -684,7 +684,7 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.25 human edits an owned task not underway",
+        name: "human edits an owned task not underway",
         todo: "A owner:agent1\n",
         steps: &[step(
             "",
@@ -700,7 +700,7 @@ const GONE1: &str =
 
 const REOPEN_ROWS: &[Case] = &[
     Case {
-        name: "18.26 agent reopens back to the finisher",
+        name: "agent reopens back to the finisher",
         todo: GONE1,
         steps: &[step(
             "agent2",
@@ -713,7 +713,7 @@ const REOPEN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.27 agent reopens with takeover",
+        name: "agent reopens with takeover",
         todo: GONE1,
         steps: &[step(
             "agent2",
@@ -726,7 +726,7 @@ const REOPEN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.28 human reopens with takeover",
+        name: "human reopens with takeover",
         todo: "x 2026-09-29 A started:2026-09-29T0800Z owner:agent1 \
                ended:2026-09-29T0850Z\n",
         steps: &[step(
@@ -740,7 +740,7 @@ const REOPEN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.29 agent reopens the human's",
+        name: "agent reopens the human's",
         todo: "x 2026-09-29 A started:2026-09-29T0800Z id:a\n",
         steps: &[step(
             "agent1",
@@ -753,7 +753,7 @@ const REOPEN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.30 human reopens its own",
+        name: "human reopens its own",
         todo: "x 2026-09-29 A started:2026-09-29T0800Z\n",
         steps: &[step(
             "",
@@ -766,7 +766,7 @@ const REOPEN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.31 agent reopens an unstarted",
+        name: "agent reopens an unstarted",
         todo: "x 2026-09-29 A id:a\n",
         steps: &[step(
             "agent1",
@@ -776,7 +776,7 @@ const REOPEN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.31 agent reopens an unstarted with takeover",
+        name: "agent reopens an unstarted with takeover",
         todo: "x 2026-09-29 A id:a\n",
         steps: &[step(
             "agent1",
@@ -823,7 +823,7 @@ const REOPEN_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "18.32 agent starts a stale claim",
+        name: "agent starts a stale claim",
         todo: "A started:2026-09-28T0000Z owner:agent2 id:a\n",
         steps: &[step(
             "agent1",
@@ -833,7 +833,7 @@ const REOPEN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "18.34 names are exact",
+        name: "names are exact",
         todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         steps: &[step(
             "Agent1",

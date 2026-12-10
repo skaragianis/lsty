@@ -74,14 +74,14 @@ fn link_to_a_file(d: &Path) -> (PathBuf, PathBuf) {
 }
 
 const OK_ROWS: [(&str, Setup); 5] = [
-    ("04.18 missing file in a symlinked folder", symlinked_folder),
+    ("missing file in a symlinked folder", symlinked_folder),
     ("dangling link with dotdot target", dangling_dotdot_link),
     (
         "dotdot after a symlinked folder",
         dotdot_after_a_symlinked_folder,
     ),
-    ("04.15 dangling link", dangling_link),
-    ("04.13 link to a file", link_to_a_file),
+    ("dangling link", dangling_link),
+    ("link to a file", link_to_a_file),
 ];
 
 const NO_DIR_ROWS: [(&str, Setup); 5] = [
@@ -89,7 +89,7 @@ const NO_DIR_ROWS: [(&str, Setup); 5] = [
         "dotdot after a missing folder",
         dotdot_after_a_missing_folder,
     ),
-    ("04.17 missing folder", missing_folder),
+    ("missing folder", missing_folder),
     ("under a regular file", under_a_regular_file),
     ("link through a regular file", link_through_a_regular_file),
     (

@@ -59,7 +59,7 @@ struct Case {
 
 const CASES: [Case; 19] = [
     Case {
-        name: "43.6 a copy goes below the task",
+        name: "a copy goes below the task",
         todo: "A\nB\n",
         lines: &[("A", true)],
         below: Some("2"),
@@ -67,7 +67,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 1 task"],
     },
     Case {
-        name: "43.8 a copy has no id and no claim",
+        name: "a copy has no id and no claim",
         todo: "A id:a started:2026-09-29T0800Z owner:agent1\nB\n",
         lines: &[("A id:a started:2026-09-29T0800Z owner:agent1", true)],
         below: Some("2"),
@@ -76,7 +76,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 1 task"],
     },
     Case {
-        name: "43.9 a copy of a done task is open again",
+        name: "a copy of a done task is open again",
         todo: "x 2026-09-28 2026-09-20 Fix pri:B\n",
         lines: &[("x 2026-09-28 2026-09-20 Fix pri:B", true)],
         below: Some("1"),
@@ -84,7 +84,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 1 task"],
     },
     Case {
-        name: "43.12 a move keeps its line exactly",
+        name: "a move keeps its line exactly",
         todo: "\nB\n",
         lines: &[("A due:2026-09-30 due:2026-10-01", true)],
         below: Some("2"),
@@ -100,7 +100,7 @@ const CASES: [Case; 19] = [
         said: &["moved 1 task", "2 stopped: waits for 3"],
     },
     Case {
-        name: "43.13 an identical line in the file makes a copy",
+        name: "an identical line in the file makes a copy",
         todo: "A\n\nB\n",
         lines: &[("A", true)],
         below: Some("3"),
@@ -108,7 +108,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 1 task"],
     },
     Case {
-        name: "43.13 the first of two twins moves, the second copies",
+        name: "the first of two twins moves, the second copies",
         todo: "\nB\n",
         lines: &[("A", true), ("A", true)],
         below: Some("2"),
@@ -116,7 +116,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 2 tasks (1 task moved)"],
     },
     Case {
-        name: "43.8 the first of two own lines with one id moves",
+        name: "the first of two own lines with one id moves",
         todo: "\nB\n",
         lines: &[("A id:a", true), ("A id:a", true)],
         below: Some("2"),
@@ -124,7 +124,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 2 tasks (1 task moved)"],
     },
     Case {
-        name: "43.16 foreign text is a copy",
+        name: "foreign text is a copy",
         todo: "A\n",
         lines: &[("Buy milk", false)],
         below: None,
@@ -132,7 +132,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 1 task"],
     },
     Case {
-        name: "43.17 several lines of foreign text are one task",
+        name: "several lines of foreign text are one task",
         todo: "A\n",
         lines: &[(
             "one\ntwo\r\nthree\t four\u{2028}b\u{2029}c\u{85}d\u{b}e\u{c}f\n",
@@ -143,7 +143,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 1 task (joined from 8 lines)"],
     },
     Case {
-        name: "43.18 foreign stamps are dropped",
+        name: "foreign stamps are dropped",
         todo: "A\n",
         lines: &[(
             "x 2026-01-01 Old id:zz started:2026-09-29T0800Z owner:a",
@@ -154,7 +154,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 1 task"],
     },
     Case {
-        name: "43.19 foreign fuzzy dates are expanded",
+        name: "foreign fuzzy dates are expanded",
         todo: "A\n",
         lines: &[("(b) Call due:fri", false)],
         below: None,
@@ -162,7 +162,7 @@ const CASES: [Case; 19] = [
         said: &["pasted 1 task"],
     },
     Case {
-        name: "43.20 a bad date is kept with a warning",
+        name: "a bad date is kept with a warning",
         todo: "A\n",
         lines: &[("Call due:soon due:fri", false)],
         below: None,
@@ -174,7 +174,7 @@ const CASES: [Case; 19] = [
         ],
     },
     Case {
-        name: "43.33 an empty file is filled",
+        name: "an empty file is filled",
         todo: "",
         lines: &[("First", false)],
         below: None,

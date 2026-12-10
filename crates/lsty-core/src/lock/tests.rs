@@ -87,7 +87,6 @@ impl Flock for Record {
 
 #[test]
 fn locks_in_path_order_and_a_folder_once() {
-    // 05.10
     let (_tmp, root) = root(&["a", "b"]);
     let record = Record::default();
     let wants = [
@@ -106,7 +105,6 @@ fn locks_in_path_order_and_a_folder_once() {
 
 #[test]
 fn a_folder_with_any_exclusive_want_is_exclusive() {
-    // 05.11
     let (_tmp, root) = root(&["a", "b"]);
     let record = Record::default();
     let wants = [
@@ -122,7 +120,6 @@ fn a_folder_with_any_exclusive_want_is_exclusive() {
 
 #[test]
 fn a_busy_folder_is_a_lock_timeout() {
-    // 05.13
     let (_tmp, root) = root(&["d"]);
     let file = root.join("d/todo.txt");
     let held = take(&file, Mode::Exclusive, ONE_SECOND).expect("held");
@@ -228,7 +225,6 @@ fn the_timeout_is_for_the_whole_list() {
 
 #[test]
 fn cancelling_ends_the_wait_at_once() {
-    // 05.14
     let (_tmp, root) = root(&["d"]);
     let file = root.join("d/todo.txt");
     let _held = take(&file, Mode::Exclusive, ONE_SECOND).expect("held");
@@ -266,7 +262,6 @@ fn a_cancelled_token_fails_before_locking() {
 
 #[test]
 fn no_file_is_created() {
-    // 05.15
     let (_tmp, root) = root(&["d"]);
     let mut held = take(&root.join("d/todo.txt"), Mode::Exclusive, ONE_SECOND)
         .expect("held");
@@ -276,7 +271,6 @@ fn no_file_is_created() {
 
 #[test]
 fn an_unsupported_folder_lock_uses_a_sidecar() {
-    // 05.16
     let (_tmp, root) = root(&["d"]);
     let file = root.join("d/todo.txt");
     let refuse = Record::refusing(Errno::NOTSUP);
@@ -320,7 +314,6 @@ fn every_unsupported_error_falls_back() {
 
 #[test]
 fn another_flock_error_is_an_io_error_without_a_sidecar() {
-    // 05.18
     let (_tmp, root) = root(&["d"]);
     let refuse = Record::refusing(Errno::ACCESS);
     let err = acquire_with(
@@ -339,7 +332,6 @@ fn another_flock_error_is_an_io_error_without_a_sidecar() {
 
 #[test]
 fn release_twice_is_harmless() {
-    // 05.19
     let (_tmp, root) = root(&["d"]);
     let mut held = take(&root.join("d/todo.txt"), Mode::Exclusive, ONE_SECOND)
         .expect("held");
@@ -357,7 +349,6 @@ fn dropping_releases() {
 
 #[test]
 fn a_missing_folder_is_an_io_error() {
-    // 05.21
     let (_tmp, root) = root(&[]);
     let file = root.join("nope/todo.txt");
     let err = take(&file, Mode::Shared, ONE_SECOND).expect_err("missing");

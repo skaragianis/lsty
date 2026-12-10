@@ -30,37 +30,37 @@ type Row = (
 
 const PARSE_ROWS: &[Row] = &[
     (
-        "01.18 two lines with trailing newline",
+        "two lines with trailing newline",
         b"a\nb\n",
         &["a", "b"],
         &["\n", "\n"],
         false,
     ),
     (
-        "01.19 CRLF and no trailing newline",
+        "CRLF and no trailing newline",
         b"a\r\nb",
         &["a", "b"],
         &["\r\n", ""],
         false,
     ),
     (
-        "01.20 blank lines count",
+        "blank lines count",
         b"a\n\n\nb\n",
         &["a", "", "", "b"],
         &["\n", "\n", "\n", "\n"],
         false,
     ),
-    ("01.21 empty file", b"", &[], &[], false),
-    ("01.21 single newline", b"\n", &[""], &["\n"], false),
+    ("empty file", b"", &[], &[], false),
+    ("single newline", b"\n", &[""], &["\n"], false),
     (
-        "01.22 byte order mark",
+        "byte order mark",
         b"\xef\xbb\xbf(A) Buy\n",
         &["(A) Buy"],
         &["\n"],
         true,
     ),
     (
-        "01.23 invalid UTF-8",
+        "invalid UTF-8",
         b"Buy \xff\xfe milk\n",
         &["Buy \u{fffd}\u{fffd} milk"],
         &["\n"],
@@ -139,7 +139,7 @@ fn to_bytes_writes_raw_not_the_fields() {
 
 #[test]
 fn round_trip_of_pseudo_random_bytes() {
-    // 01.30: any input comes back unchanged and no line panics.
+    // Any input comes back unchanged and no line panics.
     let alphabet = b"x ()AB-0129:+@\t\r\n\xef\xbb\xbf\xff";
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
     let mut next = || {

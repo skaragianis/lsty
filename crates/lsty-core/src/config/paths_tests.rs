@@ -27,7 +27,7 @@ const fn user(state: &'static str) -> [&'static str; 4] {
 
 const ROWS: &[Row] = &[
     (
-        "07.4 XDG_CONFIG_HOME set",
+        "XDG_CONFIG_HOME set",
         &[("XDG_CONFIG_HOME", "/x")],
         [
             "/x/lsty/config.toml",
@@ -37,21 +37,16 @@ const ROWS: &[Row] = &[
         ],
         false,
     ),
-    ("07.5 unset", &[], user(USER_STATE), false),
+    ("unset", &[], user(USER_STATE), false),
+    ("empty", &[("XDG_CONFIG_HOME", "")], user(USER_STATE), false),
     (
-        "07.5 empty",
-        &[("XDG_CONFIG_HOME", "")],
-        user(USER_STATE),
-        false,
-    ),
-    (
-        "07.5 relative",
+        "relative",
         &[("XDG_CONFIG_HOME", "relative/path")],
         user(USER_STATE),
         false,
     ),
     (
-        "07.6 LSTY_CONFIG moves only the config file",
+        "LSTY_CONFIG moves only the config file",
         &[("LSTY_CONFIG", "/y/c.toml"), ("XDG_CONFIG_HOME", "/x")],
         [
             "/y/c.toml",
@@ -62,7 +57,7 @@ const ROWS: &[Row] = &[
         true,
     ),
     (
-        "07.6 relative LSTY_CONFIG is kept as given",
+        "relative LSTY_CONFIG is kept as given",
         &[("LSTY_CONFIG", "c.toml")],
         ["c.toml", USER_CONFIG[1], USER_CONFIG[2], USER_STATE],
         true,
@@ -74,7 +69,7 @@ const ROWS: &[Row] = &[
         false,
     ),
     (
-        "07.7 XDG_STATE_HOME empty",
+        "XDG_STATE_HOME empty",
         &[("XDG_STATE_HOME", "")],
         user(USER_STATE),
         false,

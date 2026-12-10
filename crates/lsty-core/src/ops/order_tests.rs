@@ -29,7 +29,7 @@ type Row = (
 
 const MOVES: &[Row] = &[
     (
-        "22.1",
+        "down one",
         "A\nB\nC\n",
         Cmd::Down("1", 1),
         "B\nA\nC\n",
@@ -37,7 +37,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.2",
+        "up one",
         "A\nB\nC\n",
         Cmd::Up("3", 1),
         "A\nC\nB\n",
@@ -45,7 +45,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.3",
+        "down two",
         "A\nB\nC\nD\n",
         Cmd::Down("1", 2),
         "B\nC\nA\nD\n",
@@ -53,7 +53,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.4",
+        "down past the end",
         "A\nB\nC\n",
         Cmd::Down("1", 9),
         "B\nC\nA\n",
@@ -61,7 +61,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.5 top",
+        "top",
         "A\nB\n",
         Cmd::Up("1", 1),
         "A\nB\n",
@@ -69,7 +69,7 @@ const MOVES: &[Row] = &[
         true,
     ),
     (
-        "22.5 end",
+        "end",
         "A\nB\n",
         Cmd::Down("2", 1),
         "A\nB\n",
@@ -77,7 +77,7 @@ const MOVES: &[Row] = &[
         true,
     ),
     (
-        "22.6",
+        "down over a blank line",
         "A\n\nB\nC\n",
         Cmd::Down("1", 1),
         "\nB\nA\nC\n",
@@ -85,7 +85,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.7",
+        "up over a blank line",
         "A\nB\n\nC\n",
         Cmd::Up("4", 1),
         "A\nC\nB\n\n",
@@ -93,7 +93,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.8",
+        "two down in order",
         "A\nB\nC\nD\n",
         Cmd::Down("1,2", 1),
         "C\nA\nB\nD\n",
@@ -101,7 +101,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.9",
+        "two down given out of order",
         "A\nB\nC\nD\n",
         Cmd::Down("3,1", 1),
         "B\nD\nA\nC\n",
@@ -109,7 +109,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.10",
+        "two down, one apart",
         "A\nB\nC\nD\nE\n",
         Cmd::Down("1,3", 1),
         "B\nD\nA\nC\nE\n",
@@ -117,7 +117,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.11",
+        "two up, one apart",
         "A\nB\nC\nD\nE\n",
         Cmd::Up("3,5", 1),
         "A\nC\nE\nB\nD\n",
@@ -125,7 +125,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.14",
+        "after an id",
         "A id:a\nB id:b\nC id:c\n",
         Cmd::After("id:a", "id:c"),
         "B id:b\nC id:c\nA id:a\n",
@@ -141,7 +141,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.15",
+        "after, already there",
         "B id:b\nC id:c\nA id:a\n",
         Cmd::After("id:a", "id:c"),
         "B id:b\nC id:c\nA id:a\n",
@@ -149,7 +149,7 @@ const MOVES: &[Row] = &[
         true,
     ),
     (
-        "22.16",
+        "before an id",
         "A id:a\nB id:b\nC id:c\n",
         Cmd::Before("id:c", "id:a"),
         "C id:c\nA id:a\nB id:b\n",
@@ -157,7 +157,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.17",
+        "after, several in file order",
         "A\nB\nC\nD\n",
         Cmd::After("4,2", "1"),
         "A\nB\nD\nC\n",
@@ -165,7 +165,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.21",
+        "to the first place",
         "A\nB\nC\nD\n",
         Cmd::Pos("4", 1),
         "D\nA\nB\nC\n",
@@ -173,7 +173,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.22",
+        "to a middle place",
         "A\nB\nC\nD\n",
         Cmd::Pos("1", 3),
         "B\nC\nA\nD\n",
@@ -181,7 +181,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.23",
+        "to a place past the end",
         "A\nB\nC\nD\n",
         Cmd::Pos("1", 99),
         "B\nC\nD\nA\n",
@@ -189,7 +189,7 @@ const MOVES: &[Row] = &[
         false,
     ),
     (
-        "22.24",
+        "to the place it is in",
         "A\nB\nC\nD\n",
         Cmd::Pos("2", 2),
         "A\nB\nC\nD\n",
@@ -286,8 +286,8 @@ fn down_twice_moves_twice() {
     let dir = folder("A\nB\nC\n", None);
     down(&dir.env(), &parse_refs("1").unwrap(), 1).unwrap();
     let out = down(&dir.env(), &parse_refs("2").unwrap(), 1).unwrap();
-    assert_eq!(out.messages(), said(&["2 moved to 3"]), "22.13");
-    assert_eq!(dir.todo(), "B\nC\nA\n", "22.13");
+    assert_eq!(out.messages(), said(&["2 moved to 3"]));
+    assert_eq!(dir.todo(), "B\nC\nA\n");
 }
 
 #[test]
@@ -298,7 +298,7 @@ fn bad_counts() {
             down(&dir.env(), &parse_refs("1").unwrap(), n).unwrap_err(),
             up(&dir.env(), &parse_refs("2").unwrap(), n).unwrap_err(),
         ] {
-            assert_eq!(err.code(), Code::InvalidValue, "22.12");
+            assert_eq!(err.code(), Code::InvalidValue);
             assert_eq!(err.text("field"), Some("count"));
         }
         assert_eq!(dir.todo(), "A\nB\n");
@@ -311,7 +311,7 @@ fn bad_position() {
     let place = Placement::Position(0);
     let err =
         reorder(&dir.env(), &parse_refs("1").unwrap(), &place).unwrap_err();
-    assert_eq!(err.code(), Code::InvalidValue, "22.25");
+    assert_eq!(err.code(), Code::InvalidValue);
     assert_eq!(err.text("field"), Some("position"));
 }
 
@@ -325,7 +325,7 @@ fn anchor_is_a_target() {
         parts(&err),
         (Code::Usage, "2 is both a target and the anchor", "")
     );
-    assert_eq!(dir.todo(), "A\nB\nC\n", "22.18");
+    assert_eq!(dir.todo(), "A\nB\nC\n");
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn anchor_errors() {
         let place = Placement::After(parse_one("reorder", anchor).unwrap());
         let err = reorder(&dir.env(), &parse_refs("1").unwrap(), &place)
             .unwrap_err();
-        assert_eq!(err.code(), code, "22.19 {anchor}");
+        assert_eq!(err.code(), code, "{anchor}");
     }
     assert_eq!(dir.todo(), "A\n\nC\n");
 }
@@ -350,7 +350,7 @@ fn done_file_target() {
     let place = Placement::After(parse_one("reorder", "1").unwrap());
     let err = reorder(&dir.env(), &parse_refs("done:1").unwrap(), &place)
         .unwrap_err();
-    assert_eq!(err.code(), Code::WrongState, "22.26");
+    assert_eq!(err.code(), Code::WrongState);
 }
 
 #[test]
@@ -373,7 +373,6 @@ fn claimed_task_moves_with_a_warning() {
     assert_eq!(
         out.messages(),
         said(&["a moved to 2", "a is claimed by agent2"]),
-        "22.27"
     );
     assert_eq!(
         dir.todo(),
@@ -410,7 +409,6 @@ fn reorder_takes_one_anchor() {
             "reorder takes one reference",
             "run \"lsty help\""
         ),
-        "22.20"
     );
 }
 
@@ -425,35 +423,35 @@ type DedupRow = (
 
 const DEDUP: &[DedupRow] = &[
     (
-        "22.28",
+        "several duplicates",
         "A\nB\nA\nC\nA\n",
         "A\nB\n\nC\n\n",
         &["removed 2 duplicate tasks"],
         false,
     ),
     (
-        "22.29",
+        "already unique",
         "A\nB\n\nC\n\n",
         "A\nB\n\nC\n\n",
         &["no duplicates"],
         true,
     ),
     (
-        "22.30",
+        "case and trailing space differ",
         "A\na\nA \n",
         "A\na\nA \n",
         &["no duplicates"],
         true,
     ),
     (
-        "22.31",
+        "twins with an id",
         "A id:k\nA id:k\nB dep:k\n",
         "A id:k\n\nB dep:k\n",
         &["removed 1 duplicate task"],
         false,
     ),
     (
-        "22.33",
+        "one duplicate after blank lines",
         "A\n\n\nA\n",
         "A\n\n\n\n",
         &["removed 1 duplicate task"],
@@ -492,7 +490,7 @@ fn dedup_leaves_the_done_file() {
     let done = dir.found.done.clone();
     let before = fs::metadata(&done).unwrap().modified().unwrap();
     let out = deduplicate(&dir.env()).unwrap();
-    assert!(out.no_op(), "22.32");
+    assert!(out.no_op());
     assert_eq!(dir.done(), "A\nA\n");
     assert_eq!(fs::metadata(&done).unwrap().modified().unwrap(), before);
 }

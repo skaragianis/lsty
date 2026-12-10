@@ -55,7 +55,6 @@ fn map<const N: usize>(rows: [(&str, Count); N]) -> BTreeMap<String, Count> {
 
 #[test]
 fn counts_add_the_done_file_to_the_totals() {
-    // 31.1
     let snap = fixture();
     let contexts = map([("phone", count(2, 4))]);
     assert_eq!(names(&snap, Kind::Context), contexts);
@@ -91,7 +90,6 @@ fn a_name_only_in_the_done_file_is_not_listed() {
 
 #[test]
 fn a_parent_is_rolled_up_over_everything_below_it() {
-    // 31.2
     let snap = fixture();
     assert_eq!(of(&snap, Kind::Project, "work"), Some(count(5, 10)));
     assert_eq!(of(&snap, Kind::Project, "work.acme"), Some(count(2, 3)));
@@ -126,7 +124,6 @@ fn a_doubled_separator_makes_one_flat_name() {
 
 #[test]
 fn a_task_under_two_levels_counts_once_in_the_parent() {
-    // 31.3
     let snap = snapshot(&["Twice +work +work.acme"], &[]);
     assert_eq!(of(&snap, Kind::Project, "work"), Some(count(1, 1)));
     let snap = snapshot(&["Twice +work +work +work/q3"], &[]);

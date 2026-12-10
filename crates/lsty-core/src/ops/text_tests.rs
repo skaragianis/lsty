@@ -100,7 +100,7 @@ const NO_DEP: Want = Want::Refused(Code::NoTask, "no task id:nope", "");
 
 const APPEND: &[Case] = &[
     (
-        "16.1",
+        "append a word",
         "Call client\n",
         "",
         &[(
@@ -110,7 +110,7 @@ const APPEND: &[Case] = &[
         )],
     ),
     (
-        "16.2",
+        "append starting with punctuation",
         "Call client\n",
         "",
         &[
@@ -180,7 +180,7 @@ const APPEND: &[Case] = &[
         ],
     ),
     (
-        "16.3",
+        "append a fuzzy due",
         "Call\n",
         "",
         &[
@@ -206,7 +206,7 @@ const APPEND: &[Case] = &[
         ],
     ),
     (
-        "16.4",
+        "append a bad due refused",
         "Call\n",
         "",
         &[
@@ -233,7 +233,7 @@ const APPEND: &[Case] = &[
         ],
     ),
     (
-        "16.5",
+        "prepend after the priority and date",
         "(A) 2026-09-20 Call\n",
         "",
         &[(
@@ -262,7 +262,7 @@ const APPEND: &[Case] = &[
         )],
     ),
     (
-        "16.6",
+        "prepend a priority",
         "Call\n",
         "",
         &[(
@@ -272,7 +272,7 @@ const APPEND: &[Case] = &[
         )],
     ),
     (
-        "16.7",
+        "prepend a done mark refused, a date kept as text",
         "Call\n",
         "",
         &[
@@ -296,7 +296,7 @@ const APPEND: &[Case] = &[
         ],
     ),
     (
-        "16.7 dated",
+        "date-like text on a dated task",
         "(A) 2026-09-20 Call\n",
         "",
         &[(
@@ -309,7 +309,7 @@ const APPEND: &[Case] = &[
         )],
     ),
     (
-        "16.7 priority",
+        "date-like text on priority-only lines",
         "(A) Call\n(B)\n",
         "agent1",
         &[
@@ -332,7 +332,7 @@ const APPEND: &[Case] = &[
         ],
     ),
     (
-        "16.7 done",
+        "date-like text on done tasks",
         "x 2026-09-28 Fix\nx Fix\n",
         "",
         &[
@@ -355,7 +355,7 @@ const APPEND: &[Case] = &[
         ],
     ),
     (
-        "16.8",
+        "append to a done task",
         "x 2026-09-28 Fix\n",
         "",
         &[(
@@ -368,7 +368,7 @@ const APPEND: &[Case] = &[
         )],
     ),
     (
-        "16.9",
+        "append of nothing or a break refused",
         "Call\n",
         "",
         &[
@@ -385,7 +385,7 @@ const APPEND: &[Case] = &[
         ],
     ),
     (
-        "16.10",
+        "append to several",
         "A\nB\n",
         "",
         &[(
@@ -395,7 +395,7 @@ const APPEND: &[Case] = &[
         )],
     ),
     (
-        "16.11",
+        "append to several with an id taken",
         "A\nB\n",
         "",
         &[(
@@ -405,7 +405,7 @@ const APPEND: &[Case] = &[
         )],
     ),
     (
-        "16.44 done task",
+        "text edits of an archived task refused",
         "A\n",
         "",
         &[
@@ -436,7 +436,7 @@ const CLAIM: &str =
 
 const REPLACE: &[Case] = &[
     (
-        "16.12",
+        "replace keeps priority and date",
         "(A) 2026-09-20 Call client +work @phone color:red\n",
         "",
         &[(
@@ -465,7 +465,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.13 later date",
+        "replace with two priorities and a date",
         "Call\n",
         "",
         &[(
@@ -478,7 +478,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.13",
+        "replace with a priority",
         "(A) 2026-09-20 Call client +work\n",
         "",
         &[(
@@ -488,7 +488,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.14",
+        "replace keeps the claim",
         CLAIM,
         "",
         &[(
@@ -504,7 +504,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.15",
+        "replace with rec and dep keeps the claim",
         CLAIM,
         "",
         &[(
@@ -520,7 +520,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.16",
+        "replace naming the own id",
         CLAIM,
         "",
         &[(
@@ -536,13 +536,13 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.17",
+        "replace naming another id",
         CLAIM,
         "",
         &[("1", Op::Replace("Ring id:other"), ID_KEPT)],
     ),
     (
-        "16.18",
+        "replace starting with a date",
         "Call\n",
         "",
         &[(
@@ -552,7 +552,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.18 new date",
+        "replace the date, keep the priority",
         "(A) 2026-09-20 Call\n",
         "",
         &[(
@@ -562,7 +562,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.18 priority and date",
+        "replace the priority and date",
         "(A) 2026-09-20 Call\n",
         "",
         &[(
@@ -572,7 +572,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.18 done",
+        "replace the date of a done task",
         "x 2026-09-28 2026-09-20 Fix\n",
         "",
         &[(
@@ -585,7 +585,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.18 spaces",
+        "replace with extra spaces after the priority",
         "(A) Call\n",
         "",
         &[(
@@ -595,7 +595,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.19",
+        "replace with a done mark refused",
         "Call\n",
         "",
         &[(
@@ -609,7 +609,7 @@ const REPLACE: &[Case] = &[
         )],
     ),
     (
-        "16.20",
+        "replace of a done task",
         "x 2026-09-28 2026-09-20 Fix +w pri:B\n",
         "",
         &[
@@ -636,13 +636,13 @@ const REPLACE: &[Case] = &[
         &[("1", Op::Replace("Mend"), Want::Done("Mend\n", &["1 Mend"]))],
     ),
     (
-        "16.21",
+        "replace with the same words",
         "(A) Call +w\n",
         "",
         &[("1", Op::Replace("Call +w"), Want::NoOp(&["1 unchanged"]))],
     ),
     (
-        "16.22",
+        "replace changing the owner refused",
         "Call started:2026-09-29T0800Z owner:agent1\n",
         "agent1",
         &[(
@@ -818,7 +818,7 @@ const DEL: &[Case] = &[
         )],
     ),
     (
-        "16.23",
+        "del a word",
         "Call the client now\n",
         "",
         &[(
@@ -828,13 +828,13 @@ const DEL: &[Case] = &[
         )],
     ),
     (
-        "16.24",
+        "del every occurrence",
         "a b a b\n",
         "",
         &[("1", Op::Del("a"), Want::Done("b b\n", &["1 b b"]))],
     ),
     (
-        "16.25",
+        "del no match, then the whole text",
         "Call\n",
         "",
         &[
@@ -847,7 +847,7 @@ const DEL: &[Case] = &[
         ],
     ),
     (
-        "16.26",
+        "del of an id",
         "Call id:k3f9\n",
         "",
         &[
@@ -865,7 +865,7 @@ const DEL: &[Case] = &[
 
 const TAG: &[Case] = &[
     (
-        "16.27 16.28",
+        "tag several, then again",
         "Call\n",
         "",
         &[
@@ -893,7 +893,7 @@ const TAG: &[Case] = &[
         ],
     ),
     (
-        "16.29",
+        "tag due replaces the due",
         "Call due:2026-10-01 +w\n",
         "",
         &[(
@@ -906,7 +906,7 @@ const TAG: &[Case] = &[
         )],
     ),
     (
-        "16.30",
+        "tag t replaces the first",
         "Call t:2026-10-01 t:2026-11-01\n",
         "",
         &[(
@@ -919,7 +919,7 @@ const TAG: &[Case] = &[
         )],
     ),
     (
-        "16.31",
+        "tag rec",
         "Call rec:1w\n",
         "",
         &[
@@ -940,7 +940,7 @@ const TAG: &[Case] = &[
         ],
     ),
     (
-        "16.32",
+        "tag file adds another",
         "Call file:a.pdf\n",
         "",
         &[(
@@ -953,7 +953,7 @@ const TAG: &[Case] = &[
         )],
     ),
     (
-        "16.33 work",
+        "tag word without a sigil refused",
         "Call\n",
         "",
         &[(
@@ -967,7 +967,7 @@ const TAG: &[Case] = &[
         )],
     ),
     (
-        "16.33 empty",
+        "tag with an empty value refused",
         "Call\n",
         "",
         &[(
@@ -981,7 +981,7 @@ const TAG: &[Case] = &[
         )],
     ),
     (
-        "16.33 colons",
+        "tag with two colons refused",
         "Call\n",
         "",
         &[(
@@ -995,7 +995,7 @@ const TAG: &[Case] = &[
         )],
     ),
     (
-        "16.34",
+        "untag a tag, then a key",
         "Call +work +work @phone due:2026-10-01\n",
         "",
         &[
@@ -1015,13 +1015,13 @@ const TAG: &[Case] = &[
         ],
     ),
     (
-        "16.35",
+        "untag is case sensitive",
         "Call +work\n",
         "",
         &[("1", Op::Untag(&["+Work"]), Want::NoOp(&["1 has no +Work"]))],
     ),
     (
-        "16.45",
+        "tag on a done task refused",
         "x 2026-09-28 Fix pri:B\n",
         "",
         &[
@@ -1043,7 +1043,7 @@ const TAG: &[Case] = &[
         ],
     ),
     (
-        "16.46",
+        "tag a bad priority",
         "Fix\n",
         "",
         &[
@@ -1068,7 +1068,7 @@ const START: &str = "started:2026-09-29T0900Z";
 
 const CLAIMS: &[Case] = &[
     (
-        "16.36 add",
+        "add started by tag refused",
         "Call\n",
         "agent1",
         &[(
@@ -1082,7 +1082,7 @@ const CLAIMS: &[Case] = &[
         )],
     ),
     (
-        "16.36 remove",
+        "remove owner by tag refused",
         "Call started:2026-09-29T0800Z owner:agent2\n",
         "agent1",
         &[(
@@ -1096,7 +1096,7 @@ const CLAIMS: &[Case] = &[
         )],
     ),
     (
-        "16.37",
+        "start and owner by tag",
         "Call\n",
         "",
         &[(
@@ -1163,7 +1163,7 @@ const CLAIMS: &[Case] = &[
         ],
     ),
     (
-        "16.38",
+        "start of a blocked task refused",
         "A id:a\nB dep:a\n",
         "",
         &[(
@@ -1177,7 +1177,7 @@ const CLAIMS: &[Case] = &[
         )],
     ),
     (
-        "16.39",
+        "untag started releases the claim",
         "A started:2026-09-29T0800Z owner:agent1\n",
         "",
         &[(
@@ -1190,7 +1190,7 @@ const CLAIMS: &[Case] = &[
         )],
     ),
     (
-        "16.40",
+        "untag owner hands over the claim",
         "A started:2026-09-29T0800Z owner:agent1\n",
         "",
         &[(
@@ -1219,7 +1219,7 @@ const CLAIMS: &[Case] = &[
 
 const DUE: &[Case] = &[
     (
-        "16.41",
+        "due set, again, cleared",
         "Call\n",
         "",
         &[
@@ -1242,7 +1242,7 @@ const DUE: &[Case] = &[
         ],
     ),
     (
-        "16.42",
+        "due on several",
         "A\nB\n",
         "",
         &[(
@@ -1255,7 +1255,7 @@ const DUE: &[Case] = &[
         )],
     ),
     (
-        "16.43",
+        "due with a bad date refused",
         "A\n",
         "",
         &[(
@@ -1369,7 +1369,7 @@ const MORE: &[Case] = &[
         &[("1", Op::Del("a\"b"), Want::NoOp(&["1 has no \"a\\\"b\""]))],
     ),
     (
-        "16.9 empty term",
+        "empty term",
         "A\n",
         "",
         &[(

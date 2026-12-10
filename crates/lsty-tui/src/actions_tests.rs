@@ -132,7 +132,6 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-// 34.28
 #[test]
 fn a_write_changes_only_the_lines_it_reports() {
     for (name, todo, done, config, strokes) in cases() {
@@ -154,7 +153,7 @@ fn a_write_changes_only_the_lines_it_reports() {
     }
 }
 
-// 34.28: the check itself notices a line that changed unreported.
+// The check itself notices a line that changed unreported.
 #[test]
 fn the_check_of_reported_lines_sees_an_extra_change() {
     let record = FileRecord::new(

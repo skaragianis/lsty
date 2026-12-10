@@ -4,12 +4,12 @@ use crate::todotxt::{Kind, Line};
 #[test]
 fn prefix() {
     let rows = [
-        ("02.29 equal", "work", true),
-        ("02.29 dot child", "work.acme", true),
-        ("02.29 slash child", "work/q3", true),
-        ("02.30 case", "Work", false),
-        ("02.30 longer word", "workshop", false),
-        ("02.30 dash", "work-q3", false),
+        ("equal", "work", true),
+        ("dot child", "work.acme", true),
+        ("slash child", "work/q3", true),
+        ("case", "Work", false),
+        ("longer word", "workshop", false),
+        ("dash", "work-q3", false),
         ("shorter", "wor", false),
         ("flat doubled separator", "work..x", false),
     ];

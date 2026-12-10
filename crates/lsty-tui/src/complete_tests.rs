@@ -125,7 +125,7 @@ fn a_token_is_swapped_wherever_it_stands() {
     }
 }
 
-// 39.1, 39.2, 39.6, 39.13: names of both files, by prefix.
+// Names of both files, by prefix.
 #[test]
 fn names_come_from_both_files_in_byte_order() {
     let dir = listed();
@@ -192,7 +192,7 @@ fn names_match_at_a_part() {
     assert_eq!(labels(&model), Vec::<String>::new());
 }
 
-// 39.14 to 39.16: keys need two characters and no colon.
+// Keys need two characters and no colon.
 #[test]
 fn keys_are_offered_for_two_characters_without_a_colon() {
     let dir = listed();
@@ -215,7 +215,7 @@ fn keys_are_offered_for_two_characters_without_a_colon() {
     }
 }
 
-// 39.9 to 39.11: a closed popup stays closed until the word changes. Every
+// A closed popup stays closed until the word changes. Every
 // close key keeps the field open with what was typed (3zx4).
 #[test]
 fn a_closed_popup_opens_again_when_the_word_changes() {
@@ -231,7 +231,7 @@ fn a_closed_popup_opens_again_when_the_word_changes() {
     }
 }
 
-// 39.4: accepting keeps INSERT mode and adds no space. Every accept key
+// Accepting keeps INSERT mode and adds no space. Every accept key
 // does the same (3zx4).
 #[test]
 fn accepting_puts_the_candidate_in_place_of_the_word() {
@@ -479,7 +479,7 @@ fn a_task_with_an_id_typed_as_a_prerequisite_is_saved_by_enter() {
     assert!(todo_of(dir.path()).contains("Call client dep:parser\n"));
 }
 
-// 39.8: the selection wraps.
+// The selection wraps.
 #[test]
 fn the_selection_wraps_round_the_list() {
     let dir = listed();
@@ -492,7 +492,7 @@ fn the_selection_wraps_round_the_list() {
     assert_eq!(selected(&model), Some(1));
 }
 
-// 39.37: eight rows are shown, and the window follows the selection.
+// Eight rows are shown, and the window follows the selection.
 #[test]
 fn at_most_eight_candidates_are_shown_and_the_window_scrolls() {
     let todo = (0..20)
@@ -517,7 +517,7 @@ fn at_most_eight_candidates_are_shown_and_the_window_scrolls() {
     assert_eq!(selected(&model), Some(7));
 }
 
-// 39.31 to 39.36: files of the folder of the list.
+// Files of the folder of the list.
 #[test]
 fn files_are_the_entries_of_the_folder_the_path_names() {
     let dir = listed();
@@ -543,7 +543,7 @@ fn files_are_the_entries_of_the_folder_the_path_names() {
     }
 }
 
-// 39.33: the path is written encoded, and a folder opens its content.
+// The path is written encoded, and a folder opens its content.
 #[test]
 fn a_file_is_inserted_encoded_and_a_folder_opens_again() {
     let dir = listed();
@@ -558,7 +558,7 @@ fn a_file_is_inserted_encoded_and_a_folder_opens_again() {
     assert_eq!(text_of(&model), "Call client file:docs/b%20c.pdf");
 }
 
-// 39.19 to 39.21: open tasks by text, smartcase, in file order.
+// Open tasks by text, smartcase, in file order.
 #[test]
 fn prerequisites_are_the_open_tasks_with_a_matching_text() {
     let dir = listed();
@@ -594,7 +594,7 @@ fn prerequisites_are_the_open_tasks_with_a_matching_text() {
     assert_eq!(labels(&model), want);
 }
 
-// 39.28, 39.29: not the task itself, what it waits for, or a cycle.
+// Not the task itself, what it waits for, or a cycle.
 #[test]
 fn a_prerequisite_may_not_close_a_cycle() {
     let dir = listed();
@@ -615,7 +615,7 @@ fn a_prerequisite_may_not_close_a_cycle() {
     assert!(!labels(&model).iter().any(|l| l.starts_with("1  ")));
 }
 
-// 39.23, 39.24: a task without an id gets one when the line is
+// A task without an id gets one when the line is
 // written, in the same write.
 #[test]
 fn a_chosen_task_gets_its_id_on_commit_only() {
@@ -639,7 +639,7 @@ fn a_chosen_task_gets_its_id_on_commit_only() {
     );
 }
 
-// 39.27: no id is written when the token is gone from the text.
+// No id is written when the token is gone from the text.
 #[test]
 fn a_token_that_is_deleted_gives_no_id() {
     let dir = listed();
@@ -653,7 +653,7 @@ fn a_token_that_is_deleted_gives_no_id() {
     assert!(todo.contains("\nWrite docs +spec01\n"), "{todo}");
 }
 
-// 39.23: a chosen task is offered with its new id, and once the text
+// A chosen task is offered with its new id, and once the text
 // waits for it, not again.
 #[test]
 fn a_prerequisite_with_a_new_id_is_offered_with_it() {

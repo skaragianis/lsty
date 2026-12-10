@@ -21,7 +21,7 @@ type Row = (&'static str, [bool; 3], Pairs, ColorMode, bool);
 const TTY: [bool; 3] = [true; 3];
 const NO_TTY: [bool; 3] = [false; 3];
 
-/// 10.30: the colour decision.
+/// The colour decision.
 #[test]
 fn colour_decision() {
     let rows: [Row; 7] = [
@@ -78,7 +78,7 @@ fn colour_follows_the_stream() {
     assert!(!t.color_on(ColorMode::Auto, Stream::Stderr));
 }
 
-/// 10.31: `LSTY_NONINTERACTIVE=1` turns every terminal off.
+/// `LSTY_NONINTERACTIVE=1` turns every terminal off.
 #[test]
 fn non_interactive_turns_every_stream_off() {
     let t = terminals(TTY, &vec![("LSTY_NONINTERACTIVE", "1")]);

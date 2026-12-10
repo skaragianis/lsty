@@ -24,7 +24,7 @@ type Row = (
 
 const PRI: &[Row] = &[
     (
-        "12.1 set",
+        "set",
         "Buy milk\n",
         &[(1, Some(Priority::A))],
         "(A) Buy milk\n",
@@ -32,7 +32,7 @@ const PRI: &[Row] = &[
         false,
     ),
     (
-        "12.2 change",
+        "change",
         "(A) Buy\n",
         &[(1, Priority::new(b'B'))],
         "(B) Buy\n",
@@ -40,7 +40,7 @@ const PRI: &[Row] = &[
         false,
     ),
     (
-        "12.3 already",
+        "already",
         "(A) Buy\n",
         &[(1, Some(Priority::A))],
         "(A) Buy\n",
@@ -48,7 +48,7 @@ const PRI: &[Row] = &[
         true,
     ),
     (
-        "12.8 gone line is skipped",
+        "gone line is skipped",
         "Buy\n\nCall\n",
         &[(2, Some(Priority::A)), (3, Priority::new(b'B'))],
         "Buy\n\n(B) Call\n",
@@ -56,7 +56,7 @@ const PRI: &[Row] = &[
         false,
     ),
     (
-        "12.12 crlf and no final newline",
+        "crlf and no final newline",
         "Buy\r\nCall\r\nMail",
         &[(1, Some(Priority::A))],
         "(A) Buy\r\nCall\r\nMail",
@@ -115,9 +115,9 @@ fn result_tasks() {
         .tasks_before()
         .map(|i| out.read().line(i).raw())
         .collect();
-    assert_eq!(after, [b"(A) Buy milk".as_slice()], "12.1 tasks");
-    assert_eq!(before, [b"Buy milk".as_slice()], "12.1 before");
-    assert!(!out.renumbered(), "12.23");
+    assert_eq!(after, [b"(A) Buy milk".as_slice()], "tasks");
+    assert_eq!(before, [b"Buy milk".as_slice()], "before");
+    assert!(!out.renumbered());
 }
 
 /// Name, file, file after, message, whether nothing changed.
@@ -125,13 +125,13 @@ type DepriRow = (&'static str, &'static str, &'static str, &'static str, bool);
 
 const DEPRI: &[DepriRow] = &[
     (
-        "12.4 remove",
+        "remove",
         "(A) 2026-09-20 Buy\n",
         "2026-09-20 Buy\n",
         "1 deprioritized",
         false,
     ),
-    ("12.5 none", "Buy\n", "Buy\n", "1 has no priority", true),
+    ("none", "Buy\n", "Buy\n", "1 has no priority", true),
 ];
 
 #[test]
@@ -229,7 +229,7 @@ type ErrRow = (
 
 const ERRORS: &[ErrRow] = &[
     (
-        "12.10 done task",
+        "done task",
         "x 2026-09-28 Fix\n",
         None,
         (Source::Todo, 1),
@@ -240,7 +240,7 @@ const ERRORS: &[ErrRow] = &[
         Some("done"),
     ),
     (
-        "12.11 done file",
+        "done file",
         "Buy\n",
         Some("x 2026-09-28 Fix\n"),
         (Source::Done, 1),
@@ -251,7 +251,7 @@ const ERRORS: &[ErrRow] = &[
         Some("done"),
     ),
     (
-        "12.9 nr zero",
+        "nr zero",
         "Buy\n",
         None,
         (Source::Todo, 0),
@@ -307,8 +307,8 @@ fn a_missing_later_target_changes_nothing() {
         &[pair(1, Some(Priority::A)), pair(9, Priority::new(b'B'))],
     )
     .unwrap_err();
-    assert_eq!(parts(&err).0, Code::NoTask, "12.7");
-    assert_eq!(dir.todo(), "a\nb\nc\n", "12.7");
+    assert_eq!(parts(&err).0, Code::NoTask);
+    assert_eq!(dir.todo(), "a\nb\nc\n");
 }
 
 #[test]

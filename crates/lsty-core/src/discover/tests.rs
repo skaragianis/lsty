@@ -68,7 +68,7 @@ const BASE: Case = Case {
 
 const CASES: &[Case] = &[
     Case {
-        name: "06.1 explicit wins over TODO_FILE",
+        name: "explicit wins over TODO_FILE",
         files: &["w/x/list.txt", "t/"],
         cwd: "@/w",
         explicit: "x/list.txt",
@@ -80,7 +80,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.2 explicit missing file",
+        name: "explicit missing file",
         files: &["w/"],
         cwd: "@/w",
         explicit: "new.txt",
@@ -90,7 +90,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.3 TODO_FILE missing beats walk-up",
+        name: "TODO_FILE missing beats walk-up",
         files: &["t/", "w/todo.txt"],
         cwd: "@/w",
         env: &[("TODO_FILE", "@/t/a.txt")],
@@ -100,7 +100,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.4 empty TODO_FILE is unset",
+        name: "empty TODO_FILE is unset",
         files: &["w/todo.txt"],
         cwd: "@/w",
         env: &[("TODO_FILE", "")],
@@ -111,7 +111,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.5 walk up to git root",
+        name: "walk up to git root",
         files: &["R/.git/", "R/a/b/", "R/todo.txt"],
         cwd: "@/R/a/b",
         todo: "@/R/todo.txt",
@@ -121,7 +121,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.6 nearest todo.txt wins",
+        name: "nearest todo.txt wins",
         files: &["R/.git/", "R/a/b/", "R/a/todo.txt", "R/todo.txt"],
         cwd: "@/R/a/b",
         todo: "@/R/a/todo.txt",
@@ -131,7 +131,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.7 walk stops at git root",
+        name: "walk stops at git root",
         files: &["H/p/R/.git/", "H/p/R/a/", "H/p/todo.txt"],
         cwd: "@/H/p/R/a",
         todo: "@/H/p/R/todo.txt",
@@ -140,7 +140,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.8 walk reaches home",
+        name: "walk reaches home",
         files: &["H/a/b/", "H/todo.txt"],
         cwd: "@/H/a/b",
         todo: "@/H/todo.txt",
@@ -150,7 +150,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.9 walk stops at home",
+        name: "walk stops at home",
         files: &["H/a/", "todo.txt"],
         cwd: "@/H/a",
         todo: "@/H/a/todo.txt",
@@ -179,7 +179,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.10 outside home",
+        name: "outside home",
         files: &["o/x/y/", "o/todo.txt"],
         cwd: "@/o/x/y",
         todo: "@/o/todo.txt",
@@ -189,7 +189,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.11 project list beats TODO_DIR",
+        name: "project list beats TODO_DIR",
         files: &["R/.git/", "R/a/", "R/todo.txt", "g/"],
         cwd: "@/R/a",
         env: &[("TODO_DIR", "@/g")],
@@ -200,7 +200,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.12 TODO_DIR when walk finds nothing",
+        name: "TODO_DIR when walk finds nothing",
         files: &["R/.git/", "R/a/", "g/"],
         cwd: "@/R/a",
         env: &[("TODO_DIR", "@/g")],
@@ -210,7 +210,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.13 default_file with tilde",
+        name: "default_file with tilde",
         files: &["H/lists/", "H/x/"],
         cwd: "@/H/x",
         default_file: "~/lists/main.txt",
@@ -220,7 +220,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.14 fallback to git root",
+        name: "fallback to git root",
         files: &["R/.git/", "R/a/b/"],
         cwd: "@/R/a/b",
         todo: "@/R/todo.txt",
@@ -229,7 +229,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.15 fallback to current folder",
+        name: "fallback to current folder",
         files: &["H/x/"],
         cwd: "@/H/x",
         todo: "@/H/x/todo.txt",
@@ -238,7 +238,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.16 git file marks the root",
+        name: "git file marks the root",
         files: &["R/.git", "R/a/"],
         cwd: "@/R/a",
         todo: "@/R/todo.txt",
@@ -247,7 +247,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.17 folder named todo.txt is skipped",
+        name: "folder named todo.txt is skipped",
         files: &["H/c/todo.txt/", "H/todo.txt"],
         cwd: "@/H/c",
         todo: "@/H/todo.txt",
@@ -257,7 +257,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.18 DONE_FILE ignored for walk-up",
+        name: "DONE_FILE ignored for walk-up",
         files: &["R/.git/", "R/a/", "R/todo.txt", "g/"],
         cwd: "@/R/a",
         env: &[("DONE_FILE", "@/g/done.txt")],
@@ -268,7 +268,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.19 DONE_FILE with TODO_FILE",
+        name: "DONE_FILE with TODO_FILE",
         files: &["t/", "g/"],
         cwd: "@/t",
         env: &[("TODO_FILE", "@/t/a.txt"), ("DONE_FILE", "@/g/d.txt")],
@@ -278,7 +278,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.19 DONE_FILE with TODO_DIR",
+        name: "DONE_FILE with TODO_DIR",
         files: &["R/.git/", "g/", "h/"],
         cwd: "@/R",
         env: &[("TODO_DIR", "@/g"), ("DONE_FILE", "@/h/d.txt")],
@@ -288,7 +288,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.20 TODO_DIR without DONE_FILE",
+        name: "TODO_DIR without DONE_FILE",
         files: &["R/.git/", "g/"],
         cwd: "@/R",
         env: &[("TODO_DIR", "@/g")],
@@ -298,7 +298,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.21 named list",
+        name: "named list",
         files: &["t/"],
         cwd: "@/t",
         env: &[("TODO_FILE", "@/t/work.txt")],
@@ -308,7 +308,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.22 no extension",
+        name: "no extension",
         files: &["t/"],
         cwd: "@/t",
         explicit: "@/t/tasks",
@@ -318,7 +318,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.22 other extension",
+        name: "other extension",
         files: &["t/"],
         cwd: "@/t",
         explicit: "@/t/tasks.md",
@@ -328,7 +328,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.23 DONE_FILE ignored for explicit",
+        name: "DONE_FILE ignored for explicit",
         files: &["t/", "g/"],
         cwd: "@/t",
         explicit: "@/t/a.txt",
@@ -339,7 +339,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.24 symlinked todo",
+        name: "symlinked todo",
         files: &["L/proj.txt", "P/"],
         links: &[("P/todo.txt", "L/proj.txt")],
         cwd: "@/P",
@@ -350,7 +350,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.25 relative TODO_FILE",
+        name: "relative TODO_FILE",
         files: &["w/rel/"],
         cwd: "@/w",
         env: &[("TODO_FILE", "rel/a.txt")],
@@ -360,7 +360,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.26 explicit names a folder",
+        name: "explicit names a folder",
         files: &["w/d/"],
         cwd: "@/w",
         explicit: "d",
@@ -369,7 +369,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.27 DONE_FILE equals todo",
+        name: "DONE_FILE equals todo",
         files: &["t/"],
         cwd: "@/t",
         env: &[("TODO_FILE", "@/t/a.txt"), ("DONE_FILE", "@/t/a.txt")],
@@ -379,7 +379,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.28 TODOTXT variables are ignored",
+        name: "TODOTXT variables are ignored",
         files: &["w/"],
         cwd: "@/w",
         env: &[
@@ -392,7 +392,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.29 missing folder",
+        name: "missing folder",
         files: &["t/"],
         cwd: "@/t",
         env: &[("TODO_FILE", "@/t/nodir/a.txt")],
@@ -403,7 +403,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "06.30 missing folder is cleaned",
+        name: "missing folder is cleaned",
         files: &["w/"],
         cwd: "@/w",
         explicit: "nodir/../x/list.txt",
