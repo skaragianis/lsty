@@ -8,6 +8,7 @@ use super::{
     result::Outcome,
     run::run,
     staged::{LineRef, Path},
+    tokens::first_of_key,
     tx::{Tx, gone},
 };
 use crate::{
@@ -101,16 +102,18 @@ pub(super) fn put_id(tx: &mut Tx, task: TaskId, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// `line` of the task with `id:ID` in place of the id it has, one that
-/// did not find it.
+/// `line` of the task with `id:ID`, in place of the id it has.
 pub(super) fn with_id(
     tx: &Tx,
     task: TaskId,
     line: &Line,
     id: &str,
 ) -> Result<Line> {
-    let (line, _) = tx.remove_where(task, line, |t| t.is_tag(b"id"))?;
-    tx.append_tok(task, &line, format!("id:{id}").as_bytes())
+    let token = format!("id:{id}");
+    match first_of_key(line, b"id") {
+        Some(at) => line.replace_token(at, token.as_bytes()).ok_or_else(gone),
+        None => tx.append_tok(task, line, token.as_bytes()),
+    }
 }
 
 /// Refuses `chosen` for a task that has the id `have`, unless it is
