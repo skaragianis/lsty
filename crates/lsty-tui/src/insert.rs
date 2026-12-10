@@ -124,7 +124,7 @@ impl Draft {
         if let Subject::New { prefill, .. } = &mut self.subject {
             prefill.push(' ');
             prefill.push_str(word);
-            self.field = line_field(prefill, 0);
+            self.field = line_field(prefill, 0, true);
         }
     }
 
@@ -217,7 +217,7 @@ impl Model {
         let raw = self.snap.line(task).raw().to_vec();
         let at = row.place();
         let text = unbroken(&errs::lossy(&raw));
-        let field = field_for(action, &text);
+        let field = field_for(action, &text, !self.snap.twinned(task));
         self.begin(Draft::new(field, Some(at), Subject::Task { raw }));
     }
 
@@ -294,7 +294,7 @@ impl Model {
 
     fn open_new_at(&mut self, anchor: Option<Place>, below: bool) {
         let prefill = self.prefill(anchor);
-        let field = line_field(&prefill, 0);
+        let field = line_field(&prefill, 0, true);
         self.begin(Draft::new(
             field,
             anchor,
@@ -621,14 +621,14 @@ impl Model {
     clippy::wildcard_enum_match_arm,
     reason = "the other actions put the cursor at the description"
 )]
-fn field_for(action: Action, text: &str) -> Field {
+fn field_for(action: Action, text: &str, lock_id: bool) -> Field {
     match action {
-        Action::EditAppend => at_end(text),
-        Action::EditLineStart => line_field(text, 0),
+        Action::EditAppend => at_end(text, lock_id),
+        Action::EditLineStart => line_field(text, 0, lock_id),
         Action::ChangeDescription => {
             let (cleared, at) = cleared(text);
-            line_field(&cleared, at)
+            line_field(&cleared, at, lock_id)
         }
-        _ => described(text),
+        _ => described(text, lock_id),
     }
 }

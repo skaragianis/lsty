@@ -25,8 +25,8 @@ pub(crate) struct Segments {
 
 impl Segments {
     /// The segments of `text`: the done mark is fixed, and so is the
-    /// first `id:` tag; the dates are text.
-    pub(crate) fn of(text: &str) -> Self {
+    /// first `id:` tag when `lock_id`; the dates are text.
+    pub(crate) fn of(text: &str, lock_id: bool) -> Self {
         let line = Line::parse(text);
         let mut ro = Vec::new();
         let mut floor = 0;
@@ -34,7 +34,7 @@ impl Segments {
             ro.push(0..DONE_MARK);
             floor = DONE_MARK;
         }
-        if let Some(tok) = line.tokens().find(|t| t.is_tag(b"id")) {
+        if lock_id && let Some(tok) = line.tokens().find(|t| t.is_tag(b"id")) {
             ro.push(tok.start..tok.start + tok.text.len());
         }
         Self {
@@ -46,8 +46,8 @@ impl Segments {
 }
 
 /// The field of `text` with the cursor at `at`.
-pub(crate) fn line_field(text: &str, at: usize) -> Field {
-    let seg = Segments::of(text);
+pub(crate) fn line_field(text: &str, at: usize, lock_id: bool) -> Field {
+    let seg = Segments::of(text, lock_id);
     Field::locked(text, &seg.ro, seg.floor, at)
 }
 
@@ -62,15 +62,16 @@ pub(crate) fn cluster_edges(text: &str) -> Vec<usize> {
 /// the gap and the `id:` that end it, and never before the head. Where
 /// `append` would put text inside a cluster, as after a mark that
 /// precedes the gap, the cursor goes before that cluster instead.
-pub(crate) fn at_end(text: &str) -> Field {
+pub(crate) fn at_end(text: &str, lock_id: bool) -> Field {
     let end = Line::parse(text).append_at();
     let edges = cluster_edges(text);
-    line_field(text, edges.into_iter().rfind(|&at| at <= end).unwrap_or(0))
+    let at = edges.into_iter().rfind(|&at| at <= end).unwrap_or(0);
+    line_field(text, at, lock_id)
 }
 
 /// The field of `text` with the cursor at the start of its description.
-pub(crate) fn described(text: &str) -> Field {
-    let seg = Segments::of(text);
+pub(crate) fn described(text: &str, lock_id: bool) -> Field {
+    let seg = Segments::of(text, lock_id);
     Field::locked(text, &seg.ro, seg.floor, seg.desc)
 }
 
@@ -78,7 +79,7 @@ pub(crate) fn described(text: &str) -> Field {
 /// where that text began. A space keeps the tags apart from it,
 /// and a tag that touches the one before it stays against it.
 pub(crate) fn cleared(text: &str) -> (String, usize) {
-    let seg = Segments::of(text);
+    let seg = Segments::of(text, true);
     let line = Line::parse(text);
     let head = &text[..seg.desc];
     let mut kept: Vec<String> = Vec::new();

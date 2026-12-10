@@ -161,19 +161,43 @@ impl Shows {
         self.archive || archived || task.source() != Source::Done
     }
 
-    /// Whether the switches let `task` into the view. A category in
-    /// `asked` is shown whatever its switch says, and a doing task whatever
-    /// the Later and Blocked switches say.
+    /// Whether the switches let `task` into the view.
     pub(crate) fn holds(self, task: &Task, asked: &[Category]) -> bool {
-        let on = |flag: bool, cat: Category, member: bool| {
-            !member || flag || asked.contains(&cat)
+        self.hiding(task, asked).is_none()
+    }
+
+    /// The switch that keeps `task` out of the view, if one does. A
+    /// category in `asked` is shown whatever its switch says, and a doing
+    /// task whatever the Later and Blocked switches say.
+    pub(crate) fn hiding(
+        self,
+        task: &Task,
+        asked: &[Category],
+    ) -> Option<Hidden> {
+        let off = |flag: bool, cat: Category, member: bool| {
+            member && !flag && !asked.contains(&cat)
         };
-        let done = done_in_todo(task);
         let doing = task.state() == State::Doing;
-        self.lists(task, asked.contains(&Category::Archived))
-            && on(self.done, Category::Done, done)
-            && on(self.later, Category::Later, !doing && task.later())
-            && on(self.blocked, Category::Blocked, !doing && task.blocked())
+        [
+            (
+                Hidden::Archive,
+                !self.lists(task, asked.contains(&Category::Archived)),
+            ),
+            (
+                Hidden::Done,
+                off(self.done, Category::Done, done_in_todo(task)),
+            ),
+            (
+                Hidden::Later,
+                off(self.later, Category::Later, !doing && task.later()),
+            ),
+            (
+                Hidden::Blocked,
+                off(self.blocked, Category::Blocked, !doing && task.blocked()),
+            ),
+        ]
+        .into_iter()
+        .find_map(|(what, hides)| hides.then_some(what))
     }
 
     /// Switches `what` the other way.

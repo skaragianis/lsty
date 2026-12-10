@@ -34,6 +34,7 @@ mod filters;
 mod focus;
 mod grants;
 mod help;
+mod hint;
 mod hints;
 mod history;
 mod hit;

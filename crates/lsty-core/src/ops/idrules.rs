@@ -16,7 +16,7 @@ use crate::{
     errs::{
         Code, Error, Field, Msg, Name, Nr, Place, Ref, Result, Source, lossy,
     },
-    list::{State, Task, TaskId, ambiguous, no_task},
+    list::{State, Task, TaskId, ambiguous, no_task, twin_error},
     todotxt::{Id, Line, Tags},
 };
 
@@ -113,9 +113,8 @@ impl Tx {
             refs.len()
         ))
         .and_list(others.iter().map(|&at| self.line_name(at)));
-        Err(Error::named(Code::Ambiguous, said)
-            .with_field("id", Field::Str(text))
-            .with_field("refs", Field::Refs(refs)))
+        let error = Error::named(Code::Ambiguous, said);
+        Err(twin_error(&self.snap, error, text, refs))
     }
 
     /// The id the line had when read and how many extra `id:` tokens.
@@ -144,6 +143,23 @@ impl Tx {
             return self.id_bytes(id);
         }
         Line::parse_shared(&row.raw).tags().id.map(<[u8]>::to_vec)
+    }
+
+    /// Whether the id of `task` is on another line of its file that will
+    /// be written: it names no single task, so it may change. A line
+    /// that changes its id here is not counted, so a command over both
+    /// twins changes one at most.
+    pub(super) fn twinned(&self, task: &Task) -> bool {
+        let Some(id) = self.snap.id_of(task) else {
+            return false;
+        };
+        let own = LineRef {
+            source: task.source(),
+            index: task.nr().index(),
+        };
+        self.live_ids().any(|(at, held)| {
+            at != own && at.source == own.source && held == id
+        })
     }
 
     /// The id of every line that will be written, with its place.
@@ -288,7 +304,7 @@ impl Tx {
                 let refs = here
                     .filter_map(|&at| self.row_ref(at, Some(id)))
                     .collect();
-                return Err(ambiguous(id, refs));
+                return Err(ambiguous(&self.snap, id, refs));
             }
         }
         Ok(())

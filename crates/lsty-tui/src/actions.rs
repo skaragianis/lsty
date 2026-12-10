@@ -16,6 +16,7 @@ use lsty_core::{
 };
 
 use crate::{
+    hint::Hint,
     history::{Again, Heard, pairs_of},
     messages::{self, Tone},
     model::{Lost, Model},
@@ -165,7 +166,11 @@ impl Model {
         match result {
             Ok((outcome, clock)) => Some(self.adopt(outcome, clock)),
             Err(e) => {
-                self.fail(&e);
+                if e.code() == Code::Ambiguous {
+                    self.fail_hinted(&e);
+                } else {
+                    self.fail(&e);
+                }
                 None
             }
         }
@@ -332,10 +337,13 @@ impl Model {
     /// Names the tasks of the message of a refusal by their places in the
     /// list shown, which is the one the core read.
     pub(crate) fn name_refusal(&mut self) {
-        if let Some((said, tail)) = self.live.refused.take() {
+        if let Some((said, hint)) = self.live.refused.take() {
             self.release_sticky();
-            let text = self.rendered(&[said], &self.lines());
-            self.message.edit(|_| format!("{}{tail}", text.concat()));
+            let places = self.lines();
+            let text = self.rendered(&[said], &places).concat();
+            let tail =
+                hint.map_or_default(|hint| self.hint_tail(&hint, &places));
+            self.message.edit(|_| format!("{text}{tail}"));
         }
     }
 
@@ -489,8 +497,7 @@ impl Model {
         }
         // Its names are lines of the list the core refused against, which
         // `show_read` names them by once it is shown.
-        self.live.refused =
-            e.said().cloned().map(|said| (said, String::new()));
+        self.live.refused = e.said().cloned().map(|said| (said, None));
         let text = if e.code() == Code::LockTimeout {
             messages::busy(&self.base_name())
         } else {
@@ -503,14 +510,22 @@ impl Model {
         }
     }
 
+    /// What follows the message of a refusal: `hint`, its twins named
+    /// by `places` or by what keeps them out of the list.
+    fn hint_tail(&self, hint: &Hint, places: &Places) -> String {
+        let scope = self.scope();
+        let task = |at: &errs::At| self.snap.at(at.source, at.nr);
+        hint.tail(places, |at| task(at).and_then(|t| scope.hiding(t)))
+    }
+
     /// `fail`, followed by what to do about it when the error says.
     pub(crate) fn fail_hinted(&mut self, e: &errs::Error) {
         self.fail(e);
-        if let Some(hint) = e.hint() {
-            let tail = format!(" — {hint}");
+        if let Some(hint) = Hint::of(e) {
+            let tail = self.hint_tail(&hint, &self.lines());
             self.message.edit(|message| format!("{message}{tail}"));
             if let Some((_, said)) = &mut self.live.refused {
-                *said = tail;
+                *said = Some(hint);
             }
         }
     }

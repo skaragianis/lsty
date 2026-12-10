@@ -197,7 +197,7 @@ const PLACES: [(&str, Place); 15] = [
 #[test]
 fn a_press_in_the_field_rests_on_the_nearest_editable_place() {
     for (name, (raw, w, row, col, want)) in PLACES {
-        let mut field = line_field(raw, 0);
+        let mut field = line_field(raw, 0, true);
         field.place(field.place_at(w, row, col));
         assert_eq!(field.chars(field.cursor()), want, "{name}");
     }

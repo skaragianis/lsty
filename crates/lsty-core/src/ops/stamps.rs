@@ -48,9 +48,7 @@ impl Tx {
         {
             return Err(stamped(&self.snap, id, &handle, &hint));
         }
-        if let Some(old_id) = self.snap.id_of(task)
-            && cur.tags().id != Some(old_id)
-        {
+        if self.id_fixed(task, cur) {
             let said = (": an id is never changed", String::new());
             return Err(self.refused(task, handle, said));
         }
@@ -64,6 +62,14 @@ impl Tx {
 }
 
 impl Tx {
+    /// Whether `cur` changes the id of `task`, which only a twin may.
+    fn id_fixed(&self, task: &Task, cur: &Line) -> bool {
+        self.snap
+            .id_of(task)
+            .is_some_and(|id| cur.tags().id != Some(id))
+            && !self.twinned(task)
+    }
+
     /// The refusal of `task`, which `said` follows the name of.
     fn refused(
         &self,

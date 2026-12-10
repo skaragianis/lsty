@@ -313,18 +313,48 @@ type Counted = (&'static str, &'static str, &'static str);
 
 /// The list, the keys and the message they leave, in a narrow window.
 const COUNTED: &[Counted] = &[
+    // a twin's hint names the row it is on, and its step gives that row
+    // a new id, after which the move goes through
+    (
+        "C|x 2026-12-01 A id:k\nx 2026-12-01 B id:k\n",
+        "jx",
+        "id:k is on 2 lines, also on 3 \u{2014} :id 3 gives one a new id",
+    ),
+    (
+        "C|x 2026-12-01 A id:k\nx 2026-12-01 B id:k\n",
+        "jx:id 3<CR>x",
+        "2 reopened as 2",
+    ),
+    // twins no row shows: the hint names what brings them into view
+    (
+        "x 2026-12-01 A id:k\nx 2026-12-01 B id:k\nC\n",
+        ":set hidden_tasks=later,archive,done<CR>:reopen id:k<CR>",
+        "id:k is on 2 lines, none shown \u{2014} the Done switch in [5] \
+         Filters shows them",
+    ),
+    (
+        "A id:k\nB id:k\nD\n",
+        "/D<CR>:do id:k<CR>",
+        "id:k is on 2 lines, none shown \u{2014} gc shows them",
+    ),
     // a move that would leave a twin names the twin by the row it is on
     (
         "Zed\nBlocker id:b\nAlpha id:b\n",
         ":set auto_archive<CR>:sort alpha<CR>ggjx",
-        "id:b is on 2 lines, also on 1",
+        "id:b is on 2 lines, also on 1 — :id 1 gives one a new id",
+    ),
+    (
+        "Zed\nBlocker id:b\nAlpha id:b\n",
+        ":set auto_archive<CR>:sort alpha<CR>ggjx:id 1<CR>x",
+        "2 done: Blocker; archived to done.txt as 3; \
+         hides at the next key or in 2 seconds",
     ),
     // a line no row shows, in a message about its id, is named by its
     // line, not by that id
     (
         "Alpha id:b\nBlocker id:b\nOther\n",
         ":set auto_archive<CR>/Alpha<CR>x",
-        "id:b is on 2 lines, also on line 2",
+        "id:b is on 2 lines, also on line 2 — :id 1 gives one a new id",
     ),
     (
         "Buy\nCall id:c1\n",
@@ -336,7 +366,7 @@ const COUNTED: &[Counted] = &[
         "/B<CR>:tag id:a id:z<CR>",
         "line 1 already has id:a \u{2014} a task has one id",
     ),
-    // a bulk archive leaves a twin; one that names the twin refuses
+    // a bulk archive leaves a twin; one that names only the twin refuses
     (
         "x 2026-12-01 B id:k\nB id:k\nx 2026-12-01 C\n",
         ":archive<CR>",
@@ -346,7 +376,13 @@ const COUNTED: &[Counted] = &[
     (
         "x 2026-12-01 B id:k\nB id:k\nx 2026-12-01 C\n",
         "Vjj:archive<CR>",
-        "id:k is on 2 lines, also on 2",
+        "archived 1 task to done.txt; id:k is on 2 lines; left in todo.txt; \
+         1 task not done; hides at the next key or in 2 seconds",
+    ),
+    (
+        "x 2026-12-01 B id:k\nB id:k\nx 2026-12-01 C\n",
+        "V:archive<CR>",
+        "id:k is on 2 lines, also on 2 — :id 2 gives one a new id",
     ),
     ("A\nB\n", "Vjgt+x<CR>", "2 tasks changed"),
     (

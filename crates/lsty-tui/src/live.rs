@@ -21,6 +21,7 @@ use crate::{
     actions::places,
     counts::ids_of,
     deps::Now,
+    hint::Hint,
     model::{Lost, Model},
     motion::View,
     msg::{Cmd, Msg},
@@ -143,7 +144,7 @@ pub(crate) struct Live {
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
     /// The message of that refusal, to name by places once they are shown,
     /// and what follows it on the status line.
-    pub(crate) refused: Option<(errs::Msg, String)>,
+    pub(crate) refused: Option<(errs::Msg, Option<Hint>)>,
     /// The messages of a write that changed nothing, and the count of the
     /// message that said them: the tasks they name keep their places until
     /// the rows kept in sight go.

@@ -25,7 +25,7 @@ const TITLES: [&str; PANELS] = ["[3]─Projects", "[4]─Contexts", "[5]─Filte
 const TOGGLE_ON: &str = "[x] ";
 const TOGGLE_OFF: &str = "[ ] ";
 /// The switches at the top of the Filters panel, in order.
-const TOGGLES: [(Hidden, &str); 4] = [
+pub(crate) const TOGGLES: [(Hidden, &str); 4] = [
     (Hidden::Done, "Done"),
     (Hidden::Later, "Later"),
     (Hidden::Blocked, "Blocked"),

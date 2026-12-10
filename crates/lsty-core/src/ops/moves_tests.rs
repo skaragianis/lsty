@@ -281,11 +281,53 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "named: a task whose id a line that stays has refuses all",
+        name: "named: a twin is left and the others move",
         todo: "x 2026-09-28 B id:k\nB id:k\nx 2026-09-27 C\n",
         op: Op::ArchiveNamed,
         refs: "1,3",
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 2", "")),
+        want_todo: "x 2026-09-28 B id:k\nB id:k\n\n",
+        want_done: Some("x 2026-09-27 C\n"),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "id:k is on 2 lines; left in todo.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "named: a done twin whose twin is not named is left",
+        todo: "x 2026-09-28 B id:k\nx 2026-09-28 B id:k\nx 2026-09-27 C\n",
+        op: Op::ArchiveNamed,
+        refs: "1,3",
+        want_todo: "x 2026-09-28 B id:k\nx 2026-09-28 B id:k\n\n",
+        want_done: Some("x 2026-09-27 C\n"),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "id:k is on 2 lines; left in todo.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "named: only a twin is refused",
+        todo: "x 2026-09-28 B id:k\nB id:k\nx 2026-09-27 C\n",
+        op: Op::ArchiveNamed,
+        refs: "1",
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on 2",
+            TWIN_HINT,
+        )),
+        ..BASE
+    },
+    Case {
+        name: "named: the hint quotes the line for the shell",
+        todo: "x 2026-09-28 B it's id:k\nA id:k\n",
+        op: Op::ArchiveNamed,
+        refs: "1",
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on 2",
+            "use lsty id 1 --expect 'B it'\\''s' to give one a new id",
+        )),
         ..BASE
     },
     Case {
@@ -294,7 +336,11 @@ const ARCHIVE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\n"),
         op: Op::ArchiveNamed,
         refs: "1",
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 2", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on 2",
+            TWIN_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -303,7 +349,11 @@ const ARCHIVE_ROWS: &[Case] = &[
         done: Some("x 2026-09-27 B id:k\n"),
         op: Op::ArchiveNamed,
         refs: "1,3",
-        err: Some((Code::Ambiguous, "id:j is on 2 lines, also on 2", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:j is on 2 lines, also on 2",
+            "use lsty id 1 --expect 'J' to give one a new id",
+        )),
         ..BASE
     },
     Case {
@@ -436,13 +486,21 @@ fn archive_with_nothing_to_do_writes_nothing() {
     assert_eq!(out.messages(), said(&["nothing to archive"]));
 }
 
+const TWIN_HINT: &str = "use lsty id 1 --expect 'B' to give one a new id";
+const TWIN_DONE_HINT: &str =
+    "use lsty id done:1 --expect 'B' to give one a new id";
+
 const DO_ROWS: &[Case] = &[
     Case {
         name: "auto-archive refuses to leave a line with the id behind",
         todo: "B id:k\nB id:k\n",
         op: Op::Do(Toggle::Config),
         auto: true,
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 2", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on 2",
+            TWIN_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -452,7 +510,11 @@ const DO_ROWS: &[Case] = &[
         op: Op::Do(Toggle::Config),
         refs: "2",
         auto: true,
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 1", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on 1",
+            TWIN_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -462,7 +524,11 @@ const DO_ROWS: &[Case] = &[
         op: Op::Do(Toggle::Config),
         refs: "2",
         auto: true,
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on 1", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on 1",
+            TWIN_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -618,7 +684,11 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "done:1",
         op: Op::Restore(false),
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:2",
+            TWIN_DONE_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -627,7 +697,11 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "done:2",
         op: Op::Reopen,
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:1", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:1",
+            TWIN_DONE_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -636,7 +710,11 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "done:2",
         op: Op::Restore(false),
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:1", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:1",
+            TWIN_DONE_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -645,7 +723,11 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "done:1",
         op: Op::Reopen,
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:2",
+            TWIN_DONE_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -654,7 +736,11 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "2",
         op: Op::Reopen,
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:2",
+            TWIN_DONE_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -678,7 +764,11 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "2",
         op: Op::Reopen,
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:2",
+            TWIN_DONE_HINT,
+        )),
         ..BASE
     },
     Case {
@@ -857,7 +947,11 @@ const RESTORE_ROWS: &[Case] = &[
         todo: "A\nFix id:k\n",
         done: Some("x 2026-09-28 Fix id:k\nx 2026-09-28 Other id:k\n"),
         refs: "done:1",
-        err: Some((Code::Ambiguous, "id:k is on 2 lines, also on done:2", "")),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:2",
+            "use lsty id done:1 --expect 'Fix' to give one a new id",
+        )),
         op: Op::Restore(false),
         ..BASE
     },

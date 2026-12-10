@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::snapshot::{Snapshot, Task};
 use crate::{
-    errs::{Code, Error, Field, Ref, Result, lossy, lossy_path},
+    errs::{Code, Error, Field, Ref, Result, Source, lossy, lossy_path},
     fsio,
 };
 
@@ -143,6 +143,15 @@ impl Snapshot {
         found.iter().map(|&i| &self.tasks[i])
     }
 
+    /// Whether the id of `task` is on another line of its file: it names
+    /// no single task, so a text edit may change it.
+    pub fn twinned(&self, task: &Task) -> bool {
+        self.id_of(task).is_some_and(|id| {
+            let twins = self.tasks_with_id(id);
+            twins.filter(|t| t.source() == task.source()).count() > 1
+        })
+    }
+
     /// The task that carries `id`. An id on one line of each file gives
     /// the todo file's task; an id on several lines of a file is
     /// `ambiguous`; an id on no line is `no_task`.
@@ -173,19 +182,43 @@ impl Snapshot {
                 id: Some(text.clone()),
             })
             .collect();
-        ambiguous(id, refs)
+        ambiguous(self, id, refs)
     }
 }
 
 /// The `ambiguous` error for an id on the lines `refs`.
-pub(crate) fn ambiguous(id: &[u8], refs: Vec<Ref>) -> Error {
+pub(crate) fn ambiguous(snap: &Snapshot, id: &[u8], refs: Vec<Ref>) -> Error {
     let text = lossy(id);
-    Error::new(
-        Code::Ambiguous,
-        format!("id:{text} is on {} lines", refs.len()),
-    )
-    .with_field("id", Field::Str(text))
-    .with_field("refs", Field::Refs(refs))
+    let message = format!("id:{text} is on {} lines", refs.len());
+    twin_error(snap, Error::new(Code::Ambiguous, message), text, refs)
+}
+
+/// `error` for the twins `refs` of the id `text`, with their fields and
+/// the way out: `lsty id` gives one of them a new id.
+pub(crate) fn twin_error(
+    snap: &Snapshot,
+    error: Error,
+    text: String,
+    refs: Vec<Ref>,
+) -> Error {
+    let first = refs
+        .iter()
+        .find(|r| r.source == Source::Todo)
+        .or_else(|| refs.first());
+    let named = first.and_then(|r| Some((r, snap.at(r.source, r.nr)?)));
+    let error = match named {
+        Some((r, task)) => {
+            let at = r.source.pick(r.nr.to_string(), format!("done:{}", r.nr));
+            let expect = lossy(&snap.line(task).text()).replace('\'', "'\\''");
+            error.with_hint(format!(
+                "use lsty id {at} --expect '{expect}' to give one a new id"
+            ))
+        }
+        None => error,
+    };
+    error
+        .with_field("id", Field::Str(text))
+        .with_field("refs", Field::Refs(refs))
 }
 
 pub(crate) fn no_task(id: &[u8]) -> Error {
