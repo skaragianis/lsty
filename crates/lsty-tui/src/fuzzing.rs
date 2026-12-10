@@ -399,8 +399,6 @@ impl Side {
         let asked = asked(&self.model, key);
         let writes = asked.is_some_and(|(a, _)| self.commits(a));
         let aim = asked.map(|(a, _)| self.model.aimed(a));
-        let moves =
-            matches!(aim, Some(Action::MoveTaskDown | Action::MoveTaskUp));
         let (colon, ranged) = (self.on_colon(), self.ranged().is_some());
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let before = self.kept();
@@ -429,6 +427,7 @@ impl Side {
             rows: &rows,
             seen: &seen,
             aim,
+            runs,
             colon,
             ranged,
             selected: self.model.visual.is_some(),
@@ -440,8 +439,9 @@ impl Side {
         self.name_finished(&mut press.said, &now, &name);
         let written = self.named(&press, &before.0);
         let seen = self.finished(&press, &before.0);
-        self.told(&press, &now, runs);
+        self.told(&press, &now);
         archived_as(&now, &press, &seen);
+        let moves = press.moves();
         let kept = || kept_lines(&before.0, &wrote, &seen, &written, !moves);
         assert!(press.history() || kept(), "wrote on lines not seen: {name}");
         match asked {
@@ -462,15 +462,15 @@ impl Side {
             clip_held(take(&mut self.clip), &press, files, &self.board);
     }
 
-    /// The message of `press` holds of its files before and after it, of
-    /// the rows shown `now` and of the command it `runs`, and its step
-    /// follows the undo and redo stacks.
-    fn told(&mut self, press: &Press<'_>, now: &Rows, runs: Option<Command>) {
+    /// The message of `press` holds of its files before and after it and
+    /// of the rows shown `now`, and its step follows the undo and redo
+    /// stacks.
+    fn told(&mut self, press: &Press<'_>, now: &Rows) {
         echoes_held(press, now);
         // a twin's switch is read off the switches alone: no filter asks
         assert!(self.model.scope().asked.is_empty(), "asked: {}", press.name);
         twins::held(press, now, self.model.shows);
-        claims::counts_held(press, runs, &self.board);
+        claims::counts_held(press, &self.board);
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
         self.steps
@@ -1049,6 +1049,8 @@ struct Press<'a> {
     seen: &'a [(usize, usize)],
     /// What the key does; for `.`, what it repeats.
     aim: Option<Action>,
+    /// The command the key runs, if it runs one.
+    runs: Option<Command>,
     /// Whether the key was typed into the `:` line.
     colon: bool,
     /// Whether the `:` line the key ran held the range of the selection.
@@ -1069,6 +1071,11 @@ impl Press<'_> {
     /// Whether the key is an undo or a redo.
     const fn history(&self) -> bool {
         matches!(self.aim, Some(Action::Undo | Action::Redo))
+    }
+
+    /// Whether the key moves a task up or down its file.
+    const fn moves(&self) -> bool {
+        matches!(self.aim, Some(Action::MoveTaskDown | Action::MoveTaskUp))
     }
 }
 

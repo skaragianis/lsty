@@ -36,6 +36,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         rows: seen,
         seen,
         aim: None,
+        runs: None,
         colon: false,
         ranged: false,
         selected: false,
@@ -878,7 +879,8 @@ fn counts_say_their_lines(files: &Files) {
         let [before, mut after] = todo.map(|t| [t.to_vec(), files[1].clone()]);
         after[1].extend_from_slice(archive);
         press.files = [&before, &after];
-        let held = || counts_held(&press, Some(runs), &board);
+        press.runs = Some(runs);
+        let held = || counts_held(&press, &board);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     let count = |said, todo, seen| count_in(said, todo, seen, b"");
@@ -1122,7 +1124,7 @@ fn a_prompt_a_move_and_a_yank_count_what_they_did() {
             press.said = Message::of(said);
             let after = [after.to_vec(), Vec::new()];
             press.files = [&before, &after];
-            let held = || counts_held(&press, None, board);
+            let held = || counts_held(&press, board);
             let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
             assert_eq!(held, holds, "{said} on {after:?}");
         }
@@ -1133,5 +1135,5 @@ fn a_prompt_a_move_and_a_yank_count_what_they_did() {
     press.aim = Some(Action::Undo);
     let pasted = [b"A\nB\nA B".to_vec(), Vec::new()];
     press.files = [&pasted, &before];
-    counts_held(&press, None, &board);
+    counts_held(&press, &board);
 }
