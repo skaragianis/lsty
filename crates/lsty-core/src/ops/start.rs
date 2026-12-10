@@ -1,9 +1,7 @@
 //! `start`: mark tasks as underway.
 
 use super::{
-    claim::{
-        ClaimMode, check_task_claim, claim_phrase, held_by_other, holder_name,
-    },
+    claim::{ClaimMode, check_task_claim, claim_phrase, held_by_other},
     env::Env,
     lifecycle::{BLOCKED_HINT, ClaimOpts, refuse_blocked, with_claim},
     refs::Target,
@@ -74,12 +72,12 @@ fn restart_task(
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
     let snap = tx.snapshot();
-    if !held_by_other(snap, &env.actor, task) {
+    let Some(holder) = held_by_other(snap, &env.actor, task) else {
         tx.pass(id, Pass::Underway, "");
         return Ok(());
-    }
+    };
+    let holder = holder.to_vec();
     check_task_claim(snap, &env.actor, task, &name.typed, opts)?;
-    let holder = holder_name(snap, task).to_vec();
     let claimed = with_claim(line, env);
     tx.set(id, claimed.raw(), Path::Action);
     let phrase = claim_phrase(env.actor.is_human(), ClaimMode::Ends);

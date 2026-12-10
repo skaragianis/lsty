@@ -6,14 +6,14 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    claim::{held_by_other, holder_name},
-    env::Env,
-    staged::{LineRef, Path},
+    claim::other_holder,
+    env::{Actor, Env},
+    staged::{LineRef, Path, Row},
     tokens::is_claim_tag,
     tx::Tx,
 };
 use crate::{
-    errs::{Msg, Name, Note, Nr, Phrase, Source},
+    errs::{Msg, Name, Nr, Source},
     list::{Snapshot, State, Task},
     query::contains,
     todotxt::{Line, Stamp, TokenView, anchored},
@@ -88,13 +88,18 @@ impl Tx {
     }
 
     /// Takes the claim off every task of the todo file that the write
-    /// leaves started and blocked when it was not both before, and says
-    /// `2 stopped: waits for 1`. A task that was both when read, by an
+    /// leaves started and blocked when it was not both before, and gives
+    /// the clause of each stop: `2 stopped: waits for 1`, with whose claim
+    /// its line held when read. A task that was both when read, by an
     /// outside edit, stays as it is.
-    pub(super) fn stop_blocked(&mut self, env: &Env<'_>) {
+    pub(super) fn stop_blocked(
+        &mut self,
+        env: &Env<'_>,
+    ) -> Vec<(LineRef, Msg)> {
         let after = self.snapshot_after(env);
         let today = env.clock.today_stamp();
         let order = self.todo.order().to_vec();
+        let mut stops = Vec::new();
         for task in after.in_source(Source::Todo) {
             if task.state() != State::Doing || !task.blocked() {
                 continue;
@@ -108,16 +113,36 @@ impl Tx {
             let at = self.todo.line_ref(index);
             let name = self.name_written(&after, task);
             self.restate(&name, &line, &stopped);
-            let holder = held_by_other(&after, &env.actor, task)
-                .then(|| holder_name(&after, task));
             let said = self.stop_clause(&after, task, &name);
+            let said = self.with_holder(said, index, &env.actor);
             if let Some(row) = self.todo.rows_mut().get_mut(index) {
                 row.raw = stopped.shared();
             }
             if !self.primary.iter().any(|p| p.line == at) {
                 self.side.push(at);
             }
-            self.say_stopped(said, &name, holder);
+            stops.push((at, said));
+        }
+        stops
+    }
+
+    /// The clause that says the stop of `task`, named `name`.
+    fn stop_clause(&self, after: &Snapshot, task: &Task, name: &Name) -> Msg {
+        let waits =
+            after.blockers_of(task).map(|b| self.name_written(after, b));
+        name.clone().then(" stopped: waits for ").and_list(waits)
+    }
+
+    /// `said`, with whose claim the line of row `index` held when read,
+    /// when it is not the actor's.
+    fn with_holder(&self, said: Msg, index: usize, actor: &Actor) -> Msg {
+        let was = self.todo.rows().get(index).and_then(Row::was);
+        let read = was.and_then(|id| self.line(id));
+        match read.and_then(|l| other_holder(l, actor)) {
+            Some(holder) => {
+                said.then(" (was claimed by ").then(holder).then(")")
+            }
+            None => said,
         }
     }
 
@@ -143,42 +168,6 @@ impl Tx {
         for m in self.messages.iter_mut().filter(|m| **m == echo) {
             *m = fixed.clone();
         }
-    }
-
-    /// The clause that says the stop of `task`, named `name`.
-    fn stop_clause(&self, after: &Snapshot, task: &Task, name: &Name) -> Msg {
-        let waits =
-            after.blockers_of(task).map(|b| self.name_written(after, b));
-        name.clone().then(" stopped: waits for ").and_list(waits)
-    }
-
-    /// Adds the clause of a stop of the task `name` as a note, saying whose
-    /// claim it was when `holder` has it, in the place of the note of that
-    /// claim, when the write said one. A task stopped is back to no claim,
-    /// and its reopen says no more of it.
-    fn say_stopped(&mut self, said: Msg, name: &Name, holder: Option<&[u8]>) {
-        for m in &mut self.messages {
-            if let Some(reopened) = m.unback(name) {
-                *m = reopened;
-            }
-        }
-        let Some(holder) = holder else {
-            return self.note(Msg::stopped(said));
-        };
-        let said = said.then(" (was claimed by ").then(holder).then(")");
-        let said = Msg::stopped(said);
-        let at = self.messages.iter().position(|m| {
-            let Some(Note::Claim { name: n, how, .. }) = m.note() else {
-                return false;
-            };
-            *how == Phrase::Is && n == name
-        });
-        let Some(at) = at else {
-            return self.note(said);
-        };
-        let theirs = std::mem::replace(&mut self.messages[at], said.clone());
-        self.notes.retain(|n| *n != theirs);
-        self.notes.push(said);
     }
 
     /// Takes the `dep:` tokens of `lost` ids out of row `index`. Gives

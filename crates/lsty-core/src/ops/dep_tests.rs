@@ -607,6 +607,24 @@ const CLAIM_ROWS: &[Case] = &[
         )],
     },
     Case {
+        name: "a replace that stops its task names the claim it held",
+        todo: "A id:a\nB started:2026-09-29T0800Z owner:agent2\n",
+        done: None,
+        steps: &[step(
+            Call::Replace(
+                "2",
+                "B dep:a started:2026-09-29T0900Z owner:agent3",
+            ),
+            said_ok(
+                "A id:a\nB dep:a\n",
+                &[
+                    "2 B dep:a",
+                    "2 stopped: waits for 1 (was claimed by agent2)",
+                ],
+            ),
+        )],
+    },
+    Case {
         name: "agent del of a claimed task",
         todo: HELD2,
         done: None,
