@@ -39,6 +39,9 @@ pub(crate) struct Sticky {
     /// the first and last bound where the cursor keeps the others. It
     /// starts again at the first pin after none is left.
     span: BTreeSet<Place>,
+    /// The line the rows listed again put the cursor on from the span,
+    /// which counts as on it until the cursor leaves it.
+    landed: Option<Place>,
 }
 
 impl Sticky {
@@ -278,6 +281,31 @@ impl Model {
         })
     }
 
+    /// Runs `list`, which lists the rows again and puts the cursor on one:
+    /// a cursor on the span counts as on it where it lands, so that only a
+    /// move of the person's own takes it off.
+    pub(crate) fn keeping_span<T>(
+        &mut self,
+        list: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let on = self.in_span();
+        let listed = list(self);
+        self.sticky.landed = self.cursor_place().filter(|_| on);
+        listed
+    }
+
+    /// Whether the cursor is on a row of the span, between two of them or
+    /// where a listing put it from them.
+    fn in_span(&self) -> bool {
+        let span = self.sticky.span.iter().filter_map(|&at| self.row_at(at));
+        let (lo, hi) =
+            span.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i)));
+        (lo..=hi).contains(&self.cursor)
+            || self
+                .cursor_place()
+                .is_some_and(|at| self.sticky.landed == Some(at))
+    }
+
     /// Whether keys, a selection, a field or a prompt are under way from the
     /// row under the cursor.
     fn goes_on_from_cursor(&self) -> bool {
@@ -320,11 +348,12 @@ impl Model {
         let place = self.drawn_cursor();
         let view = self.view_offset();
         let [going_on, visual, press] = self.under_way();
-        let span = self.sticky.span.iter().filter_map(|&at| self.row_at(at));
-        let (lo, hi) =
-            span.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i)));
-        if !(lo..=hi).contains(&self.cursor) {
+        if !self.in_span() {
             self.sticky.pinned.clear();
+            self.sticky.span.clear();
+        }
+        if self.sticky.landed != self.cursor_place() {
+            self.sticky.landed = None;
         }
         let keep = [keep, going_on, visual, press];
         let top = self.rows.get(self.top).map(Row::place);
