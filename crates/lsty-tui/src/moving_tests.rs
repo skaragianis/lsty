@@ -294,7 +294,7 @@ const OTHER_FILE: &str = "A\nB\nx 2026-09-29 C\nOther\n";
 const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
 
 /// The rows of the archived tasks that come back still done.
-const RESTORES: [(&str, &str, &str); 11] = [
+const RESTORES: [(&str, &str, &str); 15] = [
     (
         ":restore done:1 done:2 done:3<CR>j:replace 5 Pay<CR>k",
         "A|B|x 2026-09-28 x Fix*|Open|x 2026-09-28 Pay*",
@@ -346,6 +346,31 @@ const RESTORES: [(&str, &str, &str); 11] = [
          :set hidden_tasks=done,later,archive<CR>",
         "A|B|x 2026-09-28 x Fix*",
         BACK_FILE,
+    ),
+    // A pinned row taken out from under the cursor leaves it among the
+    // others, which stay.
+    (
+        ":restore done:1 done:2 done:3<CR>dd<Esc>j",
+        "A|B|Open|x 2026-09-28 x Pay*",
+        "A\nB\nx 2026-09-29 C\n\nOpen\nx 2026-09-28 x Pay\n",
+    ),
+    // So does a sort that puts the row under it apart from them.
+    (
+        ":restore done:1 done:2 done:3<CR>j:sort alpha<CR>j",
+        "A|B|Open|x 2026-09-28 x Fix*|x 2026-09-28 x Pay*",
+        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nOpen\nx 2026-09-28 x Pay\n",
+    ),
+    // Until the cursor leaves that row: a step off them, or back to it,
+    // hides them.
+    (
+        ":restore done:1 done:2 done:3<CR>j:sort alpha<CR>k",
+        "A|B|Open",
+        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nOpen\nx 2026-09-28 x Pay\n",
+    ),
+    (
+        ":restore done:1 done:2 done:3<CR>j:sort alpha<CR>jk",
+        "A|B|Open",
+        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nOpen\nx 2026-09-28 x Pay\n",
     ),
 ];
 
@@ -696,29 +721,30 @@ fn an_outside_change_keeps_the_task_sticky_with_its_new_text() {
     assert_eq!(rows_of(&model), ["x 2026-09-29 A2*", "B"]);
 }
 
-/// How an outside change reaches the list: a reload of the watch, or the
-/// minute's tick, which derives the list again and then reads the files.
+/// A step after the keys: a write that finishes the tasks named, read on
+/// a reload of the watch or on the minute's tick (which derives the list
+/// again and then reads the files); a reload of a write of this text; or
+/// keys pressed.
 #[derive(Clone, Copy)]
-enum Via {
-    Reload,
-    Minute,
+enum Step {
+    Reload(&'static str),
+    Minute(&'static str),
+    Write(&'static str),
+    Keys(&'static str),
 }
 
-/// The keys, the steps (which tasks the files finish, how that arrives),
-/// and then the rows, whether a selection is left, the cursor row.
-type Case = (
-    &'static str,
-    &'static [(&'static str, Via)],
-    &'static str,
-    bool,
-    usize,
-);
+/// The keys, the steps, and then the rows, whether a selection is left,
+/// the cursor row.
+type Case = (&'static str, &'static [Step], &'static str, bool, usize);
 
-fn land(model: &mut Model, via: Via) {
-    let msg = match via {
-        Via::Reload => Msg::Reload,
-        Via::Minute => Msg::Minute,
+fn land(model: &mut Model, dir: &Path, step: Step) {
+    let (msg, text) = match step {
+        Step::Reload(ids) => (Msg::Reload, finished(ids)),
+        Step::Minute(ids) => (Msg::Minute, finished(ids)),
+        Step::Write(text) => (Msg::Reload, text.to_owned()),
+        Step::Keys(typed) => return drop(keys(model, typed)),
     };
+    fs::write(dir.join("todo.txt"), text).unwrap_or_else(|e| panic!("{e}"));
     let read = load_of(model.update(msg)).read();
     model.update(read);
 }
@@ -734,40 +760,61 @@ fn finished(ids: &str) -> String {
         .collect()
 }
 
+// The restored rows without one of them.
+const NO_FIX: Step = Step::Write("A\nB\nC\nD\nE\nOpen\nx 2026-09-28 x Pay\n");
+const NO_PAY: Step = Step::Write("A\nB\nC\nD\nE\nx 2026-09-28 x Fix\nOpen\n");
+const RESTORE: &str = ":restore done:1 done:2 done:3<CR>";
+
 // 34a.24: an outside change hides at once what the view does not match,
 // whatever is under way, however it arrives and however many times: not
 // one row an outside change takes out of the view is sticky, a selection
 // end and the cursor's row included.
 #[test]
 fn an_outside_change_is_never_sticky() {
-    use Via::{Minute as M, Reload as R};
-    let table: [Case; 12] = [
-        ("j", &[("B", R)], "A|C|D|E", false, 1),
-        ("jvj", &[("BC", R)], "A|D|E", false, 1),
-        ("jvj", &[("BC", M)], "A|D|E", false, 1),
+    use Step::{Keys as K, Minute as M, Reload as R};
+    let table: [Case; 14] = [
+        ("j", &[R("B")], "A|C|D|E", false, 1),
+        ("jvj", &[R("BC")], "A|D|E", false, 1),
+        ("jvj", &[M("BC")], "A|D|E", false, 1),
         // Two readings apart, with a minute between them.
-        ("jvj", &[("B", R), ("B", M), ("BC", R)], "A|D|E", false, 1),
-        ("jvj", &[("B", R), ("B", M), ("BC", M)], "A|D|E", false, 1),
+        ("jvj", &[R("B"), M("B"), R("BC")], "A|D|E", false, 1),
+        ("jvj", &[R("B"), M("B"), M("BC")], "A|D|E", false, 1),
         // One end of the selection, its middle.
-        ("jvj", &[("C", M)], "A|B|D|E", true, 1),
-        ("jvj", &[("B", M)], "A|C|D|E", true, 1),
-        ("vjj", &[("B", M)], "A|C|D|E", true, 1),
+        ("jvj", &[M("C")], "A|B|D|E", true, 1),
+        ("jvj", &[M("B")], "A|C|D|E", true, 1),
+        ("vjj", &[M("B")], "A|C|D|E", true, 1),
         // Keys under way, a count.
-        ("jd", &[("B", M)], "A|C|D|E", false, 1),
-        ("j3", &[("B", M)], "A|C|D|E", false, 1),
+        ("jd", &[M("B")], "A|C|D|E", false, 1),
+        ("j3", &[M("B")], "A|C|D|E", false, 1),
         // A prompt open, a command line open over the selection.
-        ("jgt", &[("B", M)], "A|C|D|E", false, 1),
-        ("jvj:", &[("BC", M)], "A|D|E", false, 1),
+        ("jgt", &[M("B")], "A|C|D|E", false, 1),
+        ("jvj:", &[M("BC")], "A|D|E", false, 1),
+        // A pinned row it takes away from under the cursor leaves the
+        // cursor among the pinned rows: the other stays.
+        (
+            RESTORE,
+            &[NO_FIX, K("<Esc>")],
+            "A|B|C|D|E|Open|x 2026-09-28 x Pay*",
+            false,
+            5,
+        ),
+        (
+            RESTORE,
+            &[K("jj"), NO_PAY, K("<Esc>")],
+            "A|B|C|D|E|x 2026-09-28 x Fix*|Open",
+            false,
+            6,
+        ),
     ];
     for (typed, steps, rows, selecting, cursor) in table {
         let dir = workdir("A\nB\nC\nD\nE\n");
+        fs::write(dir.path().join("done.txt"), RESTORED)
+            .unwrap_or_else(|e| panic!("{e}"));
         let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
         let mut model = model_of(dir.path(), config(&hidden));
         keys(&mut model, typed);
-        for (ids, via) in steps {
-            fs::write(dir.path().join("todo.txt"), finished(ids))
-                .unwrap_or_else(|e| panic!("{e}"));
-            land(&mut model, *via);
+        for step in steps {
+            land(&mut model, dir.path(), *step);
         }
         let name = format!("{typed} {}", steps.len());
         assert_eq!(rows_of(&model).join("|"), rows, "{name}");

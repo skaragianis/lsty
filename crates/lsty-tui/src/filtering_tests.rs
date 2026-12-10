@@ -1046,6 +1046,19 @@ fn a_motion_before_the_refilter_lands_where_it_means() {
         let (_dir, model) = across_a_refilter(to, key, "");
         assert_eq!(cursor_text(&model), want, "{to} {key}");
     }
+    // A pinned row the cursor left before the step's timer leaves at the
+    // next key: the rows the timer lists do not count as among it.
+    let (dir, mut model) = hiding_at(BY_GONE);
+    std::fs::write(dir.path().join("done.txt"), "x 2026-09-28 x Fix\n")
+        .unwrap();
+    reload(&mut model);
+    settled(&mut model, ":restore done:1<CR>");
+    let timer = click_keep(&mut model);
+    keys(&mut model, "k");
+    model.update(timer);
+    assert_eq!(nrs(&model), [1, 2, 3, 4, 5, 6, 7, 8]);
+    keys(&mut model, "j");
+    assert_eq!(nrs(&model), [1, 2, 3, 4, 5, 6, 7]);
 }
 
 const EVE: &str =

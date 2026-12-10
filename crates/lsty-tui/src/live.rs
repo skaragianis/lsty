@@ -333,8 +333,9 @@ impl Model {
 
     /// Makes `snap` the state shown. After a write the cursor stays on its
     /// task. After an outside edit it stays on a line that did not change
-    /// and is still shown, and otherwise on its screen row. A step of the
-    /// panels that is owed lists first, with its own holds.
+    /// and is still shown, and otherwise on its screen row; either way a
+    /// cursor among the pinned rows stays among them. A step of the panels
+    /// that is owed lists first, with its own holds.
     /// Tells whether the write chose the row the cursor went to.
     pub(crate) fn install(
         &mut self,
@@ -343,6 +344,16 @@ impl Model {
         wrote: Option<&Wrote<'_>>,
     ) -> bool {
         self.flush_refilter();
+        self.keeping_span(|m| m.list_reading(snap, clock, wrote))
+    }
+
+    /// `install` once a step owed is listed.
+    fn list_reading(
+        &mut self,
+        snap: Snapshot,
+        clock: Clock,
+        wrote: Option<&Wrote<'_>>,
+    ) -> bool {
         let place = self.cursor_place();
         let offset = self.view_offset();
         let ends = self.selection_ends();
