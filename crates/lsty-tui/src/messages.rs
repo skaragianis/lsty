@@ -77,14 +77,20 @@ pub(crate) fn name_of(line: &Line) -> String {
 
 /// The refusal of the one archived task named `name`.
 pub(crate) fn archived_task(name: &str) -> String {
-    format!("{name} is archived — x reopens it")
+    format!("{name}{ARCHIVED_TASK}")
 }
+
+/// The words after the task [`archived_task`] names.
+pub(crate) const ARCHIVED_TASK: &str = " is archived — x reopens it";
 
 /// The refusal of `t`, `T`, `<C-a>` and `<C-x>` on the one done task named
 /// `name`, won't do or not.
 pub(crate) fn closed_task(name: &str) -> String {
-    format!("{name} is done — x reopens it")
+    format!("{name}{CLOSED_TASK}")
 }
+
+/// The words after the task [`closed_task`] names.
+pub(crate) const CLOSED_TASK: &str = " is done — x reopens it";
 
 /// The refusal of `x` or `dd` over done tasks, at `places`, that reopening
 /// would leave empty: `alone` when the press covers no other task, else
@@ -108,8 +114,12 @@ pub(crate) const PUT_BACK: &str = "put back as it was";
 /// The refusal of a new task that waits for the archived task named
 /// `name`, which has no id.
 pub(crate) fn archived_no_id(name: &str) -> String {
-    format!("{name} is archived and has no id — x reopens it first")
+    format!("{name}{ARCHIVED_NO_ID}")
 }
+
+/// The words after the task [`archived_no_id`] names.
+pub(crate) const ARCHIVED_NO_ID: &str =
+    " is archived and has no id — x reopens it first";
 
 /// What the status line says after the human's own action made a task
 /// stop matching the view.

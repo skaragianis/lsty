@@ -20,6 +20,13 @@ fn waits_for(files: &Files, at: Spot, id: Option<&str>) -> bool {
     id.is_some_and(|id| line.tags().deps.contains(&id.as_bytes()))
 }
 
+/// Whether the line `at` of `files` waits for the task of one of the
+/// lines `of`.
+pub(super) fn waits_on_one(files: &Files, at: Spot, of: &[Spot]) -> bool {
+    of.iter()
+        .any(|&b| waits_for(files, at, id_at(files, b).as_deref()))
+}
+
 /// The lines that carry `id:` `id` in the file a `dep:` on it names:
 /// todo.txt when one of its lines does, else done.txt.
 pub(super) fn holders(files: &Files, id: &[u8]) -> Vec<Spot> {
@@ -322,7 +329,8 @@ fn id_links(files: &Files) -> Vec<IdLink> {
 
 /// Each link the key brought in that closes a loop is on a path a Loop
 /// clause says (`paths`, their lines), its two lines one after the other,
-/// and that path is a shortest loop through the link.
+/// and that path is a shortest loop through the link. `brought_in` holds
+/// the paths said to the links.
 /// A link is from a line with an `id:` to the first line of its `dep:`;
 /// it is brought in when:
 /// - both lines are open, the first of todo.txt, a path of open
@@ -342,10 +350,13 @@ pub(super) fn loops_said(press: &Press<'_>, paths: &[Vec<Spot>]) {
     let was_open = |l: &&IdLink| open_link(before, l);
     let had: Vec<_> = links.iter().map(pair).collect();
     let open_had: Vec<_> = links.iter().filter(was_open).map(pair).collect();
+    let mut new = Vec::new();
     for (id, d, from, to) in id_links(after) {
         let Some(to) = to else { continue };
         let held = !holders(before, id.as_bytes()).is_empty();
         let link = (id, d);
+        let maybe = may_be_new(press.files, &link, &open_had);
+        new.extend(maybe.then_some((from, to)));
         let reopened = !open_had.contains(&link) && open_loop(after, from, to);
         let typed =
             held && !had.contains(&link) && reaches(after, to, from, prereqs);
@@ -356,6 +367,31 @@ pub(super) fn loops_said(press: &Press<'_>, paths: &[Vec<Spot>]) {
             press.name
         );
     }
+    brought_in(press, paths, &new);
+}
+
+/// Each path a Loop clause says (`paths`) has a link the key may have
+/// brought in (`new`, as `may_be_new` has it).
+fn brought_in(press: &Press<'_>, paths: &[Vec<Spot>], new: &[(Spot, Spot)]) {
+    for path in paths {
+        let brought = path.windows(2).any(|w| new.contains(&(w[0], w[1])));
+        assert!(brought, "{path:?} brought in no link: {}", press.name);
+    }
+}
+
+/// Whether the key may have brought in `link`: no open line with its
+/// `id:` had an open link by its `dep:` before the key (`open_had`), or
+/// either id has a twin before or after it, as the files tell no line from
+/// its twin across a key.
+fn may_be_new(
+    files: [&Files; 2],
+    link: &(String, String),
+    open_had: &[(String, String)],
+) -> bool {
+    let twinned = |id: &&String| {
+        files.iter().any(|f| holders(f, id.as_bytes()).len() > 1)
+    };
+    !open_had.contains(link) || [&link.0, &link.1].iter().any(twinned)
 }
 
 /// Whether both lines of `link` are open lines of `files`.

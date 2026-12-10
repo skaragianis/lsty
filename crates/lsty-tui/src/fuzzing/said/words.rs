@@ -5,8 +5,8 @@ use lsty_cli::{TAKES_NO_TASKS, UNKNOWN_COMMAND};
 use lsty_core::{
     dates::{ACCEPTED, NOT_A_DATE},
     list::NO_TASK,
-    ops::{DEPENDENT_OF, LIST_CHANGED, NEW_DONE, NOT_RESTORED, Pass},
-    todotxt::Priority,
+    ops::{DEPENDENT_OF, EMPTIED, LIST_CHANGED, NEW_DONE, NOT_RESTORED, Pass},
+    todotxt::{Line, Priority},
 };
 
 use super::Name;
@@ -130,6 +130,12 @@ impl<'a> Words<'a> {
         OF_TASK.contains(&self.whole)
     }
 
+    /// Whether the words after a task are the refusal of a change that
+    /// would leave it with no words.
+    pub(super) fn emptied(&self) -> bool {
+        self.whole == EMPTIED
+    }
+
     /// Whether they are the refusal of a command that takes no selected
     /// tasks, by its one-word name.
     pub(super) fn unselectable(&self) -> bool {
@@ -189,8 +195,10 @@ pub(in crate::fuzzing) enum Echo {
     /// an id), or (`has` false) ` untagged X`: whether it holds the tag;
     /// ` already has X`, ` has no X` (`already`): and did before the key.
     /// The tag of ` untagged X` or ` has no X` is read only for `UNOWNED`'s.
+    /// `key` is the tag's key, empty for a project or a context.
     Tag {
         tag: String,
+        key: String,
         has: bool,
         already: bool,
     },
@@ -252,7 +260,16 @@ impl Echo {
                 // A clause that the line lacks a tag is true of any tag it
                 // lacks: only the one the fuzz takes off is read.
                 let read = has || tag == UNOWNED.1;
-                read.then_some(Self::Tag { tag, has, already })
+                let line = Line::parse(&tag);
+                let key = line.tokens().next().map(|t| t.key);
+                let key = String::from_utf8_lossy(key.unwrap_or_default());
+                let key = key.into_owned();
+                read.then_some(Self::Tag {
+                    tag,
+                    key,
+                    has,
+                    already,
+                })
             })
         };
         underway

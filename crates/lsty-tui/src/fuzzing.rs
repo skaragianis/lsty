@@ -8,6 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 use lsty_cli::inline_command;
 use lsty_core::{
     config::{Config, Hidden},
+    dates::Date,
     errs::Source,
     keys::{Action, Matcher, Mode, Outcome, parse_keys},
     todotxt::{Line, TokenView},
@@ -18,16 +19,20 @@ mod behind;
 mod claims;
 mod colon;
 mod said;
+mod same;
 mod twins;
 mod waits;
 
 use behind::{followed, rewrites, rewriting};
 use claims::{
-    Claim, Clip, Held, Reopen, back_to, claim_cut, clip_held, echoes_held,
-    heads, said_held, said_of_lines, touched,
+    Claim, Clip, Held, Reopen, back_to, clip_held, echoes_held, heads,
+    said_held, said_of_lines, touched,
 };
-use said::{Clause, Kind, Link, Message, Name, Of, Said, Via};
-use waits::{blocked, closes, cycle_in, loop_in, loops_said, waits_on};
+use said::{Clause, Echo, Kind, Link, Message, Name, Of, Said, Via};
+use same::{Same, Written};
+use waits::{
+    blocked, closes, cycle_in, loop_in, loops_said, waits_on, waits_on_one,
+};
 
 pub use crate::field::fuzz::field_property;
 use crate::{
@@ -171,6 +176,15 @@ const UNOWN: u8 = 0xED;
 /// cannot take an `id:` (it would become a done mark), so the message says
 /// `N added: x`, with no id. No seed holds it, so the seeds keep their keys.
 const BARE: u8 = 0xE8;
+
+/// The step byte that presses `go`, which an archived task with no id
+/// refuses. No seed holds it, so the seeds keep their keys.
+const GO: u8 = 0xB8;
+
+/// The step byte that adds a task that is only `dep:b`, which a `dd` of its
+/// prerequisite would leave empty. No seed holds it, so the seeds keep
+/// their keys.
+const DEP_ONLY: u8 = 0xB9;
 
 /// The step byte that puts text of another program on the clipboard: the
 /// next byte picks it from `FOREIGN`. No seed held it, so the seeds keep
@@ -634,15 +648,25 @@ impl Side {
         );
         let at = |n| line_named(n, &now, press.files[1], name);
         let all = said.named(Of::Dependents).chain(said.named(Of::Relinked));
-        let all = all.map(|n| (at(n), Same::Deps));
-        // A dependent stopped, named by its place now, loses its claim.
+        let all = all.map(|n| (at(n), Same::But(b"dep")));
+        // A dependent stopped, named by its place now, loses its claim; a
+        // task the key gave an id (`3 is id:t001`) gains it.
         let cut = said.clauses.iter().filter_map(|c| {
-            let (Some(task), Kind::Waits(_, Link::Stopped(holder))) =
-                (&c.name, &c.kind)
-            else {
+            let same = if let Kind::Waits(_, Link::Stopped(h)) = &c.kind {
+                Same::Cut(h.clone())
+            } else if let Kind::Echo(Echo::Tag {
+                tag,
+                key,
+                has: true,
+                ..
+            }) = &c.kind
+                && key == "id"
+            {
+                Same::Id(tag.clone(), press.today)
+            } else {
                 return None;
             };
-            Some((at(task), Same::Cut(holder.clone())))
+            Some((at(c.name.as_ref()?), same))
         });
         all.chain(cut).collect()
     }
@@ -732,7 +756,8 @@ impl Side {
     /// since`): a key that is no undo or redo and wrote nothing changed
     /// none. A task a clause says the key left as it was is a row the key
     /// acted on, of the list before the key or, for a key that wrote
-    /// nothing, of the list it read and shows now. For a press of a file
+    /// nothing, of the list it read and shows now (see [`acted_on`]). For a
+    /// press of a file
     /// that changed behind the list, the tasks it unblocked or relinked are
     /// rows of the list it left, and the row a task moved or was reopened
     /// from is one of the list before the key.
@@ -784,9 +809,9 @@ impl Side {
             // the key is one of the lines on disk.
             let list = if idle { &now } else { press.was };
             let on = if idle && read { press.seen } else { press.rows };
+            let acted = |at: &Spot| acted_on(&c.kind, before, *at, on);
             assert!(
-                said != Said::Already
-                    || list.get(&n).is_some_and(|at| on.contains(at)),
+                said != Said::Already || list.get(&n).is_some_and(acted),
                 "{n} not acted on: {}",
                 press.name
             );
@@ -1059,7 +1084,7 @@ struct Press<'a> {
     /// names no task.
     selected: bool,
     /// The day the key ran on.
-    today: lsty_core::dates::Date,
+    today: Date,
     name: &'a str,
     /// The files whose lines a message names, before and after the key; the
     /// list shown, on both sides, when it has not read them (the key wrote
@@ -1179,28 +1204,6 @@ fn kept_lines(
         }
     })
 }
-
-/// Whether a written line, now and before, differs only as the press says.
-#[derive(Clone)]
-enum Same {
-    /// Only its `dep:` tags differ: a dependent unblocked or relinked.
-    Deps,
-    /// It is its line before without its claim tags, and its clause names
-    /// the owner of that line (see `claim_cut`): a dependent stopped.
-    Cut(Option<String>),
-}
-
-impl Same {
-    fn holds(&self, now: &[u8], was: &[u8]) -> bool {
-        match self {
-            Self::Deps => but_deps(now) == but_deps(was),
-            Self::Cut(holder) => claim_cut(holder.as_deref(), now, was),
-        }
-    }
-}
-
-/// A line a press says it wrote, with how it may differ.
-type Written = ((usize, usize), Same);
 
 /// The command the words `typed` on the `:` line name: the full name of
 /// the first, by the name of the inline command it runs (`rm` names `del`).
@@ -1485,7 +1488,8 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// count's tasks; `AMID` an edit while a field or prompt is open. `MINUTE`
 /// and `DAY` are the clock moving instead; `CLIP` another program's text
 /// on the clipboard, the next byte picking it; `DUE` and
-/// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` adds `x`.
+/// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` adds `x`, and
+/// `DEP_ONLY` `dep:b`; `GO` presses `go`.
 ///
 /// # Panics
 ///
@@ -1560,6 +1564,8 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
             ("o", "x")
         }
         HIDE => (":", "set hidden_tasks=later,blocked"),
+        GO => ("go", ""),
+        DEP_ONLY => ("cc", "dep:b"),
         _ if STARTS.contains(&op) => [("a", START), ("gt", &START[1..])]
             [usize::from(op - STARTS.start())],
         _ => KEYS[usize::from(op) % KEYS.len()],
@@ -1694,4 +1700,11 @@ fn enter(
     let looked = side.model.message.text() == Some(messages::REFUSED);
     assert_eq!(looked, stays, "<CR>: {trail:?}");
     assert!(!stays || side.typing(), "{trail:?}");
+}
+
+/// Whether the line `at` of `before` is one of the rows `on` a key acted
+/// on, or, for a task a clause of `kind` says the key would have left
+/// empty, one that waits for such a row.
+fn acted_on(kind: &Kind, before: &Files, at: Spot, on: &[Spot]) -> bool {
+    on.contains(&at) || *kind == Kind::Emptied && waits_on_one(before, at, on)
 }

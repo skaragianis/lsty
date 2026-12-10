@@ -45,6 +45,9 @@ pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
     old.has_text() && !new.has_text()
 }
 
+/// The words after a task a change would leave with no description.
+pub(crate) const EMPTIED: &str = " would be empty";
+
 /// The refusal of a change that would leave a task with no description.
 pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
     let Some(task) = tx.task(id) else {
@@ -54,7 +57,7 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
         tx.snapshot(),
         task,
         task.state(),
-        tx.name(id).then(" would be empty"),
+        tx.name(id).then(EMPTIED),
         tx.task_hint(("", "del"), id, ""),
     )
 }
