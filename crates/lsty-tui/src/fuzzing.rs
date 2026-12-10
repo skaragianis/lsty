@@ -1608,7 +1608,7 @@ fn wrote_each(
     trail: &[String],
 ) {
     let blocked = |at: &_| waits::blocked_at(before, *at);
-    let refused = word.starts_with("started:") && opened.iter().any(blocked);
+    let refused = word == &START[1..] && opened.iter().any(blocked);
     for &at in opened {
         let was = line_at(before, at).unwrap_or_default();
         let wrote = line_at(after, at) != Some(was);
