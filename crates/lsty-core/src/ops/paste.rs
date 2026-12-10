@@ -261,7 +261,8 @@ impl<'a> Pasting<'a> {
     /// A new open task made from `line`, with the dates of its tags
     /// written out unless `held` has them already.
     fn copied(&mut self, line: &Line, held: &Line) -> Result<Vec<u8>> {
-        let Some(spawned) = spawn(self.env, line) else {
+        let Some(spawned) = spawn(self.env, line).filter(|l| !l.is_done())
+        else {
             return Err(copy_error(line.raw()));
         };
         let today = self.env.clock.today();
