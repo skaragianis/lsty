@@ -264,8 +264,10 @@ pub(crate) fn expect_arg(snap: &Snapshot, task: &Task) -> String {
     format!("--expect '{}'", text.replace('\'', "'\\''"))
 }
 
+pub(crate) const NO_TASK: &str = "no task ";
+
 pub(crate) fn no_task(id: &[u8]) -> Error {
     let text = lossy(id);
-    Error::new(Code::NoTask, format!("no task id:{text}"))
+    Error::new(Code::NoTask, format!("{NO_TASK}id:{text}"))
         .with_field("id", Field::Str(text))
 }

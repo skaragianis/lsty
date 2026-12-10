@@ -259,7 +259,7 @@ impl Model {
         }
         self.set_filter(Filter::default());
         self.refresh();
-        self.message.say("filters cleared".to_owned());
+        self.message.say(messages::FILTERS_CLEARED.to_owned());
     }
 
     /// What `*` would set the filter text to: the cursor task's projects

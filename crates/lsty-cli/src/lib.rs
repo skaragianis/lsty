@@ -44,6 +44,9 @@ mod wait;
 
 pub use dispatch::run;
 pub use env::{Env, TuiArgs};
+/// The words a refusal of a command no one knows starts with.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const UNKNOWN_COMMAND: &str = inline::UNKNOWN_COMMAND;
 pub use inline::{
     Inline, Places, Shown, inline_command, inline_commands, inline_names,
     inline_options, run_inline, takes_no_tasks,

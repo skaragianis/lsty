@@ -5,6 +5,8 @@ use crate::{
     todotxt::BREAKS,
 };
 
+pub(crate) const NEW_DONE: &str = "a new task can't start as done";
+
 /// The message of an add without text.
 pub(super) const NEEDS_TEXT: &str = "add needs text";
 
@@ -22,7 +24,7 @@ pub(super) fn clean_text(raw: &str) -> Result<&str> {
     )?;
     if text.starts_with("x ") {
         return Err(invalid_text(
-            "a new task can't start as done",
+            NEW_DONE,
             Msg::from("add it, then use ").lsty().then("do"),
         ));
     }

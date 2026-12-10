@@ -126,18 +126,14 @@ impl<'a> Claim<'a> {
     /// Whether the note is true of a line, as it stood before the write and
     /// as it stands after (a deleted task holds none): `is` when the line
     /// after holds the claim, `was` when the line before did and the line
-    /// after does not, taken over when the line before did and the line
-    /// after has `started:` and another owner first. `now yours` follows a
+    /// after does not. `now yours` follows a
     /// `was` exactly when the line after is the person's own start.
     pub(super) fn true_of(&self, before: &Held, after: &Held) -> bool {
         let (was, now) =
             (before.held_by(self.holder), after.held_by(self.holder));
-        let other = after.started
-            && after.owner.as_deref().is_some_and(|o| o != self.holder);
         let said = match self.note {
             Note::Is => now,
             Note::Was => was && !now,
-            Note::TakenOver => was && other,
         };
         let yours = matches!(self.note, Note::Was) && after.yours();
         said && self.yours == yours
@@ -297,9 +293,7 @@ fn echo_held(
         Echo::Tag { tag, has, already } => {
             kept(&|l| tagged(l, tag) == *has, *already)
         }
-        Echo::Priority { to, already } => {
-            kept(&|l| l.priority() == *to, *already)
-        }
+        Echo::Deprioritized => kept(&|l| l.priority().is_none(), false),
         Echo::Prioritized { from, to } => {
             line.priority() == Some(*to) && was.priority() == *from
         }

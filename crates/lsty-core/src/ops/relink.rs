@@ -8,6 +8,10 @@ use crate::{
     todotxt::{Line, share},
 };
 
+pub(crate) const DEPENDENT_OF: &str = "a dependent of ";
+
+pub(crate) const NOT_RESTORED: &str = " not restored";
+
 /// The `dep:` links of the todo file as staged: for each id, the ids it
 /// waits for.
 pub(super) type Graph = HashMap<Vec<u8>, Vec<Vec<u8>>>;
@@ -92,14 +96,14 @@ impl Tx {
             return gone(&text);
         };
         let changed = |name: Msg| {
-            Err(name.then(format!(" changed since; dep:{text} not restored")))
+            Err(name.then(format!(" changed since; dep:{text}{NOT_RESTORED}")))
         };
         let landed = self.landing.as_ref().map_or_else(
             || Some(nr.index()),
             |landing| landing.line(Source::Todo, nr.index()),
         );
         let Some(index) = landed else {
-            return changed(Msg::from(format!("a dependent of {text}")));
+            return changed(Msg::from(format!("{DEPENDENT_OF}{text}")));
         };
         let Some(row) = self
             .todo
@@ -139,7 +143,7 @@ impl Tx {
 }
 
 fn gone(id: &str) -> Result<Name, Msg> {
-    Err(format!("a dependent of {id} is gone").into())
+    Err(format!("{DEPENDENT_OF}{id} is gone").into())
 }
 
 /// Whether `id` already waits for `dependent`, through any number of

@@ -130,6 +130,18 @@ pub(crate) const VISUAL_NOT_SHOWN: &str = "the selection is not shown";
 /// The refusal of `<C-o>` with no earlier jump left to go back to.
 pub(crate) const NO_JUMP_BACK: &str = "no earlier jump";
 
+/// The refusal of `u` with no step to undo.
+pub(crate) const NO_UNDO: &str = "nothing to undo";
+
+/// The refusal of `<C-r>` with no step to redo.
+pub(crate) const NO_REDO: &str = "nothing to redo";
+
+/// The refusal of `gc` with no filter text to clear.
+pub(crate) const NO_FILTERS: &str = "no filters to clear";
+
+/// What `gc` says when it cleared the filters.
+pub(crate) const FILTERS_CLEARED: &str = "filters cleared";
+
 /// What the status line adds when the clipboard could not be read and
 /// the last yank was pasted.
 pub(crate) const UNREADABLE: &str =
@@ -140,7 +152,14 @@ pub(crate) fn yanked(n: usize) -> String {
     format!("yanked {}", ops::counted(n, "task"))
 }
 
+/// The words the refusal to move a task in a view that is not in file
+/// order starts with, before the field.
+pub(crate) const SORTED_BY: &str = "sorted by ";
+
 /// The refusal to move a task in a view that is not in file order.
 pub(crate) fn sorted(field: &str) -> String {
-    format!("sorted by {field} — press s for manual order")
+    format!("{SORTED_BY}{field} — press s for manual order")
 }
+
+/// The words the status line says before the path or link it opened.
+pub(crate) const OPENED: &str = "opened ";

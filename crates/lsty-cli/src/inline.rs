@@ -173,10 +173,12 @@ fn unknown_first(args: &[String]) -> Error {
     }
 }
 
+pub(crate) const UNKNOWN_COMMAND: &str = "unknown command ";
+
 pub(crate) fn unknown(name: &str) -> Error {
     Error::new(
         Code::UnknownCommand,
-        format!("unknown command {}", quote(name)),
+        format!("{UNKNOWN_COMMAND}{}", quote(name)),
     )
     .with_field("command", Field::Str(name.to_owned()))
 }
