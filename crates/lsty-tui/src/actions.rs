@@ -635,12 +635,16 @@ fn subject(line: &Msg) -> Option<errs::Name> {
 
 /// Whether a message is a note that a redo says again: a retry finished an
 /// interrupted move, dependents were linked again, a task came back still
-/// done, or the claim of the task `task` of the first message was touched;
-/// with no such task (a count), the claim of any task of the step.
+/// done, a task was stopped, or the claim of the task `task` of the first
+/// message was touched; with no such task (a count), the claim of any task
+/// of the step.
 fn repeats(msg: &Msg, task: Option<&errs::Name>) -> bool {
     match msg.note() {
         Some(
-            Note::FinishedMove { .. } | Note::Relinked(_) | Note::StillDone(_),
+            Note::FinishedMove { .. }
+            | Note::Relinked(_)
+            | Note::StillDone(_)
+            | Note::Stopped(_),
         ) => true,
         Some(Note::Claim { name, .. }) => task
             .is_none_or(|t| (t.source, t.place) == (name.source, name.place)),

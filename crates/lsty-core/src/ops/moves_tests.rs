@@ -800,10 +800,7 @@ const RESTORE_ROWS: &[Case] = &[
         refs: "done:1",
         want_todo: "A id:a\nB dep:a\n",
         want_done: Some("\n"),
-        msgs: &[
-            "done:1 reopened as 2; yours again",
-            "2 stopped: waits for 1",
-        ],
+        msgs: &["done:1 reopened as 2", "2 stopped: waits for 1"],
         op: Op::Restore(false),
         ..BASE
     },

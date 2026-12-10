@@ -640,6 +640,17 @@ const COUNTED: &[Counted] = &[
         "jxu<C-r>",
         "redid: 2 reopened; back to agent2",
     ),
+    // A reopen that stops its task says no claim but the stop's.
+    (
+        "A id:a\nx 2026-09-28 B dep:a started:2026-09-29T0800Z owner:agent2\n",
+        "jxu<C-r>",
+        "redid: 2 reopened; 2 stopped: waits for 1 (was claimed by agent2)",
+    ),
+    (
+        "A id:a\nx 2026-09-28 B dep:a started:2026-09-29T0800Z owner:agent2\n",
+        "jxu<C-r>u",
+        "undid: 2 reopened",
+    ),
     // A redo of a move, a delete or a count says the claim by the row the
     // task is on now; an undo of them says none.
     (

@@ -10,7 +10,7 @@ use lsty_core::dates::Date;
 
 use super::*;
 use crate::{
-    fuzzing::{Side, held_as, line_named, said::Name},
+    fuzzing::{Link, Side, held_as, line_named, said::Name},
     history::Again,
     test_util::keys,
 };
@@ -186,31 +186,21 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
         says(&side, (note, false), (&before, &after), seen)
     };
     assert!(at(&[(0, 0)]) && !at(&[(0, 1)]));
-    // a reopened task says whose claim it is back to, by the line after;
-    // one the stop then cut, by its line before, as reopened
+    // a reopened task says whose claim it is back to, by the line after
     let open = "H started:2026-09-29T0700Z";
     let yours = Some(Back::YoursAgain);
     let by = |owner: &str| Some(Back::To(owner.into()));
     let backs = [
-        (open, false, yours.clone()),
-        (CLAIM, false, by("agent2")),
-        ("H owner:agent2", false, None),
-        ("H", false, None),
-        ("x 2026-09-29 H started:2026-09-29T0700Z", false, None),
-        ("", false, None),
-        ("H started:2026-09-29T0700Z owner:a:b", false, yours.clone()),
-        ("x 2026-09-01 H started:2026-09-29T0700Z", true, yours),
-        (
-            "x 2026-09-01 H started:2026-09-29T0700Z owner:agent2",
-            true,
-            by("agent2"),
-        ),
-        ("x 2026-09-01 H owner:agent2", true, None),
-        ("x 2026-09-01 H", true, None),
+        (open, yours.clone()),
+        (CLAIM, by("agent2")),
+        ("H owner:agent2", None),
+        ("H", None),
+        ("x 2026-09-29 H started:2026-09-29T0700Z", None),
+        ("", None),
+        ("H started:2026-09-29T0700Z owner:a:b", yours),
     ];
-    for (line, reopened, want) in backs {
+    for (line, want) in backs {
         let held = Held::of(line.as_bytes());
-        let held = if reopened { held.reopened() } else { held };
         assert_eq!(back_to(&held), want, "{line}");
     }
 }
@@ -359,25 +349,25 @@ fn a_refusal_names_a_done_task_the_list_showed() {
     assert!(matches!(Message::of(text).clauses[0].kind, Kind::Closed(_)));
 }
 
-/// The clauses of a reopen are read once; only a stop stops it.
+/// The clauses of a reopen are read once.
 fn reopens_are_read_once() {
     let reopens = [
         (
             "4 reopened as 2; yours again; 2 stopped: waits for 1",
-            Some((Name::Row(2), Some(Name::Row(4)), Some(Back::YoursAgain))),
+            Some((Name::Row(2), Some(Back::YoursAgain))),
         ),
         (
             "4 reopened; back to a; 5 stopped: waits for 1",
-            Some((Name::Row(4), None, Some(Back::To("a".into())))),
+            Some((Name::Row(4), Some(Back::To("a".into())))),
         ),
         (
             "3 reopened as 2; 2 now waits for 1",
-            Some((Name::Row(2), None, None)),
+            Some((Name::Row(2), None)),
         ),
         (
             "3 is back as 2, still done; back to a; \
              use :replace 2, then :reopen 2; hides when the cursor leaves it",
-            Some((Name::Row(2), None, Some(Back::To("a".into())))),
+            Some((Name::Row(2), Some(Back::To("a".into())))),
         ),
         ("4 deleted", None),
     ];
@@ -385,8 +375,7 @@ fn reopens_are_read_once() {
         let said = Message::of(said);
         let mut clauses = said.clauses.iter().peekable();
         let r = Reopen::of(clauses.next().unwrap(), &mut clauses);
-        let got =
-            r.map(|r| (r.now.clone(), r.stopped.cloned(), r.back.cloned()));
+        let got = r.map(|r| (r.now.clone(), r.back.cloned()));
         assert_eq!(got, want, "{said:?}");
     }
 }
