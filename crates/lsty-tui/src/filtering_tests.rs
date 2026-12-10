@@ -876,6 +876,22 @@ fn only_the_timer_refilters() {
     }
 }
 
+// A `:'<,'>` line open over a selection the timer then hides a task of
+// refuses to write, says to look again and closes.
+#[test]
+fn the_timer_hiding_a_task_of_the_range_refuses_the_line() {
+    let (dir, mut model) = workdir_model(SPREAD, plain());
+    keys(&mut model, "jvj<Esc><C-w>4x<C-w>1:");
+    press(&mut model, "'<,'>append z");
+    assert_eq!(nrs(&model), [1, 2, 3, 4, 5]);
+    model.flush_refilter();
+    assert_eq!(nrs(&model), [1, 3]);
+    keys(&mut model, "<CR>");
+    assert_eq!(model.message.text(), Some(LIST_CHANGED));
+    assert_eq!(todo_of(dir.path()), SPREAD);
+    assert!(model.line.is_none());
+}
+
 /// The list shows `+gone` alone, and the click brings in the rest.
 const BY_GONE: &str = "<C-w>3x|<C-w>1";
 /// The list shows `+keep` alone, and the click brings in the rest.
