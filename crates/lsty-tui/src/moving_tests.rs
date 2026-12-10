@@ -337,7 +337,7 @@ const RESTORES: [(&str, &str, &str); 11] = [
         OTHER_FILE,
     ),
     (
-        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>uj",
+        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>juj",
         "x 2026-09-28 Other*",
         "A\nB\nx 2026-09-29 C\nx 2026-09-28 Other\n",
     ),

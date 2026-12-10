@@ -74,7 +74,7 @@ impl Sticky {
                 || (self.pinned.contains(at) && done(*at))
         });
         self.origin.retain(|at, _| self.held.contains_key(at));
-        self.pinned.retain(|at| self.held.contains_key(at));
+        self.pinned.retain(|at| self.held.contains_key(at) || !done(*at));
         self.held.len() != before
     }
 
