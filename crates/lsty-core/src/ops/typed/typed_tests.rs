@@ -1,5 +1,5 @@
 use crate::{
-    errs::{Code, Error, Field, Nr},
+    errs::{Code, Error, Field, Nr, Source},
     ops::{
         AddParams, Outcome, Toggle, add,
         test_util::{Dir, folder, parts, typed},
@@ -303,7 +303,9 @@ fn refs_read(name: &str, err: &Error, file: &str) {
             continue;
         };
         for r in refs {
-            let line = file.lines().nth(r.nr.index()).unwrap_or_default();
+            assert_eq!(r.source, Source::Todo, "{name} {r:?}");
+            let line = file.lines().nth(r.nr.index());
+            let line = line.unwrap_or_else(|| panic!("{name}: {r:?} past"));
             let line = crate::todotxt::Line::parse(line.as_bytes());
             let id = line.tags().id.map(String::from_utf8_lossy);
             assert_eq!(id.as_deref(), r.id.as_deref(), "{name} {r:?}");
