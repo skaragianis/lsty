@@ -374,8 +374,11 @@ impl Clause {
             name: None,
             kind: Kind::Told,
         };
-        let closed =
-            [" is done — x reopens it", " is archived — x reopens it"];
+        let closed = [
+            " is done — x reopens it",
+            " is archived — x reopens it",
+            " is archived and has no id — x reopens it first",
+        ];
         let closed = closed.iter().find_map(|w| text.strip_suffix(w));
         if let Some(name) = closed {
             clause.kind = Kind::Closed(name.to_owned());

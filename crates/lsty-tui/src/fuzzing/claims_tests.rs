@@ -9,7 +9,11 @@ use std::{
 use lsty_core::dates::Date;
 
 use super::*;
-use crate::fuzzing::{Side, held_as, line_named, said::Name};
+use crate::{
+    fuzzing::{Side, held_as, line_named, said::Name},
+    history::Again,
+    test_util::keys,
+};
 
 const CLAIM: &str = "G started:2026-09-29T0700Z owner:agent2";
 
@@ -18,6 +22,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
     Press {
         said: Message::of(""),
         was: rows,
+        closed: None,
         seen,
         way: None,
         cut: false,
@@ -316,6 +321,42 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
     edits_say_their_row(&files);
     counts_say_their_lines(&files);
     reopens_are_read_once();
+    a_refusal_names_a_done_task_the_list_showed();
+}
+
+/// A refusal on a done task names the one the key acts on, as the list
+/// showed it before the key, even when another writer has since taken it
+/// from the files, and not another done row.
+fn a_refusal_names_a_done_task_the_list_showed() {
+    let rows = HashMap::new();
+    let mut side = Side::new(b"x D\nx E", 0);
+    let shown = closed(&side.model, 1);
+    assert_eq!(shown.as_deref(), Some("D"));
+    // `.` of a move repeats over one row, whatever count is typed.
+    let again = Again::Task {
+        action: Action::MoveTaskDown,
+        count: 1,
+    };
+    side.model.again = Some(again);
+    keys(&mut side.model, "2");
+    let (typed, repeat) = (
+        count(&side.model, None),
+        count(&side.model, Some(Action::Repeat)),
+    );
+    assert_eq!((typed, repeat), (2, 1));
+    assert!(closed(&side.model, typed).is_none());
+    assert_eq!(closed(&side.model, repeat), shown);
+    let closed = |name: Option<String>| {
+        let mut press = press(&rows, &[]);
+        press.closed = name;
+        press.said = Message::of("D is done — x reopens it");
+        let held = || echoes_held(&press, [&Files::default(); 2], &rows);
+        catch_unwind(AssertUnwindSafe(held)).is_ok()
+    };
+    assert!(closed(shown) && !closed(Some("E".to_owned())) && !closed(None));
+    // A task with no id, archived, is named the same way.
+    let text = "Old is archived and has no id — x reopens it first";
+    assert!(matches!(Message::of(text).clauses[0].kind, Kind::Closed(_)));
 }
 
 /// The clauses of a reopen are read once; only a stop stops it.
