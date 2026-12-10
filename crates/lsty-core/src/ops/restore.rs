@@ -2,7 +2,7 @@
 
 use super::{
     env::Env,
-    lifecycle::ClaimOpts,
+    lifecycle::{ClaimOpts, id_first},
     refs::Target,
     reopen::{claimed, unfinished},
     result::Outcome,
@@ -10,8 +10,9 @@ use super::{
     tx::{Picked, Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Msg, Result, Source, lossy},
+    errs::{Msg, Name, Result, Source},
     list::{State, Task, TaskId},
+    todotxt::Line,
 };
 
 /// Moves each target back to the todo file: a task of the done file is
@@ -31,15 +32,12 @@ pub fn restore(
 ) -> Result<Outcome> {
     let targets: Vec<Target> =
         targets.iter().cloned().map(Target::archived).collect();
-    let stamp = env.clock.stamp();
     run(env, "restore", true, |tx| {
         tx.dest = Some(Source::Todo);
         for target in &targets {
             need_archived(tx, target)?;
         }
-        tx.each_task(&targets, |tx, id| {
-            restore_task(tx, env, id, &stamp, opts)
-        })
+        tx.each_task(&targets, |tx, id| restore_task(tx, env, id, opts))
     })
 }
 
@@ -66,7 +64,6 @@ pub(super) fn restore_task(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
-    stamp: &str,
     opts: ClaimOpts,
 ) -> Result<()> {
     if tx.task(id).map(Task::source) == Some(Source::Todo) {
@@ -82,7 +79,7 @@ pub(super) fn restore_task(
         finish_restore(tx, id, copy)?;
         return Ok(());
     }
-    move_back(tx, env, id, stamp, opts)
+    move_back(tx, env, id, opts)
 }
 
 /// Blanks the done-file line `left`, which a crash left behind, and makes
@@ -109,38 +106,48 @@ fn move_back(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
-    stamp: &str,
     opts: ClaimOpts,
 ) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
     let line = tx.snapshot().line(task).clone();
-    if line.reopened().is_none() {
-        // Reopened it would read as done: it comes back as it stands, where
-        // `replace` can reword it.
-        let (line, back) =
-            claimed(tx, (&env.actor, opts), (id, &line, line.clone()), stamp)?;
-        let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
-        let at = tx.written_name(line_ref)?;
-        tx.did(
-            tx.name(id)
-                .then(" is back as ")
-                .and(at.clone())
-                .then(", still done")
-                .then(back),
-        );
-        let key = tx.id_bytes(id).map(|k| format!("id:{}", lossy(&k)));
-        let it = |said: Msg| match &key {
-            Some(key) => said.then(key),
-            None => said.and(at.clone()),
-        };
-        let said =
-            it(Msg::from("use lsty replace ")).then(", then lsty reopen ");
-        tx.note(it(said));
-        return Ok(());
-    }
-    let (line, suffix) = unfinished(tx, &env.actor, (id, &line), stamp, opts)?;
-    let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
+    // Reopened it would read as done: it comes back as it stands, where
+    // `replace` can reword it.
+    let still = line.reopened().is_none();
+    let (open, back) = if still {
+        claimed(tx, env, (id, &line, line.clone()), opts)?
+    } else {
+        unfinished(tx, env, (id, &line), opts)?
+    };
+    let (line_ref, _) = tx.send_to(Source::Todo, id, open.shared())?;
     let at = tx.written_name(line_ref)?;
-    tx.did(tx.name(id).then(" reopened as ").and(at).then(suffix));
+    let (how, tail) = if still {
+        (" is back as ", ", still done")
+    } else {
+        (" reopened as ", "")
+    };
+    tx.did(tx.name(id).then(how).and(at.clone()).then(tail).then(back));
+    if still {
+        tx.note(next_steps(env, &line, at));
+    }
     Ok(())
+}
+
+/// The steps that reopen a task restored still done, named as its reader
+/// can take them: an agent names a task by id, and one without gets it
+/// first.
+fn next_steps(env: &Env<'_>, line: &Line, at: Name) -> Msg {
+    match at.id.clone() {
+        Some(id) => {
+            format!("use lsty replace id:{id}, then lsty reopen id:{id}")
+                .into()
+        }
+        None if env.actor.is_human() => Msg::from("use lsty replace ")
+            .and(at.clone())
+            .then(", then lsty reopen ")
+            .and(at),
+        None => {
+            let step = id_first(&at.cli(), line, "replace and reopen");
+            format!("use lsty {step}").into()
+        }
+    }
 }

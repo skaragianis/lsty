@@ -293,6 +293,7 @@ impl Model {
         if !landed {
             self.stick_cursor(&touched, from);
         }
+        self.pin_back_done(&touched);
         self.keep_sticky(&touched);
         if let Some(record) = record {
             let pairs = pairs_of(&record, &touched);

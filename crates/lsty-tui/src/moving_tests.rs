@@ -258,12 +258,15 @@ fn archive_rows_stay_last_in_every_sort_but_done() {
     }
 }
 
-/// `typed` after completing the last of three tasks with done tasks hidden:
-/// the rows, the file, and the cursor on the row that is held, if the last
-/// is.
+/// `typed` after completing the last of three tasks with done tasks hidden
+/// and one archived whose text reads as done: the rows, the file, and the
+/// cursor on the row that is held, if the last is.
 fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
     let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
-    let (dir, mut model) = workdir_model("A\nB\nC\n", config(&hidden));
+    let dir = workdir("A\nB\nC\n");
+    fs::write(dir.path().join("done.txt"), RESTORED)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut model = model_of(dir.path(), config(&hidden));
     press(&mut model, "Gx");
     keys(&mut model, typed);
     assert_eq!(rows_of(&model).join("|"), rows, "{typed}");
@@ -281,7 +284,46 @@ fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
     }
 }
 
+const RESTORED: &str = "x 2026-09-28 x Fix\n";
+const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
+
+/// The rows of the archived task that comes back still done.
+const RESTORES: [(&str, &str, &str); 4] = [
+    (":restore done:1<CR>", "A|B|x 2026-09-28 x Fix*", BACK_FILE),
+    (
+        ":restore done:1<CR>:replace 3 Fix<CR>",
+        "A|B|x 2026-09-28 Fix*",
+        "A\nB\nx 2026-09-29 C\nx 2026-09-28 Fix\n",
+    ),
+    (
+        ":restore done:1<CR>:replace 3 Fix<CR>:reopen 3<CR>",
+        "A|B|Fix",
+        "A\nB\nx 2026-09-29 C\nFix\n",
+    ),
+    (":restore done:1<CR>k", "A|B", BACK_FILE),
+];
+
+/// The restored row outlasts the 2 seconds of its message.
+fn check_restored_outlasts_its_seconds() {
+    let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
+    let dir = workdir("A\n");
+    fs::write(dir.path().join("done.txt"), RESTORED).unwrap();
+    let mut model = model_of(dir.path(), config(&hidden));
+    let step = keys(&mut model, ":restore done:1<CR>");
+    assert_eq!(
+        model.message.text(),
+        Some(
+            "done:1 is back as 2, still done; use lsty replace 2, then lsty \
+             reopen 2; hides when the cursor leaves it"
+        )
+    );
+    model.update(expiry(&step).unwrap_or_else(|| panic!("no timer")));
+    assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
+}
+
 // 34a.16, 34a.17: sticky until the next key, or the end of what it starts.
+// An archived task that comes back still done stays while the cursor is on
+// it, whatever keys or seconds pass, so that its next steps find it.
 #[test]
 fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
     const HELD: &str = "A|B|x 2026-09-29 C*";
@@ -332,9 +374,10 @@ fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
         ("<C-r>", GONE, FILE),
         (".", "A|B|C", "A\nB\nC\n"),
     ];
-    for (typed, rows, file) in cases {
+    for (typed, rows, file) in cases.into_iter().chain(RESTORES) {
         check_after_completing_the_last(typed, rows, file);
     }
+    check_restored_outlasts_its_seconds();
     let dir = workdir("A\nB\nC\n");
     let mut model = model_of(dir.path(), config(&hidden));
     press(&mut model, "Gxvk");

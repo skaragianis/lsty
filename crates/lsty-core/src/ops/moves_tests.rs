@@ -654,14 +654,14 @@ const RESTORE_ROWS: &[Case] = &[
     },
     Case {
         name: "restore of a line that would read as done, by an agent",
-        done: Some("x 2026-09-28 x Fix id:k\n"),
+        done: Some("x 2026-09-28 x Fix\n"),
         agent: "agent1",
-        refs: "id:k",
-        want_todo: "x 2026-09-28 x Fix id:k\n",
+        refs: "done:1",
+        want_todo: "x 2026-09-28 x Fix\n",
         want_done: Some("\n"),
         msgs: &[
-            "k is back as 1, still done",
-            "use lsty replace id:k, then lsty reopen id:k",
+            "done:1 is back as 1, still done",
+            "use lsty id 1 --expect \"x Fix\", then replace and reopen it by that id",
         ],
         op: Op::Restore(false),
         ..BASE

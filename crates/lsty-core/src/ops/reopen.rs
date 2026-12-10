@@ -32,11 +32,10 @@ pub fn reopen(
 ) -> Result<Outcome> {
     let targets: Vec<Target> =
         targets.iter().cloned().map(Target::archived).collect();
-    let stamp = env.clock.stamp();
     // The done file is locked for writing: an archived task leaves it.
     run(env, "reopen", true, |tx| {
         tx.dest = Some(Source::Todo);
-        tx.each_task(&targets, |tx, id| reopen_task(tx, env, id, &stamp, opts))
+        tx.each_task(&targets, |tx, id| reopen_task(tx, env, id, opts))
     })
 }
 
@@ -44,7 +43,6 @@ fn reopen_task(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
-    stamp: &str,
     opts: ClaimOpts,
 ) -> Result<()> {
     let source = tx.task(id).ok_or_else(gone)?.source();
@@ -58,7 +56,7 @@ fn reopen_task(
             todo
         }
         (Source::Done, None) => {
-            return restore_task(tx, env, id, stamp, opts);
+            return restore_task(tx, env, id, opts);
         }
         (Source::Todo, None) => id,
     };
@@ -71,7 +69,7 @@ fn reopen_task(
         }
         return Ok(());
     }
-    let (open, back) = unfinished(tx, &env.actor, (id, &line), stamp, opts)?;
+    let (open, back) = unfinished(tx, env, (id, &line), opts)?;
     tx.set(id, open.raw(), Path::Action);
     tx.did(name.clone().then(" reopened").then(back));
     if line.tags().rec.is_some() && !line.has_wontdo() {
@@ -89,31 +87,31 @@ fn reopen_task(
 /// `wontdo:true` would turn a word into a stamp.
 pub(super) fn unfinished(
     tx: &Tx,
-    actor: &Actor,
+    env: &Env<'_>,
     (id, line): (TaskId, &Line),
-    stamp: &str,
     opts: ClaimOpts,
 ) -> Result<(Line, Vec<u8>)> {
-    let open = reopened(tx, id, line)?;
+    let open = reopened(tx, &env.actor, id, line)?;
     if hollowed(line, &open) {
         return Err(emptied(tx, id));
     }
-    claimed(tx, (actor, opts), (id, line, open), stamp)
+    claimed(tx, env, (id, line, open), opts)
 }
 
 /// `open`, the new line of the task whose line was `line`, taken over when
 /// the options say so, and what it says about whose claim it is back to.
 pub(super) fn claimed(
     tx: &Tx,
-    (actor, opts): (&Actor, ClaimOpts),
+    env: &Env<'_>,
     (id, line, open): (TaskId, &Line, Line),
-    stamp: &str,
+    opts: ClaimOpts,
 ) -> Result<(Line, Vec<u8>)> {
-    let back = back_to(actor, line, opts);
+    let back = back_to(&env.actor, line, opts);
     if !opts.takeover {
         return Ok((open, back));
     }
-    Ok((with_claim(tx, id, &open, actor, stamp)?, back))
+    let open = with_claim(tx, id, &open, &env.actor, &env.clock.stamp())?;
+    Ok((open, back))
 }
 
 /// What a reopened task says about whose claim it is back to.
@@ -132,8 +130,10 @@ fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
 /// priority back and its `pri:` and `ended:` tags gone, and the `owner:` of a
 /// decision on a task never started, which only says who decided (those kept
 /// when removing them would change a stamp).
-fn reopened(tx: &Tx, id: TaskId, line: &Line) -> Result<Line> {
-    let open = line.reopened().ok_or_else(|| read_as_done(tx, id))?;
+fn reopened(tx: &Tx, actor: &Actor, id: TaskId, line: &Line) -> Result<Line> {
+    let open = line
+        .reopened()
+        .ok_or_else(|| read_as_done(tx, actor, (id, line)))?;
     let (open, _) = tx.remove_where(id, &open, is_wontdo)?;
     let decided = line.has_wontdo() && !line.tags().underway;
     let cut = tx.remove_where(id, &open, |t| {
