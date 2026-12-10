@@ -239,8 +239,8 @@ impl Side {
         };
         let written = self.named(&press, &before.0);
         let (now, said) = (shown(&self.model), said.unwrap_or_default());
-        let names = after(Some(said), "finished an interrupted move of ");
-        let named = lines_of(&names, &now, said);
+        let lines = after(Some(said), "finished an interrupted move of ");
+        let named = lines_of(&lines, &now, said);
         let finished = self.finished(&named, &before.0, &seen);
         let seen = [&seen, &finished[..]].concat();
         archived_as(&now, said, (&before.0, &wrote), &seen);
