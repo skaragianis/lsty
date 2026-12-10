@@ -49,6 +49,17 @@ pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
 
 /// The refusal of a change that would leave a task with no description.
 pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
+    would(tx, id, " would be empty", "del {}")
+}
+
+/// The refusal of a reopen whose line would read as done.
+pub(super) fn read_as_done(tx: &Tx, id: TaskId) -> Error {
+    would(tx, id, " would read as done", "replace {} first")
+}
+
+/// The refusal that says what the task `id` would become, with the command
+/// that gets out, whose `{}` is the task as the person gave it.
+fn would(tx: &Tx, id: TaskId, said: &'static str, via: &str) -> Error {
     let Some(task) = tx.task(id) else {
         return gone();
     };
@@ -56,8 +67,8 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
         tx.snapshot(),
         task,
         task.state(),
-        tx.name(id).then(" would be empty"),
-        format!("use lsty del {}", tx.given(id)),
+        tx.name(id).then(said),
+        format!("use lsty {}", via.replace("{}", &tx.given(id))),
     )
 }
 

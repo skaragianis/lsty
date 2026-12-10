@@ -542,8 +542,8 @@ const ERRORS: &[ErrRow] = &[
         "1",
         Op::Reopen,
         Code::WrongState,
-        "1: a text edit can't change a stamp",
-        STAMP_WORD_HINT,
+        "1 would read as done",
+        "use lsty replace 1 first",
         "done",
     ),
     (

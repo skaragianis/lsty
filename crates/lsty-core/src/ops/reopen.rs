@@ -3,7 +3,9 @@
 use super::{
     claim::HUMAN_NAME,
     env::{Actor, Env},
-    lifecycle::{ClaimOpts, emptied, hollowed, is_pri_tag, with_claim},
+    lifecycle::{
+        ClaimOpts, emptied, hollowed, is_pri_tag, read_as_done, with_claim,
+    },
     refs::Target,
     restore::{finish_restore, restore_task},
     result::Outcome,
@@ -120,7 +122,7 @@ fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
 /// decision on a task never started, which only says who decided (those kept
 /// when removing them would change a stamp).
 fn reopened(tx: &Tx, id: TaskId, line: &Line) -> Result<Line> {
-    let open = line.reopened().ok_or_else(|| tx.stamp_word_refusal(id))?;
+    let open = line.reopened().ok_or_else(|| read_as_done(tx, id))?;
     let (open, _) = tx.remove_where(id, &open, is_wontdo)?;
     let decided = line.has_wontdo() && !line.tags().underway;
     let cut = tx.remove_where(id, &open, |t| {

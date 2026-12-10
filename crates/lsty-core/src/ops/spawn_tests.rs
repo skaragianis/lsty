@@ -1,7 +1,7 @@
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, finish, parse_refs, reopen,
     spawn::spawn,
-    test_util::{folder, parts, said},
+    test_util::{folder, said},
 };
 use crate::{
     errs::{Code, Result},
@@ -424,21 +424,20 @@ fn copy_that_would_make_a_stamp_is_refused() {
 }
 
 #[test]
-fn spawn_that_would_make_a_stamp_refuses_the_do() {
+fn spawn_that_would_make_a_stamp_completes_without_a_next() {
     let dir = folder("owner:z x 2026-09-01 foo rec:1w\n", None);
     let mut config = dir.config.clone();
     config.include_creation = false;
     let env = Env::new(&dir.found, &config, &dir.clock);
-    let err = apply(&env, Op::Do, "1").expect_err("refused");
+    let out = apply(&env, Op::Do, "1").expect("completed");
     assert_eq!(
-        parts(&err),
-        (
-            Code::WrongState,
-            "1: a text edit can't change a stamp",
-            "the text would start with a stamp-like word; reword it first",
-        )
+        out.messages(),
+        said(&[
+            "1 done: x 2026-09-01 foo",
+            "1 has rec:; its next would read as done; no next occurrence"
+        ])
     );
-    assert_eq!(dir.todo(), "owner:z x 2026-09-01 foo rec:1w\n");
+    assert_eq!(dir.todo(), "x 2026-09-29 x 2026-09-01 foo rec:1w\n");
 }
 
 #[test]
