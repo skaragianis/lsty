@@ -78,7 +78,7 @@ fn options_of_the_process_are_refused() {
         let err = err.unwrap_or_else(|| panic!("{line} ran"));
         assert_eq!(err.code(), Code::Usage, "{line}");
         assert_eq!(err.message(), *want, "{line}");
-        assert_eq!(err.hint(), None, "{line}");
+        assert_eq!(err.hint().as_deref(), None, "{line}");
     }
     let data = fs::read_to_string(fx.dir.path().join("todo.txt"));
     assert_eq!(data.as_deref().ok(), Some("A\nB\n"));
@@ -113,7 +113,7 @@ fn a_missing_argument_hints_the_synopsis() {
     let env = ops::Env::new(&fx.found, &fx.config, &fx.clock);
     let err = run_inline(&env, None, &words("dep 1"), &Shown::default()).err();
     let err = err.unwrap_or_else(|| panic!("dep 1 ran"));
-    assert_eq!(err.hint(), Some("usage: lsty dep REFS on REFS"));
+    assert_eq!(err.hint().as_deref(), Some("usage: lsty dep REFS on REFS"));
 }
 
 #[test]

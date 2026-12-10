@@ -275,9 +275,9 @@ fn refuse_claim_tags(line: &Line) -> Result<()> {
         format!("an agent can't write {key}: in a new task"),
     )
     .with_hint(if tok.is_tag(b"ended") {
-        ENDED_HINT
+        Msg::from(ENDED_HINT)
     } else {
-        "use lsty start"
+        Msg::from("use ").lsty().then("start")
     })
     .with_field("state", Field::Str("todo".to_owned())))
 }

@@ -97,9 +97,11 @@ fn read(path: &std::path::Path) -> String {
     String::from_utf8(fs::read(path).expect("read")).expect("utf8")
 }
 
-/// The code, message and hint of an error.
+/// The code, message and hint of an error. The hint is kept for as long
+/// as the test process runs, which is short.
 pub(super) fn parts(err: &Error) -> (Code, &str, &str) {
-    (err.code(), err.message(), err.hint().unwrap_or_default())
+    let hint = err.hint().unwrap_or_default().leak();
+    (err.code(), err.message(), hint)
 }
 
 /// A todo-file target and the priority to give it (`None` removes it).

@@ -27,11 +27,23 @@ pub(crate) const REFUSED: &str =
 pub(crate) const DEP_REFUSED: &str =
     "the list changed — <Esc> drops it, or delete the dep:";
 
-/// The message of `e`, followed by its hint when it has one.
+/// The message of a query's error `e`, followed by its hint when it has one,
+/// worded as the TUI does. No model shows the list yet, so a hint that
+/// named a task would name it by the wrong number: it names none.
 pub(crate) fn hinted(e: &errs::Error) -> String {
-    e.hint().map_or_else(
+    e.hint_said().map_or_else(
         || e.message().to_owned(),
-        |hint| format!("{} — {hint}", e.message()),
+        |hint| {
+            let hint = hint.render(
+                |name| {
+                    debug_assert!(false, "a query hint names a task");
+                    name.cli()
+                },
+                ":",
+                false,
+            );
+            format!("{} — {}", e.message(), errs::lossy(&hint))
+        },
     )
 }
 
@@ -68,8 +80,8 @@ pub(crate) fn archived_task(name: &str) -> String {
     format!("{name} is archived — x reopens it")
 }
 
-/// The refusal of `t` and `T` on the one done task named `name`, won't do or
-/// not.
+/// The refusal of `t`, `T`, `<C-a>` and `<C-x>` on the one done task named
+/// `name`, won't do or not.
 pub(crate) fn closed_task(name: &str) -> String {
     format!("{name} is done — x reopens it")
 }

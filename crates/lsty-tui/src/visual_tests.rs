@@ -559,7 +559,10 @@ const UNDER_WAY: &[Under] = &[
         WAITS_Z,
         "x",
         WAITS_Z,
-        Some("task 1 is blocked by 2 (Z)"),
+        Some(
+            "task 1 is blocked by 2 (Z) — finish what it waits for first, \
+             or use :do 1 --ignore-blocked",
+        ),
     ),
     // One that covers none stays lit, for no task it never covered.
     (ARCHIVED_C, "gg", "2", "Z\n", "dd", "Z\n", LOOK),

@@ -580,7 +580,7 @@ fn the_state_decides_what_t_does() {
         ]
     );
     assert_eq!(model.message.tone, Tone::Alert);
-    assert_eq!(model.message.text(), Some("A is done — x reopens it"));
+    assert_eq!(model.message.text(), Some("1 is done — x reopens it"));
     assert_eq!(model.hist.undo.len(), 4, "the refused t records nothing");
 }
 

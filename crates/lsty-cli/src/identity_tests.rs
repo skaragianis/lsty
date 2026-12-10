@@ -95,7 +95,10 @@ fn a_refused_write_says_how_to_fix_it() {
     let (parsed, _) = parse(&["pri".to_owned()]);
     let command = find("pri").unwrap();
     let err = identify(command, &parsed.opts, &|_| None, false).unwrap_err();
-    assert_eq!(err.hint(), Some("set LSTY_OWNER, or pass --human"));
+    assert_eq!(
+        err.hint().as_deref(),
+        Some("set LSTY_OWNER, or pass --human")
+    );
     assert_eq!(err.exit(), 2);
 }
 
@@ -105,7 +108,10 @@ fn next_start_asks_for_one_name_per_worker() {
     let (parsed, _) = parse(&tokens);
     let command = parsed.command.unwrap();
     let err = identify(command, &parsed.opts, &|_| None, true).unwrap_err();
-    assert_eq!(err.hint(), Some("set LSTY_OWNER, one name per worker"));
+    assert_eq!(
+        err.hint().as_deref(),
+        Some("set LSTY_OWNER, one name per worker")
+    );
 }
 
 #[test]

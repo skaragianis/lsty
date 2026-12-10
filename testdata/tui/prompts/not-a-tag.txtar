@@ -30,7 +30,7 @@ x 2026-09-28 Call
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-1 is done
+1 is done — use :reopen 1 first
  C  tag: pri:A  <CR> add  <Tab> next  <Esc> cancel
 -- a-file --
 x 2026-09-28 Call

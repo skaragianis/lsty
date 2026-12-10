@@ -120,7 +120,7 @@ pub(super) fn blocked_error(
     after: &Snapshot,
     task: &Task,
     said: Msg,
-    hint: &str,
+    hint: impl Into<Msg>,
 ) -> Error {
     let blockers = after.blockers_of(task).map(|b| after.ref_of(b)).collect();
     Error::named(Code::Blocked, said)
@@ -182,7 +182,7 @@ impl Tx {
         let path = if new.created() == edited.created() {
             path
         } else {
-            self.stamp_error(id, &edited, path)?;
+            self.stamp_error((id, &env.actor), &edited, path)?;
             path.min(Path::Typed)
         };
         check_typed_ids(&env.actor, old, &new)?;
@@ -232,20 +232,14 @@ impl Tx {
         }
         let ended = |t: &&Vec<u8>| t.starts_with(b"ended:");
         let hint = if was.iter().filter(ended).ne(now.iter().filter(ended)) {
-            ENDED_HINT
+            Msg::from(ENDED_HINT)
         } else if now.len() > was.len() {
-            "use lsty start"
+            Msg::from("use ").lsty().then("start")
         } else {
-            "use lsty stop"
+            Msg::from("use ").lsty().then("stop")
         };
         let said = self.name(id).then(": a text edit can't change a claim");
-        Err(wrong_state(
-            &self.snap,
-            task,
-            task.state(),
-            said,
-            hint.to_owned(),
-        ))
+        Err(wrong_state(&self.snap, task, task.state(), said, hint))
     }
 
     /// Refuses a start of a task that waits for another.

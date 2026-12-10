@@ -66,7 +66,7 @@ pub(crate) enum Refusal {
     Closed,
     /// Some archived, some open, but for `x` and `T`; or any, for `J` and `K`.
     Archived,
-    /// `t` and `T` on tasks that are all done.
+    /// `t`, `T`, `<C-a>` and `<C-x>` on tasks that are all done.
     AllDone,
     /// `x` with no open task, over a done task that reopening would empty;
     /// `dd` over such an archived task beside one it cannot take.
@@ -382,11 +382,14 @@ pub(crate) fn changes_due(task: &Task, snap: &Snapshot, today: Date) -> bool {
     task.state() != State::Done && due != Some(today)
 }
 
-/// `+` and `-`: a step is never already there, and `lsty pri` refuses a
-/// done task.
+/// `<C-a>` and `<C-x>`: a step is never already there, and `lsty pri`
+/// refuses a done task; over done tasks alone the key says `x` reopens
+/// them.
 const fn step(s: &Summary, forward: bool) -> Answer {
     let command = Command::Step { forward };
-    if s.done > 0 {
+    if s.todo + s.doing == 0 {
+        Answer::Refused(Refusal::AllDone)
+    } else if s.done > 0 {
         Answer::CoreRefuses(command)
     } else {
         Answer::Resolved(command)

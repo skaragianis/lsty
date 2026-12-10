@@ -9,17 +9,18 @@ use crate::sidebar::TOGGLES;
 /// a twin the lines it is on, named once the list they were read from
 /// shows.
 pub(crate) enum Hint {
-    Said(String),
+    Said(errs::Msg),
     Twin(Vec<errs::At>),
 }
 
 impl Hint {
-    /// The hint of `e` in the words of the TUI. For a twin, the line the
-    /// message names first comes first, then every line of the id.
+    /// The hint of `e`, which the tail words as the TUI does. For a twin,
+    /// the line the message names first comes first, then every line of
+    /// the id.
     pub(crate) fn of(e: &errs::Error) -> Option<Self> {
-        let hint = e.hint()?;
+        let hint = e.hint_said()?;
         if e.code() != errs::Code::Ambiguous {
-            return Some(Self::Said(hint.to_owned()));
+            return Some(Self::Said(hint.clone()));
         }
         let named = e.said().and_then(errs::Msg::first_name).and_then(|n| {
             let Some(errs::Place::Read(nr)) = n.place else {
@@ -41,17 +42,25 @@ impl Hint {
         Some(Self::Twin(named.into_iter().chain(lines).collect()))
     }
 
-    /// What follows the message. `:id` takes a twin by its row in
-    /// `places`, else by its line of the done file. A twin of todo.txt no
-    /// row shows is first brought into view: by the switch `hiding` names
-    /// for it, else by clearing the filter.
+    /// What follows the message, a hint worded by `said`. `:id` takes a
+    /// twin by its row in `places`, else by its line of the done file. A
+    /// twin of todo.txt no row shows is first brought into view: by the
+    /// switch `hiding` names for it, else by clearing the filter.
     pub(crate) fn tail(
         &self,
         places: &Places,
         hiding: impl Fn(&errs::At) -> Option<Hidden>,
+        said: impl Fn(&errs::Msg) -> String,
     ) -> String {
         let lines = match self {
-            Self::Said(hint) => return format!(" — {hint}"),
+            Self::Said(hint) => {
+                let said = said(hint);
+                return if said.is_empty() {
+                    said
+                } else {
+                    format!(" — {said}")
+                };
+            }
             Self::Twin(lines) => lines,
         };
         let row = lines.iter().find_map(|at| places.get(at));

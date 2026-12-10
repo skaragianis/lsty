@@ -196,7 +196,10 @@ fn a_new_line_on_the_text_path_must_not_be_done() {
                 let err = result.unwrap_err();
                 assert_eq!(err.code(), Code::WrongState, "{raw}");
                 assert_eq!(err.message(), message, "{raw}");
-                assert_eq!(err.hint(), Some("add it open, then use lsty do"));
+                assert_eq!(
+                    err.hint().as_deref(),
+                    Some("add it open, then use lsty do")
+                );
             }
             None => assert!(result.is_ok(), "{raw}"),
         }

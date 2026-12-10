@@ -9,11 +9,11 @@ use super::{
     result::Outcome,
     run::run,
     staged::Path,
-    tx::{Tx, closed, gone},
+    tx::{Tx, gone},
 };
 use crate::{
     errs::{Code, Error, Field, Name, Result},
-    list::{State, Task, TaskId},
+    list::{State, TaskId},
     todotxt::{Line, Priority},
 };
 
@@ -32,6 +32,9 @@ pub struct PriPair {
 pub fn pri(env: &Env<'_>, pairs: &[PriPair]) -> Result<Outcome> {
     run(env, "pri", false, |tx| {
         let mut given: HashMap<TaskId, Option<Priority>> = HashMap::new();
+        let called: Vec<Target> =
+            pairs.iter().map(|p| p.target.clone()).collect();
+        tx.call_on(&called);
         for pair in pairs {
             let Some(id) = tx.pick(&pair.target)? else {
                 continue;
@@ -89,14 +92,9 @@ fn conflicting(name: Name) -> Error {
 fn open_line(tx: &Tx, id: TaskId) -> Result<&Line> {
     let task = tx.task(id).ok_or_else(gone)?;
     if task.state() == State::Done {
-        return Err(reopen_first(tx, id, task));
+        return Err(tx.closed(task));
     }
     tx.line_of(id)
-}
-
-/// The refusal of a change to the priority of a done task.
-pub(super) fn reopen_first(tx: &Tx, id: TaskId, task: &Task) -> Error {
-    closed(tx.snapshot(), task, (tx.name(id), &tx.given(id)))
 }
 
 /// Gives the open task the priority `want`, or none.

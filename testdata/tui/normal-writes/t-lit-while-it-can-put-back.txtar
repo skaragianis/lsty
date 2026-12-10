@@ -67,4 +67,4 @@ NNNNN.mmmmmmmmmmmm..kkkkk.yyyyyy..k.yyy..D.DDDD..D.DDDDD..k.yyyy..kk.yyyyy..kk.y
 │  2 ⧗ Stuck dep:b                                                                                 │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  task 2 is blocked by 1 (Blocker)  sort(manual)  n new  x done  t start  T wont       2|2  9.9.9
+ N  task 2 is blocked by 1 (Blocker) — finish what it waits for first  sort(manual)      2|2  9.9.9

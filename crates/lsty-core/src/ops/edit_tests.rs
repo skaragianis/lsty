@@ -253,7 +253,7 @@ fn an_archived_task_cannot_be_edited() {
     let err = plan_for(&dir, &Actor::Human, &target, ClaimOpts::default())
         .unwrap_err();
     assert_eq!(err.code(), Code::WrongState);
-    assert_eq!(err.hint(), Some("use lsty reopen id:o first"));
+    assert_eq!(err.hint().as_deref(), Some("use lsty reopen id:o first"));
 }
 
 #[test]

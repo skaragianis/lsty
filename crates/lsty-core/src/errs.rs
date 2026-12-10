@@ -69,7 +69,9 @@ pub const EXIT_LOCK_TIMEOUT: u8 = 4;
 pub const EXIT_TIMEOUT: u8 = 5;
 
 /// The hint of a usage error that has no synopsis to give.
-pub const HELP_HINT: &str = "run \"lsty help\"";
+pub fn help_hint() -> Msg {
+    Msg::from("run \"").lsty().then("help\"")
+}
 
 /// A stable error code, written as `error.code` in the JSON envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -324,7 +326,8 @@ struct Inner {
     message: String,
     /// The message as data, when it names tasks.
     said: Option<Msg>,
-    hint: Option<String>,
+    /// The hint as data, for a caller that words commands its own way.
+    hinted: Option<Msg>,
     multiline: bool,
     about: Option<About>,
     fields: BTreeMap<&'static str, Field>,
@@ -367,7 +370,7 @@ impl Error {
             code,
             message: message.into(),
             said: None,
-            hint: None,
+            hinted: None,
             multiline: false,
             about: None,
             fields: BTreeMap::new(),
@@ -389,8 +392,9 @@ impl Error {
 
     /// Sets the hint printed after the message. An empty hint is no hint.
     #[must_use]
-    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
-        self.0.hint = Some(hint.into()).filter(|h| !h.is_empty());
+    pub fn with_hint(mut self, hint: impl Into<Msg>) -> Self {
+        let hint = hint.into();
+        self.0.hinted = Some(hint).filter(|h| !h.cli().is_empty());
         self
     }
 
@@ -447,9 +451,15 @@ impl Error {
         &self.0.message
     }
 
-    /// The hint, if there is one.
-    pub fn hint(&self) -> Option<&str> {
-        self.0.hint.as_deref()
+    /// The hint, if there is one, as the command line prints it.
+    pub fn hint(&self) -> Option<String> {
+        self.0.hinted.as_ref().map(|m| lossy(&m.cli()))
+    }
+
+    /// The hint, if there is one, as data: the tasks and commands it names
+    /// are written by the caller.
+    pub fn hint_said(&self) -> Option<&Msg> {
+        self.0.hinted.as_ref()
     }
 
     /// The task the error is about, if any.
@@ -682,7 +692,7 @@ mod tests {
             .with_field("started", Field::Str("2026-09-29T0900Z".to_owned()))
             .with_field("owner", Field::Str("agent2".to_owned()));
         assert_eq!(err.exit(), 3);
-        assert_eq!(err.hint(), Some("use --takeover"));
+        assert_eq!(err.hint().as_deref(), Some("use --takeover"));
         assert_eq!(err.task(), Some(&task));
         let keys: Vec<_> = err.fields().map(|(k, _)| k).collect();
         assert_eq!(keys, ["owner", "started"]);

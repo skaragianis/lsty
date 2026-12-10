@@ -8,12 +8,28 @@ cmp todo.txt before
 # one that waits on a task left open outside the call refuses it all
 exit 3 lsty do id:cc id:cb --human --no-config
 cmp todo.txt before
+# a task whose prerequisite is in the call is named with the call
+exit 3 lsty prepend id:cb,id:ca 'x 2026-09-29' --human --no-config
+cmp stderr chain
+cmp todo.txt before
 exec lsty do id:cc id:cb id:ca --human --no-config
 cmp stdout out
 cmp todo.txt after
 cp todo.txt before
 exit 3 lsty do id:la id:lb --human --no-config
 cmp stderr cycle
+cmp todo.txt before
+# the hint names the call only when the agent's do takes each task of it
+exit 3 lsty do id:k3f9 id:c1 --no-config
+cmp stderr alone
+exit 3 lsty do id:k3f9 id:h --no-config
+cmp stderr alone
+exit 3 lsty prepend id:m,id:h 'x 2026-09-29' --no-config
+cmp stderr stamp
+cmp todo.txt before
+# nor when a task of it waits outside it, which do refuses
+exit 3 lsty prepend id:k3f9,id:m 'x 2026-09-29' --no-config
+cmp stderr stamp
 cmp todo.txt before
 
 -- todo.txt --
@@ -26,6 +42,8 @@ Chain b id:cb dep:ca
 Chain c id:cc dep:cb
 Loop a id:la dep:lb
 Loop b id:lb dep:la
+Mine id:m started:2026-09-29T0800Z owner:agent1
+Held id:h started:2026-09-29T0800Z owner:agent2
 -- out --
 cc done: Chain c
 cb done: Chain b
@@ -40,9 +58,20 @@ x 2026-09-29 Chain b id:cb dep:ca
 x 2026-09-29 Chain c id:cc dep:cb
 Loop a id:la dep:lb
 Loop b id:lb dep:la
+Mine id:m started:2026-09-29T0800Z owner:agent1
+Held id:h started:2026-09-29T0800Z owner:agent2
 -- cycle --
 lsty: task la is blocked by 9 (Loop b) (dependency cycle)
-hint: finish what it waits for first, or use --ignore-blocked
+hint: finish what it waits for first, or use lsty do id:la id:lb --ignore-blocked
+-- chain --
+lsty: ca: a text edit can't change a stamp
+hint: use lsty do id:cb id:ca
+-- alone --
+lsty: task k3f9 is blocked by 1 (Write parser)
+hint: finish what it waits for first, or use lsty do id:k3f9 --ignore-blocked
+-- stamp --
+lsty: m: a text edit can't change a stamp
+hint: use lsty do id:m
 -- want --
 {"version": 3, "file": "$WORK/todo.txt", "done_file": "$WORK/done.txt", "today": "2026-09-29",
- "error": {"code": "blocked", "exit": 3, "message": "task k3f9 is blocked by 1 (Write parser)", "hint": "finish what it waits for first, or use --ignore-blocked", "blockers": [{"nr": 1, "source": "todo", "id": "parser"}]}}
+ "error": {"code": "blocked", "exit": 3, "message": "task k3f9 is blocked by 1 (Write parser)", "hint": "finish what it waits for first, or use lsty do id:k3f9 --ignore-blocked", "blockers": [{"nr": 1, "source": "todo", "id": "parser"}]}}

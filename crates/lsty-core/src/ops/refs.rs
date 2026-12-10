@@ -6,7 +6,7 @@ use super::{
     landing::{Landing, list_changed},
 };
 use crate::{
-    errs::{At, Code, Error, Field, HELP_HINT, Nr, Result, Source, quote},
+    errs::{At, Code, Error, Field, Nr, Result, Source, help_hint, quote},
     list::{self, Snapshot, Task},
     todotxt::Id,
 };
@@ -222,7 +222,7 @@ pub fn parse_refs(arg: &str) -> Result<Vec<Target>> {
 pub fn parse_some(arg: &str) -> Result<Vec<Target>> {
     let refs = parse_refs(arg)?;
     let none =
-        Error::new(Code::Usage, "missing argument").with_hint(HELP_HINT);
+        Error::new(Code::Usage, "missing argument").with_hint(help_hint());
     if refs.is_empty() { Err(none) } else { Ok(refs) }
 }
 
@@ -231,7 +231,7 @@ pub fn parse_some(arg: &str) -> Result<Vec<Target>> {
 pub fn parse_one(command: &str, arg: &str) -> Result<Target> {
     let [only] = <[Target; 1]>::try_from(parse_some(arg)?).map_err(|_| {
         Error::new(Code::Usage, format!("{command} takes one reference"))
-            .with_hint(HELP_HINT)
+            .with_hint(help_hint())
     })?;
     Ok(only)
 }

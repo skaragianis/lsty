@@ -148,6 +148,7 @@ impl Tx {
     /// The tasks the targets name, in file order, and the other lines.
     fn lift(&mut self, targets: &[Target]) -> Result<Block> {
         let mut picked = Vec::new();
+        self.call_on(targets);
         for target in targets {
             if let Some(id) = self.pick(target)? {
                 picked.push((self.line_ref(id)?.index, id));

@@ -52,7 +52,7 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
         task,
         task.state(),
         tx.name(id).then(" would be empty"),
-        format!("use lsty del {}", tx.given(id)),
+        tx.task_hint(("", "del"), id, ""),
     )
 }
 
@@ -61,7 +61,7 @@ pub(super) fn refuse_blocked(
     tx: &Tx,
     id: TaskId,
     task: &Task,
-    hint: &str,
+    hint: impl Into<Msg>,
 ) -> Result<()> {
     if !task.blocked() {
         return Ok(());
@@ -74,7 +74,7 @@ pub(super) fn blocked_refusal(
     snap: &Snapshot,
     task: &Task,
     name: Name,
-    hint: &str,
+    hint: impl Into<Msg>,
 ) -> Error {
     let said = Msg::from("task ").and(name).then(" is blocked by ");
     let mut said = and_blockers(snap, task, said);
@@ -138,7 +138,10 @@ pub(super) fn refuse_unstarted(
         task,
         task.state(),
         tx.name(id).then(" is not started"),
-        format!("start it first: lsty start {}", tx.given(id)),
+        Msg::from("start it first: ")
+            .lsty()
+            .then("start ")
+            .and(tx.name(id).typed(tx.given(id))),
     ))
 }
 

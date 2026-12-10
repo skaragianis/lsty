@@ -489,7 +489,7 @@ impl Model {
                     Ok(false) => e,
                     Err(other) => other,
                 };
-                self.fail_hinted(&e);
+                self.fail(&e);
                 let dep = e.text(ops::DEAD_DEP).is_some();
                 let said = if dep {
                     messages::DEP_REFUSED

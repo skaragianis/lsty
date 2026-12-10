@@ -1,7 +1,7 @@
 //! The text of a new task before it becomes a line.
 
 use crate::{
-    errs::{Code, Error, Field, Result},
+    errs::{Code, Error, Field, Msg, Result},
     todotxt::BREAKS,
 };
 
@@ -18,19 +18,23 @@ pub(super) fn clean_text(raw: &str) -> Result<&str> {
     refuse_break(
         text.as_bytes(),
         "a task",
-        "use lsty addm for several tasks",
+        Msg::from("use ").lsty().then("addm for several tasks"),
     )?;
     if text.starts_with("x ") {
         return Err(invalid_text(
             "a new task can't start as done",
-            "add it, then use lsty do",
+            Msg::from("add it, then use ").lsty().then("do"),
         ));
     }
     Ok(text)
 }
 
 /// A refusal when `text`, the new text of `what`, holds a line break.
-pub(super) fn refuse_break(text: &[u8], what: &str, hint: &str) -> Result<()> {
+pub(super) fn refuse_break(
+    text: &[u8],
+    what: &str,
+    hint: impl Into<Msg>,
+) -> Result<()> {
     if text.utf8_chunks().any(|c| c.valid().contains(BREAKS)) {
         return Err(invalid_text(&format!("{what} is one line"), hint));
     }
@@ -38,7 +42,7 @@ pub(super) fn refuse_break(text: &[u8], what: &str, hint: &str) -> Result<()> {
 }
 
 /// An `invalid_value` error about the text of a new task.
-pub(super) fn invalid_text(message: &str, hint: &str) -> Error {
+pub(super) fn invalid_text(message: &str, hint: impl Into<Msg>) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_field("field", Field::Str("text".to_owned()))
         .with_hint(hint)

@@ -280,7 +280,7 @@ pub(crate) fn error_fields(err: &Error) -> Vec<Field> {
         Field::string("code", err.code().as_str()),
         Field::int("exit", i64::from(err.exit())),
         Field::string("message", err.message()),
-        Field::opt_string("hint", err.hint()),
+        Field::opt_string("hint", err.hint().as_deref()),
     ];
     if let Some(task) = err.task() {
         fields.extend(ref_fields(task));

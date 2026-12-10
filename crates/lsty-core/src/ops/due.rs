@@ -32,7 +32,7 @@ pub fn due(env: &Env<'_>, targets: &[Target], input: &str) -> Result<Outcome> {
             let line = tx.line_of(id)?.clone();
             if tx.task(id).is_some_and(|t| t.state() == State::Done) {
                 let (why, hint) = already_done(tx, id, &line, false);
-                tx.pass(id, why, &hint);
+                tx.pass(id, why, hint);
                 return Ok(());
             }
             match resolved {
@@ -53,7 +53,7 @@ fn set_due(tx: &mut Tx, env: &Env<'_>, id: TaskId, date: &str) -> Result<()> {
     };
     let next = match apply_tag(tx, id, &line, &tag)? {
         Applied::Kept => {
-            tx.pass(id, Pass::AlreadyDue, &format!(" {date}"));
+            tx.pass(id, Pass::AlreadyDue, format!(" {date}"));
             return Ok(());
         }
         Applied::Added(next) | Applied::Set(next, _) => next,

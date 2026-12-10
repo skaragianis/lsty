@@ -889,7 +889,7 @@ fn check_path_names(at: &str, err: &Error, path: &[u32], read: usize) {
         .iter()
         .filter_map(|p| match p {
             Part::Name(n) => Some(n),
-            Part::Text(_) => None,
+            Part::Text(_) | Part::Lsty => None,
         })
         .collect();
     assert_eq!(names.len(), path.len(), "{at} names");

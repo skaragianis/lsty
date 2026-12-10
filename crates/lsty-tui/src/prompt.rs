@@ -406,7 +406,7 @@ impl Model {
         if let Err(e) = &result
             && matches!(e.code(), Code::Usage | Code::InvalidValue)
         {
-            self.fail_hinted(e);
+            self.fail(e);
             return false;
         }
         let wrote = result.as_ref().is_ok_and(|(o, _)| !o.no_op());

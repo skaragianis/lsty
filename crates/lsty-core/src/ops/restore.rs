@@ -52,9 +52,9 @@ fn need_archived(tx: &mut Tx, target: &Target) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
     let said = tx.name(id).then(" is not archived");
     let hint = if task.state() == State::Done {
-        format!("use lsty reopen {}", tx.given(id))
+        tx.task_hint(("", "reopen"), id, "")
     } else {
-        String::new()
+        Msg::default()
     };
     Err(wrong_state(tx.snapshot(), task, task.state(), said, hint))
 }

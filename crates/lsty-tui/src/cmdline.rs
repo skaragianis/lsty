@@ -207,6 +207,7 @@ impl Model {
     fn run_line(&mut self, text: &str) -> Vec<Cmd> {
         let after = split_line(text);
         let (range, rest) = (after.is_some(), after.unwrap_or(text));
+        self.live.unranged = !range;
         let Some(mut words) = split_words(rest) else {
             self.fail_line(&usage("unclosed quote"));
             return Vec::new();
@@ -434,7 +435,7 @@ impl Model {
     /// Shows an error above the prompt, which stays open with its text
     /// unless the list it was aimed at changed.
     fn fail_line(&mut self, e: &Error) {
-        self.fail_hinted(e);
+        self.fail(e);
         if self.message.looks() {
             self.close_input();
         }

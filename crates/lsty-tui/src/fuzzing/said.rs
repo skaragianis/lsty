@@ -323,7 +323,8 @@ pub(super) enum Kind {
     /// or a yank wrote.
     Count(usize, Count),
     /// `X is done — x reopens it`, and `is archived`: the refusal of a key
-    /// on the one closed task whose words are `X`.
+    /// on the one closed task named `X`: its row, or its words when
+    /// archived.
     Closed(String),
     /// Words that say nothing of the lines: see [`Words::told`] and
     /// [`Words::told_of`].
@@ -491,8 +492,21 @@ impl Message {
         // The clause after one tells whether it names a task archived, and
         // the id of a dependent a `changed since` did not restore.
         let (mut archived, mut unrestored) = (false, None);
-        let texts = said.split(';').map(str::trim_start).rev();
+        let mut texts = Vec::new();
+        let mut rest = said;
+        while !rest.is_empty() {
+            let end = match (rest.find(';'), rest.find(" — ")) {
+                // A hint runs to the end: its own `;` do not split it.
+                (Some(semi), Some(dash)) if dash < semi => rest.len(),
+                (Some(semi), _) => semi,
+                (None, _) => rest.len(),
+            };
+            texts.push(rest[..end].trim_start());
+            rest = rest.get(end + 1..).unwrap_or("");
+        }
         let mut clauses: Vec<_> = texts
+            .into_iter()
+            .rev()
             .filter(|t| !t.is_empty())
             .map(|t| {
                 let mut clause = Clause::of(t, archived);

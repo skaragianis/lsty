@@ -12,18 +12,15 @@ use crate::{
 /// The hint that gives an agent the command naming `target` by id: `verb`
 /// with the task's own text as its guard, so that running it as given
 /// works. None when the target names no task.
-pub fn id_hint(
-    snap: &Snapshot,
-    target: &Target,
-    verb: &str,
-) -> Option<String> {
+pub fn id_hint(snap: &Snapshot, target: &Target, verb: &str) -> Option<Msg> {
     let task = resolve(snap, target).ok()?;
     let text = lossy(&squash_bytes(&snap.line(task).text()));
     let expect = text.replace('\'', "'\\''");
-    let handle = target.handle();
-    Some(format!(
-        "use id: \u{2014} lsty {verb} {handle} --expect '{expect}'"
-    ))
+    Some(
+        Msg::from("use id: \u{2014} ")
+            .lsty()
+            .then(format!("{verb} {} --expect '{expect}'", target.handle())),
+    )
 }
 
 /// The text a caller expects a task to have, and how strictly.
