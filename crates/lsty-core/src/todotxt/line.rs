@@ -300,15 +300,21 @@ impl Line {
     /// Whether `other` is a copy of this task, as a move leaves it: the same
     /// words, projects and contexts, whatever its marks, priority, dates
     /// and tags. A leading `(B)` of a done line is text, as `do` and
-    /// `reopen` keep it.
+    /// `reopen` keep it; a move once wrote it as the priority, which then
+    /// counts as that word.
     pub(crate) fn copy_of(&self, other: &Self) -> bool {
-        let words = |line: &Self| {
-            line.tokens()
-                .filter(|t| t.kind != Kind::Tag)
-                .map(|t| t.text.to_vec())
+        let words = |line: &Self, priority: bool| {
+            let head = line.priority().filter(|_| priority);
+            let head = head.map(|p| vec![b'(', p.letter(), b')']);
+            let tokens = line.tokens().filter(|t| t.kind != Kind::Tag);
+            head.into_iter()
+                .chain(tokens.map(|t| t.text.to_vec()))
                 .collect::<Vec<_>>()
         };
-        words(self) == words(other)
+        let mine = [words(self, false), words(self, true)];
+        [words(other, false), words(other, true)]
+            .iter()
+            .any(|theirs| mine.contains(theirs))
     }
 
     /// This line as a reopen first writes it: the mark and the completion
