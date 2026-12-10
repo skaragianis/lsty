@@ -4,6 +4,7 @@
 
 use super::{
     cycle::new_deps,
+    lifecycle::{emptied, hollowed},
     pri::{parse_letter, reopen_first},
     staged::{Path, Row},
     tx::{Tx, gone, stamped, wrong_state},
@@ -16,12 +17,27 @@ use crate::{
 
 impl Tx {
     /// Checks every line staged on the text path against the line it
-    /// replaces.
+    /// replaces, and refuses any write that leaves a task with no text.
     pub(super) fn check_stamps(&self) -> Result<()> {
         for source in [Source::Todo, Source::Done] {
             for row in self.file(source).rows() {
+                self.check_emptied(row)?;
                 self.check_row(row)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Refuses a task that keeps its line but loses its text, whatever
+    /// wrote it: only a delete may empty a task.
+    fn check_emptied(&self, row: &Row) -> Result<()> {
+        let Some(id) = row.task.filter(|_| !row.blanked && row.edited())
+        else {
+            return Ok(());
+        };
+        let task = self.snap.task(id).ok_or_else(gone)?;
+        if hollowed(self.snap.line(task), &Line::parse_shared(&row.raw)) {
+            return Err(emptied(self, id));
         }
         Ok(())
     }

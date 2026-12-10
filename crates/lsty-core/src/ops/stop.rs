@@ -3,7 +3,7 @@
 use super::{
     claim::{ClaimMode, Guard},
     env::Env,
-    lifecycle::{ClaimOpts, emptied, hollowed},
+    lifecycle::ClaimOpts,
     refs::Target,
     result::{Outcome, Pass},
     run::run,
@@ -50,9 +50,6 @@ fn stop_task(tx: &mut Tx, env: &Env<'_>, id: TaskId) -> Result<()> {
     let stopped = anchored(&line.parts(), env.clock.today_stamp(), |l| {
         l.cut(is_claim_tag)
     });
-    if hollowed(&line, &stopped) {
-        return Err(emptied(tx, id));
-    }
     tx.set(id, stopped.raw(), Path::Action);
     tx.did(name.then(" stopped"));
     Ok(())

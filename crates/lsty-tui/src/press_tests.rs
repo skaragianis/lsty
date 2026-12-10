@@ -921,8 +921,8 @@ fn a_message_names_tasks_by_their_place() {
             ":set keep_adding<CR>ohides at the next key or in 2 seconds<CR>",
             "2 added as id:t001: hides at the next key or in 2 seconds",
         ),
-        // a dependent that is only its dep: tag ends as no task
-        ("A id:a\ndep:a\n", "", "dd", "1 deleted; unblocked 2"),
+        // a dependent that is only its dep: tag would be left with no text
+        ("A id:a\ndep:a\n", "", "dd", "2 would be empty"),
         // a repeat that changes nothing lets go of the rows kept in sight
         (
             "A +x\nB +x\n",

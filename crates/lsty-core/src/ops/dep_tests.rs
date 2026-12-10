@@ -121,6 +121,15 @@ const fn refused(code: Code) -> Want {
     Want::Refused(Refused { code, ..REFUSED })
 }
 
+const fn emptied(message: &'static str, hint: &'static str) -> Want {
+    Want::Refused(Refused {
+        code: Code::WrongState,
+        message: Some(message),
+        hint: Some(hint),
+        ..REFUSED
+    })
+}
+
 const fn cycle(message: &'static str, path: &'static [u32]) -> Want {
     Want::Refused(Refused {
         code: Code::Cycle,
@@ -427,6 +436,21 @@ const UNDEP_ROWS: &[Case] = &[
             no_op("A id:a\nB\n", &["2 does not wait for 1"]),
         )],
     },
+    Case {
+        name: "undep that would leave a task with no text",
+        todo: "dep:q\n2026-01-01 dep:q\nQ id:q\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Undep("1", "3"),
+                emptied("1 would be empty", "use lsty del 1"),
+            ),
+            step(
+                Call::Undep("2", "3"),
+                emptied("2 would be empty", "use lsty del 2"),
+            ),
+        ],
+    },
 ];
 
 const DEL_ROWS: &[Case] = &[
@@ -489,6 +513,18 @@ const DEL_ROWS: &[Case] = &[
                 }),
             ),
             step(Call::Del("id:a", PLAIN), refused(Code::NoTask)),
+        ],
+    },
+    Case {
+        name: "del whose cascade would leave a dependent with no text",
+        todo: "Q id:q\n2026-01-01 dep:q\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Del("1", PLAIN),
+                emptied("2 would be empty", "use lsty del 2"),
+            ),
+            step(Call::Del("1,2", PLAIN), ok("\n\n")),
         ],
     },
     Case {

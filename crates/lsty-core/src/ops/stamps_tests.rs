@@ -125,7 +125,14 @@ const STAMPS: &[StampRow] = &[
         "",
         "",
     ),
-    ("blank accepted", "Buy\n", "", "", ""),
+    // only a delete may empty a task
+    (
+        "blank refused",
+        "Buy\n",
+        "",
+        "use lsty del 1",
+        "1 would be empty",
+    ),
 ];
 
 #[test]
