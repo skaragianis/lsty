@@ -253,8 +253,8 @@ impl Sealed {
         if no_op && silent {
             messages.push(NOTHING_CHANGED.into());
         }
-        tx.place_names(&mut messages);
-        tx.place_names(&mut notes);
+        tx.place_names(&mut messages, &after);
+        tx.place_names(&mut notes, &after);
         // A write that only took blank lines away has nothing to undo.
         let undo = (env.record_undo && !no_op)
             .then(|| tx.undo(action, written, (&todo, &done), &after))
@@ -301,12 +301,8 @@ impl Tx {
     /// row the write removed or blanked keeps the line it was read at. A
     /// name loses an id that does not find its row there (another line of
     /// the write carries it too), and is typed by its line if it was by it.
-    fn place_names(&self, messages: &mut [Msg]) {
+    fn place_names(&self, messages: &mut [Msg], after: &Snapshot) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
-        let ids = (messages.iter_mut().flat_map(Msg::names_mut))
-            .filter_map(|name| Some(name.id.as_ref()?.as_str().into()))
-            .collect();
-        let finds = self.id_finder(&ids);
         for name in messages.iter_mut().flat_map(Msg::names_mut) {
             let Some((source, index)) = name.row.take() else {
                 continue;
@@ -323,9 +319,7 @@ impl Tx {
             let at = source.pick(&todo, &done).get(index).copied().flatten();
             if let (false, Some(nr)) = (gone, at.and_then(Nr::from_index)) {
                 name.place = Some(Place::Written(nr));
-                let line = LineRef { source, index };
-                let found = |id: &Id| finds(id.as_str().as_bytes(), line);
-                drop_lost_id(name, nr, found);
+                drop_lost_id(name, (source, nr), after);
             }
         }
     }
@@ -408,10 +402,16 @@ fn sorted(mut ids: Vec<TaskId>) -> Vec<TaskId> {
     ids
 }
 
-/// Takes from `name`, line `nr`, an id that does not find it, as `found`
-/// says; a name typed as that id is then typed by its line.
-fn drop_lost_id(name: &mut Name, nr: Nr, found: impl Fn(&Id) -> bool) {
-    let lost = name.id.take_if(|id| !found(id));
+/// Takes from `name`, line `nr` of `source`, an id that does not find
+/// that line in the list the write leaves; a name typed as that id is then
+/// typed by its line.
+fn drop_lost_id(
+    name: &mut Name,
+    (source, nr): (Source, Nr),
+    after: &Snapshot,
+) {
+    let finds = |id: &Id| after.id_finds(id.as_str().as_bytes(), source, nr);
+    let lost = name.id.take_if(|id| !finds(id));
     if lost.is_some_and(|id| name.typed == format!("id:{id}")) {
         name.typed = name.source.numbered(nr);
     }

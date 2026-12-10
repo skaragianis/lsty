@@ -239,7 +239,7 @@ impl Tx {
         Some(Line::parse_shared(&row.raw))
     }
 
-    pub(super) fn row(&self, task: &Task) -> Option<&Row> {
+    fn row(&self, task: &Task) -> Option<&Row> {
         self.file(task.source()).rows().get(task.nr().index())
     }
 
