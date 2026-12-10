@@ -121,15 +121,20 @@ impl Snapshot {
     /// The members of `task`'s dependency cycle in edge order, starting
     /// with `task`, or `None` when it is not part of one.
     pub fn cycle_path(&self, task: TaskId) -> Option<Vec<TaskId>> {
-        let blockers = self.task(task)?.blockers();
-        for &next in blockers {
-            if let Some(mut path) = self.path_to(next, task) {
-                path.pop();
-                path.insert(0, task);
-                return Some(path);
-            }
-        }
-        None
+        let mut path = self.paths_back(task).next()?;
+        path.pop();
+        path.insert(0, task);
+        Some(path)
+    }
+
+    /// Each path from a task `task` waits for back to it, one per such
+    /// prerequisite, in `dep:` order.
+    pub(crate) fn paths_back(
+        &self,
+        task: TaskId,
+    ) -> impl Iterator<Item = Vec<TaskId>> + '_ {
+        let blockers = self.task(task).map_or(&[][..], Task::blockers);
+        blockers.iter().filter_map(move |&b| self.path_to(b, task))
     }
 
     /// Whether each task is `to` or waits for it, at any depth, by task

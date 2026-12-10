@@ -9,6 +9,7 @@ use super::{
     idrules::refuse_agent_id,
     ids::Taken,
     ifabsent::{How, Placed},
+    lifecycle::UNSTARTED_HINT,
     newline::{NEEDS_TEXT, clean_text},
     refs::{Target, invalid_id},
     result::Outcome,
@@ -436,10 +437,7 @@ fn message(how: How, after: &Snapshot, task: &Task, name: &Name) -> Msg {
 }
 
 fn blocked_start(after: &Snapshot, task: &Task) -> Error {
-    blocked_error(
-        after,
-        task,
-        "a new task can't start while it waits for another".into(),
-        "write it without started:",
-    )
+    let said = "a new task can't start while it waits for another".into();
+    blocked_error(after, task, said, &|b| after.ref_of(b))
+        .with_hint(UNSTARTED_HINT)
 }

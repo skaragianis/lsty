@@ -36,6 +36,7 @@ pub fn dep(
     let chosen = check_chosen(chosen, prereqs.len())?;
     run(env, "dep", false, |tx| {
         let pres = prerequisites(tx, prereqs)?;
+        no_loop(tx, waiting, &pres)?;
         let mut ids: Option<Vec<Vec<u8>>> = None;
         tx.each_edit(waiting, &env.actor, |tx, task| {
             if ids.is_none() {
@@ -45,6 +46,24 @@ pub fn dep(
             add_deps(tx, task, &pres, ids)
         })
     })
+}
+
+/// Refuses to make a waiting task wait for a prerequisite that is it or
+/// waits for it, before any link reads an id: no new id lifts it.
+fn no_loop(tx: &mut Tx, waiting: &[Target], pres: &[TaskId]) -> Result<()> {
+    for target in waiting {
+        let Ok(Picked::Task(task)) = tx.target(target) else {
+            continue;
+        };
+        let snap = &tx.snap;
+        if let Some(mut path) =
+            pres.iter().find_map(|&p| snap.path_to(p, task))
+        {
+            path.insert(0, task);
+            return Err(tx.cycle_error(snap, &path));
+        }
+    }
+    Ok(())
 }
 
 /// The tasks the prerequisite targets name, once each. A prerequisite
@@ -83,7 +102,7 @@ fn prerequisite_id(
     taken: &mut Taken,
 ) -> Result<Vec<u8>> {
     let task = tx.task(pre).ok_or_else(gone)?;
-    if let Some(have) = tx.id_bytes(pre) {
+    if let Some(have) = tx.link_id(pre)? {
         keep_id(tx, pre, &have, chosen)?;
         return Ok(have);
     }
@@ -193,7 +212,7 @@ fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
     let mut line = tx.current(task).ok_or_else(gone)?;
     for &pre in pres {
         let (name, prereq) = (tx.name(task), tx.name(pre));
-        let id = tx.id_bytes(pre).unwrap_or_default();
+        let id = tx.link_id(pre)?.unwrap_or_default();
         let (next, removed) = tx.remove_where(task, &line, |t| {
             t.is_tag(b"dep") && t.value == id
         })?;

@@ -142,9 +142,9 @@ pub(crate) struct Live {
     /// The lists the core read when it refused a write, and the clock it
     /// read them by, shown once the input is over.
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
-    /// The message of that refusal, to name by places once they are shown,
-    /// and what follows it on the status line.
-    pub(crate) refused: Option<(errs::Msg, Option<Hint>)>,
+    /// The message of the last refusal, to name by places once they are
+    /// shown, and what follows it on the status line, read against them.
+    pub(crate) refused: (Option<errs::Msg>, Option<Hint>),
     /// The messages of a write that changed nothing, and the count of the
     /// message that said them: the tasks they name keep their places until
     /// the rows kept in sight go.

@@ -50,7 +50,7 @@ fn start_task(
         }
         State::Todo => {}
     }
-    refuse_blocked(tx, id, task)?;
+    refuse_blocked(tx, id, task, env.actor.is_human())?;
     let claimed = with_claim(&line, env);
     tx.set(id, claimed.raw(), Path::Action);
     let by = match env.actor.name() {

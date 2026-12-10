@@ -15,6 +15,8 @@ cp todo.txt before
 exit 3 lsty do id:la id:lb --human --no-config
 cmp stderr cycle
 cmp todo.txt before
+exit 3 lsty start id:la --no-config
+cmp stderr start
 
 -- todo.txt --
 (A) Write parser +spec01 id:parser
@@ -42,7 +44,10 @@ Loop a id:la dep:lb
 Loop b id:lb dep:la
 -- cycle --
 lsty: task la is blocked by 9 (Loop b) (dependency cycle)
-hint: finish what it waits for first, or use lsty do id:la id:lb --ignore-blocked
+hint: use lsty do id:la id:lb --ignore-blocked
+-- start --
+lsty: task la is blocked by 9 (Loop b) (dependency cycle)
+hint: use lsty undep id:la on id:lb first
 -- want --
 {"version": 3, "file": "$WORK/todo.txt", "done_file": "$WORK/done.txt", "today": "2026-09-29",
  "error": {"code": "blocked", "exit": 3, "message": "task k3f9 is blocked by 1 (Write parser)", "hint": "finish what it waits for first, or use lsty do id:k3f9 --ignore-blocked", "blockers": [{"nr": 1, "source": "todo", "id": "parser"}]}}

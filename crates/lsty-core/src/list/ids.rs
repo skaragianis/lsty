@@ -146,12 +146,17 @@ impl Snapshot {
         found.iter().map(|&i| &self.tasks[i])
     }
 
-    /// Whether the id of `task` is on another line of its file: it names
-    /// no single task, so a text edit may change it.
+    /// Whether a `dep:` on the id of `task` would not name its line alone:
+    /// another line has it in the same file, or in todo.txt, which a
+    /// `dep:` looks in first. Such an id names no single task, so `lsty id`
+    /// may give the line a new one.
     pub fn twinned(&self, task: &Task) -> bool {
         self.id_of(task).is_some_and(|id| {
             let twins = self.tasks_with_id(id);
-            twins.filter(|t| t.source() == task.source()).count() > 1
+            let here = |t: &&Task| {
+                t.source() == task.source() || t.source() == Source::Todo
+            };
+            twins.filter(here).count() > 1
         })
     }
 
@@ -221,19 +226,17 @@ pub(crate) fn ambiguous(snap: &Snapshot, id: &[u8], refs: Vec<Ref>) -> Error {
     twin_error(snap, Error::new(Code::Ambiguous, message), text, refs)
 }
 
-/// `error` for the twins `refs` of the id `text`, with their fields and
-/// the way out: `lsty id` gives one of them a new id.
+/// `error` for the twins `refs` of the id `text`, with their fields in
+/// file order and the way out: `lsty id` gives the first of them a new id.
 pub(crate) fn twin_error(
     snap: &Snapshot,
     error: Error,
     text: String,
-    refs: Vec<Ref>,
+    mut refs: Vec<Ref>,
 ) -> Error {
-    let first = refs
-        .iter()
-        .find(|r| r.source == Source::Todo)
-        .or_else(|| refs.first());
-    let named = first.and_then(|r| Some((r, snap.at(r.source, r.nr)?)));
+    let named = refs
+        .first()
+        .and_then(|r| Some((r, snap.at(r.source, r.nr)?)));
     let error = match named {
         Some((r, task)) => {
             let at = r.source.pick(r.nr.to_string(), format!("done:{}", r.nr));
@@ -248,6 +251,7 @@ pub(crate) fn twin_error(
         }
         None => error,
     };
+    refs.sort_by_key(|r| (r.source, r.nr));
     error
         .with_field("id", Field::Str(text))
         .with_field("refs", Field::Refs(refs))

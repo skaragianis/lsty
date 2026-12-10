@@ -297,7 +297,7 @@ type Row = (
     Then,
 );
 
-const TWIN_ROWS: [Row; 7] = {
+const TWIN_ROWS: [Row; 9] = {
     use Then::{Files, Refused};
     [
         (
@@ -342,6 +342,22 @@ const TWIN_ROWS: [Row; 7] = {
                 "C dep:k\n",
                 "x 2026-09-01 A id:k\nx 2026-09-01 B id:aaaa\n",
             ),
+        ),
+        (
+            "a done copy and its todo line: the copy changes",
+            "A id:k\nC dep:k\n",
+            "x 2026-09-01 A id:k\n",
+            "1,done:1",
+            None,
+            Files("A id:k\nC dep:k\n", "x 2026-09-01 A id:aaaa\n"),
+        ),
+        (
+            "a done copy: chosen",
+            "A id:k\nC dep:k\n",
+            "x 2026-09-01 A id:k\n",
+            "done:1",
+            Some("c"),
+            Files("A id:k\nC dep:k\n", "x 2026-09-01 A id:c\n"),
         ),
         (
             "archived, one line: checked",

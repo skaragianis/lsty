@@ -327,17 +327,22 @@ impl Model {
         was
     }
 
-    /// Names the tasks of the message of a refusal by their places in the
-    /// list shown, which is the one the core read.
+    /// Names the tasks of the message of a refusal, and the lines of its
+    /// hint, by their places in the list shown, which is the one the core
+    /// read.
     pub(crate) fn name_refusal(&mut self) {
-        if let Some((said, hint)) = self.live.refused.take() {
-            self.release_sticky();
-            let places = self.lines();
-            let text = self.rendered(&[said], &places).concat();
-            let tail =
-                hint.map_or_default(|hint| self.hint_tail(&hint, &places));
-            self.message.edit(|_| format!("{text}{tail}"));
+        let (said, hint) = std::mem::take(&mut self.live.refused);
+        if said.is_none() && hint.is_none() {
+            return;
         }
+        if said.is_some() {
+            self.release_sticky();
+        }
+        let places = self.lines();
+        let tail = hint.map_or_default(|hint| self.hint_tail(hint, &places));
+        let text = said.map(|said| self.rendered(&[said], &places).concat());
+        self.message
+            .edit(|was| format!("{}{tail}", text.as_deref().unwrap_or(was)));
     }
 
     /// Names the tasks of a message of a write that changed nothing by the
@@ -524,9 +529,6 @@ impl Model {
             self.exit_visual();
             self.lost = Lost::None;
         }
-        // Its names are lines of the list the core refused against, which
-        // `show_read` names them by once it is shown.
-        self.live.refused = e.said().cloned().map(|said| (said, None));
         let text = if e.code() == Code::LockTimeout {
             messages::busy(&self.base_name())
         } else {
@@ -537,20 +539,18 @@ impl Model {
         } else {
             self.alert(text);
         }
-        if let Some(hint) = Hint::of(e) {
-            let tail = self.hint_tail(&hint, &self.lines());
-            self.message.edit(|message| format!("{message}{tail}"));
-            if let Some((_, said)) = &mut self.live.refused {
-                *said = Some(hint);
-            }
-        }
+        // Its names are lines of the list the core refused against, which
+        // `show_read` names them by once it is shown.
+        self.live.refused = (e.said().cloned(), Hint::of(e));
     }
 
-    /// What follows the message of a refusal: `hint`, its twins named
-    /// by `places` or by what keeps them out of the list.
-    fn hint_tail(&self, hint: &Hint, places: &Places) -> String {
+    /// What follows the message of a refusal: `hint`, its twins whose id
+    /// may change named by `places` or by what keeps them out of the list.
+    fn hint_tail(&self, hint: Hint, places: &Places) -> String {
         let scope = self.scope();
         let task = |at: &errs::At| self.snap.at(at.source, at.nr);
+        let hint =
+            hint.renaming(|at| task(at).is_some_and(|t| self.snap.twinned(t)));
         let said = |msg: &Msg| {
             self.rendered(std::slice::from_ref(msg), places).concat()
         };

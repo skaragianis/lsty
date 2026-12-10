@@ -313,16 +313,16 @@ type Counted = (&'static str, &'static str, &'static str);
 
 /// The list, the keys and the message they leave, in a narrow window.
 const COUNTED: &[Counted] = &[
-    // a twin's hint names the row it is on, and its step gives that row
-    // a new id, after which the move goes through
+    // a twin's hint names the row the key acted on, and its step gives
+    // that row a new id, after which the move goes through
     (
         "C|x 2026-12-01 A id:k\nx 2026-12-01 B id:k\n",
         "jx",
-        "id:k is on 2 lines, also on 3 \u{2014} :id 3 gives one a new id",
+        "id:k is on 2 lines, also on 3 \u{2014} :id 2 gives one a new id",
     ),
     (
         "C|x 2026-12-01 A id:k\nx 2026-12-01 B id:k\n",
-        "jx:id 3<CR>x",
+        "jx:id 2<CR>x",
         "2 reopened as 2",
     ),
     // twins no row shows: the hint names what brings them into view
@@ -344,22 +344,35 @@ const COUNTED: &[Counted] = &[
         ":set hidden_tasks=<CR>/D<CR>:do id:k<CR>",
         "id:k is on 2 lines, none shown \u{2014} gc shows them",
     ),
-    // a move that would leave a twin names the twin by the row it is on
+    // a move that would leave a twin names the twin by the row it is on,
+    // and its hint the row moved
     (
         "Zed\nBlocker id:b\nAlpha id:b\n",
         ":set auto_archive<CR>:sort alpha<CR>ggjx",
-        "id:b is on 2 lines, also on 1 — :id 1 gives one a new id",
+        "id:b is on 2 lines, also on 1 — :id 2 gives one a new id",
     ),
     (
         "Blocker id:b\nA\nBlocker id:b\n",
         ":set auto_archive<CR>:do 1<CR>",
-        "id:b is on 2 lines, also on 3 \u{2014} :id 3 gives one a new id",
+        "id:b is on 2 lines, also on 3 \u{2014} :id 1 gives one a new id",
     ),
     (
         "Zed\nBlocker id:b\nAlpha id:b\n",
-        ":set auto_archive<CR>:sort alpha<CR>ggjx:id 1<CR>x",
+        ":set auto_archive<CR>:sort alpha<CR>ggjx:id 2<CR>x",
         "2 done: Blocker; archived to done.txt as 3; \
          hides at the next key or in 2 seconds",
+    ),
+    // a dep on a done copy would name its todo lines: the step gives the
+    // copy a new id, not a todo twin
+    (
+        "A id:d\nB id:d\nC|x 2026-09-28 D id:d\n",
+        ":dep 3 on 4<CR>",
+        "id:d is on 3 lines, also on 1, 2 — :id 4 gives one a new id",
+    ),
+    (
+        "A id:d\nB id:d\nC|x 2026-09-28 D id:d\n",
+        ":dep 3 on 4<CR><Esc>:id 4<CR>:dep 3 on 4<CR>",
+        "3 now waits for 4",
     ),
     // a line no row shows, in a message about its id, is named by its
     // line, not by that id
@@ -394,7 +407,7 @@ const COUNTED: &[Counted] = &[
     (
         "x 2026-12-01 B id:k\nB id:k\nx 2026-12-01 C\n",
         "V:archive<CR>",
-        "id:k is on 2 lines, also on 2 — :id 2 gives one a new id",
+        "id:k is on 2 lines, also on 2 — :id 1 gives one a new id",
     ),
     ("A\nB\n", "Vjgt+x<CR>", "2 tasks changed"),
     (

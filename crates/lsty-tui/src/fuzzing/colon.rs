@@ -1,7 +1,10 @@
 //! The `:` steps of the `hints` property: a command typed on one row, or
 //! linking two.
 
-use super::{Kind, Message, Name, Side, id_at, in_todo, keys, shown};
+use super::{
+    Kind, Message, Name, Side, id_at, in_todo, keys, line_named, said::Left,
+    shown,
+};
 
 /// A step byte in this range is a `:` command on one task, its low bits
 /// picking the command (see `colon`). The range is none of the bytes the
@@ -117,5 +120,27 @@ fn link(side: &mut Side, op: u8, at: [u8; 2], trail: &mut Vec<String>) {
         .iter()
         .filter_map(|p| rows.get(p).copied())
         .collect();
+    // the waiting line on disk, where another writer may have moved it
+    let line = rows.get(&waits).map(|&r| side.follow(r));
     side.checked("<CR>", trail);
+    // a twin refusal of the prerequisite's id names the waiting line when
+    // it holds that id too: a new id for it clears nothing
+    let (Some(&[line]), true) = (line.as_deref(), waits != on) else {
+        return;
+    };
+    let (files, now) = (side.files(), shown(&side.model));
+    let said = Message::of(side.model.message.text().unwrap_or_default());
+    let held = id_at(&files, line);
+    for c in said.clauses {
+        let (Kind::Twins(twins), Some(Name::Id(id))) = (c.kind, c.name) else {
+            continue;
+        };
+        if let Left::Named(names) = twins.left
+            && held.as_deref() == Some(id.as_str())
+        {
+            let name = format!("{trail:?}");
+            let at = |n| line_named(n, &now, &files, &name);
+            assert!(names.iter().any(|n| at(n) == line), "{name}");
+        }
+    }
 }

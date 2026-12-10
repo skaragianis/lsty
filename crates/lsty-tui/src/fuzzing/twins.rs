@@ -3,7 +3,7 @@
 use lsty_core::{config::Hidden, dates::Date, todotxt::Line};
 
 use super::{
-    Press, Rows, has_id, id_at, in_todo, line_at, line_named, line_of,
+    Press, Rows, has_id, id_at, in_todo, line_at, line_named,
     said::{Kind, Left, Name, Twins},
 };
 use crate::{rows::Shows, sidebar::TOGGLES};
@@ -28,6 +28,9 @@ pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
     }
 }
 
+/// The line the `:id` step of a refusal names, if it has one.
+type Step = Option<(usize, usize)>;
+
 /// A twin refusal of the task `id`, which the press acted on `press.seen`.
 struct Refusal<'a> {
     press: &'a Press<'a>,
@@ -42,39 +45,50 @@ impl Refusal<'_> {
     /// switch that hides the first of them, or `gc` when none does; a bare
     /// one counts the lines of its file, or of the first file that has more
     /// than one, todo.txt first, as a lookup by the id finds them. The `:id`
-    /// step must name a line of the id.
+    /// step must name a line whose new id clears the refusal: for one that
+    /// names the other lines, a line pressed that it does not name, every
+    /// line of its file that holds the id and was not pressed being named;
+    /// for a bare one, the first line it counts. Which pressed lines a key
+    /// moves is not known here, so a pressed twin a key leaves in place is
+    /// checked by the key itself (`colon::link` for `:dep`).
     fn read(&self, twins: &Twins) {
+        let (rows, files, name) =
+            (self.rows, self.press.files[1], self.press.name);
+        let at = twins
+            .step
+            .as_ref()
+            .map(|s| line_named(s, rows, files, name));
         match &twins.left {
-            Left::Named(names) => self.named(twins.lines, names),
+            Left::Named(names) => self.named(twins.lines, names, at),
             Left::Hidden(switch) => self.hidden(twins.lines, *switch),
-            Left::Bare(file) => self.bare(twins.lines, *file),
+            Left::Bare(file) => self.bare(twins.lines, *file, at),
         }
-        let at = twins.step.as_ref().map(|s| line_of(s, self.rows));
-        let name = self.press.name;
-        assert!(
-            at.is_none_or(|at| at.is_some_and(|at| self.holds(at))),
-            "{name}"
-        );
     }
 
     fn holds(&self, at: (usize, usize)) -> bool {
         id_at(self.press.files[1], at).as_deref() == Some(self.id)
     }
 
-    fn bare(&self, lines: usize, file: Option<usize>) {
-        let files = self.press.files[1];
-        let on = |f: usize| {
-            let lines = files[f].split(|b| *b == b'\n');
-            lines.filter(|l| has_id(l, self.id)).count()
-        };
-        let n = file.map_or_else(
-            || [on(0), on(1)].into_iter().find(|n| *n > 1).unwrap_or(0),
-            on,
-        );
-        assert!(n == lines, "{n}, not {lines} lines: {}", self.press.name);
+    /// The lines of file `f` after the press that hold the id.
+    fn on(&self, f: usize) -> Vec<(usize, usize)> {
+        let lines = self.press.files[1][f].split(|b| *b == b'\n').enumerate();
+        let held = lines.filter(|(_, l)| has_id(l, self.id));
+        held.map(|(at, _)| (f, at)).collect()
     }
 
-    fn named(&self, lines: usize, names: &[Name]) {
+    fn bare(&self, lines: usize, file: Option<usize>, step: Step) {
+        let held = file.map_or_else(
+            || [self.on(0), self.on(1)].into_iter().find(|h| h.len() > 1),
+            |f| Some(self.on(f)),
+        );
+        let held = held.unwrap_or_default();
+        let (n, name) = (held.len(), self.press.name);
+        assert!(n == lines, "{n}, not {lines} lines: {name}");
+        let first = held.first().copied();
+        assert!(step.is_none_or(|at| Some(at) == first), "{name}");
+    }
+
+    fn named(&self, lines: usize, names: &[Name], step: Step) {
         let name = self.press.name;
         let at: Vec<_> = (names.iter())
             .map(|n| line_named(n, self.rows, self.press.files[1], name))
@@ -88,11 +102,17 @@ impl Refusal<'_> {
             "{names:?} names a line twice: {name}"
         );
         assert!(at.iter().all(|&at| self.holds(at)), "{names:?}: {name}");
+        let seen = &self.press.seen;
+        let pressed = |s: &&(usize, usize)| self.holds(**s) && !at.contains(s);
+        let pressed: Vec<_> = seen.iter().filter(pressed).collect();
         assert!(
-            (self.press.seen.iter())
-                .any(|s| self.holds(*s) && !at.contains(s)),
-            "{names:?} names the line pressed, or no line was: {name}"
+            !pressed.is_empty(),
+            "{names:?} leaves no line pressed: {name}"
         );
+        assert!(step.is_none_or(|s| pressed.contains(&&s)), "{name}");
+        let told = |l: &(usize, usize)| seen.contains(l) || at.contains(l);
+        let mut file = pressed.iter().flat_map(|(f, _)| self.on(*f));
+        assert!(file.all(|l| told(&l)), "{names:?} leaves a twin: {name}");
     }
 
     /// The lines of todo.txt that hold the id are `lines` and none is a

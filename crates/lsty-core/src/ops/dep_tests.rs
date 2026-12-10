@@ -4,7 +4,12 @@ use super::{
     test_util::{Sequence, folder, parts, said},
     undep,
 };
-use crate::errs::{Code, Error, Field, Nr, Part, Place};
+use crate::{
+    errs::{
+        Code, Error, Field, Id, Msg, Name, Nr, Part, Place, Source, lossy,
+    },
+    todotxt::Line,
+};
 
 const PLAIN: ClaimOpts = ClaimOpts { takeover: false };
 const TAKEOVER: ClaimOpts = ClaimOpts { takeover: true };
@@ -139,6 +144,26 @@ const fn cycle(message: &'static str, path: &'static [u32]) -> Want {
     })
 }
 
+/// The refusal of a `dep:` on an id that is on two lines of the file it
+/// names.
+const fn twinned(message: &'static str, hint: &'static str) -> Want {
+    Want::Refused(Refused {
+        code: Code::Ambiguous,
+        message: Some(message),
+        hint: Some(hint),
+        path: None,
+    })
+}
+
+const X2: Want = twinned(
+    "id:x is on 2 lines, also on 2",
+    "use lsty id 1 --expect 'A' to give one a new id",
+);
+const ALSO_ON_1: Want = twinned(
+    "id:d is on 2 lines, also on 1",
+    "use lsty id done:1 --expect 'D' to give one a new id",
+);
+const D2: &str = "x 2026-09-28 D id:d\nx 2026-09-28 E id:d\n";
 const GONE1_NL: &str = "x 2026-09-28 A id:a\n";
 const HELD2: &str = "A id:a started:2026-09-29T0800Z owner:agent2\n";
 const HELD1_DEP: &str =
@@ -266,6 +291,39 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
+        name: "a loop over a twin is said before the twin",
+        todo: "A id:a dep:b\nB id:b\nC id:a\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("2", "1", None),
+            cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+        )],
+    },
+    Case {
+        name: "a later task's loop is said before the twin of the first",
+        todo: "A\nB id:b\nC id:c dep:b\nD id:c\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2", "3", None),
+            cycle("2 → 3 → 2 would be a dependency cycle", &[2, 3, 2]),
+        )],
+    },
+    Case {
+        name: "a twin on itself is said as a loop",
+        todo: "A id:b\nC id:b\nE\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Dep("1", "1", None),
+                cycle("1 → 1 would be a dependency cycle", &[1, 1]),
+            ),
+            step(
+                Call::Dep("3", "1,3", None),
+                cycle("3 → 3 would be a dependency cycle", &[3, 3]),
+            ),
+        ],
+    },
+    Case {
         name: "a done task never waits for itself",
         todo: "x 2026-09-28 H id:h dep:b\nB id:b\n",
         done: None,
@@ -276,6 +334,52 @@ const DEP_ROWS: &[Case] = &[
             ),
             step(Call::Tag("1", "dep:h"), refused(Code::Cycle)),
         ],
+    },
+    Case {
+        name: "dep on a row whose id is on another line",
+        todo: "A id:x\nB id:x\nC\n",
+        done: None,
+        steps: &[step(Call::Dep("3", "1", None), X2)],
+    },
+    Case {
+        name: "a dep names the todo line, never its done copy",
+        todo: "A id:d\nC\n",
+        done: Some("x 2026-09-28 D id:d\n"),
+        steps: &[
+            step(
+                Call::Dep("done:1", "done:1", None),
+                refused(Code::WrongState),
+            ),
+            step(Call::Dep("2", "1", None), ok("A id:d\nC dep:d\n")),
+            step(Call::Undep("2", "1"), ok("A id:d\nC\n")),
+            step(Call::Tag("2", "dep:d"), ok("A id:d\nC dep:d\n")),
+            step(Call::Dep("2", "done:1", None), ALSO_ON_1),
+            step(Call::Undep("2", "done:1"), ALSO_ON_1),
+        ],
+    },
+    Case {
+        name: "a dep on a done copy counts and names every line of the id",
+        todo: "A id:d\nB id:d\nC\n",
+        done: Some(D2),
+        steps: &[step(
+            Call::Dep("3", "done:2", None),
+            twinned(
+                "id:d is on 4 lines, also on 1, 2, done:1",
+                "use lsty id done:2 --expect 'E' to give one a new id",
+            ),
+        )],
+    },
+    Case {
+        name: "dep on a done row whose id is on another done line",
+        todo: "C\n",
+        done: Some(D2),
+        steps: &[step(
+            Call::Dep("1", "done:1", None),
+            twinned(
+                "id:d is on 2 lines, also on done:2",
+                "use lsty id done:1 --expect 'D' to give one a new id",
+            ),
+        )],
     },
     Case {
         name: "dep that closes a longer loop",
@@ -320,10 +424,20 @@ const DEP_ROWS: &[Case] = &[
         steps: &[step(Call::Append("2", "dep:a"), refused(Code::Cycle))],
     },
     Case {
-        name: "replace that closes a loop",
-        todo: "A id:a dep:b\nB id:b\n",
+        name: "replace that closes a loop, or starts a blocked task",
+        todo: "A id:a dep:b dep:c\nB id:b\nC\n",
         done: None,
-        steps: &[step(Call::Replace("2", "B dep:a"), refused(Code::Cycle))],
+        steps: &[
+            step(Call::Replace("2", "B dep:a"), refused(Code::Cycle)),
+            step(
+                Call::Replace("3", "C id:c dep:a started:2026-09-29T0800Z"),
+                cycle("3 → 1 → 3 would be a dependency cycle", &[3, 1, 3]),
+            ),
+            step(
+                Call::Replace("3", "C id:x dep:b started:2026-09-29T0800Z"),
+                refused(Code::Blocked),
+            ),
+        ],
     },
     Case {
         name: "add that closes a loop",
@@ -421,6 +535,18 @@ const DEP_ROWS: &[Case] = &[
 ];
 
 const UNDEP_ROWS: &[Case] = &[
+    Case {
+        name: "undep on a row whose id is on another line",
+        todo: "A id:x\nB id:x\nC dep:x\n",
+        done: None,
+        steps: &[step(
+            Call::Undep("3", "2"),
+            twinned(
+                "id:x is on 2 lines, also on 1",
+                "use lsty id 2 --expect 'B' to give one a new id",
+            ),
+        )],
+    },
     Case {
         name: "undep",
         todo: "A id:a\nB dep:a dep:c\n",
@@ -894,7 +1020,7 @@ fn path_nrs(err: &Error) -> Option<Vec<u32>> {
     Some(refs.iter().map(|r| r.nr.get()).collect())
 }
 
-fn check_refused(at: &str, err: &Error, want: &Refused, read: usize) {
+fn check_refused(at: &str, err: &Error, want: &Refused, read: &str) {
     let (code, message, hint) = parts(err);
     assert_eq!(code, want.code, "{at}: {err:?}");
     if let Some(hint_want) = want.hint {
@@ -903,30 +1029,61 @@ fn check_refused(at: &str, err: &Error, want: &Refused, read: usize) {
     if let Some(message_want) = want.message {
         assert_eq!(message, message_want, "{at}");
     }
+    let read: Vec<&str> = read.lines().collect();
+    check_read_ids(at, err, &read);
     if let Some(path) = want.path {
         assert_eq!(path_nrs(err).as_deref(), Some(path), "{at} path");
         assert!(err.task().is_some(), "{at}");
-        check_path_names(at, err, path, read);
+        check_path_names(at, err, path, &read);
     }
 }
 
-/// The refusal names every task of the path, by id, and by its line in the
-/// list read (`read` lines) unless the write added it. No line moves, and
-/// an add appends, so a step numbered past `read` is an added line.
-fn check_path_names(at: &str, err: &Error, path: &[u32], read: usize) {
-    let said = err.said().expect("names the path").parts();
-    let names: Vec<_> = said
-        .iter()
+/// The tasks a message names.
+fn names(msg: &Msg) -> Vec<Name> {
+    let parts = msg.parts().into_iter();
+    parts
         .filter_map(|p| match p {
             Part::Name(n) => Some(n),
             Part::Text(_) | Part::Lsty => None,
         })
-        .collect();
+        .collect()
+}
+
+/// A refusal names a line of todo.txt read by no id, or by the one it was
+/// read with: the write that would have given it another is refused.
+fn check_read_ids(at: &str, err: &Error, read: &[&str]) {
+    let msgs = err.said().into_iter().chain(err.hint_said());
+    for n in msgs.flat_map(names) {
+        if let (Source::Todo, Some(Place::Read(nr))) = (n.source, n.place) {
+            let had = read_id(read[nr.index()]);
+            let id = n.id.as_ref().map(Id::as_str);
+            assert!(id.is_none() || id == had.as_deref(), "{at} {n:?}");
+        }
+    }
+}
+
+/// The id a line of the list read holds.
+fn read_id(line: &str) -> Option<String> {
+    Line::parse(line.as_bytes()).tags().id.map(lossy)
+}
+
+/// The refusal names every task of the path, by its line in the list
+/// `read` unless the write added it, and in its `path` by the id the line
+/// was read with: a refused write gives no line an id. No line moves, and
+/// an add appends, so a step numbered past `read` is an added line.
+fn check_path_names(at: &str, err: &Error, path: &[u32], read: &[&str]) {
+    let names = names(err.said().expect("names the path"));
     assert_eq!(names.len(), path.len(), "{at} names");
-    for (n, &p) in names.into_iter().zip(path) {
-        let place = usize::try_from(p).is_ok_and(|p| p <= read);
-        let want = place.then(|| Place::Read(Nr::new(p).unwrap()));
-        assert!(n.id.is_some() && n.place == want, "{at} {n:?}");
+    let Some(Field::Refs(refs)) = err.field("path") else {
+        panic!("{at} no path");
+    };
+    for ((n, r), &p) in names.into_iter().zip(refs).zip(path) {
+        let line = read.get(p as usize - 1);
+        let want = line.map(|_| Place::Read(Nr::new(p).unwrap()));
+        assert!(n.place == want, "{at} {n:?}");
+        if let Some(line) = line {
+            assert_eq!(r.id, read_id(line), "{at} {r:?}");
+        }
     }
 }
 
@@ -944,7 +1101,7 @@ fn run_case(case: &Case) {
                 check_done(&at, &out, want, &dir.todo());
             }
             (Err(err), Want::Refused(want)) => {
-                check_refused(&at, &err, want, before.lines().count());
+                check_refused(&at, &err, want, &before);
                 assert_eq!(dir.todo(), before, "{at}: the file changed");
             }
             (Ok(out), Want::Refused(_)) => {

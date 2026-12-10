@@ -462,6 +462,12 @@ impl Error {
         self.0.hinted.as_ref()
     }
 
+    /// The tasks the message and the hint name, to change.
+    pub(crate) fn names_mut(&mut self) -> impl Iterator<Item = &mut Name> {
+        let Inner { said, hinted, .. } = &mut *self.0;
+        said.iter_mut().chain(hinted).flat_map(Msg::names_mut)
+    }
+
     /// The task the error is about, if any.
     pub fn task(&self) -> Option<&Ref> {
         match self.0.about.as_ref() {

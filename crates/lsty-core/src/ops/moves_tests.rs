@@ -538,7 +538,7 @@ const DO_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on 1",
-            TWIN_HINT,
+            "use lsty id 2 --expect 'B' to give one a new id",
         )),
         ..BASE
     },
@@ -552,7 +552,7 @@ const DO_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on 1",
-            TWIN_HINT,
+            "use lsty id 2 --expect 'B' to give one a new id",
         )),
         ..BASE
     },
@@ -717,15 +717,16 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "reopen refuses to leave a line with the id behind",
-        todo: "A\n",
+        name: "reopen refuses to leave a line with the id behind, and \
+               its hint renames the line reopened, not a todo copy",
+        todo: "A id:k\nZ dep:k\n",
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "done:2",
         op: Op::Reopen,
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on done:1",
-            TWIN_DONE_HINT,
+            "use lsty id done:2 --expect 'B' to give one a new id",
         )),
         ..BASE
     },
@@ -738,7 +739,7 @@ const RESTORE_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on done:1",
-            TWIN_DONE_HINT,
+            "use lsty id done:2 --expect 'B' to give one a new id",
         )),
         ..BASE
     },
