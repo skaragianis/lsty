@@ -149,7 +149,8 @@ impl Model {
 
     /// Lets go of every hold on a task that the view matches or that is
     /// gone, so that a hold made for a view that has changed since never
-    /// shows later; a pinned row stays held while it is still done.
+    /// shows later; a pinned row stays held while it is still done, and
+    /// goes once it is open, whatever the view matches.
     pub(crate) fn release_matched(&mut self) {
         let scope = self.scope();
         let shown: Vec<_> = self
@@ -159,8 +160,11 @@ impl Model {
             .copied()
             .filter(|at| {
                 self.snap.at(at.source, at.nr).is_none_or(|task| {
-                    scope.holds(&self.snap, task)
-                        && (task.is_open() || !self.sticky.pinned.contains(at))
+                    if self.sticky.pinned.contains(at) {
+                        task.is_open()
+                    } else {
+                        scope.holds(&self.snap, task)
+                    }
                 })
             })
             .collect();
