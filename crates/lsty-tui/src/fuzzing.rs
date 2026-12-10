@@ -1004,6 +1004,9 @@ type Hint = Option<(Action, Answer)>;
 /// The bytes of the todo file and the done file.
 type Files = [Vec<u8>; 2];
 
+/// The line of a task: a file and a line number.
+type Spot = (usize, usize);
+
 /// Whether a prompt's first `<CR>` refuses, with whether the prompt opened
 /// before the list read the edit, when that is known (see [`fill`]).
 type Refuses = Option<(bool, bool)>;
@@ -1238,23 +1241,30 @@ fn unshown(
     at.unwrap_or_else(|| panic!("no line holds {n:?}: {name}"))
 }
 
-/// The line of `files` that holds the task `id`, as the list names it: the
-/// todo file's before the done file's. An id that two lines of a file hold
-/// names no task, and fails.
+/// The line of `files` that holds the task `id`, as the list names it:
+/// `found_by`, where an id that two lines of a file hold fails.
 fn with_id(files: &Files, id: &str, name: &str) -> Option<(usize, usize)> {
-    // Each file is read whole, so that a twin in the done file fails too.
-    let lines: Vec<_> = files
-        .iter()
-        .map(|text| {
-            let lines = text.split(|b| *b == b'\n').enumerate();
-            let mut at =
-                lines.filter(|(_, l)| has_id(l, id)).map(|(at, _)| at);
-            let first = at.next();
-            assert!(at.next().is_none(), "id:{id} is on two lines: {name}");
-            first
-        })
-        .collect();
-    (0..).zip(lines).find_map(|(f, at)| Some((f, at?)))
+    found_by(files, id).unwrap_or_else(|()| {
+        panic!("id:{id} is on two lines: {name}")
+    })
+}
+
+/// The line of `files` that the task `id` is found by: the todo file's
+/// before the done file's; an error when two lines of a file hold it, as
+/// it then names no task.
+fn found_by(files: &Files, id: &str) -> Result<Option<Spot>, ()> {
+    // Each file is read whole, so that a twin in the done file counts too.
+    let mut found = None;
+    for (f, text) in files.iter().enumerate() {
+        let lines = text.split(|b| *b == b'\n').enumerate();
+        let mut at = lines.filter(|(_, l)| has_id(l, id)).map(|(at, _)| at);
+        let first = at.next();
+        if at.next().is_some() {
+            return Err(());
+        }
+        found = found.or_else(|| first.map(|at| (f, at)));
+    }
+    Ok(found)
 }
 
 /// The line `(file, at)` of `files`, when it has one.
