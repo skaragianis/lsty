@@ -432,16 +432,13 @@ fn wait_ends_on_interrupt() -> Check {
 
 fn main() -> std::process::ExitCode {
     let trials = vec![
-        Trial::test("25.42 eight agents start one task", start_race),
-        Trial::test("26.27 eight agents claim eight", next_claims_eight),
-        Trial::test("26.28 five tasks for eight agents", next_runs_out),
-        Trial::test("26.29 one agent eight times", next_same_agent),
-        Trial::test("25.43 eight processes add", adds_are_not_lost),
-        Trial::test(
-            "25.44 a reader sees the task once",
-            reader_sees_task_once,
-        ),
-        Trial::test("25.45 lock timeout", lock_timeout),
+        Trial::test("eight agents start one task", start_race),
+        Trial::test("eight agents claim eight", next_claims_eight),
+        Trial::test("five tasks for eight agents", next_runs_out),
+        Trial::test("one agent eight times", next_same_agent),
+        Trial::test("eight processes add", adds_are_not_lost),
+        Trial::test("a reader sees the task once", reader_sees_task_once),
+        Trial::test("lock timeout", lock_timeout),
         Trial::test("wait sees an edit", wait_sees_an_edit),
         Trial::test("wait sees a do", wait_sees_a_do),
         Trial::test("wait sees an archive", wait_sees_an_archive),

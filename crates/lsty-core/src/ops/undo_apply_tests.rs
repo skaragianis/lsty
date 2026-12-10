@@ -36,21 +36,21 @@ struct Case {
 
 const ARCHIVE_CASES: &[Case] = &[
     Case {
-        name: "36.27 compacted archive",
+        name: "compacted archive",
         todo: "",
         done: "",
         want_todo: &["A", "x 2026-09-01 D1", "B", "x 2026-09-02 D2", "C"],
         want_done: &["x 2026-08-01 Old"],
     },
     Case {
-        name: "36.29 other line in the todo file",
+        name: "other line in the todo file",
         todo: "A\nB +t\nC\n",
         done: "",
         want_todo: &["A", "x 2026-09-01 D1", "x 2026-09-02 D2", "B +t", "C"],
         want_done: &["x 2026-08-01 Old"],
     },
     Case {
-        name: "36.29 other line in the done file",
+        name: "other line in the done file",
         todo: "",
         done: "x 2026-08-01 Old +t\nx 2026-09-01 D1\nx 2026-09-02 D2\n",
         want_todo: &["A", "x 2026-09-01 D1", "B", "x 2026-09-02 D2", "C"],
@@ -89,10 +89,10 @@ fn a_changed_done_line_refuses_the_undo_of_an_archive() {
         &lines(&["x 2026-08-01 Old", "x 2026-09-01 D1 +t", "x 2026-09-02 D2"]),
     );
     let (todo, done) = (dir.todo(), dir.done());
-    let err = undo_it(&dir.env(), &rec).expect_err("36.28 refused");
+    let err = undo_it(&dir.env(), &rec).expect_err("refused");
     assert_eq!(err.code(), Code::ExpectMismatch);
     assert_eq!(err.message(), "can't undo: the list changed — look again");
-    assert_eq!((dir.todo(), dir.done()), (todo, done), "36.28 wrote");
+    assert_eq!((dir.todo(), dir.done()), (todo, done), "wrote");
 }
 
 fn target(arg: &str) -> Vec<Target> {
@@ -124,7 +124,7 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
     ];
     for (dir, rec, want) in rows {
         let rec = rec.expect("record");
-        assert_eq!(renamed_by_undo(dir, &rec), want, "36.30");
+        assert_eq!(renamed_by_undo(dir, &rec), want);
     }
 }
 

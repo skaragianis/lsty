@@ -39,60 +39,72 @@ type StampRow = (
 
 const STAMPS: &[StampRow] = &[
     (
-        "12.13",
+        "done mark added",
         "Buy\n",
         "x 2026-09-29 Buy",
         "use lsty do 1",
         STAMP_MSG,
     ),
-    ("12.14", "x 2026-09-28 Fix\n", "Fix", REOPEN, STAMP_MSG),
     (
-        "12.15",
+        "done mark removed",
+        "x 2026-09-28 Fix\n",
+        "Fix",
+        REOPEN,
+        STAMP_MSG,
+    ),
+    (
+        "completion date changed",
         "x 2026-09-28 Fix\n",
         "x 2026-09-20 Fix",
         "the completion date is stamped",
         STAMP_MSG,
     ),
     (
-        "12.16 changed",
+        "creation date changed",
         "2026-09-20 Buy\n",
         "2026-09-21 Buy",
         "the creation date is stamped",
         STAMP_MSG,
     ),
     (
-        "12.16 removed",
+        "creation date removed",
         "2026-09-20 Buy\n",
         "Buy",
         "the creation date is stamped",
         STAMP_MSG,
     ),
     (
-        "12.17",
+        "creation date added",
         "Buy\n",
         "2026-09-20 Buy",
         "the creation date is stamped",
         STAMP_MSG,
     ),
-    ("12.18 changed", "Buy id:k3f9\n", "Buy id:zzzz", "", ID_MSG),
-    ("12.18 removed", "Buy id:k3f9\n", "Buy", "", ID_MSG),
-    ("12.19", "(A) Buy id:k3f9\n", "(B) Buy milk id:k3f9", "", ""),
+    ("id changed", "Buy id:k3f9\n", "Buy id:zzzz", "", ID_MSG),
+    ("id removed", "Buy id:k3f9\n", "Buy", "", ID_MSG),
     (
-        "12.32 other letter",
+        "priority and text changed, id kept",
+        "(A) Buy id:k3f9\n",
+        "(B) Buy milk id:k3f9",
+        "",
+        "",
+    ),
+    (
+        "pri tag other letter",
         "x 2026-09-28 Fix pri:B\n",
         "x 2026-09-28 Fix pri:A",
         REOPEN_FIRST,
         DONE_MSG,
     ),
     (
-        "12.32 none",
+        "pri tag removed",
         "x 2026-09-28 Fix pri:B\n",
         "x 2026-09-28 Fix",
         REOPEN_FIRST,
         DONE_MSG,
     ),
     (
-        "12.32 text",
+        "text changed, pri tag kept",
         "x 2026-09-28 Fix pri:B\n",
         "x 2026-09-28 Mend pri:B",
         "",
@@ -148,7 +160,7 @@ fn the_action_path_is_not_checked() {
         Ok(())
     })
     .unwrap();
-    assert_eq!(dir.todo(), "x 2026-09-29 Buy\n", "12.20");
+    assert_eq!(dir.todo(), "x 2026-09-29 Buy\n");
 }
 
 #[test]

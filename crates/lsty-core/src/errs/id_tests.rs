@@ -4,20 +4,20 @@ use super::Id;
 fn valid_chosen_ids() {
     let long = "a".repeat(65);
     let rows: [(&str, &str, bool); 14] = [
-        ("02.17 word", "parser", true),
-        ("02.17 short", "k3f9", true),
-        ("02.17 one char", "a", true),
-        ("02.17 punctuation", "v1.2_x-y", true),
-        ("02.17 64 chars", &long[..64], true),
-        ("02.18 empty", "", false),
-        ("02.18 dash start", "-a", false),
-        ("02.18 dot start", ".a", false),
-        ("02.18 under start", "_a", false),
-        ("02.18 comma", "a,b", false),
-        ("02.18 pipe", "a|b", false),
-        ("02.18 space", "a b", false),
-        ("02.18 non ASCII", "é", false),
-        ("02.18 65 chars", &long, false),
+        ("word", "parser", true),
+        ("short", "k3f9", true),
+        ("one char", "a", true),
+        ("punctuation", "v1.2_x-y", true),
+        ("64 chars", &long[..64], true),
+        ("empty", "", false),
+        ("dash start", "-a", false),
+        ("dot start", ".a", false),
+        ("under start", "_a", false),
+        ("comma", "a,b", false),
+        ("pipe", "a|b", false),
+        ("space", "a b", false),
+        ("non ASCII", "é", false),
+        ("65 chars", &long, false),
     ];
     for (name, id, want) in rows {
         assert_eq!(Id::new(id).is_some(), want, "{name}");

@@ -21,17 +21,11 @@ const LIST: &str = "A\nB\nC\nD\nE\n";
 type Case = (&'static str, &'static str, Option<(usize, usize)>);
 
 const SELECTIONS: [Case; 11] = [
-    // 37.1
     ("jv", "start", Some((1, 1))),
-    // 37.2
     ("jvjj", "extend down", Some((1, 3))),
-    // 37.3
     ("jvkk", "extend up, the anchor stays", Some((0, 1))),
-    // 37.4
     ("jVG", "to the last row", Some((1, 4))),
-    // 37.5
     ("jv2j", "count motion", Some((1, 3))),
-    // 37.6
     ("vv", "v leaves", None),
     ("vV", "V leaves", None),
     ("jvjjok", "o: k moves the other end", Some((0, 3))),

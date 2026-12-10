@@ -14,7 +14,7 @@ const BLANK: Parts<'static> = Parts {
 
 const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
     (
-        "01.26 priority and created",
+        "priority and created",
         Parts {
             priority: p(b'B'),
             created: Some("2026-09-20"),

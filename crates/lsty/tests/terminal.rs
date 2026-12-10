@@ -671,20 +671,16 @@ fn open_without_a_display() -> Check {
 fn main() -> std::process::ExitCode {
     let trials = vec![
         Trial::test(
-            "30.27 a busy list never opens the screen",
+            "a busy list never opens the screen",
             busy_list_never_opens_the_screen,
         ),
         Trial::test(
-            "30.45 an end of file before the screen opens",
+            "an end of file before the screen opens",
             eof_before_the_screen_opens,
         ),
-        Trial::test("30.29 SIGTERM restores the terminal", || {
-            stop_by(Signal::TERM)
-        }),
-        Trial::test("30.30 SIGHUP restores the terminal", || {
-            stop_by(Signal::HUP)
-        }),
-        Trial::test("30.31 q restores the terminal", q_quits_and_restores),
+        Trial::test("SIGTERM restores the terminal", || stop_by(Signal::TERM)),
+        Trial::test("SIGHUP restores the terminal", || stop_by(Signal::HUP)),
+        Trial::test("q restores the terminal", q_quits_and_restores),
         Trial::test("ctrl-h deletes a character", ctrl_h_deletes_a_character),
         Trial::test("a digit shows at once", a_digit_shows_at_once),
         Trial::test("16-colour", a_hint_at_16_colours_is_in_the_terminals_own),
@@ -721,13 +717,12 @@ fn main() -> std::process::ExitCode {
         .with_ignored_flag(cfg!(target_os = "macos")),
         Trial::test("open without a display", open_without_a_display)
             .with_ignored_flag(cfg!(target_os = "macos")),
-        Trial::test("44.38 the editor gets the terminal", || {
+        Trial::test("the editor gets the terminal", || {
             editor_round_trip(false)
         }),
-        Trial::test(
-            "44.39 SIGINT in the editor does not end the program",
-            || editor_round_trip(true),
-        ),
+        Trial::test("SIGINT in the editor does not end the program", || {
+            editor_round_trip(true)
+        }),
     ];
     libtest_mimic::run(&Arguments::from_args(), trials).exit_code()
 }

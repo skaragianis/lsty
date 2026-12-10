@@ -40,7 +40,7 @@ type Case = (
 
 const OPENS: [Case; 4] = [
     (
-        "27.31 text goes to the editor",
+        "text goes to the editor",
         "Read file:notes.md\n",
         &[("notes.md", "# notes\n")],
         &["1"],
@@ -48,7 +48,7 @@ const OPENS: [Case; 4] = [
         &[],
     ),
     (
-        "27.32 percent-decoded path",
+        "percent-decoded path",
         "Read file:docs/x%20y.pdf\n",
         &[("docs/x y.pdf", "\0PDF")],
         &["1"],
@@ -56,7 +56,7 @@ const OPENS: [Case; 4] = [
         &["docs/x y.pdf"],
     ),
     (
-        "27.33 the second link",
+        "the second link",
         "Read file:a.md file:b.md file:c.md\n",
         &[],
         &["1", "2"],
@@ -64,7 +64,7 @@ const OPENS: [Case; 4] = [
         &[],
     ),
     (
-        "27.36 archived task",
+        "archived task",
         "Open\n",
         &[("notes.md", "n")],
         &["done:1"],
@@ -100,14 +100,14 @@ type Refusal = (
 
 const REFUSALS: [Refusal; 12] = [
     (
-        "27.33 several links",
+        "several links",
         "Read file:a.md file:b.md file:c.md\n",
         &["1"],
         2,
         "1 has 3 links; pass a number\n  1 {root}/a.md\n  2 {root}/b.md\n  3 {root}/c.md",
     ),
     (
-        "27.33 number out of range",
+        "number out of range",
         "Read file:a.md file:b.md\n",
         &["1", "9"],
         2,
@@ -115,16 +115,16 @@ const REFUSALS: [Refusal; 12] = [
     ),
     ("number zero", "Read file:a.md\n", &["1", "0"], 2, "link 0"),
     ("not a number", "Read file:a.md\n", &["1", "x"], 2, "link x"),
-    ("27.34 no links", "Read\n", &["1"], 2, "1 has no link"),
+    ("no links", "Read\n", &["1"], 2, "1 has no link"),
     (
-        "27.35 executable",
+        "executable",
         "Run file:tool.sh\n",
         &["1"],
         2,
         "won't open executable: {root}/tool.sh",
     ),
     (
-        "27.35 launcher extension",
+        "launcher extension",
         "Run file:tool.desktop\n",
         &["1"],
         2,
@@ -169,7 +169,7 @@ fn a_refused_open_starts_nothing() {
 fn open_takes_no_json() {
     let fake = fake("Read file:a.md\n");
     let ran = open(&fake, &["1", "--json"]);
-    assert_eq!(ran.code, 2, "27.37");
+    assert_eq!(ran.code, 2);
     assert!(ran.out.contains("open does not take --json"), "{}", ran.out);
     assert_eq!(ran.edited().len(), 0);
 }

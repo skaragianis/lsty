@@ -41,13 +41,13 @@ fn defaults_load_without_a_file() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("none.toml");
     let (keymap, warnings) = load(&missing, Path::new("/"), false, "<Space>");
-    assert_eq!(warnings.len(), 0, "28.8 {warnings:?}");
+    assert_eq!(warnings.len(), 0, "{warnings:?}");
     for mode in Mode::ALL {
         for &(action, written) in defaults(mode) {
             assert_eq!(
                 keymap.keys(mode, action),
                 written,
-                "28.8 [{}] {action}",
+                "[{}] {action}",
                 mode.as_str()
             );
         }
@@ -55,7 +55,6 @@ fn defaults_load_without_a_file() {
     assert_eq!(
         keymap.keys(Mode::Normal, Action::Quit),
         ["q", "ZZ", "ZQ", "<C-q>"],
-        "28.35"
     );
 }
 
@@ -159,7 +158,7 @@ fn defaults_have_no_conflicts() {
                 let clash = i != j && b.starts_with(a);
                 assert!(
                     !clash,
-                    "28.9 [{}] {a:?} clashes with {b:?}",
+                    "[{}] {a:?} clashes with {b:?}",
                     mode.as_str()
                 );
             }
@@ -199,26 +198,26 @@ const HELP_WARNING: &str =
 
 const ROWS: &[Row] = &[
     Row {
-        case: "28.10 replace",
+        case: "replace",
         text: "[normal]\ndelete = [\"X\"]",
         want: &["X"],
         ..BASE
     },
     Row {
-        case: "28.10 others keep",
+        case: "others keep",
         text: "[normal]\ndelete = [\"X\"]",
         action: Action::Yank,
         want: &["yy", "Y"],
         ..BASE
     },
     Row {
-        case: "28.11 unbind",
+        case: "unbind",
         text: "[normal]\nrepeat = []",
         action: Action::Repeat,
         ..BASE
     },
     Row {
-        case: "28.12 default loses",
+        case: "default loses",
         text: "[normal]\ndelete = [\"x\", \"?\"]",
         action: Action::ToggleComplete,
         want: &[],
@@ -226,7 +225,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.12 user wins",
+        case: "user wins",
         text: "[normal]\ndelete = [\"x\", \"?\"]",
         want: &["x", "?"],
         warnings: &[X_WARNING, HELP_WARNING],
@@ -318,35 +317,35 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.13 later wins",
+        case: "later wins",
         text: "[normal]\nyank = [\"Y\"]\ndelete = [\"Y\"]",
         want: &["Y"],
         warnings: &[Y_WARNING],
         ..BASE
     },
     Row {
-        case: "28.13 earlier loses",
+        case: "earlier loses",
         text: "[normal]\nyank = [\"Y\"]\ndelete = [\"Y\"]",
         action: Action::Yank,
         warnings: &[Y_WARNING],
         ..BASE
     },
     Row {
-        case: "28.14 hidden",
+        case: "hidden",
         text: "[normal]\nhelp = [\"g\"]",
         action: Action::Help,
         warnings: &[G_WARNING],
         ..BASE
     },
     Row {
-        case: "28.14 a key of the user is not late",
+        case: "a key of the user is not late",
         text: "[normal]\ncycle_priority = [\"<C-a>\"]\nyank = [\"<C-a>y\"]",
         action: Action::CyclePriority,
         warnings: &[r#"[normal] "<C-a>" is hidden by "<C-a>y""#],
         ..BASE
     },
     Row {
-        case: "28.14 longer stays",
+        case: "longer stays",
         text: "[normal]\nhelp = [\"g\"]",
         action: Action::GoTop,
         want: &["gg", "<Home>"],
@@ -354,7 +353,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.14 hidden by an insert key",
+        case: "hidden by an insert key",
         text: "[completion]\naccept = [\"<C-w>\", \"<C-w>x\"]",
         mode: Mode::Completion,
         action: Action::Accept,
@@ -379,7 +378,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.15 unknown action",
+        case: "unknown action",
         text: "[normal]\nfrobnicate = [\"f\"]\n[insert]\nyank = [\"y\"]",
         want: &["dd", "<Del>"],
         warnings: &[
@@ -389,7 +388,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.16 unknown mode",
+        case: "unknown mode",
         text: "[vizual]\ndelete = [\"d\"]",
         mode: Mode::Visual,
         want: &["d", "<Del>"],
@@ -420,21 +419,21 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.17 string value",
+        case: "string value",
         text: "[normal]\ndelete = \"dd\"",
         want: &["dd", "<Del>"],
         warnings: &["[normal] delete: expected a list of keys"],
         ..BASE
     },
     Row {
-        case: "28.17 mixed list",
+        case: "mixed list",
         text: "[normal]\ndelete = [\"dd\", 5]",
         want: &["dd", "<Del>"],
         warnings: &["[normal] delete: expected a list of keys"],
         ..BASE
     },
     Row {
-        case: "28.18 bad key dropped",
+        case: "bad key dropped",
         text: "[normal]\ndelete = [\"dd\", \"Down\"]",
         want: &["dd"],
         warnings: &[
@@ -443,7 +442,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.19 digit start",
+        case: "digit start",
         text: "[normal]\ndelete = [\"3d\"]",
         want: &["dd", "<Del>"],
         warnings: &[
@@ -452,14 +451,14 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.21 no config",
+        case: "no config",
         text: "[normal]\ndelete = [\"X\"]",
         no_config: true,
         want: &["dd", "<Del>"],
         ..BASE
     },
     Row {
-        case: "28.22 bad leader",
+        case: "bad leader",
         text: "[normal]\ndelete = [\"<leader>d\"]",
         leader: "gg",
         want: &["<leader>d"],
@@ -467,7 +466,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.40 picker keys",
+        case: "picker keys",
         text: "[picker]\naccept = [\"o\", \"<CR>\"]",
         mode: Mode::Picker,
         action: Action::Accept,
@@ -475,7 +474,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.40 picker quit",
+        case: "picker quit",
         text: "[picker]\nquit = [\"Q\"]",
         mode: Mode::Picker,
         action: Action::Quit,
@@ -483,7 +482,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.40 help quit",
+        case: "help quit",
         text: "[help]\nquit = [\"Q\"]",
         mode: Mode::Help,
         action: Action::Quit,
@@ -491,7 +490,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.40 picker digit",
+        case: "picker digit",
         text: "[picker]\naccept = [\"3\"]",
         mode: Mode::Picker,
         action: Action::Accept,
@@ -513,7 +512,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.12 panel leader conflicts with toggle_entry",
+        case: "panel leader conflicts with toggle_entry",
         text: "[panel]\nfold = [\"<leader>\"]",
         leader: "x",
         mode: Mode::Panel,
@@ -532,7 +531,7 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
-        case: "28.3 leader binding",
+        case: "leader binding",
         text: "[normal]\ndelete = [\"<leader>d\"]",
         leader: ",",
         want: &["<leader>d"],
@@ -579,13 +578,9 @@ fn merge_rows() {
 fn syntax_error_gives_defaults_and_the_line() {
     let text = "[normal]\ndelete = [\"x\"]\nbad = = 1\n";
     let (keymap, warnings) = load_text(text, false, "<Space>");
-    assert_eq!(warnings.len(), 1, "28.20 {warnings:?}");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].starts_with("keys.toml|line 3:"), "{warnings:?}");
-    assert_eq!(
-        keymap.keys(Mode::Normal, Action::Delete),
-        ["dd", "<Del>"],
-        "28.20"
-    );
+    assert_eq!(keymap.keys(Mode::Normal, Action::Delete), ["dd", "<Del>"]);
 }
 
 #[test]
@@ -626,7 +621,7 @@ fn bindings_of_a_mode_are_unique() {
 fn leader_reaches_the_bound_keys() {
     let (keymap, warnings) =
         load_text("[normal]\ndelete = [\"<leader>d\"]", false, ",");
-    assert_eq!(warnings.len(), 0, "28.3 {warnings:?}");
+    assert_eq!(warnings.len(), 0, "{warnings:?}");
     let mut m = keymap.matcher(Mode::Normal);
     let comma = super::parse_keys(",", None).unwrap()[0];
     let d = super::parse_keys("d", None).unwrap()[0];
@@ -638,7 +633,6 @@ fn leader_reaches_the_bound_keys() {
             action: Action::Delete,
             count: 0
         },
-        "28.3"
     );
 }
 

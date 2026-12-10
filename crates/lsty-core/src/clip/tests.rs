@@ -47,31 +47,31 @@ struct Choice {
 
 const CHOICES: [Choice; 5] = [
     Choice {
-        case: "43.25 paste_command",
+        case: "paste_command",
         paste: "tmux save-buffer -",
         path: &["tmux"],
         want: Some(("tmux", &["save-buffer", "-"])),
     },
     Choice {
-        case: "43.26 first found",
+        case: "first found",
         paste: "",
         path: &["xclip", "pbpaste"],
         want: Some(("xclip", &["-selection", "clipboard", "-o"])),
     },
     Choice {
-        case: "43.26 wl-paste first",
+        case: "wl-paste first",
         paste: "",
         path: &["pbpaste", "wl-paste"],
         want: Some(("wl-paste", &["--no-newline"])),
     },
     Choice {
-        case: "43.26 pbpaste",
+        case: "pbpaste",
         paste: "  ",
         path: &["pbpaste"],
         want: Some(("pbpaste", &[])),
     },
     Choice {
-        case: "43.27 nothing found",
+        case: "nothing found",
         paste: "",
         path: &[],
         want: None,

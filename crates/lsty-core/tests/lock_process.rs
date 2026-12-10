@@ -29,32 +29,20 @@ type Test = (&'static str, fn() -> Check);
 const HELPER_FLAG: &str = "--lock-helper";
 
 const TESTS: &[Test] = &[
-    ("05.1 exclusive against exclusive", t_exclusive_exclusive),
-    ("05.2 released in time", t_released_in_time),
-    ("05.3 shared with shared", t_shared_shared),
-    (
-        "05.4 exclusive against shared holder",
-        t_exclusive_vs_shared,
-    ),
-    (
-        "05.5 shared against exclusive holder",
-        t_shared_vs_exclusive,
-    ),
-    ("05.6 other file in the same folder", t_same_folder),
-    ("05.7 other folder", t_other_folder),
-    ("05.8 killed holder", t_killed_holder),
-    ("05.9 opposed order", t_opposed_order),
-    (
-        "05.12 nothing held after a timeout",
-        t_nothing_held_after_timeout,
-    ),
-    ("05.17 sidecar processes", t_sidecar_processes),
-    ("05.20 counter", t_counter),
+    ("exclusive against exclusive", t_exclusive_exclusive),
+    ("released in time", t_released_in_time),
+    ("shared with shared", t_shared_shared),
+    ("exclusive against shared holder", t_exclusive_vs_shared),
+    ("shared against exclusive holder", t_shared_vs_exclusive),
+    ("other file in the same folder", t_same_folder),
+    ("other folder", t_other_folder),
+    ("killed holder", t_killed_holder),
+    ("opposed order", t_opposed_order),
+    ("nothing held after a timeout", t_nothing_held_after_timeout),
+    ("sidecar processes", t_sidecar_processes),
+    ("counter", t_counter),
     #[cfg(feature = "harness")]
-    (
-        "05.21 a wait left queued is its thread's",
-        t_queued_per_thread,
-    ),
+    ("a wait left queued is its thread's", t_queued_per_thread),
 ];
 
 fn main() -> ExitCode {

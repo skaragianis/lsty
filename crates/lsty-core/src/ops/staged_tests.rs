@@ -178,7 +178,6 @@ fn lines_as_read_are_not_parsed_again() {
 
 #[test]
 fn an_appended_line_takes_the_first_line_ending_and_keeps_the_mark() {
-    // 01.28
     for (before, after) in [
         (&b"a\r\nb"[..], &b"a\r\nb\r\nc\r\n"[..]),
         (b"a\r\nb\n", b"a\r\nb\nc\r\n"),

@@ -32,7 +32,6 @@ use crate::{
 type View = (usize, usize, usize, &'static [Option<usize>]);
 
 const VIEWS: [(&str, View); 6] = [
-    // 42.35
     (
         "top of long content",
         (
@@ -69,7 +68,6 @@ const VIEWS: [(&str, View); 6] = [
             ],
         ),
     ),
-    // 42.36
     (
         "end of content",
         (
@@ -106,7 +104,6 @@ const VIEWS: [(&str, View); 6] = [
             ],
         ),
     ),
-    // 42.38
     ("content that fits", (3, 8, 5, &[Some(0), Some(1), Some(2)])),
     (
         "content as long as the panel",
@@ -140,9 +137,7 @@ fn the_detail_panel_shows_the_lines_its_view_starts_at() {
 type Place = (&'static str, usize, usize, usize, usize);
 
 const PLACES: [(&str, Place); 15] = [
-    // 42.29
     ("inside the text", ("A +work", 40, 0, 3, 3)),
-    // 42.30
     ("inside a date", ("2026-09-01 A", 40, 0, 7, 7)),
     ("past the end of the text", ("A +work", 40, 0, 40, 7)),
     (

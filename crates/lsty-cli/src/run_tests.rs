@@ -298,7 +298,7 @@ fn help_prints_the_usage_text() {
     }
 }
 
-/// 10.23: a file named like a command opens with `./`.
+/// A file named like a command opens with `./`.
 #[test]
 fn a_dot_slash_file_opens_the_tui() {
     let fake = Fake::new().tty().file("add", "x\n");
@@ -307,7 +307,7 @@ fn a_dot_slash_file_opens_the_tui() {
     assert_eq!(todo_paths(&ran), [fake.path().join("add")]);
 }
 
-/// 10.24: a missing `.txt` file opens too.
+/// A missing `.txt` file opens too.
 #[test]
 fn a_missing_txt_file_opens_the_tui() {
     let fake = Fake::new().tty();
@@ -343,14 +343,14 @@ fn assert_unknown(ran: &Ran, name: &str) {
     assert_eq!(ran.tui.len(), 0);
 }
 
-/// 10.25: a missing file without `.txt` is an unknown command.
+/// A missing file without `.txt` is an unknown command.
 #[test]
 fn a_missing_file_without_txt_is_an_unknown_command() {
     let ran = Fake::new().tty().run(&["newfile"]);
     assert_unknown(&ran, "newfile");
 }
 
-/// 10.26: only a single argument opens the TUI.
+/// Only a single argument opens the TUI.
 #[test]
 fn two_files_are_an_unknown_command() {
     let ran = Fake::new().tty().run(&["a.txt", "b.txt"]);
@@ -431,7 +431,7 @@ fn an_option_error_without_a_command_gets_the_generic_hint() {
     );
 }
 
-/// 10.18: bare `lsty` without a terminal.
+/// Bare `lsty` without a terminal.
 #[test]
 fn bare_lsty_without_a_terminal() {
     let ran = Fake::new().run(&[]);
@@ -443,7 +443,7 @@ fn bare_lsty_without_a_terminal() {
     );
 }
 
-/// 10.19, 10.32: the TUI needs stdin and stdout.
+/// The TUI needs stdin and stdout.
 #[test]
 fn the_tui_needs_two_terminals() {
     for tty in [[true, false, true], [false, true, true], [false; 3]] {
@@ -457,7 +457,7 @@ fn the_tui_needs_two_terminals() {
     }
 }
 
-/// 10.31: `LSTY_NONINTERACTIVE=1` beats a terminal.
+/// `LSTY_NONINTERACTIVE=1` beats a terminal.
 #[test]
 fn non_interactive_means_no_tui() {
     let fake = Fake::new().tty().var("LSTY_NONINTERACTIVE", "1");
@@ -523,7 +523,7 @@ fn edit_and_open_need_two_terminals() {
     assert!(ran.out.contains("edit does not take --json"));
 }
 
-/// 10.35: an error without `--json`.
+/// An error without `--json`.
 #[test]
 fn human_errors_are_on_stderr_only() {
     let fake = Fake::new();
@@ -540,7 +540,7 @@ fn human_errors_are_on_stderr_only() {
     assert_eq!(ran.err.lines().count(), 1);
 }
 
-/// 10.37: `--create` never makes a folder.
+/// `--create` never makes a folder.
 #[test]
 fn create_does_not_make_a_missing_folder() {
     let fake = Fake::new();
@@ -580,7 +580,7 @@ fn an_empty_file_option_counts_as_unset() {
     assert!(ran.out.contains("/todo.txt"), "{}", ran.out);
 }
 
-/// 10.38: the hint of each `found_by`.
+/// The hint of each `found_by`.
 #[test]
 fn no_file_hints() {
     let rows = [
@@ -620,7 +620,8 @@ type Source = (
     &'static str,
 );
 
-/// 10.38 again, through `run`, for each way a path is chosen.
+/// A missing file names where its path came from, for each way a path is
+/// chosen.
 #[test]
 fn a_missing_file_names_where_the_path_came_from() {
     let mut fake = Fake::new().file(".git/x", "").file("d/x", "");
@@ -749,7 +750,7 @@ fn a_non_utf8_clock_override_is_an_invalid_value() {
     assert!(ran.out.contains(r#""field":"LSTY_TODAY""#), "{}", ran.out);
 }
 
-/// 10.33: config warnings go to stderr, the result to stdout.
+/// Config warnings go to stderr, the result to stdout.
 #[test]
 fn config_warnings_are_printed_on_stderr() {
     let fake = Fake::new().file("todo.txt", "x\n");

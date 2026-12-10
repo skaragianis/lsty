@@ -140,7 +140,7 @@ const ADDED: &[Row] = &[
         "A\n2026-09-29 Buy milk id:aaaa\n",
         ["2 added as id:aaaa: Buy milk"],
         false
-    ), // 14.1
+    ),
     row!(
         "",
         NONE,
@@ -148,7 +148,7 @@ const ADDED: &[Row] = &[
         "(A) 2026-09-29 Call client +work id:aaaa\n",
         ["1 added as id:aaaa: Call client"],
         false
-    ), // 14.2
+    ),
     row!(
         "",
         NONE,
@@ -156,7 +156,7 @@ const ADDED: &[Row] = &[
         "Buy id:aaaa\n",
         ["1 added as id:aaaa: Buy"],
         false
-    ), // 14.3
+    ),
     row!(
         "",
         NO_CREATION,
@@ -164,7 +164,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 Buy id:aaaa\n",
         ["1 added as id:aaaa: Buy"],
         false
-    ), // 14.4
+    ),
     row!(
         "",
         PRI_C,
@@ -172,7 +172,7 @@ const ADDED: &[Row] = &[
         "(C) 2026-09-29 Buy id:aaaa\n",
         ["1 added as id:aaaa: Buy"],
         false
-    ), // 14.5
+    ),
     row!(
         "",
         PRI_C,
@@ -180,7 +180,7 @@ const ADDED: &[Row] = &[
         "(A) 2026-09-29 Buy id:aaaa\n",
         ["1 added as id:aaaa: Buy"],
         false
-    ), // 14.5
+    ),
     row!(
         "",
         PRI_C,
@@ -188,7 +188,7 @@ const ADDED: &[Row] = &[
         "(B) 2026-09-29 Buy id:aaaa\n",
         ["1 added as id:aaaa: Buy"],
         false
-    ), // 14.6
+    ),
     row!(
         "",
         NONE,
@@ -196,7 +196,7 @@ const ADDED: &[Row] = &[
         "(B) 2026-09-29 Buy id:aaaa\n",
         ["1 added as id:aaaa: Buy"],
         false
-    ), // 14.7
+    ),
     row!(
         "",
         NONE,
@@ -204,7 +204,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 xylophone lesson id:aaaa\n",
         ["1 added as id:aaaa: xylophone lesson"],
         false
-    ), // 14.9
+    ),
     row!(
         "",
         NONE,
@@ -212,7 +212,7 @@ const ADDED: &[Row] = &[
         "Dentist 2026-01-01 id:aaaa\n",
         ["1 added as id:aaaa: Dentist 2026-01-01"],
         false
-    ), // 14.11
+    ),
     row!(
         "",
         NONE,
@@ -220,7 +220,7 @@ const ADDED: &[Row] = &[
         "2026-02-30 Dentist id:aaaa\n",
         ["1 added as id:aaaa: 2026-02-30 Dentist"],
         false
-    ), // 14.11
+    ),
     row!(
         "",
         NONE,
@@ -228,7 +228,7 @@ const ADDED: &[Row] = &[
         "2026-01-01 Dentist id:aaaa\n",
         ["1 added as id:aaaa: Dentist"],
         false
-    ), // 14.12
+    ),
     row!(
         "",
         NONE,
@@ -268,7 +268,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 Pay rent due:2026-10-02 t:2026-10-01 id:aaaa\n",
         ["1 added as id:aaaa: Pay rent"],
         false
-    ), // 14.15
+    ),
     row!(
         "",
         AGENT,
@@ -276,7 +276,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 Buy id:aaaa\n",
         ["1 added as id:aaaa: Buy"],
         false
-    ), // 14.17
+    ),
     row!(
         "",
         NONE,
@@ -284,7 +284,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 Buy id:aaaa\n",
         ["1 added as id:aaaa: Buy"],
         false
-    ), // 14.18
+    ),
     row!(
         "",
         NONE,
@@ -292,7 +292,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 Write parser id:parser\n",
         ["1 added as id:parser: Write parser"],
         false
-    ), // 14.19
+    ),
     row!(
         "",
         NONE,
@@ -300,7 +300,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 Write parser id:parser +spec01\n",
         ["1 added as id:parser: Write parser"],
         false
-    ), // 14.20
+    ),
     row!(
         "",
         NONE,
@@ -316,7 +316,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 X started:2026-09-29T0900Z owner:agent1 id:aaaa\n",
         ["1 added as id:aaaa: X"],
         false
-    ), // 14.25
+    ),
     row!(
         "A id:zz\n",
         NONE,
@@ -324,7 +324,7 @@ const ADDED: &[Row] = &[
         "A id:zz\n2026-09-29 B dep:zz id:aaaa\n",
         ["2 added as id:aaaa: B"],
         false
-    ), // 14.27
+    ),
     row!(
         "",
         NONE,
@@ -354,7 +354,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 N id:aaaa\nA\nB\n",
         ["1 added as id:aaaa: N"],
         true
-    ), // 14.28
+    ),
     row!(
         "A\nB\nC\n",
         NONE,
@@ -362,7 +362,7 @@ const ADDED: &[Row] = &[
         "A\n2026-09-29 N id:aaaa\nB\nC\n",
         ["2 added as id:aaaa: N"],
         true
-    ), // 14.29
+    ),
     row!(
         "A\nB\n",
         NONE,
@@ -370,7 +370,7 @@ const ADDED: &[Row] = &[
         "A\nB\n2026-09-29 N id:aaaa\n",
         ["3 added as id:aaaa: N"],
         false
-    ), // 14.30
+    ),
     row!(
         "A\nB\n",
         NONE,
@@ -378,7 +378,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 N id:aaaa\nA\nB\n",
         ["1 added as id:aaaa: N"],
         true
-    ), // 14.31
+    ),
     row!(
         "A\nB\n",
         NONE,
@@ -386,7 +386,7 @@ const ADDED: &[Row] = &[
         "A\n2026-09-29 N id:aaaa\nB\n",
         ["2 added as id:aaaa: N"],
         true
-    ), // 14.31
+    ),
     row!(
         "A\n\n\n",
         NONE,
@@ -394,7 +394,7 @@ const ADDED: &[Row] = &[
         "A\n\n\n2026-09-29 N id:aaaa\n",
         ["4 added as id:aaaa: N"],
         false
-    ), // 14.34
+    ),
     row!(
         "A\nB",
         NONE,
@@ -402,7 +402,7 @@ const ADDED: &[Row] = &[
         "A\nB\n2026-09-29 N id:aaaa\n",
         ["3 added as id:aaaa: N"],
         false
-    ), // 14.35: an add ends the file with a newline
+    ), // an add ends the file with a newline
     row!(
         "",
         NONE,
@@ -410,7 +410,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 L1 id:aaaa\n2026-09-29 L2 id:bbbb\n",
         ["1 added as id:aaaa: L1", "2 added as id:bbbb: L2"],
         false
-    ), // 14.36
+    ),
     row!(
         "",
         NONE,
@@ -418,7 +418,7 @@ const ADDED: &[Row] = &[
         "2026-09-29 L1 id:aaaa\n2026-09-29 L2 id:bbbb\n",
         ["1 added as id:aaaa: L1", "2 added as id:bbbb: L2"],
         false
-    ), // 14.38
+    ),
     row!(
         "",
         NONE,
@@ -434,7 +434,7 @@ const ADDED: &[Row] = &[
         "A\n2026-09-29 L1 id:aaaa\n2026-09-29 L2 id:bbbb\nB\n",
         ["2 added as id:aaaa: L1", "3 added as id:bbbb: L2"],
         true
-    ), // 14.40
+    ),
     row!(
         "",
         NONE,
@@ -484,7 +484,6 @@ fn adds_lines() {
 
 #[test]
 fn adds_after_an_id() {
-    // 14.32
     let target = super::parse_one("add", "id:k3f9").unwrap();
     let params = after(target, &["N"]);
     let (file, result) = run_with("A id:k3f9\nB\n", NONE, &params);
@@ -494,7 +493,6 @@ fn adds_after_an_id() {
 
 #[test]
 fn reports_the_new_task_numbers() {
-    // 14.28
     let (_, result) = run_with("A\nB\n", NONE, &top(&["N"]));
     let out = result.unwrap();
     let nrs: Vec<u32> = out.tasks_after().map(|i| i.nr().get()).collect();
@@ -544,7 +542,7 @@ const REFUSED: &[Refusal] = &[
         Code::Usage,
         "",
         ""
-    ), // 14.7
+    ),
     refusal!(
         "",
         NONE,
@@ -552,7 +550,7 @@ const REFUSED: &[Refusal] = &[
         Code::InvalidValue,
         DONE_HINT,
         "text"
-    ), // 14.8
+    ),
     refusal!(
         "",
         NONE,
@@ -560,9 +558,9 @@ const REFUSED: &[Refusal] = &[
         Code::InvalidValue,
         DONE_HINT,
         "text"
-    ), // 14.8
-    refusal!("", NONE, texts(&[""]), Code::Usage, "", ""), // 14.13
-    refusal!("", NONE, texts(&["   "]), Code::Usage, "", ""), // 14.13
+    ),
+    refusal!("", NONE, texts(&[""]), Code::Usage, "", ""),
+    refusal!("", NONE, texts(&["   "]), Code::Usage, "", ""),
     refusal!(
         "",
         NONE,
@@ -570,7 +568,7 @@ const REFUSED: &[Refusal] = &[
         Code::InvalidValue,
         "use lsty addm for several tasks",
         "text"
-    ), // 14.14
+    ),
     refusal!(
         "",
         NONE,
@@ -578,7 +576,7 @@ const REFUSED: &[Refusal] = &[
         Code::InvalidValue,
         "use lsty addm for several tasks",
         "text"
-    ), // 14.14
+    ),
     refusal!(
         "",
         NONE,
@@ -594,7 +592,7 @@ const REFUSED: &[Refusal] = &[
         Code::InvalidValue,
         "",
         "due"
-    ), // 14.16
+    ),
     refusal!(
         "",
         NONE,
@@ -602,7 +600,7 @@ const REFUSED: &[Refusal] = &[
         Code::InvalidValue,
         "",
         "t"
-    ), // 14.16
+    ),
     refusal!(
         "",
         NONE,
@@ -610,8 +608,8 @@ const REFUSED: &[Refusal] = &[
         Code::InvalidValue,
         "",
         "rec"
-    ), // 14.16
-    refusal!("", NONE, chosen("a", &["X id:b"]), Code::Usage, "", ""), // 14.21
+    ),
+    refusal!("", NONE, chosen("a", &["X id:b"]), Code::Usage, "", ""),
     refusal!("", AGENT, texts(&["Write id:parser"]), Code::InvalidValue, ID_HINT, "id"),
     refusal!("", AGENT, texts(&["L1", "L2 id:aaaa"]), Code::InvalidValue, ID_HINT, "id"),
     refusal!("", AGENT, chosen("parser", &["Write"]), Code::InvalidValue, ID_HINT, "id"),
@@ -622,7 +620,7 @@ const REFUSED: &[Refusal] = &[
         Code::IdTaken,
         "",
         ""
-    ), // 14.22
+    ),
     refusal!(
         "",
         NONE,
@@ -630,7 +628,7 @@ const REFUSED: &[Refusal] = &[
         Code::InvalidValue,
         "",
         "id"
-    ), // 14.23
+    ),
     refusal!(
         "",
         AGENT,
@@ -638,7 +636,7 @@ const REFUSED: &[Refusal] = &[
         Code::WrongState,
         "use lsty start",
         ""
-    ), // 14.24
+    ),
     refusal!(
         "",
         AGENT,
@@ -654,7 +652,7 @@ const REFUSED: &[Refusal] = &[
         Code::WrongState,
         "use lsty start",
         ""
-    ), // 14.24
+    ),
     refusal!(
         "A\n",
         NONE,
@@ -662,7 +660,7 @@ const REFUSED: &[Refusal] = &[
         Code::NoTask,
         "",
         ""
-    ), // 14.33
+    ),
     refusal!(
         "A\n\nB\n",
         NONE,
@@ -670,7 +668,7 @@ const REFUSED: &[Refusal] = &[
         Code::NoTask,
         "",
         ""
-    ), // 14.33
+    ),
     refusal!(
         "A\n",
         NONE,
@@ -678,7 +676,7 @@ const REFUSED: &[Refusal] = &[
         Code::WrongState,
         "use lsty reopen done:1 first",
         ""
-    ), // 14.33
+    ),
     refusal!(
         "",
         NONE,
@@ -686,7 +684,7 @@ const REFUSED: &[Refusal] = &[
         Code::InvalidValue,
         DONE_HINT,
         "text"
-    ), // 14.37
+    ),
     refusal!(
         "",
         NONE,
@@ -694,7 +692,7 @@ const REFUSED: &[Refusal] = &[
         Code::Usage,
         "write id:ID in each line",
         ""
-    ), // 14.39
+    ),
     refusal!(
         "",
         NONE,
@@ -764,7 +762,6 @@ fn a_word_that_cannot_take_an_id_is_written_without_one_for_a_human() {
 
 #[test]
 fn a_taken_id_names_its_holder() {
-    // 14.22
     let (_, result) =
         run_with("A id:parser\n", NONE, &chosen("parser", &["B"]));
     let err = result.unwrap_err();
@@ -776,7 +773,6 @@ fn a_taken_id_names_its_holder() {
 
 #[test]
 fn a_blocked_task_cannot_start() {
-    // 14.26
     let params = texts(&["B dep:a started:2026-09-29T0900Z"]);
     let (file, result) = run_with("A id:a\n", NONE, &params);
     let err = result.unwrap_err();
@@ -791,7 +787,6 @@ fn a_blocked_task_cannot_start() {
 
 #[test]
 fn creates_the_file() {
-    // 14.41
     let mut dir = folder("", None);
     std::fs::remove_file(&dir.found.todo).unwrap();
     dir.found.state = FileState::Missing;
@@ -806,7 +801,6 @@ fn creates_the_file() {
 
 #[test]
 fn a_bad_text_late_in_the_list_adds_nothing() {
-    // 14.37
     let (file, result) = run_with("A\n", NONE, &texts(&["L1", "x L2"]));
     assert!(result.is_err());
     assert_eq!(file, "A\n");
@@ -814,7 +808,6 @@ fn a_bad_text_late_in_the_list_adds_nothing() {
 
 #[test]
 fn two_texts_are_one_write() {
-    // 14.36
     let (_, result) = run_with("", NONE, &texts(&["L1", "L2"]));
     let out = result.unwrap();
     let undo = out.undo().unwrap();

@@ -26,17 +26,17 @@ fn missing_todo_file() {
     fs::remove_file(&dir.found.todo).unwrap();
     dir.found.state = FileState::Missing;
     let err = run(&dir.env(), "x", false, |_: &mut Tx| Ok(())).unwrap_err();
-    assert_eq!(err.code(), Code::NoFile, "12.21");
-    assert_eq!(err.text("found_by"), Some("--file"), "12.21");
-    assert!(err.message().contains("(chosen by --file)"), "12.21");
+    assert_eq!(err.code(), Code::NoFile);
+    assert_eq!(err.text("found_by"), Some("--file"));
+    assert!(err.message().contains("(chosen by --file)"));
 
     let mut env = dir.env();
     env.create = true;
     let out = run(&env, "x", false, |_: &mut Tx| Ok(())).unwrap();
-    assert!(out.no_op(), "12.22");
-    assert_eq!(dir.todo(), "", "12.22");
-    assert!(out.undo().is_none(), "12.22");
-    assert_eq!(out.messages(), said(&["nothing changed"]), "12.22");
+    assert!(out.no_op());
+    assert_eq!(dir.todo(), "");
+    assert!(out.undo().is_none());
+    assert_eq!(out.messages(), said(&["nothing changed"]));
 }
 
 /// Name, the line to insert after, whether the lines renumber, the NR the
@@ -44,8 +44,8 @@ fn missing_todo_file() {
 type InsertRow = (&'static str, usize, bool, u32);
 
 const INSERTS: &[InsertRow] = &[
-    ("12.24 insert after line 1", 1, true, 2),
-    ("12.25 insert at the end", 3, false, 4),
+    ("insert after line 1", 1, true, 2),
+    ("insert at the end", 3, false, 4),
 ];
 
 #[test]
@@ -136,7 +136,7 @@ fn undo_record_of_a_change() {
     let dir = folder("(A) Buy\n\nCall\n", None);
     let out = pri(&dir.env(), &[pair(1, Priority::new(b'B'))]).unwrap();
     assert_outcome_lines(&out);
-    let undo = out.undo().expect("12.26");
+    let undo = out.undo().expect("an undo record");
     assert_eq!(undo.action, "pri");
     assert_eq!(undo.files.len(), 1);
     let file = &undo.files[0];
@@ -226,7 +226,7 @@ fn orphans_are_removed() {
     let orphan = dir.dir().join(".todo.txt.lsty-99.tmp");
     fs::write(&orphan, "junk").unwrap();
     pri(&dir.env(), &[pair(1, Some(Priority::A))]).unwrap();
-    assert!(!orphan.exists(), "12.27");
+    assert!(!orphan.exists());
 }
 
 #[test]
@@ -236,8 +236,8 @@ fn lock_timeout_leaves_the_file() {
     env.timeout = Duration::from_millis(200);
     let held = held_lock(&dir.found.todo, Mode::Exclusive);
     let err = pri(&env, &[pair(1, Some(Priority::A))]).unwrap_err();
-    assert_eq!(err.code(), Code::LockTimeout, "12.28");
-    assert_eq!(dir.todo(), "Buy\n", "12.28");
+    assert_eq!(err.code(), Code::LockTimeout);
+    assert_eq!(dir.todo(), "Buy\n");
     drop(held);
 }
 
@@ -251,8 +251,8 @@ fn a_failed_plan_writes_nothing() {
         Err(errs::Error::new(Code::Io, "plan failed"))
     })
     .unwrap_err();
-    assert_eq!(err.message(), "plan failed", "12.30");
-    assert_eq!(dir.todo(), "a\nb\n", "12.30");
+    assert_eq!(err.message(), "plan failed");
+    assert_eq!(dir.todo(), "a\nb\n");
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn the_content_is_read_under_the_lock() {
     assert!(before.at(Source::Todo, Nr::new(1).unwrap()).is_some());
     fs::write(&dir.found.todo, "Other\nBuy\n").unwrap();
     pri(&dir.env(), &[pair(2, Some(Priority::A))]).unwrap();
-    assert_eq!(dir.todo(), "Other\n(A) Buy\n", "12.31");
+    assert_eq!(dir.todo(), "Other\n(A) Buy\n");
 }
 
 #[test]

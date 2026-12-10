@@ -69,12 +69,12 @@ fn the_overview_lists_every_command_and_option_and_nothing_else() {
         .iter()
         .flat_map(|c| c.aliases.iter().map(|a| (*a).to_owned()))
         .collect();
-    assert_eq!(names, want_names, "27.6 commands in table order");
-    assert_eq!(aliases, want_aliases, "27.6 aliases");
+    assert_eq!(names, want_names, "commands in table order");
+    assert_eq!(aliases, want_aliases, "aliases");
     assert!(Opt::ALL.is_sorted_by_key(|o| o.name()), "options by name");
     let want_options: BTreeSet<_> =
         Opt::ALL.iter().map(|o| o.name().to_owned()).collect();
-    assert_eq!(option_tokens(&text), want_options, "27.6 options");
+    assert_eq!(option_tokens(&text), want_options, "options");
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn help_for_a_command_and_the_flag_agree() {
     for want in ["--ignore-blocked", "--takeover", "Retry: no-op"] {
         assert!(by_name.contains(want), "{want}");
     }
-    assert_eq!(by_flag, by_name, "27.2");
+    assert_eq!(by_flag, by_name);
     assert_eq!(help_text(&["--help", "do"]), by_name);
 }
 
@@ -228,12 +228,12 @@ fn a_new_matrix_row_appears_in_both_helps() {
     let help = commands_help(&[command], &[row], &names)
         .unwrap()
         .join("\n");
-    assert!(help.contains("Retry: repeats"), "27.7 help:\n{help}");
+    assert!(help.contains("Retry: repeats"), "help:\n{help}");
     assert!(help.contains("- frobs"));
     let guide = agent_guide(&[row]).join("\n");
     assert!(
         guide.contains("\n  frobnicate NR: id:; repeats\n"),
-        "27.7 help agent:\n{guide}"
+        "help agent:\n{guide}"
     );
 }
 
@@ -348,7 +348,7 @@ fn on_a_terminal_the_pager_gets_the_text() {
     let ran = fake.run(&["help"]);
     let want = format!("{}\n", overview(&COMMANDS).join("\n"));
     assert_eq!(ran.code, 0);
-    assert_eq!(ran.out, "", "27.9 nothing is printed");
+    assert_eq!(ran.out, "", "nothing is printed");
     assert_eq!(ran.paged, [(vec![OsString::from("cat")], want)]);
     let ran = fake.run(&["help", "do"]);
     assert!(ran.paged[0].1.starts_with("usage: lsty do REFS…\n"));
@@ -375,11 +375,7 @@ fn a_pager_that_cannot_start_leaves_the_text_printed() {
         .var("PAGER", "nope")
         .run(&["help"]);
     let want = format!("{}\n", overview(&COMMANDS).join("\n"));
-    assert_eq!(
-        (ran.code, ran.out, ran.err.as_str()),
-        (0, want, ""),
-        "27.10"
-    );
+    assert_eq!((ran.code, ran.out, ran.err.as_str()), (0, want, ""));
     assert_eq!(ran.paged.len(), 0);
 }
 

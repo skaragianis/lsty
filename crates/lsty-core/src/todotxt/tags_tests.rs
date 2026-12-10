@@ -53,34 +53,31 @@ fn due_and_threshold() {
         Row {
             due: Some("2026-09-29"),
             threshold: Some("2026-09-27"),
-            ..row("02.1 due and threshold", "Call due:2026-09-29 t:2026-09-27")
+            ..row("due and threshold", "Call due:2026-09-29 t:2026-09-27")
         },
         Row {
             invalid: &["due:2026-02-30"],
-            ..row("02.2 impossible date", "Call due:2026-02-30")
+            ..row("impossible date", "Call due:2026-02-30")
         },
         Row {
             invalid: &["due:soon"],
-            ..row("02.2 word value", "Call due:soon")
+            ..row("word value", "Call due:soon")
         },
         Row {
             invalid: &["due:2026-9-1"],
-            ..row("02.2 unpadded date", "Call due:2026-9-1")
+            ..row("unpadded date", "Call due:2026-9-1")
         },
         Row {
             due: Some("2026-10-01"),
             extra: &["due:2026-11-01"],
-            ..row(
-                "02.3 first due counts",
-                "Call due:2026-10-01 due:2026-11-01",
-            )
+            ..row("first due counts", "Call due:2026-10-01 due:2026-11-01")
         },
         Row {
             extra: &["due:2026-10-01"],
             invalid: &["due:soon"],
-            ..row("02.4 bad first due counts", "Call due:soon due:2026-10-01")
+            ..row("bad first due counts", "Call due:soon due:2026-10-01")
         },
-        row("02.5 key is case sensitive", "Call Due:2026-10-01"),
+        row("key is case sensitive", "Call Due:2026-10-01"),
         Row {
             threshold: Some("2024-02-29"),
             ..row("leap day", "Call t:2024-02-29")
@@ -104,19 +101,19 @@ fn due_and_threshold() {
 fn rec() {
     let ok = |strict, n, unit| Some((strict, n, unit));
     let rows = [
-        ("02.6 1w", "rec:1w", ok(false, 1, RecUnit::Week)),
-        ("02.6 strict", "rec:+1w", ok(true, 1, RecUnit::Week)),
-        ("02.6 business", "rec:3b", ok(false, 3, RecUnit::Business)),
-        ("02.6 12m", "rec:12m", ok(false, 12, RecUnit::Month)),
-        ("02.6 1y", "rec:1y", ok(false, 1, RecUnit::Year)),
-        ("02.6 max", "rec:9999d", ok(false, 9999, RecUnit::Day)),
-        ("02.7 zero", "rec:0d", None),
-        ("02.7 no number", "rec:w", None),
-        ("02.7 bad unit", "rec:1x", None),
-        ("02.7 negative", "rec:-1w", None),
-        ("02.7 leading 0", "rec:01d", None),
-        ("02.7 upper unit", "rec:1W", None),
-        ("02.7 too big", "rec:10000d", None),
+        ("1w", "rec:1w", ok(false, 1, RecUnit::Week)),
+        ("strict", "rec:+1w", ok(true, 1, RecUnit::Week)),
+        ("business", "rec:3b", ok(false, 3, RecUnit::Business)),
+        ("12m", "rec:12m", ok(false, 12, RecUnit::Month)),
+        ("1y", "rec:1y", ok(false, 1, RecUnit::Year)),
+        ("max", "rec:9999d", ok(false, 9999, RecUnit::Day)),
+        ("zero", "rec:0d", None),
+        ("no number", "rec:w", None),
+        ("bad unit", "rec:1x", None),
+        ("negative", "rec:-1w", None),
+        ("leading 0", "rec:01d", None),
+        ("upper unit", "rec:1W", None),
+        ("too big", "rec:10000d", None),
         ("plus only", "rec:+", None),
         ("plus no number", "rec:+d", None),
         ("double plus", "rec:++1d", None),
@@ -147,21 +144,16 @@ fn rec_units_write_their_letter() {
 #[test]
 fn effective_priority() {
     let rows = [
+        ("done uses pri tag", "x 2026-09-28 Fix pri:B", pri(b'B'), 0),
+        ("open uses field", "(A) Fix pri:B", pri(b'A'), 0),
         (
-            "02.8 done uses pri tag",
-            "x 2026-09-28 Fix pri:B",
-            pri(b'B'),
-            0,
-        ),
-        ("02.9 open uses field", "(A) Fix pri:B", pri(b'A'), 0),
-        (
-            "02.10 done field wins",
+            "done field wins",
             "x (A) 2026-09-28 Fix pri:B",
             pri(b'A'),
             0,
         ),
-        ("02.11 lowercase", "x 2026-09-28 Fix pri:b", None, 1),
-        ("02.11 two letters", "x 2026-09-28 Fix pri:AB", None, 1),
+        ("lowercase", "x 2026-09-28 Fix pri:b", None, 1),
+        ("two letters", "x 2026-09-28 Fix pri:AB", None, 1),
         ("open pri tag is ordinary", "Fix pri:B", None, 0),
         ("first pri counts", "x Fix pri:C pri:D", pri(b'C'), 0),
     ];
@@ -184,7 +176,7 @@ type ClaimRow = (
 
 const CLAIM_ROWS: &[ClaimRow] = &[
     (
-        "02.12 started and owner",
+        "started and owner",
         "Add started:2026-09-28T1305Z owner:agent1",
         Some("2026-09-28T13:05:00Z"),
         true,
@@ -192,16 +184,16 @@ const CLAIM_ROWS: &[ClaimRow] = &[
         0,
     ),
     (
-        "02.13 two colons is a word",
+        "two colons is a word",
         "Add started:2026-09-28T13:05Z",
         None,
         false,
         None,
         0,
     ),
-    ("02.14 not a time", "Add started:yes", None, true, None, 1),
+    ("not a time", "Add started:yes", None, true, None, 1),
     (
-        "02.14 impossible time",
+        "impossible time",
         "Add started:2026-09-28T2505Z",
         None,
         true,
@@ -209,7 +201,7 @@ const CLAIM_ROWS: &[ClaimRow] = &[
         1,
     ),
     (
-        "02.14 one-digit hour",
+        "one-digit hour",
         "Add started:2026-09-28T905Z",
         None,
         true,
@@ -313,21 +305,21 @@ fn ended() {
 fn deps_and_id() {
     let rows: [IdRow; 3] = [
         (
-            "02.15 deps deduplicated",
+            "deps deduplicated",
             "Add dep:a dep:b dep:a",
             None,
             &["a", "b"],
             &[],
         ),
         (
-            "02.16 first id counts",
+            "first id counts",
             "Add id:k3f9 id:x1",
             Some("k3f9"),
             &[],
             &["id:x1"],
         ),
         (
-            "02.21 foreign id kept",
+            "foreign id kept",
             "Add id:a,b dep:a,b",
             Some("a,b"),
             &["a,b"],
@@ -347,8 +339,8 @@ fn deps_and_id() {
 fn untyped_tags_stay_tokens() {
     let line = Line::parse("Review color:red h:1");
     let got = line.tags();
-    assert!(got.invalid.is_empty() && got.extra.is_empty(), "02.28");
-    assert_eq!(line.tokens().len(), 3, "02.28");
+    assert!(got.invalid.is_empty() && got.extra.is_empty());
+    assert_eq!(line.tokens().len(), 3);
 }
 
 #[test]

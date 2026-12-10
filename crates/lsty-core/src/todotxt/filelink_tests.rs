@@ -10,22 +10,16 @@ fn resolve(value: &str, dir: &str, home: &str) -> PathBuf {
 fn resolve_rows() {
     let rows = [
         (
-            "02.24 relative",
+            "relative",
             "docs/x.pdf",
             "/w/list",
             "",
             "/w/list/docs/x.pdf",
         ),
-        (
-            "02.25 tilde path",
-            "~/x.pdf",
-            "",
-            "/home/u",
-            "/home/u/x.pdf",
-        ),
-        ("02.25 bare tilde", "~", "", "/home/u", "/home/u"),
-        ("02.26 absolute cleaned", "/etc/../x", "/w/list", "", "/x"),
-        ("02.26 parent relative", "../x", "/w/list", "", "/w/x"),
+        ("tilde path", "~/x.pdf", "", "/home/u", "/home/u/x.pdf"),
+        ("bare tilde", "~", "", "/home/u", "/home/u"),
+        ("absolute cleaned", "/etc/../x", "/w/list", "", "/x"),
+        ("parent relative", "../x", "/w/list", "", "/w/x"),
         ("tilde user is relative", "~u/x", "/w", "/h", "/w/~u/x"),
         ("dot slashes", "./a//b/.", "/w", "", "/w/a/b"),
         ("above root", "/../x", "", "", "/x"),
@@ -55,8 +49,8 @@ fn encoded_slash_is_a_path_separator() {
 fn encode_round_trips() {
     let input = "my file:v2 100%.pdf";
     let got = FileLink::encode(input);
-    assert_eq!(got, b"my%20file%3Av2%20100%25.pdf", "02.27");
-    assert_eq!(FileLink::decode(&got), input.as_bytes(), "02.27 back");
+    assert_eq!(got, b"my%20file%3Av2%20100%25.pdf");
+    assert_eq!(FileLink::decode(&got), input.as_bytes(), "back");
 }
 
 /// Name, encoded, decoded.

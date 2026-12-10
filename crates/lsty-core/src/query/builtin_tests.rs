@@ -47,7 +47,7 @@ fn builtin(name: &str, days: u64) -> Query {
 fn builtins_match_their_query() {
     for &(name, line, want) in ROWS {
         let q = builtin(name, 7);
-        assert_eq!(hits(&q, line), want, "09.33 {name} on {line}");
+        assert_eq!(hits(&q, line), want, "{name} on {line}");
     }
 }
 

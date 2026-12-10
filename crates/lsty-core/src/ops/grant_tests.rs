@@ -22,7 +22,7 @@ type Row = (&'static str, &'static str, Option<&'static str>);
 
 const ROWS: &[Row] = &[
     (
-        "39.24 id on commit",
+        "id on commit",
         READ,
         Some("Call client dep:t001\nWrite docs +spec01 id:t001\n"),
     ),

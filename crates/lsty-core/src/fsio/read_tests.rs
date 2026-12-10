@@ -12,7 +12,6 @@ const RAW: &[u8] = b"\xEF\xBB\xBFone\r\ntwo\r\nlast";
 
 #[test]
 fn read_keeps_every_byte() {
-    // 04.1
     let (_tmp, d) = dir();
     let path = d.join("todo.txt");
     fs::write(&path, RAW).unwrap();
@@ -21,14 +20,12 @@ fn read_keeps_every_byte() {
 
 #[test]
 fn read_of_a_missing_file() {
-    // 04.2
     let (_tmp, d) = dir();
     assert_eq!(read(&d.join("none.txt")).unwrap(), Fetched::default());
 }
 
 #[test]
 fn read_of_a_folder() {
-    // 04.3
     let (_tmp, d) = dir();
     let err = read(&d).unwrap_err();
     assert_eq!(err.code(), Code::Io);

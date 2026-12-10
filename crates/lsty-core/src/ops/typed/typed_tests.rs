@@ -21,7 +21,7 @@ type Row = (
 
 const ROWS: &[Row] = &[
     (
-        "38.5 text in front",
+        "text in front",
         "(A) 2026-09-20 Call client +work id:c1 due:2026-10-01\n",
         1,
         "(A) 2026-09-20 Re-Call client +work id:c1 due:2026-10-01",
@@ -37,7 +37,7 @@ const ROWS: &[Row] = &[
         Ok(&[]),
     ),
     (
-        "38.13 done marker",
+        "done marker",
         "Buy milk\n",
         1,
         "x Buy milk",
@@ -45,7 +45,7 @@ const ROWS: &[Row] = &[
         Err((Code::WrongState, "use lsty do 1")),
     ),
     (
-        "38.15 a creation date typed onto a line without one",
+        "a creation date typed onto a line without one",
         "Buy milk\n",
         1,
         "2026-01-01 Buy milk",
@@ -109,7 +109,7 @@ const ROWS: &[Row] = &[
         Ok(&[]),
     ),
     (
-        "38.16 second id",
+        "second id",
         "(A) 2026-09-20 Call client +work id:c1 due:2026-10-01\n",
         1,
         "(A) 2026-09-20 Call client +work id:c1 due:2026-10-01 id:zz",
@@ -117,7 +117,7 @@ const ROWS: &[Row] = &[
         Err((Code::WrongState, "")),
     ),
     (
-        "38.17 id taken",
+        "id taken",
         "Buy\nCall id:c1\n",
         1,
         "Buy id:c1",
@@ -125,7 +125,7 @@ const ROWS: &[Row] = &[
         Err((Code::IdTaken, "")),
     ),
     (
-        "38.18 own id",
+        "own id",
         "Buy\n",
         1,
         "Buy id:mine",
@@ -133,7 +133,7 @@ const ROWS: &[Row] = &[
         Ok(&[]),
     ),
     (
-        "38.19 fuzzy date",
+        "fuzzy date",
         "Buy\n",
         1,
         "Buy due:fri",
@@ -141,7 +141,7 @@ const ROWS: &[Row] = &[
         Ok(&[]),
     ),
     (
-        "38.20 bad date",
+        "bad date",
         "Buy\n",
         1,
         "Buy due:soon",
@@ -173,7 +173,7 @@ const ROWS: &[Row] = &[
         Ok(&["rec:often is not valid"]),
     ),
     (
-        "38.21 second due",
+        "second due",
         "(A) 2026-09-20 Call client +work id:c1 due:2026-10-01\n",
         1,
         "(A) 2026-09-20 Call client +work id:c1 due:2026-10-01 due:fri",
@@ -182,7 +182,7 @@ const ROWS: &[Row] = &[
         Ok(&["1 already has due:2026-10-01; the first one counts"]),
     ),
     (
-        "38.22 cycle",
+        "cycle",
         "A id:a dep:b\nB id:b\n",
         2,
         "B id:b dep:a",
@@ -190,7 +190,7 @@ const ROWS: &[Row] = &[
         Ok(&["2 is now part of a dependency cycle"]),
     ),
     (
-        "38.23 nothing left",
+        "nothing left",
         "Buy milk\n",
         1,
         "",
@@ -222,7 +222,7 @@ const ROWS: &[Row] = &[
         Ok(&[]),
     ),
     (
-        "38.46 claim",
+        "claim",
         "Buy\n",
         1,
         "Buy started:2026-09-29T0900Z owner:agent1",
@@ -230,7 +230,7 @@ const ROWS: &[Row] = &[
         Ok(&[]),
     ),
     (
-        "38.47 blocked",
+        "blocked",
         "A id:a\nB dep:a\n",
         2,
         "B dep:a started:2026-09-29T0900Z",
@@ -254,7 +254,7 @@ const ROWS: &[Row] = &[
         Err((Code::WrongState, "use dd to delete")),
     ),
     (
-        "38.49 done priority",
+        "done priority",
         "x 2026-09-28 Fix pri:B\n",
         1,
         "x 2026-09-28 Fix pri:A",

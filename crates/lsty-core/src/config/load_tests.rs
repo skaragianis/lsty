@@ -43,13 +43,12 @@ fn no_file_gives_the_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("none.toml");
     let (cfg, warnings) = load(&paths_for(&file), Path::new("/"), false);
-    assert_eq!((cfg, warnings), (Config::default(), Vec::new())); // 07.1
+    assert_eq!((cfg, warnings), (Config::default(), Vec::new()));
 }
 
 #[test]
 fn defaults() {
     let want = Config {
-        // 07.2
         theme: "catppuccin-frappe".into(),
         leader: "\\".into(),
         include_creation: true,
@@ -126,7 +125,7 @@ Urgent = "pri:A"
 
 #[test]
 fn every_option_is_read() {
-    let (cfg, warnings) = load_text(EVERY_OPTION); // 07.3
+    let (cfg, warnings) = load_text(EVERY_OPTION);
     let mut want = Config {
         theme: "latte".into(),
         leader: ",".into(),
@@ -172,7 +171,6 @@ fn no_config_reads_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("config.toml");
     fs::write(&file, "auto_archive = true").unwrap();
-    // 07.8
     let (cfg, warnings) = load(&paths_for(&file), Path::new("/"), true);
     assert!(!cfg.auto_archive && cfg.no_config);
     assert_eq!(warnings, Vec::new());
@@ -181,7 +179,7 @@ fn no_config_reads_nothing() {
 #[test]
 fn syntax_error_gives_defaults_and_one_warning() {
     let (cfg, warnings) =
-        load_text("theme = \"x\"\nauto_archive = true\n= oops\n"); // 07.9
+        load_text("theme = \"x\"\nauto_archive = true\n= oops\n");
     assert_eq!(cfg, Config::default());
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].message.starts_with("line 3:"), "{warnings:?}");
@@ -258,12 +256,12 @@ type WarningRow = (&'static str, &'static str, &'static [&'static str]);
 
 const WARNINGS: &[WarningRow] = &[
     (
-        "07.10 unknown option",
+        "unknown option",
         "colour = \"red\"\nauto_archive = true",
         &[r#"unknown option "colour""#],
     ),
     (
-        "07.10 unknown table",
+        "unknown table",
         "[extra]\nx = 1",
         &[r#"unknown option "extra""#],
     ),
@@ -298,12 +296,12 @@ const WARNINGS: &[WarningRow] = &[
         &["filters.M: expected string"],
     ),
     (
-        "07.11 wrong type",
+        "wrong type",
         r#"auto_archive = "yes""#,
         &["auto_archive: expected bool"],
     ),
     (
-        "07.12 line numbers",
+        "line numbers",
         r#"line_numbers = "both""#,
         &[
             r#"line_numbers: "both" is not one of hybrid, absolute, relative, off"#,
@@ -322,7 +320,7 @@ const WARNINGS: &[WarningRow] = &[
         ],
     ),
     (
-        "07.13 hidden tasks",
+        "hidden tasks",
         r#"hidden_tasks = ["later", "foo", "done", "later"]"#,
         &[r#"hidden_tasks: unknown value "foo""#],
     ),
@@ -337,7 +335,7 @@ const WARNINGS: &[WarningRow] = &[
         &["hidden_tasks: expected list of strings"],
     ),
     (
-        "07.20 filter wrong type",
+        "filter wrong type",
         "[filters]\nUrgent = 5",
         &["filters.Urgent: expected string"],
     ),
@@ -367,7 +365,7 @@ const WARNINGS: &[WarningRow] = &[
         &["hints: expected table"],
     ),
     (
-        "07.24 file order",
+        "file order",
         "upcoming_days = 0\nauto_archive = 1\ncolour = 2",
         &[
             "upcoming_days: 0 must be 1 to 9999",
@@ -509,21 +507,21 @@ fn copy(c: &Config) -> String {
 
 const VALUES: &[ValueRow] = &[
     (
-        "07.10 the rest is read",
+        "the rest is read",
         "colour = \"red\"\nauto_archive = true",
         auto_archive,
         "true",
         1,
     ),
     (
-        "07.11 default kept",
+        "default kept, string for a bool",
         r#"auto_archive = "yes""#,
         auto_archive,
         "false",
         1,
     ),
     (
-        "07.12 default kept",
+        "default kept, unknown line numbers",
         r#"line_numbers = "both""#,
         line_numbers,
         "hybrid",
@@ -582,7 +580,7 @@ const VALUES: &[ValueRow] = &[
         0,
     ),
     (
-        "07.13 hidden tasks",
+        "hidden tasks",
         r#"hidden_tasks = ["later", "foo", "done", "later"]"#,
         hidden,
         "later,done",
@@ -590,21 +588,21 @@ const VALUES: &[ValueRow] = &[
     ),
     ("hidden tasks empty", "hidden_tasks = []", hidden, "", 0),
     (
-        "07.14 lowercase",
+        "default priority lowercase",
         r#"default_priority = "b""#,
         default_priority,
         "B",
         0,
     ),
     (
-        "07.14 two letters",
+        "default priority two letters",
         r#"default_priority = "BC""#,
         default_priority,
         "",
         1,
     ),
     (
-        "07.14 digit",
+        "default priority digit",
         r#"default_priority = "1""#,
         default_priority,
         "",
@@ -625,92 +623,86 @@ const VALUES: &[ValueRow] = &[
         0,
     ),
     (
-        "07.15 lowercase range",
+        "priority range lowercase",
         r#"priority_range = "f""#,
         priority_range,
         "F",
         0,
     ),
     (
-        "07.15 empty range",
+        "priority range empty",
         r#"priority_range = """#,
         priority_range,
         "D",
         1,
     ),
-    ("07.16 zero days", "upcoming_days = 0", upcoming, "7", 1),
-    (
-        "07.16 negative days",
-        "upcoming_days = -1",
-        upcoming,
-        "7",
-        1,
-    ),
-    ("07.16 valid days", "upcoming_days = 14", upcoming, "14", 0),
-    (
-        "07.16 too many days",
-        "upcoming_days = 10000",
-        upcoming,
-        "7",
-        1,
-    ),
+    ("zero days", "upcoming_days = 0", upcoming, "7", 1),
+    ("negative days", "upcoming_days = -1", upcoming, "7", 1),
+    ("valid days", "upcoming_days = 14", upcoming, "14", 0),
+    ("too many days", "upcoming_days = 10000", upcoming, "7", 1),
     ("negative width", "sidebar_min_width = -1", sidebar, "80", 1),
     ("float width", "detail_min_width = 1.5", detail, "120", 1),
     ("zero rows", "list_rows = 0", list_rows, "3", 1),
     ("five rows", "list_rows = 5", list_rows, "5", 0),
     (
-        "07.17 milliseconds",
+        "timeout in milliseconds",
         r#"lock_timeout = "500ms""#,
         lock_timeout,
         "500ms",
         0,
     ),
     (
-        "07.17 zero",
+        "zero timeout",
         r#"lock_timeout = "0s""#,
         lock_timeout,
         "2s",
         1,
     ),
     (
-        "07.17 not a duration",
+        "not a duration",
         r#"lock_timeout = "fast""#,
         lock_timeout,
         "2s",
         1,
     ),
-    ("07.17 integer", "lock_timeout = 2", lock_timeout, "2s", 1),
-    ("07.18 days", r#"claim_stale_after = "2d""#, claim, "48", 0),
+    ("integer timeout", "lock_timeout = 2", lock_timeout, "2s", 1),
     (
-        "07.19 filters keep file order",
+        "stale after in days",
+        r#"claim_stale_after = "2d""#,
+        claim,
+        "48",
+        0,
+    ),
+    (
+        "filters keep file order",
         "[filters]\nUrgent = \"a\"\nAgents = \"b\"",
         filters,
         "Urgent=a,Agents=b",
         0,
     ),
     (
-        "07.19 order is not alphabetical",
+        "order is not alphabetical",
         "[filters]\nZ = \"a\"\nA = \"b\"\nM = \"c\"",
         filters,
         "Z=a,A=b,M=c",
         0,
     ),
     (
-        "07.20 bad filter dropped",
+        "bad filter dropped",
         "[filters]\nUrgent = 5\nOk = \"x\"",
         filters,
         "Ok=x",
         1,
     ),
     (
-        "07.21 hints",
+        "hints table",
         "[hints]\nnormal = [\"toggle_complete\", \"help\"]",
         hints,
         r#"{"normal": ["toggle_complete", "help"]}"#,
         0,
     ),
     (
-        "07.23 empty default file",
+        "empty default file",
         r#"default_file = """#,
         default_file,
         "None",
@@ -762,7 +754,7 @@ fn explicit_missing_file_warns() {
     let text = missing.to_str().unwrap().to_owned();
     let vars = |k: &str| (k == "LSTY_CONFIG").then(|| OsString::from(&text));
     let paths = find_paths(&vars, Some(Path::new("/h")));
-    let (cfg, warnings) = load(&paths, Path::new("/"), false); // 07.22
+    let (cfg, warnings) = load(&paths, Path::new("/"), false);
     assert_eq!(cfg, Config::default());
     assert_eq!(
         messages(&warnings),
@@ -788,7 +780,7 @@ fn unreadable_file_warns_with_the_system_message() {
 fn warning_formats_for_stderr() {
     let (_, warnings) = load_text(r#"auto_archive = "yes""#);
     assert_eq!(
-        warnings[0].to_string(), // 07.25
+        warnings[0].to_string(),
         "lsty: warning: config.toml: auto_archive: expected bool"
     );
 }

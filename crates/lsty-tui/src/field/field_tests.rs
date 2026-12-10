@@ -85,7 +85,7 @@ type Row = (
 
 const ROWS: &[Row] = &[
     (
-        "38.10 backspace reaches the priority and the date",
+        "backspace reaches the priority and the date",
         E,
         15,
         Do::Backspace,
@@ -94,7 +94,7 @@ const ROWS: &[Row] = &[
         0,
     ),
     (
-        "38.9 delete the priority field",
+        "delete the priority field",
         E,
         0,
         Do::Delete,
@@ -112,7 +112,7 @@ const ROWS: &[Row] = &[
         0,
     ),
     (
-        "38.11 delete to the start of the text after the id",
+        "delete to the start of the text after the id",
         E,
         53,
         Do::Act(Action::DeleteToStart),
@@ -130,7 +130,7 @@ const ROWS: &[Row] = &[
         38,
     ),
     (
-        "38.12 right jumps over the id",
+        "right jumps over the id",
         E,
         33,
         Do::Act(Action::CursorRight),
@@ -161,7 +161,7 @@ const ROWS: &[Row] = &[
     ("<BS> keeps a ZWJ id", ZWJ, 6, Do::Backspace, 1, ZWJ, 5),
     ("<Del> keeps a ZWJ id", ZWJ, 5, Do::Delete, 1, ZWJ, 5),
     (
-        "38.14 the done mark can't be reached",
+        "the done mark can't be reached",
         "x 2026-09-28 Fix",
         13,
         Do::Act(Action::CursorLeft),
@@ -494,7 +494,7 @@ const ROWS: &[Row] = &[
         11,
     ),
     (
-        "38.48 a paste turns breaks into spaces",
+        "a paste turns breaks into spaces",
         "",
         0,
         Do::Paste("one\r\ntwo"),
@@ -953,8 +953,8 @@ type Seg = (
 );
 
 const SEGMENTS: &[Seg] = &[
-    ("38.1 open task", E, &[(33, 38)], 0, 15),
-    ("38.14 done task", "x 2026-09-28 Fix", &[(0, 2)], 2, 13),
+    ("open task", E, &[(33, 38)], 0, 15),
+    ("done task", "x 2026-09-28 Fix", &[(0, 2)], 2, 13),
     (
         "done with two dates and a priority",
         "x (A) 2026-09-28 2026-09-20 Fix",
@@ -985,7 +985,7 @@ type Cleared = (&'static str, &'static str, &'static str, usize);
 
 const CLEARED: &[Cleared] = &[
     (
-        "38.4 the text goes, the tags stay",
+        "the text goes, the tags stay",
         E,
         "(A) 2026-09-20  +work id:c1 due:2026-10-01",
         15,
@@ -1150,7 +1150,7 @@ fn a_field_wraps_at_the_width_of_its_rows() {
 type Vertical = (&'static str, &'static str, usize, &'static [bool], usize);
 
 const VERTICAL: &[Vertical] = &[
-    ("38.43 up keeps the column", "abcdefghij", 9, &[true], 5),
+    ("up keeps the column", "abcdefghij", 9, &[true], 5),
     (
         "up on the first row does nothing",
         "abcdefghij",

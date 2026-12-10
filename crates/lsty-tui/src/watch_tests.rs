@@ -79,7 +79,6 @@ fn write_atomically(path: &Path, text: &str) {
     fs::rename(&staged, path).unwrap_or_else(|e| panic!("{e}"));
 }
 
-// 33.1
 #[test]
 fn an_atomic_write_of_the_todo_file_is_an_event_each_time() {
     let dir = workdir("A\n");
@@ -92,7 +91,6 @@ fn an_atomic_write_of_the_todo_file_is_an_event_each_time() {
     }
 }
 
-// 33.2
 #[test]
 fn a_file_with_another_name_is_no_event() {
     let dir = workdir("A\n");
@@ -103,7 +101,6 @@ fn a_file_with_another_name_is_no_event() {
     assert!(!event_within(&rx, QUIET));
 }
 
-// 33.3
 #[test]
 fn writing_the_done_file_is_an_event() {
     let dir = workdir("A\n");
@@ -114,7 +111,6 @@ fn writing_the_done_file_is_an_event() {
     assert!(event_within(&rx, PATIENCE));
 }
 
-// 33.4
 #[test]
 fn a_symlinked_todo_file_is_watched_where_it_really_is() {
     let dir = workdir("");

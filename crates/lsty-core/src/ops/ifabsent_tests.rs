@@ -100,7 +100,7 @@ fn check(c: &Case) {
 
 const CASES: &[Case] = &[
     Case {
-        label: "15.1",
+        label: "already there",
         todo: "2026-09-20 Buy milk\n",
         calls: &[&["Buy milk"]],
         want: "2026-09-20 Buy milk\n",
@@ -110,7 +110,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.2 priority not compared",
+        label: "priority not compared",
         todo: "(A) 2026-09-20 Buy milk\n",
         calls: &[&["(B) Buy milk"]],
         want: "(A) 2026-09-20 Buy milk\n",
@@ -120,7 +120,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.3 whitespace collapsed",
+        label: "whitespace collapsed",
         todo: "Buy  milk\n",
         calls: &[&["Buy milk"]],
         want: "Buy  milk\n",
@@ -130,7 +130,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.4 case counts",
+        label: "case counts",
         todo: "Buy Milk\n",
         calls: &[&["Buy milk"]],
         want: "Buy Milk\n2026-09-29 Buy milk id:aaaa\n",
@@ -139,7 +139,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.5 done task",
+        label: "done task",
         todo: "x 2026-09-28 Buy milk\n",
         calls: &[&["Buy milk"]],
         want: "x 2026-09-28 Buy milk\n2026-09-29 Buy milk id:aaaa\n",
@@ -148,7 +148,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.6 archived task",
+        label: "archived task",
         done: Some("x 2026-09-28 Buy milk\n"),
         calls: &[&["Buy milk"]],
         want: "2026-09-29 Buy milk id:aaaa\n",
@@ -157,7 +157,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.7 other due date",
+        label: "other due date",
         todo: "Pay rent due:2026-10-01\n",
         calls: &[&["Pay rent due:2026-11-01"]],
         want: "Pay rent due:2026-10-01\n\
@@ -167,7 +167,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.8 fuzzy date, same day",
+        label: "fuzzy date, same day",
         todo: "Pay rent due:2026-10-02\n",
         calls: &[&["Pay rent due:fri"]],
         want: "Pay rent due:2026-10-02\n",
@@ -177,7 +177,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.9 fuzzy date, next day",
+        label: "fuzzy date, next day",
         todo: "Pay rent due:2026-10-02\n",
         now: "2026-10-03T0900Z",
         calls: &[&["Pay rent due:fri"]],
@@ -188,7 +188,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.10 stamps and links ignored",
+        label: "stamps and links ignored",
         todo: "Buy milk id:k3f9 dep:a started:2026-09-29T0800Z owner:agent1\n",
         calls: &[&["Buy milk"]],
         want: "Buy milk id:k3f9 dep:a started:2026-09-29T0800Z owner:agent1\n",
@@ -208,7 +208,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.11 order and projects count",
+        label: "order and projects count",
         todo: "Buy milk +home\n",
         calls: &[&["Buy milk"], &["Buy +home milk"]],
         want: "Buy milk +home\n2026-09-29 Buy milk id:aaaa\n\
@@ -218,7 +218,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.12 first match wins",
+        label: "first match wins",
         todo: "A\nBuy\nBuy\n",
         calls: &[&["Buy"]],
         want: "A\nBuy\nBuy\n",
@@ -228,7 +228,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.13 match by id, whatever the text",
+        label: "match by id, whatever the text",
         todo: "Retitled id:parser\n",
         calls: &[&["Write parser"]],
         id: Id::Chosen("parser"),
@@ -239,7 +239,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.16 key id given to a text match",
+        label: "key id given to a text match",
         todo: "Write parser\n",
         calls: &[&["Write parser"]],
         id: Id::Chosen("parser"),
@@ -250,7 +250,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.17 a retry matches by id",
+        label: "a retry matches by id",
         todo: "Write parser\n",
         calls: &[&["Write parser"], &["Write parser"]],
         id: Id::Chosen("parser"),
@@ -261,7 +261,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.18 random id given",
+        label: "random id given",
         todo: "Write parser\n",
         calls: &[&["Write parser"]],
         id: Id::Random,
@@ -286,7 +286,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.19 an agent gets an id",
+        label: "an agent gets an id",
         todo: "Write parser\n",
         agent: "agent1",
         calls: &[&["Write parser"]],
@@ -297,7 +297,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.21 a random id keeps the old one",
+        label: "a random id keeps the old one",
         todo: "Write parser id:x1\n",
         calls: &[&["Write parser"]],
         id: Id::Random,
@@ -308,7 +308,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.22 id in the text",
+        label: "id in the text",
         todo: "Other id:parser\n",
         calls: &[&["Write parser id:parser"]],
         want: "Other id:parser\n",
@@ -318,7 +318,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.23 some texts match",
+        label: "some texts match",
         todo: "A\n",
         calls: &[&["A", "B"]],
         want: "A\n2026-09-29 B id:aaaa\n",
@@ -327,7 +327,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.24 the same text twice",
+        label: "the same text twice",
         calls: &[&["A", "A"]],
         want: "2026-09-29 A id:aaaa\n",
         messages: &["1 added as id:aaaa: A", "1 already there as id:aaaa: A"],
@@ -335,7 +335,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.25 matched by id and added",
+        label: "matched by id and added",
         todo: "A2 id:a\n",
         calls: &[&["A id:a", "B id:b"]],
         want: "A2 id:a\n2026-09-29 B id:b\n",
@@ -358,7 +358,7 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "15.26 every text matches",
+        label: "every text matches",
         todo: "A\nB\n",
         calls: &[&["A", "B"]],
         want: "A\nB\n",
@@ -378,7 +378,6 @@ fn if_absent_cases() {
 
 #[test]
 fn a_match_changes_nothing_next_to_an_anchor() {
-    // 15.28
     let case = Case {
         todo: "A\nB\n",
         calls: &[&["B"]],
@@ -397,7 +396,6 @@ fn a_match_changes_nothing_next_to_an_anchor() {
 
 #[test]
 fn a_match_reports_the_task_before_too() {
-    // 15.21
     let case = Case {
         todo: "Write parser id:x1\n",
         calls: &[&["Write parser"]],
@@ -425,7 +423,7 @@ struct Refusal {
 
 const REFUSALS: &[Refusal] = &[
     Refusal {
-        label: "15.14 a done task holds the id",
+        label: "a done task holds the id",
         todo: "x 2026-09-28 W id:parser\n",
         done: None,
         texts: &["W"],
@@ -445,7 +443,7 @@ const REFUSALS: &[Refusal] = &[
         task: "",
     },
     Refusal {
-        label: "15.15 the done file holds the id",
+        label: "the done file holds the id",
         todo: "",
         done: Some("x 2026-09-28 W id:parser\n"),
         texts: &["W"],
@@ -455,7 +453,7 @@ const REFUSALS: &[Refusal] = &[
         task: "",
     },
     Refusal {
-        label: "15.20 another id on the match",
+        label: "another id on the match",
         todo: "Write parser id:x1\n",
         done: None,
         texts: &["Write parser"],
@@ -475,7 +473,7 @@ const REFUSALS: &[Refusal] = &[
         task: "a",
     },
     Refusal {
-        label: "15.27 the text is checked first",
+        label: "the text is checked first",
         todo: "Buy\n",
         done: None,
         texts: &["x Buy"],

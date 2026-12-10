@@ -24,7 +24,7 @@ fn missing_done_file_is_empty() {
     fs::write(&found.todo, "A\n").expect("write");
     let snap = load(&found, Duration::from_secs(1), &Cancel::new(), &params())
         .expect("load");
-    assert!(snap.done().lines.is_empty(), "08.28");
+    assert_eq!(snap.done().lines.len(), 0);
     assert_eq!(snap.tasks().len(), 1);
 }
 
@@ -66,7 +66,7 @@ fn lock_timeout_while_another_holds_the_lock() {
         &params(),
     )
     .expect_err("busy");
-    assert_eq!(err.code(), Code::LockTimeout, "08.29");
+    assert_eq!(err.code(), Code::LockTimeout);
     assert!(start.elapsed() >= Duration::from_millis(150));
 }
 

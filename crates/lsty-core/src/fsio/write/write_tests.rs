@@ -104,7 +104,6 @@ fn ignores_permissions(d: &Path) -> bool {
 
 #[test]
 fn write_then_read() {
-    // 04.4, 04.23
     for data in ["a\r\nb\n", "", "\u{feff}no newline"] {
         let (_tmp, d) = dir();
         let path = d.join("todo.txt");
@@ -132,7 +131,6 @@ fn a_write_over_the_limit_is_refused_and_leaves_nothing() {
 
 #[test]
 fn a_new_file_gets_the_default_mode() {
-    // 04.5
     let (_tmp, d) = dir();
     let want = new_file_mode(&d);
     write(new_file(&d.join("todo.txt")), b"x", &OsHooks).unwrap();
@@ -141,7 +139,6 @@ fn a_new_file_gets_the_default_mode() {
 
 #[test]
 fn an_existing_file_keeps_its_mode() {
-    // 04.6, 04.7
     for m in [0o600, 0o640, 0o444, 0o755] {
         let (_tmp, d) = dir();
         let path = d.join("todo.txt");
@@ -171,7 +168,6 @@ fn an_existing_file_keeps_its_mode() {
 
 #[test]
 fn no_temp_file_is_left() {
-    // 04.8
     let (_tmp, d) = dir();
     write(new_file(&d.join("todo.txt")), b"x", &OsHooks).unwrap();
     assert_eq!(temps(&d), Vec::<String>::new());
@@ -179,7 +175,6 @@ fn no_temp_file_is_left() {
 
 #[test]
 fn a_crash_before_the_rename_keeps_the_old_content() {
-    // 04.9
     let (_tmp, d) = dir();
     let path = d.join("todo.txt");
     put(&path, "old", 0o644);
@@ -191,7 +186,6 @@ fn a_crash_before_the_rename_keeps_the_old_content() {
 
 #[test]
 fn a_crash_after_the_rename_keeps_the_new_content() {
-    // 04.10
     let (_tmp, d) = dir();
     let path = d.join("todo.txt");
     put(&path, "old", 0o644);
@@ -213,7 +207,6 @@ fn a_crash_after_the_folder_sync_is_reported() {
 
 #[test]
 fn the_order_of_the_steps() {
-    // 04.11
     let (_tmp, d) = dir();
     let spy = Spy::default();
     write(new_file(&d.join("todo.txt")), b"x", &spy).unwrap();
@@ -231,7 +224,6 @@ fn the_order_of_the_steps() {
 
 #[test]
 fn a_folder_without_write_permission() {
-    // 04.12
     let (_tmp, d) = dir();
     let path = d.join("todo.txt");
     put(&path, "old", 0o644);
@@ -255,7 +247,6 @@ fn a_folder_without_write_permission() {
 
 #[test]
 fn a_write_through_a_symlink() {
-    // 04.13, 04.14
     let (_tmp, d) = dir();
     fs::create_dir(d.join("real")).unwrap();
     put(&d.join("real/list.txt"), "old", 0o644);
@@ -276,7 +267,6 @@ fn a_write_through_a_symlink() {
 
 #[test]
 fn a_write_to_a_dangling_link_creates_the_target() {
-    // 04.15
     let (_tmp, d) = dir();
     symlink("made.txt", d.join("link")).unwrap();
     let target = resolve(&d.join("link")).unwrap();
@@ -324,7 +314,6 @@ fn a_folder_swapped_for_a_link_before_the_rename_is_not_followed() {
 
 #[test]
 fn a_hard_link_keeps_the_old_content() {
-    // 04.21
     let (_tmp, d) = dir();
     put(&d.join("todo.txt"), "old", 0o644);
     fs::hard_link(d.join("todo.txt"), d.join("other.txt")).unwrap();
@@ -335,7 +324,6 @@ fn a_hard_link_keeps_the_old_content() {
 
 #[test]
 fn hundred_sequential_writes() {
-    // 04.24
     let (_tmp, d) = dir();
     let path = d.join("todo.txt");
     let mut content = String::new();
@@ -394,12 +382,10 @@ fn the_temp_file_is_named_for_the_target_and_process() {
 type Names = &'static [&'static str];
 
 const ORPHAN_ROWS: [(Names, Names); 3] = [
-    // 04.19
     (
         &[".todo.txt.lsty-123.tmp", ".todo.txt.lsty-9.tmp"],
         &[".todo.txt.lsty-123.tmp", ".todo.txt.lsty-9.tmp"],
     ),
-    // 04.20
     (
         &[
             ".done.txt.lsty-5.tmp",

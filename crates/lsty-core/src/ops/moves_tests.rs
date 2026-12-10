@@ -129,7 +129,7 @@ fn check(case: &Case) {
 
 const ARCHIVE_ROWS: &[Case] = &[
     Case {
-        name: "21.1 archive",
+        name: "archive with a blank line",
         todo: "A\nx 2026-09-28 B\n\nx 2026-09-27 C\nD\n",
         done: Some("x 2026-09-01 Z\n"),
         want_todo: "A\nD\n",
@@ -139,7 +139,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.3 archive again",
+        name: "archive again",
         todo: "A\nx 2026-09-28 B\n\nx 2026-09-27 C\nD\n",
         done: Some("x 2026-09-01 Z\n"),
         times: 2,
@@ -150,7 +150,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.4 blank lines without a done file",
+        name: "blank lines without a done file",
         todo: "A\n\nB\n",
         want_todo: "A\nB\n",
         msgs: &["removed 1 blank line"],
@@ -158,7 +158,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.5 done file keeps its blank lines",
+        name: "done file keeps its blank lines",
         todo: "A\n\nB\n",
         done: Some("x 2026-09-01 Z\n\n\nx 2026-09-28 B\n"),
         want_todo: "A\nB\n",
@@ -189,7 +189,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.6 done file created",
+        name: "done file created",
         todo: "x 2026-09-28 B\n",
         want_todo: "",
         want_done: Some("x 2026-09-28 B\n"),
@@ -197,7 +197,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.7 over an interrupted line",
+        name: "over an interrupted line",
         todo: "x 2026-09-28 B id:k\n",
         done: Some("x 2026-09-27 B id:k\nx 2026-09-01 Z\n"),
         want_todo: "",
@@ -332,7 +332,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.8 dependent kept",
+        name: "dependent kept",
         todo: "A id:a\nx 2026-09-28 B dep:a\n",
         want_todo: "A id:a\n",
         want_done: Some("x 2026-09-28 B dep:a\n"),
@@ -378,7 +378,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.9 blocker archived",
+        name: "blocker archived",
         todo: "x 2026-09-28 A id:a\nB dep:a\n",
         want_todo: "B dep:a\n",
         want_done: Some("x 2026-09-28 A id:a\n"),
@@ -403,12 +403,12 @@ fn archive_tasks_and_before() {
         .tasks_after()
         .map(|i| (i.source(), i.nr().get()))
         .collect();
-    assert_eq!(after, [(Source::Done, 2), (Source::Done, 3)], "21.2");
+    assert_eq!(after, [(Source::Done, 2), (Source::Done, 3)]);
     let before: Vec<_> = out
         .tasks_before()
         .map(|i| (i.source(), i.nr().get()))
         .collect();
-    assert_eq!(before, [(Source::Todo, 2), (Source::Todo, 4)], "21.2");
+    assert_eq!(before, [(Source::Todo, 2), (Source::Todo, 4)]);
 }
 
 /// Counts the renames.
@@ -429,9 +429,9 @@ fn archive_with_nothing_to_do_writes_nothing() {
     let mut env = dir.env();
     env.hooks = &hooks;
     let out = archive(&env).unwrap();
-    assert!(out.no_op() && out.undo().is_none(), "21.3");
-    assert_eq!(hooks.0.get(), 0, "21.3");
-    assert_eq!(out.messages(), said(&["nothing to archive"]), "21.3");
+    assert!(out.no_op() && out.undo().is_none());
+    assert_eq!(hooks.0.get(), 0);
+    assert_eq!(out.messages(), said(&["nothing to archive"]));
 }
 
 const DO_ROWS: &[Case] = &[
@@ -464,7 +464,7 @@ const DO_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.10 auto archive",
+        name: "auto archive",
         todo: "A\nB\nC\n",
         auto: true,
         refs: "2",
@@ -475,7 +475,7 @@ const DO_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.11 do again",
+        name: "do again",
         todo: "A\nB\nC\n",
         auto: true,
         refs: "2",
@@ -488,7 +488,7 @@ const DO_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.12 by id again",
+        name: "by id again",
         todo: "A started:2026-09-29T0800Z owner:agent1 id:a\n",
         auto: true,
         agent: "agent1",
@@ -505,7 +505,7 @@ const DO_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.13 no-archive wins",
+        name: "no-archive wins",
         todo: "A\n",
         auto: true,
         want_todo: "x 2026-09-29 A\n",
@@ -514,7 +514,7 @@ const DO_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.14 archive flag wins",
+        name: "archive flag wins",
         todo: "A\n",
         want_todo: "\n",
         want_done: Some("x 2026-09-29 A\n"),
@@ -523,7 +523,7 @@ const DO_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.15 spawn below the blank",
+        name: "spawn below the blank",
         todo: "A rec:1w\nB\n",
         auto: true,
         want_todo: "\n2026-09-29 A rec:1w due:2026-10-06\nB\n",
@@ -554,7 +554,7 @@ const DO_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.16 old done stays",
+        name: "old done stays",
         todo: "x 2026-09-28 Old\nA\n",
         auto: true,
         refs: "2",
@@ -583,12 +583,12 @@ fn do_with_archive_tasks_and_before() {
         .tasks_after()
         .map(|i| (i.source(), i.nr().get()))
         .collect();
-    assert_eq!(after, [(Source::Done, 2)], "21.10");
+    assert_eq!(after, [(Source::Done, 2)]);
     let before: Vec<_> = out
         .tasks_before()
         .map(|i| (i.source(), i.nr().get()))
         .collect();
-    assert_eq!(before, [(Source::Todo, 2)], "21.10");
+    assert_eq!(before, [(Source::Todo, 2)]);
     // A done copy named with its open twin is passed over, and the twin
     // archived over the copy's line: both are still what they were.
     let mut dir = folder("A id:a\n", Some("x 2026-09-28 A id:a\n"));
@@ -680,7 +680,7 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.17 restore",
+        name: "restore one task",
         todo: "A\n",
         done: Some("x 2026-09-01 Z\nx 2026-09-28 2026-09-20 Fix pri:B\n"),
         refs: "done:2",
@@ -716,7 +716,7 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.18 restore again",
+        name: "restore again",
         todo: "A\n",
         done: Some("x 2026-09-01 Z\nx 2026-09-28 2026-09-20 Fix pri:B\n"),
         refs: "done:2",
@@ -729,7 +729,7 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.19 back to the finisher",
+        name: "back to the finisher",
         done: Some(
             "x 2026-09-28 Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
         ),
@@ -742,7 +742,7 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.19 takeover",
+        name: "takeover",
         done: Some(
             "x 2026-09-28 Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
         ),
@@ -755,7 +755,7 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.20 already in todo",
+        name: "already in todo",
         todo: "Fix id:k\n",
         refs: "id:k",
         want_todo: "Fix id:k\n",
@@ -765,7 +765,7 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.21 in both files",
+        name: "in both files",
         todo: "Fix id:k\n",
         done: Some("x 2026-09-28 Fix id:k\n"),
         refs: "id:k",
@@ -828,7 +828,7 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "21.23 two in order",
+        name: "two in order",
         todo: "A\n",
         done: Some("x 2026-09-28 B\nx 2026-09-27 C\n"),
         refs: "done:1,done:2",
@@ -982,13 +982,13 @@ fn restore_tasks() {
         .tasks_after()
         .map(|i| (i.source(), i.nr().get()))
         .collect();
-    assert_eq!(tasks, [(Source::Todo, 2)], "21.17");
-    assert!(!out.renumbered(), "21.17");
+    assert_eq!(tasks, [(Source::Todo, 2)]);
+    assert!(!out.renumbered());
     let before: Vec<_> = out
         .tasks_before()
         .map(|i| (i.source(), i.nr().get()))
         .collect();
-    assert_eq!(before, [(Source::Done, 1)], "21.17");
+    assert_eq!(before, [(Source::Done, 1)]);
 }
 
 #[test]
@@ -1001,7 +1001,6 @@ fn restore_of_a_todo_number_is_refused() {
         assert_eq!(
             parts(&err.unwrap_err()),
             (Code::WrongState, said.as_str(), hint),
-            "21.22"
         );
     }
 }
@@ -1018,7 +1017,7 @@ struct OrderRow {
 
 const ORDER_ROWS: &[OrderRow] = &[
     OrderRow {
-        name: "21.24 archive",
+        name: "archive writes done first",
         todo: "x 2026-09-28 B\n",
         done: None,
         auto: false,
@@ -1027,7 +1026,7 @@ const ORDER_ROWS: &[OrderRow] = &[
         want: ["done.txt", "todo.txt"],
     },
     OrderRow {
-        name: "21.24 do with auto-archive",
+        name: "do with auto-archive",
         todo: "A\n",
         done: None,
         auto: true,
@@ -1036,7 +1035,7 @@ const ORDER_ROWS: &[OrderRow] = &[
         want: ["done.txt", "todo.txt"],
     },
     OrderRow {
-        name: "21.24 restore",
+        name: "restore writes todo first",
         todo: "A\n",
         done: Some("x 2026-09-28 B\n"),
         auto: false,
@@ -1045,7 +1044,7 @@ const ORDER_ROWS: &[OrderRow] = &[
         want: ["todo.txt", "done.txt"],
     },
     OrderRow {
-        name: "21.23 two restored, one write per file",
+        name: "two restored, one write per file",
         todo: "A\n",
         done: Some("x 2026-09-28 B\nx 2026-09-27 C\n"),
         auto: false,
@@ -1077,10 +1076,10 @@ fn a_move_locks_both_folders() {
     env.timeout = Duration::from_millis(200);
     let mut held = held_lock(&dir.found.done, Mode::Exclusive);
     let err = archive(&env).unwrap_err();
-    assert_eq!(err.code(), Code::LockTimeout, "21.25");
+    assert_eq!(err.code(), Code::LockTimeout);
     held.release().unwrap();
     archive(&env).unwrap();
-    assert_eq!(dir.done(), lines(&[B]), "21.25");
+    assert_eq!(dir.done(), lines(&[B]));
 }
 
 #[test]
@@ -1298,7 +1297,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.26 archive, crash after the first",
+        name: "archive, crash after the first",
         todo: ARCH_IN,
         after: (ARCH_IN, Some(ARCH_IN)),
         retry: (
@@ -1312,7 +1311,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.27 archive, crash after the second",
+        name: "archive, crash after the second",
         todo: ARCH_IN,
         at: Crash::AfterSecond,
         after: ("", Some(ARCH_IN)),
@@ -1322,7 +1321,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.28 do, crash after the first",
+        name: "do, crash after the first",
         todo: AGENT_A,
         auto: true,
         agent: "agent1",
@@ -1338,7 +1337,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.29 do, crash after the second",
+        name: "do, crash after the second",
         todo: AGENT_A,
         auto: true,
         agent: "agent1",
@@ -1391,7 +1390,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.30 restore, crash after the first",
+        name: "restore, crash after the first",
         todo: "A\n",
         done: Some(FIX_DONE),
         op: Op::Restore(false),
@@ -1402,7 +1401,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.30 restore of a priority word, by its id",
+        name: "restore of a priority word, by its id",
         todo: "A\n",
         done: Some("x 2026-09-28 (B) Fix id:k\n"),
         op: Op::Restore(false),
@@ -1416,7 +1415,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.30 restore of a priority word, by its place",
+        name: "restore of a priority word, by its place",
         todo: "A\n",
         done: Some("x 2026-09-28 (B) Fix id:k\n"),
         op: Op::Restore(false),
@@ -1430,7 +1429,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.30 restore of a priority tag over a word, by its id",
+        name: "restore of a priority tag over a word, by its id",
         todo: "A\n",
         done: Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
         op: Op::Restore(false),
@@ -1444,7 +1443,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.30 restore of a priority tag over a word, by its place",
+        name: "restore of a priority tag over a word, by its place",
         todo: "A\n",
         done: Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
         op: Op::Restore(false),
@@ -1458,7 +1457,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.31 restore, crash after the second",
+        name: "restore, crash after the second",
         todo: "A\n",
         done: Some(FIX_DONE),
         op: Op::Restore(false),
@@ -1510,17 +1509,17 @@ fn a_crash_after_a_rename_then_a_retry() {
 
 const BEFORE_FIRST_ROWS: &[CrashRow] = &[
     CrashRow {
-        name: "21.32 archive",
+        name: "archive of two lines",
         todo: ARCH_IN,
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.32 archive of one line",
+        name: "archive of one line",
         todo: "x 2026-09-28 B id:k\n",
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.32 do",
+        name: "do with auto-archive",
         todo: AGENT_A,
         auto: true,
         agent: "agent1",
@@ -1529,7 +1528,7 @@ const BEFORE_FIRST_ROWS: &[CrashRow] = &[
         ..CRASH_BASE
     },
     CrashRow {
-        name: "21.32 restore",
+        name: "restore of one line",
         todo: "A\n",
         done: Some(FIX_DONE),
         op: Op::Restore(false),

@@ -29,7 +29,7 @@ fn kept(model: &Model) -> (usize, usize) {
     (model.hist.undo.len(), model.hist.redo.len())
 }
 
-// 36.39: nothing to repeat, and a sort is not a change.
+// Nothing to repeat, and a sort is not a change.
 #[test]
 fn repeat_with_nothing_to_repeat_does_nothing() {
     let dir = workdir(LIST);
@@ -42,7 +42,7 @@ fn repeat_with_nothing_to_repeat_does_nothing() {
     assert_eq!(kept(&model), (0, 0));
 }
 
-// 36.35, 36.38: the next task, and a count replaces the stored one.
+// The next task, and a count replaces the stored one.
 #[test]
 fn repeat_runs_the_last_change_on_the_task_under_the_cursor() {
     let dir = workdir(LIST);
@@ -56,7 +56,7 @@ fn repeat_runs_the_last_change_on_the_task_under_the_cursor() {
     assert_eq!(kept(&model).0, 3, "each repeat is an action to undo");
 }
 
-// 36.36: the count it had, or the one a repeat that wrote typed over it.
+// The count it had, or the one a repeat that wrote typed over it.
 #[test]
 fn repeat_keeps_the_count_of_the_change() {
     let due = " due:2026-10-02";
@@ -80,7 +80,7 @@ fn repeat_keeps_the_count_of_the_change() {
     }
 }
 
-// 36.37: the text of a prompt, without opening it.
+// The text of a prompt, without opening it.
 #[test]
 fn repeat_runs_a_prompt_again_with_its_text() {
     let dir = workdir(LIST);
@@ -95,7 +95,7 @@ fn repeat_runs_a_prompt_again_with_its_text() {
     );
 }
 
-// 36.40: a repeat is an action of its own.
+// A repeat is an action of its own.
 #[test]
 fn undo_and_redo_are_never_repeated() {
     let dir = workdir(LIST);
@@ -107,7 +107,7 @@ fn undo_and_redo_are_never_repeated() {
     assert_eq!(todo_of(dir.path()), LIST);
 }
 
-// 36.3, 36.4: empty stacks, and a new action empties the redo stack.
+// Empty stacks, and a new action empties the redo stack.
 #[test]
 fn nothing_to_undo_or_redo() {
     let dir = workdir(LIST);
@@ -135,7 +135,7 @@ fn nothing_to_undo_or_redo() {
     }
 }
 
-// 36.33: a busy lock keeps the record, and `:undo` its line to try again;
+// A busy lock keeps the record, and `:undo` its line to try again;
 // the refusal of a changed line drops both.
 #[test]
 fn a_busy_lock_keeps_the_record_and_a_changed_line_drops_it() {

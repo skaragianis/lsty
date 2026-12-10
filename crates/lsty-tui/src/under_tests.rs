@@ -93,7 +93,7 @@ fn a_field_whose_line_changed_refuses_then_drops_on_esc() {
     }
 }
 
-// 40.33: a draft equal to the base writes nothing, whatever changed.
+// A draft equal to the base writes nothing, whatever changed.
 #[test]
 fn a_draft_that_equals_the_base_writes_nothing() {
     let dir = workdir(LIST);

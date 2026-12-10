@@ -18,9 +18,9 @@ fn a_mode_sits_at_its_index_in_all() {
 #[test]
 fn actions_are_complete() {
     for a in Action::ALL {
-        assert!(!a.description().is_empty(), "28.36 {a}");
-        assert!(!a.hint().is_empty(), "28.36 {a}");
-        assert!(Mode::ALL.iter().any(|&m| has_action(m, *a)), "28.36 {a}");
+        assert!(!a.description().is_empty(), "{a}");
+        assert!(!a.hint().is_empty(), "{a}");
+        assert!(Mode::ALL.iter().any(|&m| has_action(m, *a)), "{a}");
     }
 }
 
@@ -30,7 +30,7 @@ fn every_default_is_an_action() {
         for &(action, _) in defaults(mode) {
             assert!(
                 Action::ALL.contains(&action),
-                "28.36 [{}] {action} missing",
+                "[{}] {action} missing",
                 mode.as_str()
             );
         }
@@ -117,7 +117,7 @@ fn want_kind(action: Action) -> Kind {
 #[test]
 fn kinds() {
     for &a in Action::ALL {
-        assert_eq!(a.kind(), want_kind(a), "28.36 {a}");
+        assert_eq!(a.kind(), want_kind(a), "{a}");
     }
 }
 
