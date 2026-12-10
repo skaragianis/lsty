@@ -4,8 +4,8 @@
 use lsty_core::list::NO_TASK;
 
 use super::{
-    Kind, Message, Name, Side, id_at, in_todo, keys, line_named, said::Left,
-    shown,
+    Kind, Message, Name, Side, id_at, in_todo, keys, line, line_named,
+    said::Left, shown,
 };
 
 /// A step byte in this range is a `:` command on one task, its low bits
@@ -55,8 +55,7 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
         trail.push(format!("{text}<CR>"));
         keys(&mut side.model, text);
         let lines = side.model.rows_of(0).iter();
-        side.opened =
-            lines.map(|r| (r.source as usize, r.nr.index())).collect();
+        side.opened = lines.map(|r| line(r.place())).collect();
         return side.checked("<CR>", trail);
     }
     // the list as it is when `<CR>` runs the command: `:` lets go of the

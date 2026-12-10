@@ -219,6 +219,11 @@ const UNOWNED: (&str, &str) = ("gT", "owner:agent2");
 /// A line no file has: what a prompt that may write on none is given.
 const NOWHERE: (usize, usize) = (usize::MAX, usize::MAX);
 
+/// The file and line of `p`, as the checks name a line.
+fn line(p: Place) -> (usize, usize) {
+    (usize::from(p.source == Source::Done), p.nr.index())
+}
+
 /// A step byte in this range is a rewrite as one at `REWRITE` is, but the
 /// key pressed after it is an undo, or with bit 3 a redo, and no byte
 /// follows but the line. The range is none of the bytes the seeds hold.
@@ -489,9 +494,7 @@ impl Side {
             return Vec::new();
         }
         let rows = m.rows_of(claims::count(m, Some(action))).iter();
-        let at =
-            |r: &Row| (usize::from(r.source == Source::Done), r.nr.index());
-        rows.map(at).collect()
+        rows.map(|r| line(r.place())).collect()
     }
 
     /// The lines of the done file that carry the `id:` of the tasks of a
@@ -1152,11 +1155,8 @@ fn files_read(model: &Model) -> Files {
 /// The file and line of each row shown, by its place.
 fn shown(model: &Model) -> Rows {
     let rows = model.rows.iter().enumerate();
-    rows.map(|(i, r)| {
-        let file = usize::from(r.source == Source::Done);
-        (model.place(i), (file, r.nr.index()))
-    })
-    .collect()
+    rows.map(|(i, r)| (model.place(i), line(r.place())))
+        .collect()
 }
 
 /// The line a name in a message stands for: the line of the row it is the
