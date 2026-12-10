@@ -3,10 +3,10 @@
 //! notice that tells of them is over; the one that a count, keys under way, a
 //! selection, a field or a prompt started from stays while that lasts.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use lsty_core::{
-    errs::{Nr, Source},
+    errs::{self, Msg, NoteKind, Nr, Part, Source},
     keys::Matcher,
     list::Task,
 };
@@ -31,9 +31,9 @@ pub(crate) struct Sticky {
     held: BTreeMap<Place, bool>,
     /// The number the todo file had for the line of an archived task.
     origin: BTreeMap<Place, Nr>,
-    /// The line that stays while the cursor is on it: an archived task that
-    /// came back still done, which the next steps name by its row.
-    pinned: Option<Place>,
+    /// The lines that stay while the cursor is on one of them: archived
+    /// tasks that came back still done, which the next steps name by row.
+    pinned: BTreeSet<Place>,
 }
 
 impl Sticky {
@@ -58,14 +58,15 @@ impl Sticky {
         self.held.values_mut().for_each(|fresh| *fresh = false);
     }
 
-    /// Drops the lines an earlier input held, but `keep`; whether there
-    /// were any.
+    /// Drops the lines an earlier input held, but `keep` and those pinned;
+    /// whether there were any.
     pub(crate) fn drop_aged(&mut self, keep: &[Option<Place>]) -> bool {
         let before = self.held.len();
-        self.held
-            .retain(|at, fresh| *fresh || keep.contains(&Some(*at)));
+        self.held.retain(|at, fresh| {
+            *fresh || keep.contains(&Some(*at)) || self.pinned.contains(at)
+        });
         self.origin.retain(|at, _| self.held.contains_key(at));
-        self.pinned = self.pinned.filter(|at| self.held.contains_key(at));
+        self.pinned.retain(|at| self.held.contains_key(at));
         self.held.len() != before
     }
 
@@ -73,7 +74,11 @@ impl Sticky {
     /// are dropped.
     pub(crate) fn remap(&mut self, moved: &Remap) {
         let mut next = Self {
-            pinned: self.pinned.and_then(|at| moved.track(at)),
+            pinned: self
+                .pinned
+                .iter()
+                .filter_map(|&at| moved.track(at))
+                .collect(),
             ..Self::default()
         };
         for (&at, &fresh) in &self.held {
@@ -161,8 +166,7 @@ impl Model {
             self.sticky.held.remove(at);
             self.sticky.origin.remove(at);
         }
-        self.sticky.pinned =
-            self.sticky.pinned.filter(|at| !shown.contains(at));
+        self.sticky.pinned.retain(|at| !shown.contains(at));
     }
 
     /// Puts the cursor on the touched task it stood on (`from`) when that
@@ -182,27 +186,30 @@ impl Model {
         }
     }
 
-    /// Pins the first touched task that came back from the done file still
-    /// done, as its line would read as done reopened, and puts the cursor on
-    /// it.
-    pub(crate) fn pin_back_done(&mut self, touched: &[Touched]) {
-        let stays_done = |at: Place| {
-            let task = self.snap.at(at.source, at.nr);
-            task.is_some_and(|task| self.snap.line(task).reopened().is_none())
-        };
-        let back = touched.iter().find(|t| {
-            t.was.is_some_and(|was| was.source == Source::Done)
-                && t.now.source == Source::Todo
-                && self.sticky.has(t.now)
-                && stays_done(t.now)
+    /// Pins the sticky rows that the notes of `msgs` name as come back still
+    /// done, and puts the cursor on the first.
+    pub(crate) fn pin_still_done(&mut self, msgs: &[Msg]) {
+        let notes = msgs
+            .iter()
+            .filter(|m| m.kind() == Some(NoteKind::StillDone));
+        let named = notes.flat_map(Msg::parts).filter_map(|part| match part {
+            Part::Name(errs::Name {
+                source,
+                place: Some(errs::Place::Written(nr)),
+                ..
+            }) => Some(Place {
+                source: *source,
+                nr: *nr,
+            }),
+            Part::Name(_) | Part::Text(_) => None,
         });
-        if let Some(&Touched { now: at, .. }) = back
-            && let Some(i) = self.row_at(at)
-        {
-            self.sticky.pinned = Some(at);
+        let pinned: Vec<Place> =
+            named.filter(|&at| self.sticky.has(at)).collect();
+        if let Some(i) = pinned.first().and_then(|&at| self.row_at(at)) {
             self.cursor = i;
             self.scroll();
         }
+        self.sticky.pinned.extend(pinned);
     }
 
     /// Adds the sticky notice to the message when any touched task is
@@ -215,7 +222,8 @@ impl Model {
             .filter(|r| r.sticky)
             .map(Row::place)
             .collect();
-        let pinned = touched.iter().any(|t| self.sticky.pinned == Some(t.now));
+        let pinned =
+            touched.iter().any(|t| self.sticky.pinned.contains(&t.now));
         if pinned {
             self.note(messages::PINNED);
         } else if self.visual.is_none()
@@ -292,9 +300,13 @@ impl Model {
         let place = self.drawn_cursor();
         let view = self.view_offset();
         let [going_on, visual, press] = self.under_way();
-        let on = self.cursor_place();
-        let pinned = self.sticky.pinned.filter(|&at| Some(at) == on);
-        let keep = [keep, going_on, visual, press, pinned];
+        if !self
+            .cursor_place()
+            .is_some_and(|at| self.sticky.pinned.contains(&at))
+        {
+            self.sticky.pinned.clear();
+        }
+        let keep = [keep, going_on, visual, press];
         let top = self.rows.get(self.top).map(Row::place);
         let left = self.sticky.drop_aged(&keep);
         if left {

@@ -8,7 +8,7 @@ use super::{
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Error, Msg, Name, Result, lossy, quote},
+    errs::{Error, Msg, Name, Result, lossy},
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, TokenView},
 };
@@ -49,29 +49,24 @@ pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
 
 /// The refusal of a change that would leave a task with no description.
 pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
-    would(tx, id, " would be empty", &format!("del {}", tx.given(id)))
+    let hint = format!("use lsty del {}", tx.given(id));
+    would(tx, id, " would be empty", hint)
 }
 
 /// The refusal of a reopen of `line`, the task `id`, whose line would read
-/// as done, with the `replace` that gets out named as `actor` can run it:
-/// an agent names a task by id, and one without gets it first.
+/// as done, with the steps that get out.
 pub(super) fn read_as_done(
     tx: &Tx,
     actor: &Actor,
     (id, line): (TaskId, &Line),
 ) -> Error {
-    let given = tx.given(id);
-    let step = match tx.id_bytes(id) {
-        _ if actor.is_human() => format!("replace {given} first"),
-        Some(key) => format!("replace id:{} first", lossy(&key)),
-        None => id_first(&given, line, "replace"),
-    };
-    would(tx, id, " would read as done", &step)
+    let name = tx.name(id).typed(tx.given(id));
+    let steps = reopen_steps(actor, name, line).cli();
+    would(tx, id, " would read as done", lossy(&steps))
 }
 
-/// The refusal that says what the task `id` would become, with the command
-/// `step` that gets out.
-fn would(tx: &Tx, id: TaskId, said: &'static str, step: &str) -> Error {
+/// The refusal that says what the task `id` would become, with `hint`.
+fn would(tx: &Tx, id: TaskId, said: &'static str, hint: String) -> Error {
     let Some(task) = tx.task(id) else {
         return gone();
     };
@@ -80,15 +75,32 @@ fn would(tx: &Tx, id: TaskId, said: &'static str, step: &str) -> Error {
         task,
         task.state(),
         tx.name(id).then(said),
-        format!("use lsty {step}"),
+        hint,
     )
 }
 
-/// `lsty id` on the task `given` whose line is `line`, then `verb` on it:
-/// the way to a step an agent takes by id on a task without one.
-pub(super) fn id_first(given: &str, line: &Line, verb: &str) -> String {
-    let text = quote(line.text());
-    format!("id {given} --expect {text}, then {verb} it by that id")
+/// The `replace` then `reopen` that open the task `name`, whose line `line`
+/// would read as done, named as `actor` can run them: by its id when it has
+/// one; an agent, who names a task by id, gives one first.
+pub(super) fn reopen_steps(actor: &Actor, name: Name, line: &Line) -> Msg {
+    let name = match name.id.clone() {
+        Some(id) => name.typed(format!("id:{id}")),
+        None if actor.is_human() => name,
+        None => {
+            let text = shell_word(&line.text());
+            let given = name.cli();
+            return format!("use lsty id {given} --expect {text}, then replace and reopen it by that id").into();
+        }
+    };
+    Msg::from("use lsty replace ")
+        .and(name.clone())
+        .then(", then lsty reopen ")
+        .and(name)
+}
+
+/// `text` as one word of a shell: in single quotes, each `'` as `'\''`.
+fn shell_word(text: &[u8]) -> String {
+    format!("'{}'", lossy(text).replace('\'', r"'\''"))
 }
 
 /// Refuses a task that waits for another open task, with `hint`.

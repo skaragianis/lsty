@@ -89,9 +89,14 @@ pub(crate) fn archived_no_id(name: &str) -> String {
 /// stop matching the view.
 pub(crate) const STICKY: &str = "hides at the next key or in 2 seconds";
 
-/// What the status line says after a task came back from the done file
-/// still done: its row stays while the cursor is on it.
+/// What the status line says after tasks came back from the done file still
+/// done: their rows stay while the cursor is on one of them.
 pub(crate) const PINNED: &str = "hides when the cursor leaves it";
+
+/// The steps that open the task at `row`, which came back still done.
+pub(crate) fn still_done(row: &str) -> String {
+    format!("use :replace {row}, then :reopen {row}")
+}
 
 /// What the status line says about a task without links.
 pub(crate) const NO_LINK: &str = "no link on this task";

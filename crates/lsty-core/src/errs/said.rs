@@ -172,6 +172,8 @@ pub enum NoteKind {
     Claim(Phrase),
     /// A task was given an id: the task, the id.
     IdGiven,
+    /// The steps that open a task that came back still done: its name.
+    StillDone,
 }
 
 /// A message: a template of text and the tasks it names, in order, and
@@ -236,6 +238,11 @@ impl Msg {
         Self::of(NoteKind::IdGiven, name.then(format!(" is id:{id}")))
     }
 
+    /// Says `steps`, those that open a task that came back still done.
+    pub fn still_done(steps: Self) -> Self {
+        Self::of(NoteKind::StillDone, steps)
+    }
+
     /// Says that `holder` has the claim of the task `name`, as `how`; and
     /// that it is the human's now, when `yours`.
     pub fn claim(
@@ -260,7 +267,8 @@ impl Msg {
             | NoteKind::Relinked
             | NoteKind::NextAdded
             | NoteKind::Claim(_)
-            | NoteKind::IdGiven => {
+            | NoteKind::IdGiven
+            | NoteKind::StillDone => {
                 return None;
             }
         };

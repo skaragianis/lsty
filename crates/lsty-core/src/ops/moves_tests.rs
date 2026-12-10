@@ -661,7 +661,7 @@ const RESTORE_ROWS: &[Case] = &[
         want_done: Some("\n"),
         msgs: &[
             "done:1 is back as 1, still done",
-            "use lsty id 1 --expect \"x Fix\", then replace and reopen it by that id",
+            "use lsty id 1 --expect 'x Fix', then replace and reopen it by that id",
         ],
         op: Op::Restore(false),
         ..BASE
