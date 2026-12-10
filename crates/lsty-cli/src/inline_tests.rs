@@ -130,6 +130,8 @@ fn starting_work_needs_an_identity() {
 #[test]
 fn a_write_hands_back_its_outcome_and_a_read_its_lines() {
     let fx = fixture("A id:b\nB +w\nC +w\nX id:x\nD dep:x\n");
+    fs::write(fx.dir.path().join("done.txt"), "x 2026-09-01 E id:b\n")
+        .expect("done file");
     let mut env = ops::Env::new(&fx.found, &fx.config, &fx.clock);
     env.record_undo = true;
     let shown = env.load().unwrap_or_else(|e| panic!("{}", e.message()));
@@ -160,6 +162,9 @@ fn a_write_hands_back_its_outcome_and_a_read_its_lines() {
     // A task with no row is named by its id, a blocker by its place.
     assert_eq!(first("ls", &env), "id:b A id:b");
     assert_eq!(first("next", &env), "id:b A id:b");
+    // A done task whose id finds the todo task is named by its line.
+    let done = "done:1 x 2026-09-01 E id:b".to_owned();
+    assert!(read("lsa", &env).contains(&done));
     let shown_task: Vec<String> = read("show 4", &env);
     assert!(
         shown_task

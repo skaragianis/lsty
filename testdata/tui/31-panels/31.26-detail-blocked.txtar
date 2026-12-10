@@ -3,18 +3,27 @@ start
 frame detail
 -- todo.txt --
 x 2026-01-01 Old
-Ship it dep:c1 dep:zz
+Ship it dep:c1 dep:zz dep:t1 dep:t2
 Call client id:c1
+Twin id:t1 t:2099-01-01
+Twin id:t1 t:2099-01-01
+Lone id:t2 t:2099-01-01
+-- done.txt --
+x 2026-01-01 Gone id:t2
+x 2026-01-01 Gone id:t2
 -- config.toml --
 show_sidebar = false
-hidden_tasks = ["done"]
+hidden_tasks = ["done", "later"]
 -- detail --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────┐┌[2]─Detail────────────────────────┐
-│  1 ⧗ Ship it dep:c1 dep:zz                                                       ││ Ship it dep:c1 dep:zz            │
-│  1   Call client                                                              c1 ││ ──────────────────────────────── │
-│                                                                                  ││ state       blocked              │
+│  1 ⧗ Ship it dep:c1 dep:zz dep:t1 dep:t2                                         ││ Ship it dep:c1 dep:zz dep:t1     │
+│  1   Call client                                                              c1 ││ dep:t2                           │
+│  2 ✓ Gone                                                           271d ago  t2 ││ ──────────────────────────────── │
+│  3 ✓ Gone                                                           271d ago  t2 ││ state       blocked              │
 │                                                                                  ││ nr          2                    │
 │                                                                                  ││ blocked by  Call client (2)      │
+│                                                                                  ││ blocked by  Twin (line 4)        │
+│                                                                                  ││ blocked by  Lone (line 6)        │
 │                                                                                  ││ missing prerequisite zz          │
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │
@@ -34,8 +43,5 @@ hidden_tasks = ["done"]
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │
-│                                                                                  ││                                  │
-│                                                                                  ││                                  │
-│                                                                                  ││                                  │
 └──────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────┘
- N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help              1|2  9.9.9
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help              1|4  9.9.9

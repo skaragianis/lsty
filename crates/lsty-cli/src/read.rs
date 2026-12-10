@@ -6,7 +6,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{At, Result, Source, unplaced},
+    errs::{At, Result, Source},
     list::{Snapshot, SortField, Task},
     ops::counted,
     query::{Category, Context, Query},
@@ -54,7 +54,8 @@ pub fn place_name(
     place.map_or_else(
         || {
             let id = snap.id_of(task).and_then(Id::new);
-            unplaced(task.source(), task.nr(), id.as_ref())
+            snap.unplaced(task.source(), Some(task.nr()), id.as_ref())
+                .unwrap_or_default()
         },
         |place| place.to_string(),
     )

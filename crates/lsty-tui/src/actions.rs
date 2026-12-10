@@ -380,7 +380,7 @@ impl Model {
         let name = |name: &errs::Name| match name.place {
             None if self.new_field() => (self.field_at() + 1).to_string(),
             place => row(name.source, place)
-                .map_or_else(|| unshown(name), usize::to_string),
+                .map_or_else(|| unshown(&self.snap, name), usize::to_string),
         };
         let shows = |n: &errs::Name| row(n.source, n.place).is_some();
         let text = |msg: &Msg| worth_saying(msg, &name, &shows);
@@ -722,18 +722,14 @@ fn worth_saying(
     }
 }
 
-/// How a message names a task no row shows: by its `id:`, else by its line,
-/// or as the command line does when it has none.
-fn unshown(name: &errs::Name) -> String {
-    match name.place {
-        Some(errs::Place::Written(nr) | errs::Place::Read(nr)) => {
-            errs::unplaced(name.source, nr, name.id.as_ref())
-        }
-        None => name
-            .id
-            .as_ref()
-            .map_or_else(|| name.cli(), |id| format!("id:{id}")),
-    }
+/// How a message names a task no row shows (see `Snapshot::unplaced`), or as
+/// the command line does when it has no line.
+fn unshown(snap: &Snapshot, name: &errs::Name) -> String {
+    let nr = name.place.map(|place| match place {
+        errs::Place::Written(nr) | errs::Place::Read(nr) => nr,
+    });
+    snap.unplaced(name.source, nr, name.id.as_ref())
+        .unwrap_or_else(|| name.cli())
 }
 
 /// The priority after `cur` in the cycle none, `last`, … A, none when
