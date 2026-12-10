@@ -375,17 +375,18 @@ impl Side {
         let asked = asked(&self.model, key);
         let writes = asked.is_some_and(|(a, _)| self.commits(a));
         let aim = asked.map(|(a, _)| self.model.aimed(a));
-        let runs = self.runs(asked);
         let moves =
             matches!(aim, Some(Action::MoveTaskDown | Action::MoveTaskUp));
-        let (rows, colon) = (self.rows(key), self.on_colon());
+        let colon = self.on_colon();
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let before = self.kept();
         let day = self.model.day_behind().is_some();
         // The strokes before the last wait for it, and, like any key, let go
-        // of the sticky tasks: a message names the rows left after them.
+        // of the sticky tasks: a message names the rows left after them. A
+        // count among them covers the rows of the key.
         let at = last_stroke(key).unwrap_or(0);
         keys(&mut self.model, &key[..at]);
+        let (rows, runs) = (self.rows(&key[at..]), self.runs(asked));
         let (was, listed) = (shown(&self.model), files_read(&self.model));
         let closed = claims::closed(&self.model, asked.map(|(a, _)| a));
         self.board.take(&keys(&mut self.model, &key[at..]));
@@ -1469,9 +1470,9 @@ fn step(
 }
 
 /// Presses the key `op` picks and, if it opened a field, types what follows
-/// it; nothing is sent otherwise. The `<CR>` that ends the field, typed here
-/// or by a later step, is checked against the lines of the key that opened
-/// it.
+/// it; otherwise that text goes to the list as keys, each checked. The
+/// `<CR>` that ends the field, typed here or by a later step, is checked
+/// against the lines of the key that opened it.
 fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
     // a step leaves the settings as it found them
     let creation = side.model.deps.config.include_creation;
@@ -1489,7 +1490,12 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
     };
     trail.push(key.to_owned());
     side.checked(key, trail);
-    fill(side, then, (None, None), trail);
+    if side.typing() || then.is_empty() {
+        fill(side, then, (None, None), trail);
+    } else {
+        trail.push(then.to_owned());
+        side.checked(then, trail);
+    }
     side.model.deps.config.include_creation = creation;
 }
 
