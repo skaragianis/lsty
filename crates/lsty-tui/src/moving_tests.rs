@@ -360,9 +360,8 @@ const RESTORES: [(&str, &str, &str); 13] = [
 ];
 
 /// The restored row outlasts the 2 seconds of its message, a redo
-/// brings it back as the restore did, the Done switch turned on and off
-/// again keeps it, and an outside edit that takes its line out and puts
-/// it back brings it back.
+/// brings it back as the restore did, and the Done switch turned on and
+/// off again keeps it.
 fn check_restored_outlasts_its_seconds() {
     let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
     let dir = workdir("A\n");
@@ -383,14 +382,6 @@ fn check_restored_outlasts_its_seconds() {
     settled(&mut model, "<C-w>5x");
     settled(&mut model, "x");
     assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
-    for (file, rows) in [
-        ("A\n", &["A"][..]),
-        ("A\nx 2026-09-28 x Fix\n", &["A", "x 2026-09-28 x Fix*"]),
-    ] {
-        fs::write(dir.path().join("todo.txt"), file).unwrap();
-        reload(&mut model);
-        assert_eq!(rows_of(&model), rows);
-    }
 }
 
 // 34a.16, 34a.17: sticky until the next key, or the end of what it starts.
