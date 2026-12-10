@@ -2,7 +2,7 @@ use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, archive_named,
-    finish, parse_refs, restore,
+    finish, parse_refs, reopen, replace, restore,
     test_util::{Dir, Order, folder, parts, said},
 };
 use crate::{
@@ -781,6 +781,40 @@ fn do_without_archive_cleans_done_orphans() {
     let env = dir.env();
     finish(&env, &parse_refs("done:2").unwrap(), DoOpts::default()).unwrap();
     assert!(!orphan.exists());
+}
+
+/// An archived line that would read as done once reopened comes back as it
+/// stands, and the hints it gives lead on to an open task.
+#[test]
+fn restore_of_a_line_that_would_read_as_done_leads_to_an_open_task() {
+    for (done, restored, says) in [
+        (
+            "x 2026-09-28 x Fix id:k\n",
+            "x 2026-09-28 x Fix id:k\n",
+            "k moved back as 1, still done; use lsty replace 1, then lsty reopen 1",
+        ),
+        (
+            "x 2026-12-10 x 2026-09-01 foo id:z\n",
+            "x 2026-12-10 x 2026-09-01 foo id:z\n",
+            "z moved back as 1, still done; use lsty replace 1, then lsty reopen 1",
+        ),
+    ] {
+        let dir = folder("", Some(done));
+        let env = dir.env();
+        let id = &done[done.rfind("id:").unwrap() + 3..done.len() - 1];
+        let refs = parse_refs(&format!("id:{id}")).unwrap();
+        let out = restore(&env, &refs, ClaimOpts::default()).unwrap();
+        assert_eq!(out.messages(), said(&[says]), "{done}");
+        assert_eq!(
+            (dir.todo().as_str(), dir.done().as_str()),
+            (restored, "\n")
+        );
+        let mine = parse_refs("1").unwrap();
+        replace(&env, &mine, "Fix", ClaimOpts::default()).unwrap();
+        let out = reopen(&env, &mine, ClaimOpts::default()).unwrap();
+        assert_eq!(out.messages(), said(&["1 reopened"]), "{done}");
+        assert!(!dir.todo().starts_with("x "), "{}", dir.todo());
+    }
 }
 
 #[test]

@@ -82,7 +82,7 @@ pub(super) fn spawn_next(
     let (source, after) = (task.source(), task.nr().index() + 1);
     let origin = tx.snapshot().ref_of(task);
     let Some(copy) = spawn(env, line) else {
-        let said = " has rec:; its next would read as done; no next occurrence";
+        let said = " has rec:; its next would read as done";
         tx.note(tx.name(id).then(said));
         return Ok(None);
     };

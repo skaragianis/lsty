@@ -114,6 +114,17 @@ fn move_back(
 ) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
     let line = tx.snapshot().line(task).clone();
+    if line.reopened().is_none() {
+        // Reopened it would read as done: it comes back as it stands, where
+        // `replace` can reword it.
+        let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
+        let at = tx.written_name(line_ref)?;
+        let said = tx.name(id).then(" moved back as ").and(at.clone());
+        let said =
+            said.then(", still done; use lsty replace ").and(at.clone());
+        tx.did(said.then(", then lsty reopen ").and(at));
+        return Ok(());
+    }
     let (line, suffix) = unfinished(tx, &env.actor, (id, &line), stamp, opts)?;
     let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
     let at = tx.written_name(line_ref)?;
