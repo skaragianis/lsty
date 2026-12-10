@@ -1,6 +1,6 @@
 //! A panel of the sidebar: its entries, its cursor and its view.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lsty_core::{
     config::Hidden,
@@ -53,6 +53,9 @@ enum RowKind {
     Toggle(Hidden),
 }
 
+/// The switch an entry flips and the name it selects.
+type Identity<'a> = (Option<Hidden>, &'a [u8]);
+
 impl Entry {
     /// The line between the groups of the Filters panel.
     pub(crate) const fn rule() -> Self {
@@ -88,13 +91,11 @@ impl Entry {
         }
     }
 
-    /// Whether `other` is the same entry: the same project or context, or
-    /// the same switch.
-    fn is_same(&self, other: &Self) -> bool {
-        match (&self.kind, &other.kind) {
-            (RowKind::Toggle(this), RowKind::Toggle(that)) => this == that,
-            _ => !self.name().is_empty() && self.name() == other.name(),
-        }
+    /// What makes two entries the same: the project or context, or the
+    /// switch. None for a line between groups.
+    fn identity(&self) -> Option<Identity<'_>> {
+        let key = (self.toggles(), self.name());
+        (key.0.is_some() || !key.1.is_empty()).then_some(key)
     }
 
     /// The show toggle the entry switches, when it is one.
@@ -458,10 +459,13 @@ impl Panel {
     pub(crate) fn land(&mut self, was: &[Entry], seen: bool, rows: usize) {
         let last = self.entries.len().saturating_sub(1);
         let after = was.get(self.cursor..).unwrap_or_default();
-        let found = after
-            .iter()
-            .filter(|e| !e.is_rule())
-            .find_map(|e| self.entries.iter().position(|now| now.is_same(e)));
+        let mut at = HashMap::new();
+        for (i, now) in self.entries.iter().enumerate() {
+            if let Some(key) = now.identity() {
+                at.entry(key).or_insert(i);
+            }
+        }
+        let found = after.iter().find_map(|e| at.get(&e.identity()?)).copied();
         let past = if self.cursor < was.len() {
             last
         } else {

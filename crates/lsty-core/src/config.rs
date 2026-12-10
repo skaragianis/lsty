@@ -80,7 +80,7 @@ impl DetailPosition {
 }
 
 /// A kind of task the list can hide.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hidden {
     /// Tasks with a threshold date in the future.
     Later,
