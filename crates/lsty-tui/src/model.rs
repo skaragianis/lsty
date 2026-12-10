@@ -692,10 +692,11 @@ impl Model {
     }
 
     /// Lists the rows again for a new search: the projects, contexts and
-    /// their counts stay as they are.
+    /// their counts stay as they are. Only the pinned rows stay held.
     pub(crate) fn reshow(&mut self) {
         let place = self.drawn_cursor();
-        self.sticky.clear();
+        self.sticky.age();
+        self.sticky.drop_aged(&[]);
         self.keeping_selection(|m| {
             m.rebuild_rows();
             m.settle_cursor(place);

@@ -289,7 +289,7 @@ const RESTORED: &str =
 const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
 
 /// The rows of the archived tasks that come back still done.
-const RESTORES: [(&str, &str, &str); 3] = [
+const RESTORES: [(&str, &str, &str); 5] = [
     (
         ":restore done:1 done:2 done:3<CR>j:replace 5 Pay<CR>k",
         "A|B|x 2026-09-28 x Fix*|Open|x 2026-09-28 Pay*",
@@ -301,6 +301,16 @@ const RESTORES: [(&str, &str, &str); 3] = [
         "A\nB\nx 2026-09-29 C\nFix\nOpen\nx 2026-09-28 x Pay\n",
     ),
     (":restore done:1<CR>k", "A|B", BACK_FILE),
+    (
+        ":restore done:1<CR>/A<CR>",
+        "A|x 2026-09-28 x Fix*",
+        BACK_FILE,
+    ),
+    (
+        ":restore done:1<CR>:sort due<CR>",
+        "A|B|x 2026-09-28 x Fix*",
+        BACK_FILE,
+    ),
 ];
 
 /// The restored row outlasts the 2 seconds of its message, and a redo
