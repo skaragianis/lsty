@@ -299,11 +299,16 @@ impl Line {
     /// Whether `other` is a copy of this task, as a move leaves it: the same
     /// words, projects and contexts, whatever its marks, dates and tags.
     pub(crate) fn copy_of(&self, other: &Self) -> bool {
-        let untagged = |t: &TokenView<'_>| t.kind != Kind::Tag;
-        let (mine, theirs) = (self.tokens(), other.tokens());
-        mine.filter(untagged)
-            .map(|t| t.text)
-            .eq(theirs.filter(untagged).map(|t| t.text))
+        // As an open line reads them: a `(B)` word of a done line is the
+        // priority of its reopened line.
+        let words = |line: &Self| {
+            let open = Self::parse(line.description());
+            open.tokens()
+                .filter(|t| t.kind != Kind::Tag)
+                .map(|t| t.text.to_vec())
+                .collect::<Vec<_>>()
+        };
+        words(self) == words(other)
     }
 
     fn stamps(&self) -> Stamps {
