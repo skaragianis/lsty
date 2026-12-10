@@ -145,11 +145,6 @@ impl Move {
             && [&self.from, &self.to].contains(&row)
     }
 
-    /// Whether the move takes a task to the row `row`.
-    pub(super) fn lands(&self, row: &Name) -> bool {
-        self.via != Via::Reopened && self.to == *row
-    }
-
     /// The task its words name after them, if they do.
     pub(super) fn named(&self) -> Option<&Name> {
         let named = if self.via == Via::Back {
