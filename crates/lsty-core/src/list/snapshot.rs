@@ -449,17 +449,6 @@ impl Snapshot {
         self.line(task).raw().get(task.id.clone()?)
     }
 
-    /// The `id:` of `task` when `id:<it>` finds `task`: one lsty may
-    /// write, on no other line of its file, nor on a todo line when `task`
-    /// is in the done file.
-    pub fn id_finding(&self, task: &Task) -> Option<&[u8]> {
-        let finds = |have: &&[u8]| {
-            crate::errs::Id::is_valid(have)
-                && self.by_id(have).is_ok_and(|t| t.key == task.key)
-        };
-        self.id_of(task).filter(finds)
-    }
-
     /// The `dep:` ids of `task` that are found in neither file.
     pub fn dangling<'a>(
         &'a self,
