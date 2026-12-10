@@ -122,7 +122,8 @@ impl Outcome {
     /// The indices in [`Outcome::said`] where what the operation said of
     /// each task it marked begins, in ascending order; the same index for
     /// tasks marked before any message. A task left as it was, or a count
-    /// in place of the messages, leaves none or an empty stretch.
+    /// in place of the messages, leaves none or an empty stretch. An add, an
+    /// archive or a paste gives none: its messages are one stretch.
     pub fn heads(&self) -> &[usize] {
         &self.heads
     }

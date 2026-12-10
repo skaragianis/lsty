@@ -73,8 +73,9 @@ pub(super) struct Tx {
     /// The indices of the messages that report a change made, which
     /// `TODOTXT_VERBOSE` not above 0 leaves out, in ascending order.
     pub(super) reports: Vec<usize>,
-    /// The index of the first message each task marked as primary one by
-    /// one has, in ascending order.
+    /// The index of the first message of each task `mark_primary` marked,
+    /// in ascending order; a line only `push_primary` marked (an add, an
+    /// archive, a paste) has none.
     pub(super) heads: Vec<usize>,
     /// The tasks the operation left as they were.
     pub(super) passes: Vec<Passed>,
