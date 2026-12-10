@@ -5,7 +5,7 @@
 use std::{cmp::Ordering, collections::HashMap, fs, path::Path};
 
 use lsty_core::{
-    config::Config,
+    config::{Config, Hidden},
     errs::Source,
     keys::{Action, Matcher, Mode, Outcome, parse_keys},
 };
@@ -44,8 +44,10 @@ const LINES: [&str; 12] = [
     "",
 ];
 
-/// The done file, shown when the config shows archived tasks.
-const DONE: &str = "x 2026-09-01 Old\nx 2026-09-01 Kept id:o\n";
+/// The done file, shown when the config shows archived tasks; its last
+/// line comes back still done.
+const DONE: &str =
+    "x 2026-09-01 Old\nx 2026-09-01 Kept id:o\nx 2026-09-01 x Again\n";
 
 /// `stop` has no default key; `+` and `-` step the priority, as they did when
 /// the seeds were found.
@@ -828,7 +830,7 @@ fn lines_of(
 /// list `now`, but an undo names it as the key read it: a row of the list
 /// before, or a line of the file (`read`).
 fn reopened_as(press: &Press<'_>, now: &Rows, read: &Rows) {
-    for n in after(press.said, REOPENED_AS) {
+    for n in REOPENED_AS.iter().flat_map(|w| after(press.said, w)) {
         let rows = match (press.way, n.starts_with("line ")) {
             (Some(Action::Undo), false) => press.was,
             (Some(Action::Undo), true) => read,
@@ -838,21 +840,29 @@ fn reopened_as(press: &Press<'_>, now: &Rows, read: &Rows) {
     }
 }
 
-/// The names a message gives after `word`, up to the next `;`.
-fn after(message: Option<&str>, word: &str) -> Vec<String> {
+/// The names a message gives after `word`, up to the next `;` or what
+/// follows the row of a task that came back still done.
+fn after<'a>(message: Option<&'a str>, word: &str) -> Vec<String> {
     let said = message.unwrap_or_default().split(word).skip(1);
-    let names =
-        said.flat_map(|s| s.split(';').next().unwrap_or_default().split(", "));
+    let clause = |s: &'a str| {
+        let s = s.split(';').next().unwrap_or_default();
+        s.trim_end_matches(STILL_DONE).split(", ")
+    };
+    let names = said.flat_map(clause);
     names.map(|n| n.trim().to_owned()).collect()
 }
 
 /// The words of the clauses that name a row before and a row after the
 /// write: a task moved to a row, moved back from one, or reopened as one.
-const MOVES: [&str; 3] = [MOVED_TO, MOVED_BACK, REOPENED_AS];
+const MOVES: [&str; 4] =
+    [MOVED_TO, MOVED_BACK, REOPENED_AS[0], REOPENED_AS[1]];
 
 const MOVED_TO: &str = " moved to ";
 const MOVED_BACK: &str = " moved back from ";
-const REOPENED_AS: &str = " reopened as ";
+/// What says a task left the done file: reopened, or back still done.
+const REOPENED_AS: [&str; 2] = [" reopened as ", " is back as "];
+/// What follows the row of a task that came back still done.
+const STILL_DONE: &str = ", still done";
 /// The clause of a task a write archived: the task is named by its place
 /// before the key, and is a row of the list no more.
 const ARCHIVED_TO: &str = "archived to ";
@@ -961,7 +971,9 @@ fn said_of(c: &str) -> Said {
 /// the clause of a task archived (`archived`: the next clause says so).
 fn turned(c: &str, archived: bool) -> bool {
     archived
-        || [MOVED_TO, REOPENED_AS].iter().any(|w| c.contains(w))
+        || [MOVED_TO, REOPENED_AS[0], REOPENED_AS[1]]
+            .iter()
+            .any(|w| c.contains(w))
         || [" deleted", " moved", " moved back"]
             .iter()
             .any(|w| c.ends_with(w))
@@ -1032,7 +1044,7 @@ fn named_places(body: &str, undo: bool) -> Vec<(usize, Said, At)> {
                 .collect::<Vec<_>>()
         };
         let mut named = at(&["unblocked ", "relinked "], At::After);
-        named.extend(at(&[REOPENED_AS], side(At::After)));
+        named.extend(at(&REOPENED_AS, side(At::After)));
         named.extend(at(&[MOVED_TO, MOVED_BACK], At::Placed));
         let own = if turned { At::Before } else { At::After };
         named.extend(first(c).map(|n| (n, said, side(own))));
@@ -1222,8 +1234,8 @@ fn but_claim(line: &[u8]) -> Vec<&[u8]> {
 /// file behind the list's back.
 ///
 /// The first byte picks the config, one bit each: the sidebar (1), the
-/// archived tasks (2), the width (4), the detail panel (8) and the automatic
-/// archive (16). The second, modulo 7 and capped at the bytes left, is how
+/// archived tasks (2), the width (4), the detail panel (8), the automatic
+/// archive (16) and, with the archived tasks, the done ones hidden (32). The second, modulo 7 and capped at the bytes left, is how
 /// many bytes follow it, each picking a line of the file. Each byte after
 /// those is a key; one at `0xF0` and above is, while the list is shown, a
 /// rewrite instead, its low bits picking which (see `rewrite`, `behind`): the
@@ -1248,10 +1260,10 @@ pub fn hints_property(data: &[u8]) {
         show_sidebar: setup & 1 != 0,
         show_detail: setup & 8 != 0,
         auto_archive: setup & 16 != 0,
-        hidden_tasks: if setup & 2 == 0 {
-            alone().hidden_tasks
-        } else {
-            Vec::new()
+        hidden_tasks: match (setup & 2 != 0, setup & 32 != 0) {
+            (false, _) => alone().hidden_tasks,
+            (true, false) => Vec::new(),
+            (true, true) => vec![Hidden::Done],
         },
         ..alone()
     };

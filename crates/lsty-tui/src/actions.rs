@@ -293,7 +293,7 @@ impl Model {
         if !landed {
             self.stick_cursor(&touched, from);
         }
-        self.pin_back_done(&touched);
+        self.pin_still_done(&msgs);
         self.keep_sticky(&touched);
         if let Some(record) = record {
             let pairs = pairs_of(&record, &touched);
@@ -564,11 +564,19 @@ fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
 }
 
 /// Whether a message is a note that a redo says again: a retry finished an
-/// interrupted move, dependents were linked again, or the claim of the
-/// first message's task (`first` is its name) was touched.
+/// interrupted move, dependents were linked again, a task came back still
+/// done, or the claim of the first message's task (`first` is its name) was
+/// touched.
 fn repeats(msg: &Msg, first: Option<&Part>) -> bool {
     match (msg.kind(), msg.parts()) {
-        (Some(NoteKind::FinishedMove | NoteKind::Relinked), _) => true,
+        (
+            Some(
+                NoteKind::FinishedMove
+                | NoteKind::Relinked
+                | NoteKind::StillDone,
+            ),
+            _,
+        ) => true,
         (Some(NoteKind::Claim(_)), [task, ..]) => first == Some(task),
         _ => false,
     }
@@ -646,6 +654,9 @@ fn worth_saying(
 ) -> Option<String> {
     match (msg.kind(), msg.parts()) {
         (Some(NoteKind::IdGiven), [Part::Name(n), ..]) if !shows(n) => None,
+        (Some(NoteKind::StillDone), [_, Part::Name(n), ..]) => {
+            Some(messages::still_done(&name(n)))
+        }
         _ => Some(errs::lossy(&msg.render(name))),
     }
 }

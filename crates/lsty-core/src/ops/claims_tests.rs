@@ -790,20 +790,22 @@ const REOPEN_ROWS: &[Case] = &[
     },
     Case {
         name: "agent reopens by number a line that would read as done",
-        todo: "x 2026-09-28 x Fix id:k\nx 2026-09-28 x Fix\n",
+        todo: "x 2026-09-28 x Fix id:k\nx 2026-09-28 x Pay $HOME `now` it's\n",
         steps: &[
             step(
                 "agent1",
                 "1",
                 Op::Reopen(PLAIN),
-                Want::WrongState("use lsty replace id:k first"),
+                Want::WrongState(
+                    "use lsty replace id:k, then lsty reopen id:k",
+                ),
             ),
             step(
                 "agent1",
                 "2",
                 Op::Reopen(PLAIN),
                 Want::WrongState(
-                    "use lsty id 2 --expect \"x Fix\", then replace it by that id",
+                    "use lsty id 2 --expect 'x Pay $HOME `now` it'\\''s', then replace and reopen it by that id",
                 ),
             ),
         ],

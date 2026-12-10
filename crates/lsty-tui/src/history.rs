@@ -273,6 +273,7 @@ impl Model {
             .filter(|h| way == Way::Redo || !h.redo_only)
             .map(|h| h.msg.clone())
             .collect();
+        self.pin_still_done(&told);
         let told = self.rendered(&told, &was).join("; ");
         self.message.say(format!("{}: {told}", way.past()));
         self.keep_sticky(&touched);

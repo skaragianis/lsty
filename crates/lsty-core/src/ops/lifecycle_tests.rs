@@ -543,7 +543,7 @@ const ERRORS: &[ErrRow] = &[
         Op::Reopen,
         Code::WrongState,
         "1 would read as done",
-        "use lsty replace 1 first",
+        "use lsty replace id:k, then lsty reopen id:k",
         "done",
     ),
     (

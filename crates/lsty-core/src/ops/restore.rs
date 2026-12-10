@@ -2,7 +2,7 @@
 
 use super::{
     env::Env,
-    lifecycle::{ClaimOpts, id_first},
+    lifecycle::{ClaimOpts, reopen_steps},
     refs::Target,
     reopen::{claimed, unfinished},
     result::Outcome,
@@ -10,9 +10,8 @@ use super::{
     tx::{Picked, Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Msg, Name, Result, Source},
+    errs::{Msg, Result, Source},
     list::{State, Task, TaskId},
-    todotxt::Line,
 };
 
 /// Moves each target back to the todo file: a task of the done file is
@@ -127,27 +126,7 @@ fn move_back(
     };
     tx.did(tx.name(id).then(how).and(at.clone()).then(tail).then(back));
     if still {
-        tx.note(next_steps(env, &line, at));
+        tx.note(Msg::still_done(reopen_steps(&env.actor, at, &line)));
     }
     Ok(())
-}
-
-/// The steps that reopen a task restored still done, named as its reader
-/// can take them: an agent names a task by id, and one without gets it
-/// first.
-fn next_steps(env: &Env<'_>, line: &Line, at: Name) -> Msg {
-    match at.id.clone() {
-        Some(id) => {
-            format!("use lsty replace id:{id}, then lsty reopen id:{id}")
-                .into()
-        }
-        None if env.actor.is_human() => Msg::from("use lsty replace ")
-            .and(at.clone())
-            .then(", then lsty reopen ")
-            .and(at),
-        None => {
-            let step = id_first(&at.cli(), line, "replace and reopen");
-            format!("use lsty {step}").into()
-        }
-    }
 }

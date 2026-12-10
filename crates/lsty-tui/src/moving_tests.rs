@@ -284,16 +284,15 @@ fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
     }
 }
 
-const RESTORED: &str = "x 2026-09-28 x Fix\n";
+const RESTORED: &str = "x 2026-09-28 x Fix\nx 2026-09-28 x Pay\n";
 const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
 
-/// The rows of the archived task that comes back still done.
-const RESTORES: [(&str, &str, &str); 4] = [
-    (":restore done:1<CR>", "A|B|x 2026-09-28 x Fix*", BACK_FILE),
+/// The rows of the archived tasks that come back still done.
+const RESTORES: [(&str, &str, &str); 3] = [
     (
-        ":restore done:1<CR>:replace 3 Fix<CR>",
-        "A|B|x 2026-09-28 Fix*",
-        "A\nB\nx 2026-09-29 C\nx 2026-09-28 Fix\n",
+        ":restore done:1 done:2<CR>:replace 4 Pay<CR>",
+        "A|B|x 2026-09-28 x Fix*|x 2026-09-28 Pay*",
+        "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\nx 2026-09-28 Pay\n",
     ),
     (
         ":restore done:1<CR>:replace 3 Fix<CR>:reopen 3<CR>",
@@ -303,27 +302,30 @@ const RESTORES: [(&str, &str, &str); 4] = [
     (":restore done:1<CR>k", "A|B", BACK_FILE),
 ];
 
-/// The restored row outlasts the 2 seconds of its message.
+/// The restored row outlasts the 2 seconds of its message, and a redo
+/// brings it back as the restore did.
 fn check_restored_outlasts_its_seconds() {
     let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
     let dir = workdir("A\n");
     fs::write(dir.path().join("done.txt"), RESTORED).unwrap();
     let mut model = model_of(dir.path(), config(&hidden));
-    let step = keys(&mut model, ":restore done:1<CR>");
-    assert_eq!(
-        model.message.text(),
-        Some(
-            "done:1 is back as 2, still done; use lsty replace 2, then lsty \
-             reopen 2; hides when the cursor leaves it"
-        )
-    );
-    model.update(expiry(&step).unwrap_or_else(|| panic!("no timer")));
-    assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
+    let steps = "is back as 2, still done; use :replace 2, then :reopen 2; \
+                 hides when the cursor leaves it";
+    let restored = format!("done:1 {steps}");
+    let redone = format!("redid: 2 {steps}");
+    for (typed, said) in
+        [(":restore done:1<CR>", restored), ("u<C-r>", redone)]
+    {
+        let step = keys(&mut model, typed);
+        assert_eq!(model.message.text(), Some(said.as_str()));
+        model.update(expiry(&step).unwrap_or_else(|| panic!("no timer")));
+        assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
+    }
 }
 
 // 34a.16, 34a.17: sticky until the next key, or the end of what it starts.
-// An archived task that comes back still done stays while the cursor is on
-// it, whatever keys or seconds pass, so that its next steps find it.
+// Archived tasks that come back still done stay while the cursor is on one of
+// them, whatever keys or seconds pass, so that their next steps find them.
 #[test]
 fn a_completed_task_stays_until_what_the_next_key_starts_is_over() {
     const HELD: &str = "A|B|x 2026-09-29 C*";
