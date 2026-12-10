@@ -82,19 +82,20 @@ fn would(tx: &Tx, id: TaskId, said: &'static str, hint: String) -> Error {
 /// The `replace` then `reopen` that open the task `name`, whose line `line`
 /// would read as done, named as `actor` can run them: by its id when it has
 /// one; an agent, who names a task by id, gives one first, with the text
-/// to paste when no control character in it is drawn as another.
+/// to paste when no control character in it is drawn as another, else
+/// with the `--expect` that named it.
 pub(super) fn reopen_steps(actor: &Actor, name: Name, line: &Line) -> Msg {
     let name = match name.id.clone() {
         Some(id) => name.typed(format!("id:{id}")),
         None if actor.is_human() => name,
         None => {
             let text = line.text();
-            let text = str::from_utf8(&text)
+            let guard = str::from_utf8(&text)
                 .ok()
                 .filter(|t| !t.contains(char::is_control))
-                .map_or_else(|| "with its exact text".to_owned(), shell_word);
+                .map_or_else(|| "with the --expect you gave".into(), expect);
             let given = name.cli();
-            return format!("use lsty id {given} --expect {text}, then replace and reopen it by that id").into();
+            return format!("use lsty id {given} {guard}, then replace and reopen it by that id").into();
         }
     };
     Msg::from("use lsty replace ")
@@ -103,9 +104,10 @@ pub(super) fn reopen_steps(actor: &Actor, name: Name, line: &Line) -> Msg {
         .and(name)
 }
 
-/// `text` as one word of a shell: in single quotes, each `'` as `'\''`.
-fn shell_word(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
+/// `--expect` and `text`, one word of a shell: in single quotes, each `'`
+/// as `'\''`.
+fn expect(text: &str) -> String {
+    format!("--expect '{}'", text.replace('\'', r"'\''"))
 }
 
 /// Refuses a task that waits for another open task, with `hint`.

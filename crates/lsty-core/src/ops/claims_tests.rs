@@ -814,7 +814,7 @@ const REOPEN_ROWS: &[Case] = &[
                 "3",
                 Op::Reopen(PLAIN),
                 Want::WrongState(
-                    "use lsty id 3 --expect with its exact text, then replace and reopen it by that id",
+                    "use lsty id 3 with the --expect you gave, then replace and reopen it by that id",
                 ),
             ),
         ],
