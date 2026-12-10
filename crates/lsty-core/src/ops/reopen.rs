@@ -120,7 +120,8 @@ fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
 /// decision on a task never started, which only says who decided (those kept
 /// when removing them would change a stamp).
 fn reopened(tx: &Tx, id: TaskId, line: &Line) -> Result<Line> {
-    let (open, _) = tx.remove_where(id, &line.reopened(), is_wontdo)?;
+    let open = line.reopened().ok_or_else(|| tx.stamp_word_refusal(id))?;
+    let (open, _) = tx.remove_where(id, &open, is_wontdo)?;
     let decided = line.has_wontdo() && !line.tags().underway;
     let cut = tx.remove_where(id, &open, |t| {
         is_pri_tag(t) || t.is_tag(b"ended") || (decided && t.is_tag(b"owner"))
