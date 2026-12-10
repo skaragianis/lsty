@@ -385,7 +385,7 @@ const COUNTED: &str = "2 tasks done; 1 task already done";
 /// or by each task's line, but no task it passed over; else each task it
 /// named, by its words, with what it said of it. Each press leaves the
 /// stacks as they hold the steps.
-const RETOLD: [Retold; 29] = [
+const RETOLD: [Retold; 32] = [
     (COUNTED, &[], "undid: 2 tasks done", &[], ([0, 1], true)),
     // A redo names each task the count did, and where it archived it to,
     // once a task; a key that named its task said that already.
@@ -548,6 +548,28 @@ const RETOLD: [Retold; 29] = [
         &[],
         "undid: 1 done: A; 2 done: B; 3 done: C",
         &["A", "B", "C"],
+        ([0, 1], false),
+    ),
+    // a paste's words on the dependents it did not put back are no step's
+    (
+        "moved 1 task; 1 changed since; dep:b not restored",
+        &["H"],
+        "undid: moved 1 task",
+        &[],
+        ([0, 1], true),
+    ),
+    (
+        "moved 1 task; 2: dep:b would close a cycle; not restored",
+        &["H"],
+        "redid: moved 1 task",
+        &[],
+        ([1, 0], true),
+    ),
+    (
+        "moved 1 task; 1 changed since; dep:b not restored",
+        &["H"],
+        "undid: moved 1 task; 1 changed since",
+        &["H"],
         ([0, 1], false),
     ),
 ];

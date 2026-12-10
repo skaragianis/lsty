@@ -509,6 +509,13 @@ impl Kind {
         )
     }
 
+    /// Whether the clause is a paste's word on a dependent it did not put
+    /// back, which a step does not keep (`heard` in actions.rs keeps the
+    /// notes `repeats` names): neither an undo nor a redo says it again.
+    pub(super) const fn dropped(&self) -> bool {
+        matches!(self, Self::Left | Self::Unrestored(_) | Self::Closes(_))
+    }
+
     /// What the clause says past the tasks it names, as an undo (`undo`)
     /// or a redo of its key says it again: each part as the key said it,
     /// but on an undo a move the other way (`moved to` and `moved back
