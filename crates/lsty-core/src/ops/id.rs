@@ -13,7 +13,7 @@ use super::{
 use crate::{
     errs::{Code, Error, Msg, Result, lossy},
     list::TaskId,
-    todotxt::Id,
+    todotxt::{Id, Line},
 };
 
 /// Gives each target an id: the one chosen, or else a random one. A
@@ -66,7 +66,7 @@ fn give_id(
     chosen: Option<&str>,
     taken: &mut Taken,
 ) -> Result<()> {
-    if let Some(have) = tx.id_bytes(task) {
+    if let Some(have) = tx.usable_id(task) {
         keep_id(tx, task, &have, chosen)?;
         let have = lossy(&have);
         tx.say(tx.name(task).then(format!(" is id:{have} (unchanged)")));
@@ -91,13 +91,26 @@ pub(super) fn chosen_or_drawn(
     })
 }
 
-/// Appends `id:ID` to the task and says so.
+/// Puts `id:ID` on the task and says so.
 pub(super) fn put_id(tx: &mut Tx, task: TaskId, id: &str) -> Result<()> {
     let line = tx.current(task).ok_or_else(gone)?;
-    let line = tx.append_tok(task, &line, format!("id:{id}").as_bytes())?;
+    let was = line.tags().id.map(<[u8]>::to_vec);
+    let line = with_id(tx, task, &line, id)?;
     tx.set(task, line.raw(), Path::Action);
-    tx.say(Msg::id_given(tx.name(task), id));
+    tx.say(Msg::id_given(tx.name(task), id, was.as_deref()));
     Ok(())
+}
+
+/// `line` of the task with `id:ID` in place of the id it has, one that
+/// did not find it.
+pub(super) fn with_id(
+    tx: &Tx,
+    task: TaskId,
+    line: &Line,
+    id: &str,
+) -> Result<Line> {
+    let (line, _) = tx.remove_where(task, line, |t| t.is_tag(b"id"))?;
+    tx.append_tok(task, &line, format!("id:{id}").as_bytes())
 }
 
 /// Refuses `chosen` for a task that has the id `have`, unless it is
