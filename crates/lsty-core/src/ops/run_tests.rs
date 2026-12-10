@@ -167,7 +167,7 @@ fn a_line_added_at_the_top_goes_before_lines_added_elsewhere() {
 
 #[test]
 fn undo_record_kinds_and_numbers() {
-    let dir = folder("a\nb\n\nc\n", None);
+    let dir = folder("a\nb\n \t\nc\n", None);
     let out = run(&dir.env(), "mix", false, |tx| {
         let (a, c) = (id(tx, Source::Todo, 1), id(tx, Source::Todo, 4));
         tx.blank(a);
@@ -192,7 +192,6 @@ fn undo_record_kinds_and_numbers() {
         .collect();
     let want = [
         (ChangeKind::Removed, "a", "", 1, 0),
-        (ChangeKind::Removed, "", "", 3, 0),
         (ChangeKind::Moved, "c", "c", 4, 2),
         (ChangeKind::Added, "", "top", 0, 1),
     ];

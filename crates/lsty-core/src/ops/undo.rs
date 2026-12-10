@@ -65,13 +65,6 @@ impl FileRecord {
         }
     }
 
-    /// Whether the write only took blank lines away.
-    pub(crate) fn compacted(&self) -> bool {
-        self.changes
-            .iter()
-            .all(|c| c.kind == ChangeKind::Removed && c.before.is_empty())
-    }
-
     /// Every line before, without its ending.
     #[must_use]
     pub fn pre(&self) -> &[Arc<[u8]>] {
@@ -163,7 +156,11 @@ impl StagedFile {
             .filter_map(|(i, row)| {
                 let nr_after =
                     at.get(i).copied().flatten().and_then(Nr::from_index);
-                let kind = row.kind(nr_after)?;
+                // Blank lines taken away are never put back.
+                let kind = row.kind(nr_after).filter(|&kind| {
+                    kind != ChangeKind::Removed
+                        || !Line::is_blank_text(&row.orig)
+                })?;
                 Some(Change {
                     kind,
                     before: row.orig.to_vec(),

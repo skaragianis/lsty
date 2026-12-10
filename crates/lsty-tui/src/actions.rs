@@ -295,6 +295,8 @@ impl Model {
         }
         self.pin_still_done(&msgs);
         self.keep_sticky(&touched);
+        // Any write empties redo, one with nothing to undo too.
+        self.hist.redo.clear();
         if let Some(record) = record {
             let pairs = pairs_of(&record, &touched);
             let said = heard(&msgs, &heads);
