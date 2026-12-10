@@ -10,7 +10,7 @@ const MAX_CHOSEN_LEN: usize = 64;
 /// `.`, starting with a letter or digit.
 ///
 /// An id written by another tool may break the rule; it stays a plain
-/// byte string in [`Tags`](crate::todotxt::Tags) and cannot become an `Id`.
+/// byte string in the tags of its line and cannot become an `Id`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id(String);
 
