@@ -237,7 +237,7 @@ fn open(
     let went: Option<Vec<_>> = covered.iter().map(went).collect();
     let twin = went.is_none();
     let on: Vec<(Place, usize)> = (went.into_iter().flatten().flatten())
-        .filter_map(|p| Some((p, *row_of.get(&p)?)))
+        .filter_map(|p| Some((p, row_of(p)?)))
         .collect();
     let rows: Vec<usize> = on.iter().map(|&(_, row)| row).collect();
     let edited = covered.iter().any(|p| matches!(task(p), Task::Edited(_)));

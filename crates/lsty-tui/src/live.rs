@@ -458,7 +458,7 @@ impl Model {
                 source: at.source,
                 nr: Nr::from_index(j)?,
             };
-            shown.contains_key(&to).then_some(to)
+            shown(to).map(|_| to)
         };
         if moves.went(at) == Went::Unknown {
             return None;
