@@ -604,6 +604,17 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "in both files, the priority word written as the priority",
+        todo: "(B) Fix id:k\n",
+        done: Some("x 2026-09-28 (B) Fix id:k\n"),
+        refs: "id:k",
+        want_todo: "(B) Fix id:k\n",
+        want_done: Some("\n"),
+        msgs: &["finished an interrupted move of id:k"],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
         name: "a done line that only shares the id is kept",
         todo: "Fix id:k\n",
         done: Some("x 2026-09-28 Old id:k\n"),
