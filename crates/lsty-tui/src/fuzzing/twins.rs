@@ -46,7 +46,8 @@ pub(super) fn dep_held(
         else {
             continue;
         };
-        let Left::Named(names) = &twins.left else {
+        let (Left::Named(names) | Left::Unshown(names, _)) = &twins.left
+        else {
             continue;
         };
         let at = |n| line_named(n, rows, files, name);
@@ -93,6 +94,22 @@ impl Refusal<'_> {
         match &twins.left {
             Left::Named(names) => self.named(twins.lines, names, at),
             Left::Hidden(switch) => self.hidden(twins.lines, *switch),
+            Left::Unshown(names, switch) => {
+                self.named(twins.lines, names, at);
+                let first =
+                    names.first().map(|n| line_named(n, rows, files, name));
+                let first =
+                    first.and_then(|at| line_at(files, at)).map(Line::parse);
+                assert!(
+                    names.iter().all(|n| n.row().is_none()),
+                    "shown: {name}"
+                );
+                assert_eq!(
+                    first.and_then(|l| self.hiding(&l)),
+                    *switch,
+                    "{name}"
+                );
+            }
             Left::Bare(file) => self.bare(twins.lines, *file, at),
         }
     }
@@ -175,9 +192,13 @@ impl Refusal<'_> {
         let row = |at| self.rows.values().any(|r| *r == (0, at));
         assert!(!twins.iter().any(|(at, _)| row(*at)), "shown: {name}");
         let first = Line::parse(twins[0].1);
-        let hides = |w: &Hidden| !self.shows.on(*w) && self.hides(*w, &first);
-        let hiding = TOGGLES.iter().map(|(w, _)| *w).find(hides);
-        assert_eq!(hiding, switch, "{name}");
+        assert_eq!(self.hiding(&first), switch, "{name}");
+    }
+
+    /// The first switch that is off and hides `line` of todo.txt.
+    fn hiding(&self, line: &Line) -> Option<Hidden> {
+        let hides = |w: &Hidden| !self.shows.on(*w) && self.hides(*w, line);
+        TOGGLES.iter().map(|(w, _)| *w).find(hides)
     }
 
     /// Whether the switch `what` hides `line` of todo.txt: a task started

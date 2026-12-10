@@ -35,8 +35,9 @@ type Lines = &'static [(usize, usize)];
 /// `:do` of an id no row shows, line 1, or the done copy of `m`; then a
 /// `:dep` on the first done copy of `m`, under its two todo lines; a `:dep`
 /// from line 3 on line 0, twins both; a `:do id:u` that took line 7; a
-/// restore of the two newest done copies of `r`, newest first.
-const SHOWN: [(Lines, Lines); 9] = [
+/// restore of the two newest done copies of `r`, newest first; line 22
+/// alone, its twin hidden.
+const SHOWN: [(Lines, Lines); 10] = [
     (&[(0, 0)], &[(0, 0), (0, 2), (0, 3)]),
     (&[(0, 0)], &[(0, 0)]),
     (&[], &[(0, 0), (0, 2), (0, 3)]),
@@ -46,6 +47,7 @@ const SHOWN: [(Lines, Lines); 9] = [
     (&[(0, 3), (0, 0)], &[(0, 0), (0, 2), (0, 3)]),
     (&[(1, 7)], &[(1, 6), (1, 7)]),
     (&[(1, 10), (1, 9)], &[(1, 10), (1, 9), (1, 8)]),
+    (&[(0, 22)], &[(0, 22)]),
 ];
 
 /// Every switch off.
@@ -61,7 +63,7 @@ const OFF: &[Hidden] = &[
 type Case = (usize, &'static [Hidden], &'static str, bool);
 
 #[rustfmt::skip]
-const CASES: [Case; 55] = [
+const CASES: [Case; 61] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
     (0, OFF, "b is on 3 lines, also on 2, 3 — :id 2 gives one a new id", false),
@@ -111,6 +113,13 @@ const CASES: [Case; 55] = [
     (3, OFF, "j is on 2 lines, none shown — the Blocked switch in [5] Filters shows them", false),
     (3, OFF, "h is on 2 lines, none shown — gc shows them", true),
     (3, OFF, "h is on 2 lines, none shown — the Blocked switch in [5] Filters shows them", false),
+    // the other lines named, none a row, and what shows the first
+    (1, OFF, "b is on 3 lines, also on line 3, line 4, none shown — gc shows them", true),
+    (1, OFF, "b is on 3 lines, also on line 3, line 4, none shown — the Done switch in [5] Filters shows them", false),
+    (1, OFF, "b is on 3 lines, also on line 3, none shown — gc shows them", false),
+    (0, OFF, "b is on 3 lines, also on 2, 3, none shown — gc shows them", false),
+    (9, OFF, "j is on 2 lines, also on line 22, none shown — the Later switch in [5] Filters shows them", true),
+    (9, OFF, "j is on 2 lines, also on line 22, none shown — gc shows them", false),
     (3, OFF, "m is on 2 lines", true),
     (3, OFF, "m is on 3 lines", false),
     (3, OFF, "v is on 2 lines", true),

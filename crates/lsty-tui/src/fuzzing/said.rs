@@ -240,6 +240,9 @@ pub(super) enum Left {
     Bare(Option<usize>),
     /// `, none shown`: the switch that shows them, or none for `gc`.
     Hidden(Option<Hidden>),
+    /// `, also on line 2, none shown`: the lines no row shows, and the
+    /// switch that shows them, or none for `gc`.
+    Unshown(Vec<Name>, Option<Hidden>),
 }
 
 impl Twins {
@@ -258,8 +261,13 @@ impl Twins {
             .or_else(|| switch.map(|(what, _)| Some(*what)));
         let step = hint.strip_prefix(":id ");
         let step = step.and_then(|s| s.strip_suffix(" gives one a new id"));
+        let unshown = twins.strip_suffix(", none shown");
+        let unshown = unshown.and_then(|t| t.strip_prefix(", also on "));
         let left = match twins {
             ", none shown" => hidden.map(Left::Hidden),
+            _ if unshown.is_some() => unshown
+                .zip(hidden)
+                .map(|(names, h)| Left::Unshown(Name::list(names), h)),
             // any other hint is the `:id` step, or none
             _ if !hint.is_empty() && step.is_none() => None,
             "" => Some(Left::Bare(None)),
