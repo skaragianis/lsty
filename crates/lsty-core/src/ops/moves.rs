@@ -84,22 +84,16 @@ impl Tx {
         Ok(())
     }
 
-    /// Whether `id:<id>` finds the line `at` in the files as written: the
-    /// one line of the todo file that carries the id, else the one of the
-    /// done file.
+    /// Whether `id:<id>` finds the line `at` in the files as written, by
+    /// the rule of `Snapshot::by_id`: the one line of the todo file that
+    /// carries the id, else the one of the done file.
     fn id_finds(&self, id: &Id, at: LineRef) -> bool {
-        let with = |source| -> Vec<LineRef> {
-            self.live_ids()
-                .filter(|(r, i)| {
-                    r.source == source && i == id.as_str().as_bytes()
-                })
-                .map(|(r, _)| r)
-                .collect()
-        };
-        match (with(Source::Todo).as_slice(), with(Source::Done).as_slice()) {
-            ([one], [] | [_]) | ([], [one]) => *one == at,
-            _ => false,
-        }
+        let found: Vec<LineRef> = (self.live_ids())
+            .filter(|(_, i)| i == id.as_str().as_bytes())
+            .map(|(r, _)| r)
+            .collect();
+        let todo = found.iter().filter(|r| r.source == Source::Todo).count();
+        found.first() == Some(&at) && todo <= 1 && found.len() - todo <= 1
     }
 
     /// Stages `raw` as the line of the task `id` in `dest`: over the copy
