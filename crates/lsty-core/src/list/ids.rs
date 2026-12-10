@@ -5,7 +5,9 @@ use std::path::Path;
 
 use super::snapshot::{Snapshot, Task};
 use crate::{
-    errs::{Code, Error, Field, Ref, Result, Source, lossy, lossy_path},
+    errs::{
+        Code, Error, Field, Id, Nr, Ref, Result, Source, lossy, lossy_path,
+    },
     fsio,
 };
 
@@ -169,6 +171,31 @@ impl Snapshot {
             }
         }
         self.tasks.get(first).ok_or_else(|| no_task(id))
+    }
+
+    /// How a message names the task at `nr` of `source` no row shows: by its
+    /// `id:`, one lsty may write, when `by_id` finds this very task, or none
+    /// (a removed task),
+    /// else by its line, `line 3` for a todo line and `done:3` for the done
+    /// file's; none without a line.
+    pub fn unplaced(
+        &self,
+        source: Source,
+        nr: Option<Nr>,
+        id: Option<&Id>,
+    ) -> Option<String> {
+        let named = id.filter(|id| match self.by_id(id.as_str().as_bytes()) {
+            Ok(task) => {
+                Some((task.source(), task.nr())) == nr.map(|n| (source, n))
+            }
+            Err(err) => err.code() == Code::NoTask,
+        });
+        named.map(|id| format!("id:{id}")).or_else(|| {
+            nr.map(|nr| match source {
+                Source::Todo => format!("line {nr}"),
+                Source::Done => source.numbered(nr),
+            })
+        })
     }
 
     fn ambiguous(&self, id: &[u8], group: &[usize]) -> Error {

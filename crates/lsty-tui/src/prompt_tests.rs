@@ -734,6 +734,17 @@ const COUNTED: &[Counted] = &[
         "Vjgt+x<CR>.",
         "1 already has +x; 2 already has +x",
     ),
+    // a task with no row is named by its line when its id finds another
+    (
+        "A id:b\nB id:b\nC\n",
+        "ddu/zzz<CR><C-r>",
+        "redid: line 1 deleted",
+    ),
+    (
+        "A\nB id:b\n|x 2026-09-01 D id:b\n",
+        ":reopen done:1<CR>/zzz<CR>u",
+        "undid: 1 reopened as line 3; hides at the next key or in 2 seconds",
+    ),
 ];
 
 #[test]
