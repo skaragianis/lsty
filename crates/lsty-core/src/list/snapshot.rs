@@ -444,6 +444,17 @@ impl Snapshot {
         self.line(task).tags()
     }
 
+    /// Whether `id:<id>` names the task on line `nr` of `source`, as
+    /// `by_id` finds it; an id no warning is about is on that line alone.
+    pub(crate) fn id_finds(&self, id: &[u8], source: Source, nr: Nr) -> bool {
+        let Some(task) = self.at(source, nr) else {
+            return false;
+        };
+        let warned = || !ids::warnings_for(&self.warned, &[id]).is_empty();
+        self.id_of(task) == Some(id)
+            && (!warned() || self.by_id(id).is_ok_and(|t| t.key == task.key))
+    }
+
     /// The `id:` of `task`, if it has one.
     pub fn id_of(&self, task: &Task) -> Option<&[u8]> {
         self.line(task).raw().get(task.id.clone()?)

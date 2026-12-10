@@ -656,6 +656,20 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "one that ends on an id the done file has too names it by it",
+        todo: "A\nFix id:k\n",
+        done: Some("x 2026-09-28 Fix id:k\nx 2026-09-28 Other id:k\n"),
+        refs: "done:1",
+        want_todo: "A\nFix id:k\n",
+        want_done: Some("\nx 2026-09-28 Other id:k\n"),
+        msgs: &[
+            "finished an interrupted move of id:k",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
         name: "two in order that end on one id name neither by it",
         todo: "A\nFix id:k\n",
         done: Some("x 2026-09-28 Fix id:k\nx 2026-09-28 Other id:k\n"),

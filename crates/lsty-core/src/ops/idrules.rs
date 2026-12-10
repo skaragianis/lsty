@@ -1,7 +1,7 @@
 //! The id rules of the rule layer, checked for every staged line
 //! whichever operation staged it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::{
     env::Actor,
@@ -98,52 +98,6 @@ impl Tx {
                 && self.snap.by_id(have).is_ok_and(|t| t.task_id() == id)
         };
         self.id_bytes(id).filter(finds)
-    }
-
-    /// Whether `id:<id>` finds the line `at` in the files as written, for
-    /// each id of `ids` (see `finds`).
-    pub(super) fn id_finder<'a>(
-        &'a self,
-        ids: &'a HashSet<Vec<u8>>,
-    ) -> impl Fn(&[u8], LineRef) -> bool + 'a {
-        let mut held: HashMap<&[u8], Vec<LineRef>> = HashMap::new();
-        for (id, at) in self.read_with(ids).chain(self.edited_with(ids)) {
-            held.entry(id).or_default().push(at);
-        }
-        move |id, at| finds(held.get(id).map_or(&[], Vec::as_slice), at)
-    }
-
-    /// The lines kept as read that carry an id of `ids`: the list has them.
-    fn read_with<'a>(
-        &'a self,
-        ids: &'a HashSet<Vec<u8>>,
-    ) -> impl Iterator<Item = (&'a [u8], LineRef)> {
-        ids.iter().flat_map(move |id| {
-            (self.snap.tasks_with_id(id))
-                .filter(|task| self.row(task).is_some_and(|r| !r.changed()))
-                .map(|task| {
-                    self.file(task.source()).line_ref(task.nr().index())
-                })
-                .map(move |at| (id.as_slice(), at))
-        })
-    }
-
-    /// The edited lines that carry an id of `ids`, read again.
-    fn edited_with<'a>(
-        &'a self,
-        ids: &'a HashSet<Vec<u8>>,
-    ) -> impl Iterator<Item = (&'a [u8], LineRef)> {
-        let sources = [Source::Todo, Source::Done].into_iter();
-        sources.filter(|_| !ids.is_empty()).flat_map(move |source| {
-            let rows = self.file(source).rows().iter().enumerate();
-            rows.filter(|(_, row)| row.edited()).filter_map(
-                move |(index, row)| {
-                    let id =
-                        ids.get(Line::parse_shared(&row.raw).tags().id?)?;
-                    Some((id.as_slice(), LineRef { source, index }))
-                },
-            )
-        })
     }
 
     /// The id of every line that will be written, with its place.
@@ -344,13 +298,4 @@ pub(super) fn check_typed_ids(
 
 fn id_values(line: &Line) -> impl Iterator<Item = &[u8]> {
     line.tokens().filter(|t| t.is_tag(b"id")).map(|t| t.value)
-}
-
-/// Whether `id:` finds the line `at` among `found`, the lines that carry
-/// the id, by the rule of `Snapshot::by_id`: the one line of the todo file
-/// that carries it, else the one of the done file.
-fn finds(found: &[LineRef], at: LineRef) -> bool {
-    let todo = found.iter().filter(|r| r.source == Source::Todo).count();
-    let first = found.iter().min_by_key(|r| r.source != Source::Todo);
-    todo <= 1 && found.len() - todo <= 1 && first == Some(&at)
 }
