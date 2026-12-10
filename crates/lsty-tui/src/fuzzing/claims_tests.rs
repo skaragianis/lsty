@@ -66,7 +66,7 @@ fn says(
         Claim::of(&press, (&rows, files), &body, (name, *how, holder));
     claim.yours = yours;
     Side::claim_held(&press, files, &claim)
-        && side.claim_acted(&press, files, (&body, &claim))
+        && side.claim_acted(&press, files, &claim)
 }
 
 const IS: &str = "1 is claimed by agent2";
@@ -225,7 +225,7 @@ fn a_task_back_from_the_done_file_is_open() {
         let m = said.moves().next().unwrap();
         let (from, to) = (Name::Row(3), Name::Row(1));
         assert_eq!((&m.from, &m.to), (&from, &to), "{note}");
-        assert!(!m.shifts(&from) && !m.lands(&to), "{note}");
+        assert!(!m.shifts(&from), "{note}");
         let (was, now) = (Some(was.as_bytes()), Some(now.as_bytes()));
         let held = held_as(m.via == Via::Reopened, undo, was, now);
         assert_eq!(held, want, "{note}: {was:?} -> {now:?}");

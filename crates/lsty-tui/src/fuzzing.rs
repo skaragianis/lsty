@@ -795,7 +795,7 @@ impl Side {
             claim.gone = claim.gone || self.left_blank(press, files.1, &claim);
             let held = Self::claim_held(press, files, &claim);
             assert!(held, "{kind:?} not held: {name}");
-            let acted = self.claim_acted(press, files, (body, &claim));
+            let acted = self.claim_acted(press, files, &claim);
             assert!(acted, "{kind:?} not acted on: {name}");
         }
     }
@@ -862,32 +862,41 @@ impl Side {
             .is_some_and(|at| claim.true_of(&held(at), &later))
     }
 
-    /// Whether the task of `claim` is one the key acted on: its line now,
-    /// its row before the key, or the row it moved to; for an undo or a
-    /// redo, its line or its row one it wrote (`files`, before and after).
+    /// Whether the task of `claim` is one the key acted on: a task the key
+    /// deleted by its row before the key; any other by its line, the one
+    /// its row stands on after the key, followed back across a move to a
+    /// line of the same bytes; for an undo or a redo, a row or a line it
+    /// wrote (`files`, before and after).
     fn claim_acted(
         &self,
         press: &Press<'_>,
         files: (&Files, &Files),
-        (body, claim): (&Message, &Claim<'_>),
+        claim: &Claim<'_>,
     ) -> bool {
-        let at = claim.before.filter(|_| !claim.gone);
-        let was = claim.row.and_then(|n| press.was.get(&n)).copied();
-        let (line, row) = if press.history() {
-            let line = at.is_some_and(|at| touched(files.0, files.1, at));
-            (
-                line,
-                was.is_some_and(|row| self.wrote_row(press, files, row)),
-            )
-        } else {
-            let line = at.is_some_and(|at| press.seen.contains(&at));
-            (line, was.is_some_and(|at| press.rows.contains(&at)))
+        let wrote = |at| touched(files.0, files.1, at);
+        if claim.gone {
+            let was = claim.row.and_then(|n| press.was.get(&n)).copied();
+            return match was {
+                Some(row) if press.history() => {
+                    self.wrote_row(press, files, row)
+                }
+                Some(row) => press.rows.contains(&row),
+                None => false,
+            };
+        }
+        let Some(at) = claim.before else {
+            return false;
         };
-        line || row
-            || claim.row.is_some_and(|r| {
-                let row = Name::Row(r);
-                body.moves().any(|m| m.lands(&row))
-            })
+        if press.history() {
+            return wrote(at);
+        }
+        let moves = matches!(
+            press.aim,
+            Some(Action::MoveTaskDown | Action::MoveTaskUp)
+        );
+        let line = line_at(files.1, at);
+        press.seen.contains(&at)
+            || moves && press.seen.iter().any(|&q| line_at(files.0, q) == line)
     }
 
     /// Whether the list has the keys: no field or line open, no other
