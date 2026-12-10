@@ -89,17 +89,6 @@ impl Tx {
         Line::parse_shared(&row.raw).tags().id.map(<[u8]>::to_vec)
     }
 
-    /// The id of the task `id` when `id:<it>` finds that task in the files
-    /// as read: one lsty may write, on no other line of its file, nor on
-    /// a todo line when the task is done.
-    pub(super) fn usable_id(&self, id: TaskId) -> Option<Vec<u8>> {
-        let finds = |have: &Vec<u8>| {
-            Id::is_valid(have)
-                && self.snap.by_id(have).is_ok_and(|t| t.task_id() == id)
-        };
-        self.id_bytes(id).filter(finds)
-    }
-
     /// The id of every line that will be written, with its place.
     pub(super) fn live_ids(&self) -> impl Iterator<Item = (LineRef, Vec<u8>)> {
         [Source::Todo, Source::Done]
