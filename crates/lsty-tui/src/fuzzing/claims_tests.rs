@@ -24,8 +24,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         was: rows,
         closed: None,
         seen,
-        way: None,
-        cut: false,
+        aim: None,
         today: Date::parse("2026-09-30").unwrap(),
         name: "",
     }
@@ -486,4 +485,125 @@ fn counts_say_their_lines(files: &Files) {
     let due = [b"A due:2026-09-29\nB due:2026-09-30".as_slice(); 2];
     let said = (Command::Due, "1 task already due");
     assert!(count(said, due, &[(0, 1)]) && !count(said, due, &[(0, 0)]));
+}
+
+/// A clause that says `already` or `changed since` is read as one, the
+/// latter with the id the clause after it did not restore, and holds when
+/// its task's line is as it was, or not as the write that unlinked it left
+/// it (the `dep:` tags aside); a line of the clipboard keeps what that write
+/// left until the line comes back, and a paste says each dependent it did
+/// not restore.
+#[test]
+fn a_clipboard_line_keeps_what_its_unlink_left() {
+    let said = |text: &str| -> Vec<(Said, Option<String>)> {
+        let clauses = Message::of(text).clauses;
+        clauses.into_iter().map(|c| (c.said, c.of)).collect()
+    };
+    let says = |text, want: &[(Said, Option<&str>)]| {
+        let want: Vec<_> = want
+            .iter()
+            .map(|(s, id)| (*s, id.map(str::to_owned)))
+            .collect();
+        assert_eq!(said(text), want, "{text}");
+    };
+    says("1 already has priority (A)", &[(Said::Already, None)]);
+    let both = "moved 2 tasks; 1 changed since; dep:b not restored; \
+                2 changed since; dep:p not restored";
+    let (changed, left) = ((Said::Changed, None), Said::Left);
+    says(
+        both,
+        &[
+            changed,
+            (left, Some("b")),
+            changed,
+            (left, Some("p")),
+            changed,
+        ],
+    );
+    assert!(
+        said_held(Said::Already, false, false)
+            && !said_held(Said::Already, true, false)
+    );
+    assert!(
+        said_held(Said::Left, true, true)
+            && !said_held(Said::Left, true, false)
+    );
+    let files = |todo: &[u8]| [todo.to_vec(), Vec::new()];
+    let cut = clip_after(
+        Clip::default(),
+        false,
+        (&files(b"B id:b\nH dep:b\n"), &files(b"\nH\n")),
+        (b"B id:b", 0),
+    );
+    let now = files(b"\nH dep:b\n");
+    let changed = |cut: &Clip, id, before| {
+        let mut links = cut.of(id);
+        links.any(|l| l.changed_since(&now, &[&(0, 1)], &files(before)))
+    };
+    let outside = |before, cut: &Clip| changed(cut, Some("b"), before);
+    // The line stood as the cut left it, or has a twin or a text since; no
+    // line holding dependents, or none of the id said, leaves none to change
+    // since.
+    assert!(!outside(b"\nH\n", &cut));
+    assert!(outside(b"\nH\nH\n", &cut));
+    assert!(outside(b"\nH +r\n", &cut));
+    let other = |id| changed(&cut, id, b"\nH +r\n");
+    assert!(!other(Some("p")) && !other(None));
+    assert!(!outside(b"\nH\nH\n", &Clip::default()));
+    unlinks_are_read(&files);
+}
+
+/// A line of the clipboard holds the dependents a write that took it out
+/// unlinked, until the clipboard changes, a paste, or a write that puts it
+/// back with its `dep:`.
+fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
+    let [was, gone] = [files(b"B id:b\nH dep:b"), files(b"H")];
+    let step = |cut, pasted, from: &Files, to: &Files, board: &[u8]| {
+        clip_after(cut, pasted, (from, to), (board, 0))
+    };
+    let held = |cut: &Clip| -> Vec<Vec<u8>> {
+        cut.links.iter().map(|l| l.files[0].clone()).collect()
+    };
+    let (cut, none) = (Clip::default(), [b""; 0]);
+    let cut = step(cut, false, &was, &gone, b"B id:b");
+    assert_eq!(held(&cut), [b"H"]);
+    // Not an edit, a line the clipboard lacks or one that stays.
+    let not = |to: &[u8], board| {
+        let cut = step(Clip::default(), false, &was, &files(to), board);
+        assert_eq!(held(&cut), none, "{to:?}");
+    };
+    not(b"H", b"C id:b");
+    not(b"B id:b\nH dep:b +r", b"B id:b");
+    not(b"B id:b\nH", b"B id:b");
+    // An edit keeps it; a second unlink keeps the first; a write that
+    // puts the line back with its `dep:`, a paste or a new clipboard
+    // ends it.
+    let edited = files(b"H +r");
+    let kept = step(cut.clone(), false, &gone, &edited, b"B id:b");
+    let again = files(b"B id:b\nH +r dep:b");
+    let again = step(kept.clone(), false, &again, &edited, b"B id:b");
+    assert!(held(&kept) == [b"H"] && held(&again) == [b"H"]);
+    let back = step(cut.clone(), false, &gone, &was, b"B id:b");
+    let pasted = step(cut.clone(), true, &gone, &gone, b"B id:b");
+    let yanked = clip_after(cut.clone(), false, (&gone, &gone), (b"H", 1));
+    for cut in [back, pasted, yanked] {
+        assert_eq!(held(&cut), none);
+    }
+    pastes_say_unrestored(&cut, files);
+}
+
+/// A paste says each dependent it did not put back by its id: one the
+/// lines hold neither as it was nor as the cut left it.
+fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
+    let missing = |said: &str, before: &[u8]| {
+        unrestored(cut, &Message::of(said), &files(before)).len()
+    };
+    let told = "moved 1 task; 1 changed since; dep:b not restored";
+    for before in [&b"H"[..], b"H dep:b"] {
+        assert_eq!(missing("moved 1 task", before), 0, "{before:?}");
+    }
+    assert_eq!(missing("moved 1 task", b"H +r"), 1);
+    assert_eq!(missing("moved 1 task; dep:p not restored", b"H +r"), 1);
+    assert_eq!(missing(told, b"H +r"), 0);
+    assert_eq!(missing("moved 1 task; a dependent of b is gone", b"A"), 0);
 }

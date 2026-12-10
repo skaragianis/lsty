@@ -101,8 +101,7 @@ fn a_twin_refusal_must_name_the_other_twins_by_the_rows_shown() {
                 was: &rows,
                 closed: None,
                 seen,
-                way: None,
-                cut: false,
+                aim: None,
                 today: Date::parse("2026-09-30").unwrap(),
                 name: said,
             };

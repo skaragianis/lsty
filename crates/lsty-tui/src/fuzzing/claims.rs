@@ -1,7 +1,7 @@
 //! The notes of a claim a message says, read against the lines the write
 //! touched.
 
-use std::iter::Peekable;
+use std::{cmp::Ordering, iter::Peekable};
 
 use lsty_core::{
     clip::Pasteboard,
@@ -12,14 +12,17 @@ use lsty_core::{
 };
 
 use super::{
-    Files, Press, Rows, but_tags, line_at, line_named, line_of,
-    said::{Back, Clause, Count, Echo, Kind, Message, Name, Note, Of, PASSES},
+    Files, Press, Rows, but_deps, but_tags, line_at, line_named, line_of,
+    said::{
+        Back, Clause, Count, Echo, Kind, Message, Name, Note, Of, PASSES, Said,
+    },
     with_id,
 };
 use crate::{
     messages::name_of,
     model::Model,
     press::{Command, repeats_over},
+    test_util::Board,
 };
 
 /// What a line holds of a claim, as the core reads it: whether it is done,
@@ -95,8 +98,8 @@ impl<'a> Claim<'a> {
         let deleted = body.named(Of::Deleted).any(|n| n == name);
         let left = row.is_some()
             && (deleted || body.named(Of::Archived).any(|n| n == name));
-        let gone = press.way != Some(Action::Undo)
-            && (press.cut || deleted)
+        let gone = press.aim != Some(Action::Undo)
+            && (press.aim == Some(Action::Delete) || deleted)
             && row.is_some();
         // A task named by its `id:` is where each file set holds it.
         let by_id = |files| match name {
@@ -216,7 +219,7 @@ pub(super) fn closed(model: &Model, count: usize) -> Option<String> {
 /// those of done.txt after the key, one more than before, a closed task a
 /// key refused among those before.
 pub(super) fn echoes_held(press: &Press<'_>, files: [&Files; 2], now: &Rows) {
-    let undo = press.way == Some(Action::Undo);
+    let undo = press.aim == Some(Action::Undo);
     for c in &press.said.clauses {
         // The line of the task and the line at its place on the other side
         // of the key, and whether it is a line of done.txt.
@@ -307,7 +310,7 @@ pub(super) fn counts_held(
     runs: Option<Command>,
     board: &impl Pasteboard,
 ) {
-    let undo = press.way == Some(Action::Undo);
+    let undo = press.aim == Some(Action::Undo);
     let lines = |f: &Files| f.iter().map(|t| non_empty(t)).sum::<usize>();
     let [then, now] = [undo, !undo].map(|f| lines(files[usize::from(f)]));
     for (c, n, count) in counts(press) {
@@ -323,7 +326,7 @@ pub(super) fn counts_held(
         };
         assert!(held, "the count {c:?} is wrong: {}", press.name);
     }
-    if press.way.is_none() {
+    if !press.history() {
         tasks_held(press, files, runs);
     }
 }
@@ -357,7 +360,8 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
                 in_count(count, runs, &lines, &today).is_some_and(|m| n <= m)
             }
             Count::Changed(c) => n == changed[usize::from(*c)],
-            Count::Moved | Count::Pasted { .. } | Count::Yanked => true,
+            Count::Moved => n == shifted(files, press.seen),
+            Count::Pasted { .. } | Count::Yanked => true,
         };
         tasks += if count.of_tasks() { n } else { 0 };
         assert!(held, "the count {c:?} is wrong: {}", press.name);
@@ -373,6 +377,248 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
     let seen = press.seen.len();
     let all = tasks == 0 || (tasks <= seen && seen <= tasks + apart);
     assert!(all, "{tasks} tasks counted: {}", press.name);
+}
+
+/// Whether the line `at` (a file and a line) is not as it was: another text
+/// there, or a twin of it added or taken out elsewhere.
+pub(super) fn touched(
+    before: &Files,
+    after: &Files,
+    (file, at): (usize, usize),
+) -> bool {
+    let line = |text: &Files| {
+        let this = line_at(text, (file, at));
+        let twins = twins(&text[file], |l| Some(l) == this);
+        (this.map(<[u8]>::to_vec), twins)
+    };
+    line(before) != line(after)
+}
+
+/// How many lines of `file` are `same`.
+fn twins(file: &[u8], same: impl Fn(&[u8]) -> bool) -> usize {
+    file.split(|b| *b == b'\n').filter(|l| same(l)).count()
+}
+
+/// Whether a clause of a message holds of the task it names: `already`
+/// leaves its line as it was (`moved` false), and `changed since` names a
+/// line another writer changed (`outside`, see [`Links::changed_since`]).
+pub(super) const fn said_held(said: Said, moved: bool, outside: bool) -> bool {
+    match said {
+        Said::Already => !moved,
+        Said::Left => outside,
+        Said::Changed => true,
+    }
+}
+
+/// A clause that names a task no row shows, by its line as it stands now
+/// (`line N`), says of it what [`said_held`] reads.
+pub(super) fn said_of_lines(
+    press: &Press<'_>,
+    (before, after): (&Files, &Files),
+    clip: &Clip,
+    body: &Message,
+) {
+    for c in &body.clauses {
+        let Some(at) = c.name.as_ref().and_then(Name::line) else {
+            continue;
+        };
+        let outside = clip
+            .of(c.of.as_deref())
+            .any(|l| l.changed_since(after, &[&at], before));
+        let held = said_held(c.said, touched(before, after, at), outside);
+        assert!(held, "{:?} said {:?}: {}", c.name, c.said, press.name);
+    }
+}
+
+/// The dependents the lines of the clipboard hold, as the list keeps them:
+/// how many times the clipboard was written, and the lines that hold some.
+#[derive(Clone, Default)]
+pub(super) struct Clip {
+    copies: usize,
+    links: Vec<Links>,
+}
+
+impl Clip {
+    /// The lines of the clipboard whose id is `id`: the one whose
+    /// dependent a message says was not restored.
+    pub(super) fn of(&self, id: Option<&str>) -> impl Iterator<Item = &Links> {
+        let id = id.map(str::as_bytes);
+        self.links
+            .iter()
+            .filter(move |l| Some(l.id.as_slice()) == id)
+    }
+}
+
+/// A line of the clipboard, its id, and what the write that unlinked its
+/// dependents left: the files, and each dependent as it was and as left.
+#[derive(Clone)]
+pub(super) struct Links {
+    line: Vec<u8>,
+    id: Vec<u8>,
+    files: Files,
+    pairs: Vec<[Vec<u8>; 2]>,
+}
+
+impl Links {
+    /// Whether one of the lines `rows` (of the files `now`) is not as the
+    /// write that unlinked this line's dependents left it, as todo.txt held
+    /// it `before` the key: another number of lines like it, the `dep:` tags
+    /// aside, than in what that write left.
+    pub(super) fn changed_since(
+        &self,
+        now: &Files,
+        rows: &[&(usize, usize)],
+        before: &Files,
+    ) -> bool {
+        rows.iter().any(|&&at| {
+            let key = line_at(now, at).map(but_deps);
+            let held = |f: &Files| twins(&f[0], |t| Some(but_deps(t)) == key);
+            held(before) != held(&self.files)
+        })
+    }
+}
+
+/// The lines of todo.txt in `a` that `b` does not have as often.
+fn lines_not_in(a: &Files, b: &Files) -> Vec<Vec<u8>> {
+    let mut rest: Vec<&[u8]> = b[0].split(|b| *b == b'\n').collect();
+    let mut out = Vec::new();
+    for l in a[0].split(|b| *b == b'\n') {
+        if !take(&mut rest, l) {
+            out.push(l.to_vec());
+        }
+    }
+    out
+}
+
+/// Takes `line` out of `rest`, when it is there.
+fn take(rest: &mut Vec<&[u8]>, line: &[u8]) -> bool {
+    let at = rest.iter().position(|l| *l == line);
+    at.map(|at| rest.swap_remove(at)).is_some()
+}
+
+/// How a write from `a` to `b` moved the line `line` with an id and the
+/// `dep:` tags on that id together: `Less` when it took out both, `Greater`
+/// when it put back both.
+fn linked(a: &Files, b: &Files, line: &[u8], id: &[u8]) -> Option<Ordering> {
+    let deps =
+        |f: &Files| twins(&f[0], |l| Line::parse(l).tags().deps.contains(&id));
+    let way = twins(&b[0], |l| l == line).cmp(&twins(&a[0], |l| l == line));
+    (way == deps(b).cmp(&deps(a))).then_some(way)
+}
+
+/// The dependents of `id` a write from `a` to `b` unlinked: each line that
+/// lost its `dep:` on `id` and nothing else, as it was and as left.
+fn unlinked(a: &Files, b: &Files, id: &[u8]) -> Vec<[Vec<u8>; 2]> {
+    let mut left = lines_not_in(b, a);
+    let mut pairs = Vec::new();
+    for was in lines_not_in(a, b) {
+        let waits = |l: &[u8]| Line::parse(l).tags().deps.contains(&id);
+        let same = |l: &Vec<u8>| but_deps(l) == but_deps(&was) && !waits(l);
+        let at = left.iter().position(same).filter(|_| waits(&was));
+        pairs.extend(at.map(|at| [was.clone(), left.swap_remove(at)]));
+    }
+    pairs
+}
+
+/// The dependents the lines of the clipboard (`board`, written `copies`
+/// times) hold after a key that wrote `wrote` over `before`, as the list
+/// keeps them. A new clipboard, or a paste that wrote (`pasted`), holds
+/// none. A write that puts a line of it back with a `dep:` on its id lets
+/// go of that line's; one that takes a line out with a `dep:` on its id
+/// gives the dependents it unlinked to that line, when it holds none.
+fn clip_after(
+    clip: Clip,
+    pasted: bool,
+    (before, wrote): (&Files, &Files),
+    (board, copies): (&[u8], usize),
+) -> Clip {
+    let mut links = if pasted || clip.copies != copies {
+        Vec::new()
+    } else {
+        clip.links
+    };
+    let back = |l: &Links| linked(before, wrote, &l.line, &l.id);
+    links.retain(|l| back(l) != Some(Ordering::Greater));
+    for line in board.split(|b| *b == b'\n') {
+        let Some(id) = Line::parse(line).tags().id.map(<[u8]>::to_vec) else {
+            continue;
+        };
+        let out = linked(before, wrote, line, &id) == Some(Ordering::Less);
+        let free = links.iter().all(|l| l.line != line);
+        let pairs = (out && free).then(|| unlinked(before, wrote, &id));
+        if let Some(pairs) = pairs.filter(|p| !p.is_empty()) {
+            let files = wrote.clone();
+            links.push(Links {
+                line: line.to_vec(),
+                id,
+                files,
+                pairs,
+            });
+        }
+    }
+    Clip { copies, links }
+}
+
+/// The ids of the dependents a paste over `before` did not put back and
+/// its message (`said`) does not say so of: each the lines of the clipboard
+/// hold (`clip`) that `before` has neither as it was nor as the write that
+/// unlinked it left it needs a clause on its id.
+fn unrestored<'c>(
+    clip: &'c Clip,
+    said: &Message,
+    before: &Files,
+) -> Vec<&'c [u8]> {
+    let mut rest: Vec<&[u8]> = before[0].split(|b| *b == b'\n').collect();
+    let pairs = clip.links.iter();
+    let pairs =
+        pairs.flat_map(|l| l.pairs.iter().map(|p| (l.id.as_slice(), p)));
+    let mut missing: Vec<&[u8]> = pairs
+        .filter(|(_, [was, left])| {
+            !take(&mut rest, left) && !take(&mut rest, was)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for c in &said.clauses {
+        if let Kind::Unrestored(id) = &c.kind {
+            take(&mut missing, id.as_bytes());
+        }
+    }
+    missing
+}
+
+/// Checks that a paste says each dependent the clipboard holds that it did
+/// not put back, and follows what the clipboard holds over the key.
+pub(super) fn clip_held(
+    clip: Clip,
+    press: &Press<'_>,
+    (before, wrote): (&Files, &Files),
+    board: &Board,
+) -> Clip {
+    let paste = [Action::PasteBelow, Action::PasteAbove];
+    let pasted =
+        press.aim.is_some_and(|a| paste.contains(&a)) && wrote != before;
+    let missing = unrestored(&clip, &press.said, before);
+    assert!(
+        !pasted || missing.is_empty(),
+        "not restored: {}",
+        press.name
+    );
+    let text = board.read().unwrap_or_default();
+    clip_after(clip, pasted, (before, wrote), (&text, board.copies()))
+}
+
+/// How many of the todo lines `seen` the key wrote as they were, in another
+/// place: the line, or for twins its same-ranked twin, is there still.
+fn shifted(files: [&Files; 2], seen: &[(usize, usize)]) -> usize {
+    let [was, now] = files.map(|f| f[0].split(|b| *b == b'\n'));
+    let was: Vec<_> = was.collect();
+    let moved = |&(file, at): &(usize, usize)| {
+        let text = was.get(at).filter(|_| file == 0)?;
+        let twins = was[..at].iter().filter(|l| *l == text).count();
+        let there = now.clone().enumerate().filter(|(_, l)| l == text);
+        Some(there.map(|(i, _)| i).nth(twins)? != at)
+    };
+    seen.iter().filter_map(moved).filter(|m| *m).count()
 }
 
 /// Drops the lines the key emptied beyond the done lines it wrote in the

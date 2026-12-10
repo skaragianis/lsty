@@ -2,7 +2,7 @@
 //! the files sometimes changed behind its back, against what the hint of
 //! each key said the key would do.
 
-use std::{cell::Cell, collections::HashMap, fs, rc::Rc};
+use std::{cell::Cell, collections::HashMap, fs, mem::take, rc::Rc};
 
 use jiff::{SignedDuration, Timestamp};
 use lsty_core::{
@@ -19,7 +19,10 @@ mod said;
 mod twins;
 
 use behind::{followed, rewrites, rewriting};
-use claims::{Claim, Held, Reopen, back_to, claim_cut, echoes_held};
+use claims::{
+    Claim, Clip, Held, Reopen, back_to, claim_cut, clip_held, echoes_held,
+    said_held, said_of_lines, touched,
+};
 use said::{Clause, Kind, Link, Message, Name, Of, Said, Via, Waits};
 
 pub use crate::field::fuzz::field_property;
@@ -214,6 +217,8 @@ struct Side {
     clock: Rc<Cell<Timestamp>>,
     /// The clipboard, which holds what the list last copied.
     board: Board,
+    /// The dependents the lines of the clipboard hold.
+    clip: Clip,
 }
 
 impl Side {
@@ -255,6 +260,7 @@ impl Side {
             opened,
             clock,
             board,
+            clip: Clip::default(),
         }
     }
 
@@ -352,14 +358,12 @@ impl Side {
         let said = m.message.text();
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
         let wrote = self.files();
-        let way = aim.filter(|_| history);
         let press = Press {
             said: Message::of(said.unwrap_or_default()),
             was: &was,
             closed,
             seen: &seen,
-            way,
-            cut: aim == Some(Action::Delete),
+            aim,
             today: self.model.today().date,
             name: &name,
         };
@@ -389,6 +393,9 @@ impl Side {
             }
             _ => {}
         }
+        let files = (&before.0, &wrote);
+        self.clip =
+            clip_held(take(&mut self.clip), &press, files, &self.board);
     }
 
     /// The command a key the hint `asked` of runs; for `.`, what it repeats.
@@ -550,7 +557,7 @@ impl Side {
         now: &Rows,
     ) {
         let (said, name) = (&press.said, press.name);
-        let undo = press.way == Some(Action::Undo);
+        let undo = press.aim == Some(Action::Undo);
         let mut went = Vec::new();
         for m in said.moves() {
             let reopened = m.via.reopens();
@@ -621,7 +628,7 @@ impl Side {
         body: &Message,
     ) {
         let (now, after) = (shown(&self.model), self.files());
-        let idle = press.way.is_none() && *before == after;
+        let idle = !press.history() && *before == after;
         assert!(
             *before != after || body.moves().next().is_none(),
             "moved, but wrote nothing: {}",
@@ -629,8 +636,9 @@ impl Side {
         );
         self.claims_held(press, (before, &after), &now, body);
         let read = self.read();
-        let undo = press.way == Some(Action::Undo);
-        for (n, said, at) in named_places(body, undo) {
+        let undo = press.aim == Some(Action::Undo);
+        for (n, c, at) in named_places(body, undo) {
+            let said = c.said;
             let lists = at.lists(&now, press.was);
             let rows: Vec<_> =
                 lists.iter().filter_map(|r| r.get(&n)).collect();
@@ -645,17 +653,23 @@ impl Side {
                 lines.is_empty()
                     || lines.iter().any(|l| touched(before, &after, *l))
             };
+            let moved = rows.iter().any(|row| changed(**row));
             // `named` checks the line of a task that moved from a row to
             // another; one that stayed on its row changed like any other.
             let row = Name::Row(n);
             assert!(
-                said != Said::Changed
+                said.leaves()
                     || body.moves().any(|m| m.shifts(&row))
                     || idle
-                    || rows.iter().any(|row| changed(**row)),
+                    || moved,
                 "{n} unchanged: {}",
                 press.name
             );
+            let mut links = self.clip.of(c.of.as_deref());
+            let outside =
+                links.any(|l| l.changed_since(&after, &rows, before));
+            let held = said_held(said, moved, outside);
+            assert!(held, "{n} said {said:?}: {}", press.name);
             let asked = said == Said::Already || (idle && said != Said::Left);
             // A key that wrote nothing names its rows by the list shown
             // now; any other, by the list the key read. Another writer may
@@ -668,12 +682,13 @@ impl Side {
             };
             assert!(
                 !asked
-                    || press.way.is_some()
+                    || press.history()
                     || self.row_acted(press.seen, list.get(&n), read),
                 "{n} not acted on: {}",
                 press.name
             );
         }
+        said_of_lines(press, (before, &after), &self.clip, body);
     }
 
     /// Whether the task at `at` of a list is one of `seen` (or there is no
@@ -740,7 +755,7 @@ impl Side {
         (after, now): (&Files, &Rows),
         reopen: &Reopen<'_>,
     ) {
-        if press.way == Some(Action::Undo) {
+        if press.aim == Some(Action::Undo) {
             let (now, name) = (&reopen.now, press.name);
             assert_eq!(reopen.back, None, "{now:?} reopened, undone: {name}");
             return;
@@ -768,7 +783,7 @@ impl Side {
             let line = after[file].split(|b| *b == b'\n').nth(at);
             line.is_some_and(<[u8]>::is_empty)
         };
-        let named = press.way != Some(Action::Undo) || claim.left;
+        let named = press.aim != Some(Action::Undo) || claim.left;
         named && !to.is_empty() && to.iter().all(blank)
     }
 
@@ -888,13 +903,18 @@ struct Press<'a> {
     closed: Option<String>,
     /// The lines the key acts on.
     seen: &'a [(usize, usize)],
-    /// Undo or redo, when the key is one.
-    way: Option<Action>,
-    /// The key deletes the tasks it acts on.
-    cut: bool,
+    /// What the key does; for `.`, what it repeats.
+    aim: Option<Action>,
     /// The day the key ran on.
     today: lsty_core::dates::Date,
     name: &'a str,
+}
+
+impl Press<'_> {
+    /// Whether the key is an undo or a redo.
+    const fn history(&self) -> bool {
+        matches!(self.aim, Some(Action::Undo | Action::Redo))
+    }
 }
 
 type Kept = (
@@ -1218,12 +1238,12 @@ fn archived_as(
 /// of the task, and the list its row is of: as a press that writes names
 /// them, but an `undo` turns the rows of a delete, a move and a reopening
 /// round, the list before for the list after.
-fn named_places(body: &Message, undo: bool) -> Vec<(usize, Said, At)> {
+fn named_places(body: &Message, undo: bool) -> Vec<(usize, &Clause, At)> {
     body.clauses.iter().flat_map(|c| places(c, undo)).collect()
 }
 
 /// The places `named_places` finds in a clause.
-fn places(c: &Clause, undo: bool) -> Vec<(usize, Said, At)> {
+fn places(c: &Clause, undo: bool) -> Vec<(usize, &Clause, At)> {
     // `claims_held` checks a note of a claim.
     if matches!(c.kind, Kind::Claim { .. }) {
         return Vec::new();
@@ -1237,9 +1257,9 @@ fn places(c: &Clause, undo: bool) -> Vec<(usize, Said, At)> {
         side(if turned { At::Before } else { At::After })
     };
     let (rows, list) = listed(&c.kind, side).unwrap_or((Vec::new(), own));
-    let named = rows.into_iter().map(|n| (n, c.said, list));
+    let named = rows.into_iter().map(|n| (n, c, list));
     let first = c.name.as_ref().and_then(Name::row);
-    named.chain(first.map(|n| (n, c.said, own))).collect()
+    named.chain(first.map(|n| (n, c, own))).collect()
 }
 
 /// The rows a clause names besides its first, and the list they are of.
@@ -1267,20 +1287,6 @@ fn dependents(names: &[Name]) -> Vec<usize> {
     once.dedup();
     assert_eq!(once.len(), rows.len(), "{names:?} names a task twice");
     rows
-}
-
-/// Whether the line `at` (a file and a line) is not as it was: another text
-/// there, or a twin of it added or taken out elsewhere.
-fn touched(before: &Files, after: &Files, (file, at): (usize, usize)) -> bool {
-    let line = |text: &Files| {
-        let this = line_at(text, (file, at));
-        let lines = text[file].split(|b| *b == b'\n');
-        (
-            this.map(<[u8]>::to_vec),
-            lines.filter(|l| Some(*l) == this).count(),
-        )
-    };
-    line(before) != line(after)
 }
 
 /// A `:` command on one task, the byte after `op` picking the row: `do` or

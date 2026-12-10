@@ -168,6 +168,13 @@ pub(super) enum Said {
     Left,
 }
 
+impl Said {
+    /// Whether the clause says the key left its task's line as it was.
+    pub(super) const fn leaves(self) -> bool {
+        matches!(self, Self::Already | Self::Left)
+    }
+}
+
 /// Which note of a claim a clause is.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Note {
@@ -337,6 +344,10 @@ pub(super) enum Kind {
     /// Words that say nothing of the lines: see [`Words::told`] and
     /// [`Words::told_of`].
     Told,
+    /// A dependent a paste did not put back (`dep:b not restored`, `a
+    /// dependent of b is gone`), by the id it waited for:
+    /// [`Words::unrestored`].
+    Unrestored(String),
     /// What follows a task and no clause above says: an edit, the task's
     /// line as written, which the checks find on the row it names.
     Edited(String),
@@ -345,6 +356,9 @@ pub(super) enum Kind {
 impl Kind {
     /// A clause that starts with a word.
     fn unnamed(words: &Words<'_>) -> Option<Self> {
+        if let Some(id) = words.unrestored() {
+            return Some(Self::Unrestored(id.to_owned()));
+        }
         if words.told() {
             return Some(Self::Told);
         }
@@ -427,6 +441,9 @@ pub(super) struct Clause {
     /// The task it starts with: not a count, `N tasks`.
     pub(super) name: Option<Name>,
     pub(super) kind: Kind,
+    /// Of a `changed since`, the id the clause after it says a dependent of
+    /// was not restored (`X changed since; dep:ID not restored`).
+    pub(super) of: Option<String>,
 }
 
 impl Clause {
@@ -436,6 +453,7 @@ impl Clause {
             said: Said::Changed,
             name: None,
             kind: Kind::Told,
+            of: None,
         };
         let closed = [
             " is done — x reopens it",
@@ -461,8 +479,9 @@ impl Clause {
             [(" already ", Said::Already), (" changed since", Said::Left)];
         let said = said.iter().find(|(w, _)| rest.contains(w));
         clause.said = said.map_or(Said::Changed, |s| s.1);
-        clause.kind =
-            Kind::named(&name, rest, archived).unwrap_or_else(|| {
+        clause.kind = Kind::named(&name, rest, archived)
+            .or_else(|| (clause.said == Said::Left).then_some(Kind::Told))
+            .unwrap_or_else(|| {
                 Kind::Edited(rest.strip_prefix(' ').unwrap_or(rest).to_owned())
             });
         clause.name = Some(name);
@@ -486,15 +505,24 @@ impl Message {
         let body = undone.copied().unwrap_or(text);
         let said = body.split(STICKY).next().unwrap_or(body);
         let said = said.split(PINNED).next().unwrap_or(said);
-        // The clause after one tells whether it names a task archived.
-        let mut archived = false;
+        // The clause after one tells whether it names a task archived, and
+        // the id of a dependent a `changed since` did not restore.
+        let (mut archived, mut unrestored) = (false, None);
         let texts = said.split(';').map(str::trim_start).rev();
         let mut clauses: Vec<_> = texts
             .filter(|t| !t.is_empty())
             .map(|t| {
-                let clause = Clause::of(t, archived);
+                let mut clause = Clause::of(t, archived);
+                if clause.said == Said::Left {
+                    clause.of = unrestored.take();
+                }
                 archived =
                     matches!(clause.kind, Kind::Names(Of::ArchivedTo, _));
+                unrestored = if let Kind::Unrestored(id) = &clause.kind {
+                    Some(id.clone())
+                } else {
+                    None
+                };
                 clause
             })
             .collect();
