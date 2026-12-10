@@ -36,7 +36,8 @@ pub(crate) struct Sticky {
     /// name by row.
     pinned: BTreeSet<Place>,
     /// The lines pinned together, those the view shows since among them:
-    /// the first and last bound where the cursor keeps the others.
+    /// the first and last bound where the cursor keeps the others. It
+    /// starts again at the first pin after none is left.
     span: BTreeSet<Place>,
 }
 
@@ -67,9 +68,6 @@ impl Sticky {
         });
         self.origin.retain(|at, _| self.held.contains_key(at));
         self.pinned.retain(|at| self.held.contains_key(at));
-        if self.pinned.is_empty() {
-            self.span.clear();
-        }
         self.held.len() != before
     }
 
@@ -212,6 +210,9 @@ impl Model {
         if let Some(i) = pinned.first().and_then(|&at| self.row_at(at)) {
             self.cursor = i;
             self.scroll();
+        }
+        if self.sticky.pinned.is_empty() {
+            self.sticky.span.clear();
         }
         self.sticky.span.extend(&pinned);
         self.sticky.pinned.extend(pinned);
