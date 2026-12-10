@@ -616,7 +616,7 @@ fn escape_releases_the_row_held() {
     let mut model = model_of(dir.path(), config(&hidden));
     press(&mut model, "x");
     assert_eq!(rows_of(&model), ["x 2026-09-29 A*", "B", "C"]);
-    keys(&mut model, "zz");
+    keys(&mut model, "<Esc>");
     assert_eq!(rows_of(&model), ["B", "C"]);
 }
 
