@@ -789,6 +789,26 @@ const REOPEN_ROWS: &[Case] = &[
         )],
     },
     Case {
+        name: "agent reopens by number a line that would read as done",
+        todo: "x 2026-09-28 x Fix id:k\nx 2026-09-28 x Fix\n",
+        steps: &[
+            step(
+                "agent1",
+                "1",
+                Op::Reopen(PLAIN),
+                Want::WrongState("use lsty replace id:k first"),
+            ),
+            step(
+                "agent1",
+                "2",
+                Op::Reopen(PLAIN),
+                Want::WrongState(
+                    "use lsty id 2 --expect \"x Fix\", then replace it by that id",
+                ),
+            ),
+        ],
+    },
+    Case {
         name: "18.32 agent starts a stale claim",
         todo: "A started:2026-09-28T0000Z owner:agent2 id:a\n",
         steps: &[step(

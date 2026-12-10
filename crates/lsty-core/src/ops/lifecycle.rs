@@ -8,7 +8,7 @@ use super::{
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Error, Msg, Name, Result},
+    errs::{Error, Msg, Name, Result, lossy, quote},
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, TokenView},
 };
@@ -49,17 +49,29 @@ pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
 
 /// The refusal of a change that would leave a task with no description.
 pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
-    would(tx, id, " would be empty", "del {}")
+    would(tx, id, " would be empty", &format!("del {}", tx.given(id)))
 }
 
-/// The refusal of a reopen whose line would read as done.
-pub(super) fn read_as_done(tx: &Tx, id: TaskId) -> Error {
-    would(tx, id, " would read as done", "replace {} first")
+/// The refusal of a reopen of `line`, the task `id`, whose line would read
+/// as done, with the `replace` that gets out named as `actor` can run it:
+/// an agent names a task by id, and one without gets it first.
+pub(super) fn read_as_done(
+    tx: &Tx,
+    actor: &Actor,
+    (id, line): (TaskId, &Line),
+) -> Error {
+    let given = tx.given(id);
+    let step = match tx.id_bytes(id) {
+        _ if actor.is_human() => format!("replace {given} first"),
+        Some(key) => format!("replace id:{} first", lossy(&key)),
+        None => id_first(&given, line, "replace"),
+    };
+    would(tx, id, " would read as done", &step)
 }
 
 /// The refusal that says what the task `id` would become, with the command
-/// that gets out, whose `{}` is the task as the person gave it.
-fn would(tx: &Tx, id: TaskId, said: &'static str, via: &str) -> Error {
+/// `step` that gets out.
+fn would(tx: &Tx, id: TaskId, said: &'static str, step: &str) -> Error {
     let Some(task) = tx.task(id) else {
         return gone();
     };
@@ -68,8 +80,15 @@ fn would(tx: &Tx, id: TaskId, said: &'static str, via: &str) -> Error {
         task,
         task.state(),
         tx.name(id).then(said),
-        format!("use lsty {}", via.replace("{}", &tx.given(id))),
+        format!("use lsty {step}"),
     )
+}
+
+/// `lsty id` on the task `given` whose line is `line`, then `verb` on it:
+/// the way to a step an agent takes by id on a task without one.
+pub(super) fn id_first(given: &str, line: &Line, verb: &str) -> String {
+    let text = quote(line.text());
+    format!("id {given} --expect {text}, then {verb} it by that id")
 }
 
 /// Refuses a task that waits for another open task, with `hint`.

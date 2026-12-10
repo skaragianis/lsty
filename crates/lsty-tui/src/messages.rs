@@ -89,6 +89,10 @@ pub(crate) fn archived_no_id(name: &str) -> String {
 /// stop matching the view.
 pub(crate) const STICKY: &str = "hides at the next key or in 2 seconds";
 
+/// What the status line says after a task came back from the done file
+/// still done: its row stays while the cursor is on it.
+pub(crate) const PINNED: &str = "hides when the cursor leaves it";
+
 /// What the status line says about a task without links.
 pub(crate) const NO_LINK: &str = "no link on this task";
 
