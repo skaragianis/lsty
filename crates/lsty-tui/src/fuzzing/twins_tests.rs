@@ -188,6 +188,7 @@ fn passes(
             today: Date::parse("2026-09-30").unwrap(),
             name: said,
             files: [files; 2],
+            moved: &[],
         };
         held(&press, &rows, Shows::new(&config));
         if dep {

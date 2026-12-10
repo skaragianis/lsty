@@ -39,7 +39,7 @@ use crate::{
     cmdline::{full_name, split_line},
     focus::Keys,
     hints::dim,
-    history::Again,
+    history::{Again, Way},
     insert::Draft,
     line::LineKind,
     messages::{self, Tone},
@@ -415,8 +415,8 @@ impl Side {
         let aim = asked.map(|(a, _)| self.model.aimed(a));
         let (colon, ranged) = (self.on_colon(), self.ranged().is_some());
         let sticky = self.model.rows.iter().any(|r| r.sticky);
-        let before = self.kept();
-        let day = self.model.day_behind().is_some();
+        let (before, day) = (self.kept(), self.model.day_behind().is_some());
+        self.clip.behind(&before.0);
         // The strokes before the last wait for it, and, like any key, let go
         // of the sticky tasks: a message names the rows left after them. A
         // count among them covers the rows of the key.
@@ -448,6 +448,7 @@ impl Side {
             today: self.model.today().date,
             name: &name,
             files: unread.as_ref().map_or([&before.0, &wrote], |l| [l, l]),
+            moved: &claims::rows_moved(&self.model.hist, (&before.0, &wrote)),
         };
         let now = shown(&self.model);
         self.name_finished(&mut press.said, &now, &name);
@@ -471,9 +472,15 @@ impl Side {
             }
             _ => {}
         }
-        let files = (&before.0, &wrote);
-        self.clip =
-            clip_held(take(&mut self.clip), &press, files, &self.board);
+        self.hold(&press, (&before.0, &wrote));
+    }
+
+    /// Keeps on the clipboard what the press left there, with the dependents
+    /// its lines hold, from the files it read and wrote.
+    fn hold(&mut self, press: &Press<'_>, files: (&Files, &Files)) {
+        let hist = &self.model.hist;
+        let board = (&self.board, [hist.undo.len(), hist.redo.len()]);
+        self.clip = clip_held(take(&mut self.clip), press, files, board);
     }
 
     /// The message of `press` holds of its files before and after it and
@@ -799,9 +806,7 @@ impl Side {
                 "{n} unchanged: {}",
                 press.name
             );
-            let mut links = self.clip.of(c.of.as_deref());
-            let outside =
-                links.any(|l| l.changed_since(&after, &rows, before));
+            let outside = self.clip.changed(press, (n, c, at), &now);
             let held = said_held(said, moved, outside);
             assert!(held, "{n} said {said:?}: {}", press.name);
             // A key that wrote nothing names its rows by the list shown
@@ -1090,12 +1095,23 @@ struct Press<'a> {
     /// list shown, on both sides, when it has not read them (the key wrote
     /// nothing). `kept_lines`, `named` and `moved` read the files on disk.
     files: [&'a Files; 2],
+    /// Where each line of the todo file before the key is after it.
+    moved: &'a claims::Moved,
 }
 
 impl Press<'_> {
     /// Whether the key is an undo or a redo.
     const fn history(&self) -> bool {
-        matches!(self.aim, Some(Action::Undo | Action::Redo))
+        self.way().is_some()
+    }
+
+    /// The way an undo or a redo goes; none for another key.
+    const fn way(&self) -> Option<Way> {
+        match self.aim {
+            Some(Action::Undo) => Some(Way::Undo),
+            Some(Action::Redo) => Some(Way::Redo),
+            _ => None,
+        }
     }
 
     /// Whether the key moves a task up or down its file.
