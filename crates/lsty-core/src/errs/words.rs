@@ -8,8 +8,8 @@ use super::{
     Name,
     clause::{
         Added, After, Back, Blocker, Clause, Count, Did, Fail, Failed, File,
-        Fixed, Hidden, Hint, Notice, Of, Pass, Phrase, Screen, Shown, Skip,
-        Status, Tasks, Verb, Waits, Way, Words,
+        First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase, Screen, Shown,
+        Skip, Status, Tasks, Verb, Waits, Way, Words,
     },
     quote,
     said::Part,
@@ -247,10 +247,7 @@ fn of_task(w: W, of: &Of) -> W {
         Of::Tagged(tag) => w.t(" tagged ").t(&tag.text),
         Of::AlreadyHas(tag) => w.t(" already has ").t(&tag.text),
         Of::Reset(old, new) => w.t(" ").t(old).t(" is now ").t(&new.text),
-        Of::FirstCounts(tag) => w
-            .t(" already has ")
-            .t(&tag.text)
-            .t("; the first one counts"),
+        Of::FirstCounts(firsts) => first_counts(w, firsts),
         Of::IsId(id, unchanged) => w.t(format!(
             " is id:{id}{}",
             if *unchanged { " (unchanged)" } else { "" }
@@ -283,6 +280,24 @@ fn of_task(w: W, of: &Of) -> W {
             .t(if *yours { NOW_YOURS } else { "" })
             .opt(since.as_ref(), |w, at| w.t(format!(" since {at}"))),
     }
+}
+
+/// ` already has` the tag of each key that counted, then that the first
+/// one counts, or which tags put before it come first now.
+fn first_counts(w: W, firsts: &[First]) -> W {
+    let had: fn(&First) -> &[u8] = |f| f.was.as_deref().unwrap_or(&f.tag.text);
+    let ahead = firsts.iter().filter(|f| f.was.is_some());
+    let ahead: Vec<_> = ahead.map(|f| &f.tag.text[..]).collect();
+    let counts = match ahead.len() {
+        0 => "the first one counts",
+        1 => " comes first and counts",
+        _ => " come first and count",
+    };
+    w.t(" already has ")
+        .t(firsts.iter().map(had).collect::<Vec<_>>().join(&b", "[..]))
+        .t("; ")
+        .t(ahead.join(&b", "[..]))
+        .t(counts)
 }
 
 /// ` reopened`, as the row `at` when it moved, and whose claim it is back
@@ -828,10 +843,6 @@ mod tests {
                 "1 due:1 is now due:2",
             ),
             (
-                of("1", Of::FirstCounts(due(b"due:1"))),
-                "1 already has due:1; the first one counts",
-            ),
-            (
                 of("1", Of::IsId("k3".into(), true)),
                 "1 is id:k3 (unchanged)",
             ),
@@ -1092,6 +1103,16 @@ mod tests {
     /// Rows of [`each_clause_says_its_words`], part 6.
     fn rows_6() -> Vec<(Msg, &'static str)> {
         vec![
+            (
+                of(
+                    "1",
+                    Of::FirstCounts(vec![First {
+                        tag: due(b"due:1"),
+                        was: None,
+                    }]),
+                ),
+                "1 already has due:1; the first one counts",
+            ),
             (
                 Clause::TakesNoTasks("sort".into()).into(),
                 "sort takes no selected tasks",

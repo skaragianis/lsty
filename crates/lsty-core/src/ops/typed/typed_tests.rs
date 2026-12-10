@@ -1,5 +1,5 @@
 use crate::{
-    errs::{Code, Error, Field, Nr, Source},
+    errs::{Code, Error, Field, Name, Nr, Of, Source},
     ops::{
         AddParams, Outcome, Toggle, add,
         test_util::{Dir, folder, parts, typed},
@@ -446,25 +446,90 @@ fn typed_dates_are_written_out_and_bad_ones_are_kept_with_a_warning() {
     }
 }
 
+/// The typed text, the line before, and the warning.
+type Repeat = (&'static str, &'static str, Option<&'static str>);
+
+const REPEATS: &[Repeat] = &[
+    (
+        "a due:1 due:2",
+        "a",
+        Some(" already has due:1; the first one counts"),
+    ),
+    ("a due:1", "a", None),
+    (
+        "a due:2 due:1",
+        "a due:1 due:2",
+        Some(" already has due:1; due:2 comes first and counts"),
+    ),
+    (
+        "a due:1 due:2",
+        "a due:1",
+        Some(" already has due:1; the first one counts"),
+    ),
+    ("a due:1 due:2", "a due:1 due:2", None),
+    (
+        "a due:1 due:2 due:3",
+        "a due:1 due:2",
+        Some(" already has due:1; the first one counts"),
+    ),
+    (
+        "a foo:1 foo:2",
+        "a",
+        Some(" already has foo:1; the first one counts"),
+    ),
+    (
+        "a pri:A t:1 t:2",
+        "a",
+        Some(" already has t:1; the first one counts"),
+    ),
+    (
+        "a owner:a1 owner:a2",
+        "a owner:a1",
+        Some(" already has owner:a1; the first one counts"),
+    ),
+    (
+        "a owner:bob owner:a1",
+        "a owner:a1",
+        Some(" already has owner:a1; owner:bob comes first and counts"),
+    ),
+    (
+        "a x:0 owner:bob due:1 owner:a1 due:2 x:1",
+        "a owner:a1 due:1 x:1",
+        Some(
+            " already has x:1, owner:a1, due:1; x:0, owner:bob come first and count",
+        ),
+    ),
+    (
+        "a started:1 ended:1 started:2 ended:2",
+        "a",
+        Some(" already has started:1, ended:1; the first one counts"),
+    ),
+    (
+        "a wontdo:false wontdo:true",
+        "a",
+        Some(" already has wontdo:false; the first one counts"),
+    ),
+    // The list keys count every value; a time is no key.
+    (
+        "a dep:x dep:y dep:x file:p file:q 10:30 10:45 2:1 2:3",
+        "a",
+        None,
+    ),
+    (
+        "a class:b due:1 dep:x class:c dep:x due:2 Class:d 1:2 1:3",
+        "a",
+        Some(" already has class:b, due:1; the first one counts"),
+    ),
+];
+
 #[test]
 fn a_key_typed_twice_is_warned_about_once_for_the_first_value() {
-    type Row = (&'static str, &'static str, &'static [&'static str]);
-    let rows: [Row; 7] = [
-        ("a due:1 due:2", "a", &["due:1"]),
-        ("a due:1", "a", &[]),
-        ("a due:1 due:2", "a due:1", &["due:1"]),
-        ("a due:1 due:2", "a due:1 due:2", &[]),
-        ("a due:1 due:2 due:3", "a due:1 due:2", &["due:1"]),
-        ("a foo:1 foo:2", "a", &[]),
-        ("a pri:A t:1 t:2", "a", &["t:1"]),
-    ];
-    for (typed, old, want) in rows {
+    for &(typed, old, want) in REPEATS {
         let old = crate::todotxt::Line::parse(old);
         let got = crate::ops::rules::repeated_keys(&old, typed.as_bytes());
-        let got: Vec<String> = got
-            .iter()
-            .map(|w| String::from_utf8_lossy(&w.text).into_owned())
-            .collect();
-        assert_eq!(got, want, "{typed}");
+        let name = Name::new(String::new(), None, Source::Todo, None);
+        let said = name.of(Of::FirstCounts(got.clone())).cli();
+        let got = (!got.is_empty()).then(|| String::from_utf8(said).unwrap());
+        assert_eq!(got.as_deref(), want, "{typed}");
     }
 }

@@ -104,13 +104,14 @@ pub struct Tags<'a> {
     pub id: Option<&'a [u8]>,
     /// The `dep:` values, in order of first appearance.
     pub deps: Vec<&'a [u8]>,
-    /// Repeats of single-valued keys.
-    pub extra: Vec<TokenView<'a>>,
+    /// The values of the `id:` tags after the first.
+    pub extra_ids: Vec<&'a [u8]>,
     /// First-class tags with a bad value.
     pub invalid: Vec<TokenView<'a>>,
 }
 
-/// The keys that count once per line. `Id` stays last: `COUNT` follows it.
+/// The keys with a field of their own. `Id` stays last: `COUNT` follows
+/// it.
 #[derive(Clone, Copy)]
 enum Single {
     Due,
@@ -155,18 +156,23 @@ pub fn is_claim_key(key: &[u8]) -> bool {
     CLAIM_KEYS.iter().any(|k| k.as_bytes() == key)
 }
 
-/// Whether only the first tag of `key` counts.
+/// Whether only the first tag of `key` counts: any key but a list key.
 pub(crate) fn is_single_valued(key: &[u8]) -> bool {
-    Single::of(key).is_some()
+    !LIST_KEYS.contains(&key)
 }
 
+/// The keys every tag of which on a line counts. Of any other key the
+/// first counts.
+pub(crate) const LIST_KEYS: [&[u8]; 2] = [b"dep", b"file"];
+
 /// Whether a tag has no line of its own in `show` and the detail panel:
-/// a single-valued key, `dep` or `file`, and `pri` on a done task.
+/// a key with a field of its own, `dep` or `file`, and `pri` on a done
+/// task.
 pub fn is_structural(key: &[u8], done: bool) -> bool {
     if key == b"pri" {
         done
     } else {
-        is_single_valued(key) || key == b"dep" || key == b"file"
+        Single::of(key).is_some() || LIST_KEYS.contains(&key)
     }
 }
 
@@ -232,7 +238,8 @@ impl<'a> Tags<'a> {
         };
         let flag = &mut seen[single.index()];
         if *flag {
-            self.extra.push(tok);
+            let id = matches!(single, Single::Id);
+            self.extra_ids.extend(id.then_some(tok.value));
             return;
         }
         *flag = true;
@@ -293,6 +300,23 @@ impl Line {
             tags.add(tok, &mut seen);
         }
         tags
+    }
+
+    /// The tags that do not count: every tag of a key of which only the
+    /// first counts, after the first. For the few lines shown or warned
+    /// about.
+    pub fn repeats(&self) -> Vec<TokenView<'_>> {
+        let tags: Vec<_> =
+            self.tokens().filter(|t| t.kind == Kind::Tag).collect();
+        let again = |(i, t): &(usize, &TokenView<'_>)| {
+            is_single_valued(t.key)
+                && tags.iter().take(*i).any(|e| e.key == t.key)
+        };
+        tags.iter()
+            .enumerate()
+            .filter(again)
+            .map(|(_, t)| *t)
+            .collect()
     }
 
     /// The priority of the task whatever its state: the `(A)` field, or

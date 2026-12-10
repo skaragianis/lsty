@@ -246,17 +246,17 @@ const APPEND: &[Case] = &[
         )],
     ),
     (
-        "second due prepended",
-        "Call due:2026-10-02\n",
+        "second class prepended",
+        "Call class:a\n",
         "",
         &[(
             "1",
-            Op::Prepend("due:2026-10-03"),
+            Op::Prepend("class:b"),
             Want::Done(
-                "due:2026-10-03 Call due:2026-10-02\n",
+                "class:b Call class:a\n",
                 &[
-                    "1 due:2026-10-03 Call due:2026-10-02",
-                    "1 already has due:2026-10-03; the first one counts",
+                    "1 class:b Call class:a",
+                    "1 already has class:a; class:b comes first and counts",
                 ],
             ),
         )],

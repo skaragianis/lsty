@@ -152,6 +152,14 @@ const DATES: &[Row] = &[
     ("greater", "due:>today", "X due:2026-09-30", true),
     ("greater equal", "due:>=today", "X due:2026-09-29", true),
     ("any dep", "dep:b", "X dep:a dep:b", true),
+    ("first class counts", "class:b", "X class:a class:b", false),
+    ("non-ascii key first", "é:2", "X é:1 é:2", false),
+    (
+        "first wontdo counts",
+        "wontdo:true",
+        "x X wontdo:false wontdo:true",
+        false,
+    ),
     (
         "first counts",
         "due:2026-10-01",
@@ -374,6 +382,18 @@ const WONTDO: &[WontdoRow] = &[
     (&["x 2026-09-28 A wontdo:true"], &[], true, true),
     (&["x 2026-09-28 A"], &[], false, true),
     (&["x 2026-09-28 A wontdo:false"], &[], false, true),
+    (
+        &["x 2026-09-28 A wontdo:true wontdo:false"],
+        &[],
+        true,
+        true,
+    ),
+    (
+        &["x 2026-09-28 A wontdo:false wontdo:true"],
+        &[],
+        false,
+        true,
+    ),
     (&["x 2026-09-28 A `wontdo:true`"], &[], false, true),
     (&["A wontdo:true"], &[], false, false),
     (&[], &["x 2026-09-28 A wontdo:true"], true, true),

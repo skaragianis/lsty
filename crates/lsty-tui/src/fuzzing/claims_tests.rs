@@ -21,8 +21,8 @@ use crate::{
         said::{
             Blocked, Count as Counted, Then, tag,
             typed::{
-                archived_to, claim, done, file, fixed, id, line, of, pri,
-                read, row, tasks, token,
+                archived_to, claim, done, file, first, fixed, id, line, of,
+                pri, read, row, tasks, token,
             },
         },
         shown,
@@ -756,7 +756,7 @@ fn edits_say_their_row(files: &Files) {
         pass(row(1), Pass::NotUnderway),
         tag(O::Untagged, b"id:a"),
         has(O::AlreadyHas, b"id:a"),
-        has(O::FirstCounts, b"id:a"),
+        first(b"id:a", None),
         tag(O::Untagged, b"dep:a"),
         fixed(1, Fixed::NoPriority),
         fixed(1, Fixed::DueCleared),
@@ -776,8 +776,9 @@ fn edits_say_their_row(files: &Files) {
     assert!(!echo(archived_wontdo(), now));
     assert!(echo(archived_done(), was) && !echo(archived_done(), now));
     let twice = [b"A id:a id:b".to_vec(), files[1].clone()];
-    let first = |t| echo(vec![has(O::FirstCounts, t)], [&before, &twice]);
-    assert!(first(b"id:a") && !first(b"id:b"));
+    let first = |t, was| echo(vec![first(t, was)], [&before, &twice]);
+    assert!(first(b"id:a", None) && !first(b"id:b", None));
+    assert!(first(b"id:a", Some(b"id:b")) && !first(b"id:a", Some(b"id:c")));
 }
 
 /// A key counts the lines it changed and left, each in its state.

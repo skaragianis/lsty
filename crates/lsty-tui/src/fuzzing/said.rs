@@ -821,7 +821,7 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         O::Line(line) => Kind::Edited(line.clone()),
         O::Tagged(t) | O::Reset(_, t) => tag(word(&t.text), true, false),
         O::AlreadyHas(t) => tag(word(&t.text), true, true),
-        O::FirstCounts(t) => Kind::Echo(Echo::First(t.clone())),
+        O::FirstCounts(f) => Kind::Echo(Echo::First(f.clone())),
         O::Untagged(t) => tag(word(t), false, false),
         O::HasNo(t) => tag(word(t), false, true),
         O::IsId(id, kept) => tag(Tagged::Id(id.clone()), true, *kept),

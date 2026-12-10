@@ -2,21 +2,21 @@ size 120 30
 start
 frame detail
 -- todo.txt --
-X due:2026-10-01 due:2026-11-01
+X due:2026-10-01 due:2026-11-01 class:a class:b
 -- config.toml --
 show_sidebar = false
 -- detail --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────┐┌[2]─Detail────────────────────────┐
-│  1   X                                                                       thu ││ X due:2026-10-01 due:2026-11-01  │
+│  1   X class:a class:b                                                       thu ││ X due:2026-10-01 due:2026-11-01  │
+│                                                                                  ││ class:a class:b                  │
 │                                                                                  ││ ──────────────────────────────── │
 │                                                                                  ││ state  todo                      │
 │                                                                                  ││ nr     1                         │
 │                                                                                  ││ due    2026-10-01                │
 │                                                                                  ││        (in 2d)                   │
+│                                                                                  ││ class  a                         │
 │                                                                                  ││ extra  due:2026-11-01 (ignored)  │
-│                                                                                  ││                                  │
-│                                                                                  ││                                  │
-│                                                                                  ││                                  │
+│                                                                                  ││ extra  class:b (ignored)         │
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │

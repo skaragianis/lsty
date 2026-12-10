@@ -164,13 +164,13 @@ const CASES: [Case; 19] = [
     Case {
         name: "a bad date is kept with a warning",
         todo: "A\n",
-        lines: &[("Call due:soon due:fri", false)],
+        lines: &[("Call due:soon due:fri class:a class:b", false)],
         below: None,
-        file: "A\n2026-09-29 Call due:soon due:2026-10-02\n",
+        file: "A\n2026-09-29 Call due:soon due:2026-10-02 class:a class:b\n",
         said: &[
             "pasted 1 task",
             "due:soon is not a date",
-            "2 already has due:soon; the first one counts",
+            "2 already has due:soon, class:a; the first one counts",
         ],
     },
     Case {

@@ -492,6 +492,12 @@ fn copy_of_a_line() {
             false,
             "2026-09-29 (B) Fix rec:1d",
         ),
+        (
+            "a done line whose first wontdo: is not true",
+            "x 2026-09-28 Fix wontdo:false wontdo:true",
+            false,
+            "Fix wontdo:false wontdo:true",
+        ),
     ] {
         let dir = folder("", None);
         let mut config = dir.config.clone();

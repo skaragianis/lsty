@@ -1,7 +1,7 @@
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, PriPair, append, del, del_term,
-    depri, due, finish, id, parse_refs, pri, reopen, replace, start, stop,
-    tag,
+    depri, due, finish, id, parse_refs, prepend, pri, reopen, replace, start,
+    stop, tag,
     test_util::{folder, parts, said},
 };
 use crate::{
@@ -27,6 +27,7 @@ enum Op {
     Due(&'static str),
     Tag(&'static str),
     Append(&'static str),
+    Prepend(&'static str),
     Id,
 }
 
@@ -90,6 +91,7 @@ fn call(env: &Env<'_>, refs: &str, op: Op) -> Result<Outcome, Error> {
         Op::Due(input) => due(env, &targets, input),
         Op::Tag(t) => tag(env, &targets, &[t.to_owned()]),
         Op::Append(t) => append(env, &targets, t),
+        Op::Prepend(t) => prepend(env, &targets, t),
         Op::Id => id(env, &targets, None),
     }
 }
@@ -642,17 +644,48 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "human edits an agent's",
+        name: "human edits an agent's; a second owner warns",
         todo: "A started:2026-09-29T0800Z owner:agent1\n",
-        steps: &[step(
-            "",
-            "1",
-            Op::Tag("+x"),
-            Want::Done(
-                "A started:2026-09-29T0800Z owner:agent1 +x\n",
-                &["1 tagged +x", "1 is claimed by agent1"],
+        steps: &[
+            step(
+                "",
+                "1",
+                Op::Tag("+x"),
+                Want::Done(
+                    "A started:2026-09-29T0800Z owner:agent1 +x\n",
+                    &["1 tagged +x", "1 is claimed by agent1"],
+                ),
             ),
-        )],
+            step(
+                "",
+                "1",
+                Op::Tag("owner:bob"),
+                Want::Done(
+                    "A started:2026-09-29T0800Z owner:agent1 +x owner:bob\n",
+                    &[
+                        "1 tagged owner:bob",
+                        "1 already has owner:agent1; the first one counts",
+                        "1 is claimed by agent1",
+                    ],
+                ),
+            ),
+            step(
+                "",
+                "1",
+                Op::Prepend("owner:carl"),
+                Want::Done(
+                    "owner:carl A started:2026-09-29T0800Z owner:agent1 +x \
+                     owner:bob\n",
+                    &[
+                        "1 owner:carl A started:2026-09-29T0800Z \
+                         owner:agent1 +x owner:bob",
+                        "1 already has owner:agent1; owner:carl comes first \
+                         and counts",
+                        "1 was claimed by agent1",
+                    ],
+                ),
+            ),
+        ],
     },
     Case {
         name: "human tags an agent's task that has the tag",

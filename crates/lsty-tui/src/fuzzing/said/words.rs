@@ -1,7 +1,7 @@
 //! What a clause says the line of its task holds, and counts.
 
 use lsty_core::{
-    errs::{self, Tasks, Token},
+    errs::{self, Tasks},
     ops::Pass,
     todotxt::{Line, Priority},
 };
@@ -74,9 +74,11 @@ pub(in crate::fuzzing) enum Echo {
         has: bool,
         already: bool,
     },
-    /// ` already has X; the first one counts`: the line the key wrote has
-    /// the tag's key more than once, the first time as the tag.
-    First(Token),
+    /// ` already has X; the first one counts` (or `; Y comes first and
+    /// counts`): the line the key wrote has each tag's key more than once,
+    /// the first time as the tag, and later as the one that counted before
+    /// when the write put the tag before it.
+    First(Vec<errs::First>),
     /// ` deprioritized`, or ` has no priority` (`already`): it has no
     /// priority, and did before the key.
     Deprioritized { already: bool },

@@ -82,6 +82,12 @@ pub(crate) fn is_wontdo(tok: &TokenView<'_>) -> bool {
 }
 
 impl<'a> TokenView<'a> {
+    /// Whether the tag is one of the `repeats` of its line, which do not
+    /// count and which `show` and the detail panel list apart.
+    pub fn ignored(&self, repeats: &[Self]) -> bool {
+        repeats.iter().any(|e| e.start == self.start)
+    }
+
     /// Whether the word is a tag with `key`.
     pub fn is_tag(&self, key: &[u8]) -> bool {
         self.kind == Kind::Tag && self.key == key
@@ -220,10 +226,12 @@ impl Line {
         end.max(self.tokens.get(0).map_or(0, |t| t.start))
     }
 
-    /// Whether the line carries the tag `wontdo:true`, which means won't
-    /// do on a task in the done state.
+    /// Whether the first `wontdo:` tag of the line is `wontdo:true`, which
+    /// means won't do on a task in the done state.
     pub fn has_wontdo(&self) -> bool {
-        self.tokens().any(|t| is_wontdo(&t))
+        self.tokens()
+            .find(|t| t.is_tag(b"wontdo"))
+            .is_some_and(|t| is_wontdo(&t))
     }
 
     /// The `i`-th token of the description.
