@@ -501,12 +501,13 @@ fn lines_named(said: &Message) -> usize {
 /// The clauses `press` says ([`Head`]), as an undo or a redo says them
 /// again: the first task of a clause, by its words in the list its row is
 /// of (one no row shows, by its line of the files before the key or after
-/// it), and the tasks it links or unblocked or relinked, by their words
-/// now; apart, its notes, which an undo drops, and a claim note may name
-/// after its task is gone (`claims_held` and `history_named` read the
-/// task, `waits_on` the one a stop waits for). The row a task moved or
-/// was reopened to names none: the task itself; nor does a task it left as
-/// it was, which a step does not keep (`heard` in actions.rs).
+/// it; an edit's, by its line before the edit), and the tasks it links or
+/// unblocked or relinked, by their words now; apart, its notes, which an
+/// undo drops, and a claim note may name after its task is gone
+/// (`claims_held` and `history_named` read the task, `waits_on` the one a
+/// stop waits for). The row a task moved or was reopened to names none:
+/// the task itself; nor does a task it left as it was, which a step does
+/// not keep (`heard` in actions.rs).
 pub(super) fn heads(
     press: &Press<'_>,
     now: &Rows,
@@ -522,8 +523,12 @@ pub(super) fn heads(
             (At::Before, None) => (&no_rows, before),
             (At::After | At::Placed, _) => (now, after),
         };
-        let line = line_at(files, line_named(n, rows, files, press.name));
-        Line::parse(line.unwrap_or_default()).text()
+        let at = line_named(n, rows, files, press.name);
+        // an edit's task by its line as the edit found it, which an undo
+        // puts back: the edit keeps its place
+        let edited = of.is_some_and(|c| matches!(c.kind, Kind::Edited(_)));
+        let files = if edited && !undo { before } else { files };
+        Line::parse(line_at(files, at).unwrap_or_default()).text()
     };
     heads_of(&press.said, undo, words)
 }
