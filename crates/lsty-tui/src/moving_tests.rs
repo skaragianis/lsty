@@ -290,10 +290,11 @@ fn check_after_completing_the_last(typed: &str, rows: &str, file: &str) {
 
 const RESTORED: &str =
     "x 2026-09-28 x Fix\nx 2026-09-28 Open\nx 2026-09-28 x Pay\n";
+const OTHER_FILE: &str = "A\nB\nx 2026-09-29 C\nOther\n";
 const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
 
 /// The rows of the archived tasks that come back still done.
-const RESTORES: [(&str, &str, &str); 8] = [
+const RESTORES: [(&str, &str, &str); 10] = [
     (
         ":restore done:1 done:2 done:3<CR>j:replace 5 Pay<CR>k",
         "A|B|x 2026-09-28 x Fix*|Open|x 2026-09-28 Pay*",
@@ -322,8 +323,18 @@ const RESTORES: [(&str, &str, &str); 8] = [
     ),
     (
         ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>",
+        "Other*",
+        OTHER_FILE,
+    ),
+    (
+        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>j",
         "",
-        "A\nB\nx 2026-09-29 C\nOther\n",
+        OTHER_FILE,
+    ),
+    (
+        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>u<C-r>",
+        "Other*",
+        OTHER_FILE,
     ),
     (
         ":restore done:1<CR>:set hidden_tasks=later<CR>\

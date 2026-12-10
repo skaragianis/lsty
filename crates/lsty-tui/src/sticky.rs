@@ -149,9 +149,13 @@ impl Model {
 
     /// Lets go of every hold on a task that the view matches or that is
     /// gone, so that a hold made for a view that has changed since never
-    /// shows later; a pinned row stays held while it is still done, and
-    /// goes once it is open, whatever the view matches.
+    /// shows later; a pinned row stays held while it is still done, and is
+    /// unpinned (and held) once it is open.
     pub(crate) fn release_matched(&mut self) {
+        let snap = &self.snap;
+        let open =
+            |at: &Place| snap.at(at.source, at.nr).is_some_and(Task::is_open);
+        self.sticky.pinned.retain(|at| !open(at));
         let scope = self.scope();
         let shown: Vec<_> = self
             .sticky
@@ -159,14 +163,10 @@ impl Model {
             .keys()
             .copied()
             .filter(|at| {
-                let Some(task) = self.snap.at(at.source, at.nr) else {
-                    return true;
-                };
-                if self.sticky.pinned.contains(at) {
-                    task.is_open()
-                } else {
+                self.snap.at(at.source, at.nr).is_none_or(|task| {
                     scope.holds(&self.snap, task)
-                }
+                        && (task.is_open() || !self.sticky.pinned.contains(at))
+                })
             })
             .collect();
         for at in &shown {
