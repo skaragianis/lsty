@@ -385,7 +385,7 @@ impl Side {
         let aim = asked.map(|(a, _)| self.model.aimed(a));
         let moves =
             matches!(aim, Some(Action::MoveTaskDown | Action::MoveTaskUp));
-        let colon = self.on_colon();
+        let (colon, ranged) = (self.on_colon(), self.ranged().is_some());
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let before = self.kept();
         let day = self.model.day_behind().is_some();
@@ -414,6 +414,7 @@ impl Side {
             seen: &seen,
             aim,
             colon,
+            ranged,
             selected: self.model.visual.is_some(),
             today: self.model.today().date,
             name: &name,
@@ -1030,6 +1031,8 @@ struct Press<'a> {
     aim: Option<Action>,
     /// Whether the key was typed into the `:` line.
     colon: bool,
+    /// Whether the `:` line the key ran held the range of the selection.
+    ranged: bool,
     /// Whether a selection is on as the message is said: its hint then
     /// names no task.
     selected: bool,

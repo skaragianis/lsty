@@ -95,9 +95,12 @@ pub fn inline_options(name: &str) -> Vec<String> {
         .collect()
 }
 
+/// The words after its name of a command that takes no selected tasks.
+pub(crate) const TAKES_NO_TASKS: &str = " takes no selected tasks";
+
 /// The refusal of selected tasks by a command that takes none.
 pub fn takes_no_tasks(name: &str) -> Error {
-    Error::new(Code::Usage, format!("{name} takes no selected tasks"))
+    Error::new(Code::Usage, format!("{name}{TAKES_NO_TASKS}"))
 }
 
 /// Runs the command given as `words` as the human, with the files, the

@@ -47,6 +47,9 @@ pub use env::{Env, TuiArgs};
 /// The words a refusal of a command no one knows starts with.
 #[cfg(any(test, feature = "fuzzing"))]
 pub const UNKNOWN_COMMAND: &str = inline::UNKNOWN_COMMAND;
+/// The words after its name of a command that takes no selected tasks.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const TAKES_NO_TASKS: &str = inline::TAKES_NO_TASKS;
 pub use inline::{
     Inline, Places, Shown, inline_command, inline_commands, inline_names,
     inline_options, run_inline, takes_no_tasks,

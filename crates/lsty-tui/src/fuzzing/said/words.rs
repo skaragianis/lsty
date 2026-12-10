@@ -1,7 +1,7 @@
 //! The words of a clause past the task it names: words that only tell,
 //! what the line of its task holds, and counts.
 
-use lsty_cli::UNKNOWN_COMMAND;
+use lsty_cli::{TAKES_NO_TASKS, UNKNOWN_COMMAND};
 use lsty_core::{
     dates::{ACCEPTED, NOT_A_DATE},
     list::NO_TASK,
@@ -128,6 +128,15 @@ impl<'a> Words<'a> {
     /// Whether the words after a task only tell: see [`OF_TASK`].
     pub(super) fn told_of(&self) -> bool {
         OF_TASK.contains(&self.whole)
+    }
+
+    /// Whether they are the refusal of a command that takes no selected
+    /// tasks, by its one-word name.
+    pub(super) fn unselectable(&self) -> bool {
+        self.whole
+            .strip_suffix(TAKES_NO_TASKS)
+            .and_then(word)
+            .is_some()
     }
 }
 

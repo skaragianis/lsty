@@ -255,6 +255,7 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows) {
                 echo_held(echo, [&line, &was], undo, kept)
             }
             (None, Kind::Closed(name)) => press.closed.as_ref() == Some(name),
+            (None, Kind::Unselectable) => press.ranged,
             _ => continue,
         };
         assert!(held, "unknown clause {c:?}: {}", press.name);
