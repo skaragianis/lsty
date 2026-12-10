@@ -129,6 +129,11 @@ impl Matcher {
             .any(|b| starts_with(&b.strokes, &self.pending))
     }
 
+    /// Takes the pending keys, to be typed as the keys they are.
+    pub fn flush(&mut self) -> Vec<Stroke> {
+        std::mem::take(&mut self.pending)
+    }
+
     /// Drops the pending keys, the count and the last refusal.
     pub fn reset(&mut self) {
         self.pending.clear();

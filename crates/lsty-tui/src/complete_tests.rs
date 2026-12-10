@@ -7,11 +7,11 @@ use crate::{
     complete::{POPUP_ROWS, ring},
     field::Field,
     model::Model,
-    msg::Msg,
+    msg::{Button, Gesture, Msg},
     segments::line_field,
     test_util::{
-        NOW, alone, deps, instant, keys, press, reload, started, todo_of,
-        workdir,
+        Between, NOW, alone, deps, gesture, instant, keys, press, reload,
+        started, todo_of, workdir,
     },
 };
 
@@ -337,36 +337,98 @@ fn an_insert_rebind_of_c_e_reaches_the_open_popup_quietly() {
     assert_eq!(text_of(&model), "");
 }
 
+type Saved = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Between,
+    &'static str,
+    &'static str,
+);
+
+/// (keys.toml, typed, keys, what comes between, keys after, saved line): a
+/// replayed key that ends the word leaves the popup nothing to accept; a
+/// paste or a gesture ends the keys waiting as a key matching nothing does,
+/// a resize does not.
+const SAVED: [Saved; 8] = [
+    (
+        "[insert]\ncommit = [\"<C-s>\"]\n\
+         [completion]\naccept = [\"<Tab>\", \"<C-s>\"]\n",
+        " +work",
+        "<C-s>",
+        None,
+        "",
+        "Call client +work",
+    ),
+    (
+        "[completion]\nnext = [\"<Space>x\"]\n",
+        " +w",
+        "<Space><Tab><CR>",
+        None,
+        "",
+        "Call client +w",
+    ),
+    (
+        "[completion]\nnext = [\"<Space>xy\"]\n",
+        " +w",
+        "<Space>x<Tab><CR>",
+        None,
+        "",
+        "Call client +w x",
+    ),
+    (
+        "[completion]\nnext = [\"<Space>x\"]\n",
+        " +w",
+        "<Space>",
+        Some(|| Msg::Paste("y".to_owned())),
+        "<CR>",
+        "Call client +w y",
+    ),
+    (
+        "[completion]\nnext = [\"<Space>x\"]\n",
+        " +w",
+        "<Space>",
+        Some(|| gesture(Gesture::Down(Button::Left))),
+        "x<CR>",
+        "xCall client +w",
+    ),
+    (
+        "[completion]\nnext = [\"<Space>x\"]\n",
+        " +w",
+        "<Space>",
+        Some(|| gesture(Gesture::Wheel { up: false })),
+        "x<CR><CR>",
+        "Call client +work.acme",
+    ),
+    (
+        "[completion]\nnext = [\"<Space>x\"]\n",
+        " +w",
+        "<Space>",
+        Some(|| Msg::Resize(100, 30)),
+        "x<CR><CR>",
+        "Call client +work.acme",
+    ),
+    (
+        "[completion]\nnext = [\"<Space>x\"]\n",
+        " +w",
+        "<Space>",
+        None,
+        "x<CR><CR>",
+        "Call client +work.acme",
+    ),
+];
+
 #[test]
 fn a_rebound_commit_key_saves_on_the_word_typed() {
-    // (keys.toml, typed, keys, saved line): a replayed key that ends the
-    // word leaves the popup nothing to accept.
-    let table = [
-        (
-            "[insert]\ncommit = [\"<C-s>\"]\n\
-             [completion]\naccept = [\"<Tab>\", \"<C-s>\"]\n",
-            " +work",
-            "<C-s>",
-            "Call client +work",
-        ),
-        (
-            "[completion]\nnext = [\"<Space>x\"]\n",
-            " +w",
-            "<Space><Tab><CR>",
-            "Call client +w",
-        ),
-        (
-            "[completion]\nnext = [\"<Space>xy\"]\n",
-            " +w",
-            "<Space>x<Tab><CR>",
-            "Call client +w x",
-        ),
-    ];
-    for (toml, typed, pressed, saved) in table {
+    for (toml, typed, pressed, between, after, saved) in SAVED {
         let dir = listed();
         fs::write(dir.path().join("keys.toml"), toml).unwrap();
         let mut model = typing(dir.path(), typed);
         keys(&mut model, pressed);
+        if let Some(msg) = between {
+            model.update(msg());
+        }
+        keys(&mut model, after);
         assert!(model.edit.is_none(), "{pressed}");
         assert_eq!(
             todo_of(dir.path()).lines().last(),
