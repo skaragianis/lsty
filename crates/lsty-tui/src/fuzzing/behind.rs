@@ -3,11 +3,14 @@
 
 use std::{cmp::Ordering, fs, path::Path};
 
-use lsty_core::errs::{Nr, Source};
+use lsty_core::{
+    errs::{Nr, Source},
+    lineid::fuzzing::lcs,
+};
 
 use super::{
-    AFTER, LINES, Matcher, NOWHERE, OPENER, OPENERS, Place, REWRITE, Row,
-    STALE, Side, asked, dim, fill, keys, reload,
+    AFTER, AMID, AMIDST, LINES, Matcher, Model, NOWHERE, OPENER, OPENERS,
+    Place, REWRITE, Row, STALE, Side, asked, dim, fill, keys, reload,
 };
 
 /// Changes the todo file in `dir` as another writer would: a line `arg`
@@ -16,9 +19,9 @@ use super::{
 /// it. Tells where each line went: none when it changed, went or got a
 /// twin, or a twin of it went; where a row held there goes, as the diff
 /// has it, an edited line in its place, which is how the list itself
-/// follows a sticky row, not a rule of its own; and what became of each
-/// task, as the edit made it.
-fn rewrite(dir: &Path, op: u8, arg: usize) -> (Wents, Wents, Vec<Task>) {
+/// follows a sticky row, not a rule of its own; what became of each task,
+/// as the edit made it; and the lines before the edit and after it.
+fn rewrite(dir: &Path, op: u8, arg: usize) -> Rewrite {
     let path = dir.join("todo.txt");
     let text = fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
@@ -35,12 +38,13 @@ fn rewrite(dir: &Path, op: u8, arg: usize) -> (Wents, Wents, Vec<Task>) {
     let twin = edit(&mut lines, op, at, (arg, matches));
     let text = lines.iter().fold(String::new(), |all, l| all + l + "\n");
     fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
-    let moved = went(&before, op, at, twin.as_ref());
-    (
-        moved,
-        held(&before, &lines, op),
-        tasks([&before, &lines], op, at),
-    )
+    Rewrite {
+        moved: went(&before, op, at, twin.as_ref()),
+        held: held(&before, &lines, op),
+        tasks: tasks([&before, &lines], op, at),
+        before,
+        after: lines,
+    }
 }
 
 /// Where each line of `before` went at the edit `op` at the line `at`:
@@ -131,6 +135,43 @@ fn tasks([before, after]: [&[String]; 2], op: u8, at: usize) -> Vec<Task> {
     (0..before.len()).map(task).collect()
 }
 
+/// Where each line of `start` stands in `now`: on its line when it is
+/// there unchanged, its text on as many lines as in `start` and it at the
+/// same rank among them, and the lines both hold stand in one order; else
+/// lost.
+fn kept(start: &[String], now: &[String]) -> Vec<Task> {
+    let on = |lines: &[String], text: &String| -> Vec<usize> {
+        (0..lines.len()).filter(|&i| lines[i] == *text).collect()
+    };
+    let ordered = one_order(start, now);
+    let task = |i: usize| {
+        let (was, is) = (on(start, &start[i]), on(now, &start[i]));
+        let rank = was.iter().position(|&at| at == i);
+        match rank.and_then(|rank| is.get(rank)) {
+            Some(&at) if ordered && was.len() == is.len() => Task::At(at),
+            _ => Task::Gone,
+        }
+    };
+    (0..start.len()).map(task).collect()
+}
+
+/// Whether the lines `a` and `b` both hold, blank ones aside, stand in one
+/// order: a longest run of lines common to both, in order, takes every copy
+/// of a text that both hold.
+fn one_order(a: &[String], b: &[String]) -> bool {
+    let [a, b] = [a, b].map(|lines| {
+        let full = lines.iter().filter(|l| !l.trim().is_empty());
+        full.map(String::as_bytes).collect::<Vec<_>>()
+    });
+    let mut rest = b.clone();
+    let mut take = |x: &&[u8]| {
+        rest.iter()
+            .position(|y| y == x)
+            .map(|j| rest.swap_remove(j))
+    };
+    lcs(&a, &b) == a.iter().filter_map(&mut take).count()
+}
+
 /// What became of a task of the todo file, as the edit made it.
 #[derive(Clone, Copy)]
 enum Task {
@@ -143,6 +184,17 @@ enum Task {
     /// Its text stands in the file still, but on another number of lines:
     /// no reader can tell which of them is the task.
     Twin,
+}
+
+/// What an outside edit did: where each line went and where a row held
+/// there goes (see [`rewrite`]), what became of each task, and the lines
+/// of the todo file before the edit and after it.
+struct Rewrite {
+    moved: Wents,
+    held: Wents,
+    tasks: Vec<Task>,
+    before: Vec<String>,
+    after: Vec<String>,
 }
 
 /// For each line of a file, the lines it may now be.
@@ -170,7 +222,7 @@ fn behind(
     side: &mut Side,
     (op, arg, count, key): (u8, usize, &str, &str),
     trail: &[String],
-) -> Option<(bool, bool)> {
+) -> (super::Refuses, Covered) {
     // The count or selection is typed in NORMAL, with no keys before it.
     if side.model.matchers.values().any(Matcher::cancels) {
         keys(&mut side.model, "<Esc>");
@@ -180,10 +232,17 @@ fn behind(
     }
     keys(&mut side.model, count);
     let typed = side.model.typed_count();
-    let covered: Vec<Place> =
-        side.model.rows_of(typed).iter().map(Row::place).collect();
-    let (moved, held, tasks) = rewrite(side.dir.path(), op, arg);
-    if op & 4 == 0 {
+    let places = |m: &Model| m.rows_of(typed).iter().map(Row::place).collect();
+    let covered: Vec<Place> = places(&side.model);
+    let Rewrite {
+        moved,
+        held,
+        tasks,
+        before: lines,
+        ..
+    } = rewrite(side.dir.path(), op, arg);
+    let open_first = op & 4 == 0;
+    if open_first {
         side.moved = Some(moved);
     } else {
         side.reading(Some(&held), |m| drop(reload(m)), trail);
@@ -202,10 +261,17 @@ fn behind(
     let typing = side.typing();
     let none = covered.is_empty();
     assert!(!opener || !lit || !todo || none || typing, "{trail:?}");
-    let open_first = op & 4 == 0;
     let refuses =
         typing.then(|| open(side, &covered, &tasks, (open_first, typed > 0)));
-    refuses.map(|refuses| (refuses, open_first))
+    let refuses = refuses.map(|refuses| (refuses, open_first));
+    (
+        refuses,
+        Covered {
+            places: covered,
+            tasks,
+            lines,
+        },
+    )
 }
 
 /// Notes the lines a prompt opened on the tasks `covered` writes, each
@@ -242,8 +308,10 @@ fn open(
     let rows: Vec<usize> = on.iter().map(|&(_, row)| row).collect();
     let edited = covered.iter().any(|p| matches!(task(p), Task::Edited(_)));
     let all = on.len() == covered.len();
+    // A field whose line changed writes nothing.
+    let field = side.model.edit.is_some();
     let (writes, refuses) = if open_first {
-        (all, edited || !one_run(&rows))
+        (all && !(field && edited), edited || !one_run(&rows))
     } else {
         (one_run(&rows), counted || edited || !all)
     };
@@ -264,12 +332,63 @@ fn one_run(rows: &[usize]) -> bool {
 
 /// Whether the step byte `op` is an outside edit and a key after it.
 pub(super) fn rewrites(op: u8) -> bool {
-    op >= REWRITE || op == OPENER || AFTER.contains(&op)
+    op >= REWRITE || op == OPENER || op == AMID || AFTER.contains(&op)
+}
+
+/// The tasks a key covered, by their places in the todo file `lines`, and
+/// what the edit made of each.
+pub(super) struct Covered {
+    places: Vec<Place>,
+    tasks: Vec<Task>,
+    lines: Vec<String>,
+}
+
+/// An outside edit while a field or prompt is open: `op` and the line `arg`
+/// pick it, as for `rewrite`; with the tasks the key covered.
+pub(super) struct Amid {
+    edit: (u8, usize),
+    covered: Covered,
+}
+
+impl Amid {
+    /// Makes the edit, the list reading it at once, and tells whether the
+    /// next `<CR>` refuses. Each task goes on from where the first edit
+    /// left it (see `open`); a field lost there finds its line again when
+    /// it is kept from the lines the key read (see `kept`).
+    pub(super) fn make(
+        self,
+        side: &mut Side,
+        trail: &mut Vec<String>,
+    ) -> bool {
+        let (op, arg) = self.edit;
+        trail.push(format!("rewrite {op} {arg} amid"));
+        let edit = rewrite(side.dir.path(), op, arg);
+        side.reading(Some(&edit.held), |m| drop(reload(m)), trail);
+        let Covered {
+            places,
+            tasks,
+            lines,
+        } = self.covered;
+        let field = side.model.edit.is_some();
+        let found = kept(&lines, &edit.after);
+        let task =
+            |i: usize| match tasks.get(i).copied().unwrap_or(Task::At(i)) {
+                _ if field => found[i],
+                Task::At(at) | Task::Edited(at) => edit.tasks[at],
+                lost @ (Task::Gone | Task::Twin) => lost,
+            };
+        let tasks: Vec<Task> = (0..lines.len()).map(task).collect();
+        open(side, &places, &tasks, (true, false))
+    }
 }
 
 /// A rewrite behind the list's back and the key pressed after it: `op`
 /// picks which, the bytes after it the line, the count and the key. For
-/// `OPENER` the key opens a prompt, and the text that ends it follows.
+/// `OPENER` the key opens a prompt, and the text that ends it follows. For
+/// `AMID` the low four bits of a byte pick the edit, read after the key,
+/// and the high four, when not all zero, a second at the next line, read
+/// after a refused `<CR>`; the next byte the key (`AMIDST`) and the count;
+/// a field takes none.
 pub(super) fn rewriting(
     side: &mut Side,
     op: u8,
@@ -278,12 +397,22 @@ pub(super) fn rewriting(
 ) {
     let mut next = || usize::from(bytes.next().unwrap_or(0));
     let arg = next();
+    let edit = |b: usize| REWRITE | u8::try_from(b & 15).unwrap_or_default();
+    let mut between = None;
     let (op, count, (key, then)) = match op {
         OPENER => (
-            REWRITE | u8::try_from(next() & 15).unwrap_or_default(),
+            edit(next()),
             ["2", "3", "vj"][next() % 3],
             OPENERS[next() % OPENERS.len()],
         ),
+        AMID => {
+            let (b, pick) = (next(), next());
+            let op = edit(b & !4);
+            between = (b > 15).then(|| (edit(b >> 4), arg + 1));
+            let (key, then) = AMIDST[pick % AMIDST.len()];
+            let count = ["", "2", "vj"][pick / AMIDST.len() % 3];
+            (op, if key == "a" { "" } else { count }, (key, then))
+        }
         REWRITE.. => (
             op,
             ["", "2", "3"][next() % 3],
@@ -292,6 +421,7 @@ pub(super) fn rewriting(
         _ => (op, "", (["u", "<C-r>"][usize::from(op & 8 != 0)], "")),
     };
     trail.push(format!("rewrite {op} {arg} {count}{key}"));
-    let refuses = behind(side, (op, arg, count, key), trail);
-    fill(side, then, refuses, trail);
+    let (refuses, covered) = behind(side, (op, arg, count, key), trail);
+    let between = between.map(|edit| Amid { edit, covered });
+    fill(side, then, (refuses, between), trail);
 }

@@ -195,6 +195,16 @@ const OPENER: u8 = 0xB3;
 /// that fills it: what `OPENER` presses.
 const OPENERS: [(&str, &str); 3] = [DATED, TAGGED, UNOWNED];
 
+/// The step byte for a field or a prompt opened on the cursor's task, a
+/// count's or a selection's, an outside edit read while it is open, and the
+/// text that ends it; a second edit may come between a refused `<CR>` and
+/// the next (see `rewriting`). The byte is none of those the seeds hold.
+const AMID: u8 = 0xB7;
+
+/// The keys `AMID` presses, each with the text that fills its field or
+/// prompt.
+const AMIDST: [(&str, &str); 4] = [("a", "Z"), DATED, TAGGED, UNOWNED];
+
 /// The keys of `KEYS` that open a prompt, each with the text that fills it.
 const DATED: (&str, &str) = ("gd", "2030-01-01");
 const TAGGED: (&str, &str) = ("gt", "k:v");
@@ -224,7 +234,7 @@ struct Side {
     moved: Option<Vec<Vec<usize>>>,
     /// While the field a key opened is open, the lines that key was to
     /// write on.
-    opened: Vec<(usize, usize)>,
+    opened: Lines,
     /// The list's clock.
     clock: Rc<Cell<Timestamp>>,
     /// The clipboard, which holds what the list last copied.
@@ -965,6 +975,13 @@ type Hint = Option<(Action, Answer)>;
 /// The bytes of the todo file and the done file.
 type Files = [Vec<u8>; 2];
 
+/// Whether a prompt's first `<CR>` refuses, with whether the prompt opened
+/// before the list read the edit, when that is known (see [`fill`]).
+type Refuses = Option<(bool, bool)>;
+
+/// Lines, each by its file and its index.
+type Lines = Vec<(usize, usize)>;
+
 /// A press and what it said.
 struct Press<'a> {
     said: Message,
@@ -1395,7 +1412,8 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// the list is shown, a `:` command instead (see `colon`): the next byte
 /// picks its row. One in `DEP` is `:dep` or `:undep` between two rows the next
 /// two bytes pick. `OPENER` is a count, an outside edit and a prompt on the
-/// count's tasks. `MINUTE` and `DAY` are the clock moving instead; `DUE` and
+/// count's tasks; `AMID` an edit while a field or prompt is open. `MINUTE`
+/// and `DAY` are the clock moving instead; `DUE` and
 /// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` adds `x`.
 ///
 /// # Panics
@@ -1471,7 +1489,7 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
     };
     trail.push(key.to_owned());
     side.checked(key, trail);
-    fill(side, then, None, trail);
+    fill(side, then, (None, None), trail);
     side.model.deps.config.include_creation = creation;
 }
 
@@ -1522,11 +1540,12 @@ fn changes(kind: PromptKind, word: &str, line: &[u8]) -> bool {
 /// write on, and against `refuses`, whether the first one refuses, when
 /// that is known with whether the prompt opened before the list read the
 /// edit. A prompt that writes on no line refuses both; when it opened
-/// first, its `<Esc>` leaves no refusal behind.
+/// first, its `<Esc>` leaves no refusal behind. `between` is an outside
+/// edit read after a refused first `<CR>` (see [`behind::Amid`]).
 fn fill(
     side: &mut Side,
     then: &str,
-    refuses: Option<(bool, bool)>,
+    (refuses, between): (Refuses, Option<behind::Amid>),
     trail: &mut Vec<String>,
 ) {
     if !then.is_empty() && side.typing() {
@@ -1534,9 +1553,8 @@ fn fill(
         keys(&mut side.model, then);
         // A field that adds a task writes none of `opened`.
         let kind = side.model.prompt().map(|p| p.kind);
-        let (before, opened) = (side.files(), side.opened.clone());
-        commit(side, refuses, trail);
-        if let Some(kind) = kind {
+        let (before, opened) = commit(side, (refuses, between), trail);
+        if let Some(kind) = kind.filter(|_| !side.typing()) {
             let files = [&before, &side.files()];
             wrote_each((kind, then), &opened, files, trail);
         }
@@ -1547,28 +1565,51 @@ fn fill(
 }
 
 /// Presses `<CR>` in the open prompt, and a second when the first left it
-/// open, each checked as [`fill`] says.
+/// open, each checked as [`fill`] says: the second refuses only when it
+/// writes on no line, or as the first would after the edit `between`.
+/// Tells the files before the last and the lines it was to write on.
 fn commit(
     side: &mut Side,
-    refuses: Option<(bool, bool)>,
+    (refuses, between): (Refuses, Option<behind::Amid>),
     trail: &mut Vec<String>,
-) {
-    let nowhere = side.opened == [NOWHERE];
-    side.checked("<CR>", trail);
-    let looked = side.model.message.text() == Some(messages::REFUSED);
-    if let Some((refuses, _)) = refuses {
-        assert_eq!(looked, refuses || nowhere, "first <CR>: {trail:?}");
-    }
+) -> (Files, Lines) {
+    let first = refuses.map(|(refuses, _)| refuses);
+    let mut last = (side.files(), side.opened.clone());
+    enter(side, first, &last.1, trail);
     // A `<CR>` that was refused leaves the prompt open: the next one
     // writes, or is refused again.
     if side.typing() {
+        let mut again = first.map(|_| false);
+        if let Some(edit) = between {
+            again = Some(edit.make(side, trail));
+            last = (side.files(), side.opened.clone());
+        }
         trail.push("<CR>".to_owned());
-        side.checked("<CR>", trail);
+        enter(side, again, &last.1, trail);
     }
-    let open = side.typing();
-    assert!(!nowhere || refuses.is_none() || open, "{trail:?}");
+    let nowhere = last.1 == [NOWHERE];
     if nowhere && refuses.is_some_and(|(_, first)| first) {
         trail.push("<Esc>".to_owned());
         keys(&mut side.model, "<Esc>");
     }
+    last
+}
+
+/// Presses `<CR>` in the open prompt, which is to write on `opened` and,
+/// when `refuses` is known, to refuse as it says, or when it writes on no
+/// line, which leaves the prompt open.
+fn enter(
+    side: &mut Side,
+    refuses: Option<bool>,
+    opened: &[(usize, usize)],
+    trail: &[String],
+) {
+    side.checked("<CR>", trail);
+    let Some(refuses) = refuses else {
+        return;
+    };
+    let stays = refuses || opened == [NOWHERE];
+    let looked = side.model.message.text() == Some(messages::REFUSED);
+    assert_eq!(looked, stays, "<CR>: {trail:?}");
+    assert!(!stays || side.typing(), "{trail:?}");
 }

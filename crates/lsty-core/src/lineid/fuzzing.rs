@@ -4,7 +4,7 @@
 use super::{diff::common_pairs, follow, remap};
 
 /// The length of a longest common subsequence, by the table.
-fn lcs(a: &[&[u8]], b: &[&[u8]]) -> usize {
+pub fn lcs(a: &[&[u8]], b: &[&[u8]]) -> usize {
     let mut table = vec![vec![0_usize; b.len() + 1]; a.len() + 1];
     for (i, x) in a.iter().enumerate() {
         for (j, y) in b.iter().enumerate() {
