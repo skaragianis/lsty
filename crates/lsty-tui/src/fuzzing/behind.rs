@@ -223,29 +223,29 @@ fn behind(
     (op, arg, count, key): (u8, usize, &str, &str),
     trail: &[String],
 ) -> (super::Refuses, Covered) {
-    // The count or selection is typed in NORMAL, with no keys before it.
-    if side.model.matchers.values().any(Matcher::cancels) {
-        keys(&mut side.model, "<Esc>");
-    }
-    if side.model.visual.is_some() {
-        keys(&mut side.model, "<Esc>");
-    }
+    normal(&mut side.model);
     keys(&mut side.model, count);
     let typed = side.model.typed_count();
     let places = |m: &Model| m.rows_of(typed).iter().map(Row::place).collect();
-    let covered: Vec<Place> = places(&side.model);
+    let (mut covered, empty): (Vec<Place>, _) =
+        (places(&side.model), side.model.rows.is_empty());
     let Rewrite {
         moved,
         held,
-        tasks,
-        before: lines,
-        ..
+        mut tasks,
+        before: mut lines,
+        after,
     } = rewrite(side.dir.path(), op, arg);
     let open_first = op & 4 == 0;
     if open_first {
         side.moved = Some(moved);
     } else {
         side.reading(Some(&held), |m| drop(reload(m)), trail);
+        // Over an empty list nothing was typed: the key takes the row the
+        // reading put under the cursor, as it stands.
+        if empty && typed == 0 {
+            (covered, tasks, lines) = (places(&side.model), Vec::new(), after);
+        }
     }
     let lit = asked(&side.model, key).is_none_or(|(_, a)| !dim(a));
     side.checked(key, trail);
@@ -272,6 +272,17 @@ fn behind(
             lines,
         },
     )
+}
+
+/// Leaves a key begun and VISUAL, so that a count or selection is typed in
+/// NORMAL with no keys before it.
+fn normal(model: &mut Model) {
+    if model.matchers.values().any(Matcher::cancels) {
+        keys(model, "<Esc>");
+    }
+    if model.visual.is_some() {
+        keys(model, "<Esc>");
+    }
 }
 
 /// Notes the lines a prompt opened on the tasks `covered` writes, each
