@@ -16,6 +16,11 @@ keys :
 type due 5 fri
 keys <CR>
 frame due-frame
+keys :
+type dep 5 on 4
+keys <CR>
+keys u
+frame undo-frame
 file todo.txt a-file
 -- config.toml --
 show_sidebar = false
@@ -62,6 +67,15 @@ E
 │  4       E                                                                            fri        │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  N  sort(manual)  ▶ 1 doing  5 due 2026-10-02  n new  x done  t start  T wont            1|5  9.9.9
+-- undo-frame --
+┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
+│  4 ⧗     A dep:b                                                                                 │
+│  3       B                                                                                 b     │
+│  2   (A) C                                                                                       │
+│  1 ▷     D                                                                                    0m │
+│  5       E                                                                            fri        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  ▶ 1 doing  undid: 4 is id:t001; 5 now waits for 4  n new  x done       5|5  9.9.9
 -- a-file --
 A dep:b
 B id:b

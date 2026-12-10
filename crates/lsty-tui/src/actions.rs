@@ -268,7 +268,7 @@ impl Model {
     ) -> Vec<String> {
         let was = self.accept_read(outcome.read(), &clock);
         let msgs = outcome.said().to_vec();
-        let heads = outcome.heads().to_vec();
+        let heads = said_again(&outcome);
         if outcome.no_op() {
             then(self);
             let said = self.rendered(&msgs, &was);
@@ -620,14 +620,28 @@ struct Moved<'a> {
     to: &'a errs::Name,
 }
 
-/// What a step says again: the line of each task the write ran on (the
-/// first message, when it did not run on them one by one), and after it
-/// where the task went and the notes that are its own.
+/// Where each line a step says again begins in what `outcome` said: the
+/// messages of each task the write ran on (the first message, when it did
+/// not run on them one by one), and each change it reported that is no
+/// note, a second change of one task too.
+fn said_again(outcome: &Outcome) -> Vec<usize> {
+    let msgs = outcome.said();
+    let lines = (outcome.reports().iter())
+        .filter(|&&at| msgs.get(at).is_some_and(|m| m.note().is_none()));
+    let heads = outcome.heads();
+    let first = if heads.is_empty() { &[0][..] } else { heads };
+    let mut heads: Vec<usize> = first.iter().chain(lines).copied().collect();
+    heads.sort_unstable();
+    heads.dedup();
+    heads
+}
+
+/// What a step says again: each line (`heads`, see [`said_again`]), and
+/// after it where the task went and the notes that are its own.
 fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
-    let starts = if heads.is_empty() { &[0] } else { heads };
-    let ends = starts.iter().skip(1).copied().chain([msgs.len()]);
+    let ends = heads.iter().skip(1).copied().chain([msgs.len()]);
     let mut said = Vec::new();
-    for (&start, end) in starts.iter().zip(ends) {
+    for (&start, end) in heads.iter().zip(ends) {
         let [line, notes @ ..] = msgs.get(start..end).unwrap_or_default()
         else {
             continue;
