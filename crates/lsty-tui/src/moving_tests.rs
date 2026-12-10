@@ -14,7 +14,7 @@ use crate::{
     msg::Msg,
     test_util::{
         alone, click, deps, expiry, keys, load_of, press, reload, screen,
-        started, todo_of, workdir, workdir_model,
+        settled, started, todo_of, workdir, workdir_model,
     },
 };
 
@@ -289,7 +289,7 @@ const RESTORED: &str =
 const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
 
 /// The rows of the archived tasks that come back still done.
-const RESTORES: [(&str, &str, &str); 5] = [
+const RESTORES: [(&str, &str, &str); 6] = [
     (
         ":restore done:1 done:2 done:3<CR>j:replace 5 Pay<CR>k",
         "A|B|x 2026-09-28 x Fix*|Open|x 2026-09-28 Pay*",
@@ -311,10 +311,17 @@ const RESTORES: [(&str, &str, &str); 5] = [
         "A|B|x 2026-09-28 x Fix*",
         BACK_FILE,
     ),
+    (
+        ":restore done:1<CR>:set hidden_tasks=later<CR>\
+         :set hidden_tasks=done,later,archive<CR>",
+        "A|B|x 2026-09-28 x Fix*",
+        BACK_FILE,
+    ),
 ];
 
-/// The restored row outlasts the 2 seconds of its message, and a redo
-/// brings it back as the restore did.
+/// The restored row outlasts the 2 seconds of its message, a redo
+/// brings it back as the restore did, and the Done switch turned on and
+/// off again keeps it.
 fn check_restored_outlasts_its_seconds() {
     let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
     let dir = workdir("A\n");
@@ -332,6 +339,9 @@ fn check_restored_outlasts_its_seconds() {
         model.update(expiry(&step).unwrap_or_else(|| panic!("no timer")));
         assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
     }
+    settled(&mut model, "<C-w>5x");
+    settled(&mut model, "x");
+    assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
 }
 
 // 34a.16, 34a.17: sticky until the next key, or the end of what it starts.
