@@ -18,7 +18,7 @@ use crate::{
     model::Model,
     motion::View,
     rows::Row,
-    track::{Place, Remap, Touched, place_of},
+    track::{Moves, Place, Remap, Touched, place_of},
 };
 
 /// The text that takes the place of the date and claim columns.
@@ -39,6 +39,10 @@ pub(crate) struct Sticky {
     /// the first and last bound where the cursor keeps the others. It
     /// starts again at the first pin after none is left.
     span: BTreeSet<Place>,
+    /// The pinned lines a reading took out of the list, by file and text:
+    /// the reading that brings one back done (an undo, a redo, a paste of a
+    /// cut, an outside edit) pins and holds it again.
+    parked: BTreeSet<(Source, Vec<u8>)>,
 }
 
 impl Sticky {
@@ -79,26 +83,56 @@ impl Sticky {
         self.held.len() != before
     }
 
-    /// Moves the places to the new reading; those of lines that are gone
-    /// are dropped.
-    pub(crate) fn remap(&mut self, moved: &Remap) {
-        let track = |set: &BTreeSet<Place>| {
-            set.iter().filter_map(|&at| moved.track(at)).collect()
+    /// Moves the places to `new`, the next reading; those of lines that
+    /// are gone are dropped, a pinned one parked until a reading brings a
+    /// line with its text back.
+    pub(crate) fn remap(&mut self, moves: &Moves<'_>, new: &Snapshot) {
+        let old = moves.old;
+        let kept = |at: Place| {
+            let now = moves.remap.track(at)?;
+            new.at(now.source, now.nr).map(place_of)
         };
+        let track = |set: &BTreeSet<Place>| {
+            set.iter().filter_map(|&at| kept(at)).collect()
+        };
+        let text = |snap: &Snapshot, task: &Task| {
+            (task.source(), snap.line(task).raw().to_vec())
+        };
+        let gone = self.pinned.iter().filter(|&&at| kept(at).is_none());
+        let lines = gone.filter_map(|at| old.at(at.source, at.nr));
+        self.parked.extend(lines.map(|task| text(old, task)));
         let mut next = Self {
             pinned: track(&self.pinned),
             span: track(&self.span),
             ..Self::default()
         };
+        let done = |snap: &Snapshot, line: &(Source, Vec<u8>)| -> Vec<Place> {
+            let done = snap.in_source(line.0).iter().filter(|t| !t.is_open());
+            done.filter(|t| text(snap, t) == *line)
+                .map(place_of)
+                .collect()
+        };
+        self.parked.retain(|line| {
+            let back = done(new, line);
+            if back.len() <= done(old, line).len() {
+                return true;
+            }
+            next.held.extend(back.iter().map(|&at| (at, true)));
+            next.pinned.extend(&back);
+            next.span.extend(back);
+            false
+        });
+        next.parked = std::mem::take(&mut self.parked);
         for (&at, &fresh) in &self.held {
-            let Some(now) = moved.track(at) else {
+            let Some(now) = kept(at) else {
                 continue;
             };
             next.held.insert(now, fresh);
             if let Some(&was) = self.origin.get(&at) {
                 next.origin.insert(
                     now,
-                    moved
+                    moves
+                        .remap
                         .place(Place {
                             source: Source::Todo,
                             nr: was,
@@ -323,8 +357,9 @@ impl Model {
         let span = self.sticky.span.iter().filter_map(|&at| self.row_at(at));
         let (lo, hi) =
             span.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i)));
-        if !(lo..=hi).contains(&self.cursor) {
+        if lo <= hi && !(lo..=hi).contains(&self.cursor) {
             self.sticky.pinned.clear();
+            self.sticky.parked.clear();
         }
         let keep = [keep, going_on, visual, press];
         let top = self.rows.get(self.top).map(Row::place);

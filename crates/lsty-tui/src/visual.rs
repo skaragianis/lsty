@@ -104,7 +104,7 @@ impl Model {
     pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
         self.hist.follow(&moves.remap);
         self.remap_clip(moves);
-        self.sticky.remap(&moves.remap);
+        self.sticky.remap(moves, &self.snap);
         self.remap_peek(&moves.remap);
         self.remap_pointer(&moves.remap);
         self.last_visual = self

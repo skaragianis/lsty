@@ -294,7 +294,7 @@ const OTHER_FILE: &str = "A\nB\nx 2026-09-29 C\nOther\n";
 const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
 
 /// The rows of the archived tasks that come back still done.
-const RESTORES: [(&str, &str, &str); 11] = [
+const RESTORES: [(&str, &str, &str); 13] = [
     (
         ":restore done:1 done:2 done:3<CR>j:replace 5 Pay<CR>k",
         "A|B|x 2026-09-28 x Fix*|Open|x 2026-09-28 Pay*",
@@ -337,9 +337,19 @@ const RESTORES: [(&str, &str, &str); 11] = [
         OTHER_FILE,
     ),
     (
-        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>juj",
+        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>jjuj",
         "x 2026-09-28 Other*",
         "A\nB\nx 2026-09-29 C\nx 2026-09-28 Other\n",
+    ),
+    (
+        ":restore done:1<CR>/Fix<CR>ddju<C-r>uj",
+        "x 2026-09-28 x Fix*",
+        BACK_FILE,
+    ),
+    (
+        ":restore done:1<CR>/Fix<CR>ddpj",
+        "x 2026-09-28 x Fix*",
+        "A\nB\nx 2026-09-29 C\n\nx 2026-09-28 x Fix\n",
     ),
     (
         ":restore done:1<CR>:set hidden_tasks=later<CR>\
@@ -350,8 +360,9 @@ const RESTORES: [(&str, &str, &str); 11] = [
 ];
 
 /// The restored row outlasts the 2 seconds of its message, a redo
-/// brings it back as the restore did, and the Done switch turned on and
-/// off again keeps it.
+/// brings it back as the restore did, the Done switch turned on and off
+/// again keeps it, and an outside edit that takes its line out and puts
+/// it back brings it back.
 fn check_restored_outlasts_its_seconds() {
     let hidden = [Hidden::Later, Hidden::Archive, Hidden::Done];
     let dir = workdir("A\n");
@@ -372,6 +383,14 @@ fn check_restored_outlasts_its_seconds() {
     settled(&mut model, "<C-w>5x");
     settled(&mut model, "x");
     assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
+    for (file, rows) in [
+        ("A\n", &["A"][..]),
+        ("A\nx 2026-09-28 x Fix\n", &["A", "x 2026-09-28 x Fix*"]),
+    ] {
+        fs::write(dir.path().join("todo.txt"), file).unwrap();
+        reload(&mut model);
+        assert_eq!(rows_of(&model), rows);
+    }
 }
 
 // 34a.16, 34a.17: sticky until the next key, or the end of what it starts.
