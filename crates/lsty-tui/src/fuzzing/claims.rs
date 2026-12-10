@@ -247,7 +247,7 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows) {
                 let held = |l: &Line| {
                     lossy(&l.text()) == *text && in_state(*state, l, false, "")
                 };
-                archived(files, held) > 0
+                archived(files, &press.said, held) > 0
             }
             (Some(task), Kind::Echo(echo)) => {
                 let (lines, kept) = lines(task, 1);
@@ -361,7 +361,7 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
     } else {
         lines.iter().filter(|(was, line, _)| was == line).count()
     };
-    drop_unarchived(&mut lines, files, runs);
+    drop_unarchived(&mut lines, (files, &press.said), runs);
     let changed = [kept, press.seen.len() - kept];
     let mut tasks = 0;
     for (c, n, count) in counts(press) {
@@ -881,7 +881,7 @@ fn shifted(files: [&Files; 2], seen: &[(usize, usize)]) -> usize {
 /// the emptied lines, taken in seen order.
 fn drop_unarchived(
     lines: &mut Vec<Seen<'_>>,
-    files: [&Files; 2],
+    (files, said): ([&Files; 2], &Message),
     runs: Option<Command>,
 ) {
     let emptied = |(was, line, _): &Seen<'_>| line.is_empty() && was != line;
@@ -892,7 +892,7 @@ fn drop_unarchived(
     let held = |l: &Line, state| {
         words.contains(&l.text()) && in_state(state, l, false, "")
     };
-    let mut spare = state.map_or(0, |s| archived(files, |l| held(l, s)));
+    let mut spare = state.map_or(0, |s| archived(files, said, |l| held(l, s)));
     lines.retain(|l| {
         !emptied(l) || spare.checked_sub(1).inspect(|s| spare = *s).is_some()
     });
@@ -979,11 +979,24 @@ fn done_lines(files: &[Vec<u8>]) -> impl Iterator<Item = Line> {
     lines.map(Line::parse).filter(Line::is_done)
 }
 
-/// How many more done lines of done.txt hold `held` after the key than
-/// before: what the key archived.
-fn archived(files: [&Files; 2], held: impl Fn(&Line) -> bool) -> usize {
-    let [then, now] = files.map(|f| done_lines(&f[1..]).filter(&held).count());
-    now.saturating_sub(then)
+/// How many done lines of done.txt that hold `held` the key archived: those
+/// more after it than before, and each copy an interrupted move left that
+/// finishing it (as `said` tells) wrote over.
+fn archived(
+    files: [&Files; 2],
+    said: &Message,
+    held: impl Fn(&Line) -> bool,
+) -> usize {
+    let finished = |l: &Line| {
+        let id = l.tags().id.map(lossy);
+        said.finished().any(|f| Some(f) == id.as_deref())
+    };
+    let count = |f: &Files, over: bool| {
+        let lines = done_lines(&f[1..]);
+        lines.filter(|l| held(l) && finished(l) == over).count()
+    };
+    let [then, now] = files;
+    count(now, false).saturating_sub(count(then, false)) + count(now, true)
 }
 
 /// The lines of `text` that are not empty.

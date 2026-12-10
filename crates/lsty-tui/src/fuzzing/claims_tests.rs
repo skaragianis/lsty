@@ -666,10 +666,19 @@ fn finished_moves_leave_one_copy_of_each_id() {
         press.said = Message::of("finished an interrupted move of id:o");
         std::fs::write(side.dir.path().join("done.txt"), copies(now)).unwrap();
         let before = [todo.to_vec(), copies(was)];
-        let finish = || side.finished(&press, &before, &shown);
+        let finish = || side.finished(&press, &before);
         let held = catch_unwind(AssertUnwindSafe(finish)).is_ok();
         assert_eq!(held, holds, "{todo:?} {was} {seen:?} {now}");
     }
+    // The copy a finish wrote over is archived; one of another id, or with
+    // no finish said, is not.
+    let done = |text: &[u8]| [Vec::new(), text.to_vec()];
+    let (copy, other) = (done(&copies(1)), done(b"x 2026-09-01 K id:p"));
+    let finish = Message::of("finished an interrupted move of id:o");
+    let all = |_: &Line| true;
+    assert_eq!(archived([&copy, &copy], &finish, all), 1);
+    assert_eq!(archived([&other, &other], &finish, all), 0);
+    assert_eq!(archived([&copy, &copy], &Message::of("1 deleted"), all), 0);
 }
 
 /// Each way a message says a task waits for others or not, read once.
