@@ -85,34 +85,33 @@ fn links_back(files: &Files, at: Spot) -> Vec<(Spot, String)> {
 /// line before had one exactly when it says (`had`). `stopped: waits for`:
 /// its line after has the `dep:`. A `now` never names its own task, and
 /// its `dep:` names the task named and no other line: the `holders` of
-/// the id are that task's line alone.
+/// the id are that task's line alone. An undo says the key's clause again:
+/// of its lines after it and before it the other way round.
 pub(super) fn waits_on(
     press: &Press<'_>,
     now: &Rows,
     (task, names, link): (&Name, &[Name], &Link),
 ) {
-    let ([before, listed], key) = (press.files, press.name);
+    let ([_, listed], key) = (press.files, press.name);
     let place = |n: &Name| line_named(n, now, listed, key);
     let at = place(task);
     let (waits, had) = match link {
         Link::Stopped(_) => (true, None),
         Link::Waits { waits, had } => (*waits, Some(*had)),
     };
+    let undo = usize::from(press.aim == Some(Action::Undo));
+    let [before, after] = [press.files[undo], press.files[1 - undo]];
     for w in names {
-        let id = id_at(listed, place(w));
+        let id = id_at(after, place(w));
         let id = id.as_deref();
-        assert_eq!(
-            waits_for(listed, at, id),
-            waits,
-            "{w:?} and {at:?}: {key}"
-        );
+        assert_eq!(waits_for(after, at, id), waits, "{w:?} and {at:?}: {key}");
         if let Some(had) = had {
             let was = waits_for(before, at, id);
             assert_eq!(was, had, "{w:?} before {at:?}: {key}");
         }
         if waits && had == Some(false) {
             assert_ne!(place(w), at, "{at:?} now waits for itself: {key}");
-            let held = id.map_or_default(|id| holders(listed, id.as_bytes()));
+            let held = id.map_or_default(|id| holders(after, id.as_bytes()));
             assert_eq!(held, [place(w)], "{w:?} is not the line: {key}");
         }
     }
