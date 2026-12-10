@@ -96,16 +96,33 @@ impl<'a> Words<'a> {
             || after("unknown command ").is_some_and(quoted)
             || after("no task ").or(reopen).is_some_and(Name::whole)
             || steps
+            || self.landed_dependent(" changed since").is_some()
             || self.refused()
+    }
+
+    /// The id of a dependent a paste could not put back they say: `dep:ID
+    /// not restored`, the end of a task's `changed since`, or `a dependent
+    /// of ID is gone`.
+    pub(super) fn unrestored(&self) -> Option<&'a str> {
+        let id = self.whole.strip_prefix("dep:");
+        let id = id.and_then(|t| t.strip_suffix(" not restored"));
+        id.and_then(word)
+            .or_else(|| self.landed_dependent(" is gone"))
+    }
+
+    /// The id of `a dependent of ID` and `end` they are: a dependent no row
+    /// shows.
+    fn landed_dependent(&self, end: &str) -> Option<&'a str> {
+        let id = self.whole.strip_prefix("a dependent of ")?;
+        id.strip_suffix(end).and_then(word)
     }
 
     /// Whether they are a refusal (see [`REFUSED`]) of what the person
     /// typed, quoted or one word (after `id ` for an id), or of a task.
     fn refused(&self) -> bool {
         let typed = |front: &str| {
-            let word = front.strip_prefix("id ").unwrap_or(front);
-            let word = !word.is_empty() && !word.contains(' ');
-            quoted(front) || word || Name::whole(front)
+            let one = word(front.strip_prefix("id ").unwrap_or(front));
+            quoted(front) || one.is_some() || Name::whole(front)
         };
         let typed = |w: &&str| self.whole.strip_suffix(*w).is_some_and(typed);
         REFUSED.iter().any(typed)
@@ -122,6 +139,11 @@ impl<'a> Words<'a> {
 /// Whether `text` is in double quotes.
 fn quoted(text: &str) -> bool {
     text.len() > 1 && text.starts_with('"') && text.ends_with('"')
+}
+
+/// `text`, when it is one word.
+fn word(text: &str) -> Option<&str> {
+    (!text.is_empty() && !text.contains(' ')).then_some(text)
 }
 
 /// Each reason a key passes a task over, with the commands that give it,

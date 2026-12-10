@@ -386,6 +386,11 @@ impl Board {
         self.0.borrow().written.clone()
     }
 
+    /// How many times the model wrote to it.
+    pub(crate) fn copies(&self) -> usize {
+        self.0.borrow().written.len()
+    }
+
     /// Takes what a terminal takes of the commands of an update.
     pub(crate) fn take(&self, cmds: &[Cmd]) {
         for cmd in cmds {
