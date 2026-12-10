@@ -221,6 +221,13 @@ const OUTSIDE_EDITS: &[OutsideEdit] = &[
     ("J line between", "J", "B\nN\nA\nC\n", "u", None),
     ("J reordered", "J", "A\nB\nC\n", "u", None),
     (
+        "dd, blank taken",
+        "jdd:archive<CR>",
+        "A\nC\n",
+        "u",
+        Some("A\nB\nC\n"),
+    ),
+    (
         "J past a blank that went",
         "jddjccA<Esc>ggJ",
         "A\nA\n",
