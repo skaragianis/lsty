@@ -122,6 +122,19 @@ fn nothing_to_undo_or_redo() {
     assert_eq!(kept(&model), (1, 0));
     keys(&mut model, "<C-r>");
     assert_eq!(todo_of(dir.path()), "(D) A\nB\nC\nD\nE\n");
+    // A write that only takes blank lines away, spaces or none, is no step
+    // and empties redo.
+    let dir = workdir("A\nB\n  \nC\n");
+    let mut model = model_of(dir.path());
+    for (typed, said) in [
+        ("jddu:archive<CR><C-r>", "nothing to redo"),
+        ("u", "nothing to undo"),
+        ("ggjdd:archive<CR>u", "undid: 2 deleted"),
+    ] {
+        keys(&mut model, typed);
+        assert_eq!(model.message.text(), Some(said), "{typed}");
+        assert_eq!(todo_of(dir.path()), "A\nB\nC\n", "{typed}");
+    }
 }
 
 // 36.33: a busy lock keeps the record, and `:undo` its line to try again;
@@ -220,13 +233,6 @@ const OUTSIDE_EDITS: &[OutsideEdit] = &[
     ("J crossed line gone", "J", "A\nC\n", "u", None),
     ("J line between", "J", "B\nN\nA\nC\n", "u", None),
     ("J reordered", "J", "A\nB\nC\n", "u", None),
-    (
-        "dd, blank taken",
-        "jdd:archive<CR>",
-        "A\nC\n",
-        "u",
-        Some("A\nB\nC\n"),
-    ),
     (
         "J past a blank that went",
         "jddjccA<Esc>ggJ",

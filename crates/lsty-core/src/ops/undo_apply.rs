@@ -323,9 +323,6 @@ impl<'a> Plan<'a> {
             }
             (ChangeKind::Blanked | ChangeKind::Removed, _) => {
                 let row = row.filter(|&i| file.rows()[i].raw.is_empty());
-                if change.before.is_empty() {
-                    return None;
-                }
                 if let Some(i) = row {
                     set_text(&mut file.rows_mut()[i], &change.before);
                     return Some(i);

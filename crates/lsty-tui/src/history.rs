@@ -107,7 +107,7 @@ pub(crate) struct History {
 }
 
 impl History {
-    /// Puts a new action on the undo stack and empties the redo stack.
+    /// Puts a new action on the undo stack.
     pub(crate) fn record(
         &mut self,
         rec: UndoRecord,
@@ -115,7 +115,6 @@ impl History {
         pairs: Vec<Pair>,
     ) {
         self.undo.push(Step::new(rec, said, pairs));
-        self.redo.clear();
     }
 
     /// Follows the tasks of the window to the next reading.
