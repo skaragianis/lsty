@@ -394,7 +394,7 @@ fn edits_say_their_row(files: &Files) {
     let edit = |said| echo(said, &before);
     // An echo says what the line of its task holds, and whether the key
     // made it so (`(A) A started:…` before, `A id:a` after; `x E id:e` on
-    // both sides); a twin count says how many other lines it names.
+    // both sides); a twin warning only tells.
     let held = [
         "1 A id:a",
         "id:e done: E",
@@ -403,7 +403,7 @@ fn edits_say_their_row(files: &Files) {
         "1 tagged id:a",
         "1 has no dep:a",
         "1 deprioritized",
-        "1 is on 2 lines, also on 2",
+        "id:e is on 2 lines of todo.txt",
     ];
     let wrong = [
         "1 id:a",
@@ -422,7 +422,6 @@ fn edits_say_their_row(files: &Files) {
         "1 is already done",
         "id:e is already won't do",
         "1 is already due 2026-09-30",
-        "1 is on 2 lines, also on 2, 3",
     ];
     assert!(held.into_iter().all(edit) && !wrong.into_iter().any(edit));
     // An archived echo says a done line the files did not have before.

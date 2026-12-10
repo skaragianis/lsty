@@ -327,14 +327,21 @@ const COUNTED: &[Counted] = &[
     ),
     // twins no row shows: the hint names what brings them into view
     (
-        "x 2026-12-01 A id:k\nx 2026-12-01 B id:k\nC\n",
+        "x 2026-12-01 A id:k t:2099-01-01\nx 2026-12-01 B id:k\nC\n",
         ":set hidden_tasks=later,archive,done<CR>:reopen id:k<CR>",
         "id:k is on 2 lines, none shown \u{2014} the Done switch in [5] \
          Filters shows them",
     ),
+    // the first switch that hides the first twin: Later before Blocked
     (
-        "A id:k\nB id:k\nD\n",
-        "/D<CR>:do id:k<CR>",
+        "A id:k t:2099-01-01 dep:q\nx 2026-12-01 B id:k\nQ id:q\n",
+        ":set hidden_tasks=later,blocked,done<CR>:do id:k<CR>",
+        "id:k is on 2 lines, none shown \u{2014} the Later switch in [5] \
+         Filters shows them",
+    ),
+    (
+        "x 2026-12-01 A id:k\nB id:k\nD\n",
+        ":set hidden_tasks=<CR>/D<CR>:do id:k<CR>",
         "id:k is on 2 lines, none shown \u{2014} gc shows them",
     ),
     // a move that would leave a twin names the twin by the row it is on
@@ -342,6 +349,11 @@ const COUNTED: &[Counted] = &[
         "Zed\nBlocker id:b\nAlpha id:b\n",
         ":set auto_archive<CR>:sort alpha<CR>ggjx",
         "id:b is on 2 lines, also on 1 — :id 1 gives one a new id",
+    ),
+    (
+        "Blocker id:b\nA\nBlocker id:b\n",
+        ":set auto_archive<CR>:do 1<CR>",
+        "id:b is on 2 lines, also on 3 \u{2014} :id 3 gives one a new id",
     ),
     (
         "Zed\nBlocker id:b\nAlpha id:b\n",
