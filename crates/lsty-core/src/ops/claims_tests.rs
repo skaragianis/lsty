@@ -1,7 +1,8 @@
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, PriPair, append, del, del_term,
-    depri, due, finish, id, parse_refs, pri, reopen, replace, start, stop,
-    tag,
+    depri, due, finish, id,
+    moves_tests::read_done,
+    parse_refs, pri, reopen, replace, start, stop, tag,
     test_util::{folder, parts, said},
 };
 use crate::{
@@ -104,9 +105,9 @@ const DONE: &str = "--- done.txt\n";
 fn run_case(case: &Case) {
     let (todo, done) = case.todo.split_once(DONE).unzip();
     let dir = folder(todo.unwrap_or(case.todo), done);
-    let files = || match std::fs::read_to_string(dir.dir().join("done.txt")) {
-        Ok(done) if !done.is_empty() => format!("{}{DONE}{done}", dir.todo()),
-        _ => dir.todo(),
+    let files = || match read_done(&dir) {
+        Some(done) => format!("{}{DONE}{done}", dir.todo()),
+        None => dir.todo(),
     };
     for (n, step) in case.steps.iter().enumerate() {
         let mut env = dir.env();
