@@ -8,7 +8,6 @@ use super::{
     result::Outcome,
     run::run,
     staged::{LineRef, Path},
-    tokens::first_of_key,
     tx::{Tx, gone},
 };
 use crate::{
@@ -67,7 +66,7 @@ fn give_id(
     chosen: Option<&str>,
     taken: &mut Taken,
 ) -> Result<()> {
-    if let Some(have) = tx.usable_id(task) {
+    if let Some(have) = tx.id_bytes(task) {
         keep_id(tx, task, &have, chosen)?;
         let have = lossy(&have);
         tx.say(tx.name(task).then(format!(" is id:{have} (unchanged)")));
@@ -92,19 +91,12 @@ pub(super) fn chosen_or_drawn(
     })
 }
 
-/// Puts `id:ID` on the task, in place of the id it has, and says so.
+/// Appends `id:ID` to the task and says so.
 pub(super) fn put_id(tx: &mut Tx, task: TaskId, id: &str) -> Result<()> {
     let line = tx.current(task).ok_or_else(gone)?;
-    let token = format!("id:{id}");
-    let new = match first_of_key(&line, b"id") {
-        Some(at) => {
-            line.replace_token(at, token.as_bytes()).ok_or_else(gone)?
-        }
-        None => tx.append_tok(task, &line, token.as_bytes())?,
-    };
-    let was = line.tags().id;
-    tx.set(task, new.raw(), Path::Action);
-    tx.say(Msg::id_given(tx.name(task), id, was));
+    let line = tx.append_tok(task, &line, format!("id:{id}").as_bytes())?;
+    tx.set(task, line.raw(), Path::Action);
+    tx.say(Msg::id_given(tx.name(task), id));
     Ok(())
 }
 

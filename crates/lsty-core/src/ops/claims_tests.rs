@@ -822,47 +822,13 @@ const REOPEN_ROWS: &[Case] = &[
                 "agent1",
                 "4",
                 Op::Reopen(PLAIN),
-                Want::WrongState(
-                    "use lsty id 4 --expect 'x Bad', then replace and reopen it by that id",
-                ),
-            ),
-            step(
-                "agent1",
-                "4",
-                Op::Id,
-                Want::Done(
-                    "x 2026-09-28 x Fix id:k\nx 2026-09-28 x Pay $HOME `now` it's\n\
-               x 2026-09-28 x Odd \u{1} ctl\nx 2026-09-28 x Bad id:aaaa\n\
-                     x 2026-09-28 x Twin id:t\nTwin id:t\n",
-                    &["4 is now id:aaaa (was id:old/key)"],
-                ),
-            ),
-            step(
-                "agent1",
-                "id:aaaa",
-                Op::Reopen(PLAIN),
-                Want::WrongState(
-                    "use lsty replace id:aaaa, then lsty reopen id:aaaa",
-                ),
+                Want::WrongState("use lsty replace 4, then lsty reopen 4"),
             ),
             step(
                 "agent1",
                 "5",
                 Op::Reopen(PLAIN),
-                Want::WrongState(
-                    "use lsty id 5 --expect 'x Twin', then replace and reopen it by that id",
-                ),
-            ),
-            step(
-                "agent1",
-                "5",
-                Op::Id,
-                Want::Done(
-                    "x 2026-09-28 x Fix id:k\nx 2026-09-28 x Pay $HOME `now` it's\n\
-               x 2026-09-28 x Odd \u{1} ctl\nx 2026-09-28 x Bad id:aaaa\n\
-                     x 2026-09-28 x Twin id:bbbb\nTwin id:t\n",
-                    &["5 is now id:bbbb (was id:t)"],
-                ),
+                Want::WrongState("use lsty replace 5, then lsty reopen 5"),
             ),
         ],
     },
