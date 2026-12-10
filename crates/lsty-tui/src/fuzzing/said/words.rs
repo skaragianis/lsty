@@ -112,27 +112,10 @@ impl<'a> Words<'a> {
     }
 
     /// Whether the words after a task only tell: see [`OF_TASK`]; the
-    /// tasks it is blocked by; its twins.
+    /// tasks it is blocked by.
     pub(super) fn told_of(&self) -> bool {
         OF_TASK.contains(&self.whole)
             || self.whole.starts_with(" is blocked by ")
-            || self.twins()
-    }
-
-    /// The twins the words after a task say it has: ` is on N lines`, then
-    /// ` of todo.txt`, ` of done.txt`, or `, also on` the other N - 1.
-    fn twins(&self) -> bool {
-        let on = self.whole.strip_prefix(" is on ");
-        let on = on.and_then(|r| r.split_once(" lines"));
-        let Some((Ok(n @ 2..), tail)) =
-            on.map(|(n, t)| (n.parse::<usize>(), t))
-        else {
-            return false;
-        };
-        let also =
-            tail.strip_prefix(", also on ").map(|l| Name::list(l).len());
-        matches!(tail, "" | " of todo.txt" | " of done.txt")
-            || also == Some(n - 1)
     }
 }
 

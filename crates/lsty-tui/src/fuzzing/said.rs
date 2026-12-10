@@ -1,7 +1,12 @@
 //! What a message says: its clauses, each read once into what it says of the
 //! tasks it names.
 
-use crate::messages::{PINNED, STICKY};
+use lsty_core::config::Hidden;
+
+use crate::{
+    messages::{PINNED, STICKY},
+    sidebar::TOGGLES,
+};
 
 mod words;
 
@@ -218,6 +223,60 @@ impl Waits {
     }
 }
 
+/// What a message says of a task on N lines: ` is on N lines`, then of a
+/// refusal the other lines of the id or what hides them, and the step that
+/// gives one a new id.
+#[derive(Debug)]
+pub(super) struct Twins {
+    pub(super) lines: usize,
+    pub(super) left: Left,
+    /// The twin the `:id` step names, when the hint has one.
+    pub(super) step: Option<Name>,
+}
+
+/// What a refusal of a twin says of the other lines of the id.
+#[derive(Debug)]
+pub(super) enum Left {
+    /// `, also on 2, 3`.
+    Named(Vec<Name>),
+    /// Nothing: the line count and the step, or ` of todo.txt`, which only
+    /// tells.
+    Bare,
+    /// `, none shown`: the switch that shows them, or none for `gc`.
+    Hidden(Option<Hidden>),
+}
+
+impl Twins {
+    /// The clause the words `rest` that follow a task make, if they say it
+    /// is on N lines.
+    fn of(rest: &str) -> Option<Self> {
+        let (n, tail) = rest.strip_prefix(" is on ")?.split_once(" lines")?;
+        let lines = n.parse().ok()?;
+        let (twins, hint) = tail.split_once(" — ").unwrap_or((tail, ""));
+        let says = |name: &str| {
+            hint == format!("the {name} switch in [5] Filters shows them")
+        };
+        let switch = TOGGLES.iter().find(|(_, name)| says(name));
+        let hidden = (hint == "gc shows them")
+            .then_some(None)
+            .or_else(|| switch.map(|(what, _)| Some(*what)));
+        let left = match twins {
+            "" | " of todo.txt" | " of done.txt" => Some(Left::Bare),
+            ", none shown" => hidden.map(Left::Hidden),
+            _ => twins
+                .strip_prefix(", also on ")
+                .map(|names| Left::Named(Name::list(names))),
+        };
+        let left =
+            left.unwrap_or_else(|| panic!("unknown twin refusal: {rest:?}"));
+        Some(Self {
+            lines,
+            left,
+            step: hint.strip_prefix(":id ").map(Name::first),
+        })
+    }
+}
+
 /// Whose claim a reopened task says it is back to.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Back {
@@ -252,6 +311,9 @@ pub(super) enum Kind {
     Back(Back),
     /// A task waits for others, or does not.
     Waits(Waits),
+    /// A task whose id another line holds: a key refused for it, or a
+    /// warning.
+    Twins(Twins),
     Moved(Move),
     /// `4 reopened`.
     Reopened,
@@ -333,6 +395,7 @@ impl Kind {
     fn named(name: &Name, rest: &str, archived: bool) -> Option<Self> {
         let said = Self::claim(rest)
             .or_else(|| Waits::of(rest).map(Self::Waits))
+            .or_else(|| Twins::of(rest).map(Self::Twins))
             .or_else(|| Move::of(name, rest).map(Self::Moved));
         if said.is_some() {
             return said;

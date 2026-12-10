@@ -17,6 +17,7 @@ use tempfile::TempDir;
 
 mod claims;
 mod said;
+mod twins;
 
 use claims::{Claim, Held, Reopen, back_to, claim_cut, echoes_held};
 use said::{Clause, Kind, Link, Message, Name, Of, Said, Via, Waits};
@@ -346,6 +347,9 @@ impl Side {
         let finished = self.finished(&press, &before.0, &now);
         let seen = [&seen, &finished[..]].concat();
         echoes_held(&press, [&before.0, &wrote], &now);
+        // a twin's switch is read off the switches alone: no filter asks
+        assert!(self.model.scope().asked.is_empty(), "asked: {name}");
+        twins::held(&press, &wrote, &now, self.model.shows);
         claims::counts_held(&press, [&before.0, &wrote], runs, &self.board);
         archived_as(&now, &press, (&before.0, &wrote), &seen);
         assert!(
@@ -1393,11 +1397,7 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
     };
     let row = rows.get(&place).copied();
     let files = side.files();
-    let id = row.and_then(|(file, at)| {
-        let line = Line::parse(files[file].split(|b| *b == b'\n').nth(at)?);
-        let id = line.tags().id?;
-        Some(String::from_utf8_lossy(id).into_owned())
-    });
+    let id = row.and_then(|r| id_at(&files, r));
     // an `id:` that todo.txt holds is the task there, whichever row it was
     // taken from
     let tag = id.as_deref().filter(|_| by_id);
@@ -1426,12 +1426,18 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
             .iter()
             .find(|(_, r)| **r == row)
             .map_or(place, |(p, _)| *p);
-        let first = Message::of(said.unwrap_or_default())
-            .clauses
-            .swap_remove(0)
-            .name;
-        assert_eq!(first, Some(Name::Row(at)), "{said:?}: {trail:?}");
+        let first =
+            Message::of(said.unwrap_or_default()).clauses.swap_remove(0);
+        let twin = matches!(first.kind, Kind::Twins(_));
+        let name = Some(Name::Row(at));
+        assert!(twin || first.name == name, "{said:?}: {trail:?}");
     }
+}
+
+/// The `id:` of the line at `(file, at)`.
+fn id_at(files: &Files, (file, at): (usize, usize)) -> Option<String> {
+    let line = Line::parse(files[file].split(|b| *b == b'\n').nth(at)?);
+    Some(String::from_utf8_lossy(line.tags().id?).into_owned())
 }
 
 /// The line of todo.txt that carries `id:` with the value `id`.
