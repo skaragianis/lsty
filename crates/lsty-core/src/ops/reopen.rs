@@ -3,19 +3,19 @@
 use super::{
     claim::HUMAN_NAME,
     env::{Actor, Env},
-    lifecycle::{ClaimOpts, emptied, hollowed, read_as_done, with_claim},
+    lifecycle::{ClaimOpts, claimed, emptied},
     refs::Target,
     restore::{finish_restore, restore_task},
     result::Outcome,
     run::run,
     staged::Path,
-    tokens::cut_where,
+    tokens::is_claim_tag,
     tx::{Tx, gone},
 };
 use crate::{
     errs::{Msg, NOW_YOURS, Result, Source},
     list::{State, TaskId},
-    todotxt::{Line, is_wontdo},
+    todotxt::{Line, Parts, TokenView, anchored, is_wontdo},
 };
 
 /// Un-completes each done target; an archived one moves back to the todo
@@ -85,48 +85,43 @@ fn reopen_task(
 ///
 /// # Errors
 ///
-/// `wrong_state` when nothing would be left of the line, and when removing
-/// `wontdo:true` would turn a word into a stamp.
+/// `wrong_state` when nothing would be left of the line.
 pub(super) fn unfinished(
     tx: &Tx,
     env: &Env<'_>,
     id: TaskId,
     opts: ClaimOpts,
 ) -> Result<(Line, Vec<u8>)> {
+    let actor = &env.actor;
     let task = tx.task(id).ok_or_else(gone)?;
     let line = tx.snapshot().line(task);
-    let open = reopened(tx, env, id, line)?;
-    if hollowed(line, &open) {
+    if reopens_empty(line) {
         return Err(emptied(tx, id));
     }
-    claimed(tx, env, (id, line, open), opts)
-}
-
-/// `open`, the new line of the task whose line was `line`, taken over when
-/// the options say so, and what it says about whose claim it is back to.
-pub(super) fn claimed(
-    tx: &Tx,
-    env: &Env<'_>,
-    (id, line, open): (TaskId, &Line, Line),
-    opts: ClaimOpts,
-) -> Result<(Line, Vec<u8>)> {
-    let back = back_to(&env.actor, line, opts);
-    if !opts.takeover {
-        return Ok((open, back));
-    }
-    let open = with_claim(tx, id, &open, &env.actor, &env.clock.stamp())?;
-    Ok((open, back))
+    Ok((
+        reopened_line(line, env, opts.takeover),
+        back_to(actor, line, opts),
+    ))
 }
 
 /// Whether reopening `line` would leave nothing of it: the line a person
 /// can only delete.
 pub fn reopens_empty(line: &Line) -> bool {
-    // The date a reopen may put in front of the text leaves it text,
-    // whichever day it is.
-    let open = line
-        .reopened("2000-01-01")
-        .and_then(|open| bare(line, &open));
-    open.is_some_and(|open| hollowed(line, &open))
+    let leaves = leaves(line);
+    line.has_text() && line.tokens().all(|t| leaves(&t))
+}
+
+/// Whether reopening takes the token `t` of `line` off: `wontdo:true`, the
+/// `pri:` and `ended:` tags, and the `owner:` of a decision on a task never
+/// started, which only says who decided.
+fn leaves(line: &Line) -> impl Fn(&TokenView<'_>) -> bool {
+    let decided = line.has_wontdo() && !line.tags().underway;
+    move |t| {
+        is_wontdo(t)
+            || t.is_tag(b"pri")
+            || t.is_tag(b"ended")
+            || (decided && t.is_tag(b"owner"))
+    }
 }
 
 /// What a reopened task says about whose claim it is back to.
@@ -143,25 +138,18 @@ fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
 
 /// `line` without its mark, completion date and `wontdo:true`, with its
 /// priority back and its `pri:` and `ended:` tags gone, and the `owner:` of a
-/// decision on a task never started, which only says who decided (those kept
-/// when removing them would change a stamp).
-fn reopened(tx: &Tx, env: &Env<'_>, id: TaskId, line: &Line) -> Result<Line> {
-    let today = env.clock.today().to_string();
-    let open = line
-        .reopened(&today)
-        .ok_or_else(|| read_as_done(tx, &env.actor, (id, line)))?;
-    bare(line, &open).ok_or_else(|| tx.stamp_word_refusal(id))
-}
-
-/// `open`, the line `line` reopens as, without the tags [`reopened`] takes
-/// off; none when removing `wontdo:true` would turn a word into a stamp.
-fn bare(line: &Line, open: &Line) -> Option<Line> {
-    let (open, _) = cut_where(open, is_wontdo)?;
-    let decided = line.has_wontdo() && !line.tags().underway;
-    let cut = cut_where(&open, |t| {
-        t.is_tag(b"pri")
-            || t.is_tag(b"ended")
-            || (decided && t.is_tag(b"owner"))
-    });
-    Some(cut.map_or(open, |(bare, _)| bare))
+/// decision on a task never started, and a new claim for a `takeover`. A
+/// text that starts like a stamp gets today's creation date in front.
+fn reopened_line(line: &Line, env: &Env<'_>, takeover: bool) -> Line {
+    let parts = Parts {
+        done: false,
+        priority: line.restored_priority(),
+        completed: None,
+        ..line.parts()
+    };
+    let leaves = leaves(line);
+    anchored(&parts, env.clock.today_stamp(), |open| {
+        let open = open.cut(|t| leaves(t) || (takeover && is_claim_tag(t)));
+        if takeover { claimed(&open, env) } else { open }
+    })
 }

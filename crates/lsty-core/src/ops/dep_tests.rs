@@ -1,5 +1,5 @@
 use super::{
-    Actor, AddParams, ClaimOpts, Env, Outcome, add, append, del, dep,
+    Actor, AddParams, ClaimOpts, Env, Outcome, add, append, del, dep, id,
     parse_refs, prepend, replace, tag,
     test_util::{Sequence, folder, parts, said},
     undep,
@@ -19,8 +19,11 @@ enum Call {
     Tag(&'static str, &'static str),
     Append(&'static str, &'static str),
     Replace(&'static str, &'static str),
-    Add(&'static str),
+    /// Text, and the task it blocks.
+    Add(&'static str, Option<&'static str>),
     Prepend(&'static str, &'static str),
+    /// Targets, chosen id.
+    Id(&'static str, Option<&'static str>),
 }
 
 /// What a call that succeeds gives; a field left at its default is not
@@ -306,7 +309,7 @@ const DEP_ROWS: &[Case] = &[
         todo: "A id:a dep:b\n",
         done: None,
         steps: &[step(
-            Call::Add("B id:b dep:a"),
+            Call::Add("B id:b dep:a", None),
             cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
         )],
     },
@@ -613,15 +616,39 @@ const CLAIM_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "a dependent whose stamp would change keeps its dep",
+        name: "a dependent whose text would start like a stamp is dated when its dep goes",
         todo: "A id:a\ndep:a x marks spot\n",
         done: None,
         steps: &[step(
             Call::Del("1", PLAIN),
             Want::Done(Done {
-                file: "\ndep:a x marks spot\n",
-                msgs: Some(&["1 deleted"]),
-                changed: Some(&[]),
+                file: "\n2026-09-29 x marks spot\n",
+                msgs: Some(&["1 deleted; unblocked 2"]),
+                changed: Some(&[2]),
+                ..DONE
+            }),
+        )],
+    },
+    Case {
+        name: "a done dependent is dated by its own completion, never after it",
+        todo: "A id:a\nx 2026-09-28 dep:a 2026-01-01 B\n",
+        done: None,
+        steps: &[step(
+            Call::Del("1", PLAIN),
+            ok("\nx 2026-09-28 2026-09-28 2026-01-01 B\n"),
+        )],
+    },
+    Case {
+        name: "a done dependent with no completion date keeps the dep: that \
+               holds its text off a stamp, and is not said",
+        todo: "A id:a\nx dep:a 2026-01-01 B\nx dep:a C\n",
+        done: None,
+        steps: &[step(
+            Call::Del("1", PLAIN),
+            Want::Done(Done {
+                file: "\nx dep:a 2026-01-01 B\nx C\n",
+                msgs: Some(&["1 deleted; unblocked 3"]),
+                changed: Some(&[3]),
                 ..DONE
             }),
         )],
@@ -668,10 +695,39 @@ const CLAIM_ROWS: &[Case] = &[
         todo: "B dep:a started:2026-09-29T0800Z\n",
         done: None,
         steps: &[step(
-            Call::Add("A id:a"),
+            Call::Add("A id:a", None),
             said_ok(
                 "B dep:a\n2026-09-29 A id:a\n",
                 &["2 added as id:a: A", "1 stopped: waits for 2"],
+            ),
+        )],
+    },
+    Case {
+        name: "a task blocked by an added one whose text would start like a stamp is dated",
+        todo: "2026-01-01\n",
+        done: None,
+        steps: &[step(
+            Call::Add("Pre", Some("1")),
+            ok("2026-09-29 2026-01-01 dep:aaaa\n2026-09-29 Pre id:aaaa\n"),
+        )],
+    },
+    Case {
+        name: "a done task with no completion date blocked by an added one takes the dep: in front of a stamp-like text",
+        todo: "x (B)\n",
+        done: None,
+        steps: &[step(
+            Call::Add("Pre", Some("1")),
+            ok("x dep:aaaa (B)\n2026-09-29 Pre id:aaaa\n"),
+        )],
+    },
+    Case {
+        name: "a done task with no completion date takes a drawn id in front of a stamp-like text",
+        todo: "x 2026-01-01\nx (B)\nx x\nx 2026-01-01 A\n",
+        done: None,
+        steps: &[step(
+            Call::Id("1,2,3,4", None),
+            ok(
+                "x id:aaaa 2026-01-01\nx id:bbbb (B)\nx x id:cccc\nx 2026-01-01 A id:dddd\n",
             ),
         )],
     },
@@ -720,14 +776,16 @@ fn call(env: &Env<'_>, what: Call) -> Result<Outcome, Error> {
         Call::Replace(targets, text) => {
             replace(env, &refs(targets)?, text, PLAIN)
         }
-        Call::Add(text) => add(
+        Call::Add(text, blocks) => add(
             env,
             &AddParams {
                 texts: vec![text.to_owned()],
+                blocks: blocks.map(refs).transpose()?.map(|mut t| t.remove(0)),
                 ..AddParams::default()
             },
         ),
         Call::Prepend(targets, text) => prepend(env, &refs(targets)?, text),
+        Call::Id(targets, chosen) => id(env, &refs(targets)?, chosen),
     }
 }
 

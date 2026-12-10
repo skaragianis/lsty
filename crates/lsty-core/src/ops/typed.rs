@@ -13,6 +13,7 @@ use super::{
     newline::refuse_break,
     refs::Target,
     result::Outcome,
+    rules::without_claim,
     run::{Rules, run_with},
     staged::Path,
     tx::{Tx, gone, wrong_state},
@@ -71,7 +72,7 @@ fn stage_typed(
     }
     let typed = trim_end(draft);
     let (text, warns) = soft_tags(typed, &old, env.clock.today());
-    let text = tx.without_claim(&env.actor, id, &old, text)?;
+    let text = without_claim(env, &old, &Line::parse(&text)).raw().to_vec();
     if !Line::parse(&text).has_text() {
         return Err(empty_task(tx.snapshot(), task));
     }

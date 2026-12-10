@@ -102,6 +102,14 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "reopen of a prerequisite keeps the text of what waits for it",
+        todo: "x 2026-09-28 A id:a\nstarted:2026-09-29T0800Z 2026-01-01 B dep:a\n",
+        ops: &[Op::Reopen],
+        want: "A id:a\n2026-09-29 2026-01-01 B dep:a\n",
+        msgs: &["1 reopened", "2 stopped: waits for 1"],
+        ..BASE
+    },
+    Case {
         name: "stop",
         todo: "A started:2026-09-29T0800Z owner:agent1 +w\n",
         ops: &[Op::Stop],
@@ -329,10 +337,10 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "reopen of a text that starts as a priority dates it",
-        todo: "x 2026-09-28 (B) Fix\n",
+        name: "reopen of a text that starts as the done mark dates it",
+        todo: "x 2026-09-28 x Fix id:k\n",
         ops: &[Op::Reopen],
-        want: "2026-09-29 (B) Fix\n",
+        want: "2026-09-29 x Fix id:k\n",
         msgs: &["1 reopened"],
         state: Some(State::Todo),
         ..BASE
@@ -368,10 +376,38 @@ const CASES_C: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "reopen keeps pri tags whose removal would change a stamp",
+        name: "stop dates a text that a claim stood before as a done mark word",
+        todo: "started:2026-09-29T0900Z x marks spot\n",
+        ops: &[Op::Stop],
+        want: "2026-09-29 x marks spot\n",
+        msgs: &["1 stopped"],
+        state: Some(State::Todo),
+        ..BASE
+    },
+    Case {
+        name: "do with keep priority dates a text that a pri tag stood before",
+        todo: "(A) pri:B 2026-09-01 foo\n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 2026-09-29 2026-09-01 foo pri:A\n",
+        msgs: &["1 done: 2026-09-01 foo"],
+        keep: true,
+        state: Some(State::Done),
+        ..BASE
+    },
+    Case {
+        name: "do with keep priority dates a text that is one date word",
+        todo: "(A) 2026-01-01\n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 2026-09-29 2026-01-01 pri:A\n",
+        msgs: &["1 done: 2026-01-01"],
+        state: Some(State::Done),
+        ..BASE
+    },
+    Case {
+        name: "reopen takes pri tags off and dates a text that would start with a stamp",
         todo: "x 2026-09-29 pri:A 2026-09-20 Buy\n",
         ops: &[Op::Reopen],
-        want: "(A) pri:A 2026-09-20 Buy\n",
+        want: "(A) 2026-09-29 2026-09-20 Buy\n",
         msgs: &["1 reopened"],
         state: Some(State::Todo),
         ..BASE
@@ -471,9 +507,6 @@ type ErrRow = (
     &'static str,
 );
 
-const STAMP_WORD_HINT: &str =
-    "the text would start with a stamp-like word; reword it first";
-
 const ERRORS: &[ErrRow] = &[
     (
         "start done",
@@ -544,46 +577,6 @@ const ERRORS: &[ErrRow] = &[
         "1 would be empty",
         "use lsty del 1",
         "done",
-    ),
-    (
-        "reopen of a text that starts as done",
-        "x 2026-09-28 x Fix id:k\n",
-        "1",
-        Op::Reopen,
-        Code::WrongState,
-        "1 would read as done",
-        "use lsty replace id:k, then lsty reopen id:k",
-        "done",
-    ),
-    (
-        "reopen of a text that starts as done, with an id lsty may not write",
-        "x 2026-09-28 x Fix id:old/key\n",
-        "1",
-        Op::Reopen,
-        Code::WrongState,
-        "1 would read as done",
-        "use lsty replace 1, then lsty reopen 1",
-        "done",
-    ),
-    (
-        "stop a claim before a done mark word",
-        "started:2026-09-29T0900Z x marks spot\n",
-        "1",
-        Op::Stop,
-        Code::WrongState,
-        "1: a text edit can't change a stamp",
-        STAMP_WORD_HINT,
-        "doing",
-    ),
-    (
-        "keep priority replacing a pri tag before a date word",
-        "(A) pri:B 2026-09-01 foo\n",
-        "1",
-        Op::Do,
-        Code::WrongState,
-        "1: a text edit can't change a stamp",
-        STAMP_WORD_HINT,
-        "todo",
     ),
     (
         "do blocked",

@@ -9,7 +9,7 @@ use super::date::Date;
 use crate::{
     Vars,
     errs::{Error, Field, Result, lossy},
-    todotxt::parse_stamp,
+    todotxt::{Stamp, parse_stamp},
 };
 
 const ENV_NOW: &str = "LSTY_NOW";
@@ -28,6 +28,7 @@ const RANGE_LOCAL_DATE: &str =
 pub struct Clock {
     now: Timestamp,
     today: Date,
+    today_stamp: Stamp,
     zone: TimeZone,
     fixed: bool,
 }
@@ -67,9 +68,11 @@ impl Clock {
             })?,
             (None, None) => real,
         };
-        let today = Date::local(now, &zone).ok_or_else(|| {
-            out_of_range(ENV_NOW, now_text, RANGE_LOCAL_DATE)
-        })?;
+        let (today, today_stamp) = Date::local(now, &zone)
+            .and_then(|d| Some((d, Stamp::parse(d.to_string().as_bytes())?)))
+            .ok_or_else(|| {
+                out_of_range(ENV_NOW, now_text, RANGE_LOCAL_DATE)
+            })?;
         if let (Some(_), Some(day)) = (now_given, today_given)
             && day != today
         {
@@ -79,6 +82,7 @@ impl Clock {
         Ok(Self {
             now,
             today,
+            today_stamp,
             zone,
             fixed,
         })
@@ -92,6 +96,11 @@ impl Clock {
     /// The local date of [`Clock::now`].
     pub fn today(&self) -> Date {
         self.today
+    }
+
+    /// [`Clock::today`] as a stamp.
+    pub(crate) const fn today_stamp(&self) -> Stamp {
+        self.today_stamp
     }
 
     /// [`Clock::now`] as `YYYY-MM-DDTHHMMZ`, truncated to the minute.

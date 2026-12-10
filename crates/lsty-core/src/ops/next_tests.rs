@@ -403,24 +403,39 @@ fn start_again_returns_the_same_claim() {
     );
 }
 
+/// The line before and after `next --start` by agent1, what it says, and
+/// whether it resumed a claim.
+type Start = (&'static str, &'static str, &'static [&'static str], bool);
+
+const STARTS: &[Start] = &[
+    (
+        "(B) Write docs started:2026-09-29T0900Z owner:agent1\n",
+        "(B) Write docs started:2026-09-29T0900Z owner:agent1 id:k3f9\n",
+        &["1 is id:k3f9", "k3f9 resumed: Write docs"],
+        true,
+    ),
+    (
+        "2026-01-01\n",
+        "2026-09-29 2026-01-01 started:2026-09-29T0900Z owner:agent1 \
+         id:k3f9\n",
+        &["1 is id:k3f9", "k3f9 started by agent1: 2026-01-01"],
+        false,
+    ),
+];
+
 #[test]
-fn a_claim_without_an_id_gets_one_and_nothing_else_changes() {
-    let todo = "(B) Write docs started:2026-09-29T0900Z owner:agent1\n";
-    let dir = folder(todo, None);
-    let ids = Sequence::list(["k3f9"]);
-    let mut env = dir.env();
-    env.ids = &ids;
-    env.actor = Actor::named("agent1").expect("actor");
-    let got = next_start(&env, &by_priority()).expect("next");
-    assert_eq!(
-        dir.todo(),
-        "(B) Write docs started:2026-09-29T0900Z owner:agent1 id:k3f9\n"
-    );
-    assert_eq!(
-        got.outcome.messages(),
-        said(&["1 is id:k3f9", "k3f9 resumed: Write docs"])
-    );
-    assert!(got.seen.resumed);
+fn a_start_gives_the_id_and_the_claim_and_nothing_else_changes() {
+    for &(todo, want, msgs, resumed) in STARTS {
+        let dir = folder(todo, None);
+        let ids = Sequence::list(["k3f9"]);
+        let mut env = dir.env();
+        env.ids = &ids;
+        env.actor = Actor::named("agent1").expect("actor");
+        let got = next_start(&env, &by_priority()).expect(todo);
+        assert_eq!(dir.todo(), want);
+        assert_eq!(got.outcome.messages(), said(msgs), "{todo}");
+        assert_eq!(got.seen.resumed, resumed, "{todo}");
+    }
 }
 
 #[test]

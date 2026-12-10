@@ -738,14 +738,11 @@ impl Model {
     }
 
     /// Lists the rows and the panels again, with the cursor on the first
-    /// row at or after `place` and `offset` rows below the top, among the
-    /// pinned rows if it was (see `keeping_span`).
+    /// row at or after `place` and `offset` rows below the top.
     pub(crate) fn rebuild_at(&mut self, place: Option<Place>, offset: View) {
-        self.keeping_span(|m| {
-            m.rebuild_rows();
-            m.rebuild_panels();
-            m.follow(place, offset);
-        });
+        self.rebuild_rows();
+        self.rebuild_panels();
+        self.follow(place, offset);
     }
 
     /// Lists the rows and the panels again after a filter changed. The
@@ -757,13 +754,10 @@ impl Model {
     }
 
     /// Lists the rows again for a new search: the projects, contexts and
-    /// their counts stay as they are. Only the pinned rows stay held.
+    /// their counts stay as they are.
     pub(crate) fn reshow(&mut self) {
         let place = self.drawn_cursor();
-        self.sticky.age();
-        let snap = &self.snap;
-        self.sticky
-            .drop_aged(&[], |at| crate::sticky::is_done(snap, at));
+        self.sticky.clear();
         self.keeping_selection(|m| {
             m.rebuild_rows();
             m.settle_cursor(place);

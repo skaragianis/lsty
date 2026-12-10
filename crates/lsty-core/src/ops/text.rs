@@ -83,8 +83,7 @@ fn type_into(
 ) -> Result<()> {
     let old = tx.line_of(id)?.clone();
     let name = tx.name(id);
-    let raw =
-        tx.set_edited_on(&env.actor, id, build(&old, typed), Path::Typed)?;
+    let raw = tx.set_edited_on(env, id, build(&old, typed), Path::Typed)?;
     tx.did(name.clone().then(" ").then(&raw));
     tx.say_repeats(&name, &old, &raw);
     Ok(())
@@ -144,7 +143,7 @@ fn replace_task(
         tx.say(name.then(" unchanged"));
         return Ok(());
     }
-    let raw = tx.set_edited_on(&env.actor, id, raw, Path::Typed)?;
+    let raw = tx.set_edited_on(env, id, raw, Path::Typed)?;
     tx.did(name.clone().then(" ").then(&raw));
     tx.say_repeats(&name, &old, &raw);
     Ok(())
@@ -162,8 +161,8 @@ fn replacement(old: &Line, text: &str) -> Vec<u8> {
     build(&Parts {
         done: old.is_done(),
         priority,
-        completed: old.completed(),
-        created: dated.as_ref().map_or_else(|| old.created(), Line::created),
+        completed: old.parts().completed,
+        created: dated.as_ref().unwrap_or(old).parts().created,
         description: &description,
     })
 }
@@ -250,7 +249,7 @@ fn delete_term(
     if !line.same_stamps(&Line::parse(&raw)) {
         return Err(tx.stamp_word_refusal(id));
     }
-    let raw = tx.set_edited(&env.actor, id, raw)?;
+    let raw = tx.set_edited(env, id, raw)?;
     tx.did(name.then(" ").then(raw));
     Ok(())
 }

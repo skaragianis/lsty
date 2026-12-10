@@ -1,4 +1,4 @@
-use super::{Line, Parts, Priority, build};
+use super::{Line, Parts, Priority, Stamp, build};
 
 const fn p(letter: u8) -> Option<Priority> {
     Priority::new(letter)
@@ -17,7 +17,7 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
         "priority and created",
         Parts {
             priority: p(b'B'),
-            created: Some("2026-09-20"),
+            created: Some(Stamp(*b"2026-09-20")),
             description: b"Buy milk",
             ..BLANK
         },
@@ -44,7 +44,7 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
         "done with completion date",
         Parts {
             done: true,
-            completed: Some("2026-09-28"),
+            completed: Some(Stamp(*b"2026-09-28")),
             description: b"Fix bug",
             ..BLANK
         },
@@ -54,8 +54,8 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
         "done with both dates",
         Parts {
             done: true,
-            completed: Some("2026-09-28"),
-            created: Some("2026-09-20"),
+            completed: Some(Stamp(*b"2026-09-28")),
+            created: Some(Stamp(*b"2026-09-20")),
             description: b"Fix bug",
             ..BLANK
         },
@@ -66,8 +66,8 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
         Parts {
             done: true,
             priority: p(b'A'),
-            completed: Some("2016-05-20"),
-            created: Some("2016-04-30"),
+            completed: Some(Stamp(*b"2016-05-20")),
+            created: Some(Stamp(*b"2016-04-30")),
             description: b"measure space",
         },
         "x (A) 2016-05-20 2016-04-30 measure space",
@@ -116,13 +116,6 @@ fn build_of_parsed_line_restores_it() {
     ];
     for raw in rows {
         let line = Line::parse(raw);
-        let parts = Parts {
-            done: line.is_done(),
-            priority: line.priority(),
-            completed: line.completed(),
-            created: line.created(),
-            description: line.description(),
-        };
-        assert_eq!(build(&parts), raw.as_bytes(), "{raw:?}");
+        assert_eq!(build(&line.parts()), raw.as_bytes(), "{raw:?}");
     }
 }

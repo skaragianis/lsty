@@ -3,12 +3,12 @@
 //! notice that tells of them is over; the one that a count, keys under way, a
 //! selection, a field or a prompt started from stays while that lasts.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use lsty_core::{
-    errs::{self, Msg, Note, Nr, Source},
+    errs::{Nr, Source},
     keys::Matcher,
-    list::{Snapshot, Task},
+    list::Task,
 };
 
 use crate::{
@@ -30,17 +30,6 @@ pub(crate) struct Sticky {
     held: BTreeMap<Place, bool>,
     /// The number the todo file had for the line of an archived task.
     origin: BTreeMap<Place, Nr>,
-    /// The lines that stay while the cursor is on one of them or between
-    /// them: archived tasks that came back still done, which the next steps
-    /// name by row.
-    pinned: BTreeSet<Place>,
-    /// The lines pinned together, those the view shows since among them:
-    /// the first and last bound where the cursor keeps the others. It
-    /// starts again at the first pin after none is left.
-    span: BTreeSet<Place>,
-    /// The line the rows listed again put the cursor on from the span,
-    /// which counts as on it until the cursor leaves it.
-    landed: Option<Place>,
 }
 
 impl Sticky {
@@ -52,6 +41,11 @@ impl Sticky {
         self.held.contains_key(&at)
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.held.clear();
+        self.origin.clear();
+    }
+
     pub(crate) fn hold(&mut self, at: Place) {
         self.held.insert(at, true);
     }
@@ -61,37 +55,20 @@ impl Sticky {
         self.held.values_mut().for_each(|fresh| *fresh = false);
     }
 
-    /// Drops the lines an earlier input held, but `keep` and those pinned
-    /// that are `done` still; whether there were any. A pin stays on a row
-    /// that is open, for an undo that makes it done again.
-    pub(crate) fn drop_aged(
-        &mut self,
-        keep: &[Option<Place>],
-        done: impl Fn(Place) -> bool,
-    ) -> bool {
+    /// Drops the lines an earlier input held, but `keep`; whether there
+    /// were any.
+    pub(crate) fn drop_aged(&mut self, keep: &[Option<Place>]) -> bool {
         let before = self.held.len();
-        self.held.retain(|at, fresh| {
-            *fresh
-                || keep.contains(&Some(*at))
-                || (self.pinned.contains(at) && done(*at))
-        });
+        self.held
+            .retain(|at, fresh| *fresh || keep.contains(&Some(*at)));
         self.origin.retain(|at, _| self.held.contains_key(at));
-        self.pinned
-            .retain(|at| self.held.contains_key(at) || !done(*at));
         self.held.len() != before
     }
 
     /// Moves the places to the new reading; those of lines that are gone
     /// are dropped.
     pub(crate) fn remap(&mut self, moves: &Moves<'_>) {
-        let track = |set: &BTreeSet<Place>| {
-            set.iter().filter_map(|&at| moves.held(at)).collect()
-        };
-        let mut next = Self {
-            pinned: track(&self.pinned),
-            span: track(&self.span),
-            ..Self::default()
-        };
+        let mut next = Self::default();
         for (&at, &fresh) in &self.held {
             let Some(now) = moves.held(at) else {
                 continue;
@@ -160,8 +137,7 @@ impl Model {
 
     /// Lets go of every hold on a task that the view matches or that is
     /// gone, so that a hold made for a view that has changed since never
-    /// shows later; a pinned row stays held, until the next input lets it
-    /// go once it is open (see `drop_aged`).
+    /// shows later.
     pub(crate) fn release_matched(&mut self) {
         let scope = self.scope();
         let shown: Vec<_> = self
@@ -170,18 +146,15 @@ impl Model {
             .keys()
             .copied()
             .filter(|at| {
-                let Some(task) = self.snap.at(at.source, at.nr) else {
-                    return true;
-                };
-                !self.sticky.pinned.contains(at)
-                    && scope.holds(&self.snap, task)
+                self.snap
+                    .at(at.source, at.nr)
+                    .is_none_or(|task| scope.holds(&self.snap, task))
             })
             .collect();
         for at in &shown {
             self.sticky.held.remove(at);
             self.sticky.origin.remove(at);
         }
-        self.sticky.pinned.retain(|at| !shown.contains(at));
     }
 
     /// Puts the cursor on the touched task it stood on (`from`) when that
@@ -201,38 +174,6 @@ impl Model {
         }
     }
 
-    /// Pins the sticky rows that the notes of `msgs` name as come back still
-    /// done, and puts the cursor on the first.
-    pub(crate) fn pin_still_done(&mut self, msgs: &[Msg]) {
-        let named = msgs.iter().filter_map(|m| {
-            let Note::StillDone(steps) = m.note()? else {
-                return None;
-            };
-            match steps.first_name()? {
-                errs::Name {
-                    source,
-                    place: Some(errs::Place::Written(nr)),
-                    ..
-                } => Some(Place { source, nr }),
-                errs::Name { .. } => None,
-            }
-        });
-        let pinned: Vec<Place> =
-            named.filter(|&at| self.sticky.has(at)).collect();
-        if let Some(i) = pinned.first().and_then(|&at| self.row_at(at)) {
-            self.cursor = i;
-            self.scroll();
-        }
-        let snap = &self.snap;
-        if !pinned.is_empty()
-            && !self.sticky.pinned.iter().any(|&at| is_done(snap, at))
-        {
-            self.sticky.span.clear();
-        }
-        self.sticky.span.extend(&pinned);
-        self.sticky.pinned.extend(pinned);
-    }
-
     /// Adds the sticky notice to the message when any touched task is
     /// shown as sticky, unless a selection keeps that row past what the
     /// notice says.
@@ -243,12 +184,7 @@ impl Model {
             .filter(|r| r.sticky)
             .map(Row::place)
             .collect();
-        let pinned = touched.iter().any(|t| {
-            self.sticky.pinned.contains(&t.now) && is_done(&self.snap, t.now)
-        });
-        if pinned {
-            self.note(messages::PINNED);
-        } else if self.visual.is_none()
+        if self.visual.is_none()
             && touched.iter().any(|t| stuck.contains(&t.now))
         {
             self.note(messages::STICKY);
@@ -305,31 +241,6 @@ impl Model {
         })
     }
 
-    /// Runs `list`, which lists the rows again and puts the cursor on one:
-    /// a cursor on the span counts as on it where it lands, so that only a
-    /// move of the person's own takes it off.
-    pub(crate) fn keeping_span<T>(
-        &mut self,
-        list: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let on = self.in_span();
-        let listed = list(self);
-        self.sticky.landed = self.cursor_place().filter(|_| on);
-        listed
-    }
-
-    /// Whether the cursor is on a row of the span, between two of them or
-    /// where a listing put it from them.
-    fn in_span(&self) -> bool {
-        let span = self.sticky.span.iter().filter_map(|&at| self.row_at(at));
-        let (lo, hi) =
-            span.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i)));
-        (lo..=hi).contains(&self.cursor)
-            || self
-                .cursor_place()
-                .is_some_and(|at| self.sticky.landed == Some(at))
-    }
-
     /// Where the cursor is listed again once `keep` stays: its own place
     /// when its row is kept, where it was drawn when that row may go.
     pub(crate) fn cursor_kept(&self, keep: &[Option<Place>]) -> Option<Place> {
@@ -375,18 +286,10 @@ impl Model {
         }
         let view = self.view_offset();
         let [going_on, visual, press] = self.under_way();
-        if !self.in_span() {
-            self.sticky.pinned.clear();
-            self.sticky.span.clear();
-        }
-        if self.sticky.landed != self.cursor_place() {
-            self.sticky.landed = None;
-        }
         let keep = [keep, going_on, visual, press];
         let place = self.cursor_kept(&keep);
         let top = self.rows.get(self.top).map(Row::place);
-        let snap = &self.snap;
-        let left = self.sticky.drop_aged(&keep, |at| is_done(snap, at));
+        let left = self.sticky.drop_aged(&keep);
         if left {
             self.rebuild_at(place, view);
             // A view with the cursor out of it keeps its top task.
@@ -397,10 +300,4 @@ impl Model {
         }
         left
     }
-}
-
-/// Whether the task at `at` is there and no longer open.
-pub(crate) fn is_done(snap: &Snapshot, at: Place) -> bool {
-    snap.at(at.source, at.nr)
-        .is_some_and(|task| !task.is_open())
 }

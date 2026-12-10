@@ -307,9 +307,7 @@ impl Model {
             let keep = self.under_way();
             let place = self.cursor_kept(&keep);
             self.sticky.age();
-            let snap = &self.snap;
-            self.sticky
-                .drop_aged(&keep, |at| crate::sticky::is_done(snap, at));
+            self.sticky.drop_aged(&keep);
             keep.into_iter()
                 .flatten()
                 .for_each(|at| self.sticky.hold(at));

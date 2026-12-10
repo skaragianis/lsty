@@ -1,7 +1,7 @@
 //! The text of a new task before it becomes a line.
 
 use crate::{
-    errs::{Code, Error, Field, Result, lossy},
+    errs::{Code, Error, Field, Result},
     todotxt::BREAKS,
 };
 
@@ -35,14 +35,6 @@ pub(super) fn refuse_break(text: &[u8], what: &str, hint: &str) -> Result<()> {
         return Err(invalid_text(&format!("{what} is one line"), hint));
     }
     Ok(())
-}
-
-/// The refusal of a copy that would start with a stamp-like word.
-pub(super) fn copy_error(raw: &[u8]) -> Error {
-    invalid_text(
-        &format!("can't copy {}", lossy(raw)),
-        "the text would start with a stamp-like word; reword it first",
-    )
 }
 
 /// An `invalid_value` error about the text of a new task.

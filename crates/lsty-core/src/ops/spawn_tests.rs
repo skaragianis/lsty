@@ -1,7 +1,7 @@
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, finish, parse_refs, reopen,
     spawn::spawn,
-    test_util::{folder, parts, said},
+    test_util::{folder, said},
 };
 use crate::{
     errs::{Code, Result},
@@ -53,6 +53,19 @@ const DATES: &[Case] = &[
         want: "x 2026-09-29 Water due:2026-10-10 rec:1w\n\
 2026-09-29 Water due:2026-10-06 rec:1w\n",
         msgs: &["1 done: Water", "2 next: Water (due 2026-10-06)"],
+        ..BASE
+    },
+    Case {
+        name: "a text that starts like a stamp still completes the do",
+        todo: "2026-09-01 2026-01-01 Fix rec:1w\n",
+        creation: false,
+        want: "x 2026-09-29 2026-09-01 2026-01-01 Fix rec:1w\n\
+               2026-09-01 2026-01-01 Fix rec:1w due:2026-10-06\n",
+        msgs: &[
+            "1 done: 2026-01-01 Fix",
+            "2 next: 2026-01-01 Fix (due 2026-10-06)",
+        ],
+        spawned: &[2],
         ..BASE
     },
     Case {
@@ -185,17 +198,17 @@ const SHAPE: &[Case] = &[
         todo: "2026-09-01 (B) Fix rec:1w\n",
         creation: false,
         want: "x 2026-09-29 2026-09-01 (B) Fix rec:1w\n\
-               2026-09-29 (B) Fix rec:1w due:2026-10-06\n",
+               2026-09-01 (B) Fix rec:1w due:2026-10-06\n",
         msgs: &["1 done: (B) Fix", "2 next: (B) Fix (due 2026-10-06)"],
         ..BASE
     },
     Case {
-        name: "next that would read as done completes alone",
+        name: "next whose text starts as the done mark is dated",
         todo: "2026-09-01 x Fix rec:1w\n",
         creation: false,
-        want: "x 2026-09-29 2026-09-01 x Fix rec:1w\n",
-        msgs: &["1 done: x Fix", "1 has rec:; its next would read as done"],
-        spawned: &[],
+        want: "x 2026-09-29 2026-09-01 x Fix rec:1w\n\
+               2026-09-01 x Fix rec:1w due:2026-10-06\n",
+        msgs: &["1 done: x Fix", "2 next: x Fix (due 2026-10-06)"],
         ..BASE
     },
     Case {
@@ -416,47 +429,76 @@ const COPY: &str = "x 2026-09-28 2026-09-20 Fix +w id:a \
                     owner:agent1 due:2026-10-01 pri:B wontdo:true";
 
 #[test]
-fn copy_of_a_done_line() {
-    for (name, creation, want) in [
+#[expect(clippy::too_many_lines, reason = "a table of rows")]
+fn copy_of_a_line() {
+    for (name, line, creation, want) in [
         (
-            "copy with a creation date",
+            "done line with a creation date",
+            COPY,
             true,
             "(B) 2026-09-29 Fix +w due:2026-10-01",
         ),
-        ("copy without one", false, "(B) Fix +w due:2026-10-01"),
+        (
+            "done line without one",
+            COPY,
+            false,
+            "(B) Fix +w due:2026-10-01",
+        ),
+        (
+            "text that starts like a stamp, creation on",
+            "2026-09-01 2026-01-01 Fix",
+            true,
+            "2026-09-29 2026-01-01 Fix",
+        ),
+        (
+            "a second date",
+            "2026-09-01 2026-01-01 Fix",
+            false,
+            "2026-09-01 2026-01-01 Fix",
+        ),
+        (
+            "a priority word",
+            "2026-09-01 (B) Fix",
+            false,
+            "2026-09-01 (B) Fix",
+        ),
+        (
+            "a done mark word of a done line",
+            "x 2026-09-28 x Fix",
+            false,
+            "2026-09-29 x Fix",
+        ),
+        (
+            "a done mark word a claim stood before",
+            "owner:z x 2026-09-01 foo rec:1w",
+            false,
+            "2026-09-29 x 2026-09-01 foo rec:1w",
+        ),
+        (
+            "a done mark word an id stood before",
+            "id:a x Fix rec:1d",
+            false,
+            "2026-09-29 x Fix rec:1d",
+        ),
+        (
+            "a date word an id stood before",
+            "id:a 2026-01-01 rec:1d",
+            false,
+            "2026-09-29 2026-01-01 rec:1d",
+        ),
+        (
+            "a priority word an id stood before",
+            "id:a (B) Fix rec:1d",
+            false,
+            "2026-09-29 (B) Fix rec:1d",
+        ),
     ] {
         let dir = folder("", None);
         let mut config = dir.config.clone();
         config.include_creation = creation;
         let env = Env::new(&dir.found, &config, &dir.clock);
-        let got = spawn(&env, &Line::parse(COPY)).expect(name);
+        let got = spawn(&env, &Line::parse(line));
         assert_eq!(got.raw(), want.as_bytes(), "{name}");
-    }
-}
-
-#[test]
-fn spawn_that_would_make_a_stamp_refuses_the_do() {
-    for todo in [
-        "owner:z x 2026-09-01 foo rec:1w\n",
-        "id:a 2026-01-01 rec:1d\n",
-        "id:a x Fix rec:1d\n",
-        "id:a (B) Fix rec:1d\n",
-    ] {
-        let dir = folder(todo, None);
-        let mut config = dir.config.clone();
-        config.include_creation = false;
-        let env = Env::new(&dir.found, &config, &dir.clock);
-        let err = apply(&env, Op::Do, "1").expect_err(todo);
-        assert_eq!(
-            parts(&err),
-            (
-                Code::WrongState,
-                "1: a text edit can't change a stamp",
-                "the text would start with a stamp-like word; reword it first",
-            ),
-            "{todo}"
-        );
-        assert_eq!(dir.todo(), todo);
     }
 }
 

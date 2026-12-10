@@ -33,19 +33,24 @@ impl Tx {
         if row.added {
             new_line_error(&cur)?;
         } else if let Some(id) = row.task {
-            self.stamp_error(id, &cur, row)?;
+            self.stamp_error(id, &cur, row.path)?;
         }
         self.check_written_tags(row, &cur)
     }
 
-    fn stamp_error(&self, id: TaskId, cur: &Line, row: &Row) -> Result<()> {
+    /// Refuses a change `cur` makes to the stamps of task `id` that a text
+    /// on `path` may not make.
+    pub(super) fn stamp_error(
+        &self,
+        id: TaskId,
+        cur: &Line,
+        path: Path,
+    ) -> Result<()> {
         let handle = self.handle(id);
         let given = self.given(id);
         let task = self.snap.task(id).ok_or_else(gone)?;
         let old = self.snap.line(task);
-        if let Some(hint) =
-            life_hint(old, cur, &given, row.path == Path::Typed)
-        {
+        if let Some(hint) = life_hint(old, cur, &given, path == Path::Typed) {
             return Err(stamped(&self.snap, id, &handle, &hint));
         }
         if self.id_fixed(task, cur) {

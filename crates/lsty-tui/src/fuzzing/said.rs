@@ -3,10 +3,7 @@
 
 use lsty_core::config::Hidden;
 
-use crate::{
-    messages::{PINNED, STICKY},
-    sidebar::TOGGLES,
-};
+use crate::{messages::STICKY, sidebar::TOGGLES};
 
 mod words;
 
@@ -85,7 +82,7 @@ impl Name {
 }
 
 /// The words that tell where a task went.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) enum Via {
     /// `2 moved to 4`: from 2 to 4.
     To,
@@ -93,18 +90,8 @@ pub(super) enum Via {
     Back,
     /// `2 moved` and `2 moved back`: it stays on its row.
     Stayed,
-    /// `3 reopened as 1`: from 3 to 1, out of the done file, open.
+    /// `3 reopened as 1`: from 3 to 1.
     Reopened,
-    /// `3 is back as 1, still done`: from 3 to 1, out of the done file as
-    /// it stood there: its own text reads as done.
-    StillDone,
-}
-
-impl Via {
-    /// Whether the task left the done file.
-    pub(super) fn reopens(self) -> bool {
-        matches!(self, Self::Reopened | Self::StillDone)
-    }
 }
 
 /// The place a task of a message went from and to, as it names them.
@@ -120,11 +107,8 @@ impl Move {
     fn of(name: &Name, rest: &str) -> Option<Self> {
         let go = |from, to, via| Some(Self { from, to, via });
         let task = || name.clone();
-        let reopened = [" reopened as ", " is back as "];
-        if let Some(to) = reopened.iter().find_map(|w| rest.strip_prefix(w)) {
-            let still = to.ends_with(", still done");
-            let via = if still { Via::StillDone } else { Via::Reopened };
-            go(task(), Name::first(to), via)
+        if let Some(to) = rest.strip_prefix(" reopened as ") {
+            go(task(), Name::first(to), Via::Reopened)
         } else if let Some(to) = rest.strip_prefix(" moved to ") {
             go(task(), Name::first(to), Via::To)
         } else if let Some(from) = rest.strip_prefix(" moved back from ") {
@@ -139,20 +123,20 @@ impl Move {
     /// Whether the move takes the task of the row `row` to another row, or
     /// a task of another row to it; a reopening is no such move.
     pub(super) fn shifts(&self, row: &Name) -> bool {
-        !self.via.reopens()
+        self.via != Via::Reopened
             && self.from != self.to
             && [&self.from, &self.to].contains(&row)
     }
 
     /// Whether the move takes a task to the row `row`.
     pub(super) fn lands(&self, row: &Name) -> bool {
-        !self.via.reopens() && self.to == *row
+        self.via != Via::Reopened && self.to == *row
     }
 
     /// The task its words name after them, if they do.
     pub(super) fn named(&self) -> Option<&Name> {
         match self.via {
-            Via::To | Via::Reopened | Via::StillDone => Some(&self.to),
+            Via::To | Via::Reopened => Some(&self.to),
             Via::Back => Some(&self.from),
             Via::Stayed => None,
         }
@@ -504,7 +488,6 @@ impl Message {
         let undone = heads.iter().flatten().next();
         let body = undone.copied().unwrap_or(text);
         let said = body.split(STICKY).next().unwrap_or(body);
-        let said = said.split(PINNED).next().unwrap_or(said);
         // The clause after one tells whether it names a task archived, and
         // the id of a dependent a `changed since` did not restore.
         let (mut archived, mut unrestored) = (false, None);

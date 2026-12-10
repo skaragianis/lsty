@@ -273,7 +273,6 @@ impl Model {
             undone: true,
         };
         self.install(snap, clock, Some(&wrote));
-        self.pin_still_done(&told);
         let told = self.rendered(&told, &was).join("; ");
         self.message.say(format!("{}: {told}", way.past()));
         self.keep_sticky(&touched);

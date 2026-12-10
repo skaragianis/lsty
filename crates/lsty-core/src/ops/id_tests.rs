@@ -241,6 +241,20 @@ fn a_chosen_id() {
     let out = id_with(&dir, &abc(), "1", Some("parser")).unwrap();
     assert_eq!(dir.todo(), "A id:parser\n");
     assert_eq!(task_ids(&out), ["parser"]);
+    // The person words a chosen id, as a tag: a text it would make a stamp
+    // is refused; a drawn one is lsty's and dates the text.
+    let dir = folder("2026-01-01\n", None);
+    let err = id_with(&dir, &abc(), "1", Some("parser")).unwrap_err();
+    assert_eq!(
+        parts(&err),
+        (
+            Code::WrongState,
+            "1: a text edit can't change a stamp",
+            "the text would start with a stamp-like word; reword it first"
+        )
+    );
+    id_with(&dir, &abc(), "1", None).unwrap();
+    assert_eq!(dir.todo(), "2026-09-29 2026-01-01 id:aaaa\n");
 }
 
 #[test]

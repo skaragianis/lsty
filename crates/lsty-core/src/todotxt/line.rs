@@ -1,8 +1,7 @@
 use std::{borrow::Cow, fmt, sync::Arc};
 
 use super::{
-    build::{Parts, build},
-    is_gap,
+    Parts, is_gap,
     name::trim_name,
     parse, share,
     tokens::{Token, Tokens},
@@ -84,9 +83,15 @@ impl fmt::Display for Priority {
 
 /// A calendar date as written, `YYYY-MM-DD`; always ten ASCII bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Stamp(pub(super) [u8; 10]);
+pub(crate) struct Stamp(pub(super) [u8; 10]);
 
 impl Stamp {
+    /// The stamp `text` is, when it is a real date `YYYY-MM-DD`.
+    pub(crate) fn parse(text: &[u8]) -> Option<Self> {
+        let text: [u8; 10] = text.try_into().ok()?;
+        parse::is_date(&text).then_some(Self(text))
+    }
+
     pub(super) fn as_str(&self) -> &str {
         std::str::from_utf8(&self.0).unwrap_or_default()
     }
@@ -193,6 +198,17 @@ impl Line {
     /// Whether `raw` is empty or holds only spaces and tabs.
     pub(crate) fn is_blank_text(raw: &[u8]) -> bool {
         raw.iter().copied().all(is_gap)
+    }
+
+    /// The fields it is written from.
+    pub(crate) fn parts(&self) -> Parts<'_> {
+        Parts {
+            done: self.done,
+            priority: self.priority,
+            completed: self.completed,
+            created: self.created,
+            description: self.description(),
+        }
     }
 
     /// Whether the line starts with the completion mark.
@@ -321,37 +337,6 @@ impl Line {
             || as_word(other, self)
     }
 
-    /// This line as a reopen first writes it: the mark and the completion
-    /// date gone, the priority back (see `restored_priority`), the creation
-    /// date and the description as they were (see `anchored`). `None` when
-    /// that would read as done again, as a description that starts `x `
-    /// does.
-    pub(crate) fn reopened(&self, today: &str) -> Option<Self> {
-        let open = Self::anchored(
-            &Parts {
-                priority: self.restored_priority(),
-                created: self.created(),
-                description: self.description(),
-                ..Parts::default()
-            },
-            today,
-        );
-        (!open.is_done()).then_some(open)
-    }
-
-    /// The line for `parts`. When its text would then read as a priority
-    /// or a date, it gets `today` in front as its creation date, so that
-    /// the text is kept as text. A text that would read as the done mark is
-    /// left so: the caller refuses or says it.
-    pub(crate) fn anchored(parts: &Parts<'_>, today: &str) -> Self {
-        let bare = Self::parse(build(parts));
-        if bare.is_done() || bare.description() == parts.description {
-            return bare;
-        }
-        let created = parts.created.or(Some(today));
-        Self::parse(build(&Parts { created, ..*parts }))
-    }
-
     /// The `(X)` field, or else the first valid `pri:`.
     pub(crate) fn restored_priority(&self) -> Option<Priority> {
         self.priority().or_else(|| {
@@ -391,6 +376,23 @@ impl Line {
         }
     }
 
+    /// The line without every token `matches` accepts, whatever stamps
+    /// that makes it read as.
+    pub(crate) fn cut(
+        &self,
+        matches: impl Fn(&TokenView<'_>) -> bool,
+    ) -> Self {
+        let found: Vec<usize> = (self.tokens())
+            .enumerate()
+            .filter(|(_, t)| matches(t))
+            .map(|(i, _)| i)
+            .collect();
+        found
+            .into_iter()
+            .rev()
+            .fold(self.clone(), |line, i| line.without(i).unwrap_or(line))
+    }
+
     /// Drops the `i`-th token and one adjoining space (the one before it,
     /// or the one after it for the first word), keeping other spacing. A
     /// token that touches the next one takes no space with it.
@@ -400,6 +402,12 @@ impl Line {
     /// [`EditError::Refused`] when a word that follows the token would
     /// become a done mark, priority or date.
     pub(crate) fn remove_token(&self, i: usize) -> Result<Self, EditError> {
+        self.checked(self.without(i)?)
+    }
+
+    /// [`Line::remove_token`] without the check: the line may read as
+    /// other stamps.
+    pub(super) fn without(&self, i: usize) -> Result<Self, EditError> {
         let tok = self.tokens.get(i).ok_or(EditError::NoToken)?;
         let (mut start, mut end) = (tok.start, tok.end);
         let gap = |at: usize| self.raw.get(at).copied().is_some_and(is_gap);
@@ -410,7 +418,7 @@ impl Line {
         }
         let mut raw = self.raw.get(..start).unwrap_or_default().to_vec();
         raw.extend_from_slice(self.raw.get(end..).unwrap_or_default());
-        self.checked(self.rebuilt(raw))
+        Ok(self.rebuilt(raw))
     }
 
     /// The raw line with `text` spliced in at its end, or before the
@@ -457,12 +465,18 @@ impl Line {
         &self,
         token: &[u8],
     ) -> Result<Self, EditError> {
+        self.checked(self.with_token(token))
+    }
+
+    /// [`Line::append_token`] without the check: the line may read as
+    /// other stamps.
+    pub(crate) fn with_token(&self, token: &[u8]) -> Self {
         if token.is_empty() {
-            return Ok(self.clone());
+            return self.clone();
         }
         let before_id = !token.starts_with(b"id:");
         let raw = self.splice(token, !self.tokens.is_empty(), before_id);
-        self.checked(self.rebuilt(raw))
+        self.rebuilt(raw)
     }
 
     /// Sets the text of the `i`-th token to `text`; `None` when there is

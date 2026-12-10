@@ -2,9 +2,9 @@
 
 use super::{
     env::Env,
-    lifecycle::{ClaimOpts, reopen_steps},
+    lifecycle::ClaimOpts,
     refs::Target,
-    reopen::{claimed, unfinished},
+    reopen::unfinished,
     result::Outcome,
     run::run,
     tx::{Picked, Tx, gone, wrong_state},
@@ -104,27 +104,10 @@ fn move_back(
     id: TaskId,
     opts: ClaimOpts,
 ) -> Result<()> {
-    let task = tx.task(id).ok_or_else(gone)?;
-    let line = tx.snapshot().line(task).clone();
-    // Reopened it would read as done: it comes back as it stands, where
-    // `replace` can reword it.
-    let still = line.reopened(&env.clock.today().to_string()).is_none();
-    let (open, back) = if still {
-        claimed(tx, env, (id, &line, line.clone()), opts)?
-    } else {
-        unfinished(tx, env, id, opts)?
-    };
-    let (line_ref, _) = tx.send_to(Source::Todo, id, open.shared())?;
+    let (line, suffix) = unfinished(tx, env, id, opts)?;
+    let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
     let at = tx.written_name(line_ref)?;
-    let (how, tail) = if still {
-        (" is back as ", ", still done")
-    } else {
-        (" reopened as ", "")
-    };
-    let said = tx.name(id).then(how).and(at.clone()).then(tail);
-    tx.did(Msg::back_to(said, back));
-    if still && let Some(steps) = reopen_steps(&env.actor, at, &line) {
-        tx.note(Msg::still_done(steps));
-    }
+    let said = tx.name(id).then(" reopened as ").and(at);
+    tx.did(Msg::back_to(said, suffix));
     Ok(())
 }

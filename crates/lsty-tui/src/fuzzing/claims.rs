@@ -14,7 +14,8 @@ use lsty_core::{
 use super::{
     Files, Press, Rows, but_deps, but_tags, line_at, line_named, line_of,
     said::{
-        Back, Clause, Count, Echo, Kind, Message, Name, Note, Of, PASSES, Said,
+        Back, Clause, Count, Echo, Kind, Message, Name, Note, Of, PASSES,
+        Said, Via,
     },
     with_id,
 };
@@ -177,7 +178,7 @@ impl<'a> Reopen<'a> {
     ) -> Option<Self> {
         let now = match (&clause.kind, &clause.name) {
             (Kind::Reopened, Some(task)) => task,
-            (Kind::Moved(m), _) if m.via.reopens() => &m.to,
+            (Kind::Moved(m), _) if m.via == Via::Reopened => &m.to,
             _ => return None,
         };
         let back = rest.next_if(|c| matches!(c.kind, Kind::Back(_)));

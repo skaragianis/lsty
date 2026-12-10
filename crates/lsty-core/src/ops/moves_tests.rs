@@ -968,14 +968,14 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "two that would read as done and end on one id, by an agent",
+        name: "two that start as the done mark and end on one id, by an agent",
         done: Some("x 2026-09-28 x Fix id:k\nx 2026-09-28 Other id:k\n"),
         agent: "agent1",
         refs: "done:1,done:2",
-        want_todo: "x 2026-09-28 x Fix id:k\nOther id:k\n",
+        want_todo: "2026-09-29 x Fix id:k\nOther id:k\n",
         want_done: Some("\n\n"),
         msgs: &[
-            "done:1 is back as 1, still done",
+            "done:1 reopened as 1",
             "done:2 reopened as 2",
             "id:k is on 2 lines of todo.txt",
         ],
@@ -983,74 +983,40 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "restore of a line that would read as done, by a person",
-        done: Some("x 2026-09-28 x Fix id:k\n"),
+        name: "restore by id of a text that starts as the done mark, with a done twin",
+        done: Some("x 2026-09-28 x Fix id:k\nx 2026-09-27 Old id:k\n"),
         refs: "id:k",
-        want_todo: "x 2026-09-28 x Fix id:k\n",
-        want_done: Some("\n"),
-        msgs: &[
-            "k is back as 1, still done",
-            "use lsty replace id:k, then lsty reopen id:k",
-        ],
         op: Op::Restore(false),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines",
+            "use lsty id done:1 --expect 'x Fix' to give one a new id",
+        )),
         ..BASE
     },
     Case {
-        name: "restore of a line that would read as done, by an agent",
-        done: Some("x 2026-09-28 x Fix\n"),
-        agent: "agent1",
-        refs: "done:1",
-        want_todo: "x 2026-09-28 x Fix\n",
-        want_done: Some("\n"),
-        msgs: &[
-            "done:1 is back as 1, still done",
-            "use lsty id 1 --expect 'x Fix', then replace and reopen it by that id",
-        ],
-        op: Op::Restore(false),
-        ..BASE
-    },
-    Case {
-        name: "restore of a line that would read as done, without an id",
-        done: Some("x 2026-09-28 x Fix\n"),
-        refs: "done:1",
-        want_todo: "x 2026-09-28 x Fix\n",
-        want_done: Some("\n"),
-        msgs: &[
-            "done:1 is back as 1, still done",
-            "use lsty replace 1, then lsty reopen 1",
-        ],
-        op: Op::Restore(false),
-        ..BASE
-    },
-    Case {
-        name: "restore of a line that would read as done keeps the claim",
+        name: "restore of a text that starts as the done mark keeps the claim",
         done: Some(
             "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
         ),
         agent: "agent2",
         refs: "done:1",
-        want_todo: "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
+        want_todo: "2026-09-29 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
         want_done: Some("\n"),
-        msgs: &[
-            "done:1 is back as 1, still done; back to agent1",
-            "use lsty replace id:k, then lsty reopen id:k",
-        ],
+        msgs: &["done:1 reopened as 1; back to agent1"],
         op: Op::Restore(false),
         ..BASE
     },
     Case {
-        name: "restore of a line that would read as done takes over",
+        name: "restore of a text that starts as the done mark takes over",
         done: Some(
             "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
         ),
         agent: "agent2",
         refs: "id:k",
-        want_todo: "x 2026-09-28 x Fix started:2026-09-29T0900Z owner:agent2 id:k\n",
+        want_todo: "2026-09-29 x Fix started:2026-09-29T0900Z owner:agent2 id:k\n",
         want_done: Some("\n"),
-        msgs: &[
-            "k is back as 1, still done; now yours",
-            "use lsty replace id:k, then lsty reopen id:k",
-        ],
+        msgs: &["k reopened as 1; now yours"],
         op: Op::Restore(true),
         ..BASE
     },

@@ -9,14 +9,14 @@ use super::{
     claim::{held_by_other, holder_name},
     env::Env,
     staged::{LineRef, Path},
-    tokens::{cut_where, is_claim_tag},
-    tx::{Tx, gone},
+    tokens::is_claim_tag,
+    tx::Tx,
 };
 use crate::{
-    errs::{Msg, Name, Note, Nr, Phrase, Result, Source},
+    errs::{Msg, Name, Note, Nr, Phrase, Source},
     list::{Snapshot, State, Task},
     query::contains,
-    todotxt::{Line, TokenView},
+    todotxt::{Line, Stamp, TokenView, anchored},
 };
 
 /// What every line with a `dep:` tag contains.
@@ -54,14 +54,15 @@ impl Tx {
 
     /// Removes the `dep:` of every lost id from the todo file, and adds
     /// the numbers of the tasks it freed to the messages about the ids.
-    pub(super) fn cascade(&mut self) {
+    pub(super) fn cascade(&mut self, env: &Env<'_>) {
         let lost = self.lost_ids();
         if lost.is_empty() {
             return;
         }
+        let today = env.clock.today_stamp();
         let mut freed: HashMap<Vec<u8>, Vec<Name>> = HashMap::new();
         for index in self.todo.order().to_vec() {
-            let Some(cut) = self.unlink(index, &lost) else {
+            let Some(cut) = self.unlink(index, &lost, today) else {
                 continue;
             };
             let at = LineRef {
@@ -90,8 +91,9 @@ impl Tx {
     /// leaves started and blocked when it was not both before, and says
     /// `2 stopped: waits for 1`. A task that was both when read, by an
     /// outside edit, stays as it is.
-    pub(super) fn stop_blocked(&mut self, env: &Env<'_>) -> Result<()> {
+    pub(super) fn stop_blocked(&mut self, env: &Env<'_>) {
         let after = self.snapshot_after(env);
+        let today = env.clock.today_stamp();
         let order = self.todo.order().to_vec();
         for task in after.in_source(Source::Todo) {
             if task.state() != State::Doing || !task.blocked() {
@@ -100,7 +102,7 @@ impl Tx {
             let Some(&index) = order.get(task.nr().index()) else {
                 continue;
             };
-            let Some((line, stopped)) = self.stopped(index)? else {
+            let Some((line, stopped)) = self.stopped(index, today) else {
                 continue;
             };
             let at = self.todo.line_ref(index);
@@ -117,25 +119,20 @@ impl Tx {
             }
             self.say_stopped(said, &name, holder);
         }
-        Ok(())
     }
 
     /// The line of row `index` and the line without its claim, when the
     /// row was not started and blocked when read.
-    fn stopped(&self, index: usize) -> Result<Option<(Line, Line)>> {
-        let row = self.todo.rows().get(index).ok_or_else(gone)?;
+    fn stopped(&self, index: usize, today: Stamp) -> Option<(Line, Line)> {
+        let row = self.todo.rows().get(index)?;
         // The row's own task as read, not the line a move came from.
         let was = row.task.and_then(|id| self.snap.task(id));
         if was.is_some_and(|t| t.state() == State::Doing && t.blocked()) {
-            return Ok(None);
+            return None;
         }
         let line = Line::parse_shared(&row.raw);
-        let (stopped, _) =
-            cut_where(&line, is_claim_tag).ok_or_else(|| {
-                row.was()
-                    .map_or_else(gone, |id| self.stamp_word_refusal(id))
-            })?;
-        Ok(Some((line, stopped)))
+        let stopped = anchored(&line.parts(), today, |l| l.cut(is_claim_tag));
+        Some((line, stopped))
     }
 
     /// A text edit says the line it wrote: says the line `stopped` leaves
@@ -185,12 +182,12 @@ impl Tx {
     }
 
     /// Takes the `dep:` tokens of `lost` ids out of row `index`. Gives
-    /// the ids it cut; nothing when the row had none, or when removing
-    /// them would change a stamp.
+    /// the ids it cut; nothing when the row had none.
     fn unlink(
         &mut self,
         index: usize,
         lost: &BTreeSet<Vec<u8>>,
+        today: Stamp,
     ) -> Option<BTreeSet<Vec<u8>>> {
         let row = self.todo.rows().get(index)?;
         if !contains(&row.raw, DEP, <[u8]>::eq) {
@@ -205,7 +202,14 @@ impl Tx {
         if cut.is_empty() {
             return None;
         }
-        let (next, _) = cut_where(&line, |t| is_lost_dep(t, lost))?;
+        let next = anchored(&line.parts(), today, |l| {
+            l.cut(|t| is_lost_dep(t, lost))
+        });
+        // A done line with no completion date keeps a `dep:` that holds
+        // its text off a stamp (see `anchored`): nothing to write.
+        if next.tokens().any(|t| is_lost_dep(&t, lost)) {
+            return None;
+        }
         let row = self.todo.rows_mut().get_mut(index)?;
         row.raw = next.shared();
         row.path = row.path.max(Path::Action);

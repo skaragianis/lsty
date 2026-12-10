@@ -3,7 +3,7 @@
 use super::{
     claim::Guard,
     env::Env,
-    id::{check_chosen, chosen_or_drawn, keep_id, put_id},
+    id::{NewId, check_chosen, chosen_or_drawn, keep_id, put_id},
     ids::Taken,
     refs::{Target, no_task},
     result::Outcome,
@@ -14,7 +14,7 @@ use super::{
 use crate::{
     errs::{Result, Source},
     list::TaskId,
-    todotxt::Line,
+    todotxt::{Id, Line, anchored},
 };
 
 /// Makes each waiting task wait for each prerequisite. A prerequisite
@@ -33,13 +33,13 @@ pub fn dep(
     prereqs: &[Target],
     chosen: Option<&str>,
 ) -> Result<Outcome> {
-    check_chosen(chosen, prereqs.len())?;
+    let chosen = check_chosen(chosen, prereqs.len())?;
     run(env, "dep", false, |tx| {
         let pres = prerequisites(tx, prereqs)?;
         let mut ids: Option<Vec<Vec<u8>>> = None;
         tx.each_edit(waiting, &env.actor, |tx, task| {
             if ids.is_none() {
-                ids = Some(prerequisite_ids(tx, env, &pres, chosen)?);
+                ids = Some(prerequisite_ids(tx, env, &pres, chosen.as_ref())?);
             }
             let ids = ids.as_deref().unwrap_or_default();
             add_deps(tx, task, &pres, ids)
@@ -66,7 +66,7 @@ fn prerequisite_ids(
     tx: &mut Tx,
     env: &Env<'_>,
     pres: &[TaskId],
-    chosen: Option<&str>,
+    chosen: Option<&Id>,
 ) -> Result<Vec<Vec<u8>>> {
     let mut taken = Taken::new(tx.edited_ids());
     pres.iter()
@@ -79,7 +79,7 @@ fn prerequisite_id(
     tx: &mut Tx,
     env: &Env<'_>,
     pre: TaskId,
-    chosen: Option<&str>,
+    chosen: Option<&Id>,
     taken: &mut Taken,
 ) -> Result<Vec<u8>> {
     let task = tx.task(pre).ok_or_else(gone)?;
@@ -96,7 +96,7 @@ fn prerequisite_id(
     }
     let id = chosen_or_drawn(tx, env, chosen, taken)?;
     give_id(tx, env, pre, &id)?;
-    Ok(id.into_bytes())
+    Ok(id.id().as_str().as_bytes().to_vec())
 }
 
 /// Appends `id:` to a prerequisite, as a metadata edit on it.
@@ -104,10 +104,10 @@ pub(super) fn give_id(
     tx: &mut Tx,
     env: &Env<'_>,
     pre: TaskId,
-    id: &str,
+    id: &NewId,
 ) -> Result<()> {
     tx.guarded(Guard::edit(&env.actor), pre, |tx| {
-        put_id(tx, pre, id)?;
+        put_id(tx, env, pre, id)?;
         tx.did_last();
         let line_ref = tx.line_ref(pre)?;
         tx.side.push(line_ref);
@@ -145,7 +145,13 @@ pub(super) fn wait_for(
 ) -> Result<()> {
     tx.guarded(Guard::edit(&env.actor), task, |tx| {
         let line = tx.current(task).ok_or_else(gone)?;
-        if let Some(line) = with_dep(tx, task, &line, id)? {
+        if !line.tags().deps.contains(&id) {
+            // The person named no word of it: a text that then starts like
+            // a stamp gets today's creation date in front.
+            let dep = [b"dep:", id].concat();
+            let line = anchored(&line.parts(), env.clock.today_stamp(), |l| {
+                l.with_token(&dep)
+            });
             tx.set(task, line.raw(), Path::Action);
             let line_ref = tx.line_ref(task)?;
             tx.side.push(line_ref);

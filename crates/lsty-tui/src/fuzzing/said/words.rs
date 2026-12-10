@@ -40,8 +40,7 @@ const ALONE: [&str; 20] = [
 ];
 
 /// The same after a task: what it is, or why the key left it.
-const OF_TASK: [&str; 8] = [
-    " would read as done",
+const OF_TASK: [&str; 7] = [
     " would be empty",
     " is already there",
     " is in todo.txt and done.txt",
@@ -86,16 +85,11 @@ impl<'a> Words<'a> {
         let after = |w: &str| self.whole.strip_prefix(w);
         let reopen =
             after("use lsty reopen ").and_then(|n| n.strip_suffix(" first"));
-        // The steps that open a task that came back still done.
-        let steps = after("use :replace ")
-            .and_then(|t| t.split_once(", then :reopen "))
-            .is_some_and(|(row, again)| row == again && Name::whole(row));
         let whole = |w: &str| w.split(" — ").next() == Some(self.whole);
         ALONE.iter().flat_map(|w| w.split("; ")).any(whole)
             || DATA.iter().any(|w| self.text.starts_with(w))
             || after("unknown command ").is_some_and(quoted)
             || after("no task ").or(reopen).is_some_and(Name::whole)
-            || steps
             || self.landed_dependent(" changed since").is_some()
             || self.refused()
     }

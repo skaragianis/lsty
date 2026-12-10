@@ -7,8 +7,9 @@ use super::{
     add::{Place, drawn_id, insert_point},
     counted,
     env::Env,
+    id::with_drawn_id,
     ids::Taken,
-    newline::{copy_error, invalid_text},
+    newline::invalid_text,
     relink::{Moved, Relink, relink},
     result::Outcome,
     run::{Rules, run_with},
@@ -226,8 +227,13 @@ impl<'a> Pasting<'a> {
         let copy = self.held.has(tx.snapshot(), &parsed);
         self.deps.extend(added_deps(tx.snapshot(), &parsed, copy));
         if copy {
-            let raw = self.copied(&parsed, &parsed)?;
-            return Ok((self.drawn(tx, raw)?, Path::Action));
+            // A copy is lsty's own line: a text that is one stamp-like word
+            // gets today's creation date in front and its id.
+            let copied = Line::parse(self.copied(&parsed, &parsed));
+            let id = self.taken.draw(tx.snapshot(), self.env.ids)?;
+            let today = self.env.clock.today_stamp();
+            let line = with_drawn_id(&copied, &id, today);
+            return Ok((line.raw().to_vec(), Path::Action));
         }
         self.held.take(&parsed);
         self.moved.push(Moved {
@@ -251,7 +257,7 @@ impl<'a> Pasting<'a> {
             self.joined = lines;
         }
         let text = capital_priority(text);
-        let raw = self.copied(&Line::parse(text), &Line::parse([]))?;
+        let raw = self.copied(&Line::parse(text), &Line::parse([]));
         if !Line::parse(&raw).has_text() {
             return Err(invalid_text("empty task", ""));
         }
@@ -260,15 +266,12 @@ impl<'a> Pasting<'a> {
 
     /// A new open task made from `line`, with the dates of its tags
     /// written out unless `held` has them already.
-    fn copied(&mut self, line: &Line, held: &Line) -> Result<Vec<u8>> {
-        let Some(spawned) = spawn(self.env, line).filter(|l| !l.is_done())
-        else {
-            return Err(copy_error(line.raw()));
-        };
+    fn copied(&mut self, line: &Line, held: &Line) -> Vec<u8> {
+        let spawned = spawn(self.env, line);
         let today = self.env.clock.today();
         let (raw, warns) = soft_tags(spawned.raw(), held, today);
         self.warns.extend(warns);
-        Ok(raw)
+        raw
     }
 
     fn summary(&self, n: usize) -> String {

@@ -29,9 +29,8 @@ pub fn start(
     targets: &[Target],
     opts: ClaimOpts,
 ) -> Result<Outcome> {
-    let stamp = env.clock.stamp();
     run(env, "start", false, |tx| {
-        tx.each_task(targets, |tx, id| start_task(tx, env, id, &stamp, opts))
+        tx.each_task(targets, |tx, id| start_task(tx, env, id, opts))
     })
 }
 
@@ -39,7 +38,6 @@ fn start_task(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
-    stamp: &str,
     opts: ClaimOpts,
 ) -> Result<()> {
     let name = tx.name(id);
@@ -51,12 +49,12 @@ fn start_task(
             return Err(closed(tx.snapshot(), task, said));
         }
         State::Doing => {
-            return restart_task(tx, env, (id, &line), stamp, opts);
+            return restart_task(tx, env, (id, &line), opts);
         }
         State::Todo => {}
     }
     refuse_blocked(tx, id, task, BLOCKED_HINT)?;
-    let claimed = with_claim(tx, id, &line, &env.actor, stamp)?;
+    let claimed = with_claim(&line, env);
     tx.set(id, claimed.raw(), Path::Action);
     let by = match env.actor.name() {
         "" => String::new(),
@@ -72,7 +70,6 @@ fn restart_task(
     tx: &mut Tx,
     env: &Env<'_>,
     (id, line): (TaskId, &Line),
-    stamp: &str,
     opts: ClaimOpts,
 ) -> Result<()> {
     let name = tx.name(id);
@@ -84,7 +81,7 @@ fn restart_task(
     }
     check_task_claim(snap, &env.actor, task, &name.typed, opts)?;
     let holder = holder_name(snap, task).to_vec();
-    let claimed = with_claim(tx, id, line, &env.actor, stamp)?;
+    let claimed = with_claim(line, env);
     tx.set(id, claimed.raw(), Path::Action);
     let phrase = claim_phrase(env.actor.is_human(), ClaimMode::Ends);
     tx.note(Msg::claim(name, phrase, holder, env.actor.is_human()));

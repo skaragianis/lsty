@@ -186,9 +186,6 @@ pub enum Note {
         /// The id.
         id: String,
     },
-    /// The steps that open a task that came back still done, which name
-    /// it.
-    StillDone(Msg),
     /// A task was stopped for waiting on another.
     Stopped(Msg),
     /// A task was reopened.
@@ -218,9 +215,9 @@ impl Note {
             | Self::IdGiven { name, .. }
             | Self::FinishedMove { at: name }
             | Self::Archived { at: name, .. } => vec![name],
-            Self::BackTo { reopened: said, .. }
-            | Self::StillDone(said)
-            | Self::Stopped(said) => said.names_mut(),
+            Self::BackTo { reopened: said, .. } | Self::Stopped(said) => {
+                said.names_mut()
+            }
         }
     }
 
@@ -270,7 +267,7 @@ impl Note {
                 name.clone().then(format!(" is id:{id}"))
             }
             Self::BackTo { reopened, back } => reopened.clone().then(back),
-            Self::StillDone(said) | Self::Stopped(said) => said.clone(),
+            Self::Stopped(said) => said.clone(),
             Self::Archived { at, .. } => {
                 self.unmoved().then(" as ").and(at.clone())
             }
@@ -393,11 +390,6 @@ impl Msg {
             name,
             id: id.to_string(),
         })
-    }
-
-    /// Says `steps`, those that open a task that came back still done.
-    pub fn still_done(steps: Self) -> Self {
-        Self::of(Note::StillDone(steps))
     }
 
     /// Says that `holder` has the claim of the task `name`, as `how`; and

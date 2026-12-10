@@ -124,6 +124,16 @@ const ROWS: &[Row] = &[
         )),
     ),
     (
+        "a claim edited out drops an owner and dates a text it held off",
+        "owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
+        "owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
+        "owner:agent1 2026-01-01 A",
+        Ok((
+            "2026-09-29 2026-01-01 A\n",
+            "1 2026-09-29 2026-01-01 A\n1 was claimed by agent1",
+        )),
+    ),
+    (
         "a line cleared meanwhile",
         "Call client\nBuy\n",
         "\nBuy\n",

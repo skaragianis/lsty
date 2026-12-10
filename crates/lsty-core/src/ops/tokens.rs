@@ -45,32 +45,18 @@ impl Tx {
     }
 
     /// `line` without every token `matches` accepts, and how many that
-    /// were.
+    /// were; removing one that would turn a word into a stamp is refused
+    /// for task `id`.
     pub(super) fn remove_where(
         &self,
         id: TaskId,
         line: &Line,
         matches: impl Fn(&TokenView<'_>) -> bool,
     ) -> Result<(Line, usize)> {
-        cut_where(line, matches).ok_or_else(|| self.stamp_word_refusal(id))
+        let cut = line.cut(&matches);
+        if !line.same_stamps(&cut) {
+            return Err(self.stamp_word_refusal(id));
+        }
+        Ok((cut, line.tokens().filter(matches).count()))
     }
-}
-
-/// `line` without every token `matches` accepts, and how many that were;
-/// `None` when a removal would turn a word into a stamp.
-pub(super) fn cut_where(
-    line: &Line,
-    matches: impl Fn(&TokenView<'_>) -> bool,
-) -> Option<(Line, usize)> {
-    let found: Vec<usize> = line
-        .tokens()
-        .enumerate()
-        .filter(|(_, t)| matches(t))
-        .map(|(i, _)| i)
-        .collect();
-    let mut out = line.clone();
-    for &i in found.iter().rev() {
-        out = out.remove_token(i).ok()?;
-    }
-    Some((out, found.len()))
 }
