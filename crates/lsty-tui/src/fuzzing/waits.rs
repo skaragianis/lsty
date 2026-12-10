@@ -4,13 +4,12 @@
 
 use lsty_core::{keys::Action, todotxt::Line};
 
-use super::{Files, Link, Name, Press, Rows, id_at, line_at, line_named};
+use super::{
+    Files, Link, Name, Press, Rows, Spot, found_by, id_at, line_at, line_named,
+};
 
-/// The line of a task: a file and a line number.
-type Spot = (usize, usize);
-
-/// The lines a line links to, with the ids they are found by.
-type Links = fn(&Files, Spot) -> Vec<(Spot, String)>;
+/// The lines a line links to.
+type Links = fn(&Files, Spot) -> Vec<Spot>;
 
 /// The hint after the prerequisites of a blocked task a start found.
 const START_HINT: &str = " — finish what it waits for first";
@@ -38,14 +37,12 @@ pub(super) fn holders(files: &Files, id: &[u8]) -> Vec<Spot> {
 }
 
 /// The prerequisites of the line `at`, open or done, in the order of its
-/// `dep:` tags: for each, the first of its `holders`, with the id it is
-/// found by.
-fn prereqs(files: &Files, at: Spot) -> Vec<(Spot, String)> {
+/// `dep:` tags: for each, the first of its `holders`.
+fn prereqs(files: &Files, at: Spot) -> Vec<Spot> {
     let line = Line::parse(line_at(files, at).unwrap_or_default());
     let first = |id: &[u8]| holders(files, id).first().copied();
-    let id = |d: &[u8]| String::from_utf8_lossy(d).into_owned();
     let deps = line.tags().deps.into_iter();
-    deps.filter_map(|d| Some((first(d)?, id(d)))).collect()
+    deps.filter_map(first).collect()
 }
 
 /// Whether the line `at` of `files` is an open task.
@@ -55,12 +52,12 @@ fn open(files: &Files, at: Spot) -> bool {
 
 /// The prerequisites of the open line `at` that block it: those open; none
 /// for a done line, which nothing blocks.
-fn open_blockers(files: &Files, at: Spot) -> Vec<(Spot, String)> {
+fn open_blockers(files: &Files, at: Spot) -> Vec<Spot> {
     if !open(files, at) {
         return Vec::new();
     }
     let mut blockers = prereqs(files, at);
-    blockers.retain(|(b, _)| open(files, *b));
+    blockers.retain(|&b| open(files, b));
     blockers
 }
 
@@ -84,7 +81,7 @@ fn distance(
             return Some(steps);
         }
         let next = ring.iter().flat_map(|&b| links(files, b));
-        ring = next.map(|(b, _)| b).collect();
+        ring = next.collect();
         ring.retain(|b| !seen.contains(b));
         seen.extend(&ring);
         if ring.is_empty() {
@@ -103,9 +100,9 @@ fn reaches(files: &Files, from: Spot, to: Spot, links: Links) -> bool {
 /// The open prerequisites of the line `at`, in the order of its `dep:`
 /// tags, from which a path leads back to it: the line is on a cycle
 /// exactly when it has one.
-fn links_back(files: &Files, at: Spot) -> Vec<(Spot, String)> {
+fn links_back(files: &Files, at: Spot) -> Vec<Spot> {
     let mut blockers = open_blockers(files, at);
-    blockers.retain(|&(b, _)| reaches(files, b, at, open_blockers));
+    blockers.retain(|&b| reaches(files, b, at, open_blockers));
     blockers
 }
 
@@ -167,9 +164,22 @@ fn now_waits(
     assert!(!looped, "{at:?} now waits for {on:?} in a loop: {key}");
 }
 
+/// How a message names the task on the line `b` of `files`: by its row in
+/// `now`, else by the `id:` that finds it, else by its line.
+fn called(now: &Rows, files: &Files, b: Spot) -> String {
+    let row = now.iter().find(|(_, s)| **s == b).map(|(row, _)| row);
+    let id = id_at(files, b).filter(|id| found_by(files, id) == Ok(Some(b)));
+    let line = || match (b, id) {
+        (_, Some(id)) => format!("id:{id}"),
+        ((0, at), None) => format!("line {}", at + 1),
+        ((_, at), None) => format!("done:{}", at + 1),
+    };
+    row.map_or_else(line, ToString::to_string)
+}
+
 /// The words after `is blocked by` of the task `task` name each open
 /// prerequisite of its line, in the order of its `dep:` tags, each by its
-/// row, else by the `id:` it is found by, and its text, as `N (text)`; then
+/// row, else as `called` has it, and its text, as `N (text)`; then
 /// ` (dependency cycle)` exactly when the line is in one. The hint of a do
 /// (`x`, `:do`) repeats it with `--ignore-blocked` over its targets, none
 /// in a selection; of a start (a field, a prompt, `t`, a `.` of either of
@@ -179,18 +189,13 @@ fn now_waits(
 pub(super) fn blocked(press: &Press<'_>, now: &Rows, task: &Name, said: &str) {
     let (listed, key) = (press.files[1], press.name);
     let at = line_named(task, now, listed, key);
-    let name = |b: Spot, id: Option<&str>| {
-        let row = now.iter().find(|(_, s)| **s == b).map(|(row, _)| row);
-        let unnamed = || panic!("{b:?} is unshown and has no id: {key}");
-        let id = || format!("id:{}", id.unwrap_or_else(unnamed));
-        row.map_or_else(id, ToString::to_string)
-    };
+    let name = |b: Spot| called(now, listed, b);
     let want: Vec<_> = open_blockers(listed, at)
         .into_iter()
-        .map(|(b, id)| {
+        .map(|b| {
             let line = Line::parse(line_at(listed, b).unwrap_or_default());
             let text = String::from_utf8_lossy(&line.text()).into_owned();
-            format!("{} ({text})", name(b, Some(&id)))
+            format!("{} ({text})", name(b))
         })
         .collect();
     let back = links_back(listed, at);
@@ -199,7 +204,6 @@ pub(super) fn blocked(press: &Press<'_>, now: &Rows, task: &Name, said: &str) {
     } else {
         " (dependency cycle)"
     };
-    let named = |t: Spot| name(t, id_at(listed, t).as_deref());
     let targets = match press.aim {
         Some(Action::ToggleComplete) => Some(press.seen),
         Some(Action::Execute) if press.colon => Some(press.seen),
@@ -208,7 +212,7 @@ pub(super) fn blocked(press: &Press<'_>, now: &Rows, task: &Name, said: &str) {
     let hint = match (targets, back.is_empty()) {
         (Some(targets), acyclic) => {
             let targets = if press.selected { &[][..] } else { targets };
-            let called = targets.iter().map(|&t| format!(" {}", named(t)));
+            let called = targets.iter().map(|&t| format!(" {}", name(t)));
             let called: String = called.collect();
             let lead = if acyclic {
                 format!("{START_HINT}, or ")
@@ -218,11 +222,9 @@ pub(super) fn blocked(press: &Press<'_>, now: &Rows, task: &Name, said: &str) {
             format!("{lead}use :do{called} --ignore-blocked")
         }
         (None, false) if press.aim == Some(Action::ToggleStart) => {
-            let on = back
-                .iter()
-                .map(|(b, id)| format!(" {}", name(*b, Some(id))));
+            let on = back.iter().map(|&b| format!(" {}", name(b)));
             let on: String = on.collect();
-            format!(" — use :undep {} on{on} first", named(at))
+            format!(" — use :undep {} on{on} first", name(at))
         }
         (None, false) => " — write it without started:".to_owned(),
         (None, true) => START_HINT.to_owned(),
@@ -270,7 +272,7 @@ pub(super) fn loop_in(
         .collect();
     assert_eq!(at.first(), at.last(), "{path:?} is no loop: {key}");
     for (from, to) in at.iter().zip(&at[1..]) {
-        let mut next = prereqs(listed, *from).into_iter().map(|(b, _)| b);
+        let mut next = prereqs(listed, *from).into_iter();
         assert!(next.any(|b| b == *to), "{path:?}: {key}");
     }
     at
