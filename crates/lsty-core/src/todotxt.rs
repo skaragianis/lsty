@@ -12,7 +12,6 @@ mod file;
 mod filelink;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
-mod id;
 mod line;
 mod name;
 mod parse;
@@ -21,12 +20,12 @@ mod tokens;
 mod trim;
 mod url;
 
+pub(crate) use crate::errs::ID_ALPHABET;
+pub use crate::errs::Id;
 pub(crate) use build::{Parts, build};
 pub use file::File;
 pub use filelink::FileLink;
 pub(crate) use filelink::clean;
-pub(crate) use id::ID_ALPHABET;
-pub use id::Id;
 pub(crate) use line::{Eol, is_wontdo};
 pub use line::{Kind, Line, Priority, TokenView};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};
@@ -54,8 +53,6 @@ mod build_tests;
 mod file_tests;
 #[cfg(test)]
 mod filelink_tests;
-#[cfg(test)]
-mod id_tests;
 #[cfg(test)]
 mod interop_tests;
 #[cfg(test)]

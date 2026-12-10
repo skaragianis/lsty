@@ -668,7 +668,7 @@ fn worth_saying(
 fn unshown(name: &errs::Name) -> String {
     match name.place {
         Some(errs::Place::Written(nr) | errs::Place::Read(nr)) => {
-            errs::unplaced(name.source, nr, name.id.as_deref())
+            errs::unplaced(name.source, nr, name.id.as_ref())
         }
         None => name
             .id

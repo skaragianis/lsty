@@ -547,6 +547,16 @@ const ERRORS: &[ErrRow] = &[
         "done",
     ),
     (
+        "reopen of a text that starts as done, with an id lsty may not write",
+        "x 2026-09-28 x Fix id:old/key\n",
+        "1",
+        Op::Reopen,
+        Code::WrongState,
+        "1 would read as done",
+        "use lsty replace 1, then lsty reopen 1",
+        "done",
+    ),
+    (
         "stop a claim before a done mark word",
         "started:2026-09-29T0900Z x marks spot\n",
         "1",

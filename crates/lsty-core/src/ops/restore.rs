@@ -95,8 +95,8 @@ pub(super) fn finish_restore(
         tx.file_mut(now.source).rows_mut()[now.index].origin = Some(left);
     }
     tx.blank(left);
-    if let Some(id) = tx.id_bytes(left) {
-        tx.say_interrupted(&id);
+    if let Some(named) = tx.id_name(left) {
+        tx.say_interrupted(&named);
     }
     Ok(())
 }

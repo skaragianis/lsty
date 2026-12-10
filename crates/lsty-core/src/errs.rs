@@ -7,14 +7,19 @@ use std::{
 
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
+mod id;
 mod quote;
 mod quote_table;
 mod said;
 
+pub(crate) use id::ID_ALPHABET;
+pub use id::Id;
 pub use quote::{quote, shown};
 pub(crate) use said::NOW_YOURS;
 pub use said::{Msg, Name, NoteKind, Part, Phrase, Place, unplaced};
 
+#[cfg(test)]
+mod id_tests;
 #[cfg(test)]
 mod quote_tests;
 

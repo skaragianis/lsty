@@ -189,7 +189,7 @@ fn claim(
     let notes = self_notes(snap, task, chosen, &name.clone().typed(&handle));
     if let Some(fresh) = fresh {
         line = tx.append_tok(id, &line, format!("id:{fresh}").as_bytes())?;
-        let id = Some(fresh.to_string());
+        let id = Some(fresh.clone());
         tx.did(Msg::id_given(Name { id, ..name.clone() }, fresh));
     }
     if !chosen.seen.resumed {

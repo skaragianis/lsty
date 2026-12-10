@@ -429,9 +429,12 @@ impl Snapshot {
     /// `task` as a message about the list read names it, for the command
     /// line as `typed`.
     pub fn name(&self, task: &Task, typed: String) -> Name {
-        let id = self.id_of(task).map(lossy);
-        let mut name =
-            Name::new(typed, id, task.source, Some(Place::Read(task.nr)));
+        let mut name = Name::new(
+            typed,
+            self.id_of(task),
+            task.source,
+            Some(Place::Read(task.nr)),
+        );
         name.row = Some((task.source, task.nr.index()));
         name
     }
