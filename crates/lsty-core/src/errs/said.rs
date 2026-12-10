@@ -1,6 +1,6 @@
 //! A message as data: plain text and the tasks it names.
 
-use super::{Nr, Source};
+use super::{Id, Nr, Source};
 
 /// The list a name's line number belongs to: `Written` is the list the
 /// write leaves, `Read` the list the operation read under the lock (a task
@@ -15,9 +15,10 @@ pub enum Place {
     Read(Nr),
 }
 
-/// How a message names a task no row shows: by its `id:`, else by its
-/// line, `line 3` for a todo line and `done:3` for the done file's.
-pub fn unplaced(source: Source, nr: Nr, id: Option<&str>) -> String {
+/// How a message names a task no row shows: by its `id:` when lsty may
+/// write it, else by its line, `line 3` for a todo line and `done:3` for
+/// the done file's.
+pub fn unplaced(source: Source, nr: Nr, id: Option<&Id>) -> String {
     id.map_or_else(
         || match source {
             Source::Todo => format!("line {nr}"),
@@ -33,8 +34,9 @@ pub struct Name {
     /// What the command line prints for it: the reference the caller
     /// wrote, or the line as the operation read it.
     pub typed: String,
-    /// The task's `id:`, if it has one.
-    pub id: Option<String>,
+    /// The task's `id:`, if it has one that lsty may write: a command takes
+    /// it back.
+    pub id: Option<Id>,
     /// The file the line is in.
     pub source: Source,
     /// The line, if it has one.
@@ -63,13 +65,13 @@ impl Name {
     /// A name that is not a row of a staged file.
     pub(crate) fn new(
         typed: String,
-        id: Option<String>,
+        id: Option<&[u8]>,
         source: Source,
         place: Option<Place>,
     ) -> Self {
         Self {
             typed,
-            id,
+            id: id.and_then(Id::new),
             source,
             place,
             row: None,
@@ -215,10 +217,11 @@ impl Msg {
         Self::of(NoteKind::MovedTo, from.then(MOVED_TO).and(to))
     }
 
-    /// Says that a retry finished the interrupted move of the task `id`.
-    pub fn finished_move(id: &str) -> Self {
+    /// Says that a retry finished the interrupted move of the task `named`,
+    /// as `unplaced` names it.
+    pub fn finished_move(named: &str) -> Self {
         let said = Self::default().then("finished an interrupted move of ");
-        Self::of(NoteKind::FinishedMove, said.then(format!("id:{id}")))
+        Self::of(NoteKind::FinishedMove, said.then(named))
     }
 
     /// Says that the dependents of the moved lines `nrs` were linked again.

@@ -194,10 +194,14 @@ impl Tx {
         let typed = row
             .and_then(|r| r.handle.clone())
             .or_else(|| Some(at.source.numbered(self.row_nr(at)?)));
-        let id = row.and_then(|r| self.row_id(r)).map(|id| lossy(&id));
+        let id = row.and_then(|r| self.row_id(r));
         let place = row.and_then(|r| r.nr).map(Place::Read);
-        let mut name =
-            Name::new(typed.unwrap_or_default(), id, at.source, place);
+        let mut name = Name::new(
+            typed.unwrap_or_default(),
+            id.as_deref(),
+            at.source,
+            place,
+        );
         name.row = Some((at.source, at.index));
         name
     }

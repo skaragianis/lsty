@@ -78,7 +78,13 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         let (kept, gone) = (tx.name(a), tx.name(b));
         let new = tx.insert(Source::Todo, 0, *b"new id:zz", Path::Action);
         let refused = tx.row_name(new);
-        assert_eq!((refused.place, refused.id.as_deref()), (None, Some("zz")));
+        assert_eq!(
+            (
+                refused.place,
+                refused.id.as_ref().map(crate::todotxt::Id::as_str)
+            ),
+            (None, Some("zz"))
+        );
         super::id::put_id(tx, c, "q9")?;
         tx.send_to(Source::Done, b, *b"x 2026-09-29 b")?;
         tx.say(kept.then(" kept"));
@@ -95,12 +101,17 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
             Some(errs::Place::Read(Nr::new(1).unwrap())),
             "{n:?}"
         );
-        assert_eq!((n.source, n.id.as_deref()), (Source::Done, None));
+        assert_eq!(
+            (n.source, n.id.as_ref().map(crate::todotxt::Id::as_str)),
+            (Source::Done, None)
+        );
         Ok(())
     })
     .unwrap();
     let place = |m: usize| match &out.said()[m].parts()[0] {
-        errs::Part::Name(n) => (n.place, n.id.clone()),
+        errs::Part::Name(n) => {
+            (n.place, n.id.as_ref().map(|id| id.as_str().to_owned()))
+        }
         errs::Part::Text(_) => panic!("no name"),
     };
     let nr = |n| Nr::new(n).unwrap();

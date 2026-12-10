@@ -9,7 +9,7 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Code, Error, Field, Msg, Name, Ref, Result, Source, lossy},
+    errs::{Code, Error, Field, Msg, Name, Ref, Result, Source},
     list::{Snapshot, Task, TaskId},
     todotxt::Line,
 };
@@ -96,7 +96,7 @@ impl Tx {
         if let Some(&index) = row {
             return self.row_name(LineRef { source, index });
         }
-        Name::new(typed, after.id_of(task).map(lossy), source, None)
+        Name::new(typed, after.id_of(task), source, None)
     }
 
     /// The loop through the row's task that one of its new `dep:`

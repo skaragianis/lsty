@@ -6,11 +6,12 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{At, Result, Source, lossy, unplaced},
+    errs::{At, Result, Source, unplaced},
     list::{Snapshot, SortField, Task},
     ops::counted,
     query::{Category, Context, Query},
     theme::Slot,
+    todotxt::Id,
     todotxt::{Kind, Line},
 };
 
@@ -53,8 +54,8 @@ pub fn place_name(
 ) -> String {
     place.map_or_else(
         || {
-            let id = snap.id_of(task).map(lossy);
-            unplaced(task.source(), task.nr(), id.as_deref())
+            let id = snap.id_of(task).and_then(Id::new);
+            unplaced(task.source(), task.nr(), id.as_ref())
         },
         |place| place.to_string(),
     )

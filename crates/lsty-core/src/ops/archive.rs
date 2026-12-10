@@ -97,7 +97,7 @@ pub(super) struct Moved {
     /// How many lines moved.
     pub(super) moved: usize,
     /// The ids of those that went over a copy.
-    finished: Vec<Vec<u8>>,
+    finished: Vec<String>,
 }
 
 impl Tx {
@@ -122,7 +122,7 @@ impl Tx {
                 self.stage_in(Source::Done, id, Arc::clone(raw))?;
             self.push_primary(line);
             if over {
-                finished.extend(self.id_bytes(id));
+                finished.extend(self.id_name(id));
             }
         }
         Ok(Moved {
