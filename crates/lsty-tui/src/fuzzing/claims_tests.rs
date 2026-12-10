@@ -314,6 +314,8 @@ fn a_refusal_names_a_done_task_the_list_showed() {
     );
     assert_eq!((typed, repeat), (2, 1));
     assert!(closed(&side.model, None).is_none());
+    // A move acts on the cursor task alone, whatever count is typed.
+    assert_eq!(closed(&side.model, Some(Action::MoveTaskUp)), shown);
     assert_eq!(closed(&side.model, Some(Action::Repeat)), shown);
     let closed = |name: Option<String>| {
         let mut press = press(&rows, &[]);
