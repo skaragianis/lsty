@@ -5,7 +5,11 @@ use std::iter;
 
 use lsty_core::{
     config::Hidden,
-    ops::{CLOSES_CYCLE, Pass},
+    errs::Phrase,
+    ops::{
+        BLOCKED_BY, CHANGED_SINCE, CLOSES_CYCLE, DELETED, ON_CYCLE, Pass,
+        REOPENED, REOPENED_AS, WAS_CLAIMED, WOULD_CYCLE,
+    },
 };
 
 use crate::{
@@ -127,7 +131,7 @@ impl Move {
     fn of(name: &Name, rest: &str) -> Option<Self> {
         let go = |from, to, via| Some(Self { from, to, via });
         let task = || name.clone();
-        if let Some(to) = rest.strip_prefix(" reopened as ") {
+        if let Some(to) = rest.strip_prefix(REOPENED_AS) {
             go(task(), Name::first(to), Via::Reopened)
         } else if let Some(to) = rest.strip_prefix(" moved to ") {
             go(task(), Name::first(to), Via::To)
@@ -194,7 +198,7 @@ impl Link {
     /// The tasks and the link the words `rest` that follow a task say.
     fn of(rest: &str) -> Option<(Vec<Name>, Self)> {
         if let Some(rest) = rest.strip_prefix(" stopped: waits for ") {
-            let (rest, holder) = match rest.split_once(" (was claimed by ") {
+            let (rest, holder) = match rest.split_once(WAS_CLAIMED) {
                 Some((rest, by)) => {
                     let by = by.strip_suffix(')');
                     (rest, Some(by.unwrap_or_else(|| panic!("{rest:?} (was"))))
@@ -424,8 +428,8 @@ impl Kind {
     /// The note of a claim the words `rest` that follow a task say.
     fn claim(rest: &str) -> Option<Self> {
         let notes = [
-            (" is claimed by ", Note::Is),
-            (" was claimed by ", Note::Was),
+            (Phrase::Is.words(), Note::Is),
+            (Phrase::Was.words(), Note::Was),
         ];
         notes.into_iter().find_map(|(w, how)| {
             let holder = rest.strip_prefix(w)?.to_owned();
@@ -439,7 +443,7 @@ impl Kind {
         let said = Self::claim(rest)
             .or_else(|| Link::of(rest).map(|(n, link)| Self::Waits(n, link)))
             .or_else(|| {
-                let by = rest.strip_prefix(" is blocked by ")?;
+                let by = rest.strip_prefix(BLOCKED_BY)?;
                 Some(Self::Blocked(by.to_owned()))
             })
             .or_else(|| Twins::of(rest).map(Self::Twins))
@@ -451,9 +455,9 @@ impl Kind {
         let added = matches!(rest.split(' ').nth(1), Some("added" | "added:"));
         let words = Words::new(rest);
         match rest {
-            " reopened" => Some(Self::Reopened),
-            " deleted" => Some(Self::Deleted),
-            " changed since" => Some(Self::Left),
+            REOPENED => Some(Self::Reopened),
+            DELETED => Some(Self::Deleted),
+            CHANGED_SINCE => Some(Self::Left),
             _ if added => Some(Self::Added),
             _ if words.told_of() => Some(Self::Told),
             _ if words.emptied() => Some(Self::Emptied),
@@ -579,14 +583,11 @@ impl Kind {
     /// The path of a refusal that a `dep:` would close a cycle, or of a
     /// loop the key brought in.
     fn cycle(name: &Name, rest: &str) -> Option<Self> {
-        let (rest, kind): (_, fn(_) -> _) = match rest
-            .strip_suffix(" would be a dependency cycle")
-        {
-            Some(rest) => (rest, Self::Cycle),
-            None => {
-                (rest.strip_suffix(" is now a dependency cycle")?, Self::Loop)
-            }
-        };
+        let (rest, kind): (_, fn(_) -> _) =
+            match rest.strip_suffix(WOULD_CYCLE) {
+                Some(rest) => (rest, Self::Cycle),
+                None => (rest.strip_suffix(ON_CYCLE)?, Self::Loop),
+            };
         let path = rest.strip_prefix(" → ")?.split(" → ").map(Name::first);
         Some(kind(iter::once(name.clone()).chain(path).collect()))
     }

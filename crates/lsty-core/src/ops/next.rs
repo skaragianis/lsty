@@ -8,7 +8,7 @@ use super::{
     env::{Actor, Env},
     id::with_drawn_id,
     ids::Taken,
-    lifecycle::{and_blockers, by_actor, undep_hint, with_claim},
+    lifecycle::{BLOCKED_BY, and_blockers, by_actor, undep_hint, with_claim},
     result::Outcome,
     run::run,
     staged::Path,
@@ -225,7 +225,7 @@ fn self_notes(
     let said = |rest: &str| name.clone().then(rest);
     let mut notes = vec![said(" resumed: ").then(snap.line(task).text())];
     if task.blocked() {
-        notes.push(blocked_note(snap, task, said(" is blocked by ")));
+        notes.push(blocked_note(snap, task, said(BLOCKED_BY)));
     }
     if task.later() {
         let until = snap.tags(task).threshold.unwrap_or_default();

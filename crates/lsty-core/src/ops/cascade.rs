@@ -22,6 +22,9 @@ use crate::{
 /// What every line with a `dep:` tag contains.
 const DEP: &[u8] = b"dep:";
 
+/// The words before the holder of a claim a stopped dependent lost.
+pub(crate) const WAS_CLAIMED: &str = " (was claimed by ";
+
 impl Tx {
     /// Says a message about an id the operation may remove. When the
     /// cascade unblocks dependents, the message tells which.
@@ -136,7 +139,7 @@ impl Tx {
         let read = was.and_then(|id| self.line(id));
         let holders = read.map(|l| other_holders(l, actor).join(&b", "[..]));
         match holders.filter(|h| !h.is_empty()) {
-            Some(h) => said.then(" (was claimed by ").then(h).then(")"),
+            Some(h) => said.then(WAS_CLAIMED).then(h).then(")"),
             None => said,
         }
     }

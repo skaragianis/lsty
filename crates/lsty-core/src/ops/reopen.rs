@@ -18,6 +18,9 @@ use crate::{
     todotxt::{Line, Parts, TokenView, anchored, is_wontdo},
 };
 
+/// The words after a task reopened.
+pub(crate) const REOPENED: &str = " reopened";
+
 /// Un-completes each done target; an archived one moves back to the todo
 /// file, as `restore` moves it. There is no blocked check.
 ///
@@ -73,7 +76,7 @@ fn reopen_task(
     }
     let (open, back) = unfinished(tx, env, id, opts)?;
     tx.set(id, open.raw(), Path::Action);
-    let reopened = name.clone().then(" reopened");
+    let reopened = name.clone().then(REOPENED);
     tx.did(Msg::back_to(name.clone(), reopened, back));
     if rec {
         tx.note(name.then(" has rec:; its next occurrence stays in the list"));

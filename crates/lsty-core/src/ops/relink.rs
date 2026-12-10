@@ -12,6 +12,10 @@ pub(crate) const DEPENDENT_OF: &str = "a dependent of ";
 
 pub(crate) const NOT_RESTORED: &str = " not restored";
 
+/// The words after a dependent a write behind the list changed, whose
+/// `dep:` a paste did not put back.
+pub(crate) const CHANGED_SINCE: &str = " changed since";
+
 /// The words after a dependent and its `dep:` that a paste did not put
 /// back because it would close a cycle.
 pub(crate) const CLOSES_CYCLE: &str = " would close a cycle; not restored";
@@ -100,7 +104,8 @@ impl Tx {
             return gone(&text);
         };
         let changed = |name: Msg| {
-            Err(name.then(format!(" changed since; dep:{text}{NOT_RESTORED}")))
+            Err(name
+                .then(format!("{CHANGED_SINCE}; dep:{text}{NOT_RESTORED}")))
         };
         let landed = self.landing.as_ref().map_or_else(
             || Some(nr.index()),

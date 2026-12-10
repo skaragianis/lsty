@@ -5,7 +5,10 @@ use lsty_cli::{TAKES_NO_TASKS, UNKNOWN_COMMAND};
 use lsty_core::{
     dates::{ACCEPTED, NOT_A_DATE},
     list::NO_TASK,
-    ops::{DEPENDENT_OF, EMPTIED, LIST_CHANGED, NEW_DONE, NOT_RESTORED, Pass},
+    ops::{
+        CHANGED_SINCE, DEPENDENT_OF, EMPTIED, LIST_CHANGED, NEW_DONE,
+        NOT_RESTORED, Pass,
+    },
     todotxt::{Line, Priority},
 };
 
@@ -93,7 +96,7 @@ impl<'a> Words<'a> {
             || DATA.iter().any(|w| self.text.starts_with(w))
             || after(UNKNOWN_COMMAND).is_some_and(quoted)
             || after(NO_TASK).or(reopen).is_some_and(Name::whole)
-            || self.landed_dependent(" changed since").is_some()
+            || self.landed_dependent(CHANGED_SINCE).is_some()
             || self.refused()
     }
 
