@@ -3,19 +3,14 @@
 use lsty_core::{config::Hidden, dates::Date, todotxt::Line};
 
 use super::{
-    Files, Press, Rows, has_id, id_at, in_todo, line_at, line_named, line_of,
+    Press, Rows, has_id, id_at, in_todo, line_at, line_named, line_of,
     said::{Kind, Left, Name, Twins},
 };
 use crate::{rows::Shows, sidebar::TOGGLES};
 
 /// Reads each refusal of a twin the press said, against the `rows`, the
-/// `files` and the switches `shows` after it.
-pub(super) fn held(
-    press: &Press<'_>,
-    files: &Files,
-    rows: &Rows,
-    shows: Shows,
-) {
+/// files of the press and the switches `shows` after it.
+pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
     for c in &press.said.clauses {
         let Kind::Twins(twins) = &c.kind else {
             continue;
@@ -27,7 +22,6 @@ pub(super) fn held(
             press,
             id,
             rows,
-            files,
             shows,
         }
         .read(twins);
@@ -39,20 +33,21 @@ struct Refusal<'a> {
     press: &'a Press<'a>,
     id: &'a str,
     rows: &'a Rows,
-    files: &'a Files,
     shows: Shows,
 }
 
 impl Refusal<'_> {
     /// The refusal must name every other line of the id, each once and by
     /// the row it has now or else by its line; or, when none is a row, the
-    /// switch that hides the first of them, or `gc` when none does. The
-    /// `:id` step must name a line of the id.
+    /// switch that hides the first of them, or `gc` when none does; a bare
+    /// one counts the lines of its file, or of the first file that has more
+    /// than one, todo.txt first, as a lookup by the id finds them. The `:id`
+    /// step must name a line of the id.
     fn read(&self, twins: &Twins) {
         match &twins.left {
             Left::Named(names) => self.named(twins.lines, names),
             Left::Hidden(switch) => self.hidden(twins.lines, *switch),
-            Left::Bare => {}
+            Left::Bare(file) => self.bare(twins.lines, *file),
         }
         let at = twins.step.as_ref().map(|s| line_of(s, self.rows));
         let name = self.press.name;
@@ -63,13 +58,26 @@ impl Refusal<'_> {
     }
 
     fn holds(&self, at: (usize, usize)) -> bool {
-        id_at(self.files, at).as_deref() == Some(self.id)
+        id_at(self.press.files[1], at).as_deref() == Some(self.id)
+    }
+
+    fn bare(&self, lines: usize, file: Option<usize>) {
+        let files = self.press.files[1];
+        let on = |f: usize| {
+            let lines = files[f].split(|b| *b == b'\n');
+            lines.filter(|l| has_id(l, self.id)).count()
+        };
+        let n = file.map_or_else(
+            || [on(0), on(1)].into_iter().find(|n| *n > 1).unwrap_or(0),
+            on,
+        );
+        assert!(n == lines, "{n}, not {lines} lines: {}", self.press.name);
     }
 
     fn named(&self, lines: usize, names: &[Name]) {
         let name = self.press.name;
         let at: Vec<_> = (names.iter())
-            .map(|n| line_named(n, self.rows, self.files, name))
+            .map(|n| line_named(n, self.rows, self.press.files[1], name))
             .collect();
         assert!(at.len() + 1 == lines, "{lines} lines: {names:?}: {name}");
         let mut once = at.clone();
@@ -92,7 +100,7 @@ impl Refusal<'_> {
     /// them, `gc` when none is.
     fn hidden(&self, lines: usize, switch: Option<Hidden>) {
         let name = self.press.name;
-        let twins: Vec<_> = (self.files[0].split(|b| *b == b'\n'))
+        let twins: Vec<_> = (self.press.files[1][0].split(|b| *b == b'\n'))
             .enumerate()
             .filter(|(_, l)| has_id(l, self.id))
             .collect();
@@ -112,8 +120,9 @@ impl Refusal<'_> {
         let tags = line.tags();
         let doing = !line.is_done() && tags.underway;
         let open = |dep: &[u8]| {
-            let at = in_todo(self.files, &String::from_utf8_lossy(dep));
-            let line = at.and_then(|at| line_at(self.files, at));
+            let at =
+                in_todo(self.press.files[1], &String::from_utf8_lossy(dep));
+            let line = at.and_then(|at| line_at(self.press.files[1], at));
             line.is_some_and(|l| !Line::parse(l).is_done())
         };
         let later = tags.threshold.and_then(Date::parse);

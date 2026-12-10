@@ -8,19 +8,22 @@ use super::*;
 use crate::fuzzing::Message;
 
 /// Twins of `b` (lines 0, 2, 3), `e` (4 done, 5), `l` (6 later, 7), `k` (8
-/// waits for the open `q`, 9), `m` (11, 12, both done, and a copy in
-/// done.txt), `p` (13 later, 14 done), `s` (15 waits for `q` but is
+/// waits for the open `q`, 9), `m` (11, 12, both done, and three
+/// copies in done.txt), `p` (13 later, 14 done), `s` (15 waits for `q` but is
 /// started, 16), `w` (17 waits for `z`, open only in done.txt, 18), `y` (19
 /// done and later, 20), `j` (21 later and waiting for `q`, 22) and `h` (25
-/// waits for `g`, whose first line is done, 26).
+/// waits for `g`, whose first line is done, 26), and `v` (27, and twice in
+/// done.txt).
 const TWINS: &[u8] = b"A id:b\nB\nC id:b\nD id:b\nx 2026-09-01 E id:e\n\
 F id:e\nG id:l t:2099-01-01\nH id:l\nI id:k dep:q\nJ id:k\nQ id:q\n\
 x 2026-09-01 M id:m\nx 2026-09-01 N id:m\nP id:p t:2099-01-01\n\
 x 2026-09-01 R id:p\nS id:s dep:q started:2026-09-01T0700Z\nT id:s\n\
 U id:w dep:z\nV id:w\nx 2026-09-01 Y id:y t:2099-01-01\nY2 id:y\n\
 L id:j t:2099-01-01 dep:q\nL2 id:j\nx 2026-09-01 O id:g\nO2 id:g\n\
-K id:h dep:g\nK2 id:h\n";
-const DONE: &[u8] = b"x 2026-09-01 M id:m\nZ id:z\n";
+K id:h dep:g\nK2 id:h\nW id:v\n";
+const DONE: &[u8] =
+    b"x 2026-09-01 M id:m\nZ id:z\nx 2026-09-01 V id:v\nx 2026-09-01 V2 id:v\n\
+x 2026-09-01 M2 id:m\nx 2026-09-01 M3 id:m\n";
 
 type Lines = &'static [(usize, usize)];
 
@@ -48,7 +51,7 @@ const OFF: &[Hidden] = &[
 type Case = (usize, &'static [Hidden], &'static str, bool);
 
 #[rustfmt::skip]
-const CASES: [Case; 34] = [
+const CASES: [Case; 43] = [
     (0, OFF, "b is on 3 lines, also on 2, 3 — :id 2 gives one a new id", true),
     (0, OFF, "b is on 3 lines, also on 2, 3 — :id 1 gives one a new id", true),
     (1, OFF, "b is on 3 lines, also on line 3, line 4 — :id 1 gives one a new id", true),
@@ -60,6 +63,8 @@ const CASES: [Case; 34] = [
     (0, OFF, "b is on 3 lines, also on 2, 2 — :id 2 gives one a new id", false),
     (0, OFF, "b is on 2 lines, also on 2 — :id 2 gives one a new id", true),
     (1, OFF, "b is on 3 lines — :id 1 gives one a new id", true),
+    (1, OFF, "b is on 3 lines — :id 1 gives it a new id", false),
+    (0, OFF, "b is on 3 lines, also on 2, 3 — gc shows them", false),
     (3, OFF, "b is on 3 lines, none shown — gc shows them", true),
     (3, OFF, "b is on 2 lines, none shown — gc shows them", false),
     (1, OFF, "b is on 3 lines, none shown — gc shows them", false),
@@ -83,6 +88,13 @@ const CASES: [Case; 34] = [
     (3, OFF, "j is on 2 lines, none shown — the Blocked switch in [5] Filters shows them", false),
     (3, OFF, "h is on 2 lines, none shown — gc shows them", true),
     (3, OFF, "h is on 2 lines, none shown — the Blocked switch in [5] Filters shows them", false),
+    (3, OFF, "m is on 2 lines", true),
+    (3, OFF, "m is on 3 lines", false),
+    (3, OFF, "v is on 2 lines", true),
+    (3, OFF, "q is on 1 lines", false),
+    (3, OFF, "m is on 2 lines of todo.txt", true),
+    (3, OFF, "v is on 2 lines of done.txt", true),
+    (3, OFF, "v is on 2 lines of todo.txt", false),
 ];
 
 #[test]
@@ -104,10 +116,13 @@ fn a_twin_refusal_must_name_the_other_twins_by_the_rows_shown() {
                 rows: seen,
                 seen,
                 aim: None,
+                colon: false,
+                selected: false,
                 today: Date::parse("2026-09-30").unwrap(),
                 name: said,
+                files: [&files; 2],
             };
-            held(&press, &files, &rows, Shows::new(&config));
+            held(&press, &rows, Shows::new(&config));
         };
         let ok = catch_unwind(AssertUnwindSafe(run)).is_ok();
         assert_eq!(ok, want, "{said}");

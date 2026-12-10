@@ -121,11 +121,9 @@ impl<'a> Words<'a> {
         REFUSED.iter().any(typed)
     }
 
-    /// Whether the words after a task only tell: see [`OF_TASK`]; the
-    /// tasks it is blocked by.
+    /// Whether the words after a task only tell: see [`OF_TASK`].
     pub(super) fn told_of(&self) -> bool {
         OF_TASK.contains(&self.whole)
-            || self.whole.starts_with(" is blocked by ")
     }
 }
 
