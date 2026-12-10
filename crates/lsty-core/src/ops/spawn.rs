@@ -5,7 +5,6 @@ use super::{
     add::drawn_id,
     env::Env,
     ids::Taken,
-    lifecycle::is_pri_tag,
     staged::{LineRef, Path},
     tokens::{cut_where, first_of_key, is_claim_tag},
     tx::{Tx, gone},
@@ -14,7 +13,7 @@ use crate::{
     dates::Date,
     errs::{Code, Error, Field, Msg, Result, Source},
     list::TaskId,
-    todotxt::{Line, Parts, Rec, RecUnit, TokenView, is_wontdo},
+    todotxt::{Line, Parts, Rec, RecUnit, is_wontdo},
 };
 
 /// A fresh open copy of `line`: today's creation date when the
@@ -36,13 +35,10 @@ pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
     };
     let mut out = Line::anchored(&parts, &today);
     if line.is_done() {
-        out = cut_where(&out, |t| is_pri_tag(t) || is_wontdo(t))?.0;
+        out = cut_where(&out, |t| t.is_tag(b"pri") || is_wontdo(t))?.0;
     }
-    cut_where(&out, is_structure_tag).map(|(line, _)| line)
-}
-
-fn is_structure_tag(tok: &TokenView<'_>) -> bool {
-    tok.is_tag(b"id") || is_claim_tag(tok)
+    cut_where(&out, |t| t.is_tag(b"id") || is_claim_tag(t))
+        .map(|(line, _)| line)
 }
 
 /// A spawn whose message waits for its final line number.

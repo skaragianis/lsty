@@ -355,11 +355,9 @@ impl Line {
     /// The `(X)` field, or else the first valid `pri:`.
     pub(crate) fn restored_priority(&self) -> Option<Priority> {
         self.priority().or_else(|| {
-            self.tokens().filter(|t| t.is_tag(b"pri")).find_map(|t| {
-                match t.value {
-                    [letter] => Priority::new(*letter),
-                    _ => None,
-                }
+            self.tokens().find_map(|t| match t.value {
+                [letter] if t.is_tag(b"pri") => Priority::new(*letter),
+                _ => None,
             })
         })
     }

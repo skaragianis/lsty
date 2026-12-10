@@ -3,9 +3,7 @@
 use super::{
     claim::HUMAN_NAME,
     env::{Actor, Env},
-    lifecycle::{
-        ClaimOpts, emptied, hollowed, is_pri_tag, read_as_done, with_claim,
-    },
+    lifecycle::{ClaimOpts, emptied, hollowed, read_as_done, with_claim},
     refs::Target,
     restore::{finish_restore, restore_task},
     result::Outcome,
@@ -138,7 +136,9 @@ fn reopened(tx: &Tx, env: &Env<'_>, id: TaskId, line: &Line) -> Result<Line> {
     let (open, _) = tx.remove_where(id, &open, is_wontdo)?;
     let decided = line.has_wontdo() && !line.tags().underway;
     let cut = tx.remove_where(id, &open, |t| {
-        is_pri_tag(t) || t.is_tag(b"ended") || (decided && t.is_tag(b"owner"))
+        t.is_tag(b"pri")
+            || t.is_tag(b"ended")
+            || (decided && t.is_tag(b"owner"))
     });
     Ok(cut.map_or(open, |(bare, _)| bare))
 }

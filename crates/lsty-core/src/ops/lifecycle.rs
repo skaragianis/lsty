@@ -10,7 +10,7 @@ use super::{
 use crate::{
     errs::{Error, Id, Msg, Name, Result, lossy},
     list::{Claim, Snapshot, Task, TaskId},
-    todotxt::{Line, TokenView},
+    todotxt::Line,
 };
 
 /// The flags that decide what happens to a claim.
@@ -36,11 +36,6 @@ pub struct DoOpts {
 
 /// What a refusal of a blocked task tells to do.
 pub(super) const BLOCKED_HINT: &str = "finish what it waits for first";
-
-/// Whether `tok` is a `pri:` tag.
-pub(super) fn is_pri_tag(tok: &TokenView<'_>) -> bool {
-    tok.is_tag(b"pri")
-}
 
 /// Whether `new` has no description where `old` had one.
 pub(super) fn hollowed(old: &Line, new: &Line) -> bool {

@@ -7,8 +7,7 @@ use super::{
     env::{Actor, Env, Unmarked},
     ids::Taken,
     lifecycle::{
-        DoOpts, is_pri_tag, refuse_blocked, refuse_unstarted, say_was_blocked,
-        with_end,
+        DoOpts, refuse_blocked, refuse_unstarted, say_was_blocked, with_end,
     },
     refs::{Target, find},
     result::{Outcome, Pass},
@@ -241,7 +240,7 @@ fn completion(
     else {
         return Ok(done);
     };
-    let (bare, _) = tx.remove_where(id, &done, is_pri_tag)?;
+    let (bare, _) = tx.remove_where(id, &done, |t| t.is_tag(b"pri"))?;
     let tag = format!("pri:{priority}");
     tx.append_tok(id, &bare, tag.as_bytes())
 }
