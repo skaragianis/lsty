@@ -202,6 +202,8 @@ pub enum Note {
     /// The steps that open a task that came back still done, which name
     /// it.
     StillDone(Msg),
+    /// A task was stopped for waiting on another.
+    Stopped(Msg),
     /// A task was reopened.
     BackTo {
         /// What the message says before whose claim it is back to.
@@ -229,9 +231,9 @@ impl Note {
             | Self::IdGiven { name, .. }
             | Self::FinishedMove { at: name }
             | Self::Archived { at: name, .. } => vec![name],
-            Self::BackTo { reopened: said, .. } | Self::StillDone(said) => {
-                said.names_mut()
-            }
+            Self::BackTo { reopened: said, .. }
+            | Self::StillDone(said)
+            | Self::Stopped(said) => said.names_mut(),
         }
     }
 
@@ -281,7 +283,7 @@ impl Note {
                 name.clone().then(format!(" is id:{id}"))
             }
             Self::BackTo { reopened, back } => reopened.clone().then(back),
-            Self::StillDone(steps) => steps.clone(),
+            Self::StillDone(said) | Self::Stopped(said) => said.clone(),
             Self::Archived { at, .. } => {
                 self.unmoved().then(" as ").and(at.clone())
             }
@@ -442,6 +444,11 @@ impl Msg {
         self.note().map_or_else(|| self.clone(), Note::unmoved)
     }
 
+    /// Says that a task was stopped, as `said` says.
+    pub fn stopped(said: Self) -> Self {
+        Self::of(Note::Stopped(said))
+    }
+
     /// Says that `reopened` task is back to a claim, as `back` says; with
     /// no `back` it says no more than `reopened`.
     pub fn back_to(reopened: Self, back: Vec<u8>) -> Self {
@@ -450,6 +457,21 @@ impl Msg {
         } else {
             Self::of(Note::BackTo { reopened, back })
         }
+    }
+
+    /// What a reopen says of the task `name`, without whose claim it is
+    /// back to, when this says that.
+    pub fn unback(&self, name: &Name) -> Option<Self> {
+        let Some(Note::BackTo { reopened, .. }) = self.note() else {
+            return None;
+        };
+        let parts = reopened.parts_ref();
+        let last = parts.iter().rev().find_map(|part| match part {
+            Part::Name(n) => Some(n),
+            Part::Text(_) => None,
+        });
+        (last.is_some_and(|n| n.row.is_some() && n.row == name.row))
+            .then(|| reopened.clone())
     }
 
     /// Says what a move says the other way, as when it is undone or done

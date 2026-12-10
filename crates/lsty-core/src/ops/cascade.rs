@@ -157,12 +157,19 @@ impl Tx {
 
     /// Adds the clause of a stop of the task `name` as a note, saying whose
     /// claim it was when `holder` has it, in the place of the note of that
-    /// claim, when the write said one.
+    /// claim, when the write said one. A task stopped is back to no claim,
+    /// and its reopen says no more of it.
     fn say_stopped(&mut self, said: Msg, name: &Name, holder: Option<&[u8]>) {
+        for m in &mut self.messages {
+            if let Some(reopened) = m.unback(name) {
+                *m = reopened;
+            }
+        }
         let Some(holder) = holder else {
-            return self.note(said);
+            return self.note(Msg::stopped(said));
         };
         let said = said.then(" (was claimed by ").then(holder).then(")");
+        let said = Msg::stopped(said);
         let at = self.messages.iter().position(|m| {
             let Some(Note::Claim { name: n, how, .. }) = m.note() else {
                 return false;

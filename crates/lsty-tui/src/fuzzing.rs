@@ -683,7 +683,7 @@ impl Side {
                 "now yours follows no claim note: {name}"
             );
             if let Some(reopen) = Reopen::of(clause, &mut notes) {
-                self.back_held(press, (files, now), &reopen);
+                Self::back_held(press, (files.1, now), &reopen);
                 continue;
             }
             let (Some(task), Kind::Claim { how, holder }) =
@@ -704,13 +704,11 @@ impl Side {
     }
 
     /// A reopened task says whose claim it is back to, by its line after the
-    /// key; one a clause then stopped (`stop`) lost its claim there, so it is
-    /// read by its line before the key, as reopened. An undo puts the task
-    /// back done, and says nothing of it.
+    /// key; one a stop cut says none. An undo puts the task back done, and
+    /// says nothing of it.
     fn back_held(
-        &self,
         press: &Press<'_>,
-        (files, now): ((&Files, &Files), &Rows),
+        (after, now): (&Files, &Rows),
         reopen: &Reopen<'_>,
     ) {
         if press.way == Some(Action::Undo) {
@@ -718,14 +716,7 @@ impl Side {
             assert_eq!(reopen.back, None, "{now:?} reopened, undone: {name}");
             return;
         }
-        let held = if let Some(from) = reopen.stopped {
-            let [at] = self.stood(press, files.0, from)[..] else {
-                return;
-            };
-            Some(Held::at(files.0, at).reopened())
-        } else {
-            line_of(reopen.now, now).map(|at| Held::at(files.1, at))
-        };
+        let held = line_of(reopen.now, now).map(|at| Held::at(after, at));
         let said = held.as_ref().and_then(back_to);
         let name = press.name;
         let task = reopen.now;
@@ -733,7 +724,7 @@ impl Side {
     }
 
     /// Whether the line the task of `claim` stood on before the key is blank
-    /// after it, for a key that is no undo or redo, or for one whose body
+    /// after it, for a key that is no undo, or for one whose body
     /// says that task deleted or archived: a task that left is named by that
     /// row, whatever the message says of the others.
     fn left_blank(
@@ -748,7 +739,7 @@ impl Side {
             let line = after[file].split(|b| *b == b'\n').nth(at);
             line.is_some_and(<[u8]>::is_empty)
         };
-        let named = press.way.is_none() || claim.left;
+        let named = press.way != Some(Action::Undo) || claim.left;
         named && !to.is_empty() && to.iter().all(blank)
     }
 

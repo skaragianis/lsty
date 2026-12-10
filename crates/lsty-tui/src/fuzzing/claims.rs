@@ -13,9 +13,7 @@ use lsty_core::{
 
 use super::{
     Files, Press, Rows, but_tags, line_at, line_named, line_of,
-    said::{
-        Back, Clause, Count, Echo, Kind, Link, Message, Name, Note, Of, PASSES,
-    },
+    said::{Back, Clause, Count, Echo, Kind, Message, Name, Note, Of, PASSES},
     with_id,
 };
 use crate::{
@@ -49,14 +47,6 @@ impl Held {
     pub(super) fn at(files: &Files, (file, at): (usize, usize)) -> Self {
         let line = files[file].split(|b| *b == b'\n').nth(at);
         Self::of(line.unwrap_or_default())
-    }
-
-    /// The line as it is once reopened.
-    pub(super) fn reopened(self) -> Self {
-        Self {
-            done: false,
-            ..self
-        }
     }
 
     /// Whether the line holds the claim of `holder`: `started:` and the
@@ -167,13 +157,11 @@ pub(super) fn back_to(after: &Held) -> Option<Back> {
     open.then_some(back)
 }
 
-/// A clause `N reopened` (or `N reopened as M`) and the clauses that follow
-/// it for the same task: whose claim it is back to, and a stop.
+/// A clause `N reopened` (or `N reopened as M`) and the clause that follows
+/// it for the same task: whose claim it is back to.
 pub(super) struct Reopen<'a> {
     /// The place of the task now.
     pub(super) now: &'a Name,
-    /// The place of the task before the key, when a clause then stopped it.
-    pub(super) stopped: Option<&'a Name>,
     pub(super) back: Option<&'a Back>,
 }
 
@@ -184,9 +172,9 @@ impl<'a> Reopen<'a> {
         clause: &'a Clause,
         rest: &mut Peekable<impl Iterator<Item = &'a Clause>>,
     ) -> Option<Self> {
-        let (from, now) = match (&clause.kind, &clause.name) {
-            (Kind::Reopened, Some(task)) => (task, task),
-            (Kind::Moved(m), _) if m.via.reopens() => (&m.from, &m.to),
+        let now = match (&clause.kind, &clause.name) {
+            (Kind::Reopened, Some(task)) => task,
+            (Kind::Moved(m), _) if m.via.reopens() => &m.to,
             _ => return None,
         };
         let back = rest.next_if(|c| matches!(c.kind, Kind::Back(_)));
@@ -194,19 +182,7 @@ impl<'a> Reopen<'a> {
             Some(Kind::Back(back)) => Some(back),
             _ => None,
         };
-        let stop = match rest.peek() {
-            Some(Clause {
-                kind: Kind::Waits(w),
-                name: Some(task),
-                ..
-            }) if w.link == Link::Stopped && task == now => Some(from),
-            _ => None,
-        };
-        Some(Self {
-            now,
-            stopped: stop,
-            back,
-        })
+        Some(Self { now, back })
     }
 }
 
