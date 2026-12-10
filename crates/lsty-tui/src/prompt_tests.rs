@@ -780,6 +780,16 @@ const COUNTED: &[Counted] = &[
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
+        ":reopen done:1<CR>/zzz<CR>u<C-r>",
+        "redid: 1 reopened as 1; hides at the next key or in 2 seconds",
+    ),
+    (
+        "A\nB id:b\n|x 2026-09-01 D id:b\n",
+        ":reopen done:1<CR>/A<CR>u<C-r>",
+        "redid: 2 reopened as 2; hides at the next key or in 2 seconds",
+    ),
+    (
+        "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>",
         "3 reopened as 3; id:b is on 2 lines of todo.txt",
     ),
