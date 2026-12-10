@@ -45,7 +45,7 @@ Call client id:c1
 -- half-done --
 x 2026-09-28 Call client id:c1
 -- out2 --
-finished an interrupted move of id:c1
+finished an interrupted move of 1
 -- claimed --
 Call client id:c1 dep:b started:2026-12-01T0900Z owner:alice
 Blocker id:b
