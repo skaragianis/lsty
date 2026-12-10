@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use lsty_core::{
     errs::{self, Msg, NoteKind, Nr, Part, Source},
     keys::Matcher,
-    list::Task,
+    list::{Snapshot, Task},
 };
 
 use crate::{
@@ -59,12 +59,19 @@ impl Sticky {
         self.held.values_mut().for_each(|fresh| *fresh = false);
     }
 
-    /// Drops the lines an earlier input held, but `keep` and those pinned;
-    /// whether there were any.
-    pub(crate) fn drop_aged(&mut self, keep: &[Option<Place>]) -> bool {
+    /// Drops the lines an earlier input held, but `keep` and those pinned
+    /// that are `done` still; whether there were any. A pin stays on a row
+    /// that is open, for an undo that makes it done again.
+    pub(crate) fn drop_aged(
+        &mut self,
+        keep: &[Option<Place>],
+        done: impl Fn(Place) -> bool,
+    ) -> bool {
         let before = self.held.len();
         self.held.retain(|at, fresh| {
-            *fresh || keep.contains(&Some(*at)) || self.pinned.contains(at)
+            *fresh
+                || keep.contains(&Some(*at))
+                || (self.pinned.contains(at) && done(*at))
         });
         self.origin.retain(|at, _| self.held.contains_key(at));
         self.pinned.retain(|at| self.held.contains_key(at));
@@ -149,13 +156,9 @@ impl Model {
 
     /// Lets go of every hold on a task that the view matches or that is
     /// gone, so that a hold made for a view that has changed since never
-    /// shows later; a pinned row stays held while it is still done, and is
-    /// unpinned (and held) once it is open.
+    /// shows later; a pinned row stays held, until the next input lets it
+    /// go once it is open (see `drop_aged`).
     pub(crate) fn release_matched(&mut self) {
-        let snap = &self.snap;
-        let open =
-            |at: &Place| snap.at(at.source, at.nr).is_some_and(Task::is_open);
-        self.sticky.pinned.retain(|at| !open(at));
         let scope = self.scope();
         let shown: Vec<_> = self
             .sticky
@@ -163,10 +166,11 @@ impl Model {
             .keys()
             .copied()
             .filter(|at| {
-                self.snap.at(at.source, at.nr).is_none_or(|task| {
-                    scope.holds(&self.snap, task)
-                        && (task.is_open() || !self.sticky.pinned.contains(at))
-                })
+                let Some(task) = self.snap.at(at.source, at.nr) else {
+                    return true;
+                };
+                !self.sticky.pinned.contains(at)
+                    && scope.holds(&self.snap, task)
             })
             .collect();
         for at in &shown {
@@ -216,7 +220,10 @@ impl Model {
             self.cursor = i;
             self.scroll();
         }
-        if self.sticky.pinned.is_empty() {
+        let snap = &self.snap;
+        if !pinned.is_empty()
+            && !self.sticky.pinned.iter().any(|&at| is_done(snap, at))
+        {
             self.sticky.span.clear();
         }
         self.sticky.span.extend(&pinned);
@@ -233,8 +240,9 @@ impl Model {
             .filter(|r| r.sticky)
             .map(Row::place)
             .collect();
-        let pinned =
-            touched.iter().any(|t| self.sticky.pinned.contains(&t.now));
+        let pinned = touched.iter().any(|t| {
+            self.sticky.pinned.contains(&t.now) && is_done(&self.snap, t.now)
+        });
         if pinned {
             self.note(messages::PINNED);
         } else if self.visual.is_none()
@@ -319,7 +327,8 @@ impl Model {
         }
         let keep = [keep, going_on, visual, press];
         let top = self.rows.get(self.top).map(Row::place);
-        let left = self.sticky.drop_aged(&keep);
+        let snap = &self.snap;
+        let left = self.sticky.drop_aged(&keep, |at| is_done(snap, at));
         if left {
             self.rebuild_at(place, view);
             // A view with the cursor out of it keeps its top task.
@@ -330,4 +339,10 @@ impl Model {
         }
         left
     }
+}
+
+/// Whether the task at `at` is there and no longer open.
+pub(crate) fn is_done(snap: &Snapshot, at: Place) -> bool {
+    snap.at(at.source, at.nr)
+        .is_some_and(|task| !task.is_open())
 }

@@ -311,7 +311,9 @@ impl Model {
                 self.drawn_cursor()
             };
             self.sticky.age();
-            self.sticky.drop_aged(&keep);
+            let snap = &self.snap;
+            self.sticky
+                .drop_aged(&keep, |at| crate::sticky::is_done(snap, at));
             keep.into_iter()
                 .flatten()
                 .for_each(|at| self.sticky.hold(at));

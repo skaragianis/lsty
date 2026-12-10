@@ -294,7 +294,7 @@ const OTHER_FILE: &str = "A\nB\nx 2026-09-29 C\nOther\n";
 const BACK_FILE: &str = "A\nB\nx 2026-09-29 C\nx 2026-09-28 x Fix\n";
 
 /// The rows of the archived tasks that come back still done.
-const RESTORES: [(&str, &str, &str); 10] = [
+const RESTORES: [(&str, &str, &str); 11] = [
     (
         ":restore done:1 done:2 done:3<CR>j:replace 5 Pay<CR>k",
         "A|B|x 2026-09-28 x Fix*|Open|x 2026-09-28 Pay*",
@@ -335,6 +335,11 @@ const RESTORES: [(&str, &str, &str); 10] = [
         ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>u<C-r>",
         "Other*",
         OTHER_FILE,
+    ),
+    (
+        ":restore done:1<CR>/Fix<CR>:replace 1 Other<CR>:reopen 1<CR>uj",
+        "x 2026-09-28 Other*",
+        "A\nB\nx 2026-09-29 C\nx 2026-09-28 Other\n",
     ),
     (
         ":restore done:1<CR>:set hidden_tasks=later<CR>\
