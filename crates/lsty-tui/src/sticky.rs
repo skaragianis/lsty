@@ -49,10 +49,6 @@ impl Sticky {
         self.held.contains_key(&at)
     }
 
-    pub(crate) fn clear(&mut self) {
-        *self = Self::default();
-    }
-
     pub(crate) fn hold(&mut self, at: Place) {
         self.held.insert(at, true);
     }
