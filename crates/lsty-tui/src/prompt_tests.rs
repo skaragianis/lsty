@@ -509,7 +509,11 @@ const COUNTED: &[Counted] = &[
     ("A\nB\nC\n", "2xu", "undid: 1 done: A; 2 done: B"),
     ("A\nB\nC\n", "2xu<C-r>", "redid: 1 done: A; 2 done: B"),
     ("A\nB\nC\nD\n", "xj2.u", "undid: 3 done: C; 4 done: D"),
-    ("A\nB\nC\n", "2ddu<C-r>", "redid: 1 deleted; 2 deleted"),
+    (
+        "A\nB\nA\n",
+        "3ddu<C-r>",
+        "redid: 1 deleted; 2 deleted; 3 deleted",
+    ),
     ("A\nB\nC\n", "2tu", "undid: 1 started; 2 started"),
     (
         "A\nB\nC\n",

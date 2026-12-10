@@ -419,15 +419,20 @@ fn undo_puts_back_a_selection_that_was_done_or_deleted() {
 #[test]
 #[ignore = "timing, run by hand"]
 fn bulk_changes_and_their_undos_grow_with_the_lines() {
-    for count in [5_000, 10_000, 20_000] {
+    for (seq, count) in [
+        ("ggVGx", 20_000),
+        ("ggVGd", 20_000),
+        ("ggVGx", 40_000),
+        ("ggVGd", 40_000),
+    ] {
         let dir = workdir(numbered(count));
         let mut model = model_of(dir.path());
         let start = Instant::now();
-        press(&mut model, "ggVGx");
+        press(&mut model, seq);
         let did = start.elapsed();
         let start = Instant::now();
         press(&mut model, "u");
-        eprintln!("{count} lines: ggVGx {did:?}, u {:?}", start.elapsed());
+        eprintln!("{count} lines: {seq} {did:?}, u {:?}", start.elapsed());
     }
 }
 

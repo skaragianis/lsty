@@ -127,7 +127,11 @@ impl Model {
     /// shown.
     pub(crate) fn last_visual_shown(&self) -> Option<Vec<usize>> {
         let last = self.last_visual.as_ref()?;
-        last.lines.iter().map(|&at| self.row_at(at)).collect()
+        let row_of = self.row_index();
+        last.lines
+            .iter()
+            .map(|at| row_of.get(at).copied())
+            .collect()
     }
 
     /// The rows of the ends of the last selection, when every one of its

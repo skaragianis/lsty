@@ -463,12 +463,12 @@ fn through(
     (rec, put): (&FileRecord, Option<&FileRecord>),
     (source, remap): (Source, &Remap),
 ) {
-    let mut back = put
-        .into_iter()
-        .flat_map(|p| &p.changes)
-        .filter(|c| c.before.is_empty() && !c.after.is_empty())
-        .filter_map(|c| Some((&c.after, c.nr_after?.index())))
-        .collect::<Vec<_>>();
+    let mut back = HashMap::<&[u8], VecDeque<usize>>::new();
+    let added = put.into_iter().flat_map(|p| &p.changes);
+    let added = added.filter(|c| c.before.is_empty() && !c.after.is_empty());
+    for (c, nr) in added.filter_map(|c| Some((c, c.nr_after?))) {
+        back.entry(&c.after).or_default().push_back(nr.index());
+    }
     let taken = |c: &&ops::Change| {
         matches!(c.kind, ops::ChangeKind::Removed | ops::ChangeKind::Blanked)
     };
@@ -484,9 +484,11 @@ fn through(
         }
     }
     for change in out {
-        let at = back.iter().position(|(text, _)| **text == change.before);
-        if let (Some(i), Some(nr)) = (at, change.nr_before) {
-            lines.pre[nr.index()] = Some(back.remove(i).1);
+        let put_back = back
+            .get_mut(change.before.as_slice())
+            .and_then(VecDeque::pop_front);
+        if let (Some(now), Some(nr)) = (put_back, change.nr_before) {
+            lines.pre[nr.index()] = Some(now);
         }
     }
 }
