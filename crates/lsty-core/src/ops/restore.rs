@@ -4,13 +4,13 @@ use super::{
     env::Env,
     lifecycle::ClaimOpts,
     refs::Target,
-    reopen::unfinished,
+    reopen::{claimed, unfinished},
     result::Outcome,
     run::run,
     tx::{Picked, Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Result, Source},
+    errs::{Msg, Result, Source, lossy},
     list::{State, Task, TaskId},
 };
 
@@ -117,12 +117,25 @@ fn move_back(
     if line.reopened().is_none() {
         // Reopened it would read as done: it comes back as it stands, where
         // `replace` can reword it.
+        let (line, back) =
+            claimed(tx, (&env.actor, opts), (id, &line, line.clone()), stamp)?;
         let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
         let at = tx.written_name(line_ref)?;
-        let said = tx.name(id).then(" moved back as ").and(at.clone());
+        tx.did(
+            tx.name(id)
+                .then(" is back as ")
+                .and(at.clone())
+                .then(", still done")
+                .then(back),
+        );
+        let key = tx.id_bytes(id).map(|k| format!("id:{}", lossy(&k)));
+        let it = |said: Msg| match &key {
+            Some(key) => said.then(key),
+            None => said.and(at.clone()),
+        };
         let said =
-            said.then(", still done; use lsty replace ").and(at.clone());
-        tx.did(said.then(", then lsty reopen ").and(at));
+            it(Msg::from("use lsty replace ")).then(", then lsty reopen ");
+        tx.note(it(said));
         return Ok(());
     }
     let (line, suffix) = unfinished(tx, &env.actor, (id, &line), stamp, opts)?;

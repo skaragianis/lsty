@@ -98,6 +98,17 @@ pub(super) fn unfinished(
     if hollowed(line, &open) {
         return Err(emptied(tx, id));
     }
+    claimed(tx, (actor, opts), (id, line, open), stamp)
+}
+
+/// `open`, the new line of the task whose line was `line`, taken over when
+/// the options say so, and what it says about whose claim it is back to.
+pub(super) fn claimed(
+    tx: &Tx,
+    (actor, opts): (&Actor, ClaimOpts),
+    (id, line, open): (TaskId, &Line, Line),
+    stamp: &str,
+) -> Result<(Line, Vec<u8>)> {
     let back = back_to(actor, line, opts);
     if !opts.takeover {
         return Ok((open, back));

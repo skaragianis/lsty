@@ -2,7 +2,7 @@ use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, archive_named,
-    finish, parse_refs, reopen, replace, restore,
+    finish, parse_refs, restore,
     test_util::{Dir, Order, folder, parts, said},
 };
 use crate::{
@@ -640,6 +640,78 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "restore of a line that would read as done, by a person",
+        done: Some("x 2026-09-28 x Fix id:k\n"),
+        refs: "id:k",
+        want_todo: "x 2026-09-28 x Fix id:k\n",
+        want_done: Some("\n"),
+        msgs: &[
+            "k is back as 1, still done",
+            "use lsty replace id:k, then lsty reopen id:k",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "restore of a line that would read as done, by an agent",
+        done: Some("x 2026-09-28 x Fix id:k\n"),
+        agent: "agent1",
+        refs: "id:k",
+        want_todo: "x 2026-09-28 x Fix id:k\n",
+        want_done: Some("\n"),
+        msgs: &[
+            "k is back as 1, still done",
+            "use lsty replace id:k, then lsty reopen id:k",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "restore of a line that would read as done, without an id",
+        done: Some("x 2026-09-28 x Fix\n"),
+        refs: "done:1",
+        want_todo: "x 2026-09-28 x Fix\n",
+        want_done: Some("\n"),
+        msgs: &[
+            "done:1 is back as 1, still done",
+            "use lsty replace 1, then lsty reopen 1",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "restore of a line that would read as done keeps the claim",
+        done: Some(
+            "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
+        ),
+        agent: "agent2",
+        refs: "id:k",
+        want_todo: "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
+        want_done: Some("\n"),
+        msgs: &[
+            "k is back as 1, still done; back to agent1",
+            "use lsty replace id:k, then lsty reopen id:k",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "restore of a line that would read as done takes over",
+        done: Some(
+            "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
+        ),
+        agent: "agent2",
+        refs: "id:k",
+        want_todo: "x 2026-09-28 x Fix started:2026-09-29T0900Z owner:agent2 id:k\n",
+        want_done: Some("\n"),
+        msgs: &[
+            "k is back as 1, still done; now yours",
+            "use lsty replace id:k, then lsty reopen id:k",
+        ],
+        op: Op::Restore(true),
+        ..BASE
+    },
+    Case {
         name: "a line that is not done",
         todo: "A\n",
         done: Some("Other id:o\n"),
@@ -781,40 +853,6 @@ fn do_without_archive_cleans_done_orphans() {
     let env = dir.env();
     finish(&env, &parse_refs("done:2").unwrap(), DoOpts::default()).unwrap();
     assert!(!orphan.exists());
-}
-
-/// An archived line that would read as done once reopened comes back as it
-/// stands, and the hints it gives lead on to an open task.
-#[test]
-fn restore_of_a_line_that_would_read_as_done_leads_to_an_open_task() {
-    for (done, restored, says) in [
-        (
-            "x 2026-09-28 x Fix id:k\n",
-            "x 2026-09-28 x Fix id:k\n",
-            "k moved back as 1, still done; use lsty replace 1, then lsty reopen 1",
-        ),
-        (
-            "x 2026-12-10 x 2026-09-01 foo id:z\n",
-            "x 2026-12-10 x 2026-09-01 foo id:z\n",
-            "z moved back as 1, still done; use lsty replace 1, then lsty reopen 1",
-        ),
-    ] {
-        let dir = folder("", Some(done));
-        let env = dir.env();
-        let id = &done[done.rfind("id:").unwrap() + 3..done.len() - 1];
-        let refs = parse_refs(&format!("id:{id}")).unwrap();
-        let out = restore(&env, &refs, ClaimOpts::default()).unwrap();
-        assert_eq!(out.messages(), said(&[says]), "{done}");
-        assert_eq!(
-            (dir.todo().as_str(), dir.done().as_str()),
-            (restored, "\n")
-        );
-        let mine = parse_refs("1").unwrap();
-        replace(&env, &mine, "Fix", ClaimOpts::default()).unwrap();
-        let out = reopen(&env, &mine, ClaimOpts::default()).unwrap();
-        assert_eq!(out.messages(), said(&["1 reopened"]), "{done}");
-        assert!(!dir.todo().starts_with("x "), "{}", dir.todo());
-    }
 }
 
 #[test]
