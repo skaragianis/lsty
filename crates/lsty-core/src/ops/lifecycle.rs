@@ -59,14 +59,12 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
     )
 }
 
-/// Refuses a task that waits for another open task, with the hint of
-/// every start, which names a prerequisite by `id:` unless the caller is
-/// `human`: a `do` gives its own.
+/// Refuses a task that waits for another open task, with `hint`.
 pub(super) fn refuse_blocked(
     tx: &Tx,
     id: TaskId,
     task: &Task,
-    human: bool,
+    hint: impl Into<Msg>,
 ) -> Result<()> {
     if !task.blocked() {
         return Ok(());
@@ -74,14 +72,14 @@ pub(super) fn refuse_blocked(
     let snap = tx.snapshot();
     let said = blocked_said(snap, task, tx.name(id), &by_nr(snap));
     let err = blocked_error(snap, task, said, &|b| snap.ref_of(b));
-    Err(err.with_hint(start_hint(tx, id, human)))
+    Err(err.with_hint(hint))
 }
 
 /// What a refusal to start the blocked task `id` tells to do: in a
 /// cycle, where nothing it waits for can be finished first, to take off
 /// its `dep:` on each prerequisite that leads back, named by id for an
 /// agent.
-fn start_hint(tx: &Tx, id: TaskId, human: bool) -> Msg {
+pub(super) fn start_hint(tx: &Tx, id: TaskId, human: bool) -> Msg {
     let snap = tx.snapshot();
     let name = |b: &Task| match snap.id_of(b) {
         Some(i) if !human => snap.name(b, format!("id:{}", lossy(i))),
