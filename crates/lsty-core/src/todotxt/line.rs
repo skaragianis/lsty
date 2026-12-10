@@ -1,7 +1,7 @@
 use std::{fmt, sync::Arc};
 
 use super::{
-    build::{Parts, anchored},
+    build::{Parts, build},
     is_gap,
     name::trim_name,
     parse, share,
@@ -317,7 +317,7 @@ impl Line {
     /// that would read as done again, as a description that starts `x `
     /// does.
     pub(crate) fn reopened(&self, today: &str) -> Option<Self> {
-        let open = anchored(
+        let open = Self::anchored(
             &Parts {
                 priority: self.restored_priority(),
                 created: self.created(),
@@ -327,6 +327,19 @@ impl Line {
             today,
         );
         (!open.is_done()).then_some(open)
+    }
+
+    /// The line for `parts`. When its text would then read as a priority
+    /// or a date, it gets `today` in front as its creation date, so that
+    /// the text is kept as text. A text that would read as the done mark is
+    /// left so: the caller refuses or says it.
+    pub(crate) fn anchored(parts: &Parts<'_>, today: &str) -> Self {
+        let bare = Self::parse(build(parts));
+        if bare.is_done() || bare.description() == parts.description {
+            return bare;
+        }
+        let created = parts.created.or(Some(today));
+        Self::parse(build(&Parts { created, ..*parts }))
     }
 
     /// The `(X)` field, or else the first valid `pri:`.

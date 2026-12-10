@@ -1,4 +1,4 @@
-use super::line::{Line, Priority};
+use super::line::Priority;
 
 /// The fields [`build`] writes a line from.
 #[derive(Clone, Copy, Debug, Default)]
@@ -32,17 +32,4 @@ pub(crate) fn build(parts: &Parts<'_>) -> Vec<u8> {
     }
     out.extend_from_slice(parts.description);
     out
-}
-
-/// The line for `parts`. When its text would then read as a priority or a
-/// date, it gets `today` in front as its creation date, so that the text
-/// is kept as text. A text that would read as the done mark is left so:
-/// the caller refuses or says it.
-pub(crate) fn anchored(parts: &Parts<'_>, today: &str) -> Line {
-    let bare = Line::parse(build(parts));
-    if bare.is_done() || bare.description() == parts.description {
-        return bare;
-    }
-    let created = parts.created.or(Some(today));
-    Line::parse(build(&Parts { created, ..*parts }))
 }
