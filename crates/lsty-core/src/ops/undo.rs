@@ -65,6 +65,13 @@ impl FileRecord {
         }
     }
 
+    /// Whether the write only took blank lines away.
+    pub(crate) fn compacted(&self) -> bool {
+        self.changes
+            .iter()
+            .all(|c| c.kind == ChangeKind::Removed && c.before.is_empty())
+    }
+
     /// Every line before, without its ending.
     #[must_use]
     pub fn pre(&self) -> &[Arc<[u8]>] {

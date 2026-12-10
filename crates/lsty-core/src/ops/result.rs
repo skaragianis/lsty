@@ -254,8 +254,11 @@ impl Sealed {
         }
         tx.place_names(&mut messages);
         tx.place_names(&mut notes);
+        // Blank lines taken away are not put back: a write of only those
+        // has nothing to undo.
         let undo = (env.record_undo && !no_op)
-            .then(|| tx.undo(action, written, (&todo, &done), &after));
+            .then(|| tx.undo(action, written, (&todo, &done), &after))
+            .filter(|rec| rec.files.iter().any(|f| !f.compacted()));
         Outcome {
             before: tx.tasks_before(),
             renumbered: tx.renumbered(),
