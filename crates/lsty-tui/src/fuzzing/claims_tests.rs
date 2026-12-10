@@ -844,6 +844,20 @@ fn counts_say_their_lines(files: &Files) {
     let due = [b"A due:2026-09-29\nB due:2026-09-30".as_slice(); 2];
     let said = (Command::Due, "1 task already due");
     assert!(count(said, due, &[(0, 1)]) && !count(said, due, &[(0, 0)]));
+    moves_count_what_they_left_in_place(count);
+}
+
+/// A move leaves unchanged only the lines it left in their place: the
+/// second `A` went down a line, though an `A` took its place.
+fn moves_count_what_they_left_in_place<'a, F>(count: F)
+where
+    F: Fn((Command, &'a str), [&'a [u8]; 2], &'a [(usize, usize)]) -> bool,
+{
+    let up = [b"A\nA\nB\nC".as_slice(), b"B\nA\nA\nC"];
+    let moved =
+        |said| count((Command::Do, said), up, &[(0, 1), (0, 2), (0, 3)]);
+    assert!(moved("2 tasks moved; 1 task unchanged"));
+    assert!(!moved("2 tasks moved; 2 tasks unchanged"));
 }
 
 /// A clause that says `already` or `changed since` is read as one, the

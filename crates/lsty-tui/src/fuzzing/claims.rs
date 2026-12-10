@@ -351,7 +351,13 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
             Some((was?, line?, at.0 == 1))
         })
         .collect();
-    let kept = lines.iter().filter(|(was, line, _)| was == line).count();
+    // A move leaves as it was only a line it left in its place.
+    let moves = counts(press).any(|(.., c)| *c == Count::Moved);
+    let kept = if moves {
+        press.seen.len() - shifted(files, press.seen)
+    } else {
+        lines.iter().filter(|(was, line, _)| was == line).count()
+    };
     drop_unarchived(&mut lines, files, runs);
     let changed = [kept, press.seen.len() - kept];
     let mut tasks = 0;
@@ -361,7 +367,7 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2], runs: Option<Command>) {
                 in_count(count, runs, &lines, &today) == Some(n)
             }
             Count::Changed(c) => n == changed[usize::from(*c)],
-            Count::Moved => n == shifted(files, press.seen),
+            Count::Moved => n == changed[1],
             Count::Pasted { .. } | Count::Yanked => true,
         };
         tasks += if count.of_tasks() { n } else { 0 };
