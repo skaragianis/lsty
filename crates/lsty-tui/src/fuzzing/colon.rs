@@ -1,0 +1,121 @@
+//! The `:` steps of the `hints` property: a command typed on one row, or
+//! linking two.
+
+use super::{Kind, Message, Name, Side, id_at, in_todo, keys, shown};
+
+/// A step byte in this range is a `:` command on one task, its low bits
+/// picking the command (see `colon`). The range is none of the bytes the
+/// seeds hold, so the seeds keep their keys.
+const COLON: std::ops::RangeInclusive<u8> = 0xD1..=0xD6;
+
+/// A step byte in this range links a task to another with `:dep`, or unlinks
+/// it with `:undep` (see `link`). The range is none of the bytes the seeds
+/// hold.
+const DEP: std::ops::RangeInclusive<u8> = 0xDE..=0xDF;
+
+/// Whether the step byte `op` is a `:` command.
+pub(super) fn is(op: u8) -> bool {
+    COLON.contains(&op) || DEP.contains(&op)
+}
+
+/// The `:` command the step byte `op` picks, with the bytes it takes.
+pub(super) fn run(
+    side: &mut Side,
+    op: u8,
+    bytes: &mut impl Iterator<Item = u8>,
+    trail: &mut Vec<String>,
+) {
+    let mut next = || bytes.next().unwrap_or(0);
+    if DEP.contains(&op) {
+        link(side, op, [next(), next()], trail);
+    } else {
+        colon(side, op, next(), trail);
+    }
+}
+
+/// A `:` command on one task, the byte after `op` picking the row: `do` or
+/// `del` of a row by its place, by its `id:` or of the place after the last
+/// row, which can be a line of the file. It must write on the row at that
+/// place and no other line, and name that row; past the last row it is no
+/// task and writes nothing.
+fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
+    let how = usize::from(op - COLON.start());
+    if !colon_open(side, trail) {
+        return;
+    }
+    // the list as it is when `<CR>` runs the command: `:` lets go of the
+    // sticky tasks
+    let rows = shown(&side.model);
+    let (by_id, past) = (how / 2 == 1, how / 2 == 2);
+    let place = if past {
+        rows.len() + 1
+    } else {
+        1 + usize::from(arg) % rows.len().max(1)
+    };
+    let row = rows.get(&place).copied();
+    let files = side.files();
+    let id = row.and_then(|r| id_at(&files, r));
+    // an `id:` that todo.txt holds is the task there, whichever row it was
+    // taken from
+    let tag = id.as_deref().filter(|_| by_id);
+    let row = tag.and_then(|t| in_todo(&files, t)).or(row);
+    let place = row
+        .and_then(|r| rows.iter().find(|(_, shown)| **shown == r))
+        .map_or(place, |(p, _)| *p);
+    let target = tag.map_or_else(|| place.to_string(), |t| format!("id:{t}"));
+    let text = format!("{} {target}", ["do", "del"][how % 2]);
+    trail.push(format!("{text}<CR>"));
+    keys(&mut side.model, &text);
+    side.opened = row.into_iter().collect();
+    side.checked("<CR>", trail);
+    let said = side.model.message.text();
+    let Some(row) = row else {
+        let want = format!("no task {place}");
+        assert_eq!(said, Some(want.as_str()), "{trail:?}");
+        return;
+    };
+    // a place is named whatever the outcome; an `id:` may be refused as
+    // ambiguous, so it is named when it wrote
+    if !by_id || side.files() != files {
+        // the row where it is now, else where it was
+        let now = shown(&side.model);
+        let at = now
+            .iter()
+            .find(|(_, r)| **r == row)
+            .map_or(place, |(p, _)| *p);
+        let first =
+            Message::of(said.unwrap_or_default()).clauses.swap_remove(0);
+        let twin = matches!(first.kind, Kind::Twins(_));
+        let name = Some(Name::Row(at));
+        assert!(twin || first.name == name, "{said:?}: {trail:?}");
+    }
+}
+
+/// Presses `:`; whether the command line it opened is empty.
+fn colon_open(side: &mut Side, trail: &mut Vec<String>) -> bool {
+    trail.push(":".to_owned());
+    side.checked(":", trail);
+    let line = side.model.line.as_ref();
+    line.is_some_and(|l| l.field.text().is_empty())
+}
+
+/// `:dep` or, with the low bit of `op`, `:undep`, between the rows two
+/// bytes pick (a task and itself too): the lines of both rows may change, and
+/// the clauses it says are read against them.
+fn link(side: &mut Side, op: u8, at: [u8; 2], trail: &mut Vec<String>) {
+    if !colon_open(side, trail) {
+        return;
+    }
+    let rows = shown(&side.model);
+    let place = |b: u8| 1 + usize::from(b) % rows.len().max(1);
+    let [waits, on] = at.map(place);
+    let text =
+        format!("{} {waits} on {on}", ["dep", "undep"][usize::from(op & 1)]);
+    trail.push(format!("{text}<CR>"));
+    keys(&mut side.model, &text);
+    side.opened = [waits, on]
+        .iter()
+        .filter_map(|p| rows.get(p).copied())
+        .collect();
+    side.checked("<CR>", trail);
+}
