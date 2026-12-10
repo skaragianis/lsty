@@ -325,6 +325,7 @@ impl Side {
             (shown(&self.model), claims::closed(&self.model, count));
         self.board.take(&keys(&mut self.model, &key[at..]));
         screen(&self.model, self.model.width, self.model.height);
+        self.open(&seen);
         let m = &self.model;
         let said = m.message.text();
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
@@ -801,6 +802,12 @@ impl Side {
     /// pane focused.
     fn list(&self) -> bool {
         matches!(self.model.key_mode(), Mode::Normal | Mode::Visual)
+    }
+
+    /// A field the key left open keeps the lines the key was to write on.
+    fn open(&mut self, seen: &[(usize, usize)]) {
+        let lines = if self.typing() { seen } else { &[] };
+        self.opened = lines.to_vec();
     }
 
     /// Whether a field, a prompt or a line has the keys.
@@ -1413,7 +1420,6 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
     keys(&mut side.model, &text);
     side.opened = row.into_iter().collect();
     side.checked("<CR>", trail);
-    side.opened.clear();
     let said = side.model.message.text();
     let Some(row) = row else {
         let want = format!("no task {place}");
@@ -1539,9 +1545,9 @@ fn step(
 }
 
 /// Presses the key `op` picks and, if it opened a field, types what follows
-/// it; nothing is sent otherwise. The `<CR>` that ends it, and any later one
-/// while the field stays open, is checked against the lines of the key that
-/// opened the field.
+/// it; nothing is sent otherwise. The `<CR>` that ends the field, typed here
+/// or by a later step, is checked against the lines of the key that opened
+/// it.
 fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
     // a step leaves the settings as it found them
     let creation = side.model.deps.config.include_creation;
@@ -1555,17 +1561,12 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
         _ => KEYS[usize::from(op) % KEYS.len()],
     };
     trail.push(key.to_owned());
-    let opens = side.seen(key);
     side.checked(key, trail);
     let text = then.strip_suffix("<CR>").filter(|_| side.typing());
     if let Some(text) = text {
         trail.push(format!("{text}<CR>"));
         keys(&mut side.model, text);
-        side.opened = opens;
         side.checked("<CR>", trail);
     }
     side.model.deps.config.include_creation = creation;
-    if !side.typing() {
-        side.opened.clear();
-    }
 }
