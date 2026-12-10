@@ -89,6 +89,13 @@ impl Tx {
         Line::parse_shared(&row.raw).tags().id.map(<[u8]>::to_vec)
     }
 
+    /// The id of the task `id` when it finds the task in the files as
+    /// read (see `Snapshot::id_finding`).
+    pub(super) fn usable_id(&self, id: TaskId) -> Option<Vec<u8>> {
+        let task = self.snap.task(id)?;
+        self.snap.id_finding(task).map(<[u8]>::to_vec)
+    }
+
     /// Whether `id:<id>` finds the line `at` in the files as written, for
     /// each id of `ids` (see `finds`).
     pub(super) fn id_finder<'a>(

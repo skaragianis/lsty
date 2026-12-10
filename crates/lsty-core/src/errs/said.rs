@@ -235,9 +235,21 @@ impl Msg {
         Self::of(NoteKind::NextAdded, said)
     }
 
-    /// Says that the task `name` is now the `id`.
-    pub fn id_given(name: Name, id: impl std::fmt::Display) -> Self {
-        Self::of(NoteKind::IdGiven, name.then(format!(" is id:{id}")))
+    /// Says that the task `name` is now the `id`, in place of the id
+    /// `was` that did not find it.
+    pub fn id_given(
+        name: Name,
+        id: impl std::fmt::Display,
+        was: Option<&[u8]>,
+    ) -> Self {
+        let said = match was {
+            Some(was) => {
+                let was = String::from_utf8_lossy(was);
+                format!(" is now id:{id} (was id:{was})")
+            }
+            None => format!(" is id:{id}"),
+        };
+        Self::of(NoteKind::IdGiven, name.then(said))
     }
 
     /// Says `steps`, those that open a task that came back still done.

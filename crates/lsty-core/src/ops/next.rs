@@ -6,6 +6,7 @@ use super::{
     claim::owner_of,
     counted,
     env::{Actor, Env},
+    id::with_id,
     ids::Taken,
     lifecycle::{and_blockers, with_claim},
     result::Outcome,
@@ -177,7 +178,8 @@ fn claim(
     let snap = tx.snapshot();
     let mut line = snap.line(task).clone();
     let text = line.text();
-    let fresh = if snap.id_of(task).is_some() {
+    let was = snap.id_of(task).map(<[u8]>::to_vec);
+    let fresh = if snap.id_finding(task).is_some() {
         None
     } else {
         Some(Taken::new(tx.edited_ids()).draw(snap, env.ids)?)
@@ -188,9 +190,10 @@ fn claim(
     let name = snap.name(task, task.nr().to_string());
     let notes = self_notes(snap, task, chosen, &name.clone().typed(&handle));
     if let Some(fresh) = fresh {
-        line = tx.append_tok(id, &line, format!("id:{fresh}").as_bytes())?;
+        line = with_id(tx, id, &line, fresh.as_str())?;
         let id = Some(fresh.clone());
-        tx.did(Msg::id_given(Name { id, ..name.clone() }, fresh));
+        let said = Name { id, ..name.clone() };
+        tx.did(Msg::id_given(said, fresh, was.as_deref()));
     }
     if !chosen.seen.resumed {
         line = with_claim(tx, id, &line, &env.actor, &env.clock.stamp())?;
