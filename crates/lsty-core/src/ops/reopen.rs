@@ -9,6 +9,7 @@ use super::{
     result::Outcome,
     run::run,
     staged::Path,
+    tokens::cut_where,
     tx::{Tx, gone},
 };
 use crate::{
@@ -60,17 +61,20 @@ fn reopen_task(
     };
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
-    let line = tx.snapshot().line(task).clone();
+    let rec = {
+        let line = tx.snapshot().line(task);
+        line.tags().rec.is_some() && !line.has_wontdo()
+    };
     if task.state() != State::Done {
         if copy.is_none() {
             tx.say(name.then(" is already open"));
         }
         return Ok(());
     }
-    let (open, back) = unfinished(tx, env, (id, &line), opts)?;
+    let (open, back) = unfinished(tx, env, id, opts)?;
     tx.set(id, open.raw(), Path::Action);
     tx.did(Msg::back_to(name.clone().then(" reopened"), back));
-    if line.tags().rec.is_some() && !line.has_wontdo() {
+    if rec {
         tx.note(name.then(" has rec:; its next occurrence stays in the list"));
     }
     Ok(())
@@ -86,9 +90,11 @@ fn reopen_task(
 pub(super) fn unfinished(
     tx: &Tx,
     env: &Env<'_>,
-    (id, line): (TaskId, &Line),
+    id: TaskId,
     opts: ClaimOpts,
 ) -> Result<(Line, Vec<u8>)> {
+    let task = tx.task(id).ok_or_else(gone)?;
+    let line = tx.snapshot().line(task);
     let open = reopened(tx, env, id, line)?;
     if hollowed(line, &open) {
         return Err(emptied(tx, id));
@@ -112,6 +118,17 @@ pub(super) fn claimed(
     Ok((open, back))
 }
 
+/// Whether reopening `line` would leave nothing of it: the line a person
+/// can only delete.
+pub fn reopens_empty(line: &Line) -> bool {
+    // The date a reopen may put in front of the text leaves it text,
+    // whichever day it is.
+    let open = line
+        .reopened("2000-01-01")
+        .and_then(|open| bare(line, &open));
+    open.is_some_and(|open| hollowed(line, &open))
+}
+
 /// What a reopened task says about whose claim it is back to.
 fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
     let tags = line.tags();
@@ -133,12 +150,18 @@ fn reopened(tx: &Tx, env: &Env<'_>, id: TaskId, line: &Line) -> Result<Line> {
     let open = line
         .reopened(&today)
         .ok_or_else(|| read_as_done(tx, &env.actor, (id, line)))?;
-    let (open, _) = tx.remove_where(id, &open, is_wontdo)?;
+    bare(line, &open).ok_or_else(|| tx.stamp_word_refusal(id))
+}
+
+/// `open`, the line `line` reopens as, without the tags [`reopened`] takes
+/// off; none when removing `wontdo:true` would turn a word into a stamp.
+fn bare(line: &Line, open: &Line) -> Option<Line> {
+    let (open, _) = cut_where(open, is_wontdo)?;
     let decided = line.has_wontdo() && !line.tags().underway;
-    let cut = tx.remove_where(id, &open, |t| {
+    let cut = cut_where(&open, |t| {
         t.is_tag(b"pri")
             || t.is_tag(b"ended")
             || (decided && t.is_tag(b"owner"))
     });
-    Ok(cut.map_or(open, |(bare, _)| bare))
+    Some(cut.map_or(open, |(bare, _)| bare))
 }

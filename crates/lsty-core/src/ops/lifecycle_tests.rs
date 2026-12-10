@@ -438,7 +438,7 @@ fn blank_lines_are_already_deleted() {
     for &(name, op) in BLANK {
         let dir = folder("A\n\nB\n", None);
         let out = apply(&dir.env(), op, "2").expect(name);
-        assert_eq!(out.messages(), said(&["2 already deleted"]), "{name}");
+        assert_eq!(out.messages(), said(&["2 already gone"]), "{name}");
         assert!(out.no_op(), "{name}");
         assert_eq!(dir.todo(), "A\n\nB\n", "{name}");
     }

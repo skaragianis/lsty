@@ -8,6 +8,7 @@ use super::{
     env::Env,
     landing::Landing,
     refs::{Target, find, no_task},
+    reopen::reopens_empty,
     result::{Pass, Passed},
     staged::{LineRef, Path, Row, StagedFile},
 };
@@ -32,8 +33,8 @@ pub(super) struct LogFile {
 pub(super) enum Picked {
     /// A task.
     Task(TaskId),
-    /// A blank line: the target is already deleted (todo file) or
-    /// restored (done file). It holds the message that says so.
+    /// A blank line: the target is already gone, whichever way it was
+    /// blanked. It holds the message that says so.
     Gone(Msg),
 }
 
@@ -253,6 +254,21 @@ impl Tx {
         target.landed(self.landing.as_ref())
     }
 
+    /// Whether `target` names a line of the done file that reopening
+    /// would leave empty.
+    pub(super) fn names_emptied(&self, target: &Target) -> bool {
+        let Ok(target) = self.landed(target) else {
+            return false;
+        };
+        find(&self.snap, &target)
+            .ok()
+            .flatten()
+            .is_some_and(|task| {
+                task.source() == Source::Done
+                    && reopens_empty(self.snap.line(task))
+            })
+    }
+
     /// Finds the task `target` names. A blank line is gone; a line that
     /// is not in the file is `no_task`; a task of the done file is
     /// refused unless the target accepts it.
@@ -261,15 +277,10 @@ impl Tx {
         let handle = target.handle();
         let Some(task) = find(&self.snap, target)? else {
             let (source, nr) = target.line().unwrap_or((Source::Todo, 0));
-            let word = if source == Source::Done {
-                "restored"
-            } else {
-                "deleted"
-            };
             // The line is one of the reading, which `Read` names.
             let place = u32::try_from(nr).ok().and_then(Nr::new);
             let name = Name::new(handle, None, source, place.map(Place::Read));
-            return Ok(Picked::Gone(name.then(format!(" already {word}"))));
+            return Ok(Picked::Gone(name.then(" already gone")));
         };
         if task.source() == Source::Done && !target.archived {
             let name = self.snap.name(task, handle);

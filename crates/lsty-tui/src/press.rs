@@ -10,6 +10,7 @@ use lsty_core::{
     errs::Source,
     keys::{Action, Category, Matcher, Mode},
     list::{Snapshot, State, Task},
+    ops::reopens_empty,
 };
 
 use crate::{
@@ -66,6 +67,9 @@ pub(crate) enum Refusal {
     Archived,
     /// `t` and `T` on tasks that are all done.
     AllDone,
+    /// `x` with no open task, over a done task that reopening would empty;
+    /// `dd` over such an archived task beside one it cannot take.
+    Emptied,
     /// `t` on todo and done tasks.
     SomeDone,
     /// The key has nothing to work on, and says nothing of its own.
@@ -123,6 +127,12 @@ pub(crate) struct Summary {
     count: usize,
     total: usize,
     archived: usize,
+    /// The archived tasks that reopening would leave with a description:
+    /// the ones `del` refuses.
+    reopenable: usize,
+    /// The done tasks, in either file, that reopening would leave empty,
+    /// which only `del` can take.
+    emptied: usize,
     todo: usize,
     /// Tasks `gD` would change: not done, and not due today.
     undue: usize,
@@ -154,8 +164,13 @@ impl Summary {
             s.waiting += usize::from(task.waits_outside(&chosen));
             let blocked = usize::from(task.blocked());
             s.undue += usize::from(changes_due(task, snap, today));
+            let emptied = usize::from(emptied(snap, task));
+            s.emptied += emptied;
             match task.state() {
-                _ if task.source() == Source::Done => s.archived += 1,
+                _ if task.source() == Source::Done => {
+                    s.archived += 1;
+                    s.reopenable += 1 - emptied;
+                }
                 State::Todo => {
                     s.todo += 1;
                     s.blocked_todo += blocked;
@@ -166,6 +181,13 @@ impl Summary {
         }
         s
     }
+}
+
+/// Whether `task` is done, in either file, and reopening it would leave
+/// nothing of its line.
+pub(crate) fn emptied(snap: &Snapshot, task: &Task) -> bool {
+    let done = task.source() == Source::Done || task.state() == State::Done;
+    done && reopens_empty(snap.line(task))
 }
 
 impl Model {
@@ -272,9 +294,11 @@ pub(crate) const fn opens_field(action: Action) -> bool {
 }
 
 /// `x`: any open task, `lsty do`, which refuses a blocked one; all done,
-/// `lsty reopen`.
+/// `lsty reopen`, refused when one has nothing to reopen.
 const fn complete(s: &Summary) -> Answer {
-    if s.todo + s.doing == 0 {
+    if s.todo + s.doing == 0 && s.emptied > 0 {
+        Answer::Refused(Refusal::Emptied)
+    } else if s.todo + s.doing == 0 {
         Answer::Resolved(Command::Reopen)
     } else if s.waiting > 0 {
         Answer::CoreRefuses(Command::Do)
@@ -666,16 +690,36 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         | Action::HistoryPrev
         | Action::HistoryNext => return Answer::Applies,
     };
-    let open = s.todo + s.doing > 0;
-    let x = action == Action::ToggleComplete;
     if s.total == 0 {
         quiet(action == Action::InsertPrerequisite)
-    } else if s.archived == 0 || (open && (x || action == Action::Wontdo)) {
+    } else if reaches_rule(action, s) {
         rule(s)
-    } else if open {
+    } else {
+        refused_over_archived(action, s)
+    }
+}
+
+/// Whether the rule of the press decides: no archived row is in the way,
+/// or the press reaches only open rows, or is the `del` of lines nothing
+/// is left to reopen of.
+fn reaches_rule(action: Action, s: &Summary) -> bool {
+    let open = s.todo + s.doing > 0;
+    let on_open = action == Action::ToggleComplete || action == Action::Wontdo;
+    s.archived == 0
+        || (action == Action::Delete && s.reopenable == 0)
+        || (open && on_open)
+}
+
+/// The answer for a press an archived row stops, or `x` over archived
+/// rows alone, which reopens them, or over any with nothing to reopen.
+fn refused_over_archived(action: Action, s: &Summary) -> Answer {
+    let reopens = s.archived == s.total || s.emptied > 0;
+    if action == Action::Delete && s.emptied > 0 {
+        Answer::Refused(Refusal::Emptied)
+    } else if s.todo + s.doing > 0 {
         Answer::Refused(Refusal::Archived)
-    } else if s.archived == s.total && x {
-        Answer::Resolved(Command::Reopen)
+    } else if action == Action::ToggleComplete && reopens {
+        complete(s)
     } else {
         Answer::Refused(Refusal::Closed)
     }

@@ -19,7 +19,7 @@ use crate::{
     history::{Again, Heard, pairs_of},
     messages::{self, Tone},
     model::{Lost, Model},
-    press::{Answer, Command, Refusal},
+    press::{self, Answer, Command, Refusal},
     prompt::summarize,
     track::{Moves, Place, Touched, Wrote, place_of},
 };
@@ -31,6 +31,8 @@ pub(crate) struct Chosen {
     nr: Nr,
     name: String,
     priority: Option<Priority>,
+    /// Done, with nothing to reopen.
+    emptied: bool,
 }
 
 impl Chosen {
@@ -179,6 +181,7 @@ impl Model {
                     nr: task.nr(),
                     name: messages::name_of(line),
                     priority: line.effective_priority(),
+                    emptied: press::emptied(&self.snap, task),
                 })
             })
             .collect()
@@ -404,10 +407,22 @@ impl Model {
     /// a task stands in the way, else as a plain message.
     pub(crate) fn refuse(&mut self, why: Refusal, tasks: &[Chosen]) {
         let archived = messages::SOME_ARCHIVED;
+        // Words that would name `x`, which a row with nothing to reopen
+        // refuses too.
+        let names_x = tasks.len() == 1 || why == Refusal::AllDone;
         let text = match why {
             Refusal::Quiet => return,
             Refusal::Sorted => messages::sorted(self.sort.name()),
             Refusal::Says(text) => text.to_owned(),
+            Refusal::Emptied => self.emptied(tasks),
+            Refusal::Closed
+            | Refusal::Archived
+            | Refusal::NoId
+            | Refusal::AllDone
+                if names_x && tasks.iter().any(|task| task.emptied) =>
+            {
+                self.emptied(tasks)
+            }
             Refusal::Closed | Refusal::Archived => {
                 named(tasks, messages::archived_task, archived)
             }
@@ -428,6 +443,21 @@ impl Model {
         } else {
             self.alert(text);
         }
+    }
+
+    /// The refusal of `x` or `dd` over `tasks`, naming by their places the
+    /// ones with nothing to reopen.
+    fn emptied(&self, tasks: &[Chosen]) -> String {
+        let alone = tasks.iter().all(|task| task.emptied);
+        let places = self.lines();
+        let at = tasks.iter().filter(|task| task.emptied).filter_map(|task| {
+            places.get(&Place {
+                source: task.source,
+                nr: task.nr,
+            })
+        });
+        let at: Vec<_> = at.map(usize::to_string).collect();
+        messages::emptied(&at, alone)
     }
 
     /// Shows a refusal of the keys in the error style.

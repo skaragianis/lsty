@@ -186,9 +186,11 @@ pub(crate) fn label(
             Answer::Refused(Refusal::AllDone | Refusal::Closed),
         ) => return None,
         (_, _, Answer::Resolved(Command::Reopen))
-        | (_, Action::ToggleComplete, Answer::Refused(Refusal::Closed)) => {
-            "reopen"
-        }
+        | (
+            _,
+            Action::ToggleComplete,
+            Answer::Refused(Refusal::Closed | Refusal::Emptied),
+        ) => "reopen",
         (_, _, Answer::Resolved(Command::Stop)) => "stop",
         _ => action.hint(),
     })

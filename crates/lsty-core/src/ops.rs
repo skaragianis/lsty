@@ -70,7 +70,7 @@ pub use paste::{PasteLine, paste};
 pub use pri::{PriPair, depri, parse_letter, pri};
 pub use refs::{Target, parse_one, parse_refs, parse_some, resolve};
 pub use relink::Relink;
-pub use reopen::reopen;
+pub use reopen::{reopen, reopens_empty};
 pub use report::report;
 pub use restore::restore;
 pub use result::{Outcome, Pass};

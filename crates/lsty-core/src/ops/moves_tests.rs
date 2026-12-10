@@ -2,7 +2,7 @@ use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, archive_named,
-    finish, parse_refs, reopen, restore,
+    del, finish, parse_refs, reopen, restore,
     test_util::{Dir, Order, folder, lines, parts, said},
 };
 use crate::{
@@ -22,6 +22,7 @@ enum Op {
     Do(Toggle),
     Restore(bool),
     Reopen,
+    Del,
 }
 
 fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
@@ -40,6 +41,7 @@ fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
             restore(env, &targets, ClaimOpts { takeover })
         }
         Op::Reopen => reopen(env, &targets, ClaimOpts::default()),
+        Op::Del => del(env, &targets, ClaimOpts::default()),
     }
 }
 
@@ -482,7 +484,7 @@ const DO_ROWS: &[Case] = &[
         times: 2,
         want_todo: "A\n\nC\n",
         want_done: Some("x 2026-09-29 B\n"),
-        msgs: &["2 already deleted"],
+        msgs: &["2 already gone"],
         no_op: true,
         op: Op::Do(Toggle::Config),
         ..BASE
@@ -723,9 +725,21 @@ const RESTORE_ROWS: &[Case] = &[
         times: 2,
         want_todo: "A\n(B) 2026-09-20 Fix\n",
         want_done: Some("x 2026-09-01 Z\n\n"),
-        msgs: &["done:2 already restored"],
+        msgs: &["done:2 already gone"],
         no_op: true,
         op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "del again",
+        done: Some("x 2026-09-01 Z\nx 2026-09-28 pri:A\n"),
+        refs: "done:2",
+        times: 2,
+        want_todo: "",
+        want_done: Some("x 2026-09-01 Z\n\n"),
+        msgs: &["done:2 already gone"],
+        no_op: true,
+        op: Op::Del,
         ..BASE
     },
     Case {
@@ -1095,24 +1109,31 @@ fn do_without_archive_cleans_done_orphans() {
 #[test]
 fn restore_refuses_an_emptied_line() {
     for takeover in [false, true] {
-        let dir = folder("A\n", Some("x 2026-09-29 pri:A\n"));
+        let done = "x 2026-09-29 pri:A\nx 2026-09-28 Old\n";
+        let dir = folder("A\n", Some(done));
         let err = restore(
             &dir.env(),
             &parse_refs("done:1").unwrap(),
             ClaimOpts { takeover },
         )
         .unwrap_err();
+        let hint = "use lsty del done:1";
         assert_eq!(
             parts(&err),
-            (
-                Code::WrongState,
-                "done:1 would be empty",
-                "use lsty del done:1"
-            ),
+            (Code::WrongState, "done:1 would be empty", hint),
             "takeover {takeover}"
         );
         assert_eq!(dir.todo(), "A\n");
-        assert_eq!(dir.done(), "x 2026-09-29 pri:A\n");
+        assert_eq!(dir.done(), done);
+        // The hint works; a line that can be reopened is still refused.
+        let del = |refs| {
+            del(&dir.env(), &parse_refs(refs).unwrap(), ClaimOpts::default())
+        };
+        let old = del("done:2").unwrap_err();
+        assert_eq!(old.hint(), Some("use lsty reopen done:2 first"));
+        let deleted = del("done:1").unwrap().messages();
+        assert_eq!(deleted, said(&["done:1 deleted"]));
+        assert_eq!(dir.done(), "\nx 2026-09-28 Old\n");
     }
 }
 

@@ -52,7 +52,7 @@ const PRI: &[Row] = &[
         "Buy\n\nCall\n",
         &[(2, Some(Priority::A)), (3, Priority::new(b'B'))],
         "Buy\n\n(B) Call\n",
-        &["2 already deleted", "3 prioritized (B)"],
+        &["2 already gone", "3 prioritized (B)"],
         false,
     ),
     (

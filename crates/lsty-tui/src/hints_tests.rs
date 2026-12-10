@@ -973,6 +973,47 @@ fn the_hints_follow_a_count() {
     assert!(status_after(&model, 200).contains("x reopen"));
 }
 
+/// Over done lines that reopening would empty, in either file, alone or
+/// beside others, `x` reads `x reopen` (dim) and names them by their places
+/// with the step that works, which a refused `d` names too; with an open
+/// task it is `x done`, lit.
+#[test]
+fn the_hints_of_x_over_lines_with_nothing_to_reopen() {
+    let todo = "x 2026-09-30 pri:C\n";
+    let done = "x 2026-09-01 Old\nx 2026-09-01 pri:A\n";
+    let one = "has nothing to reopen \u{2014} dd deletes it";
+    let mixed = format!("{one} on its own");
+    let two =
+        "1, 3 have nothing to reopen \u{2014} dd deletes each on its own";
+    let cases = [
+        ((todo, ""), "", "x", format!("1 {one}")),
+        (
+            ("x 2026-09-01 Done\nx 2026-09-30 pri:C\n", ""),
+            "2",
+            "t",
+            format!("2 {mixed}"),
+        ),
+        (("", done), "j", "x", format!("2 {one}")),
+        (("", done), "j", "T", format!("2 {one}")),
+        (("", done), "vj", "x", format!("2 {mixed}")),
+        (("", done), "vj", "d", format!("2 {mixed}")),
+        ((todo, done), "2", "x", format!("1 {mixed}")),
+        ((todo, done), "vj", "d", format!("1 {mixed}")),
+        ((todo, done), "vG", "x", two.to_owned()),
+    ];
+    for (files, typed, key, said) in cases {
+        let (_dir, mut model) = hinted(files, None, "", typed);
+        assert!(shown_dim(&model, 200).contains("x reopen"), "{typed}");
+        keys(&mut model, key);
+        assert_eq!(model.message.text(), Some(&*said), "{typed}{key}");
+    }
+
+    let open = ("Open\nx 2026-09-30 pri:C\n", "");
+    let (_dir, model) = hinted(open, None, "", "vj");
+    assert!(status_after(&model, 200).contains("x done"));
+    assert!(!shown_dim(&model, 200).contains("x done"));
+}
+
 /// A selection overrides a count over the tasks.
 #[test]
 fn a_selection_overrides_a_count_over_the_hints() {

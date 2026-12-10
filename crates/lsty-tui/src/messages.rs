@@ -74,6 +74,20 @@ pub(crate) fn closed_task(name: &str) -> String {
     format!("{name} is done — x reopens it")
 }
 
+/// The refusal of `x` or `dd` over done tasks, at `places`, that reopening
+/// would leave empty: `alone` when the press covers no other task, else
+/// `dd` takes them only on their own.
+pub(crate) fn emptied(places: &[String], alone: bool) -> String {
+    let (has, step) = match (places, alone) {
+        ([_], true) => ("has", "it"),
+        ([_], false) => ("has", "it on its own"),
+        (_, true) => ("have", "them"),
+        (_, false) => ("have", "each on its own"),
+    };
+    let places = places.join(", ");
+    format!("{places} {has} nothing to reopen \u{2014} dd deletes {step}")
+}
+
 pub(crate) const CLOSED_TASKS: &str = "all are done — x reopens them";
 
 /// What a second `t` says when it puts back what the first one stopped.

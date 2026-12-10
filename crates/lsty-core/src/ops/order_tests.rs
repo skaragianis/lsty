@@ -249,7 +249,7 @@ const MOVES: &[Row] = &[
         "A\n\nB\n",
         Cmd::Down("2", 1),
         "A\n\nB\n",
-        &["2 already deleted"],
+        &["2 already gone"],
         true,
     ),
 ];

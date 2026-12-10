@@ -12,8 +12,8 @@ use crate::{
 };
 
 /// The commands an agent may give a number to, when each number has an
-/// `--expect`.
-const BY_NR_WITH_EXPECT: [&str; 3] = ["id", "reopen", "restore"];
+/// `--expect`: `id` any line, the others a line of the done file only.
+const BY_NR_WITH_EXPECT: [&str; 4] = ["id", "reopen", "restore", "del"];
 
 /// The references of a command, bound, and the arguments after them.
 pub(crate) struct Bound<'a> {
@@ -43,9 +43,9 @@ impl Call<'_> {
         for target in nrs.iter_mut().filter(|_| self.places.is_some()) {
             **target = target.clone().placed(|n| self.line_at(n, None))?;
         }
-        check_expects(expects, nrs.len())?;
-        self.check_by_id(&nrs, expects.len())?;
         let exact = !self.ops.actor.is_human();
+        check_expects(expects, nrs.len(), exact)?;
+        self.check_by_id(&nrs, expects.len())?;
         for (target, text) in nrs.iter_mut().zip(expects) {
             target.set_expect(text.as_str(), exact);
         }
@@ -124,18 +124,22 @@ impl Call<'_> {
     }
 
     fn check_by_id(&self, nrs: &[&mut Target], expects: usize) -> Result<()> {
-        let allowed = BY_NR_WITH_EXPECT.contains(&self.command.name)
-            && expects == nrs.len();
-        if self.ops.actor.is_human() || !self.command.writes || allowed {
+        let name = self.command.name;
+        let guarded = expects == nrs.len();
+        if self.ops.actor.is_human() || !self.command.writes {
+            return Ok(());
+        }
+        if guarded && by_number(name, nrs) {
             return Ok(());
         }
         let Some(first) = nrs.first() else {
             return Ok(());
         };
-        let verb = if matches!(first.line(), Some((Source::Done, _))) {
-            "reopen"
-        } else {
-            "id"
+        let listed = BY_NR_WITH_EXPECT.contains(&name);
+        let verb = match (on_done(first), listed) {
+            (false, _) => "id",
+            (true, true) => name,
+            (true, false) => "reopen",
         };
         Err(usage("agents name tasks by id").with_hint(format!(
             "use id: \u{2014} lsty {verb} {} --expect \"Call client\"",
@@ -144,14 +148,26 @@ impl Call<'_> {
     }
 }
 
+fn on_done(target: &Target) -> bool {
+    matches!(target.line(), Some((Source::Done, _)))
+}
+
+/// Whether an agent may give `command` the numbers `nrs`, each guarded.
+fn by_number(command: &str, nrs: &[&mut Target]) -> bool {
+    BY_NR_WITH_EXPECT.contains(&command)
+        && (command == "id" || nrs.iter().all(|t| on_done(t)))
+}
+
 /// The refusal of tasks typed beside a selection.
 pub(crate) fn selected_only() -> Error {
     usage("the selected tasks are the only tasks")
         .with_hint("leave out the task numbers or ids")
 }
 
-fn check_expects(expects: &[String], nrs: usize) -> Result<()> {
-    if expects.iter().any(|e| e.trim().is_empty()) {
+/// An agent's text is exact, and empty only for a line with no text; a
+/// human's matches a part of the line, which nothing empty narrows.
+fn check_expects(expects: &[String], nrs: usize, exact: bool) -> Result<()> {
+    if !exact && expects.iter().any(|e| e.trim().is_empty()) {
         return Err(usage("--expect needs a text"));
     }
     if expects.is_empty() || expects.len() == nrs {

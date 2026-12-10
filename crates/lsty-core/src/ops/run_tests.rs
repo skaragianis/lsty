@@ -282,7 +282,7 @@ fn an_archived_target_and_a_gone_one() {
         let Picked::Gone(said) = gone else {
             panic!("not gone")
         };
-        assert_eq!(said.cli(), b"done:2 already restored");
+        assert_eq!(said.cli(), b"done:2 already gone");
         Ok(())
     })
     .unwrap();

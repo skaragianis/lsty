@@ -17,13 +17,14 @@ use crate::errs::Result;
 /// # Errors
 ///
 /// `no_task` for a line that is not there, `wrong_state` for a task of
-/// the done file, `claimed` for a task another agent holds.
+/// the done file (it is reopened first; one that reopening would empty
+/// is deleted here), `claimed` for a task another agent holds.
 pub fn del(
     env: &Env<'_>,
     targets: &[Target],
     opts: ClaimOpts,
 ) -> Result<Outcome> {
-    run(env, "del", false, |tx| {
+    run(env, "del", true, |tx| {
         let guard = Guard {
             actor: &env.actor,
             mode: ClaimMode::Ends,
@@ -32,7 +33,18 @@ pub fn del(
         for target in targets {
             tx.clear_spaces(target);
         }
-        tx.each_guarded(targets, guard, |tx, id| {
+        let targets: Vec<Target> = targets
+            .iter()
+            .map(|t| {
+                let t = t.clone();
+                if tx.names_emptied(&t) {
+                    t.archived()
+                } else {
+                    t
+                }
+            })
+            .collect();
+        tx.each_guarded(&targets, guard, |tx, id| {
             let held = tx.id_bytes(id).unwrap_or_default();
             let name = tx.name(id);
             tx.blank(id);
