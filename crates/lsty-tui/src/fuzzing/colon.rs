@@ -4,8 +4,8 @@
 use lsty_core::list::NO_TASK;
 
 use super::{
-    Kind, Message, Name, Side, id_at, in_todo, keys, line, shown,
-    twins::dep_held,
+    Files, Kind, Message, Name, Rows, Side, Spot, id_at, in_todo, keys, line,
+    line_named, shown, twins::dep_held,
 };
 
 /// A step byte in this range is a `:` command on one task, its low bits
@@ -41,7 +41,8 @@ pub(super) fn run(
 /// A `:` command on one task, the byte after `op` picking the row: `do` or
 /// `del` of a row by its place, by its `id:` or of the place after the last
 /// row, which can be a line of the file. It must write on the row at that
-/// place and no other line, and name that row; past the last row it is no
+/// place and no other line, and name that row (by its line or its `id:`
+/// when no row shows it); past the last row it is no
 /// task and writes nothing. In VISUAL the line holds the selection's range,
 /// and the command is typed after it, to write on the selected rows only.
 fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
@@ -92,18 +93,35 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
     // a place is named whatever the outcome; an `id:` may be refused as
     // ambiguous, so it is named when it wrote
     if !by_id || side.files() != files {
-        // the row where it is now, else where it was
-        let now = shown(&side.model);
-        let at = now
-            .iter()
-            .find(|(_, r)| **r == row)
-            .map_or(place, |(p, _)| *p);
+        let key = format!("{said:?}: {trail:?}");
         let first =
             Message::of(said.unwrap_or_default()).clauses.swap_remove(0);
         let twin = matches!(first.kind, Kind::Twins(_));
-        let name = Some(Name::Row(at));
-        assert!(twin || first.name == name, "{said:?}: {trail:?}");
+        let now = shown(&side.model);
+        assert!(
+            twin || names(first.name, (&now, &files), (row, place), &key),
+            "{key}"
+        );
     }
+}
+
+/// Whether `name` names the task of the line `row`, at `place` before the
+/// key: by the row where it is now (`now`), else where it was, or, when no
+/// row shows it, by its line or its `id:` in `files`.
+fn names(
+    name: Option<Name>,
+    (now, files): (&Rows, &Files),
+    (row, place): (Spot, usize),
+    key: &str,
+) -> bool {
+    let at = now
+        .iter()
+        .find(|(_, r)| **r == row)
+        .map_or(place, |(p, _)| *p);
+    name.is_some_and(|n| match n.row() {
+        Some(n) => n == at,
+        None => line_named(&n, now, files, key) == row,
+    })
 }
 
 /// Presses `:`; tells whether the command line it opened holds the range of
