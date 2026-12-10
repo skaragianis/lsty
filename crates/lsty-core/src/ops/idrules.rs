@@ -28,11 +28,8 @@ impl Tx {
     pub(super) fn check_ids(&mut self) -> Result<()> {
         self.check_moved()?;
         let mut held: Option<Held> = None;
-        for source in [Source::Todo, Source::Done] {
-            for (index, row) in self.file(source).rows().iter().enumerate() {
-                let at = LineRef { source, index };
-                self.check_row_id(at, row, &mut held)?;
-            }
+        for (at, row) in self.edited_rows() {
+            self.check_row_id(at, row, &mut held)?;
         }
         Ok(())
     }
@@ -64,7 +61,7 @@ impl Tx {
         row: &Row,
         held: &mut Option<Held>,
     ) -> Result<()> {
-        if !row.edited() || Line::is_blank_text(&row.raw) {
+        if Line::is_blank_text(&row.raw) {
             return Ok(());
         }
         let cur = Line::parse_shared(&row.raw);
@@ -368,11 +365,8 @@ impl Tx {
     /// The ids of the lines that will be written and are not as they were
     /// read; the others are found in the snapshot.
     pub(super) fn edited_ids(&self) -> Vec<Vec<u8>> {
-        [Source::Todo, Source::Done]
-            .into_iter()
-            .flat_map(|source| self.file(source).rows().iter())
-            .filter(|r| r.edited())
-            .filter_map(|r| {
+        self.edited_rows()
+            .filter_map(|(_, r)| {
                 Line::parse_shared(&r.raw).tags().id.map(<[u8]>::to_vec)
             })
             .collect()
