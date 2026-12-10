@@ -953,6 +953,12 @@ fn the_claimed_message_names_the_holder_and_the_time() {
             "a is claimed by agent2",
             None,
         ),
+        // Whose it is comes before what it waits for.
+        (
+            "A started:2026-09-28T1305Z owner:agent2 id:a dep:b\nB id:b\n",
+            "a is claimed by agent2 since 2026-09-28T13:05Z",
+            Some("2026-09-28T13:05:00Z"),
+        ),
     ];
     for (todo, message, started) in rows {
         let dir = folder(todo, None);

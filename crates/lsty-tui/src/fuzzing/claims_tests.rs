@@ -21,6 +21,7 @@ use crate::{
 static NONE: Files = [Vec::new(), Vec::new()];
 
 const CLAIM: &str = "G started:2026-09-29T0700Z owner:agent2";
+const TWO: &str = "G started:2026-09-29T0700Z owner:agent2 owner:agent3";
 
 /// A press that read the row 1 on the line 0 and acted on `seen`, of
 /// files no one changed behind the list.
@@ -151,10 +152,12 @@ type Cut = (&'static str, Option<&'static str>, bool);
 
 /// A line, the owner a clause names, and whether the line is `G` with the
 /// claim tags dropped and was started by that owner (none: not started).
-const CUTS: [Cut; 7] = [
+const CUTS: [Cut; 9] = [
     (CLAIM, Some("agent2"), true),
     (CLAIM, None, false),
     (CLAIM, Some("agent3"), false),
+    (TWO, Some("agent2, agent3"), true),
+    (TWO, Some("agent2"), false),
     ("G started:2026-09-29T0700Z", None, true),
     ("G started:2026-09-29T0700Z", Some("agent2"), false),
     ("G", Some("agent2"), false),

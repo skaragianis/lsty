@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     dates::{self, Date},
-    errs::{Code, Error, Field, Msg, Name, Ref, Result, Source, lossy},
+    errs::{Code, Error, Field, Msg, Name, Ref, Result, lossy},
     list::{Snapshot, Task, TaskId},
     todotxt::{Kind, Line, Rec, TokenView, anchored, trim},
 };
@@ -196,29 +196,17 @@ impl Tx {
         &self,
         env: &Env<'_>,
     ) -> Result<Vec<(LineRef, TaskId)>> {
-        let mut started = self.claim_file(&env.actor, Source::Todo)?;
-        started.extend(self.claim_file(&env.actor, Source::Done)?);
-        Ok(started)
-    }
-
-    /// The tasks of one file that an edit starts.
-    fn claim_file(
-        &self,
-        actor: &Actor,
-        source: Source,
-    ) -> Result<Vec<(LineRef, TaskId)>> {
-        let file = self.file(source);
         let mut started = Vec::new();
-        for (index, row) in file.rows().iter().enumerate() {
-            if let Some(id) = self.claim_row(actor, row)? {
-                started.push((file.line_ref(index), id));
+        for (at, row) in self.edited_rows() {
+            if let Some(id) = self.claim_row(&env.actor, row)? {
+                started.push((at, id));
             }
         }
         Ok(started)
     }
 
     /// Refuses an agent's change to a claim. For the human, gives the task
-    /// when the edit starts it.
+    /// when the edit `starts` it.
     fn claim_row(&self, actor: &Actor, row: &Row) -> Result<Option<TaskId>> {
         let (Some(id), Some(cur)) = (row.task, row.edited_line()) else {
             return Ok(None);
@@ -230,8 +218,8 @@ impl Tx {
             return Ok(None);
         }
         if actor.is_human() {
-            let starts = !old.tags().underway && cur.tags().underway;
-            return Ok(starts.then_some(id));
+            let new = now.iter().any(|t| !was.contains(t));
+            return Ok(starts(task, old, &cur, new).then_some(id));
         }
         let ended = |t: &&Vec<u8>| t.starts_with(b"ended:");
         let hint = if was.iter().filter(ended).ne(now.iter().filter(ended)) {
@@ -274,6 +262,13 @@ impl Tx {
         let err = blocked_error(&after, task, said, &|b| read(b).1);
         Err(err.with_hint(hint))
     }
+}
+
+/// Whether `task`, read as `old`, is started by its edit to `cur`: from no
+/// claim, or, when it is read blocked, with a `new` claim token, a
+/// `started:` or an owner it did not hold.
+fn starts(task: &Task, old: &Line, cur: &Line, new: bool) -> bool {
+    cur.tags().underway && (!old.tags().underway || (task.blocked() && new))
 }
 
 /// `edited` without its owners when a human ends the work `old` held; a

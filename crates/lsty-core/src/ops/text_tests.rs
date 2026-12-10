@@ -1163,18 +1163,30 @@ const CLAIMS: &[Case] = &[
         ],
     ),
     (
-        "start of a blocked task refused",
-        "A id:a\nB dep:a\n",
+        "a blocked claim stops with its last owners, naming each",
+        "A id:a\nB dep:a started:2026-09-29T0800Z owner:a1 owner:a2 owner:a3\n",
         "",
-        &[(
-            "2",
-            Op::Tag(&[START]),
-            Want::Refused(
-                Code::Blocked,
-                "task 2 is blocked by 1 (A)",
-                "finish what it waits for first",
+        &[
+            (
+                "2",
+                Op::Untag(&["owner:a3"]),
+                Want::Done(
+                    "A id:a\nB dep:a started:2026-09-29T0800Z owner:a1 owner:a2\n",
+                    &["2 untagged owner:a3", "2 is claimed by a1"],
+                ),
             ),
-        )],
+            (
+                "2",
+                Op::Untag(&["owner:"]),
+                Want::Done(
+                    "A id:a\nB dep:a\n",
+                    &[
+                        "2 untagged owner:",
+                        "2 stopped: waits for 1 (was claimed by a1, a2)",
+                    ],
+                ),
+            ),
+        ],
     ),
     (
         "untag started releases the claim",
@@ -1199,19 +1211,6 @@ const CLAIMS: &[Case] = &[
             Want::Done(
                 "A started:2026-09-29T0800Z\n",
                 &["1 untagged owner:", "1 was claimed by agent1; now yours"],
-            ),
-        )],
-    ),
-    (
-        "dropping the owner of a started blocked task is no start",
-        "A id:a\nB dep:a started:2026-09-29T0800Z owner:agent1\n",
-        "",
-        &[(
-            "2",
-            Op::Untag(&["owner:"]),
-            Want::Done(
-                "A id:a\nB dep:a started:2026-09-29T0800Z\n",
-                &["2 untagged owner:", "2 was claimed by agent1; now yours"],
             ),
         )],
     ),

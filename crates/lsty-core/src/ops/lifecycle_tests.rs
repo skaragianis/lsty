@@ -538,6 +538,16 @@ const ERRORS: &[ErrRow] = &[
         "",
     ),
     (
+        "start of another's claim on a blocked task",
+        "A id:a\nB dep:a started:2026-09-29T0800Z owner:agent2\n",
+        "2",
+        Op::Start,
+        Code::Blocked,
+        "task 2 is blocked by 1 (A)",
+        "finish what it waits for first",
+        "",
+    ),
+    (
         "start in a cycle",
         "A id:a dep:b\nB id:b dep:a\n",
         "1",
