@@ -21,8 +21,7 @@ use crate::{
 /// configuration asks for one, the priority (restored from `pri:` for a
 /// done line, which also leaves its `wontdo:true` behind), and every token
 /// but `id:`, `started:` and `owner:` as it was. Dates are left alone.
-/// `None` when removing a token would turn a word into a stamp, or the
-/// copy would read as done.
+/// `None` when removing a token would turn a word into a stamp.
 pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
     let today = env.clock.today().to_string();
     let mut out = Line::parse(build(&Parts {
@@ -38,8 +37,7 @@ pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Option<Line> {
     if line.is_done() {
         out = cut_where(&out, |t| is_pri_tag(t) || is_wontdo(t))?.0;
     }
-    let (open, _) = cut_where(&out, is_structure_tag)?;
-    (!open.is_done()).then_some(open)
+    cut_where(&out, is_structure_tag).map(|(line, _)| line)
 }
 
 fn is_structure_tag(tok: &TokenView<'_>) -> bool {
@@ -81,11 +79,12 @@ pub(super) fn spawn_next(
     }
     let (source, after) = (task.source(), task.nr().index() + 1);
     let origin = tx.snapshot().ref_of(task);
-    let Some(copy) = spawn(env, line) else {
+    let copy = spawn(env, line).ok_or_else(|| tx.stamp_word_refusal(id))?;
+    if copy.is_done() {
         let said = " has rec:; its next would read as done";
         tx.note(tx.name(id).then(said));
         return Ok(None);
-    };
+    }
     let next = advanced(&copy, rec, env.clock.today())
         .map_err(|e| e.with_task(origin))?;
     let raw = drawn_id(tx, env, taken, &next)?;

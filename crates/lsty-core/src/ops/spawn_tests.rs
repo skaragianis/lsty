@@ -1,7 +1,7 @@
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, finish, parse_refs, reopen,
     spawn::spawn,
-    test_util::{folder, said},
+    test_util::{folder, parts, said},
 };
 use crate::{
     errs::{Code, Result},
@@ -178,6 +178,15 @@ const SHAPE: &[Case] = &[
         creation: false,
         want: "x 2026-09-29 2026-09-01 A rec:1w\nA rec:1w due:2026-10-06\n",
         msgs: &["1 done: A", "2 next: A (due 2026-10-06)"],
+        ..BASE
+    },
+    Case {
+        name: "next that would read as done completes alone",
+        todo: "2026-09-01 x Fix rec:1w\n",
+        creation: false,
+        want: "x 2026-09-29 2026-09-01 x Fix rec:1w\n",
+        msgs: &["1 done: x Fix", "1 has rec:; its next would read as done"],
+        spawned: &[],
         ..BASE
     },
     Case {
@@ -413,31 +422,29 @@ fn copy_of_a_done_line() {
 }
 
 #[test]
-fn copy_that_would_make_a_stamp_is_refused() {
-    let dir = folder("", None);
-    let mut config = dir.config.clone();
-    config.include_creation = false;
-    let env = Env::new(&dir.found, &config, &dir.clock);
-    for text in ["owner:z x 2026-09-01 foo", "x 2026-09-28 x Fix rec:1w"] {
-        assert!(spawn(&env, &Line::parse(text)).is_none(), "{text}");
+fn spawn_that_would_make_a_stamp_refuses_the_do() {
+    for todo in [
+        "owner:z x 2026-09-01 foo rec:1w\n",
+        "id:a 2026-01-01 rec:1d\n",
+        "id:a x Fix rec:1d\n",
+        "id:a (B) Fix rec:1d\n",
+    ] {
+        let dir = folder(todo, None);
+        let mut config = dir.config.clone();
+        config.include_creation = false;
+        let env = Env::new(&dir.found, &config, &dir.clock);
+        let err = apply(&env, Op::Do, "1").expect_err(todo);
+        assert_eq!(
+            parts(&err),
+            (
+                Code::WrongState,
+                "1: a text edit can't change a stamp",
+                "the text would start with a stamp-like word; reword it first",
+            ),
+            "{todo}"
+        );
+        assert_eq!(dir.todo(), todo);
     }
-}
-
-#[test]
-fn spawn_that_would_make_a_stamp_completes_without_a_next() {
-    let dir = folder("owner:z x 2026-09-01 foo rec:1w\n", None);
-    let mut config = dir.config.clone();
-    config.include_creation = false;
-    let env = Env::new(&dir.found, &config, &dir.clock);
-    let out = apply(&env, Op::Do, "1").expect("completed");
-    assert_eq!(
-        out.messages(),
-        said(&[
-            "1 done: x 2026-09-01 foo",
-            "1 has rec:; its next would read as done"
-        ])
-    );
-    assert_eq!(dir.todo(), "x 2026-09-29 x 2026-09-01 foo rec:1w\n");
 }
 
 #[test]
