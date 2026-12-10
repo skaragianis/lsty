@@ -87,8 +87,8 @@ fn start_hint(tx: &Tx, id: TaskId, human: bool) -> Msg {
         Some(i) if !human => snap.name(b, format!("id:{}", lossy(i))),
         _ => by_nr(snap)(b),
     };
-    let back = |p: Vec<TaskId>| Some(name(snap.task(*p.first()?)?));
-    let backs: Vec<Name> = snap.paths_back(id).filter_map(back).collect();
+    let backs = snap.paths_back(id).filter_map(|p| snap.task(*p.first()?));
+    let backs: Vec<Name> = backs.map(name).collect();
     if backs.is_empty() {
         return BLOCKED_HINT.into();
     }
