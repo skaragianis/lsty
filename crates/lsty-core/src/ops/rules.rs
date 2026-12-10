@@ -6,7 +6,7 @@ use std::io::Write as _;
 use super::{
     env::{Actor, Env},
     idrules::check_typed_ids,
-    lifecycle::{BLOCKED_HINT, blocked_refusal},
+    lifecycle::blocked_refusal,
     staged::{LineRef, Path, Row},
     tokens::{ENDED_HINT, claim_tokens},
     tx::{Tx, gone, wrong_state},
@@ -182,7 +182,7 @@ impl Tx {
         let path = if new.created() == edited.created() {
             path
         } else {
-            self.stamp_error((id, &env.actor), &edited, path)?;
+            self.stamp_error(id, &edited, path)?;
             path.min(Path::Typed)
         };
         check_typed_ids(&env.actor, old, &new)?;
@@ -259,7 +259,7 @@ impl Tx {
             };
             if task.blocked() {
                 let name = self.name(id);
-                return Err(blocked_refusal(&after, task, name, BLOCKED_HINT));
+                return Err(blocked_refusal(&after, task, name));
             }
         }
         Ok(())

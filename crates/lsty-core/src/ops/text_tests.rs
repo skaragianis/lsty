@@ -1044,10 +1044,10 @@ const TAG: &[Case] = &[
     ),
     (
         "tag a bad priority",
-        "Fix\nMore\n",
+        "Fix\n",
         "",
         &[
-            ("1,2", Op::Tag(&["pri:b"]), PRI_TAG),
+            ("1", Op::Tag(&["pri:b"]), PRI_TAG),
             ("1", Op::Tag(&["pri:zz"]), NO_LETTER),
         ],
     ),

@@ -3,7 +3,7 @@
 use super::{
     claim::{ClaimMode, check_task_claim, claim_phrase, held_by_other},
     env::Env,
-    lifecycle::{BLOCKED_HINT, ClaimOpts, refuse_blocked, with_claim},
+    lifecycle::{ClaimOpts, refuse_blocked, with_claim},
     refs::Target,
     result::{Outcome, Pass},
     run::run,
@@ -50,7 +50,7 @@ fn start_task(
         }
         State::Todo => {}
     }
-    refuse_blocked(tx, id, task, BLOCKED_HINT)?;
+    refuse_blocked(tx, id, task)?;
     let claimed = with_claim(&line, env);
     tx.set(id, claimed.raw(), Path::Action);
     let by = match env.actor.name() {

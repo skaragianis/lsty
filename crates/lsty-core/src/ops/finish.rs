@@ -3,13 +3,14 @@
 use std::{collections::HashSet, sync::Arc};
 
 use super::{
-    claim::{ClaimMode, Guard, check_task_claim},
+    claim::{ClaimMode, Guard},
     env::{Actor, Env, Unmarked},
     ids::Taken,
     lifecycle::{
-        ClaimOpts, DoOpts, refuse_blocked, refuse_unstarted, say_was_blocked,
+        BLOCKED_HINT, DoOpts, refuse_blocked, refuse_unstarted,
+        say_was_blocked,
     },
-    refs::Target,
+    refs::{Target, find},
     result::{Outcome, Pass},
     run::run,
     spawn::{Pending, say_nexts, spawn_next},
@@ -22,32 +23,10 @@ use crate::{
     todotxt::{Line, Parts, anchored},
 };
 
-/// What the refusal of the blocked task `id` tells `actor` to do.
-fn do_blocked_hint(tx: &Tx, actor: &Actor, id: TaskId) -> Msg {
-    let again = (id, tx.typed(id));
-    let again =
-        tx.call_hint(("do", &takes(tx, actor)), again, " --ignore-blocked");
-    Msg::from("finish what it waits for first, or ").join(again)
-}
-
-/// What a text edit that marks `id` done tells `actor` to do: `do`, over
-/// the call when no task of it waits outside it.
-pub(super) fn do_hint(tx: &Tx, actor: &Actor, id: TaskId) -> Msg {
-    let call = named_tasks(tx.called_tasks());
-    let takes = takes(tx, actor);
-    let takes = |t: &Task| takes(t) && !t.waits_outside(&call);
-    tx.call_hint(("do", &takes), (id, tx.typed(id)), "")
-}
-
-/// Whether a `do` by `actor` takes a task: one the actor started, or may
-/// end the claim of.
-fn takes<'a>(tx: &'a Tx, actor: &'a Actor) -> impl Fn(&Task) -> bool + 'a {
-    move |t| {
-        let snap = tx.snapshot();
-        refuse_unstarted(tx, actor, t.task_id(), t).is_ok()
-            && check_task_claim(snap, actor, t, "", ClaimOpts::default())
-                .is_ok()
-    }
+/// What the refusal of the blocked task `id` tells to do.
+fn do_blocked_hint(tx: &Tx, id: TaskId) -> Msg {
+    let again = tx.call_hint("do", (id, tx.typed(id)), " --ignore-blocked");
+    Msg::from(BLOCKED_HINT).then(", or ").join(again)
 }
 
 /// Completes each target. A task of the done file is accepted, and is a
@@ -80,7 +59,7 @@ pub fn finish(
         let mut fin = Finishing {
             opts,
             archive,
-            call: named_tasks(targets.iter().map(|t| tx.found(t))),
+            call: named_tasks(tx, &targets),
             pending: Vec::new(),
             taken: Taken::new(tx.edited_ids()),
         };
@@ -158,17 +137,20 @@ fn refuse_unready(
     refuse_unstarted(tx, actor, id, task)?;
     // A prerequisite of the call is done by the time its turn comes.
     if task.waits_outside(&fin.call) && !fin.opts.ignore_blocked {
-        refuse_blocked(tx, id, task, do_blocked_hint(tx, actor, id))?;
+        refuse_blocked(tx, id, task)
+            .map_err(|e| e.with_hint(do_blocked_hint(tx, id)))?;
     }
     Ok(())
 }
 
-/// The ids of `tasks`, those targets name: a prerequisite among them is
-/// done by the time the task waiting for it is, so it does not block.
-fn named_tasks<'a>(
-    tasks: impl Iterator<Item = Option<&'a Task>>,
-) -> HashSet<TaskId> {
-    tasks.flatten().map(Task::task_id).collect()
+/// The tasks the targets name: a prerequisite among them is done by the
+/// time the task waiting for it is, so it does not block.
+fn named_tasks(tx: &Tx, targets: &[Target]) -> HashSet<TaskId> {
+    let found = |t: &Target| {
+        let task = find(tx.snapshot(), &tx.landed(t).ok()?).ok()??;
+        Some(task.task_id())
+    };
+    targets.iter().filter_map(found).collect()
 }
 
 /// Why, and what follows it, a command says about a task that is already
@@ -205,7 +187,11 @@ fn spawns_from_done(
     if unmarked == Unmarked::PassOver {
         return false;
     }
-    targets.iter().filter_map(|t| tx.found(t)).any(|task| {
+    let task = |target| {
+        let found = tx.landed(target);
+        found.and_then(|t| find(tx.snapshot(), &t)).ok().flatten()
+    };
+    targets.iter().filter_map(task).any(|task| {
         let line = tx.snapshot().line(task);
         task.source() == Source::Done
             && !line.is_done()

@@ -260,10 +260,16 @@ impl Tx {
     /// Whether `target` names a line of the done file that reopening
     /// would leave empty.
     pub(super) fn names_emptied(&self, target: &Target) -> bool {
-        self.found(target).is_some_and(|task| {
-            task.source() == Source::Done
-                && reopens_empty(self.snap.line(task))
-        })
+        let Ok(target) = self.landed(target) else {
+            return false;
+        };
+        find(&self.snap, &target)
+            .ok()
+            .flatten()
+            .is_some_and(|task| {
+                task.source() == Source::Done
+                    && reopens_empty(self.snap.line(task))
+            })
     }
 
     /// Finds the task `target` names. A blank line is gone; a line that
@@ -282,7 +288,8 @@ impl Tx {
         if task.source() == Source::Done && !target.archived {
             let name = self.snap.name(task, handle);
             let typed = name.clone().typed(target.reference());
-            let hint = self.reopen_hint((task.task_id(), typed), " first");
+            let hint =
+                self.call_hint("reopen", (task.task_id(), typed), " first");
             return Err(closed(&self.snap, task, name, hint));
         }
         let (source, index, id) =
@@ -542,9 +549,9 @@ pub(super) fn wrong_state(
         .with_field("state", Field::Str(state.as_str().to_owned()))
 }
 
-/// A hint to run `verb` on `names`, then `after`: `use lsty reopen 3
-/// first`, where the TUI writes the command its own way and the tasks by
-/// their rows; each name's role says what a selection makes of it.
+/// A hint to run `verb` on `names`, the targets of the call, then `after`:
+/// `use lsty reopen 3 first`, where the TUI writes the command its own way
+/// and the tasks by their rows, none for a selection.
 pub(super) fn run_hint(
     verb: &str,
     names: impl IntoIterator<Item = Name>,
@@ -552,32 +559,16 @@ pub(super) fn run_hint(
 ) -> Msg {
     let mut hint = Msg::from("use ").lsty().then(verb);
     for name in names {
-        hint = hint.and(name);
+        hint = hint.and(name.called());
     }
     hint.then(after)
 }
-
-/// Whether the command a hint names takes a task: a call is named whole
-/// only when it takes each of its targets.
-pub(super) type Takes<'a> = &'a dyn Fn(&Task) -> bool;
 
 impl Tx {
     /// Notes `targets` as those of the call, which a hint to repeat it
     /// names.
     pub(super) fn call_on(&mut self, targets: &[Target]) {
         self.called = targets.to_vec();
-    }
-
-    /// The task `target` names, where one is found.
-    pub(super) fn found(&self, target: &Target) -> Option<&Task> {
-        find(&self.snap, &self.landed(target).ok()?).ok()?
-    }
-
-    /// The task each target of the call names, where one is found.
-    pub(super) fn called_tasks(
-        &self,
-    ) -> impl Iterator<Item = Option<&Task>> + '_ {
-        self.called.iter().map(|t| self.found(t))
     }
 
     /// The task `id` as the caller typed it.
@@ -588,19 +579,8 @@ impl Tx {
     /// The refusal of a change to the done or archived `task`.
     pub(super) fn closed(&self, task: &Task) -> Error {
         let id = task.task_id();
-        let hint = self.reopen_hint((id, self.typed(id)), " first");
+        let hint = self.call_hint("reopen", (id, self.typed(id)), " first");
         closed(&self.snap, task, self.name(id), hint)
-    }
-
-    /// The hint to reopen `refused` as [`Self::call_hint`] gives it: a
-    /// reopen refuses a line it would empty.
-    pub(super) fn reopen_hint(
-        &self,
-        refused: (TaskId, Name),
-        after: &str,
-    ) -> Msg {
-        let takes = |t: &Task| !reopens_empty(self.snap.line(t));
-        self.call_hint(("reopen", &takes), refused, after)
     }
 
     /// A hint to run `verb` on the task `id` alone, then `after`, led by
@@ -617,24 +597,26 @@ impl Tx {
     }
 
     /// A hint to run `verb` again as the call that was refused ran: over
-    /// every target of it, when `takes` each of them. Else `refused`, as
-    /// `name` calls it, is named alone, which a selection leaves out.
+    /// every target of it. `refused`, as `name` calls it, is named alone
+    /// when the call did not name it.
     pub(super) fn call_hint(
         &self,
-        (verb, takes): (&str, Takes<'_>),
+        verb: &str,
         (refused, name): (TaskId, Name),
         after: &str,
     ) -> Msg {
-        let tasks: Vec<_> = self.called_tasks().collect();
-        let inside = tasks.iter().flatten().any(|f| f.task_id() == refused);
-        let each = tasks.iter().flatten().all(|f| takes(f));
-        let names: Vec<Name> = if inside && each {
-            let name = |(t, f): (&Target, Option<&Task>)| {
-                Some(self.snap.name(f?, t.reference()).called())
-            };
-            self.called.iter().zip(tasks).filter_map(name).collect()
+        let found =
+            |t: &Target| find(&self.snap, &self.landed(t).ok()?).ok()?;
+        let inside = self
+            .called
+            .iter()
+            .any(|t| found(t).is_some_and(|f| f.task_id() == refused));
+        let names: Vec<Name> = if inside {
+            let name =
+                |t: &Target| Some(self.snap.name(found(t)?, t.reference()));
+            self.called.iter().filter_map(name).collect()
         } else {
-            vec![name.alone()]
+            vec![name]
         };
         run_hint(verb, names, after)
     }

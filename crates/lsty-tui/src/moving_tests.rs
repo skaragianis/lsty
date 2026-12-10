@@ -180,9 +180,6 @@ fn archive_rows_are_not_moved_or_passed() {
         Some(messages::archived_task("Old").as_str())
     );
     assert_eq!(model.message.tone, Tone::Alert);
-    // Nor passed from a selection by `:`, whose hint would reopen that.
-    keys(&mut model, "ggVj:reorder --after done:1<CR>");
-    assert_eq!(model.message.text(), Some("3 is archived"));
 }
 
 // A sorted view does not move, and does not write.
