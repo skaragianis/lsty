@@ -3,8 +3,8 @@
 
 use lsty_core::{
     errs::{
-        self, Clause as C, Count, File, Fixed, Nr, Of as O, Phrase, Shown,
-        Source, Tasks, Token,
+        self, Clause as C, Count, File, First, Fixed, Nr, Of as O, Phrase,
+        Shown, Source, Tasks, Token,
     },
     todotxt::Priority,
 };
@@ -64,6 +64,16 @@ pub(in crate::fuzzing) fn token(text: &[u8]) -> Token {
         key: key.to_vec(),
         text: text.to_vec(),
     }
+}
+
+/// Row 1 keeps `text`, the first of its key, over `was` when some.
+pub(in crate::fuzzing) fn first(text: &[u8], was: Option<&[u8]>) -> C {
+    let was = was.map(<[u8]>::to_vec);
+    let first = First {
+        tag: token(text),
+        was,
+    };
+    of(1, O::FirstCounts(vec![first]))
 }
 
 /// The priority `letter`.

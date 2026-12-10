@@ -91,8 +91,8 @@ impl<'a> Lines<'a> {
         let tags = line.tags();
         let start = self.deps.len();
         self.deps.extend_from_slice(&tags.deps);
-        let extra = tags.extra.iter().filter(|t| t.key == b"id");
-        self.extra_ids.extend(extra.map(|t| t.value.to_vec()));
+        self.extra_ids
+            .extend(tags.extra_ids.iter().map(|v| v.to_vec()));
         let task = task(line, &tags, at, when);
         let open = task.is_open();
         self.tasks.push(task);

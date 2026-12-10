@@ -176,8 +176,9 @@ pub enum Of {
     AlreadyHas(Token),
     /// The tag (first) is now the other.
     Reset(Vec<u8>, Token),
-    /// It has the key of this tag more than once: the first one counts.
-    FirstCounts(Token),
+    /// It has the key of each of these tags more than once: the first one
+    /// counts.
+    FirstCounts(Vec<First>),
     /// It is this id; `true` when it was already.
     IsId(String, bool),
     /// It has an id already, so it can't take this one.
@@ -413,6 +414,16 @@ pub struct Token {
     pub key: Vec<u8>,
     /// The text, as the line holds it.
     pub text: Vec<u8>,
+}
+
+/// A single-value key a line has more than once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct First {
+    /// The tag that counts: the first of its key.
+    pub tag: Token,
+    /// The tag that counted before the write, when the write put `tag`
+    /// before it.
+    pub was: Option<Vec<u8>>,
 }
 
 /// A kind of task the list can hide.

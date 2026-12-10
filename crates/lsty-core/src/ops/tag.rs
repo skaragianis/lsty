@@ -37,7 +37,9 @@ pub(super) enum Applied {
     Kept,
 }
 
-/// Adds each tag to each target. A single-valued key is set in place.
+/// Adds each tag to each target. A date, `rec:` and `pri:` are set in
+/// place; a second value of another key but `dep:` and `file:` is warned
+/// about.
 ///
 /// # Errors
 ///
@@ -96,7 +98,8 @@ fn tag_task(
     id: TaskId,
     tags: &[Tag],
 ) -> Result<()> {
-    let mut line = tx.line_of(id)?.clone();
+    let old = tx.line_of(id)?.clone();
+    let mut line = old.clone();
     let name = tx.name(id);
     for tag in tags {
         let applied = apply_tag(tx, id, &line, tag)?;
@@ -119,7 +122,8 @@ fn tag_task(
         let said = name.clone().of(said);
         tx.report(changed, said);
     }
-    tx.set_edited(env, id, line.raw().to_vec())?;
+    let raw = tx.set_edited(env, id, line.raw().to_vec())?;
+    tx.say_repeats(&name, &old, &raw);
     Ok(())
 }
 

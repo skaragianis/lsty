@@ -68,7 +68,7 @@ impl Tx {
         let cur = Line::parse_shared(&row.raw);
         let tags = cur.tags();
         let (old_id, old_extra) = self.old_ids(row);
-        if extra_ids(&tags) > old_extra {
+        if tags.extra_ids.len() > old_extra {
             return Err(self.second_id(at, row, &tags, old_id.as_deref()));
         }
         let Some(id) = tags.id else {
@@ -133,7 +133,7 @@ impl Tx {
             return (None, 0);
         };
         let tags = self.snap.tags(task);
-        (tags.id.map(<[u8]>::to_vec), extra_ids(&tags))
+        (tags.id.map(<[u8]>::to_vec), tags.extra_ids.len())
     }
 
     fn held_ids(&self) -> Held {
@@ -372,10 +372,6 @@ impl Tx {
             })
             .collect()
     }
-}
-
-fn extra_ids(tags: &Tags<'_>) -> usize {
-    tags.extra.iter().filter(|t| t.key == b"id").count()
 }
 
 /// Refuses an id an agent `chose`: lsty gives agents their ids.

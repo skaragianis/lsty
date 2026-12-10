@@ -295,11 +295,11 @@ fn echo_held(
         Echo::Tag { tag, has, already } => {
             kept(&|l| tag.on(l) == *has, *already)
         }
-        Echo::First(tag) => {
-            let mut keyed = line.tokens().filter(|t| t.is_tag(&tag.key));
-            keyed.next().is_some_and(|t| t.text == tag.text)
-                && keyed.next().is_some()
-        }
+        Echo::First(firsts) => firsts.iter().all(|f| {
+            let mut keyed = line.tokens().filter(|t| t.is_tag(&f.tag.key));
+            keyed.next().is_some_and(|t| t.text == f.tag.text)
+                && keyed.any(|t| f.was.as_ref().is_none_or(|w| t.text == *w))
+        }),
         Echo::Deprioritized { already } => {
             kept(&|l| l.priority().is_none(), *already)
         }

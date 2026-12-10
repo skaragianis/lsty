@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use lsty_core::{
     links::{Link, links},
     list::{Snapshot, Task},
-    todotxt::{Kind, Line, Tags},
+    todotxt::{Kind, Line, Tags, TokenView},
 };
 
 use crate::{
@@ -156,13 +156,23 @@ fn names(obj: &mut Obj<'_>, key: &str, line: &Line, kind: Kind) {
     });
 }
 
+/// Every tag of `line` as a key and value, under `tags`, and under
+/// `extra` the repeats of a key that do not count, the first one counting.
 fn tag_pairs(obj: &mut Obj<'_>, line: &Line) {
-    obj.array("tags", |arr| {
-        for token in line.tokens().filter(|t| t.kind == Kind::Tag) {
-            arr.array(|pair| {
-                pair.bytes(token.key);
-                pair.bytes(token.value);
-            });
-        }
-    });
+    let tags = line.tokens().filter(|t| t.kind == Kind::Tag);
+    obj.array("tags", |arr| pairs(arr, tags));
+    obj.array("extra", |arr| pairs(arr, line.repeats()));
+}
+
+/// Each tag of `tags` as a key and value.
+fn pairs<'a>(
+    arr: &mut Arr<'_>,
+    tags: impl IntoIterator<Item = TokenView<'a>>,
+) {
+    for token in tags {
+        arr.array(|pair| {
+            pair.bytes(token.key);
+            pair.bytes(token.value);
+        });
+    }
 }

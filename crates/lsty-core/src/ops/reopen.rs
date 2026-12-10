@@ -115,9 +115,10 @@ pub fn reopens_empty(line: &Line) -> bool {
 /// `pri:` and `ended:` tags, and the `owner:` of a decision on a task never
 /// started, which only says who decided.
 fn leaves(line: &Line) -> impl Fn(&TokenView<'_>) -> bool {
-    let decided = line.has_wontdo() && !line.tags().underway;
+    let wontdo = line.has_wontdo();
+    let decided = wontdo && !line.tags().underway;
     move |t| {
-        is_wontdo(t)
+        (wontdo && is_wontdo(t))
             || t.is_tag(b"pri")
             || t.is_tag(b"ended")
             || (decided && t.is_tag(b"owner"))

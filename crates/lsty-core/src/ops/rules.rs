@@ -14,14 +14,14 @@ use super::{
 use crate::{
     dates::{self, Date},
     errs::{
-        Accepted, Code, Error, Field, Fixed, Hint, Invalid, Msg, Name, Of,
-        Piece, Ref, Refusal, Result, Token, Words, lossy,
+        Accepted, Code, Error, Field, First, Fixed, Hint, Invalid, Msg, Name,
+        Of, Piece, Ref, Refusal, Result, Token, Words, lossy,
     },
     list::{Snapshot, Task, TaskId},
     todotxt::{Kind, Line, Rec, TokenView, anchored, trim},
 };
 
-/// The keys a text may set once; a repeat of one of them is warned about.
+/// The keys `tag` sets in place.
 pub(super) const SETTABLE_KEYS: [&[u8]; 4] = [b"due", b"t", b"rec", b"pri"];
 
 /// The text of a typed edit: trimmed, one line, with every fuzzy `due:`
@@ -132,29 +132,42 @@ pub(super) fn blocked_error(
         .with_field("blockers", Field::Refs(blockers))
 }
 
-/// A warning for each single-valued key that `new` has more often than
-/// `old`, and more than once: the first one counts.
-pub(super) fn repeated_keys(old: &Line, new: &[u8]) -> Vec<Token> {
+/// The single-value keys that `new` repeats more often than `old`, or
+/// whose tag that counts it changes to another of its tags: the tag of
+/// each that counts, in the order of their first tags, with the one that
+/// counted in `old` when the write put another before it.
+pub(super) fn repeated_keys(old: &Line, new: &[u8]) -> Vec<First> {
     let new = Line::parse(new);
-    let count = |line: &Line, key: &[u8]| {
-        line.tokens().filter(|t| t.is_tag(key)).count()
+    let (before, now) = (old.repeats(), new.repeats());
+    let repeats = |extra: &[TokenView<'_>], key: &[u8]| {
+        extra.iter().filter(|t| t.key == key).count()
     };
-    SETTABLE_KEYS
-        .iter()
-        .filter(|key| count(&new, key) > count(old, key).max(1))
-        .filter_map(|key| new.tokens().find(|t| t.is_tag(key)))
-        .map(|first| Token {
-            key: first.key.to_vec(),
-            text: first.text.to_vec(),
+    let first = |t: &TokenView<'_>| !t.ignored(&now);
+    let lost = |t: &TokenView<'_>| {
+        let had = old.tokens().find(|o| o.is_tag(t.key))?.text;
+        (had != t.text && now.iter().any(|e| e.text == had)).then_some(had)
+    };
+    let tags = new.tokens().filter(|t| t.kind == Kind::Tag && first(t));
+    tags.filter_map(|t| {
+        let was = lost(&t).map(<[u8]>::to_vec);
+        let more = repeats(&now, t.key) > repeats(&before, t.key);
+        (was.is_some() || more).then(|| First {
+            tag: Token {
+                key: t.key.to_vec(),
+                text: t.text.to_vec(),
+            },
+            was,
         })
-        .collect()
+    })
+    .collect()
 }
 
 impl Tx {
-    /// Says each warning of [`repeated_keys`] after `name`.
+    /// Says the warning of [`repeated_keys`] after `name`, if there is one.
     pub(super) fn say_repeats(&mut self, name: &Name, old: &Line, new: &[u8]) {
-        for tag in repeated_keys(old, new) {
-            self.note(name.clone().of(Of::FirstCounts(tag)));
+        let firsts = repeated_keys(old, new);
+        if !firsts.is_empty() {
+            self.note(name.clone().of(Of::FirstCounts(firsts)));
         }
     }
 

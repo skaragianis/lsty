@@ -92,7 +92,7 @@ fn due_and_threshold() {
         let got = line.tags();
         assert_eq!(got.due, r.due, "{} due", r.name);
         assert_eq!(got.threshold, r.threshold, "{} threshold", r.name);
-        assert_eq!(texts(&got.extra), r.extra, "{} extra", r.name);
+        assert_eq!(texts(&line.repeats()), r.extra, "{} extra", r.name);
         assert_eq!(texts(&got.invalid), r.invalid, "{} invalid", r.name);
     }
 }
@@ -316,7 +316,7 @@ fn deps_and_id() {
             "Add id:k3f9 id:x1",
             Some("k3f9"),
             &[],
-            &["id:x1"],
+            &["x1"],
         ),
         (
             "foreign id kept",
@@ -331,24 +331,26 @@ fn deps_and_id() {
         let got = line.tags();
         assert_eq!(got.id, id.map(str::as_bytes), "{name} id");
         assert_eq!(strs(&got.deps), deps, "{name} deps");
-        assert_eq!(texts(&got.extra), extra, "{name} extra");
+        assert_eq!(strs(&got.extra_ids), extra, "{name} extra ids");
     }
 }
 
 #[test]
 fn untyped_tags_stay_tokens() {
-    let line = Line::parse("Review color:red h:1");
+    let line = Line::parse("Review color:red h:1 color:blue file:a file:b");
     let got = line.tags();
-    assert!(got.invalid.is_empty() && got.extra.is_empty());
-    assert_eq!(line.tokens().len(), 3);
+    assert!(got.invalid.is_empty() && got.extra_ids.is_empty());
+    let repeats: Vec<_> = line.repeats().iter().map(|t| t.text).collect();
+    assert_eq!(repeats, [b"color:blue"]);
+    assert_eq!(line.tokens().len(), 6);
 }
 
 #[test]
 fn single_valued_keys() {
-    for key in ["due", "t", "rec", "pri", "id", "started", "ended", "owner"] {
+    for key in ["due", "t", "rec", "id", "owner", "Due", "color", "wontdo"] {
         assert!(super::is_single_valued(key.as_bytes()), "{key}");
     }
-    for key in ["dep", "file", "Due", "color", ""] {
+    for key in ["dep", "file"] {
         assert!(!super::is_single_valued(key.as_bytes()), "{key}");
     }
 }

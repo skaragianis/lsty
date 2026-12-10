@@ -15,6 +15,7 @@ use super::{
     run::run,
     spawn::{Pending, say_nexts, spawn_next},
     staged::Path,
+    tokens::first_of_key,
     tx::{Tx, gone},
 };
 use crate::{
@@ -22,6 +23,9 @@ use crate::{
     list::{Task, TaskId},
     todotxt::{Line, Parts, anchored},
 };
+
+/// The tag `wontdo` writes.
+const WONTDO: &[u8] = b"wontdo:true";
 
 /// What the refusal of the blocked `task` tells `actor` to do.
 fn do_blocked_hint(tx: &Tx, actor: &Actor, task: &Task) -> Hint {
@@ -229,10 +233,11 @@ fn archive_done(tx: &mut Tx, id: TaskId, done: Arc<[u8]>) -> Result<()> {
 }
 
 /// `line` completed: the mark and the date in front, the creation date
-/// after them, `wontdo:true` when asked for and not there yet, a new
-/// `ended:` for a started task, and the priority as a `pri:` tag when it is
-/// kept. A text that then starts like a stamp gets today's creation date;
-/// a line the finish would leave with no text keeps the `owner:` it had.
+/// after them, `wontdo:true` in place of the first `wontdo:` when asked
+/// for and not there yet, a new `ended:` for a started task, and the
+/// priority as a `pri:` tag when it is kept. A text that then starts like
+/// a stamp gets today's creation date; a line the finish would leave with
+/// no text keeps the `owner:` it had.
 fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
     let today = env.clock.today_stamp();
     let parts = Parts {
@@ -245,7 +250,9 @@ fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
         let owned = done.clone();
         let mut done = finished_by(&env.actor, line, done);
         if wontdo && !done.has_wontdo() {
-            done = done.with_token(b"wontdo:true");
+            let first = first_of_key(&done, b"wontdo");
+            let set = first.and_then(|at| done.replace_token(at, WONTDO));
+            done = set.unwrap_or_else(|| done.with_token(WONTDO));
         }
         if line.tags().underway {
             let ended = format!("ended:{}", env.clock.stamp());

@@ -13,7 +13,7 @@ show_sidebar = false
 │                                                                                  ││ nr        1                      │
 │                                                                                  ││ priority  A                      │
 │                                                                                  ││ pri       B                      │
-│                                                                                  ││ pri       C                      │
+│                                                                                  ││ extra     pri:C (ignored)        │
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │

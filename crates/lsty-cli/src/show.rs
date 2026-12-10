@@ -242,12 +242,14 @@ fn link_facts(
 fn tag_facts(snap: &Snapshot, task: &Task) -> Vec<Vec<u8>> {
     let line = snap.line(task);
     let done = task.state() == State::Done;
+    let repeats = line.repeats();
     let mut facts: Vec<Vec<u8>> = line
         .tokens()
         .filter(|t| t.kind == Kind::Tag && !is_structural(t.key, done))
+        .filter(|t| !t.ignored(&repeats))
         .map(|t| fact(&[b"tag: ", t.text]))
         .collect();
-    for extra in &line.tags().extra {
+    for extra in &repeats {
         facts.push(fact(&[
             b"extra: ",
             extra.text,

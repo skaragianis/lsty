@@ -836,7 +836,7 @@ fn text_that_is_not_utf8_is_drawn_and_raw_keeps_it() {
 const FACTS_TODO: &str = "\
 (A) 2026-09-20 Write parser id:parser rec:+1w
 (B) 2026-09-21 Fix thing id:fx dep:parser dep:zz due:2026-09-30 t:2026-10-08 \
-started:2026-09-29T0700Z owner:agent1 color:red due:2026-11-01
+started:2026-09-29T0700Z owner:agent1 color:red due:2026-11-01 color:blue
 Mine started:2026-09-29T1100Z
 x 2026-09-28 2026-09-20 Shipped owner:agent2 pri:C
 Ask id:ask dep:tell
@@ -874,15 +874,20 @@ fn show_prints_every_fact_in_local_time() {
         "  missing prerequisite: zz",
         "  tag: color:red",
         "  extra: due:2026-11-01 (ignored, the first due: counts)",
+        "  extra: color:blue (ignored, the first color: counts)",
     ];
     assert_eq!(second.lines().skip(1).collect::<Vec<_>>(), want);
+    let json = fake.run(&["show", "2", "--no-config", "--json"]).out;
+    let extra = r#""extra":[["due","2026-11-01"],["color","blue"]]"#;
+    assert!(json.contains(extra), "{json}");
     assert!(
         show("3").contains("  claimed (by you) since 2026-09-29 07:00 (1h)\n")
     );
     let done = show("4");
-    assert!(done.contains("  completed: 2026-09-28\n"), "{done}");
-    assert!(done.contains("  priority: C\n"), "{done}");
-    assert!(done.contains("  finished by agent2\n"), "{done}");
+    for fact in ["completed: 2026-09-28", "priority: C", "finished by agent2"]
+    {
+        assert!(done.contains(&format!("  {fact}\n")), "{done}");
+    }
     assert!(!done.contains("tag:"), "{done}");
     assert_eq!(
         show("5"),

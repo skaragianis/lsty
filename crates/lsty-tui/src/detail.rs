@@ -296,7 +296,7 @@ impl Model {
         fields.extend(self.date_fields(task, line, &tags));
         fields.extend(claim_fields(task, &tags));
         fields.extend(self.relation_fields(task));
-        fields.extend(tag_fields(task, line, &tags));
+        fields.extend(tag_fields(task, line));
         let column = label_column(&fields);
         fields
             .iter()
@@ -446,24 +446,19 @@ fn claim_fields<'a>(task: &Task, tags: &Tags<'_>) -> Vec<Field<'a>> {
         .collect()
 }
 
-fn tag_fields<'a>(
-    task: &Task,
-    line: &'a Line,
-    tags: &Tags<'a>,
-) -> Vec<Field<'a>> {
+fn tag_fields<'a>(task: &Task, line: &'a Line) -> Vec<Field<'a>> {
     let mut out = Vec::new();
+    let repeats = line.repeats();
+    let done = task.state() == State::Done;
     let tokens = line.tokens().filter(|t| t.kind == Kind::Tag);
     for tok in
-        tokens.filter(|t| !is_structural(t.key, task.state() == State::Done))
+        tokens.filter(|t| !is_structural(t.key, done) && !t.ignored(&repeats))
     {
         let key = lossy(tok.key);
         let value = lossy(tok.value);
         out.push(Field::new(key, plain(value)));
     }
-    for tok in &tags.extra {
-        if tok.key == b"pri" && task.state() != State::Done {
-            continue;
-        }
+    for tok in &repeats {
         let text = format!("{} (ignored)", lossy(tok.text));
         out.push(Field::new("extra", Span::new(text, Some(Slot::Warning))));
     }

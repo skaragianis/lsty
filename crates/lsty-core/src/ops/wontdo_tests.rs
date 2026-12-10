@@ -262,6 +262,13 @@ const DECIDING: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "the first wontdo: counts: a false one gives way to the tag",
+        todo: "A wontdo:false B wontdo:maybe C wontdo:true\n",
+        want: "x 2026-09-29 A wontdo:true B wontdo:maybe C wontdo:true\n",
+        msgs: &["1 won't do: A B C"],
+        ..BASE
+    },
+    Case {
         name: "do keeps the tag on the line",
         op: Op::Do,
         todo: "A wontdo:true\n",
@@ -461,6 +468,14 @@ const REOPENING: &[Case] = &[
             "1 reopened",
             "1 has rec:; its next occurrence stays in the list",
         ],
+        ..BASE
+    },
+    Case {
+        name: "reopen of a task the first wontdo: says is done keeps both",
+        op: Op::Reopen,
+        todo: "x 2026-09-28 A wontdo:false wontdo:true\n",
+        want: "A wontdo:false wontdo:true\n",
+        msgs: &["1 reopened"],
         ..BASE
     },
     Case {
