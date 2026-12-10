@@ -15,37 +15,37 @@ const AGENT_NUMBERS: &[(&[&str], &str)] = &[
     (
         &["pri", "3", "A"],
         "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty id 3 --expect \"Call client\"\n",
+         hint: use id: \u{2014} lsty id 3 --expect 'Write docs'\n",
     ),
     (
         &["pri", "id:k3f9", "A", "2", "B"],
         "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty id 2 --expect \"Call client\"\n",
+         hint: use id: \u{2014} lsty id 2 --expect 'Add CLI ls'\n",
     ),
     (
         &["pri", "2", "A", "--expect", "Add CLI ls"],
         "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty id 2 --expect \"Call client\"\n",
+         hint: use id: \u{2014} lsty id 2 --expect 'Add CLI ls'\n",
     ),
     (
         &["del", "3"],
         "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty id 3 --expect \"Call client\"\n",
+         hint: use id: \u{2014} lsty id 3 --expect 'Write docs'\n",
     ),
     (
         &["del", "1", "--expect", "Call client"],
         "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty id 1 --expect \"Call client\"\n",
+         hint: use id: \u{2014} lsty id 1 --expect 'Call client'\n",
     ),
     (
         &["reopen", "1", "--expect", "Call client"],
         "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty id 1 --expect \"Call client\"\n",
+         hint: use id: \u{2014} lsty id 1 --expect 'Call client'\n",
     ),
     (
         &["id", "1"],
         "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty id 1 --expect \"Call client\"\n",
+         hint: use id: \u{2014} lsty id 1 --expect 'Call client'\n",
     ),
     (
         &["id", "1,2", "--expect", "Call client"],

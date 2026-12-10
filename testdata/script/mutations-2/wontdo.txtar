@@ -59,7 +59,8 @@ stdout 'Retry: no-op'
 stdout 'Checks: claim guard$'
 stdout '--takeover'
 
-# By number an agent gets the usual route to an id.
+# By number an agent gets the usual route to an id; a done line no task has
+# (done:1 was restored) gets none.
 env LSTY_OWNER=agent1
 cp todo.txt before
 exit 2 lsty wontdo 5 --no-config
@@ -67,7 +68,7 @@ stderr 'agents name tasks by id'
 stderr 'lsty id 5 --expect'
 exit 2 lsty wontdo done:1 --no-config
 stderr 'agents name tasks by id'
-stderr 'lsty reopen done:1 --expect'
+! stderr 'hint:'
 cmp todo.txt before
 
 # Another actor's claim needs --takeover.

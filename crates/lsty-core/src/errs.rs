@@ -39,6 +39,24 @@ pub fn lossy(bytes: &[u8]) -> String {
     out
 }
 
+/// Collapses every run of whitespace to one space and trims both ends; a
+/// byte that is not UTF-8 is part of a word.
+pub(crate) fn squash_bytes(bytes: &[u8]) -> Vec<u8> {
+    let mut spaced = Vec::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            let c = if c.is_whitespace() { ' ' } else { c };
+            spaced.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+        }
+        spaced.extend_from_slice(chunk.invalid());
+    }
+    let words: Vec<&[u8]> = spaced
+        .split(|b| *b == b' ')
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.join(&b' ')
+}
+
 /// Exit code of an I/O or internal error.
 pub const EXIT_IO: u8 = 1;
 /// Exit code of a wrong call.

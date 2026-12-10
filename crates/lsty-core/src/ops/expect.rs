@@ -1,11 +1,30 @@
 //! The `--expect` guard: "is task NR still the one I mean?".
 
-use super::refs::Target;
+use super::refs::{Target, resolve};
 use crate::{
-    errs::{Code, Error, Field, Msg, Result, Source, lossy, quote},
+    errs::{
+        Code, Error, Field, Msg, Result, Source, lossy, quote, squash_bytes,
+    },
     list::{Snapshot, Task},
     query::contains,
 };
+
+/// The hint that gives an agent the command naming `target` by id: `verb`
+/// with the task's own text as its guard, so that running it as given
+/// works. None when the target names no task.
+pub fn id_hint(
+    snap: &Snapshot,
+    target: &Target,
+    verb: &str,
+) -> Option<String> {
+    let task = resolve(snap, target).ok()?;
+    let text = lossy(&squash_bytes(&snap.line(task).text()));
+    let expect = text.replace('\'', "'\\''");
+    let handle = target.handle();
+    Some(format!(
+        "use id: \u{2014} lsty {verb} {handle} --expect '{expect}'"
+    ))
+}
 
 /// The text a caller expects a task to have, and how strictly.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,24 +54,6 @@ impl Expect {
         contains(&squash_bytes(line.raw()), &want, <[u8]>::eq)
             || contains(&text, &want, <[u8]>::eq)
     }
-}
-
-/// Collapses every run of whitespace to one space and trims both ends; a
-/// byte that is not UTF-8 is part of a word.
-pub(super) fn squash_bytes(bytes: &[u8]) -> Vec<u8> {
-    let mut spaced = Vec::with_capacity(bytes.len());
-    for chunk in bytes.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            let c = if c.is_whitespace() { ' ' } else { c };
-            spaced.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-        }
-        spaced.extend_from_slice(chunk.invalid());
-    }
-    let words: Vec<&[u8]> = spaced
-        .split(|b| *b == b' ')
-        .filter(|w| !w.is_empty())
-        .collect();
-    words.join(&b' ')
 }
 
 /// Checks the guard of `target` against the line it found: `None` for a

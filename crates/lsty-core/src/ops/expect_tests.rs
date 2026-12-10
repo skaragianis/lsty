@@ -1,11 +1,11 @@
 use super::{
     Actor, PriPair, Target,
-    expect::{Expect, squash_bytes},
+    expect::Expect,
     parse_one, pri,
     test_util::{folder, parts},
 };
 use crate::{
-    errs::{Code, Field, Source},
+    errs::{Code, Field, Source, squash_bytes},
     todotxt::Priority,
 };
 
