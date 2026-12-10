@@ -461,3 +461,10 @@ impl AsRef<[u8]> for Line {
         self.raw()
     }
 }
+
+/// Whether `word` can open a `key:value` tag: its first byte is an ASCII
+/// letter or any byte of a non-ASCII char, so `10:30` is text and `é:1`
+/// a tag.
+pub fn starts_key(word: &[u8]) -> bool {
+    matches!(word.first(), Some(b'a'..=b'z' | b'A'..=b'Z' | 0x80..))
+}

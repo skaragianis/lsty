@@ -25,7 +25,7 @@ pub use file::File;
 pub use filelink::FileLink;
 pub(crate) use filelink::clean;
 pub(crate) use line::{Eol, Stamp, is_wontdo};
-pub use line::{Kind, Line, Priority, TokenView};
+pub use line::{Kind, Line, Priority, TokenView, starts_key};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};
 pub(crate) use name::{holds_name, name_has_prefix, trim_name};
 pub(crate) use parse::{BOM, is_date};

@@ -7,7 +7,7 @@ use super::{
 use crate::{
     dates::Fuzzy,
     errs::{Error, Filter},
-    todotxt::{Kind, holds_name, sigil, trim_name},
+    todotxt::{Kind, holds_name, sigil, starts_key, trim_name},
 };
 
 const OPERATORS: [(&str, Op); 5] = [
@@ -205,7 +205,7 @@ fn quote_name(name: &[u8]) -> String {
 /// The key and value of an atom with exactly one colon and a key.
 fn tag_form(text: &str) -> Option<(&str, &str)> {
     let colon = text.find(':')?;
-    if colon == 0 || text.matches(':').count() != 1 {
+    if !starts_key(text.as_bytes()) || text.matches(':').count() != 1 {
         return None;
     }
     Some((text.get(..colon)?, text.get(colon + 1..)?))
