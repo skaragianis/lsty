@@ -402,12 +402,11 @@ impl Side {
         self.open(&rows);
         let said = self.model.message.text();
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
-        let said = Message::of(said.unwrap_or_default());
         let wrote = self.files();
         let unread = self.unread([&before.0, &wrote], &name);
         let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
-        let press = Press {
-            said,
+        let mut press = Press {
+            said: Message::of(self.model.message.text().unwrap_or_default()),
             was: &was,
             listed: &listed,
             closed,
@@ -420,9 +419,10 @@ impl Side {
             name: &name,
             files: unread.as_ref().map_or([&before.0, &wrote], |l| [l, l]),
         };
-        let (written, now) =
-            (self.named(&press, &before.0), shown(&self.model));
-        let seen = self.finished(&press, &before.0, &now);
+        let now = shown(&self.model);
+        self.name_finished(&mut press.said, &now, &name);
+        let written = self.named(&press, &before.0);
+        let seen = self.finished(&press, &before.0);
         self.told(&press, &now, runs);
         archived_as(&now, &press, &seen);
         let kept = || kept_lines(&before.0, &wrote, &seen, &written, !moves);
@@ -505,6 +505,26 @@ impl Side {
         rows.map(|r| line(r.place())).collect()
     }
 
+    /// Names each task of a move `said` finished by its id: one named by
+    /// its place is the id of its line `now`.
+    fn name_finished(&self, said: &mut Message, now: &Rows, name: &str) {
+        let files = self.files();
+        for c in &mut said.clauses {
+            let Kind::Finished(n) = &mut c.kind else {
+                continue;
+            };
+            // An id is not followed: its twins are what is counted.
+            if matches!(n, Name::Id(_)) {
+                continue;
+            }
+            let at = line_named(n, now, &files, name);
+            let line = line_at(&files, at).map(Line::parse);
+            if let Some(id) = line.as_ref().and_then(|l| l.tags().id) {
+                *n = Name::Id(String::from_utf8_lossy(id).into_owned());
+            }
+        }
+    }
+
     /// The lines of the done file that carry the `id:` of the tasks of a
     /// move finished: the copy an interrupted move left there, which
     /// finishing it writes over: the key wrote, and after, no more lines
@@ -514,31 +534,8 @@ impl Side {
         &self,
         press: &Press<'_>,
         before: &Files,
-        now: &Rows,
     ) -> Vec<(usize, usize)> {
-        let files = self.files();
-        // A task named by its place is the id of its line now; one named by
-        // its id is not followed: its twins are what is counted.
-        let id_of = |n: &Name| {
-            let at = line_named(n, now, &files, press.name);
-            let line = Line::parse(line_at(&files, at)?);
-            Some(String::from_utf8_lossy(line.tags().id?).into_owned())
-        };
-        let ids: Vec<String> = press
-            .said
-            .clauses
-            .iter()
-            .filter_map(|c| {
-                let Kind::Finished(n) = &c.kind else {
-                    return None;
-                };
-                if let Name::Id(id) = n {
-                    Some(id.clone())
-                } else {
-                    id_of(n)
-                }
-            })
-            .collect();
+        let ids = press.said.finished();
         let done = |files: &Files, id: &str| -> Vec<(usize, usize)> {
             let lines = files[1].split(|b| *b == b'\n').enumerate();
             lines
@@ -549,7 +546,7 @@ impl Side {
         let line =
             |at: &(usize, usize)| line_at(before, *at).unwrap_or_default();
         let (mut had, after) = (press.seen.to_vec(), self.files());
-        for id in &ids {
+        for id in ids {
             let seen = press.seen;
             let acted = seen.iter().filter(|at| has_id(line(at), id)).count();
             let (twins, was) = (done(&after, id), done(before, id));
@@ -1244,9 +1241,8 @@ fn unshown(
 /// The line of `files` that holds the task `id`, as the list names it:
 /// `found_by`, where an id that two lines of a file hold fails.
 fn with_id(files: &Files, id: &str, name: &str) -> Option<(usize, usize)> {
-    found_by(files, id).unwrap_or_else(|()| {
-        panic!("id:{id} is on two lines: {name}")
-    })
+    found_by(files, id)
+        .unwrap_or_else(|()| panic!("id:{id} is on two lines: {name}"))
 }
 
 /// The line of `files` that the task `id` is found by: the todo file's

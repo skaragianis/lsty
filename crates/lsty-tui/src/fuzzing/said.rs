@@ -678,6 +678,19 @@ impl Message {
         })
     }
 
+    /// The ids of the interrupted moves the message says it finished, once
+    /// each is named by its id (`Side::name_finished`).
+    pub(super) fn finished(&self) -> impl Iterator<Item = &str> {
+        let kinds = self.clauses.iter().map(|c| &c.kind);
+        kinds.filter_map(|k| {
+            if let Kind::Finished(Name::Id(id)) = k {
+                Some(id.as_str())
+            } else {
+                None
+            }
+        })
+    }
+
     /// The names of the tasks the clauses of a kind give.
     pub(super) fn named(&self, of: Of) -> impl Iterator<Item = &Name> {
         self.clauses.iter().flat_map(move |c| match (&c.kind, of) {
