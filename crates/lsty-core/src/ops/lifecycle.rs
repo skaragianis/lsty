@@ -8,7 +8,7 @@ use super::{
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Error, Msg, Name, Result, lossy},
+    errs::{Error, Id, Msg, Name, Result, lossy},
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, TokenView},
 };
@@ -60,7 +60,12 @@ pub(super) fn read_as_done(
     actor: &Actor,
     (id, line): (TaskId, &Line),
 ) -> Error {
-    let name = tx.name(id).typed(tx.given(id));
+    let mut name = tx.name(id).typed(tx.given(id));
+    // The refusal leaves the files as read: the id must find the task there.
+    let snap = tx.snapshot();
+    let found =
+        |k: &Id| snap.by_id(k.as_str()).is_ok_and(|t| t.task_id() == id);
+    name.id = name.id.filter(found);
     let steps = reopen_steps(actor, name, line).cli();
     would(tx, id, " would read as done", lossy(&steps))
 }
@@ -81,13 +86,15 @@ fn would(tx: &Tx, id: TaskId, said: &'static str, hint: String) -> Error {
 
 /// The `replace` then `reopen` that open the task `name`, whose line `line`
 /// would read as done, named as `actor` can run them: by its id when it has
-/// one; an agent, who names a task by id, gives one first, with the text
-/// to paste when no control character in it is drawn as another, else
-/// with the `--expect` that named it.
+/// one lsty may write and that finds it, else by its line; an agent, who
+/// names a task by id, gives one first to a line without one, with the
+/// text to paste when no control character in it is drawn as another,
+/// else with the `--expect` that named it. A line whose id lsty may not
+/// write keeps it through `lsty id`: only a person can reword it.
 pub(super) fn reopen_steps(actor: &Actor, name: Name, line: &Line) -> Msg {
     let name = match name.id.clone() {
         Some(id) => name.typed(format!("id:{id}")),
-        None if actor.is_human() => name,
+        None if actor.is_human() || line.tags().id.is_some() => name,
         None => {
             let text = line.text();
             let guard = str::from_utf8(&text)
