@@ -409,17 +409,28 @@ fn counts_say_their_lines(files: &Files) {
     // side: a reason its command gives that the line left holds, and the
     // state its command leaves (`x A`, or empty when a finish archived it)
     // where the line changed was not in it.
-    let count = |(runs, said), todo: [&[u8]; 2], seen| {
+    // An emptied line counts only up to the done lines the key wrote with
+    // its words (`archive`).
+    let count_in = |(runs, said), todo: [&[u8]; 2], seen, archive: &[u8]| {
         let mut press = press(&rows, seen);
         press.said = Message::of(said);
-        let [before, after] = todo.map(|t| [t.to_vec(), files[1].clone()]);
+        let [before, mut after] = todo.map(|t| [t.to_vec(), files[1].clone()]);
+        after[1].extend_from_slice(archive);
         let held = || tasks_held(&press, [&before, &after], Some(runs));
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
+    let count = |said, todo, seen| count_in(said, todo, seen, b"");
     let done = &[(0, 0), (1, 1)];
     let [x, blank] = [b"x A id:a\nB".as_slice(), b"\nB"].map(|t| [todo, t]);
     let said = (Command::Do, "1 task done; 1 task already done");
-    assert!(count(said, x, done) && count(said, blank, done));
+    let archive = b"\nx 2026-09-29 A id:a";
+    assert!(count(said, x, done) && count_in(said, blank, done, archive));
+    // A line blanked with nothing written to done.txt, or with another
+    // task's words written, is not done.
+    assert!(!count(said, blank, done));
+    assert!(!count_in(said, blank, done, b"\nx 2026-09-29 Z"));
+    let wontdo = b"\nx 2026-09-29 A id:a wontdo:true";
+    assert!(!count_in(said, blank, done, wontdo));
     let stop = (Command::Stop, "1 task stopped");
     assert!(
         !count(said, x, &[(0, 0), (0, 1)]) && !count(stop, blank, &[(0, 0)])
