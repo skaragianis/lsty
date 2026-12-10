@@ -238,24 +238,6 @@ impl Tx {
         Some(Line::parse_shared(&row.raw))
     }
 
-    /// Makes the line `to` the task `from` moved to. A task named by its id
-    /// is named so still; a place is not carried, it is the old one.
-    pub(super) fn derive(&mut self, to: LineRef, from: TaskId) {
-        let by_id = self
-            .snap
-            .task(from)
-            .and_then(|task| self.row(task))
-            .filter(|row| row.given.as_deref().is_some_and(is_id_ref))
-            .map(|row| (row.handle.clone(), row.given.clone()));
-        let row = &mut self.file_mut(to.source).rows_mut()[to.index];
-        row.origin = Some(from);
-        if let Some((handle, given)) = by_id
-            && row.handle.is_none()
-        {
-            (row.handle, row.given) = (handle, given);
-        }
-    }
-
     fn row(&self, task: &Task) -> Option<&Row> {
         self.file(task.source()).rows().get(task.nr().index())
     }
@@ -563,9 +545,4 @@ pub(super) fn stamped(
         .name(task, handle.to_owned())
         .then(": a text edit can't change a stamp");
     wrong_state(snap, task, task.state(), said, hint.to_owned())
-}
-
-/// Whether a reference as given names a task by its id.
-pub(super) fn is_id_ref(given: &str) -> bool {
-    given.starts_with("id:")
 }

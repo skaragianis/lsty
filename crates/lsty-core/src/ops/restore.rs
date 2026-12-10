@@ -92,7 +92,7 @@ pub(super) fn finish_restore(
     let (old, now) = (tx.line_ref(left)?, tx.line_ref(kept)?);
     if tx.primary.iter().any(|p| p.line == old) {
         tx.retarget(old, now);
-        tx.derive(now, left);
+        tx.file_mut(now.source).rows_mut()[now.index].origin = Some(left);
     }
     tx.blank(left);
     tx.say_interrupted(now)

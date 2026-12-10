@@ -188,7 +188,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         want_done: Some("x 2026-09-28 B id:k\nx 2026-09-01 Z\n"),
         msgs: &[
             "archived 1 task to done.txt",
-            "finished an interrupted move of done:1",
+            "finished an interrupted move of id:k",
         ],
         ..BASE
     },
@@ -594,7 +594,7 @@ const RESTORE_ROWS: &[Case] = &[
         refs: "id:k",
         want_todo: "Fix id:k\n",
         want_done: Some("\n"),
-        msgs: &["finished an interrupted move of k"],
+        msgs: &["finished an interrupted move of id:k"],
         op: Op::Restore(false),
         ..BASE
     },
@@ -997,7 +997,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         retry: ("", Some("x 2026-09-28 x Fix id:k\n")),
         msgs: &[
             "archived 1 task to done.txt",
-            "finished an interrupted move of done:1",
+            "finished an interrupted move of id:k",
         ],
         ..CRASH_BASE
     },
@@ -1068,7 +1068,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         ),
         msgs: &[
             "archived 2 tasks to done.txt",
-            "finished an interrupted move of done:1",
+            "finished an interrupted move of id:k",
         ],
         ..CRASH_BASE
     },
@@ -1094,7 +1094,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         msgs: &[
             "a done: A",
             "archived to done.txt as done:1",
-            "finished an interrupted move of a",
+            "finished an interrupted move of id:a",
         ],
         ..CRASH_BASE
     },
@@ -1124,7 +1124,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         msgs: &[
             "k done: (B) Fix",
             "archived to done.txt as done:1",
-            "finished an interrupted move of k",
+            "finished an interrupted move of id:k",
         ],
         ..CRASH_BASE
     },
@@ -1159,7 +1159,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         refs: "id:k",
         after: ("A\nFix id:k\n", Some(FIX_DONE)),
         retry: ("A\nFix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of k"],
+        msgs: &["finished an interrupted move of id:k"],
         ..CRASH_BASE
     },
     CrashRow {
@@ -1170,7 +1170,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         refs: "id:k",
         after: ("A\n(B) Fix id:k\n", Some("x 2026-09-28 (B) Fix id:k\n")),
         retry: ("A\n(B) Fix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of k"],
+        msgs: &["finished an interrupted move of id:k"],
         ..CRASH_BASE
     },
     CrashRow {
@@ -1181,7 +1181,7 @@ const CRASH_ROWS: &[CrashRow] = &[
         refs: "done:1",
         after: ("A\n(B) Fix id:k\n", Some("x 2026-09-28 (B) Fix id:k\n")),
         retry: ("A\n(B) Fix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of 2"],
+        msgs: &["finished an interrupted move of id:k"],
         ..CRASH_BASE
     },
     CrashRow {
@@ -1195,7 +1195,7 @@ const CRASH_ROWS: &[CrashRow] = &[
             Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
         ),
         retry: ("A\n(C) (B) Fix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of k"],
+        msgs: &["finished an interrupted move of id:k"],
         ..CRASH_BASE
     },
     CrashRow {
@@ -1209,7 +1209,7 @@ const CRASH_ROWS: &[CrashRow] = &[
             Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
         ),
         retry: ("A\n(C) (B) Fix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of 2"],
+        msgs: &["finished an interrupted move of id:k"],
         ..CRASH_BASE
     },
     CrashRow {
