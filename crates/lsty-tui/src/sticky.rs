@@ -270,9 +270,28 @@ impl Model {
     }
 
     /// The row that shows each line, found once for many lookups.
-    pub(crate) fn row_index(&self) -> BTreeMap<Place, usize> {
-        let rows = self.rows.iter().enumerate();
-        rows.map(|(i, row)| (row.place(), i)).collect()
+    pub(crate) fn row_index(&self) -> impl Fn(Place) -> Option<usize> + use<> {
+        let mut rows: [Vec<Option<usize>>; 2] = Default::default();
+        for (i, row) in self.rows.iter().enumerate() {
+            let at = row.place();
+            let [todo, done] = &mut rows;
+            let file = at.source.pick(todo, done);
+            let n = at.nr.index();
+            if file.len() <= n {
+                file.resize(n + 1, None);
+            }
+            if let Some(slot) = file.get_mut(n) {
+                *slot = Some(i);
+            }
+        }
+        move |at| {
+            let [todo, done] = &rows;
+            at.source
+                .pick(todo, done)
+                .get(at.nr.index())
+                .copied()
+                .flatten()
+        }
     }
 
     /// The place the cursor row is drawn at: for an archived task that is

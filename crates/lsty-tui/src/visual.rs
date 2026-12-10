@@ -130,10 +130,7 @@ impl Model {
     pub(crate) fn last_visual_shown(&self) -> Option<Vec<usize>> {
         let last = self.last_visual.as_ref()?;
         let row_of = self.row_index();
-        last.lines
-            .iter()
-            .map(|at| row_of.get(at).copied())
-            .collect()
+        last.lines.iter().map(|&at| row_of(at)).collect()
     }
 
     /// The rows of the ends of the last selection, when every one of its
@@ -304,10 +301,8 @@ impl Model {
         lines: impl IntoIterator<Item = Place>,
     ) -> Option<Vec<usize>> {
         let row_of = self.row_index();
-        let shown: Vec<usize> = lines
-            .into_iter()
-            .filter_map(|at| row_of.get(&at).copied())
-            .collect();
+        let shown: Vec<usize> =
+            lines.into_iter().filter_map(&row_of).collect();
         run_ends(&shown).map(|_| shown)
     }
 

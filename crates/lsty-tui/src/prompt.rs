@@ -512,7 +512,7 @@ impl Model {
         ) = (row_of, &mut self.line)
         {
             prompt.hidden =
-                prompt.places.iter().any(|at| !row_of.contains_key(at));
+                prompt.places.iter().any(|&at| row_of(at).is_none());
         }
         let Some(comp) = self.line.as_ref().and_then(|l| l.comp.as_ref())
         else {
