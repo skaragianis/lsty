@@ -676,11 +676,14 @@ impl Model {
     }
 
     /// Lists the rows and the panels again, with the cursor on the first
-    /// row at or after `place` and `offset` rows below the top.
+    /// row at or after `place` and `offset` rows below the top, among the
+    /// pinned rows if it was (see `keeping_span`).
     pub(crate) fn rebuild_at(&mut self, place: Option<Place>, offset: View) {
-        self.rebuild_rows();
-        self.rebuild_panels();
-        self.follow(place, offset);
+        self.keeping_span(|m| {
+            m.rebuild_rows();
+            m.rebuild_panels();
+            m.follow(place, offset);
+        });
     }
 
     /// Lists the rows and the panels again after a filter changed. The

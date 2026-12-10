@@ -397,6 +397,19 @@ fn check_restored_outlasts_its_seconds() {
     settled(&mut model, "<C-w>5x");
     settled(&mut model, "x");
     assert_eq!(rows_of(&model), ["A", "x 2026-09-28 x Fix*"]);
+    // A row the seconds take from under the cursor, between them in the
+    // view, leaves it among them where it lands.
+    let dir = workdir("X Gap\nA\n");
+    fs::write(dir.path().join("done.txt"), RESTORED).unwrap();
+    let mut model = model_of(dir.path(), config(&hidden));
+    keys(&mut model, ":restore done:1 done:3<CR>:sort alpha<CR>/-zz<CR>j");
+    let step = keys(&mut model, "a zz<CR>");
+    model.update(expiry(&step).unwrap_or_else(|| panic!("no timer")));
+    keys(&mut model, "zz");
+    assert_eq!(
+        rows_of(&model),
+        ["A", "x 2026-09-28 x Fix*", "x 2026-09-28 x Pay*"]
+    );
 }
 
 // 34a.16, 34a.17: sticky until the next key, or the end of what it starts.
@@ -600,7 +613,7 @@ fn escape_releases_the_row_held() {
     let mut model = model_of(dir.path(), config(&hidden));
     press(&mut model, "x");
     assert_eq!(rows_of(&model), ["x 2026-09-29 A*", "B", "C"]);
-    keys(&mut model, "<Esc>");
+    keys(&mut model, "zz");
     assert_eq!(rows_of(&model), ["B", "C"]);
 }
 
