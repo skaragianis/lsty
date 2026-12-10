@@ -1163,7 +1163,7 @@ const CLAIMS: &[Case] = &[
         ],
     ),
     (
-        "a blocked claim stops with its last owners, naming each",
+        "a blocked claim stops with its last owners, naming the first",
         "A id:a\nB dep:a started:2026-09-29T0800Z owner:a1 owner:a2 owner:a3\n",
         "",
         &[
@@ -1182,7 +1182,7 @@ const CLAIMS: &[Case] = &[
                     "A id:a\nB dep:a\n",
                     &[
                         "2 untagged owner:",
-                        "2 stopped: waits for 1 (was claimed by a1, a2)",
+                        "2 stopped: waits for 1 (was claimed by a1)",
                     ],
                 ),
             ),

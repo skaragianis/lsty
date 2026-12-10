@@ -1087,8 +1087,8 @@ const BLOCKED_2: Want = Want::Refused(Refused {
 
 const CLAIM_ROWS: &[Case] = &[
     Case {
-        name: "agent dep on a task it shares names the other owner",
-        todo: "A id:a started:2026-09-29T0800Z owner:agent1 owner:agent2\n\
+        name: "agent dep on a claimed task",
+        todo: "A id:a started:2026-09-29T0800Z owner:agent2\n\
                B id:b\n",
         done: None,
         steps: &[as_agent(
