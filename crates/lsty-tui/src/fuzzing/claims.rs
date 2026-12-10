@@ -465,23 +465,36 @@ impl Counted {
     /// again, each part as the key said it ([`Kind::key`] turns an undo's):
     /// each count; each clause, in order, but when the key counted what it
     /// did, the tasks it names by their lines, which count as many and say
-    /// each task left in the state the key's count did; a redo's notes, and
-    /// of an undo's only `now yours` (`claims_held`).
+    /// each task left in the state the key's count did; and its notes
+    /// ([`Self::notes_retell`]).
     fn retells(&self, step: &Self, redo: bool) -> bool {
         let counted = step.tasks > 0;
         let lines = usize::from(counted) * self.lines;
         let tasks = self.tasks + lines == step.tasks;
         let left = self.leaves(step);
         let unnamed = |h: &&Head| !counted || h.task.is_none();
-        let [heads, notes] = &self.heads;
-        let said = heads.iter().filter(unnamed);
+        let said = self.heads[0].iter().filter(unnamed);
         let said = said.eq(step.heads[0].iter().filter(unnamed));
-        let notes = if redo {
-            *notes == step.heads[1]
-        } else {
-            notes.iter().all(|h| h.kind == Kind::Yours)
-        };
+        let notes = self.notes_retell(step, redo.then_some(lines));
         self.wrote == step.wrote && tasks && left && said && notes
+    }
+
+    /// Whether the notes of an undo or a redo (with the tasks it names by
+    /// their lines when `step` counted, `named`) say those of `step` again:
+    /// a redo's are the step's, but that of a counted key it may say where
+    /// it archived each task it names by its line, which the count did not;
+    /// of an undo's only `now yours` (`claims_held`).
+    fn notes_retell(&self, step: &Self, named: Option<usize>) -> bool {
+        let notes = &self.heads[1];
+        let Some(lines) = named else {
+            return notes.iter().all(|h| h.kind == Kind::Yours);
+        };
+        let archived = |h: &&Head| {
+            step.tasks > 0 && matches!(h.kind, Kind::Names(Of::ArchivedTo, _))
+        };
+        let told = notes.iter().filter(|h| !archived(h));
+        let wheres = notes.len() - told.clone().count();
+        told.eq(step.heads[1].iter()) && wheres <= lines
     }
 }
 
