@@ -107,7 +107,7 @@ fn move_back(
     let (line, suffix) = unfinished(tx, env, id, opts)?;
     let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
     let at = tx.written_name(line_ref)?;
-    let said = tx.name(id).then(" reopened as ").and(at);
-    tx.did(Msg::back_to(said, suffix));
+    let said = tx.name(id).then(" reopened as ").and(at.clone());
+    tx.did(Msg::back_to(at, said, suffix));
     Ok(())
 }

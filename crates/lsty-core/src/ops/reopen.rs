@@ -73,7 +73,8 @@ fn reopen_task(
     }
     let (open, back) = unfinished(tx, env, id, opts)?;
     tx.set(id, open.raw(), Path::Action);
-    tx.did(Msg::back_to(name.clone().then(" reopened"), back));
+    let reopened = name.clone().then(" reopened");
+    tx.did(Msg::back_to(name.clone(), reopened, back));
     if rec {
         tx.note(name.then(" has rec:; its next occurrence stays in the list"));
     }

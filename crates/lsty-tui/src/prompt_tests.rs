@@ -696,6 +696,12 @@ const COUNTED: &[Counted] = &[
         "jxu<C-r>u",
         "undid: 2 reopened",
     ),
+    // A paste stops a line the file held unclaimed: it names no holder.
+    (
+        "A id:a\nB dep:a started:2026-09-29T0800Z owner:agent2\nC\n",
+        "jddpu<C-r>",
+        "redid: moved 1 task; 3 stopped: waits for 1",
+    ),
     // A redo of a move, a delete or a count says the claim by the row the
     // task is on now; an undo of them says none.
     (

@@ -131,7 +131,8 @@ where
         tx.check_ids()?;
         tx.check_stamps(&env.actor)?;
         tx.check_cycles(env, rules)?;
-        tx.stop_blocked(env);
+        let stops = tx.stop_blocked(env);
+        tx.say_claims(&env.actor, stops);
     }
     Ok(())
 }

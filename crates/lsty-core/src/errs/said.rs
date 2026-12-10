@@ -242,6 +242,8 @@ pub enum Note {
     Stopped(Msg),
     /// A task was reopened.
     BackTo {
+        /// The task, where it stands now.
+        name: Name,
         /// What the message says before whose claim it is back to.
         reopened: Msg,
         /// Whose claim it is back to.
@@ -267,9 +269,12 @@ impl Note {
             | Self::IdGiven { name, .. }
             | Self::FinishedMove { at: name }
             | Self::Archived { at: name, .. } => vec![name],
-            Self::BackTo { reopened: said, .. } | Self::Stopped(said) => {
-                said.names_mut()
+            Self::BackTo { name, reopened, .. } => {
+                let mut names = reopened.names_mut();
+                names.push(name);
+                names
             }
+            Self::Stopped(said) => said.names_mut(),
         }
     }
 
@@ -318,7 +323,7 @@ impl Note {
             Self::IdGiven { name, id } => {
                 name.clone().then(format!(" is id:{id}"))
             }
-            Self::BackTo { reopened, back } => reopened.clone().then(back),
+            Self::BackTo { reopened, back, .. } => reopened.clone().then(back),
             Self::Stopped(said) => said.clone(),
             Self::Archived { at, .. } => {
                 self.unmoved().then(" as ").and(at.clone())
@@ -480,29 +485,30 @@ impl Msg {
         Self::of(Note::Stopped(said))
     }
 
-    /// Says that `reopened` task is back to a claim, as `back` says; with
-    /// no `back` it says no more than `reopened`.
-    pub fn back_to(reopened: Self, back: Vec<u8>) -> Self {
+    /// Says that the task `name`, `reopened`, is back to a claim, as
+    /// `back` says; with no `back` it says no more than `reopened`.
+    pub fn back_to(name: Name, reopened: Self, back: Vec<u8>) -> Self {
         if back.is_empty() {
             reopened
         } else {
-            Self::of(Note::BackTo { reopened, back })
+            Self::of(Note::BackTo {
+                name,
+                reopened,
+                back,
+            })
         }
     }
 
-    /// What a reopen says of the task `name`, without whose claim it is
-    /// back to, when this says that.
-    pub fn unback(&self, name: &Name) -> Option<Self> {
-        let Some(Note::BackTo { reopened, .. }) = self.note() else {
-            return None;
-        };
-        let parts = reopened.parts_ref();
-        let last = parts.iter().rev().find_map(|part| match part {
-            Part::Name(n) => Some(n),
-            Part::Text(_) | Part::Lsty => None,
-        });
-        (last.is_some_and(|n| n.row.is_some() && n.row == name.row))
-            .then(|| reopened.clone())
+    /// The task a note of a claim, or of whose claim a reopened task is
+    /// back to, is about.
+    pub fn claimed(&self) -> Option<&Name> {
+        if let Some(Note::Claim { name, .. } | Note::BackTo { name, .. }) =
+            self.note()
+        {
+            Some(name)
+        } else {
+            None
+        }
     }
 
     /// Says what a move says the other way, as when it is undone or done
