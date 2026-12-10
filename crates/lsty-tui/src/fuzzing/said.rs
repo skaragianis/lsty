@@ -347,6 +347,9 @@ pub(super) enum Kind {
     /// Words that say nothing of the lines: see [`Words::told`] and
     /// [`Words::told_of`].
     Told,
+    /// `sort takes no selected tasks`: a command refused a selection, which
+    /// is still on.
+    Unselectable,
     /// A dependent a paste did not put back (`dep:b not restored`, `a
     /// dependent of b is gone`), by the id it waited for:
     /// [`Words::unrestored`].
@@ -359,11 +362,13 @@ pub(super) enum Kind {
 impl Kind {
     /// A clause that starts with a word.
     fn unnamed(words: &Words<'_>) -> Option<Self> {
-        if let Some(id) = words.unrestored() {
-            return Some(Self::Unrestored(id.to_owned()));
-        }
-        if words.told() {
-            return Some(Self::Told);
+        let nameless =
+            words.unrestored().map(|id| Self::Unrestored(id.into()));
+        let nameless = nameless
+            .or_else(|| words.told().then_some(Self::Told))
+            .or_else(|| words.unselectable().then_some(Self::Unselectable));
+        if nameless.is_some() {
+            return nameless;
         }
         let text = words.text;
         let after = |w: &str| text.strip_prefix(w);
@@ -443,6 +448,7 @@ impl Kind {
         match self {
             Self::Left => Said::Left,
             Self::Told
+            | Self::Unselectable
             | Self::Twins(_)
             | Self::Cycle(_)
             | Self::Blocked(_)

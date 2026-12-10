@@ -36,6 +36,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         seen,
         aim: None,
         colon: false,
+        ranged: false,
         selected: false,
         today: Date::parse("2026-09-30").unwrap(),
         name: "",
@@ -295,7 +296,8 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
 
 /// A refusal on a done task names the one the key acts on, as the list
 /// showed it before the key, even when another writer has since taken it
-/// from the files, and not another done row.
+/// from the files, and not another done row. A command refuses a selection
+/// only while one is on.
 fn a_refusal_names_a_done_task_the_list_showed() {
     let rows = HashMap::new();
     let mut side = Side::new(b"x D\nx E", 0);
@@ -325,6 +327,16 @@ fn a_refusal_names_a_done_task_the_list_showed() {
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     assert!(closed(shown) && !closed(Some("2".to_owned())) && !closed(None));
+    // The refusal is of the range the `:` line ran with, a recalled one
+    // with no selection on too.
+    let refused = |ranged, selected| {
+        let mut press = press(&rows, &[]);
+        press.said = Message::of("sort takes no selected tasks");
+        (press.ranged, press.selected) = (ranged, selected);
+        let held = || echoes_held(&press, &rows);
+        catch_unwind(AssertUnwindSafe(held)).is_ok()
+    };
+    assert!(refused(true, false) && !refused(false, true));
 }
 
 /// A press says only what it did: of the rows it names, of the copies of a

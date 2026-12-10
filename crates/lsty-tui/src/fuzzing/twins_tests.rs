@@ -153,6 +153,7 @@ fn passes(
             seen,
             aim: None,
             colon: false,
+            ranged: false,
             selected: false,
             today: Date::parse("2026-09-30").unwrap(),
             name: said,
