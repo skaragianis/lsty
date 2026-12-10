@@ -262,7 +262,7 @@ pub(crate) const MATRIX: &[Row] = &[
         changes: false,
     },
     Row {
-        command: "reopen",
+        command: "reopen, restore",
         agent_ref: "id:, or done:NR + --expect",
         retry: Retry {
             kind: RetryKind::NoOp,
@@ -272,7 +272,11 @@ pub(crate) const MATRIX: &[Row] = &[
         },
         checks: &[WARN],
         files: TODO_AND_DONE,
-        effects: &["removes ended:", "--takeover claims the task"],
+        effects: &[
+            "removes ended:",
+            "the line is blanked in the done file and added to the todo file",
+            "--takeover claims the task",
+        ],
         renumbers: false,
         changes: false,
     },

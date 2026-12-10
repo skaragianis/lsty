@@ -97,7 +97,14 @@ const CASES: &[Row] = &[
         ],
     ),
     ("wontdo", &[&["wontdo", "1", "--archive"]]),
-    ("reopen", &[&["reopen", "1"], &["reopen", "done:1"]]),
+    (
+        "reopen, restore",
+        &[
+            &["reopen", "1"],
+            &["reopen", "done:1"],
+            &["restore", "done:1"],
+        ],
+    ),
     (
         "dep, undep",
         &[&["dep", "1", "on", "3"], &["undep", "4", "on", "2"]],
@@ -132,7 +139,7 @@ const DONE_FIRST: &str = "x 2026-09-28 Gone id:dd\n\
 /// The list a row runs on: most use the common one.
 fn content_of(command: &str) -> &'static str {
     match command {
-        "reopen" | "archive" | "report" => DONE_FIRST,
+        "reopen, restore" | "archive" | "report" => DONE_FIRST,
         "do" | "wontdo" => RECURRING_FIRST,
         _ => FIXTURE,
     }
@@ -179,7 +186,7 @@ fn the_matrix_has_a_row_for_each_command() {
             "del REF TERM",
             "do",
             "wontdo",
-            "reopen",
+            "reopen, restore",
             "dep, undep",
             "start",
             "stop",
