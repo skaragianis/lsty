@@ -316,6 +316,9 @@ pub(super) enum Kind {
     /// `1 → 2 → 1 would be a dependency cycle`: the tasks of the path, the
     /// first again at the end.
     Cycle(Vec<Name>),
+    /// `2 → 1 → 2 is now a dependency cycle`: a loop the key brought in,
+    /// the tasks of its path.
+    Loop(Vec<Name>),
     /// `is blocked by` and the words after it: `1 (A), 3 (C)` and what
     /// follows them.
     Blocked(String),
@@ -463,6 +466,7 @@ impl Kind {
             | Self::Count(..)
             | Self::Closed(_)
             | Self::Unrestored(_)
+            | Self::Loop(_)
             | Self::Edited(_) => Said::Changed,
         }
     }
@@ -491,7 +495,10 @@ impl Kind {
     /// which only the note after says.
     pub(super) fn key(&self, undo: bool) -> Self {
         let mut key = self.clone();
-        if let Self::Names(_, names) | Self::Waits(names, _) = &mut key {
+        if let Self::Names(_, names)
+        | Self::Waits(names, _)
+        | Self::Loop(names) = &mut key
+        {
             names.clear();
         } else if let Self::Moved(m) = &mut key {
             (m.from, m.to) = (Name::Row(0), Name::Row(0));
@@ -534,11 +541,19 @@ impl Kind {
         &[]
     }
 
-    /// The path of a refusal that a `dep:` would close a cycle.
+    /// The path of a refusal that a `dep:` would close a cycle, or of a
+    /// loop the key brought in.
     fn cycle(name: &Name, rest: &str) -> Option<Self> {
-        let rest = rest.strip_suffix(" would be a dependency cycle")?;
+        let (rest, kind): (_, fn(_) -> _) = match rest
+            .strip_suffix(" would be a dependency cycle")
+        {
+            Some(rest) => (rest, Self::Cycle),
+            None => {
+                (rest.strip_suffix(" is now a dependency cycle")?, Self::Loop)
+            }
+        };
         let path = rest.strip_prefix(" → ")?.split(" → ").map(Name::first);
-        Some(Self::Cycle(iter::once(name.clone()).chain(path).collect()))
+        Some(kind(iter::once(name.clone()).chain(path).collect()))
     }
 
     /// Whether the clause names its task by the row it had before the key.

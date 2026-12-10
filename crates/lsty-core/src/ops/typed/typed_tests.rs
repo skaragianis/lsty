@@ -182,12 +182,21 @@ const ROWS: &[Row] = &[
         Ok(&["1 already has due:2026-10-01; the first one counts"]),
     ),
     (
-        "cycle",
-        "A id:a dep:b\nB id:b\n",
+        "cycle: of loops as short, one of open tasks",
+        "A id:a dep:d dep:c\nx 2026-12-01 D id:d dep:b\nC id:c dep:b\nB id:b\n",
+        4,
+        "B id:b dep:a",
+        "A id:a dep:d dep:c\nx 2026-12-01 D id:d dep:b\nC id:c dep:b\n\
+         B id:b dep:a\n",
+        Ok(&["4 → 1 → 3 → 4 is now a dependency cycle"]),
+    ),
+    (
+        "cycle through a done task",
+        "x 2026-09-28 A id:a dep:b\nB id:b\n",
         2,
         "B id:b dep:a",
-        "A id:a dep:b\nB id:b dep:a\n",
-        Ok(&["2 is now part of a dependency cycle"]),
+        "x 2026-09-28 A id:a dep:b\nB id:b dep:a\n",
+        Ok(&["2 → 1 → 2 is now a dependency cycle"]),
     ),
     (
         "nothing left",

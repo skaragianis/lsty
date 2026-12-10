@@ -273,12 +273,12 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "dep that closes a loop",
-        todo: "A id:a dep:b\nB id:b\n",
+        name: "dep that closes a loop says the shortest",
+        todo: "A id:a dep:c dep:b\nC id:c dep:d\nD id:d dep:b\nB id:b\n",
         done: None,
         steps: &[step(
-            Call::Dep("2", "1", None),
-            cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+            Call::Dep("4", "1", None),
+            cycle("4 → 1 → 4 would be a dependency cycle", &[4, 1, 4]),
         )],
     },
     Case {
@@ -324,15 +324,20 @@ const DEP_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "a done task never waits for itself",
+        name: "a done task never waits for itself, nor closes a loop",
         todo: "x 2026-09-28 H id:h dep:b\nB id:b\n",
-        done: None,
+        done: Some("x 2026-09-28 D id:d dep:b\n"),
         steps: &[
             step(
                 Call::Dep("1", "1", None),
                 cycle("1 → 1 would be a dependency cycle", &[1, 1]),
             ),
             step(Call::Tag("1", "dep:h"), refused(Code::Cycle)),
+            step(
+                Call::Dep("2", "1", None),
+                cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+            ),
+            step(Call::Tag("2", "dep:d"), refused(Code::Cycle)),
         ],
     },
     Case {
@@ -446,6 +451,21 @@ const DEP_ROWS: &[Case] = &[
         steps: &[step(
             Call::Add("B id:b dep:a", None),
             cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+        )],
+    },
+    Case {
+        name: "an id a dep: named already brings in a loop: it is said",
+        todo: "A dep:b\nB id:b dep:parser\n",
+        done: None,
+        steps: &[step(
+            Call::Replace("1", "A dep:b id:parser"),
+            said_ok(
+                "A dep:b id:parser\nB id:b dep:parser\n",
+                &[
+                    "1 A dep:b id:parser",
+                    "2 → 1 → 2 is now a dependency cycle",
+                ],
+            ),
         )],
     },
     Case {
@@ -666,14 +686,18 @@ const DEL_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "del keeps dependents when the id survives",
-        todo: "A id:a\nA2 id:a\nB dep:a\n",
+        name: "del keeps dependents when the id survives, and says a loop \
+               its move to a done twin closes",
+        todo: "A id:a\nx 2026-09-28 A2 id:a dep:b\nB dep:a id:b\n",
         done: None,
         steps: &[step(
             Call::Del("1", PLAIN),
             Want::Done(Done {
-                file: "\nA2 id:a\nB dep:a\n",
-                msgs: Some(&["1 deleted"]),
+                file: "\nx 2026-09-28 A2 id:a dep:b\nB dep:a id:b\n",
+                msgs: Some(&[
+                    "1 deleted",
+                    "3 → 2 → 3 is now a dependency cycle",
+                ]),
                 changed: Some(&[]),
                 ..DONE
             }),

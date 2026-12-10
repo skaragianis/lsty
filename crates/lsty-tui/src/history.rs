@@ -259,6 +259,12 @@ impl Model {
         for heard in &mut said {
             turn(&mut heard.msg, &step.rec, &record, files);
         }
+        // A loop is said as this write finds it, not as the step did.
+        let looped = outcome
+            .said()
+            .iter()
+            .filter(|m| matches!(m.note(), Some(errs::Note::Looped(_))));
+        let looped: Vec<Msg> = looped.cloned().collect();
         let snap = outcome.into_after();
         // An undo says a claim as the lines it put back hold it; a redo says
         // again what the write said: its lines are the same.
@@ -268,6 +274,7 @@ impl Model {
                 Way::Undo => ops::claim_after(&h.msg, &snap),
                 Way::Redo => h.msg.clone(),
             })
+            .chain(looped)
             .collect();
         let wrote = Wrote {
             record: &record,

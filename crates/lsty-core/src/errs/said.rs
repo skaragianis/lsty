@@ -248,6 +248,9 @@ pub enum Note {
     },
     /// A task was stopped for waiting on another.
     Stopped(Msg),
+    /// A write brought in a loop of open tasks: an undo or redo says it
+    /// as its own write finds it.
+    Looped(Msg),
     /// A task was reopened.
     BackTo {
         /// The task, where it stands now.
@@ -282,7 +285,7 @@ impl Note {
                 names.push(name);
                 names
             }
-            Self::Stopped(said) => said.names_mut(),
+            Self::Stopped(said) | Self::Looped(said) => said.names_mut(),
         }
     }
 
@@ -332,7 +335,7 @@ impl Note {
                 name.clone().then(format!(" is id:{id}"))
             }
             Self::BackTo { reopened, back, .. } => reopened.clone().then(back),
-            Self::Stopped(said) => said.clone(),
+            Self::Stopped(said) | Self::Looped(said) => said.clone(),
             Self::Archived { at, .. } => {
                 self.unmoved().then(" as ").and(at.clone())
             }
@@ -491,6 +494,11 @@ impl Msg {
     /// Says that a task was stopped, as `said` says.
     pub fn stopped(said: Self) -> Self {
         Self::of(Note::Stopped(said))
+    }
+
+    /// Says that a write brought in a loop, as `said` says.
+    pub fn looped(said: Self) -> Self {
+        Self::of(Note::Looped(said))
     }
 
     /// Says that the task `name`, `reopened`, is back to a claim, as

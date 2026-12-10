@@ -430,7 +430,7 @@ fn a_dependency_cycle_in_pasted_text_is_warned_about() {
     assert_eq!(dir.todo(), "A id:a dep:b\nB id:b dep:a\n");
     assert_eq!(
         messages(&out),
-        ["moved 1 task", "2 is now part of a dependency cycle"]
+        ["moved 1 task", "2 → 1 → 2 is now a dependency cycle"]
     );
     let Some(name) = out.said()[1].first_name() else {
         panic!("{:?}", out.said());

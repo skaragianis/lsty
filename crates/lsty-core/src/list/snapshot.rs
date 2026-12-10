@@ -96,6 +96,7 @@ pub struct Task {
     pub(super) state: State,
     pub(super) claim: Claim,
     pub(super) blockers: Vec<TaskId>,
+    pub(super) waits: Vec<TaskId>,
     pub(super) dangling: Vec<Range<usize>>,
     pub(super) cycle: bool,
     pub(super) later: bool,
@@ -193,6 +194,12 @@ impl Task {
     /// tokens. Empty for a done task.
     pub fn blockers(&self) -> &[TaskId] {
         &self.blockers
+    }
+
+    /// The prerequisites, open or done, in the order of the `dep:`
+    /// tokens.
+    pub(crate) fn waits(&self) -> &[TaskId] {
+        &self.waits
     }
 
     /// Part of a dependency cycle.

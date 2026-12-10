@@ -1,63 +1,140 @@
 //! The cycle check of the rule layer: a `dep:` that puts its task on a
-//! dependency cycle is refused, or under `Rules::WarnCycles` said as a
-//! warning.
+//! loop of tasks, open or done, is refused; a loop a write brings in all
+//! the same (typing kept, a reopen, an undo, an id moved) is said.
 
 use super::{
     env::Env,
-    run::Rules,
     staged::{LineRef, Row},
     tx::Tx,
 };
 use crate::{
-    errs::{Code, Error, Field, Id, Msg, Name, Ref, Result, Source},
-    list::{Snapshot, Task, TaskId},
+    errs::{Code, Error, Field, Id, Msg, Name, Ref, Result},
+    list::{Links, Snapshot, Task, TaskId},
     todotxt::Line,
 };
 
-/// A staged line that gained `dep:` tokens, and the ids they name.
-struct DepRow {
-    at: LineRef,
-    added: Vec<Vec<u8>>,
-}
-
 impl Tx {
-    /// Refuses every new `dep:` that closes a loop, or warns about it
-    /// when the caller asked for that.
-    pub(super) fn check_cycles(
-        &mut self,
-        env: &Env<'_>,
-        rules: Rules,
-    ) -> Result<()> {
-        let rows = self.dep_rows();
-        if rows.is_empty() {
-            return Ok(());
-        }
+    /// Refuses every new `dep:` that closes a loop.
+    pub(super) fn check_cycles(&mut self, env: &Env<'_>) -> Result<()> {
         let after = self.snapshot_after(env);
-        for row in &rows {
-            let Some(path) = self.loop_of(&after, row) else {
-                continue;
-            };
-            if rules != Rules::WarnCycles {
-                return Err(self.cycle_error(&after, &path));
-            }
-            let name = self.row_name(row.at);
-            self.say(name.then(" is now part of a dependency cycle"));
+        match self.dep_loop(&after) {
+            Some(path) => Err(self.cycle_error(&after, &path)),
+            None => Ok(()),
         }
-        Ok(())
     }
 
-    fn dep_rows(&self) -> Vec<DepRow> {
-        [Source::Todo, Source::Done]
-            .into_iter()
-            .flat_map(|source| {
-                let rows = self.file(source).rows().iter().enumerate();
-                rows.map(move |(index, row)| DepRow {
-                    at: LineRef { source, index },
-                    added: new_deps(row),
-                })
+    /// Says each loop the write brings in, once per new link: from each
+    /// task to one it now is blocked by and was not (a `dep:` typed, a
+    /// reopen, an undo), around open tasks; else, to one it now waits for
+    /// and did not (a `dep:` on a done task, an id that moved to its twin),
+    /// around tasks open or done. Each is the shortest such loop; a loop
+    /// already said is not said again.
+    pub(super) fn say_cycles_back(&mut self, env: &Env<'_>) {
+        let after = self.snapshot_after(env);
+        // Only a task that waits can lead a new link.
+        let tasks = after.tasks().iter().filter(|t| !t.waits().is_empty());
+        let mut loops: Vec<_> = tasks
+            .flat_map(|t| {
+                let read = self.read_as(t);
+                let back = |&p: &TaskId| self.new_loop(&after, (t, read), p);
+                t.waits().iter().filter_map(back).collect::<Vec<_>>()
             })
-            .filter(|row| !row.added.is_empty())
+            .collect();
+        // The task the write changed leads its loop.
+        let row = |t: TaskId| after.task(t).and_then(|t| self.row_of(t));
+        loops.sort_by_key(|path| !row(path[0]).is_some_and(Row::changed));
+        let mut said: Vec<&[TaskId]> = Vec::new();
+        for path in &loops {
+            let same = |p: &&[TaskId]| {
+                path.windows(2).all(|l| p.windows(2).any(|w| w == l))
+            };
+            if said.iter().any(same) {
+                continue;
+            }
+            let tasks = path.iter().filter_map(|&t| after.task(t));
+            let around = arrows(tasks.map(|t| self.name_written(&after, t)));
+            self.say(Msg::looped(around.then(" is now a dependency cycle")));
+            said.push(path);
+        }
+    }
+
+    /// The loop back to `task` through its link to `pre`, when the link is
+    /// new: one of open tasks when `pre` is a new blocker, else one through
+    /// tasks open or done when it is a new wait. `read` is the task as the
+    /// write read it.
+    fn new_loop(
+        &self,
+        after: &Snapshot,
+        (task, read): (&Task, Option<&Task>),
+        pre: TaskId,
+    ) -> Option<Vec<TaskId>> {
+        let new = |links: Links| !self.was_link(after, (read, pre), links);
+        let walk = |links: Links| {
+            after.loop_through(task.task_id(), [pre].into_iter(), links)
+        };
+        let blocker = task.blockers().contains(&pre) && new(Task::blockers);
+        let open = blocker.then(|| walk(Task::blockers)).flatten();
+        open.or_else(|| new(Task::waits).then(|| walk(Task::waits))?)
+    }
+
+    /// Whether `read`, the task as the write read it, had of its `links`
+    /// the one read as the task `pre` of the list the write leaves.
+    fn was_link(
+        &self,
+        after: &Snapshot,
+        (read, pre): (Option<&Task>, TaskId),
+        links: Links,
+    ) -> bool {
+        let pre = after.task(pre).and_then(|p| self.row_of(p)?.was());
+        read.zip(pre).is_some_and(|(t, p)| links(t).contains(&p))
+    }
+
+    /// The task `task` of the list the write leaves, as the write read it.
+    fn read_as(&self, task: &Task) -> Option<&Task> {
+        self.snap.task(self.row_of(task)?.was()?)
+    }
+
+    /// The row of the task `task` of the list the write leaves.
+    fn row_of(&self, task: &Task) -> Option<&Row> {
+        let file = self.file(task.source());
+        let index = file.order().get(task.nr().index());
+        index.and_then(|&i| file.rows().get(i))
+    }
+
+    /// The ids of the `dep:` tokens the row gained over the task it was
+    /// read as, in place or moved here.
+    pub(super) fn new_deps(&self, row: &Row) -> Vec<Vec<u8>> {
+        if !row.edited() {
+            return Vec::new();
+        }
+        let was = row.was().and_then(|t| self.line(t));
+        let have = was.map_or_default(|l| l.tags().deps);
+        let now = Line::parse_shared(&row.raw);
+        now.tags()
+            .deps
+            .into_iter()
+            .filter(|id| !have.contains(id))
+            .map(<[u8]>::to_vec)
             .collect()
+    }
+
+    /// The first loop a new `dep:` closes: the row's task, then the tasks
+    /// around back to it, open or done.
+    fn dep_loop(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
+        self.edited_rows().find_map(|(at, row)| {
+            let added = self.new_deps(row);
+            if added.is_empty() {
+                return None;
+            }
+            let id = *self.tasks_after(after, [at]).first()?;
+            let task = after.task(id)?;
+            let named = |&p: &TaskId| {
+                let p = after.task(p).and_then(|p| after.id_of(p));
+                p.is_some_and(|n| added.iter().any(|a| a == n))
+            };
+            let pres = task.waits().iter().copied().filter(named);
+            after.loop_through(id, pres, Task::waits)
+        })
     }
 
     /// The refusal, with the numbers the lines will have; each task is
@@ -69,13 +146,9 @@ impl Tx {
         path: &[TaskId],
     ) -> Error {
         let tasks = path.iter().filter_map(|id| after.task(*id));
-        let (mut said, mut refs) = (Msg::default(), Vec::new());
-        for (i, task) in tasks.enumerate() {
-            let (name, r) = self.name_read(after, task);
-            refs.push(r);
-            said = if i == 0 { said } else { said.then(" → ") };
-            said = said.and(name);
-        }
+        let (names, refs): (Vec<_>, Vec<_>) =
+            tasks.map(|task| self.name_read(after, task)).unzip();
+        let said = arrows(names.into_iter());
         let mut err = Error::named(
             Code::Cycle,
             said.then(" would be a dependency cycle"),
@@ -89,7 +162,7 @@ impl Tx {
     /// The task as a message names it: by its number and `id:` in the list
     /// the write leaves.
     pub(super) fn name_after(&self, after: &Snapshot, task: &Task) -> Name {
-        self.name_written(after, task).typed(task.nr().to_string())
+        self.name_written(after, task).typed(task.handle())
     }
 
     /// The task as a refusal names it and refers to it: by its number in
@@ -118,44 +191,11 @@ impl Tx {
         }
         Name::new(typed, after.id_of(task), source, None)
     }
-
-    /// The loop through the row's task that one of its new `dep:`
-    /// tokens closes: the task, then the tasks around back to it. A task
-    /// that waits for itself closes one, done or not.
-    fn loop_of(&self, after: &Snapshot, row: &DepRow) -> Option<Vec<TaskId>> {
-        let line = self.file(row.at.source).line_ref(row.at.index);
-        let found = self.tasks_after(after, [line]);
-        let id = *found.first()?;
-        let task = after.task(id)?;
-        if row.added.iter().any(|a| after.id_of(task) == Some(a)) {
-            return Some(vec![id, id]);
-        }
-        for &pre in task.blockers() {
-            let named = after.task(pre).and_then(|p| after.id_of(p));
-            if !named.is_some_and(|n| row.added.iter().any(|a| a == n)) {
-                continue;
-            }
-            if let Some(mut back) = after.path_to(pre, id) {
-                back.insert(0, id);
-                return Some(back);
-            }
-        }
-        None
-    }
 }
 
-/// The ids of the `dep:` tokens the row gained.
-pub(super) fn new_deps(row: &Row) -> Vec<Vec<u8>> {
-    if !row.edited() {
-        return Vec::new();
-    }
-    let was = Line::parse_shared(&row.orig);
-    let have = was.tags().deps;
-    let now = Line::parse_shared(&row.raw);
-    now.tags()
-        .deps
-        .into_iter()
-        .filter(|id| !have.contains(id))
-        .map(<[u8]>::to_vec)
-        .collect()
+/// The tasks of a path, in its order: `1 → 2 → 1`.
+fn arrows(names: impl Iterator<Item = Name>) -> Msg {
+    names.enumerate().fold(Msg::default(), |said, (i, name)| {
+        if i == 0 { said } else { said.then(" → ") }.and(name)
+    })
 }

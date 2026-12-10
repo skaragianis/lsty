@@ -9,6 +9,9 @@ use super::{Files, Link, Name, Press, Rows, id_at, line_at, line_named};
 /// The line of a task: a file and a line number.
 type Spot = (usize, usize);
 
+/// The lines a line links to, with the ids they are found by.
+type Links = fn(&Files, Spot) -> Vec<(Spot, String)>;
+
 /// The hint after the prerequisites of a blocked task a start found.
 const START_HINT: &str = " — finish what it waits for first";
 
@@ -34,19 +37,27 @@ pub(super) fn holders(files: &Files, id: &[u8]) -> Vec<Spot> {
         .unwrap_or_default()
 }
 
-/// The lines that block the line `at`, in the order of its `dep:` tags:
-/// for each, the first of its `holders`, when that line is open, with the
-/// id it is found by.
-fn open_blockers(files: &Files, at: Spot) -> Vec<(Spot, String)> {
+/// The prerequisites of the line `at`, open or done, in the order of its
+/// `dep:` tags: for each, the first of its `holders`, with the id it is
+/// found by.
+fn prereqs(files: &Files, at: Spot) -> Vec<(Spot, String)> {
     let line = Line::parse(line_at(files, at).unwrap_or_default());
     let first = |id: &[u8]| holders(files, id).first().copied();
-    let open = |at: &Spot| {
-        line_at(files, *at).is_some_and(|l| !Line::parse(l).is_done())
-    };
     let id = |d: &[u8]| String::from_utf8_lossy(d).into_owned();
     let deps = line.tags().deps.into_iter();
-    deps.filter_map(|d| Some((first(d).filter(open)?, id(d))))
-        .collect()
+    deps.filter_map(|d| Some((first(d)?, id(d)))).collect()
+}
+
+/// Whether the line `at` of `files` is an open task.
+fn open(files: &Files, at: Spot) -> bool {
+    line_at(files, at).is_some_and(|l| !Line::parse(l).is_done())
+}
+
+/// The prerequisites of the line `at` that block it: those open.
+fn open_blockers(files: &Files, at: Spot) -> Vec<(Spot, String)> {
+    let mut blockers = prereqs(files, at);
+    blockers.retain(|(b, _)| open(files, *b));
+    blockers
 }
 
 /// Whether the line `at` waits for an open task.
@@ -54,20 +65,35 @@ pub(super) fn blocked_at(files: &Files, at: Spot) -> bool {
     !open_blockers(files, at).is_empty()
 }
 
-/// Whether a path of open prerequisites leads from the line `from` to
-/// `to`, or `from` is it.
-fn reaches(files: &Files, from: Spot, to: Spot) -> bool {
-    let (mut seen, mut next) = (Vec::new(), vec![from]);
-    while let Some(b) = next.pop() {
-        if b == to {
-            return true;
+/// How many links the shortest path of `links` (`prereqs` or
+/// `open_blockers`) takes from the line `from` to `to`, none when no path
+/// leads there.
+fn distance(
+    files: &Files,
+    from: Spot,
+    to: Spot,
+    links: Links,
+) -> Option<usize> {
+    let (mut seen, mut ring) = (vec![from], vec![from]);
+    for steps in 0.. {
+        if ring.contains(&to) {
+            return Some(steps);
         }
-        if !seen.contains(&b) {
-            seen.push(b);
-            next.extend(open_blockers(files, b).into_iter().map(|(b, _)| b));
+        let next = ring.iter().flat_map(|&b| links(files, b));
+        ring = next.map(|(b, _)| b).collect();
+        ring.retain(|b| !seen.contains(b));
+        seen.extend(&ring);
+        if ring.is_empty() {
+            return None;
         }
     }
-    false
+    None
+}
+
+/// Whether a path of `links` leads from the line `from` to `to`, or
+/// `from` is it.
+fn reaches(files: &Files, from: Spot, to: Spot, links: Links) -> bool {
+    distance(files, from, to, links).is_some()
 }
 
 /// The open prerequisites of the line `at`, in the order of its `dep:`
@@ -75,7 +101,7 @@ fn reaches(files: &Files, from: Spot, to: Spot) -> bool {
 /// exactly when it has one.
 fn links_back(files: &Files, at: Spot) -> Vec<(Spot, String)> {
     let mut blockers = open_blockers(files, at);
-    blockers.retain(|&(b, _)| reaches(files, b, at));
+    blockers.retain(|&(b, _)| reaches(files, b, at, open_blockers));
     blockers
 }
 
@@ -85,8 +111,10 @@ fn links_back(files: &Files, at: Spot) -> Vec<(Spot, String)> {
 /// line before had one exactly when it says (`had`). `stopped: waits for`:
 /// its line after has the `dep:`. A `now` never names its own task, and
 /// its `dep:` names the task named and no other line: the `holders` of
-/// the id are that task's line alone. An undo says the key's clause again:
-/// of its lines after it and before it the other way round.
+/// the id are that task's line alone; and it closes no loop: no path of
+/// `dep:`s, through open or done tasks, leads from that line back. An undo
+/// says the key's clause again: of its lines after it and before it the
+/// other way round.
 pub(super) fn waits_on(
     press: &Press<'_>,
     now: &Rows,
@@ -102,11 +130,12 @@ pub(super) fn waits_on(
     let undo = usize::from(press.aim == Some(Action::Undo));
     let [before, after] = [press.files[undo], press.files[1 - undo]];
     for w in names {
+        let on = place(w);
         // `does not wait for M` is true of any M with no id: M is the task
         // the step typed after `on`, which `link` opens last.
-        let typed = press.rows.last() == Some(&place(w));
+        let typed = press.rows.last() == Some(&on);
         assert!(waits || had != Some(false) || typed, "{w:?}: {key}");
-        let id = id_at(after, place(w));
+        let id = id_at(after, on);
         let id = id.as_deref();
         assert_eq!(waits_for(after, at, id), waits, "{w:?} and {at:?}: {key}");
         if let Some(had) = had {
@@ -114,11 +143,24 @@ pub(super) fn waits_on(
             assert_eq!(was, had, "{w:?} before {at:?}: {key}");
         }
         if waits && had == Some(false) {
-            assert_ne!(place(w), at, "{at:?} now waits for itself: {key}");
-            let held = id.map_or_default(|id| holders(after, id.as_bytes()));
-            assert_eq!(held, [place(w)], "{w:?} is not the line: {key}");
+            now_waits(after, (at, on), id, key);
         }
     }
+}
+
+/// The line `at` now waits for the line `on`, by the id `id`: a `now`
+/// clause, as `waits_on` reads it.
+fn now_waits(
+    listed: &Files,
+    (at, on): (Spot, Spot),
+    id: Option<&str>,
+    key: &str,
+) {
+    assert_ne!(on, at, "{at:?} now waits for itself: {key}");
+    let held = id.map_or_default(|id| holders(listed, id.as_bytes()));
+    assert_eq!(held, [on], "{on:?} is not the line: {key}");
+    let looped = reaches(listed, on, at, prereqs);
+    assert!(!looped, "{at:?} now waits for {on:?} in a loop: {key}");
 }
 
 /// The words after `is blocked by` of the task `task` name each open
@@ -191,7 +233,7 @@ pub(super) fn blocked(press: &Press<'_>, now: &Rows, task: &Name, said: &str) {
 /// A refusal that a `dep:` would close a cycle names a path of tasks that
 /// ends on the task it starts on, in which the first link is the `dep:`
 /// asked for (the two lines the key acted on) and each other link a `dep:`
-/// of the list shown; it wrote nothing.
+/// of the list shown, no path back shorter; it wrote nothing.
 pub(super) fn cycle_in(press: &Press<'_>, now: &Rows, path: &[Name]) {
     let ([before, listed], key, seen) = (press.files, press.name, press.seen);
     assert_eq!(before, listed, "a refused cycle wrote: {key}");
@@ -205,4 +247,116 @@ pub(super) fn cycle_in(press: &Press<'_>, now: &Rows, path: &[Name]) {
         let id = id_at(listed, *to);
         assert!(waits_for(listed, *from, id.as_deref()), "{path:?}: {key}");
     }
+    let size = distance(listed, at[1], at[0], prereqs).map(|d| d + 2);
+    assert_eq!(Some(at.len()), size, "{path:?} is not shortest: {key}");
+}
+
+/// A loop the key brought in names a path back to its first task, each
+/// link a `dep:` of the files after the key that names the next line
+/// first (its `holders`). The lines of the path.
+pub(super) fn loop_in(
+    press: &Press<'_>,
+    now: &Rows,
+    path: &[Name],
+) -> Vec<Spot> {
+    let (listed, key) = (press.files[1], press.name);
+    let at: Vec<_> = path
+        .iter()
+        .map(|n| line_named(n, now, listed, key))
+        .collect();
+    assert_eq!(at.first(), at.last(), "{path:?} is no loop: {key}");
+    for (from, to) in at.iter().zip(&at[1..]) {
+        let mut next = prereqs(listed, *from).into_iter().map(|(b, _)| b);
+        assert!(next.any(|b| b == *to), "{path:?}: {key}");
+    }
+    at
+}
+
+/// A `dep:` of a line with an `id:`: that id, the dep's, the line, and the
+/// first line with the dep's id, if any.
+type IdLink = (String, String, Spot, Option<Spot>);
+
+/// The `dep:` links of `files` from each line with an `id:`.
+fn id_links(files: &Files) -> Vec<IdLink> {
+    let count = |f: usize| files[f].split(|b| *b == b'\n').count();
+    let spots = (0..2).flat_map(|f| (0..count(f)).map(move |l| (f, l)));
+    let with_ids = spots.filter_map(|at| Some((id_at(files, at)?, at)));
+    let links = |(id, at): (String, Spot)| {
+        let line = Line::parse(line_at(files, at).unwrap_or_default());
+        let deps = line.tags().deps.into_iter();
+        let to = |d: &[u8]| holders(files, d).first().copied();
+        let lossy = |d: &[u8]| String::from_utf8_lossy(d).into_owned();
+        let links = deps.map(|d| (id.clone(), lossy(d), at, to(d)));
+        links.collect::<Vec<_>>()
+    };
+    with_ids.flat_map(links).collect()
+}
+
+/// Each link the key brought in that closes a loop is on a path a Loop
+/// clause says (`paths`, their lines), its two lines one after the other,
+/// and that path is a shortest loop through the link.
+/// A link is from a line with an `id:` to the first line of its `dep:`;
+/// it is brought in when:
+/// - both lines are open, the first of todo.txt, a path of open
+///   prerequisites leads back, and before the key no open line with that
+///   `id:` had an open link by that `dep:`: the path that says it is of
+///   open lines only; or
+/// - a line had that `id:` before the key and no line with it had that
+///   `dep:` token, and a path of prerequisites, open or done, leads back.
+///
+/// A link whose `dep:` only found another line with its id, as a twin
+/// deleted makes it, is not asked for: the files tell no line from its
+/// twin across a key.
+pub(super) fn loops_said(press: &Press<'_>, paths: &[Vec<Spot>]) {
+    let [before, after] = press.files;
+    let links = id_links(before);
+    let pair = |(id, d, ..): &IdLink| (id.clone(), d.clone());
+    let was_open = |l: &&IdLink| open_link(before, l);
+    let had: Vec<_> = links.iter().map(pair).collect();
+    let open_had: Vec<_> = links.iter().filter(was_open).map(pair).collect();
+    for (id, d, from, to) in id_links(after) {
+        let Some(to) = to else { continue };
+        let held = !holders(before, id.as_bytes()).is_empty();
+        let link = (id, d);
+        let reopened = !open_had.contains(&link) && open_loop(after, from, to);
+        let typed =
+            held && !had.contains(&link) && reaches(after, to, from, prereqs);
+        let said = said_in(paths, after, (from, to), reopened);
+        assert!(
+            said || !typed && !reopened,
+            "a loop came in unsaid, {from:?} → {to:?}: {}",
+            press.name
+        );
+    }
+}
+
+/// Whether both lines of `link` are open lines of `files`.
+fn open_link(files: &Files, &(_, _, from, to): &IdLink) -> bool {
+    open(files, from) && to.is_some_and(|to| open(files, to))
+}
+
+/// Whether the link from the line `from` to `to` is on a path of `paths`
+/// as short as the shortest loop through it: of open lines of `files`
+/// only, when `open_only`.
+fn said_in(
+    paths: &[Vec<Spot>],
+    files: &Files,
+    (from, to): (Spot, Spot),
+    open_only: bool,
+) -> bool {
+    let links: Links = if open_only { open_blockers } else { prereqs };
+    let all_open = |p: &Vec<Spot>| p.iter().all(|&at| open(files, at));
+    let size = distance(files, to, from, links).map(|d| d + 2);
+    let on = |p: &&Vec<Spot>| p.windows(2).any(|w| w == [from, to]);
+    let mut on = paths.iter().filter(on);
+    on.any(|p| Some(p.len()) == size && (!open_only || all_open(p)))
+}
+
+/// Whether the link from the line `from` to `to` is of open lines, the
+/// first of todo.txt, and a path of open prerequisites leads back.
+fn open_loop(files: &Files, from: Spot, to: Spot) -> bool {
+    from.0 == 0
+        && open(files, from)
+        && open(files, to)
+        && reaches(files, to, from, open_blockers)
 }

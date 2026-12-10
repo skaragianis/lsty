@@ -3,7 +3,6 @@
 //! `pri`, not by a `pri:` tag.
 
 use super::{
-    cycle::new_deps,
     lifecycle::{emptied, hollowed},
     pri::parse_letter,
     staged::{Path, Row},
@@ -124,7 +123,7 @@ impl Tx {
     /// Refuses a `dep:` that names no task and a `pri:` tag, when the
     /// text of `row`, now `cur`, brought it.
     fn check_written_tags(&self, row: &Row, cur: &Line) -> Result<()> {
-        for dep in new_deps(row) {
+        for dep in self.new_deps(row) {
             self.check_dep_target(&dep)?;
         }
         let old = Line::parse_shared(&row.orig);

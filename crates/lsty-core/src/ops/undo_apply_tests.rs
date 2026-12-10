@@ -5,7 +5,7 @@ use super::{
     Outcome, PriPair, Target, UndoRecord, add, archive, del, dep, down,
     finish, parse_refs, pri, redo, restore,
     test_util::{Dir, Order, folder, lines, shared},
-    undo, up,
+    undep, undo, up,
 };
 use crate::{
     errs::{Code, Nr, Result, Source},
@@ -142,25 +142,61 @@ fn an_undo_takes_a_wont_do_back() {
     assert_eq!(dir.todo(), "A rec:1w\nB\n");
 }
 
-/// A write, undone and redone: the list before it, the write, the list after.
-/// A write that stops a claim gives it back on undo and stops it on redo.
+/// A write, undone and redone: the list before it, the write, the list after,
+/// and the loops the undo says. A write that stops a claim gives it back on
+/// undo and stops it on redo. An undo that brings back links on several
+/// loops says each, in any order of the lines.
 #[test]
 fn a_redo_does_the_action_again() {
     type Write = fn(&Env<'_>) -> Outcome;
-    let rows: [(&str, Write, &str); 2] = [
-        ("A\nB\n", pri_b, "A\n(A) B\n"),
+    type Row = (&'static str, Write, &'static str, &'static [&'static str]);
+    let two = |env: &Env<'_>| {
+        undep(env, &target("1,3"), &target("2,4")).expect("undep")
+    };
+    let rows: [Row; 6] = [
+        ("A\nB\n", pri_b, "A\n(A) B\n", &[]),
         (
             "A id:a\nB id:b started:2026-09-29T0800Z owner:agent1\n",
             |env| dep(env, &target("2"), &target("1"), None).expect("dep"),
             "A id:a\nB id:b dep:a\n",
+            &[],
+        ),
+        (
+            "A id:a dep:b\nB id:b dep:c\nC id:c dep:d\nD id:d dep:c dep:a\n",
+            two,
+            "A id:a\nB id:b dep:c\nC id:c\nD id:d dep:c dep:a\n",
+            &["1 → 2 → 3 → 4 → 1", "3 → 4 → 3"],
+        ),
+        (
+            "C id:c dep:d\nD id:d dep:c dep:a\nA id:a dep:b\nB id:b dep:c\n",
+            two,
+            "C id:c\nD id:d dep:c dep:a\nA id:a\nB id:b dep:c\n",
+            &["1 → 2 → 1", "3 → 4 → 1 → 2 → 3"],
+        ),
+        (
+            "A id:a dep:b dep:d\nB id:b dep:a dep:c\nC id:c dep:a\nD id:d dep:b\n",
+            |env| undep(env, &target("2,3,4"), &target("1,2")).expect("undep"),
+            "A id:a dep:b dep:d\nB id:b dep:c\nC id:c\nD id:d\n",
+            &["2 → 1 → 2", "3 → 1 → 2 → 3", "4 → 2 → 1 → 4"],
+        ),
+        (
+            "A id:a dep:b dep:d\nC id:c dep:a\nD id:d dep:b\nB id:b dep:a dep:c\n",
+            |env| undep(env, &target("2,3,4"), &target("1,4")).expect("undep"),
+            "A id:a dep:b dep:d\nC id:c\nD id:d\nB id:b dep:c\n",
+            &["2 → 1 → 4 → 2", "3 → 4 → 1 → 3", "4 → 1 → 4"],
         ),
     ];
-    for (before, write, after) in rows {
+    for (before, write, after, loops) in rows {
         let dir = folder(before, None);
         let rec = write(&dir.env()).take_undo().expect("record");
         assert_eq!(dir.todo(), after);
         let mut undone = undo(&dir.env(), &rec).expect("undo");
         assert_eq!(dir.todo(), before);
+        let said = undone.messages().into_iter().map(String::from_utf8);
+        let said = said.filter_map(|m| {
+            Some(m.ok()?.strip_suffix(" is now a dependency cycle")?.into())
+        });
+        assert_eq!(said.collect::<Vec<String>>(), loops, "{before}");
         let back = undone.take_undo().expect("record");
         redo(&dir.env(), &back).expect("redo");
         assert_eq!(dir.todo(), after);
