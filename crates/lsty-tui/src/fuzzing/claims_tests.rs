@@ -14,7 +14,7 @@ use crate::{
         At, Echo, Link, Said, Same, Side, line_named, named_places, shown,
         waits::{blocked_at, closes, loops_said},
     },
-    history::Again,
+    history::{Again, Way},
     msg::Cmd,
     test_util::{Board, keys},
 };
@@ -43,6 +43,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         today: Date::parse("2026-09-30").unwrap(),
         name: "",
         files: [&NONE; 2],
+        moved: &[],
     }
 }
 
@@ -704,19 +705,24 @@ fn places_hold_of_their_rows() {
         ("1 is already done", same, &[], false),
     ];
     let mut side = Side::new(b"A\nB", 9);
-    // A cut unlinked `H` from `b`, and row 1, `A`, is not as it left it.
+    // A cut unlinked `Z` from `b`, and a write behind the list made it
+    // row 1, `A`.
     let (cut, unlinked) = (
-        [b"B id:b\nH dep:b".to_vec(), vec![]],
-        [b"H".to_vec(), vec![]],
+        [b"B id:b\nZ dep:b\nX".to_vec(), vec![]],
+        [b"Z\nX".to_vec(), vec![]],
     );
-    side.clip =
-        clip_after(side.clip, false, (&cut, &unlinked), (b"B id:b", 0));
+    let step = (false, [1, 0], &[None, Some(0), Some(1)][..]);
+    let clip =
+        clip_after(side.clip.clone(), step, (&cut, &unlinked), (b"B id:b", 0));
     let was = shown(&side.model);
     for (said, before, seen, holds) in rows {
         let before = [before.to_vec(), side.files()[1].clone()];
+        side.clip = clip.clone();
+        side.clip.behind(&before);
         let mut press = press(&was, seen);
-        press.said = Message::of(said);
-        press.listed = &before;
+        let moved = rows_kept((&before, &side.files()));
+        (press.said, press.listed, press.moved) =
+            (Message::of(said), &before, &moved);
         let named = || side.named(&press, &before);
         let held = catch_unwind(AssertUnwindSafe(named)).is_ok();
         assert_eq!(held, holds, "{said} on {seen:?}");
@@ -1046,16 +1052,15 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
             && !said_held(Said::Left, true, false)
     );
     let files = |todo: &[u8]| [todo.to_vec(), Vec::new()];
-    let cut = clip_after(
-        Clip::default(),
-        false,
-        (&files(b"B id:b\nH dep:b\n"), &files(b"\nH\n")),
-        (b"B id:b", 0),
-    );
-    let now = files(b"\nH dep:b\n");
+    let [was, gone] = [files(b"B id:b\nH dep:b\n"), files(b"\nH\n")];
+    let step = (false, [1, 0], &*rows_kept((&was, &gone)));
+    let cut = clip_after(Clip::default(), step, (&was, &gone), (b"B id:b", 0));
+    // A paste names the dependent on its line, as a write behind the list
+    // left it.
     let changed = |cut: &Clip, id, before| {
-        let mut links = cut.of(id);
-        links.any(|l| l.changed_since(&now, &[&(0, 1)], &files(before)))
+        let (mut cut, now) = (cut.clone(), files(before));
+        cut.behind(&now);
+        cut.of(id).any(|l| l.changed_since((0, 1)))
     };
     let outside = |before, cut: &Clip| changed(cut, Some("b"), before);
     // The line stood as the cut left it, or has a twin or a text since; no
@@ -1068,6 +1073,110 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
     assert!(!other(Some("p")) && !other(None));
     assert!(!outside(b"\nH\nH\n", &Clip::default()));
     unlinks_are_read(&files);
+    moves_are_kept(&cut, &files);
+    changes_are_said();
+}
+
+/// A paste says `changed since` of a dependent `J` moved and a priority
+/// then changed, of one whose priority changed with its twins', which
+/// leaves the same lines in another order, of two with one text, each given
+/// a priority of its own, and of one below a line `O` added.
+fn changes_are_said() {
+    let five = "B id:b\nH dep:b\n(A) H\n(B) H\n(C) H\n(D) H\nX";
+    for (todo, pressed, said) in [
+        (
+            "B id:b\nH dep:b\nX",
+            &["dd", "J", "+", "p"][..],
+            "2 changed",
+        ),
+        (five, &["dd", "5+", "p"], "1 changed"),
+        (
+            "B id:b\nH dep:b\nH dep:b\nX",
+            &["dd", "+", "j", "+", "+", "p"],
+            "1 changed since; dep:b not restored; 2 changed since",
+        ),
+        (
+            "B id:b\nH dep:b\nX",
+            &["dd", "O", "A", "<CR>", "j", "+", "p"],
+            "2 changed since",
+        ),
+    ] {
+        let mut side = Side::new(todo.as_bytes(), 0);
+        for key in pressed {
+            side.checked(key, &[]);
+        }
+        let text = side.model.message.text().unwrap_or_default();
+        assert!(text.contains(said), "{pressed:?} said {text}");
+    }
+}
+
+/// A dependent a write behind the list twinned stays changed since, even
+/// once the list's own keys gave it its words back; one only the list's
+/// keys changed and gave back does not, nor one whose old words a write
+/// behind the list twinned, nor one the list's own keys twinned. An undo
+/// or a redo gives the dependent its line at that step; one the list
+/// refused, which wrote nothing, drops the step it popped.
+fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
+    // Each write: `+` a key, `u` an undo, `r` a redo, `U` and `R` the same
+    // refused, and the todo file read before it and written.
+    type Write<'a> = (u8, [&'a [u8]; 2]);
+    let changed = |writes: &[Write<'_>]| {
+        let (mut cut, mut stacks) = (cut.clone(), [1, 0]);
+        for (key, [read, wrote]) in
+            writes.iter().map(|(w, f)| (w, f.map(files)))
+        {
+            let [undo, redo] = stacks;
+            let way;
+            (stacks, way) = match key {
+                b'u' => ([undo - 1, redo + 1], Some(Way::Undo)),
+                b'r' => ([undo + 1, redo - 1], Some(Way::Redo)),
+                b'U' => ([undo - 1, redo], Some(Way::Undo)),
+                b'R' => ([undo, redo - 1], Some(Way::Redo)),
+                _ => ([undo + 1, 0], None),
+            };
+            let moved = rows_kept((&read, &wrote));
+            for links in &mut cut.links {
+                links.follow(&moved, (&read, &wrote), (stacks, way));
+            }
+        }
+        cut.links.iter().any(|l| l.changed_since((0, 1)))
+    };
+    let done: [&[u8]; 2] = [b"\nH\n", b"\nx H\n"];
+    assert!(!changed(&[(b'+', done), (b'+', [b"\nx H\n", b"\nH\n"])]));
+    let twinned: [&[u8]; 2] = [b"\nx H\nx H\n", b"\nH\nx H\n"];
+    assert!(changed(&[(b'+', done), (b'+', twinned)]));
+    // A twin of a line the dependent no longer is, come and gone behind
+    // the list, did not move it.
+    let renamed: [&[u8]; 2] = [b"\nH\n", b"\nH2\n"];
+    let twin: [&[u8]; 2] = [b"\nH2\nH\n", b"\nH2\nH\n"];
+    let back: [&[u8]; 2] = [b"\nH2\n", b"\nH\n"];
+    assert!(!changed(&[(b'+', renamed), (b'+', twin), (b'+', back)]));
+    assert!(!changed(&[(b'+', [b"\nH\n", b"\nH\nH\n"])]));
+    // A key changes the row it wrote, whatever rows it acted on (a delete
+    // that unlinks the dependent), and follows the dependent where a line
+    // put above it moved it.
+    let below: [&[u8]; 2] = [b"\nH\n", b"\n\nH\n"];
+    let ours = changed(&[(b'+', [below[0], b"\nH +r\n"])]);
+    let moved = changed(&[(b'+', below), (b'+', [below[1], b"\nx\nH\n"])]);
+    // What a wrong undo left is not a change of the key after it.
+    let bad: [&[u8]; 2] = [b"\n(A) H\n", b"\nH +z\n"];
+    let idle = (b'+', [bad[1], bad[1]]);
+    let left = changed(&[(b'+', [below[0], bad[0]]), (b'u', bad), idle]);
+    assert_eq!([ours, moved, left], [true, false, false]);
+    let [a, b]: [&[u8]; 2] = [b"\n(A) H\n", b"\n(B) H\n"];
+    let raised = [(b'+', [&b"\nH\n"[..], a]), (b'+', [a, b])];
+    assert!(changed(&[raised[0], raised[1], (b'u', [b, a])]));
+    let h: &[u8] = b"\nH\n";
+    let again = [(b'u', [b, a]), (b'u', [a, h]), (b'r', [h, a])];
+    assert!(changed(&[&raised[..], &again].concat()));
+    // A refused undo keeps the line the key raised; a refused redo drops
+    // the step it popped, and the next redo takes the one under it.
+    assert!(changed(&[raised[0], (b'U', [a, a])]));
+    let other = (b'+', [a, a]);
+    let [raise_b, back_b] = [(b'+', [a, b]), (b'u', [b, a])];
+    let undone = [(b'u', [a, a]), (b'R', [a, a]), (b'r', [a, b])];
+    let redone = [&[raised[0], other, raise_b, back_b][..], &undone].concat();
+    assert!(changed(&redone));
 }
 
 /// A line of the clipboard holds the dependents a write that took it out
@@ -1076,13 +1185,16 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
 fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
     let [was, gone] = [files(b"B id:b\nH dep:b"), files(b"H")];
     let step = |cut, pasted, from: &Files, to: &Files, board: &[u8]| {
-        clip_after(cut, pasted, (from, to), (board, 0))
+        let moved = rows_kept((from, to));
+        clip_after(cut, (pasted, [1, 0], &moved), (from, to), (board, 0))
     };
     let held = |cut: &Clip| -> Vec<Vec<u8>> {
-        cut.links.iter().map(|l| l.files[0].clone()).collect()
+        let since = cut.links.iter().flat_map(|l| &l.since);
+        since.map(|s| s.left.clone()).collect()
     };
-    let (cut, none) = (Clip::default(), [b""; 0]);
-    let cut = step(cut, false, &was, &gone, b"B id:b");
+    // The cut takes line 0 out: the dependent goes up a row.
+    let (cut, none) = ((false, [1, 0], &[None, Some(0)][..]), [b""; 0]);
+    let cut = clip_after(Clip::default(), cut, (&was, &gone), (b"B id:b", 0));
     assert_eq!(held(&cut), [b"H"]);
     // Not an edit, a line the clipboard lacks or one that stays.
     let not = |to: &[u8], board| {
@@ -1102,7 +1214,8 @@ fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
     assert!(held(&kept) == [b"H"] && held(&again) == [b"H"]);
     let back = step(cut.clone(), false, &gone, &was, b"B id:b");
     let pasted = step(cut.clone(), true, &gone, &gone, b"B id:b");
-    let yanked = clip_after(cut.clone(), false, (&gone, &gone), (b"H", 1));
+    let same = (false, [1, 0], &*rows_kept((&gone, &gone)));
+    let yanked = clip_after(cut.clone(), same, (&gone, &gone), (b"H", 1));
     for cut in [back, pasted, yanked] {
         assert_eq!(held(&cut), none);
     }
@@ -1110,15 +1223,13 @@ fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
 }
 
 /// A paste says each dependent it did not put back by its id: one the
-/// lines hold neither as it was nor as the cut left it.
+/// lines hold other than as the cut left it.
 fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let missing = |said: &str, before: &[u8]| {
         unrestored(cut, &Message::of(said), &files(before)).len()
     };
     let told = "moved 1 task; 1 changed since; dep:b not restored";
-    for before in [&b"H"[..], b"H dep:b"] {
-        assert_eq!(missing("moved 1 task", before), 0, "{before:?}");
-    }
+    assert_eq!(missing("moved 1 task", b"H"), 0);
     assert_eq!(missing("moved 1 task", b"H +r"), 1);
     assert_eq!(missing("moved 1 task; dep:p not restored", b"H +r"), 1);
     assert_eq!(missing(told, b"H +r"), 0);
