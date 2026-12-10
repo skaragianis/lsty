@@ -195,10 +195,9 @@ impl Tx {
     /// Says the stop of the task at row `at`, `said`, in the place of the
     /// note of its claim, when the write said one.
     fn say_stop(&mut self, at: LineRef, said: Msg) {
-        let row = Some((at.source, at.index));
         let theirs = self.messages.iter().position(|m| {
             matches!(m.note(),
-                Some(Note::Claim { name, .. }) if name.row == row)
+                Some(Note::Claim { name, .. }) if name.row == Some(at))
         });
         let said = Msg::stopped(said);
         match theirs {
@@ -210,7 +209,7 @@ impl Tx {
     /// The line the task `name` has as the write leaves it; none when it
     /// left it.
     fn written(&self, name: &Name) -> Option<Line> {
-        let (source, index) = name.row?;
+        let LineRef { source, index } = name.row?;
         let row = self.file(source).rows().get(index)?;
         (!row.removed).then(|| Line::parse_shared(&row.raw))
     }

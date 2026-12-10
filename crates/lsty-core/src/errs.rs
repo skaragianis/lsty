@@ -15,7 +15,7 @@ mod said;
 pub(crate) use id::ID_ALPHABET;
 pub use id::Id;
 pub use quote::{quote, shown};
-pub(crate) use said::NOW_YOURS;
+pub(crate) use said::{LineRef, NOW_YOURS};
 pub use said::{Msg, Name, Note, Part, Phrase, Place};
 
 #[cfg(test)]

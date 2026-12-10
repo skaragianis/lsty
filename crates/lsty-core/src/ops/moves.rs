@@ -123,6 +123,6 @@ impl Tx {
         let id = row.and_then(|r| self.row_id(r));
         let typed = line.source.numbered(nr);
         let name = Name::new(typed, id.as_deref(), line.source, None);
-        Ok(name.written(nr, (line.source, line.index)))
+        Ok(name.written(nr, line))
     }
 }

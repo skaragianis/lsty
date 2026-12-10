@@ -7,7 +7,7 @@ use super::{
     refs::{Target, invalid_id},
     result::Outcome,
     run::run,
-    staged::{LineRef, Path},
+    staged::Path,
     tokens::first_of_key,
     tx::{Tx, gone},
 };
@@ -173,11 +173,7 @@ pub(super) fn keep_id(
     match (tx.task(task), chosen) {
         (Some(found), _) if tx.twinned(found) => Ok(true),
         (Some(found), Some(c)) if c.as_str().as_bytes() != have => {
-            let at = LineRef {
-                source: found.source(),
-                index: found.nr().index(),
-            };
-            Err(tx.id_kept_error(at, have))
+            Err(tx.id_kept_error(found.line_ref(), have))
         }
         _ => Ok(false),
     }
