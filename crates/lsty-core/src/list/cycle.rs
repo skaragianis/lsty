@@ -128,12 +128,14 @@ impl Snapshot {
     }
 
     /// Each path from a task `task` waits for back to it, one per such
-    /// prerequisite, in `dep:` order.
+    /// prerequisite, in `dep:` order; none, without a walk, for a task on
+    /// no cycle.
     pub(crate) fn paths_back(
         &self,
         task: TaskId,
     ) -> impl Iterator<Item = Vec<TaskId>> + '_ {
-        let blockers = self.task(task).map_or(&[][..], Task::blockers);
+        let on_cycle = self.task(task).filter(|t| t.cycle());
+        let blockers = on_cycle.map_or(&[][..], Task::blockers);
         blockers.iter().filter_map(move |&b| self.path_to(b, task))
     }
 
