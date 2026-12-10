@@ -914,6 +914,20 @@ const CRASH_BASE: CrashRow = CrashRow {
 
 const CRASH_ROWS: &[CrashRow] = &[
     CrashRow {
+        name: "archive of a text that starts as done, crash after the first",
+        todo: "x 2026-09-28 x Fix id:k\n",
+        after: (
+            "x 2026-09-28 x Fix id:k\n",
+            Some("x 2026-09-28 x Fix id:k\n"),
+        ),
+        retry: ("", Some("x 2026-09-28 x Fix id:k\n")),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "finished an interrupted move of id:k",
+        ],
+        ..CRASH_BASE
+    },
+    CrashRow {
         name: "21.26 archive, crash after the first",
         todo: ARCH_IN,
         after: (ARCH_IN, Some(ARCH_IN)),

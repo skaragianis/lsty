@@ -302,9 +302,9 @@ impl Line {
     /// done line counts as the open line a reopen writes of it.
     pub(crate) fn copy_of(&self, other: &Self) -> bool {
         let words = |line: &Self| {
-            let open = line
-                .reopened()
-                .filter(|_| line.is_done())
+            let open = Some(line)
+                .filter(|l| l.is_done())
+                .and_then(Self::reopened)
                 .unwrap_or_else(|| line.clone());
             open.tokens()
                 .filter(|t| t.kind != Kind::Tag)

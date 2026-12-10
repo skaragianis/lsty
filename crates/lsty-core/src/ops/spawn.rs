@@ -81,7 +81,11 @@ pub(super) fn spawn_next(
     }
     let (source, after) = (task.source(), task.nr().index() + 1);
     let origin = tx.snapshot().ref_of(task);
-    let copy = spawn(env, line).ok_or_else(|| tx.stamp_word_refusal(id))?;
+    let Some(copy) = spawn(env, line) else {
+        let said = " has rec:; its next would read as done; no next occurrence";
+        tx.note(tx.name(id).then(said));
+        return Ok(None);
+    };
     let next = advanced(&copy, rec, env.clock.today())
         .map_err(|e| e.with_task(origin))?;
     let raw = drawn_id(tx, env, taken, &next)?;
