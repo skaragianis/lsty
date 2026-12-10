@@ -38,7 +38,7 @@ use crate::{
     messages::{self, Tone},
     model::{Lost, Model},
     msg::Msg,
-    press::{Answer, Command, opens_field, repeats_over, writes_line},
+    press::{Answer, Command, opens_field, writes_line},
     prompt::Kind as PromptKind,
     rows::Row,
     test_util::{
@@ -447,7 +447,8 @@ impl Side {
         let m = &self.model;
         let answer = match (asked?, &m.again) {
             ((Action::Repeat, _), Some(a)) => {
-                m.answers_at(repeats_over(a, m.typed_count()))(a.action())
+                let count = claims::count(m, Some(Action::Repeat));
+                m.answers_at(count)(a.action())
             }
             ((_, answer), _) => answer,
         };
