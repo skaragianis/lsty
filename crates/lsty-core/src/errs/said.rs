@@ -190,11 +190,13 @@ pub enum Phrase {
 }
 
 impl Phrase {
-    fn words(self) -> &'static [u8] {
+    /// The words between the task and the holder.
+    #[must_use]
+    pub const fn words(self) -> &'static str {
         match self {
-            Self::Is => b" is claimed by ",
-            Self::TakenOver => b" taken over from ",
-            Self::Was => b" was claimed by ",
+            Self::Is => " is claimed by ",
+            Self::TakenOver => " taken over from ",
+            Self::Was => " was claimed by ",
         }
     }
 }

@@ -2,7 +2,7 @@
 //! that a `dep:` would close a cycle. Each names tasks by the list shown
 //! after the key (its rows `now`), as every message does.
 
-use lsty_core::{keys::Action, todotxt::Line};
+use lsty_core::{keys::Action, ops::CYCLE_NOTE, todotxt::Line};
 
 use super::{
     Files, Link, Name, Press, Rows, Spot, found_by, id_at, line_at, line_named,
@@ -228,11 +228,7 @@ pub(super) fn blocked(press: &Press<'_>, now: &Rows, task: &Name, said: &str) {
         })
         .collect();
     let back = links_back(listed, at);
-    let cycle = if back.is_empty() {
-        ""
-    } else {
-        " (dependency cycle)"
-    };
+    let cycle = if back.is_empty() { "" } else { CYCLE_NOTE };
     let targets = match press.aim {
         Some(Action::ToggleComplete) => Some(press.seen),
         Some(Action::Execute) if press.colon => Some(press.seen),

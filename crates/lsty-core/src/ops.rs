@@ -87,6 +87,33 @@ pub const CLOSES_CYCLE: &str = relink::CLOSES_CYCLE;
 /// The words after a task a change would leave with no description.
 #[cfg(any(test, feature = "fuzzing"))]
 pub const EMPTIED: &str = lifecycle::EMPTIED;
+/// The words between a task and the tasks it waits for.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const BLOCKED_BY: &str = lifecycle::BLOCKED_BY;
+/// The words after the blockers of a task on a dependency cycle.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const CYCLE_NOTE: &str = lifecycle::CYCLE_NOTE;
+/// The words after the path of a loop a write brought in.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const ON_CYCLE: &str = cycle::ON_CYCLE;
+/// The words after the tasks of a cycle a change would close.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const WOULD_CYCLE: &str = cycle::WOULD_CYCLE;
+/// The words before the holder of a claim a stopped dependent lost.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const WAS_CLAIMED: &str = cascade::WAS_CLAIMED;
+/// The words after a task reopened.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const REOPENED: &str = reopen::REOPENED;
+/// The words between a done task moved back and its place.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const REOPENED_AS: &str = restore::REOPENED_AS;
+/// The words after a task deleted.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const DELETED: &str = del::DELETED;
+/// The words after a dependent changed behind the list.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const CHANGED_SINCE: &str = relink::CHANGED_SINCE;
 pub use reopen::{reopen, reopens_empty};
 pub use report::report;
 pub use restore::restore;

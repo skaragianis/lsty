@@ -48,6 +48,12 @@ pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
 /// The words after a task a change would leave with no description.
 pub(crate) const EMPTIED: &str = " would be empty";
 
+/// The words between a task and the tasks it waits for.
+pub(crate) const BLOCKED_BY: &str = " is blocked by ";
+
+/// The words after the blockers of a task on a dependency cycle.
+pub(crate) const CYCLE_NOTE: &str = " (dependency cycle)";
+
 /// The refusal of a change that would leave a task with no description.
 pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
     let Some(task) = tx.task(id) else {
@@ -112,10 +118,10 @@ pub(super) fn blocked_said(
     name: Name,
     blocker: &impl Fn(&Task) -> Name,
 ) -> Msg {
-    let said = Msg::from("task ").and(name).then(" is blocked by ");
+    let said = Msg::from("task ").and(name).then(BLOCKED_BY);
     let said = and_blockers(snap, task, said, blocker);
     if task.cycle() {
-        return said.then(" (dependency cycle)");
+        return said.then(CYCLE_NOTE);
     }
     said
 }

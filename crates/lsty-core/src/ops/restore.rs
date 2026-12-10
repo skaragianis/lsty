@@ -14,6 +14,10 @@ use crate::{
     list::{State, Task, TaskId},
 };
 
+/// The words between a done task moved back and its place in the todo
+/// file.
+pub(crate) const REOPENED_AS: &str = " reopened as ";
+
 /// Moves each target back to the todo file: a task of the done file is
 /// reopened, as `reopen` does, and appended; its done-file line is
 /// blanked. A task that is only in the todo file is left alone, and one
@@ -107,7 +111,7 @@ fn move_back(
     let (line, suffix) = unfinished(tx, env, id, opts)?;
     let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
     let at = tx.written_name(line_ref)?;
-    let said = tx.name(id).then(" reopened as ").and(at.clone());
+    let said = tx.name(id).then(REOPENED_AS).and(at.clone());
     tx.did(Msg::back_to(at, said, suffix));
     Ok(())
 }
