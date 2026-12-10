@@ -8,7 +8,7 @@ use super::{
     env::{Actor, Env},
     id::with_drawn_id,
     ids::Taken,
-    lifecycle::{and_blockers, with_claim},
+    lifecycle::{and_blockers, by_nr, with_claim},
     result::Outcome,
     run::run,
     staged::Path,
@@ -238,7 +238,7 @@ fn self_notes(
 }
 
 fn blocked_note(snap: &Snapshot, task: &Task, said: Msg) -> Msg {
-    and_blockers(snap, task, said)
+    and_blockers(snap, task, said, &by_nr(snap))
         .then("; work on the blocker or stop the claim")
 }
 

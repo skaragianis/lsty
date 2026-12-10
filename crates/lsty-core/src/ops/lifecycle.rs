@@ -8,7 +8,7 @@ use super::{
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Error, Msg, Name, Result},
+    errs::{Error, Msg, Name, Result, lossy},
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, anchored},
 };
@@ -37,6 +37,9 @@ pub struct DoOpts {
 /// What a refusal of a blocked task tells to do.
 pub(super) const BLOCKED_HINT: &str = "finish what it waits for first";
 
+/// What a refusal of a blocked task that the text starts tells to do.
+pub(super) const UNSTARTED_HINT: &str = "write it without started:";
+
 /// Whether `new` has no description where `old` had one.
 pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
     old.has_text() && !new.has_text()
@@ -56,41 +59,80 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
     )
 }
 
-/// Refuses a task that waits for another open task.
-pub(super) fn refuse_blocked(tx: &Tx, id: TaskId, task: &Task) -> Result<()> {
+/// Refuses a task that waits for another open task, with the hint of
+/// every start, which names a prerequisite by `id:` unless the caller is
+/// `human`: a `do` gives its own.
+pub(super) fn refuse_blocked(
+    tx: &Tx,
+    id: TaskId,
+    task: &Task,
+    human: bool,
+) -> Result<()> {
     if !task.blocked() {
         return Ok(());
     }
-    Err(blocked_refusal(tx.snapshot(), task, tx.name(id)))
+    let snap = tx.snapshot();
+    let said = blocked_said(snap, task, tx.name(id), &by_nr(snap));
+    let err = blocked_error(snap, task, said, &|b| snap.ref_of(b));
+    Err(err.with_hint(start_hint(tx, id, human)))
 }
 
-/// The refusal that `task`, named `name`, is blocked as `snap` has it, with
-/// the hint of every start: a `do` gives its own.
-pub(super) fn blocked_refusal(
+/// What a refusal to start the blocked task `id` tells to do: in a
+/// cycle, where nothing it waits for can be finished first, to take off
+/// its `dep:` on each prerequisite that leads back, named by id for an
+/// agent.
+fn start_hint(tx: &Tx, id: TaskId, human: bool) -> Msg {
+    let snap = tx.snapshot();
+    let name = |b: &Task| match snap.id_of(b) {
+        Some(i) if !human => snap.name(b, format!("id:{}", lossy(i))),
+        _ => by_nr(snap)(b),
+    };
+    let back = |p: Vec<TaskId>| Some(name(snap.task(*p.first()?)?));
+    let backs: Vec<Name> = snap.paths_back(id).filter_map(back).collect();
+    if backs.is_empty() {
+        return BLOCKED_HINT.into();
+    }
+    let hint = Msg::from("use ").lsty().then("undep ").and(tx.typed(id));
+    let hint = backs
+        .into_iter()
+        .fold(hint.then(" on"), |h, b| h.then(" ").and(b));
+    hint.then(" first")
+}
+
+/// That `task`, named `name`, is blocked as `snap` has it, with each
+/// blocker named by `blocker`.
+pub(super) fn blocked_said(
     snap: &Snapshot,
     task: &Task,
     name: Name,
-) -> Error {
+    blocker: &impl Fn(&Task) -> Name,
+) -> Msg {
     let said = Msg::from("task ").and(name).then(" is blocked by ");
-    let mut said = and_blockers(snap, task, said);
+    let said = and_blockers(snap, task, said, blocker);
     if task.cycle() {
-        said = said.then(" (dependency cycle)");
+        return said.then(" (dependency cycle)");
     }
-    blocked_error(snap, task, said, BLOCKED_HINT)
+    said
 }
 
-/// `said` and the blockers of `task`, each with its text.
+/// A task of `snap` named by its number.
+pub(super) fn by_nr(snap: &Snapshot) -> impl Fn(&Task) -> Name {
+    |b| snap.name(b, b.nr().to_string())
+}
+
+/// `said` and the blockers of `task`, each named by `name`, with its text.
 pub(super) fn and_blockers(
     snap: &Snapshot,
     task: &Task,
     mut said: Msg,
+    name: &impl Fn(&Task) -> Name,
 ) -> Msg {
     for (i, b) in snap.blockers_of(task).enumerate() {
         if i > 0 {
             said = said.then(", ");
         }
         said = said
-            .and(snap.name(b, b.nr().to_string()))
+            .and(name(b))
             .then(" (")
             .then(snap.line(b).text())
             .then(")");
@@ -146,9 +188,7 @@ pub(super) fn say_was_blocked(tx: &mut Tx, id: TaskId) {
         return;
     };
     let snap = tx.snapshot();
-    let nrs = snap
-        .blockers_of(task)
-        .map(|b| snap.name(b, b.nr().to_string()));
+    let nrs = snap.blockers_of(task).map(by_nr(snap));
     let said = tx.name(id).then(" was blocked by ").and_list(nrs);
     tx.note(said);
 }

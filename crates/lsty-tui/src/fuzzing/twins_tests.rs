@@ -12,8 +12,9 @@ use crate::fuzzing::Message;
 /// copies in done.txt), `p` (13 later, 14 done), `s` (15 waits for `q` but is
 /// started, 16), `w` (17 waits for `z`, open only in done.txt, 18), `y` (19
 /// done and later, 20), `j` (21 later and waiting for `q`, 22) and `h` (25
-/// waits for `g`, whose first line is done, 26), and `v` (27, and twice in
-/// done.txt).
+/// waits for `g`, whose first line is done, 26), `v` (27, and twice in
+/// done.txt), `u` (only in done.txt, lines 6 and 7) and `r` (only in
+/// done.txt, lines 8 to 10, oldest first).
 const TWINS: &[u8] = b"A id:b\nB\nC id:b\nD id:b\nx 2026-09-01 E id:e\n\
 F id:e\nG id:l t:2099-01-01\nH id:l\nI id:k dep:q\nJ id:k\nQ id:q\n\
 x 2026-09-01 M id:m\nx 2026-09-01 N id:m\nP id:p t:2099-01-01\n\
@@ -23,19 +24,28 @@ L id:j t:2099-01-01 dep:q\nL2 id:j\nx 2026-09-01 O id:g\nO2 id:g\n\
 K id:h dep:g\nK2 id:h\nW id:v\n";
 const DONE: &[u8] =
     b"x 2026-09-01 M id:m\nZ id:z\nx 2026-09-01 V id:v\nx 2026-09-01 V2 id:v\n\
-x 2026-09-01 M2 id:m\nx 2026-09-01 M3 id:m\n";
+x 2026-09-01 M2 id:m\nx 2026-09-01 M3 id:m\nx 2026-09-01 U id:u\n\
+x 2026-09-01 U2 id:u\nx 2026-01-01 R id:r\nx 2026-02-01 R2 id:r\n\
+x 2026-03-01 R3 id:r\n";
 
 type Lines = &'static [(usize, usize)];
 
 /// The lines the press acted on, and the rows shown: lines 0, 2 and 3 of
 /// `b`, or line 0 alone, or the three with no line pressed; then, for a
-/// `:do` of an id no row shows, line 1, or the done copy of `m`.
-const SHOWN: [(Lines, Lines); 5] = [
+/// `:do` of an id no row shows, line 1, or the done copy of `m`; then a
+/// `:dep` on the first done copy of `m`, under its two todo lines; a `:dep`
+/// from line 3 on line 0, twins both; a `:do id:u` that took line 7; a
+/// restore of the two newest done copies of `r`, newest first.
+const SHOWN: [(Lines, Lines); 9] = [
     (&[(0, 0)], &[(0, 0), (0, 2), (0, 3)]),
     (&[(0, 0)], &[(0, 0)]),
     (&[], &[(0, 0), (0, 2), (0, 3)]),
     (&[], &[(0, 1)]),
     (&[], &[(1, 0)]),
+    (&[(1, 0)], &[(0, 11), (0, 12), (1, 0)]),
+    (&[(0, 3), (0, 0)], &[(0, 0), (0, 2), (0, 3)]),
+    (&[(1, 7)], &[(1, 6), (1, 7)]),
+    (&[(1, 10), (1, 9)], &[(1, 10), (1, 9), (1, 8)]),
 ];
 
 /// Every switch off.
@@ -51,9 +61,18 @@ const OFF: &[Hidden] = &[
 type Case = (usize, &'static [Hidden], &'static str, bool);
 
 #[rustfmt::skip]
-const CASES: [Case; 43] = [
-    (0, OFF, "b is on 3 lines, also on 2, 3 — :id 2 gives one a new id", true),
+const CASES: [Case; 51] = [
+    // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
+    // clears the refusal
+    (0, OFF, "b is on 3 lines, also on 2, 3 — :id 2 gives one a new id", false),
+    (0, OFF, "b is on 3 lines, also on 2, 3 — :id 3 gives one a new id", false),
     (0, OFF, "b is on 3 lines, also on 2, 3 — :id 1 gives one a new id", true),
+    // the waiting line is a twin too: its new id leaves line 0 twinned
+    (6, OFF, "b is on 3 lines, also on 2, 3 — :id 3 gives one a new id", false),
+    (6, OFF, "b is on 3 lines, also on 2, 3 — :id 1 gives one a new id", true),
+    // a lookup by id renames the first line it counts, whichever it took
+    (7, OFF, "u is on 2 lines — :id 1 gives one a new id", true),
+    (7, OFF, "u is on 2 lines — :id 2 gives one a new id", false),
     (1, OFF, "b is on 3 lines, also on line 3, line 4 — :id 1 gives one a new id", true),
     (2, OFF, "b is on 3 lines, also on 2, 3 — :id 2 gives one a new id", false),
     (0, OFF, "b is on 3 lines, also on 2, line 4 — :id 2 gives one a new id", false),
@@ -61,7 +80,11 @@ const CASES: [Case; 43] = [
     (0, OFF, "b is on 3 lines, also on 2, 3 — :id 99 gives one a new id", false),
     (0, OFF, "b is on 3 lines, also on 1, 3 — :id 3 gives one a new id", false),
     (0, OFF, "b is on 3 lines, also on 2, 2 — :id 2 gives one a new id", false),
-    (0, OFF, "b is on 2 lines, also on 2 — :id 2 gives one a new id", true),
+    // line 3 holds the id too, and goes unnamed
+    (0, OFF, "b is on 2 lines, also on 2 — :id 1 gives one a new id", false),
+    // a move of several refuses for the first it moves, in the order of
+    // the rows
+    (8, OFF, "r is on 2 lines, also on 3 — :id 1 gives one a new id", true),
     (1, OFF, "b is on 3 lines — :id 1 gives one a new id", true),
     (1, OFF, "b is on 3 lines — :id 1 gives it a new id", false),
     (0, OFF, "b is on 3 lines, also on 2, 3 — gc shows them", false),
@@ -95,6 +118,8 @@ const CASES: [Case; 43] = [
     (3, OFF, "m is on 2 lines of todo.txt", true),
     (3, OFF, "v is on 2 lines of done.txt", true),
     (3, OFF, "v is on 2 lines of todo.txt", false),
+    (5, OFF, "m is on 5 lines, also on 1, 2, done:5, done:6 — :id 3 gives one a new id", true),
+    (5, OFF, "m is on 5 lines, also on 1, 2, done:5, done:6 — :id 1 gives one a new id", false),
 ];
 
 #[test]

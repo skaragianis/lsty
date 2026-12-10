@@ -1,5 +1,5 @@
 use crate::{
-    errs::{Code, Nr},
+    errs::{Code, Error, Field, Nr},
     ops::{
         AddParams, Outcome, Toggle, add,
         test_util::{Dir, folder, parts, typed},
@@ -230,12 +230,12 @@ const ROWS: &[Row] = &[
         Ok(&[]),
     ),
     (
-        "blocked",
+        "blocked, on a cycle the edit lets through",
         "A id:a\nB dep:a\n",
         2,
-        "B dep:a started:2026-09-29T0900Z",
+        "B id:x dep:a dep:x started:2026-09-29T0900Z",
         "A id:a\nB dep:a\n",
-        Err((Code::Blocked, "")),
+        Err((Code::Blocked, "write it without started:")),
     ),
     (
         "started removed takes owner",
@@ -295,6 +295,22 @@ const ROWS: &[Row] = &[
     ),
 ];
 
+/// A refused write gives no line an id to be found by: every task it
+/// refers to has, on its line of `file`, the id it is read by, or none.
+fn refs_read(name: &str, err: &Error, file: &str) {
+    for field in ["blockers", "path"] {
+        let Some(Field::Refs(refs)) = err.field(field) else {
+            continue;
+        };
+        for r in refs {
+            let line = file.lines().nth(r.nr.index()).unwrap_or_default();
+            let line = crate::todotxt::Line::parse(line.as_bytes());
+            let id = line.tags().id.map(String::from_utf8_lossy);
+            assert_eq!(id.as_deref(), r.id.as_deref(), "{name} {r:?}");
+        }
+    }
+}
+
 fn check(dir: &Dir, row: &Row, got: crate::errs::Result<Outcome>) {
     let (name, _, _, _, file, want) = row;
     match (got, want) {
@@ -317,6 +333,7 @@ fn check(dir: &Dir, row: &Row, got: crate::errs::Result<Outcome>) {
             if !hint.is_empty() {
                 assert_eq!(got_hint, *hint, "{name}");
             }
+            refs_read(name, &err, file);
         }
         (Ok(_), Err((code, _))) => panic!("{name}: wanted {code:?}"),
         (Err(err), Ok(_)) => panic!("{name}: {}", err.message()),

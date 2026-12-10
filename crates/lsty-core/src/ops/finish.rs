@@ -23,9 +23,14 @@ use crate::{
     todotxt::{Line, Parts, anchored},
 };
 
-/// What the refusal of the blocked task `id` tells to do.
-fn do_blocked_hint(tx: &Tx, id: TaskId) -> Msg {
+/// What the refusal of the blocked `task` tells to do.
+fn do_blocked_hint(tx: &Tx, task: &Task) -> Msg {
+    let id = task.task_id();
     let again = tx.call_hint("do", (id, tx.typed(id)), " --ignore-blocked");
+    // Nothing on a cycle can be finished first.
+    if task.cycle() {
+        return again;
+    }
     Msg::from(BLOCKED_HINT).then(", or ").join(again)
 }
 
@@ -137,8 +142,8 @@ fn refuse_unready(
     refuse_unstarted(tx, actor, id, task)?;
     // A prerequisite of the call is done by the time its turn comes.
     if task.waits_outside(&fin.call) && !fin.opts.ignore_blocked {
-        refuse_blocked(tx, id, task)
-            .map_err(|e| e.with_hint(do_blocked_hint(tx, id)))?;
+        refuse_blocked(tx, id, task, actor.is_human())
+            .map_err(|e| e.with_hint(do_blocked_hint(tx, task)))?;
     }
     Ok(())
 }

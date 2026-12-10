@@ -6,14 +6,14 @@ use std::io::Write as _;
 use super::{
     env::{Actor, Env},
     idrules::check_typed_ids,
-    lifecycle::blocked_refusal,
+    lifecycle::{BLOCKED_HINT, UNSTARTED_HINT, blocked_said},
     staged::{LineRef, Path, Row},
     tokens::{ENDED_HINT, claim_tokens},
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
     dates::{self, Date},
-    errs::{Code, Error, Field, Msg, Name, Result, Source, lossy},
+    errs::{Code, Error, Field, Msg, Name, Ref, Result, Source, lossy},
     list::{Snapshot, Task, TaskId},
     todotxt::{Kind, Line, Rec, TokenView, anchored, trim},
 };
@@ -115,16 +115,16 @@ pub(super) fn check_rec(line: &Line) -> Result<()> {
     )
 }
 
-/// The `blocked` error for `task`, as it is in `after`.
+/// The `blocked` error for `task`, as it is in `after`, each blocker
+/// referred to by `refer`.
 pub(super) fn blocked_error(
     after: &Snapshot,
     task: &Task,
     said: Msg,
-    hint: impl Into<Msg>,
+    refer: &impl Fn(&Task) -> Ref,
 ) -> Error {
-    let blockers = after.blockers_of(task).map(|b| after.ref_of(b)).collect();
+    let blockers = after.blockers_of(task).map(refer).collect();
     Error::named(Code::Blocked, said)
-        .with_hint(hint)
         .with_field("blockers", Field::Refs(blockers))
 }
 
@@ -191,11 +191,14 @@ impl Tx {
     }
 
     /// Checks the claim tokens of every edited line against the actor's
-    /// rights.
-    pub(super) fn check_claims(&mut self, env: &Env<'_>) -> Result<()> {
+    /// rights, and gives the lines an edit starts.
+    pub(super) fn check_claims(
+        &self,
+        env: &Env<'_>,
+    ) -> Result<Vec<(LineRef, TaskId)>> {
         let mut started = self.claim_file(&env.actor, Source::Todo)?;
         started.extend(self.claim_file(&env.actor, Source::Done)?);
-        self.check_not_blocked(env, &started)
+        Ok(started)
     }
 
     /// The tasks of one file that an edit starts.
@@ -243,7 +246,7 @@ impl Tx {
     }
 
     /// Refuses a start of a task that waits for another.
-    fn check_not_blocked(
+    pub(super) fn check_not_blocked(
         &mut self,
         env: &Env<'_>,
         started: &[(LineRef, TaskId)],
@@ -252,17 +255,24 @@ impl Tx {
             return Ok(());
         }
         let after = self.snapshot_after(env);
-        for &(line, id) in started {
+        let blocked = started.iter().find_map(|&(line, id)| {
             let found = self.tasks_after(&after, [line]);
-            let Some(task) = found.first().and_then(|i| after.task(*i)) else {
-                continue;
-            };
-            if task.blocked() {
-                let name = self.name(id);
-                return Err(blocked_refusal(&after, task, name));
-            }
-        }
-        Ok(())
+            let task = found.first().and_then(|i| after.task(*i))?;
+            task.blocked().then_some((id, task))
+        });
+        let Some((id, task)) = blocked else {
+            return Ok(());
+        };
+        let read = |b: &Task| self.name_read(&after, b);
+        let said = blocked_said(&after, task, self.name(id), &|b| read(b).0);
+        // Nothing on a cycle can be finished first.
+        let hint = if task.cycle() {
+            UNSTARTED_HINT
+        } else {
+            BLOCKED_HINT
+        };
+        let err = blocked_error(&after, task, said, &|b| read(b).1);
+        Err(err.with_hint(hint))
     }
 }
 

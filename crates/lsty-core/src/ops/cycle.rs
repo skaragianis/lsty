@@ -9,7 +9,7 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Code, Error, Field, Msg, Name, Ref, Result, Source},
+    errs::{Code, Error, Field, Id, Msg, Name, Ref, Result, Source},
     list::{Snapshot, Task, TaskId},
     todotxt::Line,
 };
@@ -62,16 +62,20 @@ impl Tx {
 
     /// The refusal, with the numbers the lines will have; each task is
     /// named by its row, which is in the list read unless the write added
-    /// it.
-    fn cycle_error(&self, after: &Snapshot, path: &[TaskId]) -> Error {
-        let tasks: Vec<&Task> =
-            path.iter().filter_map(|id| after.task(*id)).collect();
-        let mut said = Msg::default();
-        for (i, task) in tasks.iter().enumerate() {
+    /// it, and by the id it was read with.
+    pub(super) fn cycle_error(
+        &self,
+        after: &Snapshot,
+        path: &[TaskId],
+    ) -> Error {
+        let tasks = path.iter().filter_map(|id| after.task(*id));
+        let (mut said, mut refs) = (Msg::default(), Vec::new());
+        for (i, task) in tasks.enumerate() {
+            let (name, r) = self.name_read(after, task);
+            refs.push(r);
             said = if i == 0 { said } else { said.then(" → ") };
-            said = said.and(self.name_after(after, task));
+            said = said.and(name);
         }
-        let refs: Vec<Ref> = tasks.iter().map(|t| after.ref_of(t)).collect();
         let mut err = Error::named(
             Code::Cycle,
             said.then(" would be a dependency cycle"),
@@ -86,6 +90,22 @@ impl Tx {
     /// the write leaves.
     pub(super) fn name_after(&self, after: &Snapshot, task: &Task) -> Name {
         self.name_written(after, task).typed(task.nr().to_string())
+    }
+
+    /// The task as a refusal names it and refers to it: by its number in
+    /// the list the write leaves, and by the id it was read with.
+    pub(super) fn name_read(
+        &self,
+        after: &Snapshot,
+        task: &Task,
+    ) -> (Name, Ref) {
+        let mut name = self.name_after(after, task);
+        self.as_read(&mut name);
+        let r = Ref {
+            id: name.id.as_ref().map(Id::to_string),
+            ..after.ref_of(task)
+        };
+        (name, r)
     }
 
     /// The task as a message names it: by its row when the write read it,

@@ -769,21 +769,18 @@ fn a_refused_key_says_what_it_always_said() {
     // a blank line first, with a block between the tasks
     const WAITS: &str = "\nA id:a\nB dep:a\nC dep:a\n";
     const SORTED: &str = "sorted by priority — press s for manual order";
+    // on a cycle, where nothing it waits for can be finished first
+    const LOOP: &str = "A id:a dep:b\nB id:b dep:a\n";
+    const START: &str = "A started:2026-09-29T0900Z<CR>";
+    const UNDEP: &str = "task 1 is blocked by 2 (B) (dependency cycle) — use :undep 1 on 2 first";
+    const UNSTARTED: &str = "task 1 is blocked by 2 (B) (dependency cycle) — write it without started:";
+    let one = ["a", "i", "I", "cc", "gO", "J", "K"];
+    let one = one.map(|key| ("", OLD, "", key, ONE, true));
+    let some = ["J", "K", "d", "gd", "gD"];
+    let some = some.map(|key| (TODO, OLD, "vj", key, SOME, true));
     let rows = [
-        ("", OLD, "", "a", ONE, true),
-        ("", OLD, "", "i", ONE, true),
-        ("", OLD, "", "I", ONE, true),
-        ("", OLD, "", "cc", ONE, true),
-        ("", OLD, "", "gO", ONE, true),
-        ("", OLD, "", "J", ONE, true),
-        ("", OLD, "", "K", ONE, true),
         ("", OLD, "v", "J", ONE, true),
         ("", OLD, "", "go", NO_ID, true),
-        (TODO, OLD, "vj", "J", SOME, true),
-        (TODO, OLD, "vj", "K", SOME, true),
-        (TODO, OLD, "vj", "d", SOME, true),
-        (TODO, OLD, "vj", "gd", SOME, true),
-        (TODO, OLD, "vj", "gD", SOME, true),
         (DUE_DONE, "", "Vj", "gD", "already due today or done", true),
         (TODO, OLD, "", "2dd", SOME, true),
         (TODO, OLD, "<C-x>", "2.", SOME, true),
@@ -800,7 +797,10 @@ fn a_refused_key_says_what_it_always_said() {
         (TODO, "", "", "gx", "no link on this task", false),
         (TODO, OLD, "gtk:v<CR>j", ".", ONE, true),
         (WAITS, "", "jvj", "x", BLOCKED, true),
+        (LOOP, "", "", "t", UNDEP, true),
+        (LOOP, "", "", START, UNSTARTED, true),
     ];
+    let rows = one.into_iter().chain(some).chain(rows);
     for (todo, done, first, key, said, alert) in rows {
         let name = format!("{key} on {todo:?} {done:?} after {first}");
         let (dir, mut model, _opened) =

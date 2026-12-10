@@ -15,14 +15,14 @@ pub(crate) enum Hint {
 
 impl Hint {
     /// The hint of `e`, which the tail words as the TUI does. For a twin,
-    /// the line the message names first comes first, then every line of
-    /// the id.
+    /// the line the hint names first comes first, then every line of the
+    /// id, by its place in the list the core read.
     pub(crate) fn of(e: &errs::Error) -> Option<Self> {
         let hint = e.hint_said()?;
         if e.code() != errs::Code::Ambiguous {
             return Some(Self::Said(hint.clone()));
         }
-        let named = e.said().and_then(errs::Msg::first_name).and_then(|n| {
+        let named = errs::Msg::first_name(hint).and_then(|n| {
             let Some(errs::Place::Read(nr)) = n.place else {
                 return None;
             };
@@ -40,6 +40,17 @@ impl Hint {
             nr: r.nr,
         });
         Some(Self::Twin(named.into_iter().chain(lines).collect()))
+    }
+
+    /// The hint with only the lines of a twin that `renames`, those whose
+    /// id may change.
+    pub(crate) fn renaming(self, renames: impl Fn(&errs::At) -> bool) -> Self {
+        match self {
+            Self::Twin(lines) => Self::Twin(
+                lines.into_iter().filter(|at| renames(at)).collect(),
+            ),
+            Self::Said(_) => self,
+        }
     }
 
     /// What follows the message, a hint worded by `said`. `:id` takes a

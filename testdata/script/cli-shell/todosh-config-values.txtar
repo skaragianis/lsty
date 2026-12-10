@@ -137,8 +137,8 @@ exec lsty --human untag 2 +zz
 stdout '^2 has no \+zz$'
 exec lsty --human due 2 ''
 stdout '^2 has no due date$'
-exec lsty --human undep 2 on 1
-stdout '^2 does not wait for 1$'
+exec lsty --human undep 2 on 3
+stdout '^2 does not wait for 3$'
 exec lsty --human id 3 cccc
 stdout '^3 is id:cccc$'
 exec lsty --human do 2

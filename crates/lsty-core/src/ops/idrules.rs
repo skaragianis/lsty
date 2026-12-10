@@ -10,7 +10,7 @@ use super::{
     env::Actor,
     refs::invalid_id,
     staged::{LineRef, Row},
-    tx::Tx,
+    tx::{Tx, gone},
 };
 use crate::{
     errs::{
@@ -101,20 +101,29 @@ impl Tx {
         if others.is_empty() {
             return Ok(());
         }
-        let mut refs: Vec<Ref> = others
-            .iter()
-            .filter_map(|&at| self.row_ref(at, Some(id)))
-            .collect();
-        refs.push(self.snap.ref_of(task));
-        refs.sort_by_key(|r| r.nr);
+        Err(self.twin_refusal(id, task, &others))
+    }
+
+    /// The refusal of `id`, which `task` (the one the key or command acted
+    /// on) and `others` hold: it counts them, names `others`, and its hint
+    /// gives `task` a new id, which clears the refusal of that line.
+    fn twin_refusal(
+        &self,
+        id: &[u8],
+        task: &Task,
+        others: &[LineRef],
+    ) -> Error {
+        let mut refs = vec![self.snap.ref_of(task)];
+        refs.extend(
+            others.iter().filter_map(|&at| self.row_ref(at, Some(id))),
+        );
         let text = lossy(id);
         let said = Msg::from(format!(
             "id:{text} is on {} lines, also on ",
-            refs.len()
+            others.len() + 1
         ))
         .and_list(others.iter().map(|&at| self.line_name(at)));
-        let error = Error::named(Code::Ambiguous, said);
-        Err(twin_error(&self.snap, error, text, refs))
+        twin_error(&self.snap, Error::named(Code::Ambiguous, said), text, refs)
     }
 
     /// The id the line had when read and how many extra `id:` tokens.
@@ -145,18 +154,28 @@ impl Tx {
         Line::parse_shared(&row.raw).tags().id.map(<[u8]>::to_vec)
     }
 
-    /// Whether the id of `task` is on another line of its file that will
-    /// be written: it names no single task, so it may change. A line
-    /// that changes its id here is not counted, so a command over both
-    /// twins changes one at most.
-    pub(super) fn twinned(&self, task: &Task) -> bool {
+    /// The other lines that will be written with the id of `task`, in
+    /// its own file or in todo.txt, where a `dep:` looks first; none for
+    /// a task without an id. A line that changed its id earlier in the
+    /// write counts with its new one.
+    fn twins(&self, task: &Task) -> Vec<LineRef> {
         let Some(id) = self.snap.id_of(task) else {
-            return false;
+            return Vec::new();
         };
         let own = task.line_ref();
-        self.live_ids().any(|(at, held)| {
-            at != own && at.source == own.source && held == id
-        })
+        let twins = self.live_ids().filter(|(at, held)| {
+            *at != own
+                && (at.source == own.source || at.source == Source::Todo)
+                && held == id
+        });
+        twins.map(|(at, _)| at).collect()
+    }
+
+    /// Whether a `dep:` on the id of `task` would not name its line
+    /// alone, so `lsty id` may give it a new one: it has twins. Over every
+    /// line of an id, the line a `dep:` on it names keeps it.
+    pub(super) fn twinned(&self, task: &Task) -> bool {
+        !self.twins(task).is_empty()
     }
 
     /// The id of every line that will be written, with its place.
@@ -276,6 +295,19 @@ impl Tx {
         name
     }
 
+    /// Gives `name`, when it names an id, the one its line was read with. A
+    /// refused write leaves every line as read, so a refusal never names a
+    /// task by an id the write would have given; a line the write added
+    /// keeps the one it has.
+    pub(super) fn as_read(&self, name: &mut Name) {
+        let row = name
+            .row
+            .and_then(|r| self.file(r.source).rows().get(r.index));
+        if let (Some(task), Some(_)) = (row.and_then(Row::was), &name.id) {
+            name.id = self.id_bytes(task).and_then(Id::new);
+        }
+    }
+
     /// The line of `at` named without its id, for a message about the id.
     fn line_name(&self, at: LineRef) -> Name {
         Name {
@@ -285,26 +317,39 @@ impl Tx {
     }
 
     /// Refuses an id that no line to be written carries, as `no_task`,
-    /// and one that several lines of a file carry, as `ambiguous`.
+    /// and one that several lines of the file a `dep:` on it names carry
+    /// (todo.txt's, else done.txt's), as `ambiguous`.
     pub(super) fn check_dep_target(&self, id: &[u8]) -> Result<()> {
         let held: Vec<LineRef> = self
             .live_ids()
             .filter(|(_, held)| *held == id)
             .map(|(at, _)| at)
             .collect();
-        if held.is_empty() {
+        let Some(first) = held.first() else {
             return Err(no_task(id));
-        }
-        for source in [Source::Todo, Source::Done] {
-            let here = held.iter().filter(|at| at.source == source);
-            if here.clone().count() > 1 {
-                let refs = here
-                    .filter_map(|&at| self.row_ref(at, Some(id)))
-                    .collect();
-                return Err(ambiguous(&self.snap, id, refs));
-            }
+        };
+        let here = held.iter().filter(|at| at.source == first.source);
+        if here.clone().count() > 1 {
+            let refs =
+                here.filter_map(|&at| self.row_ref(at, Some(id))).collect();
+            return Err(ambiguous(&self.snap, id, refs));
         }
         Ok(())
+    }
+
+    /// The id a `dep:` on the task `pre` writes, refused as `ambiguous`
+    /// when `pre` is twinned: the refusal names its twins, and the hint
+    /// gives `pre` a new id, which `lsty id` then allows.
+    pub(super) fn link_id(&self, pre: TaskId) -> Result<Option<Vec<u8>>> {
+        let task = self.snap.task(pre).ok_or_else(gone)?;
+        let Some(id) = self.snap.id_of(task) else {
+            return Ok(None);
+        };
+        let twins = self.twins(task);
+        if twins.is_empty() {
+            return Ok(Some(id.to_vec()));
+        }
+        Err(self.twin_refusal(id, task, &twins))
     }
 
     /// Whether a line of either file that will be written carries `id`.
