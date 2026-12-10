@@ -6,7 +6,7 @@ use std::{borrow::Cow, sync::Arc};
 
 use super::{
     staged::{LineRef, Path},
-    tx::{Tx, gone},
+    tx::{Tx, gone, is_id_ref},
 };
 use crate::{
     errs::{Msg, Name, Nr, Result, Source, lossy_path},
@@ -71,9 +71,16 @@ impl Tx {
     }
 
     /// Says that a retry has finished what a crash left half done to the
-    /// task now at `at`.
+    /// task now at `at`: named as its target named it, by its id for an
+    /// agent, else by the line it has now.
     pub(super) fn say_interrupted(&mut self, at: LineRef) -> Result<()> {
-        let at = self.written_name(at)?;
+        let by_id = self
+            .file(at.source)
+            .rows()
+            .get(at.index)
+            .filter(|row| row.given.as_deref().is_some_and(is_id_ref))
+            .and_then(|row| row.handle.clone());
+        let at = self.written_by(at, by_id)?;
         self.note(Msg::finished_move(at));
         self.did_last();
         Ok(())
@@ -111,7 +118,7 @@ impl Tx {
             }
             None => self.append(dest, raw, Path::Action),
         };
-        self.file_mut(line.source).rows_mut()[line.index].origin = Some(id);
+        self.derive(line, id);
         self.blank(id);
         Ok((line, over.is_some()))
     }
@@ -119,11 +126,21 @@ impl Tx {
     /// A staged line as a message names it: by the line it has in the
     /// file as it will be written.
     pub(super) fn written_name(&self, line: LineRef) -> Result<Name> {
+        self.written_by(line, None)
+    }
+
+    /// [`Tx::written_name`], by the reference `typed` when the task was
+    /// named by its id.
+    fn written_by(
+        &self,
+        line: LineRef,
+        typed: Option<String>,
+    ) -> Result<Name> {
         let at = self.file(line.source).position(line.index);
         let nr = at.and_then(Nr::from_index).ok_or_else(gone)?;
         let row = self.file(line.source).rows().get(line.index);
         let id = row.and_then(|r| self.row_id(r));
-        let typed = line.source.numbered(nr);
+        let typed = typed.unwrap_or_else(|| line.source.numbered(nr));
         let name = Name::new(typed, id.as_deref(), line.source, None);
         Ok(name.written(nr, (line.source, line.index)))
     }
