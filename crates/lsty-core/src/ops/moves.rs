@@ -9,7 +9,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Id, Msg, Name, Nr, Result, Source, lossy_path},
+    errs::{Msg, Name, Nr, Result, Source, lossy_path},
     fsio,
     list::{Task, TaskId},
 };
@@ -56,29 +56,17 @@ impl Tx {
     }
 
     /// Says that a retry has finished what a crash left half done to the
-    /// task now at `line`: by its `id:` when lsty may write it and it finds
-    /// that task, else by the line the move wrote.
+    /// task now at `line`: by its `id:` when lsty may write it, else by the
+    /// line the move wrote, which is what it says when the id does not find
+    /// that task once the batch is written (see `place_names`).
     pub(super) fn say_interrupted(&mut self, line: LineRef) -> Result<()> {
         let mut at = self.written_name(line)?;
-        at.id = at.id.filter(|id| self.id_finds(id, line));
         if let Some(id) = &at.id {
             at.typed = format!("id:{id}");
         }
         self.note(Msg::finished_move(at));
         self.did_last();
         Ok(())
-    }
-
-    /// Whether `id:<id>` finds the line `at` in the files as written, by
-    /// the rule of `Snapshot::by_id`: the one line of the todo file that
-    /// carries the id, else the one of the done file.
-    fn id_finds(&self, id: &Id, at: LineRef) -> bool {
-        let found: Vec<LineRef> = (self.live_ids())
-            .filter(|(_, i)| i == id.as_str().as_bytes())
-            .map(|(r, _)| r)
-            .collect();
-        let todo = found.iter().filter(|r| r.source == Source::Todo).count();
-        found.first() == Some(&at) && todo <= 1 && found.len() - todo <= 1
     }
 
     /// Stages `raw` as the line of the task `id` in `dest`: over the copy

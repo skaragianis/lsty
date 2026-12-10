@@ -645,6 +645,37 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "two in order that end on one id name neither by it",
+        todo: "A\nFix id:k\n",
+        done: Some("x 2026-09-28 Fix id:k\nx 2026-09-28 Other id:k\n"),
+        refs: "done:1,done:2",
+        want_todo: "A\nFix id:k\nOther id:k\n",
+        want_done: Some("\n\n"),
+        msgs: &[
+            "finished an interrupted move of 2",
+            "done:2 reopened as 3",
+            "id:k is on 2 lines of todo.txt",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "two that would read as done and end on one id, by an agent",
+        done: Some("x 2026-09-28 x Fix id:k\nx 2026-09-28 Other id:k\n"),
+        agent: "agent1",
+        refs: "done:2,done:1",
+        want_todo: "Other id:k\nx 2026-09-28 x Fix id:k\n",
+        want_done: Some("\n\n"),
+        msgs: &[
+            "done:2 reopened as 1",
+            "done:1 is back as 2, still done",
+            "use lsty replace 2, then lsty reopen 2",
+            "id:k is on 2 lines of todo.txt",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
         name: "restore of a line that would read as done, by a person",
         done: Some("x 2026-09-28 x Fix id:k\n"),
         refs: "id:k",

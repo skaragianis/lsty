@@ -10,7 +10,7 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Msg, Nr, Place, Source},
+    errs::{Id, Msg, Name, Nr, Place, Source},
     list::{Snapshot, Task, TaskId},
 };
 
@@ -298,9 +298,15 @@ impl Tx {
 
     /// Gives the names in `messages` the line their row has in the list
     /// the write leaves, from one lookup of the positions of each file; a
-    /// row the write removed or blanked keeps the line it was read at.
+    /// row the write removed or blanked keeps the line it was read at. A
+    /// name loses an id that does not find its row there (another line of
+    /// the write carries it too), and is typed by its line if it was by it.
     fn place_names(&self, messages: &mut [Msg]) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
+        let ids = (messages.iter_mut().flat_map(Msg::names_mut))
+            .filter_map(|name| Some(name.id.as_ref()?.as_str().into()))
+            .collect();
+        let finds = self.id_finder(&ids);
         for name in messages.iter_mut().flat_map(Msg::names_mut) {
             let Some((source, index)) = name.row.take() else {
                 continue;
@@ -317,6 +323,9 @@ impl Tx {
             let at = source.pick(&todo, &done).get(index).copied().flatten();
             if let (false, Some(nr)) = (gone, at.and_then(Nr::from_index)) {
                 name.place = Some(Place::Written(nr));
+                let line = LineRef { source, index };
+                let found = |id: &Id| finds(id.as_str().as_bytes(), line);
+                drop_lost_id(name, nr, found);
             }
         }
     }
@@ -397,4 +406,13 @@ impl Tx {
 fn sorted(mut ids: Vec<TaskId>) -> Vec<TaskId> {
     ids.sort();
     ids
+}
+
+/// Takes from `name`, line `nr`, an id that does not find it, as `found`
+/// says; a name typed as that id is then typed by its line.
+fn drop_lost_id(name: &mut Name, nr: Nr, found: impl Fn(&Id) -> bool) {
+    let lost = name.id.take_if(|id| !found(id));
+    if lost.is_some_and(|id| name.typed == format!("id:{id}")) {
+        name.typed = name.source.numbered(nr);
+    }
 }
