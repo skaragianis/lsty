@@ -174,7 +174,8 @@ pub(in crate::fuzzing) enum Echo {
         text: String,
         archived: bool,
     },
-    /// ` tagged X` and ` due D` (the tag `due:D`), or (`has` false)
+    /// ` tagged X`, ` due D` (the tag `due:D`) and ` is id:I` (a task given
+    /// an id), or (`has` false)
     /// ` untagged X`: whether it holds the tag; ` already has X`, ` has no X`
     /// (`already`): and did before the key.
     Tag {
@@ -230,6 +231,7 @@ impl Echo {
         let tags = [
             (" due ", "due:", true, false),
             (" tagged ", "", true, false),
+            (" is id:", "id:", true, false),
             (" already has ", "", true, true),
             (" untagged ", "", false, false),
             (" has no ", "", false, true),

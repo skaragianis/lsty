@@ -15,6 +15,7 @@ use tempfile::TempDir;
 
 mod behind;
 mod claims;
+mod colon;
 mod said;
 mod twins;
 
@@ -164,11 +165,6 @@ const UNOWN: u8 = 0xED;
 /// cannot take an `id:` (it would become a done mark), so the message says
 /// `N added: x`, with no id. No seed holds it, so the seeds keep their keys.
 const BARE: u8 = 0xE8;
-
-/// A step byte in this range is a `:` command on one task, its low bits
-/// picking the command (see `colon`). The range is none of the bytes the
-/// seeds hold, so the seeds keep their keys.
-const COLON: std::ops::RangeInclusive<u8> = 0xD1..=0xD6;
 
 /// The step byte for the clock reaching a minute, whatever has the keys.
 /// It and `DAY` are none of the bytes the other seeds hold.
@@ -1322,71 +1318,6 @@ fn dependents(names: &[Name]) -> Vec<usize> {
     rows
 }
 
-/// A `:` command on one task, the byte after `op` picking the row: `do` or
-/// `del` of a row by its place, by its `id:` or of the place after the last
-/// row, which can be a line of the file. It must write on the row at that
-/// place and no other line, and name that row; past the last row it is no
-/// task and writes nothing.
-fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
-    let how = usize::from(op - COLON.start());
-    trail.push(":".to_owned());
-    side.checked(":", trail);
-    if side
-        .model
-        .line
-        .as_ref()
-        .is_none_or(|l| !l.field.text().is_empty())
-    {
-        return;
-    }
-    // the list as it is when `<CR>` runs the command: `:` lets go of the
-    // sticky tasks
-    let rows = shown(&side.model);
-    let (by_id, past) = (how / 2 == 1, how / 2 == 2);
-    let place = if past {
-        rows.len() + 1
-    } else {
-        1 + usize::from(arg) % rows.len().max(1)
-    };
-    let row = rows.get(&place).copied();
-    let files = side.files();
-    let id = row.and_then(|r| id_at(&files, r));
-    // an `id:` that todo.txt holds is the task there, whichever row it was
-    // taken from
-    let tag = id.as_deref().filter(|_| by_id);
-    let row = tag.and_then(|t| in_todo(&files, t)).or(row);
-    let place = row
-        .and_then(|r| rows.iter().find(|(_, shown)| **shown == r))
-        .map_or(place, |(p, _)| *p);
-    let target = tag.map_or_else(|| place.to_string(), |t| format!("id:{t}"));
-    let text = format!("{} {target}", ["do", "del"][how % 2]);
-    trail.push(format!("{text}<CR>"));
-    keys(&mut side.model, &text);
-    side.opened = row.into_iter().collect();
-    side.checked("<CR>", trail);
-    let said = side.model.message.text();
-    let Some(row) = row else {
-        let want = format!("no task {place}");
-        assert_eq!(said, Some(want.as_str()), "{trail:?}");
-        return;
-    };
-    // a place is named whatever the outcome; an `id:` may be refused as
-    // ambiguous, so it is named when it wrote
-    if !by_id || side.files() != files {
-        // the row where it is now, else where it was
-        let now = shown(&side.model);
-        let at = now
-            .iter()
-            .find(|(_, r)| **r == row)
-            .map_or(place, |(p, _)| *p);
-        let first =
-            Message::of(said.unwrap_or_default()).clauses.swap_remove(0);
-        let twin = matches!(first.kind, Kind::Twins(_));
-        let name = Some(Name::Row(at));
-        assert!(twin || first.name == name, "{said:?}: {trail:?}");
-    }
-}
-
 /// The `id:` of the line at `(file, at)`.
 fn id_at(files: &Files, (file, at): (usize, usize)) -> Option<String> {
     let line = Line::parse(files[file].split(|b| *b == b'\n').nth(at)?);
@@ -1431,7 +1362,8 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// count and the key pressed then. One in `AFTER` is the same with an undo
 /// or a redo pressed then, and one byte after it. One in `COLON` is, while
 /// the list is shown, a `:` command instead (see `colon`): the next byte
-/// picks its row. `OPENER` is a count, an outside edit and a prompt on the
+/// picks its row. One in `DEP` is `:dep` or `:undep` between two rows the next
+/// two bytes pick. `OPENER` is a count, an outside edit and a prompt on the
 /// count's tasks. `MINUTE` and `DAY` are the clock moving instead; `DUE` and
 /// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` adds `x`.
 ///
@@ -1478,8 +1410,8 @@ fn step(
         side.clock.set(side.clock.get() + day);
     } else if !side.list() {
         key_step(side, op, trail);
-    } else if COLON.contains(&op) {
-        colon(side, op, bytes.next().unwrap_or(0), trail);
+    } else if colon::is(op) {
+        colon::run(side, op, bytes, trail);
     } else if rewrites(op) {
         rewriting(side, op, bytes, trail);
     } else {
