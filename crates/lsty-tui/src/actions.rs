@@ -376,7 +376,7 @@ impl Model {
                 .map_or_else(|| unshown(&self.snap, name), usize::to_string),
         };
         let shows = |n: &errs::Name| row(n.source, n.place).is_some();
-        let selected = self.visual.is_some() && !self.live.unranged;
+        let selected = self.visual.is_some();
         let text = |msg: &Msg| worth_saying(msg, &name, &shows, selected);
         msgs.iter()
             .filter_map(|msg| match moved(msg) {

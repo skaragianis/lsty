@@ -207,7 +207,6 @@ impl Model {
     fn run_line(&mut self, text: &str) -> Vec<Cmd> {
         let after = split_line(text);
         let (range, rest) = (after.is_some(), after.unwrap_or(text));
-        self.live.unranged = !range;
         let Some(mut words) = split_words(rest) else {
             self.fail_line(&usage("unclosed quote"));
             return Vec::new();

@@ -56,32 +56,27 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
     )
 }
 
-/// Refuses a task that waits for another open task, with `hint`.
-pub(super) fn refuse_blocked(
-    tx: &Tx,
-    id: TaskId,
-    task: &Task,
-    hint: impl Into<Msg>,
-) -> Result<()> {
+/// Refuses a task that waits for another open task.
+pub(super) fn refuse_blocked(tx: &Tx, id: TaskId, task: &Task) -> Result<()> {
     if !task.blocked() {
         return Ok(());
     }
-    Err(blocked_refusal(tx.snapshot(), task, tx.name(id), hint))
+    Err(blocked_refusal(tx.snapshot(), task, tx.name(id)))
 }
 
-/// The refusal that `task`, named `name`, is blocked as `snap` has it.
+/// The refusal that `task`, named `name`, is blocked as `snap` has it, with
+/// the hint of every start: a `do` gives its own.
 pub(super) fn blocked_refusal(
     snap: &Snapshot,
     task: &Task,
     name: Name,
-    hint: impl Into<Msg>,
 ) -> Error {
     let said = Msg::from("task ").and(name).then(" is blocked by ");
     let mut said = and_blockers(snap, task, said);
     if task.cycle() {
         said = said.then(" (dependency cycle)");
     }
-    blocked_error(snap, task, said, hint)
+    blocked_error(snap, task, said, BLOCKED_HINT)
 }
 
 /// `said` and the blockers of `task`, each with its text.
