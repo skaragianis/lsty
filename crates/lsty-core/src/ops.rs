@@ -84,6 +84,9 @@ pub const NOT_RESTORED: &str = relink::NOT_RESTORED;
 /// because it would close a cycle.
 #[cfg(any(test, feature = "fuzzing"))]
 pub const CLOSES_CYCLE: &str = relink::CLOSES_CYCLE;
+/// The words after a task a change would leave with no description.
+#[cfg(any(test, feature = "fuzzing"))]
+pub const EMPTIED: &str = lifecycle::EMPTIED;
 pub use reopen::{reopen, reopens_empty};
 pub use report::report;
 pub use restore::restore;

@@ -10,7 +10,7 @@ use lsty_core::{
 
 use crate::{
     history::Way,
-    messages::STICKY,
+    messages::{ARCHIVED_NO_ID, ARCHIVED_TASK, CLOSED_TASK, STICKY},
     press::Command::{Due, Start, Stop},
     sidebar::TOGGLES,
 };
@@ -354,9 +354,9 @@ pub(super) enum Kind {
     /// A count, in place of a task (`2 tasks moved`) or of what a paste
     /// or a yank wrote.
     Count(usize, Count),
-    /// `X is done — x reopens it`, and `is archived`: the refusal of a key
-    /// on the one closed task named `X`: its row, or its words when
-    /// archived.
+    /// `X is done — x reopens it`, `is archived` and `is archived and has
+    /// no id`: the refusal of a key on the one closed task named `X`: its
+    /// row, or its words when archived.
     Closed(String),
     /// Words that say nothing of the lines: see [`Words::told`] and
     /// [`Words::told_of`].
@@ -364,6 +364,10 @@ pub(super) enum Kind {
     /// `sort takes no selected tasks`: a command refused a selection, which
     /// is still on.
     Unselectable,
+    /// `2 would be empty`: the key left the task as it was, as the change
+    /// would leave it with no words; a task the key acted on, or one that
+    /// waits for it, whose `dep:` a delete would take.
+    Emptied,
     /// A dependent a paste did not put back (`dep:b not restored`, `a
     /// dependent of b is gone`), by the id it waited for:
     /// [`Words::unrestored`].
@@ -452,6 +456,7 @@ impl Kind {
             " changed since" => Some(Self::Left),
             _ if added => Some(Self::Added),
             _ if words.told_of() => Some(Self::Told),
+            _ if words.emptied() => Some(Self::Emptied),
             _ => Echo::of(&words, archived).map(Self::Echo),
         }
     }
@@ -463,6 +468,7 @@ impl Kind {
             Self::Left => Said::Left,
             Self::Told
             | Self::Unselectable
+            | Self::Emptied
             | Self::Twins(_)
             | Self::Cycle(_)
             | Self::Closes(_)
@@ -546,11 +552,12 @@ impl Kind {
         } else if let Self::Echo(Echo::Done { state, .. }) = self {
             Some(*state)
         } else if let Self::Echo(Echo::Tag {
-            tag,
+            key,
             has: true,
             already: false,
+            ..
         }) = self
-            && tag.starts_with("due:")
+            && key == "due"
         {
             left_by(Due)
         } else {
@@ -620,8 +627,7 @@ impl Clause {
             kind: Kind::Told,
             of: None,
         };
-        let closed =
-            [" is done — x reopens it", " is archived — x reopens it"];
+        let closed = [CLOSED_TASK, ARCHIVED_TASK, ARCHIVED_NO_ID];
         let closed = closed.iter().find_map(|w| text.strip_suffix(w));
         if let Some(name) = closed {
             clause.kind = Kind::Closed(name.to_owned());

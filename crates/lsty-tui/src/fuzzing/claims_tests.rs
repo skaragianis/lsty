@@ -11,8 +11,8 @@ use lsty_core::dates::Date;
 use super::*;
 use crate::{
     fuzzing::{
-        At, Link, Said, Side, line_named, named_places, shown,
-        waits::{blocked_at, closes},
+        At, Echo, Link, Said, Same, Side, line_named, named_places, shown,
+        waits::{blocked_at, closes, loops_said},
     },
     history::Again,
     msg::Cmd,
@@ -253,6 +253,40 @@ fn pastes_are_read() {
     assert_eq!(pasted("moved 2 tasks"), count(2, 2, 0));
 }
 
+/// A task given an id (`1 is id:b`) has its first `id:` replaced by it,
+/// or it appended; a line with no creation date may gain its done date,
+/// or else today's, in front. Nothing else of the line changes.
+fn ids_are_given_as_put_id_gives_them() {
+    let key = |said| {
+        let kind = Message::of(said).clauses.swap_remove(0).kind;
+        let Kind::Echo(Echo::Tag { key, .. }) = kind else {
+            panic!("{kind:?}")
+        };
+        key
+    };
+    assert_eq!([key("1 is id:b"), key("1 due 2026-10-01")], ["id", "due"]);
+    let today = Date::parse("2026-09-30").unwrap();
+    let given = [
+        ("A id:b dep:c", "A id:a dep:c", true),
+        ("A  id:b", "A  id:a", true),
+        ("A id:b id:c", "A id:a id:c", true),
+        ("A id:a id:b", "A id:a id:c", false),
+        ("A dep:c id:b", "A dep:c", true),
+        ("A", "A id:a", false),
+        ("A id:b +r", "A id:a", false),
+        ("2026-09-30 A id:b", "A", true),
+        ("2026-09-29 A id:b", "A", false),
+        ("2026-09-30 A id:b", "2026-09-29 A", false),
+        ("x 2026-09-01 2026-09-01 A id:b", "x 2026-09-01 A", true),
+        ("x 2026-09-01 2026-09-30 A id:b", "x 2026-09-01 A", false),
+        ("(B) A id:b", "(A) A", false),
+    ];
+    for (now, was, want) in given {
+        let same = Same::Id("id:b".into(), today);
+        assert_eq!(same.holds(now.as_bytes(), was.as_bytes()), want, "{now}");
+    }
+}
+
 /// A dependent stopped is its line without the claim tags, and its clause
 /// names the owner of the line when it was started, none when it was not.
 #[test]
@@ -299,6 +333,7 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
             .all(|s| catch_unwind(|| Message::of(s)).is_err())
     );
     pastes_are_read();
+    ids_are_given_as_put_id_gives_them();
     // A task no row shows is named by a line no row of the list read stands
     // on, whichever of the lines another writer's copy of the row went to: a
     // line of a twin is a row too. A row is its line of the list read.
@@ -1095,7 +1130,9 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
 
 /// A dependent a paste kept out as a cycle holds when a path of `dep:`
 /// leads from the id back to the dependent, done lines too, and the
-/// dependent has no `dep:` on it.
+/// dependent has no `dep:` on it. A loop said holds when the key brought
+/// in a link of it: a `dep:` gained, a line reopened, or a link of an id
+/// that had a twin before.
 fn kept_cycles_are_read(files: &impl Fn(&[u8]) -> Files) {
     let closes = |todo: &[u8]| {
         let files = files(todo);
@@ -1104,6 +1141,25 @@ fn kept_cycles_are_read(files: &impl Fn(&[u8]) -> Files) {
     assert!(closes(b"H id:h\nB id:b dep:c\nx C id:c dep:h"));
     assert!(!closes(b"H id:h\nB id:b dep:c\nC id:c"));
     assert!(!closes(b"H id:h dep:b\nB id:b dep:h"));
+    let rows = HashMap::new();
+    let said = |before: &[u8], after: &[u8], path: Vec<(usize, usize)>| {
+        let [before, after] = [before, after].map(files);
+        let mut press = press(&rows, &[]);
+        press.files = [&before, &after];
+        let held = || loops_said(&press, &[path]);
+        catch_unwind(AssertUnwindSafe(held)).is_ok()
+    };
+    let ab = || vec![(0, 0), (0, 1), (0, 0)];
+    let looped = b"A id:a dep:b\nB id:b dep:a";
+    assert!(said(b"A id:a\nB id:b dep:a", looped, ab()));
+    assert!(said(b"A id:a dep:b\nx B id:b dep:a", looped, ab()));
+    assert!(said(b"A id:a dep:b\nB id:b dep:a\nB id:b", looped, ab()));
+    assert!(said(b"A id:a", b"A id:a dep:a", vec![(0, 0); 2]));
+    // A twin the key brought back: the files tell neither from the other.
+    let twins = b"A id:a dep:a\nA id:a dep:a";
+    assert!(said(b"A id:a dep:a", twins, vec![(0, 0); 2]));
+    let stale = b"A id:a dep:b dep:c\nB id:b dep:a\nC id:c";
+    assert!(!said(looped, stale, ab()));
 }
 
 /// A prompt counts the lines it changed, left and moved, exactly (a line

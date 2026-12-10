@@ -294,9 +294,9 @@ fn echo_held(
             let due = due.as_deref().unwrap_or_default();
             kept(&|l| in_state(*why, l, done_file, due), true)
         }
-        Echo::Tag { tag, has, already } => {
-            kept(&|l| tagged(l, tag) == *has, *already)
-        }
+        Echo::Tag {
+            tag, has, already, ..
+        } => kept(&|l| tagged(l, tag) == *has, *already),
         Echo::Deprioritized => kept(&|l| l.priority().is_none(), false),
         Echo::Prioritized { from, to } => {
             line.priority() == Some(*to) && was.priority() == *from
