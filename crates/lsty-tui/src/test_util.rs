@@ -55,6 +55,19 @@ pub(crate) fn click(model: &mut Model, x: u16, y: u16) -> Vec<Cmd> {
     cmds
 }
 
+/// What comes between the keys of a row: a paste, a gesture or a resize.
+pub(crate) type Between = Option<fn() -> Msg>;
+
+/// A gesture at cell 5, 5: it hits the text of an open field, and nothing
+/// with a `:` line open.
+pub(crate) fn gesture(gesture: Gesture) -> Msg {
+    Msg::Mouse(Mouse {
+        gesture,
+        at: Position::new(5, 5),
+        shift: false,
+    })
+}
+
 /// Draws the ids `t001`, `t002` and so on.
 #[derive(Default)]
 struct Counter(Cell<usize>);

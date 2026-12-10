@@ -5,7 +5,7 @@
 use lsty_core::{
     dates::Clock,
     errs::{self, Code, Source},
-    keys::{Action, Mods, Named, Stroke},
+    keys::{Action, Fed, Mods, Named, Outcome as Pressed, Stroke},
     list::{Snapshot, Task},
     ops::{self, AddParams, Landing, Outcome, Place as Where, Seen, Target},
     todotxt::Kind,
@@ -580,13 +580,22 @@ impl Model {
     pub(crate) fn paste(&mut self, text: &str) {
         match self.keys_to() {
             Keys::Field => {
+                let held = self.waiting();
+                self.type_text(held);
                 if let Some(draft) = &mut self.edit {
                     draft.field.paste(text);
                     self.follow_word(true, false);
                     self.scroll();
                 }
             }
-            Keys::Line => self.paste_line(text),
+            Keys::Line => {
+                let held = self.waiting();
+                drop(self.prompt_keys(Fed {
+                    outcome: Pressed::NoMatch,
+                    text: held,
+                }));
+                self.paste_line(text);
+            }
             Keys::Output => self.paste_help(text),
             Keys::Theme => self.paste_theme(text),
             Keys::Picker | Keys::List => {}

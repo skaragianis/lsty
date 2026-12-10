@@ -8,10 +8,11 @@ use lsty_core::{
 use crate::{
     field::Field,
     model::Model,
-    msg::Msg,
+    msg::{Gesture, Msg},
     prompt::matching,
     test_util::{
-        alone, deps, keys, press, reload, screen, started, todo_of, workdir,
+        Between, alone, deps, gesture, keys, press, reload, screen, started,
+        todo_of, workdir,
     },
 };
 
@@ -780,13 +781,20 @@ fn the_search_popup_names_places_as_the_list_filters() {
 
 /// Only the user's own keys of the line beat the candidates' `<C-e>`,
 /// whole or as the start of a longer key, with no warning; `<C-y>` keeps
-/// the candidate as it always did.
+/// the candidate as it always did. The first key of a longer binding waits:
+/// a paste types it first, as a key matching nothing would; a wheel, a
+/// release or a resize leave it waiting.
 #[test]
 fn the_users_keys_of_the_line_win_over_the_candidates_keys() {
     let own = |action: &str, key: &str| {
         format!("[command]\n{action} = [\"{key}\"]\n")
     };
-    let cases = [
+    let waits = own("cursor_left", "jk");
+    let plain =
+        |(toml, pressed, want): (String, &'static str, &'static str)| {
+            (toml, pressed, None, "", want)
+        };
+    let mut cases = [
         (String::new(), "<C-e>", "ls +h"),
         (String::new(), "<C-y>", "ls +home"),
         (own("line_end", "<C-e>"), "<C-e>", "ls +home"),
@@ -803,12 +811,28 @@ fn the_users_keys_of_the_line_win_over_the_candidates_keys() {
             "<C-e>",
             "ls +h",
         ),
-    ];
-    for (toml, pressed, want) in cases {
+    ]
+    .map(plain)
+    .to_vec();
+    let paste: Between = Some(|| Msg::Paste("y".to_owned()));
+    let wheel: Between = Some(|| gesture(Gesture::Wheel { up: true }));
+    let release: Between = Some(|| gesture(Gesture::Up));
+    let resize: Between = Some(|| Msg::Resize(100, 30));
+    cases.extend([
+        (waits.clone(), "j", paste, "k", "ls +homejyk"),
+        (waits.clone(), "j", wheel, "kZ", "ls +homZe"),
+        (waits.clone(), "j", release, "kZ", "ls +homZe"),
+        (waits, "j", resize, "kZ", "ls +homZe"),
+    ]);
+    for (toml, pressed, between, after, want) in cases {
         let dir = workdir(LIST);
         fs::write(dir.path().join("keys.toml"), &toml).unwrap();
         let mut model = model_of(dir.path());
         keys(&mut model, &format!(":ls +h<Tab>{pressed}"));
+        if let Some(msg) = between {
+            model.update(msg());
+        }
+        keys(&mut model, after);
         assert_eq!(text_of(&model), want, "{toml} {pressed}");
         assert!(model.message.text().is_none(), "{toml} {pressed}");
     }
