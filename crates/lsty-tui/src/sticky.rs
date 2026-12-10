@@ -159,13 +159,14 @@ impl Model {
             .keys()
             .copied()
             .filter(|at| {
-                self.snap.at(at.source, at.nr).is_none_or(|task| {
-                    if self.sticky.pinned.contains(at) {
-                        task.is_open()
-                    } else {
-                        scope.holds(&self.snap, task)
-                    }
-                })
+                let Some(task) = self.snap.at(at.source, at.nr) else {
+                    return true;
+                };
+                if self.sticky.pinned.contains(at) {
+                    task.is_open()
+                } else {
+                    scope.holds(&self.snap, task)
+                }
             })
             .collect();
         for at in &shown {
