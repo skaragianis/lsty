@@ -36,8 +36,8 @@ type Lines = &'static [(usize, usize)];
 /// `:dep` on the first done copy of `m`, under its two todo lines; a `:dep`
 /// from line 3 on line 0, twins both; a `:do id:u` that took line 7; a
 /// restore of the two newest done copies of `r`, newest first; line 22
-/// alone, its twin hidden.
-const SHOWN: [(Lines, Lines); 10] = [
+/// alone, its twin hidden; a `:do id:b` with line 2 its only row.
+const SHOWN: [(Lines, Lines); 11] = [
     (&[(0, 0)], &[(0, 0), (0, 2), (0, 3)]),
     (&[(0, 0)], &[(0, 0)]),
     (&[], &[(0, 0), (0, 2), (0, 3)]),
@@ -48,6 +48,7 @@ const SHOWN: [(Lines, Lines); 10] = [
     (&[(1, 7)], &[(1, 6), (1, 7)]),
     (&[(1, 10), (1, 9)], &[(1, 10), (1, 9), (1, 8)]),
     (&[(0, 22)], &[(0, 22)]),
+    (&[], &[(0, 2)]),
 ];
 
 /// Every switch off.
@@ -63,7 +64,7 @@ const OFF: &[Hidden] = &[
 type Case = (usize, &'static [Hidden], &'static str, bool);
 
 #[rustfmt::skip]
-const CASES: [Case; 61] = [
+const CASES: [Case; 63] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
     (0, OFF, "b is on 3 lines, also on 2, 3 — :id 2 gives one a new id", false),
@@ -88,6 +89,9 @@ const CASES: [Case; 61] = [
     // the rows
     (8, OFF, "r is on 2 lines, also on 3 — :id 1 gives one a new id", true),
     (1, OFF, "b is on 3 lines — :id 1 gives one a new id", true),
+    // the first it counts that a row shows
+    (10, OFF, "b is on 3 lines — :id 1 gives one a new id", true),
+    (10, OFF, "b is on 3 lines — :id 2 gives one a new id", false),
     (1, OFF, "b is on 3 lines — :id 1 gives it a new id", false),
     (0, OFF, "b is on 3 lines, also on 2, 3 — gc shows them", false),
     (3, OFF, "b is on 3 lines, none shown — gc shows them", true),
