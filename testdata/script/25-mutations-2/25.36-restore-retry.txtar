@@ -21,7 +21,7 @@ cmp stdout out2
 cp half-todo todo.txt
 cp half-done done.txt
 exec lsty restore id:c1,done:1 --human --no-config
-cmp stdout out2id
+cmp stdout out2
 # A copy that is started and blocked keeps its claim.
 cp claimed todo.txt
 cp half-done done.txt
@@ -45,9 +45,7 @@ Call client id:c1
 -- half-done --
 x 2026-09-28 Call client id:c1
 -- out2 --
-finished an interrupted move of 1
--- out2id --
-finished an interrupted move of c1
+finished an interrupted move of id:c1
 -- claimed --
 Call client id:c1 dep:b started:2026-12-01T0900Z owner:alice
 Blocker id:b

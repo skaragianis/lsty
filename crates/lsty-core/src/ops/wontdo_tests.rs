@@ -360,7 +360,7 @@ const DONE_FILE: &[Case] = &[
             "done:1 is already done",
             "1 done: A",
             "archived to done.txt as done:1",
-            "finished an interrupted move of done:1",
+            "finished an interrupted move of id:a",
         ],
         ..BASE
     },

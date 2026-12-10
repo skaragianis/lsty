@@ -6,10 +6,10 @@ use std::{borrow::Cow, sync::Arc};
 
 use super::{
     staged::{LineRef, Path},
-    tx::{Tx, gone, is_id_ref},
+    tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, Name, Nr, Result, Source, lossy_path},
+    errs::{Id, Msg, Name, Nr, Result, Source, lossy_path},
     fsio,
     list::{Task, TaskId},
     todotxt::Line,
@@ -71,19 +71,35 @@ impl Tx {
     }
 
     /// Says that a retry has finished what a crash left half done to the
-    /// task now at `at`: named as its target named it, by its id for an
-    /// agent, else by the line it has now.
-    pub(super) fn say_interrupted(&mut self, at: LineRef) -> Result<()> {
-        let by_id = self
-            .file(at.source)
-            .rows()
-            .get(at.index)
-            .filter(|row| row.given.as_deref().is_some_and(is_id_ref))
-            .and_then(|row| row.handle.clone());
-        let at = self.written_by(at, by_id)?;
+    /// task now at `line`: by its `id:` when lsty may write it and it finds
+    /// that task, else by the line the move wrote.
+    pub(super) fn say_interrupted(&mut self, line: LineRef) -> Result<()> {
+        let mut at = self.written_name(line)?;
+        at.id = at.id.filter(|id| self.id_finds(id, line));
+        if let Some(id) = &at.id {
+            at.typed = format!("id:{id}");
+        }
         self.note(Msg::finished_move(at));
         self.did_last();
         Ok(())
+    }
+
+    /// Whether `id:<id>` finds the line `at` in the files as written: the
+    /// one line of the todo file that carries the id, else the one of the
+    /// done file.
+    fn id_finds(&self, id: &Id, at: LineRef) -> bool {
+        let with = |source| -> Vec<LineRef> {
+            self.live_ids()
+                .filter(|(r, i)| {
+                    r.source == source && i == id.as_str().as_bytes()
+                })
+                .map(|(r, _)| r)
+                .collect()
+        };
+        match (with(Source::Todo).as_slice(), with(Source::Done).as_slice()) {
+            ([one], [] | [_]) | ([], [one]) => *one == at,
+            _ => false,
+        }
     }
 
     /// Stages `raw` as the line of the task `id` in `dest`: over the copy
@@ -118,7 +134,7 @@ impl Tx {
             }
             None => self.append(dest, raw, Path::Action),
         };
-        self.derive(line, id);
+        self.file_mut(line.source).rows_mut()[line.index].origin = Some(id);
         self.blank(id);
         Ok((line, over.is_some()))
     }
@@ -126,21 +142,11 @@ impl Tx {
     /// A staged line as a message names it: by the line it has in the
     /// file as it will be written.
     pub(super) fn written_name(&self, line: LineRef) -> Result<Name> {
-        self.written_by(line, None)
-    }
-
-    /// [`Tx::written_name`], by the reference `typed` when the task was
-    /// named by its id.
-    fn written_by(
-        &self,
-        line: LineRef,
-        typed: Option<String>,
-    ) -> Result<Name> {
         let at = self.file(line.source).position(line.index);
         let nr = at.and_then(Nr::from_index).ok_or_else(gone)?;
         let row = self.file(line.source).rows().get(line.index);
         let id = row.and_then(|r| self.row_id(r));
-        let typed = typed.unwrap_or_else(|| line.source.numbered(nr));
+        let typed = line.source.numbered(nr);
         let name = Name::new(typed, id.as_deref(), line.source, None);
         Ok(name.written(nr, (line.source, line.index)))
     }
