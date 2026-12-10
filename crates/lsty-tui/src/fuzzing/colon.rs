@@ -42,11 +42,22 @@ pub(super) fn run(
 /// `del` of a row by its place, by its `id:` or of the place after the last
 /// row, which can be a line of the file. It must write on the row at that
 /// place and no other line, and name that row; past the last row it is no
-/// task and writes nothing.
+/// task and writes nothing. In VISUAL the line holds the selection's range,
+/// and the command is typed after it, to write on the selected rows only.
 fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
     let how = usize::from(op - COLON.start());
-    if !colon_open(side, trail) {
+    let Some(ranged) = colon_open(side, trail) else {
         return;
+    };
+    if ranged {
+        // a space, as `del` alone reads as the keys d-e-l
+        let text = ["do", "del "][how % 2];
+        trail.push(format!("{text}<CR>"));
+        keys(&mut side.model, text);
+        let lines = side.model.rows_of(0).iter();
+        side.opened =
+            lines.map(|r| (r.source as usize, r.nr.index())).collect();
+        return side.checked("<CR>", trail);
     }
     // the list as it is when `<CR>` runs the command: `:` lets go of the
     // sticky tasks
@@ -96,19 +107,23 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
     }
 }
 
-/// Presses `:`; whether the command line it opened is empty.
-fn colon_open(side: &mut Side, trail: &mut Vec<String>) -> bool {
+/// Presses `:`; tells whether the command line it opened holds the range of
+/// the selection, `'<,'>`, and nothing else; none when it holds other text.
+fn colon_open(side: &mut Side, trail: &mut Vec<String>) -> Option<bool> {
     trail.push(":".to_owned());
     side.checked(":", trail);
-    let line = side.model.line.as_ref();
-    line.is_some_and(|l| l.field.text().is_empty())
+    match side.model.line.as_ref()?.field.text() {
+        "" => Some(false),
+        "'<,'>" => Some(true),
+        _ => None,
+    }
 }
 
 /// `:dep` or, with the low bit of `op`, `:undep`, between the rows two
 /// bytes pick (a task and itself too): the lines of both rows may change, and
 /// the clauses it says are read against them.
 fn link(side: &mut Side, op: u8, at: [u8; 2], trail: &mut Vec<String>) {
-    if !colon_open(side, trail) {
+    if colon_open(side, trail) != Some(false) {
         return;
     }
     let rows = shown(&side.model);
