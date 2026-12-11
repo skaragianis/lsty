@@ -1,18 +1,19 @@
 //! `due`: set or clear the due date.
 
 use super::{
+    Pass,
     env::Env,
     finish::already_done,
     refs::Target,
-    result::{Outcome, Pass},
+    result::Outcome,
     run::run,
     tag::{Applied, Tag, apply_tag},
     tokens::first_of_key,
     tx::Tx,
 };
 use crate::{
-    dates,
-    errs::{Field, Result},
+    dates::{self, Date},
+    errs::{Field, Fixed, Of, Result},
     list::{State, TaskId},
     todotxt::Kind,
 };
@@ -32,18 +33,18 @@ pub fn due(env: &Env<'_>, targets: &[Target], input: &str) -> Result<Outcome> {
             let line = tx.line_of(id)?.clone();
             if tx.task(id).is_some_and(|t| t.state() == State::Done) {
                 let (why, hint) = already_done(tx, id, &line, false);
-                tx.pass(id, why, hint);
+                tx.pass(id, (why, None), hint);
                 return Ok(());
             }
             match resolved {
                 None => clear_due(tx, env, id),
-                Some(date) => set_due(tx, env, id, &date.to_string()),
+                Some(date) => set_due(tx, env, id, date),
             }
         })
     })
 }
 
-fn set_due(tx: &mut Tx, env: &Env<'_>, id: TaskId, date: &str) -> Result<()> {
+fn set_due(tx: &mut Tx, env: &Env<'_>, id: TaskId, date: Date) -> Result<()> {
     let line = tx.line_of(id)?.clone();
     let name = tx.name(id);
     let tag = Tag {
@@ -53,13 +54,13 @@ fn set_due(tx: &mut Tx, env: &Env<'_>, id: TaskId, date: &str) -> Result<()> {
     };
     let next = match apply_tag(tx, id, &line, &tag)? {
         Applied::Kept => {
-            tx.pass(id, Pass::AlreadyDue, format!(" {date}"));
+            tx.pass(id, (Pass::AlreadyDue, Some(date)), None);
             return Ok(());
         }
         Applied::Added(next) | Applied::Set(next, _) => next,
     };
     tx.set_edited(env, id, next.raw().to_vec())?;
-    tx.did(name.then(format!(" due {date}")));
+    tx.did(name.of(Of::Due(date.into())));
     Ok(())
 }
 
@@ -67,13 +68,13 @@ fn clear_due(tx: &mut Tx, env: &Env<'_>, id: TaskId) -> Result<()> {
     let line = tx.line_of(id)?.clone();
     let name = tx.name(id);
     let Some(at) = first_of_key(&line, b"due") else {
-        tx.say(name.then(" has no due date"));
+        tx.say(name.of(Of::Fixed(Fixed::NoDueDate)));
         return Ok(());
     };
     let next = line
         .remove_token(at)
         .map_err(|_| tx.stamp_word_refusal(id))?;
     tx.set_edited(env, id, next.raw().to_vec())?;
-    tx.did(name.then(" due date cleared"));
+    tx.did(name.of(Of::Fixed(Fixed::DueCleared)));
     Ok(())
 }

@@ -12,7 +12,7 @@ use std::{
 
 use crate::{
     case::lower,
-    errs::{lossy, lossy_path},
+    errs::{Fail, Sys, lossy},
     list::{Snapshot, Task},
     todotxt::{FileLink, Kind as TokenKind, TokenView, url_in},
 };
@@ -20,10 +20,10 @@ use crate::{
 /// How a path is opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// It would run a program. The text says so.
-    Refused(String),
-    /// It is not there. The text says so.
-    Missing(String),
+    /// It would run a program. The failure says so.
+    Refused(Fail),
+    /// It is not there. The failure says so.
+    Missing(Fail),
     /// A text file, which the editor opens.
     Text,
     /// Anything else, which the system's opener opens.
@@ -59,12 +59,11 @@ const LAUNCHER_EXTS: [&str; 15] = [
 
 /// What a program that was started says when it fails, in the words of
 /// the error message.
-pub type HookResult = Result<(), String>;
+pub type HookResult = Result<(), Fail>;
 
 /// Says how `path` is opened.
 pub fn classify(path: &Path) -> Kind {
-    let missing =
-        || Kind::Missing(format!("{} does not exist", lossy_path(path)));
+    let missing = || Kind::Missing(Sys::NotThere(path.to_owned()).into());
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let info = match fs::metadata(&target) {
         Ok(info) => Some(info),
@@ -74,10 +73,7 @@ pub fn classify(path: &Path) -> Kind {
     let regular = info.as_ref().is_some_and(Metadata::is_file);
     let launches = has_launcher_ext(path) || has_launcher_ext(&target);
     if launches || (regular && is_executable(info.as_ref())) {
-        return Kind::Refused(format!(
-            "won't open executable: {}",
-            lossy_path(path)
-        ));
+        return Kind::Refused(Sys::Executable(path.to_owned()).into());
     }
     if regular && is_text(&target) {
         return Kind::Text;

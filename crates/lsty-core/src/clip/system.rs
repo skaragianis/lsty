@@ -10,7 +10,10 @@ use std::{
 };
 
 use super::{Program, Runner};
-use crate::program::{exec_failure, exit_text};
+use crate::{
+    errs::{Fail, Sys},
+    program::{exec_failure, exit_text},
+};
 
 /// How often a program that closed its output is asked whether it
 /// ended.
@@ -123,7 +126,7 @@ fn await_output(
         match rx.recv_timeout(POLL) {
             Ok(read) => return (read, ended.map(|(_, status)| status)),
             Err(RecvTimeoutError::Disconnected) => {
-                let lost = io::Error::other("the output was lost");
+                let lost = io::Error::other(Fail::from(Sys::OutputLost));
                 return (Err(lost), None);
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -146,7 +149,7 @@ fn await_output(
 }
 
 fn timed_out() -> io::Error {
-    io::Error::new(io::ErrorKind::TimedOut, "timed out")
+    io::Error::new(io::ErrorKind::TimedOut, Fail::from(Sys::TimedOut))
 }
 
 /// Reads the output of `child` on a thread of its own.
@@ -155,7 +158,7 @@ fn collect_output(
 ) -> io::Result<Receiver<io::Result<Vec<u8>>>> {
     let (tx, rx) = channel();
     let Some(mut stdout) = child.stdout.take() else {
-        return Err(io::Error::other("no output"));
+        return Err(io::Error::other(Fail::from(Sys::NoOutput)));
     };
     let spawned =
         thread::Builder::new()

@@ -403,7 +403,10 @@ fn soft(text: &str, old: &str) -> (String, Vec<String>) {
     let (out, warns) = super::soft_tags(text.as_bytes(), &old, day());
     let warns = warns
         .iter()
-        .map(|w| String::from_utf8_lossy(w).into_owned())
+        .map(|w| {
+            let said = crate::errs::Msg::from(w.clone()).cli();
+            String::from_utf8_lossy(&said).into_owned()
+        })
         .collect();
     (String::from_utf8(out).unwrap(), warns)
 }
@@ -447,36 +450,20 @@ fn typed_dates_are_written_out_and_bad_ones_are_kept_with_a_warning() {
 fn a_key_typed_twice_is_warned_about_once_for_the_first_value() {
     type Row = (&'static str, &'static str, &'static [&'static str]);
     let rows: [Row; 7] = [
-        (
-            "a due:1 due:2",
-            "a",
-            &[" already has due:1; the first one counts"],
-        ),
+        ("a due:1 due:2", "a", &["due:1"]),
         ("a due:1", "a", &[]),
-        (
-            "a due:1 due:2",
-            "a due:1",
-            &[" already has due:1; the first one counts"],
-        ),
+        ("a due:1 due:2", "a due:1", &["due:1"]),
         ("a due:1 due:2", "a due:1 due:2", &[]),
-        (
-            "a due:1 due:2 due:3",
-            "a due:1 due:2",
-            &[" already has due:1; the first one counts"],
-        ),
+        ("a due:1 due:2 due:3", "a due:1 due:2", &["due:1"]),
         ("a foo:1 foo:2", "a", &[]),
-        (
-            "a pri:A t:1 t:2",
-            "a",
-            &[" already has t:1; the first one counts"],
-        ),
+        ("a pri:A t:1 t:2", "a", &["t:1"]),
     ];
     for (typed, old, want) in rows {
         let old = crate::todotxt::Line::parse(old);
         let got = crate::ops::rules::repeated_keys(&old, typed.as_bytes());
         let got: Vec<String> = got
             .iter()
-            .map(|w| String::from_utf8_lossy(w).into_owned())
+            .map(|w| String::from_utf8_lossy(&w.text).into_owned())
             .collect();
         assert_eq!(got, want, "{typed}");
     }

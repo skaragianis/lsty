@@ -10,7 +10,7 @@ use crate::{
     config::Config,
     dates::Clock,
     discover::Found,
-    errs::{Code, Error, Field, Result},
+    errs::{Code, Error, Field, Refusal, Result},
     fsio::{Hooks, OsHooks},
     list::{self, Params, Snapshot},
     lock::Cancel,
@@ -36,11 +36,8 @@ impl Actor {
             return Ok(Self::Human);
         }
         if owner.contains(|c: char| c == ':' || c.is_whitespace()) {
-            return Err(Error::new(
-                Code::InvalidValue,
-                "an agent name has no whitespace or colon",
-            )
-            .with_field("field", Field::Str("owner".to_owned())));
+            return Err(Error::new(Code::InvalidValue, Refusal::AgentName)
+                .with_field("field", Field::Str("owner".to_owned())));
         }
         Ok(Self::Agent(Owner(owner.to_owned())))
     }

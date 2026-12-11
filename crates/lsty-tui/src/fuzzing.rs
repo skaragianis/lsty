@@ -9,7 +9,7 @@ use lsty_cli::inline_command;
 use lsty_core::{
     config::{Config, Hidden},
     dates::Date,
-    errs::Source,
+    errs::{Notice, Shown, Source},
     keys::{Action, Matcher, Mode, Outcome, parse_keys},
     todotxt::{Line, TokenView},
 };
@@ -28,7 +28,7 @@ use claims::{
     Claim, Clip, Held, Reopen, back_to, clip_held, echoes_held, heads,
     said_held, said_of_lines, touched,
 };
-use said::{Clause, Echo, Kind, Link, Message, Name, Of, Said, Via};
+use said::{Clause, Echo, Kind, Link, Message, Name, Of, Said, Tagged, Via};
 use same::{Same, Written};
 use waits::{
     blocked, closes, cycle_in, loop_in, loops_said, waits_on, waits_on_one,
@@ -42,7 +42,7 @@ use crate::{
     history::{Again, Way},
     insert::Draft,
     line::LineKind,
-    messages::{self, Tone},
+    messages::{Tone, notice},
     model::{Lost, Model},
     msg::Msg,
     press::{Answer, Command, opens_field, writes_line},
@@ -434,7 +434,7 @@ impl Side {
         let unread = self.unread([&before.0, &wrote], &name);
         let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
         let mut press = Press {
-            said: Message::of(self.model.message.text().unwrap_or_default()),
+            said: Message::shown(&self.model.message),
             was: &was,
             listed: &listed,
             closed,
@@ -662,14 +662,12 @@ impl Side {
             let same = if let Kind::Waits(_, Link::Stopped(h)) = &c.kind {
                 Same::Cut(h.clone())
             } else if let Kind::Echo(Echo::Tag {
-                tag,
-                key,
+                tag: Tagged::Id(id),
                 has: true,
                 ..
             }) = &c.kind
-                && key == "id"
             {
-                Same::Id(tag.clone(), press.today)
+                Same::Id(id.clone(), press.today)
             } else {
                 return None;
             };
@@ -1071,7 +1069,7 @@ struct Press<'a> {
     listed: &'a Files,
     /// How a message names the done task the key acts on, as the list
     /// showed it before the key.
-    closed: Option<String>,
+    closed: Option<Shown>,
     /// The lines the key acts on, of the list before it (`was`).
     rows: &'a [(usize, usize)],
     /// The lines on disk the key acts on: `rows`, followed to where another
@@ -1713,7 +1711,7 @@ fn enter(
         return;
     };
     let stays = refuses || opened == [NOWHERE];
-    let looked = side.model.message.text() == Some(messages::REFUSED);
+    let looked = side.model.message.said() == [notice(Notice::Refused).into()];
     assert_eq!(looked, stays, "<CR>: {trail:?}");
     assert!(!stays || side.typing(), "{trail:?}");
 }

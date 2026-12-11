@@ -77,7 +77,9 @@ fn run_calls(
             break;
         }
     }
-    let result = last.unwrap_or_else(|| Err(Error::new(Code::Usage, "none")));
+    let result = last.unwrap_or_else(|| {
+        Err(Error::new(Code::Usage, crate::errs::Refusal::NoFreeId))
+    });
     (dir.todo(), result)
 }
 

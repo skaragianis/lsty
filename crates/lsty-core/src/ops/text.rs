@@ -16,7 +16,7 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Code, Error, Result, quote},
+    errs::{Code, Error, Fixed, Of, Piece, Result, Usage},
     list::TaskId,
     todotxt::{
         Kind, Line, Parts, Priority, TokenView, build, inside_span,
@@ -84,7 +84,7 @@ fn type_into(
     let old = tx.line_of(id)?.clone();
     let name = tx.name(id);
     let raw = tx.set_edited_on(env, id, build(&old, typed), Path::Typed)?;
-    tx.did(name.clone().then(" ").then(&raw));
+    tx.did(name.clone().of(Of::Line(raw.clone())));
     tx.say_repeats(&name, &old, &raw);
     Ok(())
 }
@@ -140,11 +140,11 @@ fn replace_task(
     let name = tx.name(id);
     let raw = replacement(&old, text);
     if raw == old.raw() {
-        tx.say(name.then(" unchanged"));
+        tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
     let raw = tx.set_edited_on(env, id, raw, Path::Typed)?;
-    tx.did(name.clone().then(" ").then(&raw));
+    tx.did(name.clone().of(Of::Line(raw.clone())));
     tx.say_repeats(&name, &old, &raw);
     Ok(())
 }
@@ -223,9 +223,9 @@ pub fn del_term(
 fn term_text(raw: &str) -> Result<&str> {
     let term = raw.trim();
     if term.is_empty() {
-        return Err(Error::new(Code::Usage, "del needs a term"));
+        return Err(Error::new(Code::Usage, Usage::DelNeedsTerm));
     }
-    refuse_break(term.as_bytes(), "a term", "")?;
+    refuse_break(term.as_bytes(), Piece::Term, None)?;
     Ok(term)
 }
 
@@ -242,7 +242,7 @@ fn delete_term(
     // after it cannot become a priority or a date
     let lead = desc.get(..trim_range(desc).start).unwrap_or_default();
     let Some(kept) = without_term(desc, lead.len(), term.as_bytes()) else {
-        tx.say(name.then(format!(" has no {}", quote(term))));
+        tx.say(name.of(Of::HasNoTerm(term.as_bytes().to_vec())));
         return Ok(());
     };
     let raw = [line.head(), lead, &kept].concat();
@@ -250,7 +250,7 @@ fn delete_term(
         return Err(tx.stamp_word_refusal(id));
     }
     let raw = tx.set_edited(env, id, raw)?;
-    tx.did(name.then(" ").then(raw));
+    tx.did(name.of(Of::Line(raw)));
     Ok(())
 }
 

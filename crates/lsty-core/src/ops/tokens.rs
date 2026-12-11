@@ -17,9 +17,6 @@ pub(super) fn is_claim_tag(tok: &TokenView<'_>) -> bool {
     tok.kind == Kind::Tag && is_claim_key(tok.key)
 }
 
-/// What to do instead of writing `ended:` by hand.
-pub(super) const ENDED_HINT: &str = "ended: is written by lsty do";
-
 /// The texts of the `started:`, `ended:` and `owner:` tokens, sorted.
 pub(super) fn claim_tokens(line: &Line) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = line

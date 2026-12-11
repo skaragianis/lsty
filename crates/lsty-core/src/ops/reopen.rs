@@ -13,13 +13,10 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, NOW_YOURS, Result, Source},
+    errs::{Back, Fixed, Of, Result, Source},
     list::{State, TaskId},
     todotxt::{Line, Parts, TokenView, anchored, is_wontdo},
 };
-
-/// The words after a task reopened.
-pub(crate) const REOPENED: &str = " reopened";
 
 /// Un-completes each done target; an archived one moves back to the todo
 /// file, as `restore` moves it. There is no blocked check.
@@ -70,16 +67,15 @@ fn reopen_task(
     };
     if task.state() != State::Done {
         if copy.is_none() {
-            tx.say(name.then(" is already open"));
+            tx.say(name.of(Of::Fixed(Fixed::AlreadyOpen)));
         }
         return Ok(());
     }
     let (open, back) = unfinished(tx, env, id, opts)?;
     tx.set(id, open.raw(), Path::Action);
-    let reopened = name.clone().then(REOPENED);
-    tx.did(Msg::back_to(name.clone(), reopened, back));
+    tx.did(name.clone().of(Of::Reopened(None, back)));
     if rec {
-        tx.note(name.then(" has rec:; its next occurrence stays in the list"));
+        tx.note(name.of(Of::Fixed(Fixed::RecStays)));
     }
     Ok(())
 }
@@ -95,7 +91,7 @@ pub(super) fn unfinished(
     env: &Env<'_>,
     id: TaskId,
     opts: ClaimOpts,
-) -> Result<(Line, Vec<u8>)> {
+) -> Result<(Line, Option<Back>)> {
     let actor = &env.actor;
     let task = tx.task(id).ok_or_else(gone)?;
     let line = tx.snapshot().line(task);
@@ -129,15 +125,15 @@ fn leaves(line: &Line) -> impl Fn(&TokenView<'_>) -> bool {
 }
 
 /// What a reopened task says about whose claim it is back to.
-fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Vec<u8> {
+fn back_to(actor: &Actor, line: &Line, opts: ClaimOpts) -> Option<Back> {
     let tags = line.tags();
-    match tags.owner {
-        _ if opts.takeover => NOW_YOURS.as_bytes().to_vec(),
-        _ if !tags.underway => Vec::new(),
-        Some(owner) => [b"; back to ", owner].concat(),
-        None if actor.is_human() => b"; yours again".to_vec(),
-        None => [b"; back to ", HUMAN_NAME].concat(),
-    }
+    Some(match tags.owner {
+        _ if opts.takeover => Back::NowYours,
+        _ if !tags.underway => return None,
+        Some(owner) => Back::To(owner.to_vec()),
+        None if actor.is_human() => Back::YoursAgain,
+        None => Back::To(HUMAN_NAME.to_vec()),
+    })
 }
 
 /// `line` without its mark, completion date and `wontdo:true`, with its

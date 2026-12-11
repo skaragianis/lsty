@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     discover::report_file,
-    errs::{Result, Source},
+    errs::{Clause, Result, Source},
     fsio,
     todotxt::Line,
 };
@@ -31,8 +31,7 @@ pub fn report(env: &Env<'_>) -> Result<Outcome> {
         let mut file = fsio::read(&path)?;
         let last = last_line(&file.data);
         if last.split_once(' ').is_some_and(|(_, seen)| seen == counts) {
-            let line = last.to_owned();
-            tx.say(line);
+            tx.say(Clause::Logged(last.to_owned()));
             return Ok(());
         }
         let line = format!("{} {counts}", env.clock.local_stamp());
@@ -42,7 +41,7 @@ pub fn report(env: &Env<'_>) -> Result<Outcome> {
         }
         log.extend_from_slice(line.as_bytes());
         log.push(b'\n');
-        tx.say(line);
+        tx.say(Clause::Logged(line));
         tx.log = Some(LogFile { path, file });
         Ok(())
     })

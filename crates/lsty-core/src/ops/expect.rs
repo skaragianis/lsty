@@ -3,7 +3,8 @@
 use super::refs::{Target, resolve};
 use crate::{
     errs::{
-        Code, Error, Field, Msg, Result, Source, lossy, quote, squash_bytes,
+        Clause, Code, Error, Field, Hint, Msg, Refusal, Result, Source, lossy,
+        squash_bytes,
     },
     list::{Snapshot, Task, expect_arg},
     query::contains,
@@ -15,11 +16,7 @@ use crate::{
 pub fn id_hint(snap: &Snapshot, target: &Target, verb: &str) -> Option<Msg> {
     let task = resolve(snap, target).ok()?;
     let expect = expect_arg(snap, task);
-    Some(
-        Msg::from("use id: \u{2014} ")
-            .lsty()
-            .then(format!("{verb} {} {expect}", target.handle())),
-    )
+    Some(Hint::UseId(verb.to_owned(), target.handle(), expect).into())
 }
 
 /// The text a caller expects a task to have, and how strictly.
@@ -79,11 +76,8 @@ fn mismatch(
     let handle = target.handle();
     let Some(task) = task else {
         let expected = lossy(&expect.text);
-        let message = format!(
-            "task {handle} does not exist, expected {}",
-            quote(&expect.text)
-        );
-        return Error::new(Code::ExpectMismatch, message)
+        let failed = Refusal::NoTaskExpected(handle, expect.text.clone());
+        return Error::new(Code::ExpectMismatch, failed)
             .with_place(place.1, place.0)
             .with_field("expected", Field::Str(expected))
             .with_field("actual", Field::Null);
@@ -99,15 +93,10 @@ pub(super) fn mismatch_at(
     expected: &[u8],
 ) -> Error {
     let actual = snap.line(task).text();
-    let said = Msg::from("task ")
-        .and(snap.name(task, handle))
-        .then(format!(
-            " is {}, expected {}",
-            quote(&actual),
-            quote(expected)
-        ));
+    let name = snap.name(task, handle);
+    let said = Clause::Mismatch(name, actual.clone(), expected.to_vec());
     let (actual, expected) = (lossy(&actual), lossy(expected));
-    Error::named(Code::ExpectMismatch, said)
+    Error::new(Code::ExpectMismatch, said)
         .with_task(snap.ref_of(task))
         .with_field("expected", Field::Str(expected))
         .with_field("actual", Field::Str(actual))

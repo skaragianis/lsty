@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use lsty_core::{
-    errs::Source,
+    errs::{self, Clause, Count, Notice, Source},
     keys::Action,
     list::{Snapshot, TaskId},
     ops::{self, Change, ChangeKind, PasteLine, Place, Relink, Seen},
@@ -16,10 +16,10 @@ use crate::{
     hints::dim,
     history::Again,
     insert::first_touched,
-    messages::{self, Tone},
+    messages::{Tone, notice},
     model::Model,
     msg::Cmd,
-    press::{Refusal, decide},
+    press::decide,
     track::Moves,
 };
 
@@ -209,7 +209,7 @@ impl Model {
         let (text, n) = (yank.text.clone(), yank.lines.len());
         self.ending(&ids, |m| {
             m.clip = Some(yank);
-            m.message.say(messages::yanked(n));
+            m.message.say(Count::Yanked(n));
             true
         });
         self.copy_out(text)
@@ -219,7 +219,7 @@ impl Model {
     /// programs that write it are run; a failure of those is noted.
     pub(crate) fn copy_out(&mut self, text: Vec<u8>) -> Vec<Cmd> {
         if let Err(e) = self.deps.clipboard.write(&text) {
-            self.note(e.message());
+            self.note(e.said().clone());
             self.message.tone = self.message.tone.max(Tone::Warning);
         }
         vec![Cmd::Copy(text)]
@@ -263,7 +263,8 @@ impl Model {
     /// to the task under the cursor, in one write.
     pub(crate) fn paste_tasks(&mut self, action: Action) {
         let Some(source) = self.paste_source() else {
-            return self.refuse(Refusal::Says(messages::NO_PASTE), &[]);
+            let none = errs::Refusal::NothingToPaste.into();
+            return self.warn(Clause::Fail(none));
         };
         let place = self.paste_place(action);
         let result =
@@ -281,7 +282,7 @@ impl Model {
             yank.drop_links();
         }
         if source.fell {
-            self.note(messages::UNREADABLE);
+            self.note(notice(Notice::Unreadable));
             self.message.tone = self.message.tone.max(Tone::Warning);
         }
         self.cursor_to(first);

@@ -5,7 +5,7 @@ use super::{
     undep,
 };
 use crate::{
-    errs::{Code, Error, Field, Id, Msg, Name, Part, Place, Source, lossy},
+    errs::{Code, Error, Field, Id, Msg, Name, Place, Source, lossy},
     todotxt::Line,
 };
 
@@ -1473,19 +1473,14 @@ fn check_refused(at: &str, err: &Error, want: &Refused, read: &str) {
 
 /// The tasks a message names.
 fn names(msg: &Msg) -> Vec<Name> {
-    let parts = msg.parts().into_iter();
-    parts
-        .filter_map(|p| match p {
-            Part::Name(n) => Some(n),
-            Part::Text(_) | Part::Lsty => None,
-        })
-        .collect()
+    let mut msg = msg.clone();
+    msg.names_mut().into_iter().map(|n| n.clone()).collect()
 }
 
 /// A refusal names a line of todo.txt read by no id, or by the one it was
 /// read with: the write that would have given it another is refused.
 fn check_read_ids(at: &str, err: &Error, read: &[&str]) {
-    let msgs = err.said().into_iter().chain(err.hint_said());
+    let msgs = std::iter::once(err.said()).chain(err.hint_said());
     for n in msgs.flat_map(names) {
         if let (Source::Todo, Some(Place::Read(nr))) = (n.source, n.place) {
             let had = read_id(read[nr.index()]);
@@ -1511,7 +1506,7 @@ fn check_path_names(
     (path, added): (&[u32], Option<u32>),
     read: &[&str],
 ) {
-    let names = names(err.said().expect("names the path"));
+    let names = names(err.said());
     assert_eq!(names.len(), path.len(), "{at} names");
     let Some(Field::Refs(refs)) = err.field("path") else {
         panic!("{at} no path");

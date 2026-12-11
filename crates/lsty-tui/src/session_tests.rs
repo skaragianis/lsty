@@ -135,7 +135,7 @@ fn kept_after(name: &str, data: &[u8], why: &str, act: fn(&mut Model)) {
     let want =
         format!("can't save session state: {}: {why}", lossy_path(&path));
     assert_eq!(model.message.text(), Some(want.as_str()));
-    model.message.put(None);
+    model.message.put(Vec::new(), false);
     act(&mut model);
     assert_eq!(model.message.text(), None, "{why}");
     assert_eq!(fs::read(&path).ok().as_deref(), Some(data), "{why}");
@@ -376,12 +376,17 @@ fn a_folder_failure_names_the_folder_that_failed() {
     fs::write(&file, "x").unwrap_or_default();
     let want = format!("{}: not a directory", file.display());
     let store = Store::new(Some(file.clone()));
-    assert_eq!(store.save_history(&Saved::default()), Err(want.clone()));
+    let said = |s: &Store| {
+        s.save_history(&Saved::default()).map_err(|e| e.to_string())
+    };
+    assert_eq!(said(&store), Err(want.clone()));
     let store = Store::new(Some(file.join("lsty")));
-    assert_eq!(store.save_history(&Saved::default()), Err(want));
+    assert_eq!(said(&store), Err(want));
     // A name too long for the system fails the same way.
     let long = dir.path().join("x".repeat(300));
-    let err = save(&long.join("f.toml"), None, b"").unwrap_err();
+    let err = save(&long.join("f.toml"), None, b"")
+        .unwrap_err()
+        .to_string();
     assert!(err.starts_with(&format!("{}: ", long.display())), "{err}");
 }
 
@@ -437,7 +442,7 @@ fn a_chain_of_links_past_the_limit_is_refused_and_left_alone() {
             .unwrap_or_else(|e| panic!("{e}"));
     }
     // 41 links to a missing file: one past the limit.
-    let err = save(&name(40), None, b"x\n").unwrap_err();
+    let err = save(&name(40), None, b"x\n").unwrap_err().to_string();
     assert!(err.contains("too many levels"), "{err}");
     assert!(!real.exists());
     for i in 0..=40 {

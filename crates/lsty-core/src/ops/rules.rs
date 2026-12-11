@@ -6,14 +6,17 @@ use std::io::Write as _;
 use super::{
     env::{Actor, Env},
     idrules::check_typed_ids,
-    lifecycle::{BLOCKED_HINT, UNSTARTED_HINT, blocked_said},
+    lifecycle::blocked_said,
     staged::{LineRef, Path, Row},
-    tokens::{ENDED_HINT, claim_tokens},
+    tokens::claim_tokens,
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
     dates::{self, Date},
-    errs::{Code, Error, Field, Msg, Name, Ref, Result, lossy},
+    errs::{
+        Accepted, Code, Error, Field, Fixed, Hint, Invalid, Msg, Name, Of,
+        Piece, Ref, Refusal, Result, Token, Words, lossy,
+    },
     list::{Snapshot, Task, TaskId},
     todotxt::{Kind, Line, Rec, TokenView, anchored, trim},
 };
@@ -40,9 +43,10 @@ pub(super) fn edit_line(
 ) -> Result<Vec<u8>> {
     let text = trim(raw);
     if text.is_empty() {
-        return Err(Error::new(Code::Usage, format!("{action} needs text")));
+        let failed = Refusal::NeedsText(action.into());
+        return Err(Error::new(Code::Usage, failed));
     }
-    super::newline::refuse_break(text, "a task", "")?;
+    super::newline::refuse_break(text, Piece::Task, None)?;
     resolve_line(text, today)
 }
 
@@ -108,9 +112,9 @@ pub(super) fn check_rec(line: &Line) -> Result<()> {
         return Ok(());
     }
     let value = lossy(tok.value);
-    let message = format!("not a recurrence: {value}");
+    let failed = Invalid::NotARecurrence(value.clone()).into();
     Err(
-        Error::invalid_value(message, &value, &["3d, 2w, 1m, 1y, 5b, +1m"])
+        Error::invalid_value(failed, &value, &[Accepted::Recurrence])
             .with_field("field", Field::Str("rec".to_owned())),
     )
 }
@@ -124,13 +128,13 @@ pub(super) fn blocked_error(
     refer: &impl Fn(&Task) -> Ref,
 ) -> Error {
     let blockers = after.blockers_of(task).map(refer).collect();
-    Error::named(Code::Blocked, said)
+    Error::new(Code::Blocked, said)
         .with_field("blockers", Field::Refs(blockers))
 }
 
 /// A warning for each single-valued key that `new` has more often than
 /// `old`, and more than once: the first one counts.
-pub(super) fn repeated_keys(old: &Line, new: &[u8]) -> Vec<Vec<u8>> {
+pub(super) fn repeated_keys(old: &Line, new: &[u8]) -> Vec<Token> {
     let new = Line::parse(new);
     let count = |line: &Line, key: &[u8]| {
         line.tokens().filter(|t| t.is_tag(key)).count()
@@ -139,8 +143,9 @@ pub(super) fn repeated_keys(old: &Line, new: &[u8]) -> Vec<Vec<u8>> {
         .iter()
         .filter(|key| count(&new, key) > count(old, key).max(1))
         .filter_map(|key| new.tokens().find(|t| t.is_tag(key)))
-        .map(|first| {
-            [b" already has ", first.text, b"; the first one counts"].concat()
+        .map(|first| Token {
+            key: first.key.to_vec(),
+            text: first.text.to_vec(),
         })
         .collect()
 }
@@ -148,8 +153,8 @@ pub(super) fn repeated_keys(old: &Line, new: &[u8]) -> Vec<Vec<u8>> {
 impl Tx {
     /// Says each warning of [`repeated_keys`] after `name`.
     pub(super) fn say_repeats(&mut self, name: &Name, old: &Line, new: &[u8]) {
-        for tail in repeated_keys(old, new) {
-            self.note(name.clone().then(tail));
+        for tag in repeated_keys(old, new) {
+            self.note(name.clone().of(Of::FirstCounts(tag)));
         }
     }
 
@@ -224,13 +229,13 @@ impl Tx {
             return Ok(starts(task, old, &cur, new).then_some(id));
         }
         let hint = if was.iter().filter(ended).ne(now.iter().filter(ended)) {
-            Msg::from(ENDED_HINT)
+            Words::Ended
         } else if now.len() > was.len() {
-            Msg::from("use ").lsty().then("start")
+            Words::Start
         } else {
-            Msg::from("use ").lsty().then("stop")
+            Words::Stop
         };
-        let said = self.name(id).then(": a text edit can't change a claim");
+        let said = self.name(id).of(Of::Fixed(Fixed::ClaimByText));
         Err(wrong_state(&self.snap, task, task.state(), said, hint))
     }
 
@@ -255,10 +260,10 @@ impl Tx {
         let read = |b: &Task| self.name_read(&after, b);
         let said = blocked_said(&after, task, self.name(id), &|b| read(b).0);
         // Nothing on a cycle can be finished first.
-        let hint = if task.cycle() {
-            UNSTARTED_HINT
+        let hint: Msg = if task.cycle() {
+            Words::Unstarted.into()
         } else {
-            BLOCKED_HINT
+            Hint::Blocked(None).into()
         };
         let err = blocked_error(&after, task, said, &|b| read(b).1);
         Err(err.with_hint(hint))

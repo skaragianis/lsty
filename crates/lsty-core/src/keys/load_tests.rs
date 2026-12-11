@@ -28,7 +28,7 @@ fn load_text(
 fn messages(warnings: &[Warning]) -> Vec<String> {
     warnings
         .iter()
-        .map(|w| format!("{}|{}", w.source, w.message))
+        .map(|w| format!("{}|{}", w.source, w.message()))
         .collect()
 }
 
@@ -415,7 +415,7 @@ const ROWS: &[Row] = &[
         case: "mode that is not a table",
         text: "normal = [\"x\"]",
         want: &["dd", "<Del>"],
-        warnings: &["[normal]: expected a table"],
+        warnings: &["[normal]: expected table"],
         ..BASE
     },
     Row {
@@ -723,7 +723,7 @@ fn an_array_of_tables_warns_once() {
         false,
         "<Space>",
     );
-    let one = keys_warning("[normal]: expected a table");
+    let one = keys_warning("[normal]: expected table");
     assert_eq!(warnings, [one]);
     assert_eq!(keymap.keys(Mode::Normal, Action::Delete), ["dd", "<Del>"]);
 }
@@ -731,7 +731,7 @@ fn an_array_of_tables_warns_once() {
 #[test]
 fn an_empty_array_is_no_table_either() {
     let (keymap, warnings) = load_text("normal = []", false, "<Space>");
-    assert_eq!(warnings, [keys_warning("[normal]: expected a table")]);
+    assert_eq!(warnings, [keys_warning("[normal]: expected table")]);
     assert_eq!(keymap.keys(Mode::Normal, Action::Delete), ["dd", "<Del>"]);
 }
 

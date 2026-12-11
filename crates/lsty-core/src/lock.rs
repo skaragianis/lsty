@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::errs;
+use crate::{errs, errs::Op};
 
 mod flock;
 mod folders;
@@ -64,7 +64,7 @@ impl Held {
         let mut failed = None;
         while let Some((file, at)) = self.locks.pop() {
             if let Err(e) = file.unlock() {
-                failed.get_or_insert_with(|| errs::io("unlock", &at, e));
+                failed.get_or_insert_with(|| errs::io(Op::Unlock, &at, e));
             }
         }
         failed.map_or(Ok(()), Err)
@@ -126,7 +126,7 @@ fn lock_folder<F: Flock + ?Sized>(
 ) -> errs::Result<()> {
     let dir = &folder.dir;
     let handle = File::open(dir)
-        .map_err(|e| errs::io_at("lock", dir, "open", dir, e))?;
+        .map_err(|e| errs::io_at((Op::Lock, dir), (Op::Open, dir), e))?;
     match wait.lock(flock, &handle, folder.mode()) {
         Ok(()) => held.locks.push((handle, dir.clone())),
         Err(Failure::Io(e)) if flock::unsupported(&e) => {

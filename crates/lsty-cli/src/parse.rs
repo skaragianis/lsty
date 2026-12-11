@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use lsty_core::{
-    errs::{Code, Error, Field, Msg, Result, help_hint, quote},
+    errs::{
+        Code, Error, Fail, Field, Hint, Invalid, Msg, Result, Usage, help_hint,
+    },
     list::SortField,
 };
 
@@ -142,10 +144,6 @@ impl Opt {
 /// The short option that takes the next word: the config file of todo.sh.
 pub(crate) const CONFIG_SHORT: char = 'd';
 
-/// Why `-n`, and `TODOTXT_PRESERVE_LINE_NUMBERS=0`, are refused.
-pub(crate) const NO_N: &str =
-    "option -n is not supported: lsty always keeps line numbers";
-
 /// The parts of a listing line that `-@`, `-+` and `-P` hide.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Hide {
@@ -236,24 +234,24 @@ pub(crate) enum Last {
 }
 
 /// A usage error with the generic hint.
-pub(crate) fn usage(message: impl Into<String>) -> Error {
-    Error::new(Code::Usage, message).with_hint(help_hint())
+pub(crate) fn usage(said: impl Into<Msg>) -> Error {
+    Error::new(Code::Usage, said).with_hint(help_hint())
 }
 
 /// The usage error of a command that lacks an argument.
 pub(crate) fn needs() -> Error {
-    usage("missing argument")
+    usage(Usage::MissingArgument)
 }
 
 /// The usage error of a command that has an argument too many.
 pub(crate) fn too_many() -> Error {
-    usage("too many arguments")
+    usage(Usage::TooManyArguments)
 }
 
 /// A usage error takes the synopsis of `command` as its hint.
 pub(crate) fn with_synopsis(err: Error, command: &Command) -> Error {
     if err.code() == Code::Usage {
-        err.with_hint(Msg::from("usage: ").lsty().then(command.synopsis))
+        err.with_hint(Hint::Usage(command.synopsis))
     } else {
         err
     }
@@ -345,9 +343,9 @@ struct Scanner {
 }
 
 impl Scanner {
-    fn fail(&mut self, message: String) {
+    fn fail(&mut self, failed: impl Into<Msg>) {
         if self.error.is_none() {
-            self.error = Some(usage(message));
+            self.error = Some(usage(failed));
         }
     }
 
@@ -394,7 +392,7 @@ impl Scanner {
                 'P' => s.hide.priority ^= true,
                 'f' | 'N' | 'v' | 'x' => {}
                 'n' => {
-                    self.fail(NO_N.to_owned());
+                    self.fail(Usage::NoN(None));
                     return 0;
                 }
                 CONFIG_SHORT => {
@@ -403,7 +401,7 @@ impl Scanner {
                 'h' => self.add(Opt::Help, String::new()),
                 'V' => self.add(Opt::Version, String::new()),
                 _ => {
-                    self.fail(format!("unknown option {token}"));
+                    self.fail(Usage::UnknownOption(token.into()));
                     return 0;
                 }
             }
@@ -420,7 +418,7 @@ impl Scanner {
         next: Option<&String>,
     ) -> usize {
         match (rest, next) {
-            ("", None) => self.fail("option -d needs a file".to_owned()),
+            ("", None) => self.fail(Usage::NeedsFile),
             ("", Some(file)) => {
                 self.last = Last::Config(0);
                 self.shorts.config = Some(file.clone());
@@ -441,16 +439,16 @@ impl Scanner {
             None => (body, None),
         };
         let Some(opt) = Opt::from_name(name) else {
-            self.fail(format!("unknown option --{name}"));
+            self.fail(Usage::UnknownOption(format!("--{name}")));
             return 0;
         };
         match (opt.takes(), value) {
             (Takes::Nothing, Some(_)) => {
-                self.fail(format!("option --{name} takes no value"));
+                self.fail(Usage::TakesNoValue(name.into()));
             }
             (Takes::Value, None) => {
                 let Some(next) = next else {
-                    self.fail(format!("option --{name} needs a value"));
+                    self.fail(Usage::NeedsValue(name.into()));
                     return 0;
                 };
                 self.last = Last::Opt(opt, 0);
@@ -468,7 +466,7 @@ impl Scanner {
 
     fn add(&mut self, opt: Opt, value: String) {
         if self.opts.has(opt) && opt != Opt::Expect {
-            self.fail(format!("option --{} given twice", opt.name()));
+            self.fail(Usage::GivenTwice(opt.name().into()));
             return;
         }
         self.opts.0.entry(opt).or_default().push(value);
@@ -489,11 +487,8 @@ pub(crate) fn check_taken(command: &Command, opts: &Opts) -> Result<()> {
         let create_only_writing =
             opt == Opt::Create && !command.writes_with(opts);
         if !command.takes(opt) || create_only_writing {
-            return Err(usage(format!(
-                "{} does not take --{}",
-                command.name,
-                opt.name()
-            )));
+            let (name, opt) = (command.name.into(), opt.name().into());
+            return Err(usage(Usage::DoesNotTake(name, opt)));
         }
     }
     Ok(())
@@ -509,11 +504,9 @@ fn check_conflicts(opts: &Opts) -> Result<()> {
 fn conflict(opts: &Opts, among: &[Opt]) -> Result<()> {
     let mut given = among.iter().filter(|&&o| opts.has(o));
     match (given.next(), given.next()) {
-        (Some(a), Some(b)) => Err(usage(format!(
-            "--{} and --{} cannot be used together",
-            a.name(),
-            b.name()
-        ))),
+        (Some(a), Some(b)) => {
+            Err(usage(Usage::NotTogether(a.name().into(), b.name().into())))
+        }
         _ => Ok(()),
     }
 }
@@ -526,11 +519,9 @@ fn check_one_of(opts: &Opts, opt: Opt, accepted: &[&str]) -> Result<()> {
     if accepted.contains(&value) {
         return Ok(());
     }
-    let message = format!(
-        "--{name}: {} is not one of {}",
-        quote(value),
-        accepted.join(", ")
-    );
-    Err(Error::invalid_named(message, value, accepted)
+    let names = accepted.iter().map(|&a| a.into()).collect();
+    let failed = Invalid::NotOneOf(value.into(), names).into();
+    let failed = Fail::Flag(name.into(), Box::new(failed));
+    Err(Error::invalid_named(failed, value, accepted)
         .with_field("field", Field::Str(format!("--{name}"))))
 }

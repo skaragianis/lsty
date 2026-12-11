@@ -17,7 +17,7 @@ use rustix::{
     io::Errno,
 };
 
-use crate::errs::{self, quote};
+use crate::errs::{Fail, Sys};
 
 /// The permission bits that let anyone run a file.
 const EXEC_BITS: u32 = 0o111;
@@ -71,7 +71,7 @@ pub fn lookup(
     cwd: &Path,
     path: &OsStr,
     name: &OsStr,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Fail> {
     if !is_bare(name) {
         return Ok(PathBuf::from(name));
     }
@@ -80,11 +80,7 @@ pub fn lookup(
         .find(|file| is_executable(&cwd.join(file)));
     match hit {
         Some(file) if !file.is_absolute() => {
-            let name = quote(name.as_bytes());
-            Err(format!(
-                "exec: {name}: cannot run executable found relative to \
-                 current directory"
-            ))
+            Err(Sys::FoundRelative(name.as_bytes().to_vec()).into())
         }
         Some(file) => Ok(file),
         None => Err(exec_failure(name, &io::ErrorKind::NotFound.into())),
@@ -93,36 +89,26 @@ pub fn lookup(
 
 /// Why `program` could not be started: a bare name that is not on the
 /// search path, or the system's reason for a path.
-pub fn exec_failure(program: &OsStr, err: &io::Error) -> String {
+pub fn exec_failure(program: &OsStr, err: &io::Error) -> Fail {
     let not_found = matches!(
         err.kind(),
         io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
     );
     if not_found && is_bare(program) {
-        let name = quote(program.as_bytes());
-        return format!("exec: {name}: executable file not found in $PATH");
+        return Sys::NotOnPath(program.as_bytes().to_vec()).into();
     }
-    format!(
-        "fork/exec {}: {}",
-        errs::lossy_path(program),
-        errs::io_text(err)
-    )
+    Sys::ForkExec(program.into(), err.into()).into()
 }
 
 /// How a program that ran ended unsuccessfully: `exit status 3`,
 /// `signal: killed`, with ` (core dumped)` when it left a core.
-pub fn exit_text(status: ExitStatus) -> String {
+pub fn exit_text(status: ExitStatus) -> Fail {
     if let Some(code) = status.code() {
-        return format!("exit status {code}");
+        return Sys::Exited(code).into();
     }
-    let core = if status.core_dumped() {
-        " (core dumped)"
-    } else {
-        ""
-    };
     // Without `WUNTRACED` a status with no code is a signal.
     let signal = status.signal().unwrap_or_default();
-    format!("signal: {}{core}", signal_name(signal))
+    Sys::Signal(signal_name(signal), status.core_dumped()).into()
 }
 
 /// The system's name for a signal, `signal N` when there is none.

@@ -2,7 +2,7 @@
 //! comma lists, or both.
 
 use lsty_core::{
-    errs::Result,
+    errs::{Result, Tui},
     ops::{self, Outcome, Target, parse_refs},
 };
 
@@ -71,5 +71,5 @@ pub(crate) fn without_args(call: &Call<'_>) -> Result<()> {
     if call.parsed.args.is_empty() {
         return Ok(());
     }
-    Err(usage(format!("{} takes no arguments", call.command.name)))
+    Err(usage(Tui::TakesNoArguments(call.command.name.into())))
 }

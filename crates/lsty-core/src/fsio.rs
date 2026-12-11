@@ -6,7 +6,8 @@
 //! first, so a link stays a link and the temp file lands beside the real
 //! file.
 
-use std::{error::Error as StdError, fmt, io, path::PathBuf};
+#[cfg(test)]
+use std::{error::Error as StdError, fmt, io};
 
 use crate::{Vars, errs};
 
@@ -23,7 +24,7 @@ mod resolve;
 mod write;
 
 pub use hooks::{Hooks, OsHooks};
-pub(crate) use names::{base_name, folder_of};
+pub(crate) use names::{base_name, file, folder_of};
 pub(crate) use read::read_in;
 pub use read::{Fetched, read};
 pub(crate) use resolve::resolve;
@@ -55,23 +56,6 @@ impl fmt::Display for Crash {
 #[cfg(test)]
 impl StdError for Crash {}
 
-/// The cause of the error [`resolve()`] returns when the folder of a path
-/// does not exist or is not a folder.
-#[derive(Debug)]
-struct NoDir(pub PathBuf);
-
-impl fmt::Display for NoDir {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "fsio: folder does not exist: {}",
-            errs::lossy_path(&self.0)
-        )
-    }
-}
-
-impl StdError for NoDir {}
-
 /// The error a hook returns to simulate a crash.
 #[cfg(test)]
 pub(crate) fn crash() -> io::Error {
@@ -81,17 +65,14 @@ pub(crate) fn crash() -> io::Error {
 /// Whether `err` is the simulated crash of a hook.
 #[cfg(test)]
 pub(crate) fn is_crash(err: &errs::Error) -> bool {
-    caused_by::<Crash>(err)
+    StdError::source(err)
+        .and_then(|s| s.downcast_ref::<io::Error>())
+        .and_then(io::Error::get_ref)
+        .is_some_and(<dyn StdError + Send + Sync>::is::<Crash>)
 }
 
 /// Whether `err` says a folder does not exist.
 pub(crate) fn is_no_dir(err: &errs::Error) -> bool {
-    caused_by::<NoDir>(err)
-}
-
-fn caused_by<T: StdError + 'static>(err: &errs::Error) -> bool {
-    StdError::source(err)
-        .and_then(|s| s.downcast_ref::<io::Error>())
-        .and_then(io::Error::get_ref)
-        .is_some_and(<dyn StdError + Send + Sync>::is::<T>)
+    let said = err.said().clauses();
+    matches!(said, [errs::Clause::Fail(errs::Fail::FolderGone(_))])
 }

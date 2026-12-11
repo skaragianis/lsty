@@ -25,11 +25,11 @@ const TITLES: [&str; PANELS] = ["[3]─Projects", "[4]─Contexts", "[5]─Filte
 const TOGGLE_ON: &str = "[x] ";
 const TOGGLE_OFF: &str = "[ ] ";
 /// The switches at the top of the Filters panel, in order.
-pub(crate) const TOGGLES: [(Hidden, &str); 4] = [
-    (Hidden::Done, "Done"),
-    (Hidden::Later, "Later"),
-    (Hidden::Blocked, "Blocked"),
-    (Hidden::Archive, "Archive"),
+pub(crate) const TOGGLES: [Hidden; 4] = [
+    Hidden::Done,
+    Hidden::Later,
+    Hidden::Blocked,
+    Hidden::Archive,
 ];
 
 /// The lines a panel with `entries` entries takes, borders included. The
@@ -215,13 +215,14 @@ impl Model {
 
     fn filter_entries(&self) -> Vec<Entry> {
         let mut entries = Vec::new();
-        for (what, label) in TOGGLES {
+        for what in TOGGLES {
             let box_ = if self.shows.on(what) {
                 TOGGLE_ON
             } else {
                 TOGGLE_OFF
             };
-            entries.push(Entry::toggle(what, format!("{box_}{label}")));
+            entries
+                .push(Entry::toggle(what, format!("{box_}{}", what.label())));
         }
         entries.push(Entry::rule());
         let active = self.derived_filter_entry();

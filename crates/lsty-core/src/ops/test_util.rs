@@ -150,7 +150,7 @@ impl super::IdSource for Sequence {
         self.at.set(at + 1);
         if let Some(ids) = &self.given {
             return ids.get(at).cloned().ok_or_else(|| {
-                Error::new(Code::Io, "the test id source ran out")
+                Error::new(Code::Io, crate::errs::Refusal::NoFreeId)
             });
         }
         let letter = char::from(b'a' + (at % 26).to_le_bytes()[0]);

@@ -14,7 +14,7 @@ use std::{
 
 use super::{
     env::Env,
-    landing::{LIST_CHANGED, kept_in},
+    landing::kept_in,
     result::Outcome,
     run::{Rules, run_with},
     staged::{ChangeKind, LineRef, Path, Row, StagedFile},
@@ -22,7 +22,7 @@ use super::{
     undo::{Change, FileRecord, UndoRecord},
 };
 use crate::{
-    errs::{Code, Error, Nr, Result, Source},
+    errs::{Clause, Code, Error, Fixed, Msg, Nr, Result, Source, Way},
     lineid,
     list::Snapshot,
     todotxt::{Line, share},
@@ -35,7 +35,7 @@ use crate::{
 /// `expect_mismatch` when one no longer stands, and whatever locking,
 /// reading or writing the files fails with.
 pub fn undo(env: &Env<'_>, rec: &UndoRecord) -> Result<Outcome> {
-    apply(env, rec, "undo")
+    apply(env, rec, Way::Undo)
 }
 
 /// Reverts `rec`, the record of an undo, the same way.
@@ -44,7 +44,7 @@ pub fn undo(env: &Env<'_>, rec: &UndoRecord) -> Result<Outcome> {
 ///
 /// As for [`undo`], with `can't redo` in the message.
 pub fn redo(env: &Env<'_>, rec: &UndoRecord) -> Result<Outcome> {
-    apply(env, rec, "redo")
+    apply(env, rec, Way::Redo)
 }
 
 /// Whether an undo or redo of `rec` from the reading `snap` would put it
@@ -118,16 +118,11 @@ impl FileRecord {
     }
 }
 
-fn apply(
-    env: &Env<'_>,
-    rec: &UndoRecord,
-    verb: &'static str,
-) -> Result<Outcome> {
+fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
     let refused = || {
-        Error::new(
-            Code::ExpectMismatch,
-            format!("can't {verb}: {LIST_CHANGED}"),
-        )
+        let said = Msg::from(Clause::Way(way, false))
+            .with(Clause::Said(Fixed::ListChanged));
+        Error::new(Code::ExpectMismatch, said)
     };
     let out = run_with(env, &rec.action, true, Rules::Skip, |tx| {
         let plans: Vec<Plan<'_>> =

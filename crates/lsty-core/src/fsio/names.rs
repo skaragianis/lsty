@@ -2,6 +2,8 @@
 
 use std::{ffi::OsStr, path::Path};
 
+use crate::errs::{File, Source, lossy_path};
+
 /// The folder of `path`; a bare file name lives in `.`.
 pub(crate) fn folder_of(path: &Path) -> &Path {
     match path.parent() {
@@ -9,6 +11,12 @@ pub(crate) fn folder_of(path: &Path) -> &Path {
         Some(dir) => dir,
         None => path,
     }
+}
+
+/// The file of `source` at `path`, named without its folder.
+pub(crate) fn file(source: Source, path: &Path) -> File {
+    let name = lossy_path(base_name(path));
+    File { source, name }
 }
 
 /// The last component of `path`, or the whole path when it has none.

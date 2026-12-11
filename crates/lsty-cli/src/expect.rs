@@ -2,7 +2,7 @@
 //! each number.
 
 use lsty_core::{
-    errs::{At, Error, Result, Source},
+    errs::{At, Error, Result, Source, Usage, Words},
     ops::{Target, id_hint, parse_some},
 };
 
@@ -142,8 +142,7 @@ impl Call<'_> {
             (true, false) => "reopen",
         };
         let hint = self.ops.load().ok().and_then(|s| id_hint(&s, first, verb));
-        Err(usage("agents name tasks by id")
-            .with_hint(hint.unwrap_or_default()))
+        Err(usage(Usage::AgentsById).with_hint(hint.unwrap_or_default()))
     }
 }
 
@@ -159,21 +158,17 @@ fn by_number(command: &str, nrs: &[&mut Target]) -> bool {
 
 /// The refusal of tasks typed beside a selection.
 pub(crate) fn selected_only() -> Error {
-    usage("the selected tasks are the only tasks")
-        .with_hint("leave out the task numbers or ids")
+    usage(Usage::OnlySelected).with_hint(Words::NoRefs)
 }
 
 /// An agent's text is exact, and empty only for a line with no text; a
 /// human's matches a part of the line, which nothing empty narrows.
 fn check_expects(expects: &[String], nrs: usize, exact: bool) -> Result<()> {
     if !exact && expects.iter().any(|e| e.trim().is_empty()) {
-        return Err(usage("--expect needs a text"));
+        return Err(usage(Usage::ExpectNeedsText));
     }
     if expects.is_empty() || expects.len() == nrs {
         return Ok(());
     }
-    Err(usage(format!(
-        "{} --expect for {nrs} NR references",
-        expects.len()
-    )))
+    Err(usage(Usage::ExpectCount(expects.len(), nrs)))
 }

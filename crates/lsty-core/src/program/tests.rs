@@ -35,7 +35,10 @@ fn a_program_is_found_in_the_search_path() {
         PathBuf::from("/no/such/folder"),
         dir.path().to_path_buf(),
     ]);
-    let found = |name: &str| lookup(Path::new("/"), &path, OsStr::new(name));
+    let found = |name: &str| {
+        lookup(Path::new("/"), &path, OsStr::new(name))
+            .map_err(|e| e.to_string())
+    };
     assert_eq!(found("tool"), Ok(tool));
     let missing = |name: &str| {
         Err(format!(
@@ -56,7 +59,7 @@ fn a_program_found_first_in_a_relative_folder_is_refused() {
     let name = OsStr::new("tool");
     let refused = |cwd: &Path, entries: &[&OsStr], name: &OsStr| {
         let path = entries.join(OsStr::new(":"));
-        lookup(cwd, &path, name)
+        lookup(cwd, &path, name).map_err(|e| e.to_string())
     };
     let want = Err("exec: \"tool\": cannot run executable found relative \
                     to current directory"
@@ -86,7 +89,7 @@ fn a_name_with_a_slash_is_not_searched_for() {
     for name in ["./tool", "sub/tool"] {
         let name = OsStr::new(name);
         assert_eq!(
-            lookup(dir.path(), &path, name),
+            lookup(dir.path(), &path, name).map_err(|e| e.to_string()),
             Ok(name.into()),
             "{name:?}"
         );
@@ -110,7 +113,7 @@ fn a_folder_or_a_file_nobody_may_run_is_not_a_program() {
 fn a_bare_name_that_is_not_found_names_the_search_path() {
     let err = io::Error::from(io::ErrorKind::NotFound);
     assert_eq!(
-        exec_failure(OsStr::new("nosuched"), &err),
+        exec_failure_words(OsStr::new("nosuched"), &err),
         "exec: \"nosuched\": executable file not found in $PATH"
     );
 }
@@ -120,7 +123,7 @@ fn invalid_bytes_of_a_name_are_hex_escapes() {
     use std::os::unix::ffi::OsStrExt as _;
     let err = io::Error::from(io::ErrorKind::NotFound);
     assert_eq!(
-        exec_failure(OsStr::from_bytes(b"ed\xff"), &err),
+        exec_failure_words(OsStr::from_bytes(b"ed\xff"), &err),
         "exec: \"ed\\xff\": executable file not found in $PATH"
     );
 }
@@ -129,11 +132,11 @@ fn invalid_bytes_of_a_name_are_hex_escapes() {
 fn a_bare_name_that_is_not_executable_counts_as_not_found() {
     let err = io::Error::from(Errno::ACCESS);
     assert_eq!(
-        exec_failure(OsStr::new("ed2"), &err),
+        exec_failure_words(OsStr::new("ed2"), &err),
         "exec: \"ed2\": executable file not found in $PATH"
     );
     assert_eq!(
-        exec_failure(OsStr::new("./ed2"), &err),
+        exec_failure_words(OsStr::new("./ed2"), &err),
         "fork/exec ./ed2: permission denied"
     );
 }
@@ -142,11 +145,11 @@ fn a_bare_name_that_is_not_executable_counts_as_not_found() {
 fn a_path_that_cannot_start_names_the_system_call() {
     let err = io::Error::from;
     assert_eq!(
-        exec_failure(OsStr::new("/no/such/ed"), &err(Errno::NOENT)),
+        exec_failure_words(OsStr::new("/no/such/ed"), &err(Errno::NOENT)),
         "fork/exec /no/such/ed: no such file or directory"
     );
     assert_eq!(
-        exec_failure(OsStr::new("/tmp"), &err(Errno::ACCESS)),
+        exec_failure_words(OsStr::new("/tmp"), &err(Errno::ACCESS)),
         "fork/exec /tmp: permission denied"
     );
 }
@@ -260,9 +263,14 @@ fn a_file_runs_when_any_of_its_execute_bits_is_set() {
 fn endings_read_as_exit_status_or_signal() {
     let ended = |script: &str| {
         let status = Command::new("sh").args(["-c", script]).status();
-        status.map_or_default(exit_text)
+        status.map_or_default(|s| exit_text(s).to_string())
     };
     assert_eq!(ended("exit 3"), "exit status 3");
     assert_eq!(ended("kill -9 $$"), "signal: killed");
     assert_eq!(ended("kill -15 $$"), "signal: terminated");
+}
+
+/// What `exec_failure` says, in words.
+fn exec_failure_words(program: &OsStr, err: &io::Error) -> String {
+    exec_failure(program, err).to_string()
 }

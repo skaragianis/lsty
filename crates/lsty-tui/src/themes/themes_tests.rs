@@ -27,7 +27,7 @@ fn write_theme(path: &Path, name: &str) -> Result<(), String> {
         key: "theme",
         value: quoted(name),
     };
-    write_options(path, &[edit])
+    write_options(path, &[edit]).map_err(|why| why.to_string())
 }
 
 /// A config file and what it reads once `theme` is set to `nord`.

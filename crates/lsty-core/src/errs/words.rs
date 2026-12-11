@@ -1,0 +1,1189 @@
+//! The words of every message: the one place a clause turns into text.
+
+mod fail;
+
+use std::fmt;
+
+use super::{
+    Name,
+    clause::{
+        Added, After, Back, Blocker, Clause, Count, Did, Fail, Failed, File,
+        Fixed, Hidden, Hint, Notice, Of, Pass, Phrase, Screen, Shown, Skip,
+        Status, Tasks, Verb, Waits, Way, Words,
+    },
+    quote,
+    said::Part,
+};
+
+/// What sets `next` apart from the clause `prev` before it: nothing
+/// after the words of an undo or before what follows a refusal.
+pub(super) const fn between(prev: &Clause, next: &Clause) -> &'static str {
+    match (prev, next) {
+        (Clause::Way(..) | Clause::Screen(Screen::Filter(_)), _)
+        | (
+            _,
+            Clause::Tail(_)
+            | Clause::Screen(Screen::Hidden(_) | Screen::NewId(_)),
+        ) => "",
+        _ => "; ",
+    }
+}
+
+/// The words of `LIST_CHANGED` and of the notices that begin with it.
+macro_rules! list_changed {
+    ($($then:literal)?) => {
+        concat!("the list changed \u{2014} ", $($then)?)
+    };
+}
+
+/// The words a hint and a refusal say of an id.
+macro_rules! id_kept {
+    () => {
+        "an id is never changed"
+    };
+}
+
+/// The text and the names of a message, built in order.
+#[derive(Default)]
+struct W(Vec<Part>);
+
+impl W {
+    fn t(mut self, text: impl AsRef<[u8]>) -> Self {
+        let text = text.as_ref();
+        if !text.is_empty() {
+            self.0.push(Part::Text(text.to_vec()));
+        }
+        self
+    }
+
+    fn n(mut self, name: &Name) -> Self {
+        self.0.push(Part::Name(name.clone()));
+        self
+    }
+
+    fn lsty(mut self) -> Self {
+        self.0.push(Part::Lsty);
+        self
+    }
+
+    fn list<'a>(mut self, names: impl IntoIterator<Item = &'a Name>) -> Self {
+        for (i, name) in names.into_iter().enumerate() {
+            if i > 0 {
+                self = self.t(", ");
+            }
+            self = self.n(name);
+        }
+        self
+    }
+
+    fn blockers(mut self, blockers: &[Blocker]) -> Self {
+        for (i, Blocker(name, text)) in blockers.iter().enumerate() {
+            if i > 0 {
+                self = self.t(", ");
+            }
+            self = self.n(name).t(" (").t(text).t(")");
+        }
+        self
+    }
+
+    /// ` is blocked by` the blockers, on a cycle when `cycle`.
+    fn blocked(self, blockers: &[Blocker], cycle: bool) -> Self {
+        self.t(" is blocked by ").blockers(blockers).t(if cycle {
+            " (dependency cycle)"
+        } else {
+            ""
+        })
+    }
+
+    /// `then` when there is one.
+    fn opt<T>(
+        self,
+        then: Option<T>,
+        put: impl FnOnce(Self, T) -> Self,
+    ) -> Self {
+        match then {
+            Some(then) => put(self, then),
+            None => self,
+        }
+    }
+
+    fn arrows(mut self, names: &[Name]) -> Self {
+        for (i, name) in names.iter().enumerate() {
+            if i > 0 {
+                self = self.t(" → ");
+            }
+            self = self.n(name);
+        }
+        self
+    }
+
+    fn join(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
+        self
+    }
+}
+
+/// The parts of `clause`.
+pub(super) fn parts(clause: &Clause) -> Vec<Part> {
+    said(clause).0
+}
+
+#[expect(clippy::too_many_lines, reason = "every clause is listed")]
+fn said(clause: &Clause) -> W {
+    let w = W::default();
+    match clause {
+        Clause::Of(name, of) => of_task(w.n(name), of),
+        Clause::Moved {
+            first,
+            second,
+            back,
+        } => moved(w.n(first), second.as_ref(), *back),
+        Clause::Archived(file, at) => w
+            .t(format!("archived to {}", file.name))
+            .opt(at.as_ref(), |w, at| w.t(" as ").n(at)),
+        Clause::FinishedMove(at) => {
+            w.t("finished an interrupted move of ").n(at)
+        }
+        Clause::Relinked(names) => w.t("relinked ").list(names),
+        Clause::Unblocked(names) => w.t("unblocked ").list(names),
+        Clause::Looped(path) => w.arrows(path).t(" is now a dependency cycle"),
+        Clause::Cycle(path) => {
+            w.arrows(path).t(" would be a dependency cycle")
+        }
+        Clause::Blocked(name, blockers, cycle) => {
+            w.t("task ").n(name).blocked(blockers, *cycle)
+        }
+        Clause::Mismatch(name, actual, expected) => w.t("task ").n(name).t(
+            format!(" is {}, expected {}", quote(actual), quote(expected)),
+        ),
+        Clause::Twins(id, lines, also) => w
+            .t(format!("id:{id} is on {lines} lines"))
+            .opt(also.first(), |w, _| w.t(", also on ").list(also)),
+        Clause::IdTaken(id, by) => w.t(format!("id:{id} is taken by ")).n(by),
+        Clause::IdInBoth(id, File { name: todo, .. }, done) => w.t(format!(
+            "id:{id} is in {todo} and {}; using the {todo} copy",
+            done.name
+        )),
+        Clause::IdOnLinesOf(id, lines, file) => {
+            w.t(format!("id:{id} is on {lines} lines of {}", file.name))
+        }
+        Clause::IdLeftIn(id, lines, file) => w.t(format!(
+            "id:{id} is on {lines} lines; left in {}",
+            file.name
+        )),
+        Clause::NoTask(typed) => w.t(format!("no task {typed}")),
+        Clause::Unrestored(id) => w.t(format!("dep:{id} not restored")),
+        Clause::DependentChanged(id) => {
+            w.t(format!("a dependent of {id} changed since"))
+        }
+        Clause::DependentGone(id) => {
+            w.t(format!("a dependent of {id} is gone"))
+        }
+        Clause::NotValid(token) => w.t(token).t(" is not valid"),
+        Clause::NotADate(token) => w.t(token).t(" is not a date"),
+        Clause::Count(count) => w.t(counting(count)),
+        Clause::Logged(text) | Clause::Command(text) => w.t(text),
+        Clause::Fail(fail) => w.t(fail::words(fail)),
+        Clause::TakesNoTasks(name) => w.t(name).t(" takes no selected tasks"),
+        Clause::NothingReady(skips) => w.t(nothing_ready(skips)),
+        Clause::Said(said) => w.t(fixed_words(*said)),
+        Clause::Hint(hint) => hinted(w, hint),
+        Clause::Tail(hint) => hinted(w.t(" \u{2014} "), hint),
+        Clause::Way(way, true) => {
+            w.t(format!("{}: ", way_words(*way, "undid", "redid")))
+        }
+        Clause::Way(way, false) => {
+            w.t(format!("can't {}: ", way_words(*way, "undo", "redo")))
+        }
+        Clause::Screen(screen) => on_screen(w, screen),
+    }
+}
+
+/// ` moved` (`back` or not) of a task, then where to, or back from.
+fn moved(w: W, second: Option<&Name>, back: bool) -> W {
+    w.t(if back { " moved back" } else { " moved" })
+        .opt(second, |w, second| {
+            w.t(if back { " from " } else { " to " }).n(second)
+        })
+}
+
+/// `undo` or `redo`, as `way` is.
+const fn way_words(
+    way: Way,
+    undo: &'static str,
+    redo: &'static str,
+) -> &'static str {
+    match way {
+        Way::Undo => undo,
+        Way::Redo => redo,
+    }
+}
+
+#[expect(clippy::too_many_lines, reason = "every note is listed")]
+fn of_task(w: W, of: &Of) -> W {
+    match of {
+        Of::Fixed(fixed) => w.t(fixed_words(*fixed)),
+        Of::Started(by) => w
+            .t(" started")
+            .opt(by.as_deref(), |w, by| w.t(format!(" by {by}"))),
+        Of::StartedBy(by, text) => w.t(format!(" started by {by}: ")).t(text),
+        Of::Resumed(text) => w.t(" resumed: ").t(text),
+        Of::StartsOn(day) => w.t(format!(" starts on {day}")),
+        Of::Done(wontdo, text) => {
+            w.t(if *wontdo { " won't do: " } else { " done: " }).t(text)
+        }
+        Of::Due(day) => w.t(format!(" due {day}")),
+        Of::Waits(how, names) => w.t(waits(*how)).list(names),
+        Of::Stopped(names, holders) => w
+            .t(" stopped: waits for ")
+            .list(names)
+            .opt(holders.as_ref(), |w, h| {
+                w.t(" (was claimed by ").t(h).t(")")
+            }),
+        Of::WasBlockedBy(names) => w.t(" was blocked by ").list(names),
+        Of::BlockedBy(blockers, cycle) => w.blocked(blockers, *cycle),
+        Of::Line(raw) => w.t(" ").t(raw),
+        Of::HasNo(tag) => w.t(" has no ").t(tag),
+        Of::HasNoTerm(term) => w.t(" has no ").t(quote(term)),
+        Of::Untagged(tag) => w.t(" untagged ").t(tag),
+        Of::Tagged(tag) => w.t(" tagged ").t(&tag.text),
+        Of::AlreadyHas(tag) => w.t(" already has ").t(&tag.text),
+        Of::Reset(old, new) => w.t(" ").t(old).t(" is now ").t(&new.text),
+        Of::FirstCounts(tag) => w
+            .t(" already has ")
+            .t(&tag.text)
+            .t("; the first one counts"),
+        Of::IsId(id, unchanged) => w.t(format!(
+            " is id:{id}{}",
+            if *unchanged { " (unchanged)" } else { "" }
+        )),
+        Of::AlreadyHasId(id) => w.t(format!(" already has id:{id}")),
+        Of::Reopened(at, back) => reopened(w, at.as_ref(), back.as_ref()),
+        Of::AlreadyIn(file) => w.t(format!(" is already in {}", file.name)),
+        Of::Pass(why, due) => w
+            .t(format!(" is {}", pass_words(*why)))
+            .opt(due.as_ref(), |w, day| w.t(format!(" {day}"))),
+        Of::Prioritized(p) => w.t(format!(" prioritized ({p})")),
+        Of::Reprioritized(from, to) => {
+            w.t(format!(" re-prioritized from ({from}) to ({to})"))
+        }
+        Of::HasPriority(p) => w.t(format!(" already has priority ({p})")),
+        Of::Added(how, id, text) => w
+            .t(added(*how, id.is_some()))
+            .t(id.as_deref().unwrap_or_default())
+            .t(": ")
+            .t(text),
+        Of::WouldCloseCycle(id) => {
+            w.t(format!(": dep:{id} would close a cycle; not restored"))
+        }
+        Of::NextAdded(next, why) => {
+            w.t(" next: ").t(next).t(format!(" ({why})"))
+        }
+        Of::Claim(how, holder, yours, since) => w
+            .t(phrase(*how))
+            .t(holder)
+            .t(if *yours { NOW_YOURS } else { "" })
+            .opt(since.as_ref(), |w, at| w.t(format!(" since {at}"))),
+    }
+}
+
+/// ` reopened`, as the row `at` when it moved, and whose claim it is back
+/// to.
+fn reopened(w: W, at: Option<&Name>, back: Option<&Back>) -> W {
+    let w = match at {
+        Some(at) => w.t(" reopened as ").n(at),
+        None => w.t(" reopened"),
+    };
+    match back {
+        Some(Back::To(holder)) => w.t("; back to ").t(holder),
+        Some(Back::YoursAgain) => w.t("; yours again"),
+        Some(Back::NowYours) => w.t(NOW_YOURS),
+        None => w,
+    }
+}
+
+/// What a task added says before its id, `with_id` or not.
+const fn added(how: Added, with_id: bool) -> &'static str {
+    match (how, with_id) {
+        (Added::Added, false) => " added",
+        (Added::Added, true) => " added as id:",
+        (Added::Found, false) => " already there",
+        (Added::Found, true) => " already there as id:",
+        (Added::Named, _) => " already there, now id:",
+    }
+}
+
+/// What a note of a claim a human's key ended says last when the human has
+/// it now.
+const NOW_YOURS: &str = "; now yours";
+
+const fn phrase(how: Phrase) -> &'static str {
+    match how {
+        Phrase::Is => " is claimed by ",
+        Phrase::TakenOver => " taken over from ",
+        Phrase::Was => " was claimed by ",
+    }
+}
+
+const fn waits(how: Waits) -> &'static str {
+    match how {
+        Waits::Now => " now waits for ",
+        Waits::Already => " already waits for ",
+        Waits::NoLonger => " no longer waits for ",
+        Waits::DoesNot => " does not wait for ",
+    }
+}
+
+const fn fixed_words(fixed: Fixed) -> &'static str {
+    match fixed {
+        Fixed::Deleted => " deleted",
+        Fixed::Stopped => " stopped",
+        Fixed::Unchanged => " unchanged",
+        Fixed::AlreadyOpen => " is already open",
+        Fixed::NoDueDate => " has no due date",
+        Fixed::DueCleared => " due date cleared",
+        Fixed::NotArchived => " is not archived",
+        Fixed::WouldBeEmpty => " would be empty",
+        Fixed::NotStarted => " is not started",
+        Fixed::TargetAndAnchor => " is both a target and the anchor",
+        Fixed::TwoPriorities => " is given two different priorities",
+        Fixed::EditedMeanwhile => " changed while it was being edited",
+        Fixed::ClaimByText => ": a text edit can't change a claim",
+        Fixed::StampByText => ": a text edit can't change a stamp",
+        Fixed::IdNeverChanged => concat!(": ", id_kept!()),
+        Fixed::PriorityByTag => ": a priority isn't set by tag",
+        Fixed::AlreadyGone => " already gone",
+        Fixed::IsDone => " is done",
+        Fixed::IsArchived => " is archived",
+        Fixed::NoLongerMatches => " no longer matches the filter",
+        Fixed::BadRec => " has a bad rec: value; no next occurrence",
+        Fixed::SeriesEnded => " has rec:; the series ended",
+        Fixed::RecStays => " has rec:; its next occurrence stays in the list",
+        Fixed::AlreadyThere => " is already there",
+        Fixed::AlreadyAtTop => " is already at the top",
+        Fixed::AlreadyAtEnd => " is already at the end",
+        Fixed::Deprioritized => " deprioritized",
+        Fixed::NoPriority => " has no priority",
+        Fixed::ChangedSince => " changed since",
+        Fixed::NothingChanged => "nothing changed",
+        Fixed::NothingToArchive => "nothing to archive",
+        Fixed::NoDuplicates => "no duplicates",
+        Fixed::NewTaskWaits => {
+            "a new task can't start while it waits for another"
+        }
+        Fixed::ListChanged => LIST_CHANGED,
+        Fixed::EmptyTask => "empty task",
+        Fixed::NoSuchTask => "no such task",
+    }
+}
+
+/// What a refusal says when the list changed under what was under way.
+pub const LIST_CHANGED: &str = list_changed!("look again");
+
+fn counting(count: &Count) -> String {
+    let tasks = |n| counted(n, "task");
+    match count {
+        Count::Tasks(n, what) => {
+            format!("{} {}", tasks(*n), tasks_word(*what))
+        }
+        Count::Archived(n, file) => {
+            format!("archived {} to {}", tasks(*n), file.name)
+        }
+        Count::Blanks(n) => format!("removed {}", counted(*n, "blank line")),
+        Count::Duplicates(n) => {
+            format!("removed {}", counted(*n, "duplicate task"))
+        }
+        Count::Stale(n) => format!("{} skipped", counted(*n, "stale claim")),
+        Count::Pasted(n, moved, joined) => {
+            let head = format!("pasted {}", tasks(*n));
+            if moved == n {
+                format!("moved {}", tasks(*moved))
+            } else if *moved > 0 {
+                format!("{head} ({} moved)", tasks(*moved))
+            } else if *joined > 0 {
+                format!("{head} (joined from {joined} lines)")
+            } else {
+                head
+            }
+        }
+        Count::Yanked(n) => format!("yanked {}", tasks(*n)),
+    }
+}
+
+/// What a count of tasks says of them.
+pub(crate) const fn tasks_word(what: Tasks) -> &'static str {
+    match what {
+        Tasks::Did(Did::Done) => "done",
+        Tasks::Did(Did::WontDo) => "won't do",
+        Tasks::Did(Did::Started) => "started",
+        Tasks::Did(Did::Stopped) => "stopped",
+        Tasks::Did(Did::DueToday) => "due today",
+        Tasks::Passed(why) => pass_words(why),
+        Tasks::Changed(true) => "changed",
+        Tasks::Changed(false) => "unchanged",
+        Tasks::Moved => "moved",
+        Tasks::NotDone => "not done",
+        Tasks::AlreadyArchived => "already archived",
+    }
+}
+
+/// `n` of `what`: `1 task`, `2 tasks`.
+#[must_use]
+pub fn counted(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// What a count of the tasks passed over says of them.
+pub const fn pass_words(why: Pass) -> &'static str {
+    match why {
+        Pass::AlreadyDone => "already done",
+        Pass::AlreadyWontdo => "already won't do",
+        Pass::Underway => "already underway",
+        Pass::NotUnderway => "not underway",
+        Pass::AlreadyDue => "already due",
+    }
+}
+
+fn nothing_ready(skips: &[(usize, Skip)]) -> String {
+    let reasons: Vec<String> = skips
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|&(n, why)| {
+            let why = match why {
+                Skip::Blocked => "blocked",
+                Skip::Later => "later",
+                Skip::Claimed => "claimed",
+            };
+            format!("{} {why}", counted(n, "task"))
+        })
+        .collect();
+    if reasons.is_empty() {
+        "nothing ready".to_owned()
+    } else {
+        format!("nothing ready ({})", reasons.join(", "))
+    }
+}
+
+fn hinted(w: W, hint: &Hint) -> W {
+    match hint {
+        Hint::Run(verb, names, after) => {
+            let w = w.t("use ").lsty().t(match verb {
+                Verb::Do => "do",
+                Verb::Reopen => "reopen",
+                Verb::Del => "del",
+                Verb::Pri => "pri",
+            });
+            let w = names.iter().fold(w, W::n);
+            match after {
+                After::None => w,
+                After::First => w.t(" first"),
+                After::IgnoreBlocked => w.t(" --ignore-blocked"),
+                After::Priority(p) => w.t(format!(" {p}")),
+            }
+        }
+        Hint::Undep(task, on) => {
+            let w = w.t("use ").lsty().t("undep ").n(task).t(" on");
+            on.iter().fold(w, |w, b| w.t(" ").n(b)).t(" first")
+        }
+        Hint::Blocked(or) => {
+            let w = w.t("finish what it waits for first");
+            match or {
+                Some(or) => hinted(w.t(", or "), or),
+                None => w,
+            }
+        }
+        Hint::OwnBlocked(Some(undep)) => {
+            hinted(w, undep).t(", or stop the claim")
+        }
+        Hint::OwnBlocked(None) => w.t("work on the blocker or stop the claim"),
+        Hint::StartFirst(name) => {
+            w.t("start it first: ").lsty().t("start ").n(name)
+        }
+        Hint::NewId(at, expect) => w
+            .t("use ")
+            .lsty()
+            .t("id ")
+            .n(at)
+            .t(format!(" {expect} to give one a new id")),
+        Hint::UseId(verb, handle, expect) => w
+            .t("use id: \u{2014} ")
+            .lsty()
+            .t(format!("{verb} {handle} {expect}")),
+        Hint::PriorityFirst(p) => {
+            w.t(format!("give the priority first, as ({p})"))
+        }
+        Hint::Usage(synopsis) => w.t("usage: ").lsty().t(synopsis),
+        Hint::Words(words) => w.join(hint_words(*words)),
+        Hint::KeptIn(path) => w.t(format!("your text is in {path}")),
+    }
+}
+
+fn hint_words(words: Words) -> W {
+    let w = W::default();
+    let run = |verb| W::default().t("use ").lsty().t(verb);
+    match words {
+        Words::Help => w.t("run \"").lsty().t("help\""),
+        Words::HelpCommands => w.t("run \"lsty help\" for the commands"),
+        Words::Ended => w.t("ended: is written by lsty do"),
+        Words::Unstarted => w.t("write it without started:"),
+        Words::Claimed => w.t(
+            "pick another task with lsty next; pass --takeover only when \
+             told to",
+        ),
+        Words::Takeover => w.t("use --takeover"),
+        Words::Start => run("start"),
+        Words::Stop => run("stop"),
+        Words::Addm => run("addm for several tasks"),
+        Words::IdEachLine => w.t("write id:ID in each line"),
+        Words::PrefixWord => {
+            w.t("the text is only a prefix-like word; reword it first")
+        }
+        Words::StampWord => {
+            w.t("the text would start with a stamp-like word; reword it first")
+        }
+        Words::TagForms => w.t("use +name, @name or key:value"),
+        Words::RefForms => w.t("use 12, id:k3f9 or done:12"),
+        Words::AgentIds => {
+            w.t("leave the id out; read it back with --print-id or --json")
+        }
+        Words::NoRefs => w.t("leave out the task numbers or ids"),
+        Words::AfterId => w.t("use --after id:\u{2026}"),
+        Words::CompletionStamped => w.t("the completion date is stamped"),
+        Words::CreationStamped => w.t("the creation date is stamped"),
+        Words::OneId => w.t("a task has one id"),
+        Words::IdKept => w.t(id_kept!()),
+        Words::Bar => w.t("write a|b, without spaces around the bar"),
+        Words::Dd => w.t("use dd to delete"),
+        Words::AddThenDo => w.t("add it, then use ").lsty().t("do"),
+        Words::AddOpenThenDo => w.t("add it open, then use ").lsty().t("do"),
+        Words::OwnerOrHuman => w.t("set LSTY_OWNER, or pass --human"),
+        Words::OwnerPerWorker => w.t("set LSTY_OWNER, one name per worker"),
+        Words::CheckFile => w.t("check the path given with --file"),
+        Words::CheckTodoFile => w.t("check TODO_FILE"),
+        Words::CheckTodoDir => w.t("check TODO_DIR"),
+        Words::CheckDefaultFile => w.t("check default_file in config.toml"),
+        Words::NoTodoFound => w.t(
+            "no todo.txt was found from here upwards; set TODO_FILE or pass \
+             --file",
+        ),
+    }
+}
+
+/// What the list says when `what` failed for `why`.
+fn failed(what: &Failed, why: &Fail) -> String {
+    match what {
+        Failed::Open(path) => format!("can't open {path}: {why}"),
+        Failed::SaveTheme => format!("can't save the theme: {why}"),
+        Failed::SaveSession => format!("can't save session state: {why}"),
+        Failed::Save(keys) => format!("can't save {keys}: {why}"),
+        Failed::Editor => format!("editor exited: {why}"),
+        Failed::Watch(file) => {
+            format!("can't watch {file}: {why}; reloading every minute")
+        }
+    }
+}
+
+fn on_screen(w: W, screen: &Screen) -> W {
+    let words = match screen {
+        Screen::Notice(notice) => notice.words().to_owned(),
+        Screen::Busy(file) => fail::busy(file),
+        Screen::Archived(name) => format!("{name} is archived — x reopens it"),
+        Screen::Closed(name) => format!("{name} is done — x reopens it"),
+        Screen::NoId(name) => {
+            format!("{name} is archived and has no id — x reopens it first")
+        }
+        Screen::Emptied(names, alone) => {
+            let (has, step) = match (names.as_slice(), alone) {
+                ([_], true) => ("has", "it"),
+                ([_], false) => ("has", "it on its own"),
+                (_, true) => ("have", "them"),
+                (_, false) => ("have", "each on its own"),
+            };
+            let names: Vec<String> =
+                names.iter().map(ToString::to_string).collect();
+            format!(
+                "{} {has} nothing to reopen \u{2014} dd deletes {step}",
+                names.join(", ")
+            )
+        }
+        Screen::Sorted(field) => {
+            format!("sorted by {field} — press s for manual order")
+        }
+        Screen::Opened(what) => format!("opened {what}"),
+        Screen::Set(words, path) => saved(words, path.as_deref()),
+        Screen::Theme(name, path) => {
+            saved(&format!("theme {name}"), path.as_deref())
+        }
+        Screen::Hidden(switch) => {
+            let step = switch.map_or_else(
+                || "gc".to_owned(),
+                |what| format!("the {} switch in [5] Filters", what.label()),
+            );
+            format!(", none shown — {step} shows them")
+        }
+        Screen::NewId(at) => format!(" — :id {at} gives one a new id"),
+        Screen::Sticky => "hides at the next key or in 2 seconds".to_owned(),
+        Screen::Links(n) => format!("this task has {}", counted(*n, "link")),
+        Screen::Failed(what, why) => failed(what, why),
+        Screen::Warning(source, said, of) => {
+            let mut w = w.t(format!("{source}: "));
+            let mut prev = None;
+            for clause in said.clauses() {
+                let set = prev.map_or("", |p| between(p, clause));
+                w = w.t(set).join(self::said(clause));
+                prev = Some(clause);
+            }
+            return w.opt(of.as_ref(), |w, (at, all)| {
+                w.t(format!(" ({at} of {all})"))
+            });
+        }
+        Screen::Filter(name) => format!("filters: {}: ", quote(name)),
+        Screen::Value(shown) => shown.clone(),
+    };
+    w.t(words)
+}
+
+fn saved(what: &str, path: Option<&str>) -> String {
+    match path {
+        Some(path) => format!("{what} saved to {path}"),
+        None => format!("{what} for this session"),
+    }
+}
+
+impl Hidden {
+    /// The name of its switch in the Filters panel.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Later => "Later",
+            Self::Blocked => "Blocked",
+            Self::Done => "Done",
+            Self::Archive => "Archive",
+        }
+    }
+}
+
+impl Notice {
+    /// The words of the notice.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Refused => {
+                list_changed!("look again; <Esc> drops your edit")
+            }
+            Self::DepRefused => {
+                list_changed!("<Esc> drops it, or delete the dep:")
+            }
+            Self::Gone => "the task is gone",
+            Self::DueToday => "already due today or done",
+            Self::SomeDone => "some are done — nothing changed",
+            Self::SomeArchived => "some are archived — nothing changed",
+            Self::AllDone => "all are done — x reopens them",
+            Self::PutBack => "put back as it was",
+            Self::NoLink => "no link on this task",
+            Self::NoLastVisual => "no selection to select again",
+            Self::VisualNotShown => "the selection is not shown",
+            Self::NoJumpBack => "no earlier jump",
+            Self::NoUndo => "nothing to undo",
+            Self::NoRedo => "nothing to redo",
+            Self::NoFilters => "no filters to clear",
+            Self::FiltersCleared => "filters cleared",
+            Self::Unreadable => {
+                "clipboard not readable \u{2014} pasted the last yank"
+            }
+            Self::Discarded => "edit discarded — u restores",
+            Self::Alike => "built-in themes look alike at 16 colours",
+            Self::NoTags => "no projects or contexts to filter by",
+            Self::NoBox => "no box to go back to",
+            Self::CopiedInstead => "copied it instead",
+            Self::Cycle => "dependency cycle",
+            Self::NoPrerequisite => "missing prerequisite",
+            Self::NothingMatches => "nothing matches",
+            Self::TooSmall => "terminal too small",
+        }
+    }
+}
+
+impl Status {
+    /// The words of the status line.
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self {
+            Self::Deleted(file) => format!("{file} deleted"),
+            Self::LastRead(file) => {
+                format!("{file} is busy; showing the last state read")
+            }
+            Self::Copies(1) => "sync conflict copy".to_owned(),
+            Self::Copies(n) => format!("{n} sync conflict copies"),
+            Self::Blocks(name) => format!("blocks {name}"),
+        }
+    }
+}
+
+impl fmt::Display for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Row(row) => write!(f, "{row}"),
+            Self::Line(nr) => write!(f, "line {nr}"),
+            Self::Done(nr) => write!(f, "done:{nr}"),
+            Self::Id(id) => write!(f, "id:{id}"),
+            Self::Words(text) | Self::Typed(text) => f.write_str(text),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::civil::Date;
+
+    use super::*;
+    use crate::{
+        errs::{
+            Fail, Invalid, Msg, Nr, Place, SetIn, Source, Token, render_all,
+        },
+        priority::Priority,
+    };
+
+    fn day() -> Date {
+        Date::constant(2026, 1, 2)
+    }
+
+    fn n(typed: &str) -> Name {
+        let place = Some(Place::Read(Nr::new(4).unwrap()));
+        Name::new(typed.to_owned(), None, Source::Todo, place)
+    }
+
+    fn of(typed: &str, of: Of) -> Msg {
+        n(typed).of(of)
+    }
+
+    fn screen(screen: Screen) -> Msg {
+        Clause::Screen(screen).into()
+    }
+
+    fn failed(what: Failed) -> Msg {
+        screen(Screen::Failed(
+            what,
+            Fail::of(&std::io::Error::other("why")),
+        ))
+    }
+
+    fn blocker() -> Vec<Blocker> {
+        vec![Blocker(n("2"), b"write".to_vec())]
+    }
+
+    fn run(after: After) -> Hint {
+        Hint::Run(Verb::Do, vec![n("3").called()], after)
+    }
+
+    fn due(text: &[u8]) -> Token {
+        Token {
+            key: b"due".to_vec(),
+            text: text.to_vec(),
+        }
+    }
+
+    fn file(source: Source, name: &str) -> File {
+        File {
+            source,
+            name: name.into(),
+        }
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 1.
+    fn rows_1() -> Vec<(Msg, &'static str)> {
+        vec![
+            (of("1", Of::Fixed(Fixed::Deleted)), "1 deleted"),
+            (of("1", Of::Started(Some("a1".into()))), "1 started by a1"),
+            (of("1", Of::Started(None)), "1 started"),
+            (
+                of("1", Of::StartedBy("a1".into(), b"t".to_vec())),
+                "1 started by a1: t",
+            ),
+            (of("1", Of::Resumed(b"t".to_vec())), "1 resumed: t"),
+            (
+                of("1", Of::StartsOn("2026-01-02".into())),
+                "1 starts on 2026-01-02",
+            ),
+            (of("1", Of::Done(true, b"t".to_vec())), "1 won't do: t"),
+            (of("1", Of::Due(day())), "1 due 2026-01-02"),
+            (
+                of("1", Of::Waits(Waits::NoLonger, vec![n("2"), n("3")])),
+                "1 no longer waits for 2, 3",
+            ),
+            (
+                of("1", Of::Stopped(vec![n("2")], Some(b"a1".to_vec()))),
+                "1 stopped: waits for 2 (was claimed by a1)",
+            ),
+            (
+                of("1", Of::WasBlockedBy(vec![n("2")])),
+                "1 was blocked by 2",
+            ),
+            (
+                of("1", Of::BlockedBy(blocker(), true))
+                    .with(Hint::OwnBlocked(None)),
+                "1 is blocked by 2 (write) (dependency cycle); work on the \
+             blocker or stop the claim",
+            ),
+            (of("1", Of::Line(b"(A) t".to_vec())), "1 (A) t"),
+            (of("1", Of::HasNoTerm(b"a b".to_vec())), "1 has no \"a b\""),
+            (
+                of("1", Of::Reset(b"due:1".to_vec(), due(b"due:2"))),
+                "1 due:1 is now due:2",
+            ),
+            (
+                of("1", Of::FirstCounts(due(b"due:1"))),
+                "1 already has due:1; the first one counts",
+            ),
+            (
+                of("1", Of::IsId("k3".into(), true)),
+                "1 is id:k3 (unchanged)",
+            ),
+            (
+                of(
+                    "1",
+                    Of::Reopened(Some(n("5")), Some(Back::To(b"a1".to_vec()))),
+                ),
+                "1 reopened as 5; back to a1",
+            ),
+        ]
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 2.
+    fn rows_2() -> Vec<(Msg, &'static str)> {
+        vec![
+            (
+                of("1", Of::Reopened(None, Some(Back::NowYours))),
+                "1 reopened; now yours",
+            ),
+            (
+                of("1", Of::Pass(Pass::AlreadyDue, Some(day())))
+                    .with(run(After::First)),
+                "1 is already due 2026-01-02; use lsty do 3 first",
+            ),
+            (
+                of("1", Of::Reprioritized(Priority::A, Priority::A)),
+                "1 re-prioritized from (A) to (A)",
+            ),
+            (
+                of(
+                    "1",
+                    Of::Added(Added::Named, Some("k3".into()), b"t".to_vec()),
+                ),
+                "1 already there, now id:k3: t",
+            ),
+            (
+                of("1", Of::Added(Added::Added, None, b"t".to_vec())),
+                "1 added: t",
+            ),
+            (
+                of("1", Of::NextAdded(b"t".to_vec(), "due 2026-01-02".into())),
+                "1 next: t (due 2026-01-02)",
+            ),
+            (
+                of("1", Of::Claim(Phrase::Was, b"a1".to_vec(), true, None)),
+                "1 was claimed by a1; now yours",
+            ),
+            (
+                of(
+                    "1",
+                    Of::Claim(
+                        Phrase::Is,
+                        b"a1".to_vec(),
+                        false,
+                        Some("t0".into()),
+                    ),
+                )
+                .with(Hint::Words(Words::Claimed)),
+                "1 is claimed by a1 since t0; pick another task with lsty \
+             next; pass --takeover only when told to",
+            ),
+            (
+                Clause::Moved {
+                    first: n("1"),
+                    second: Some(n("2")),
+                    back: true,
+                }
+                .into(),
+                "1 moved back from 2",
+            ),
+        ]
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 3.
+    fn rows_3() -> Vec<(Msg, &'static str)> {
+        vec![
+            (
+                Clause::Moved {
+                    first: n("1"),
+                    second: None,
+                    back: false,
+                }
+                .into(),
+                "1 moved",
+            ),
+            (
+                Clause::Archived(
+                    file(Source::Done, "done.txt"),
+                    Some(n("done:3")),
+                )
+                .into(),
+                "archived to done.txt as done:3",
+            ),
+            (
+                of("1", Of::Fixed(Fixed::Deleted))
+                    .with(Clause::Unblocked(vec![n("2"), n("3")])),
+                "1 deleted; unblocked 2, 3",
+            ),
+            (
+                Clause::Looped(vec![n("1"), n("2"), n("1")]).into(),
+                "1 → 2 → 1 is now a dependency cycle",
+            ),
+            (
+                Clause::Blocked(n("1"), blocker(), false).into(),
+                "task 1 is blocked by 2 (write)",
+            ),
+            (
+                Clause::Mismatch(n("1"), b"a".to_vec(), b"b".to_vec()).into(),
+                "task 1 is \"a\", expected \"b\"",
+            ),
+            (
+                Clause::Twins("k".into(), 2, vec![n("3")]).into(),
+                "id:k is on 2 lines, also on 3",
+            ),
+            (
+                Clause::Twins("k".into(), 2, vec![]).into(),
+                "id:k is on 2 lines",
+            ),
+            (
+                Clause::IdInBoth(
+                    "k".into(),
+                    file(Source::Todo, "todo.txt"),
+                    file(Source::Done, "done.txt"),
+                )
+                .into(),
+                "id:k is in todo.txt and done.txt; using the todo.txt copy",
+            ),
+            (
+                Msg::from(Clause::DependentChanged("k".into()))
+                    .with(Clause::Unrestored("k".into())),
+                "a dependent of k changed since; dep:k not restored",
+            ),
+        ]
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 4.
+    fn rows_4() -> Vec<(Msg, &'static str)> {
+        vec![
+            (
+                Clause::NotADate(b"due:x".to_vec()).into(),
+                "due:x is not a date",
+            ),
+            (
+                Count::Pasted(3, 1, 0).into(),
+                "pasted 3 tasks (1 task moved)",
+            ),
+            (Count::Pasted(2, 2, 0).into(), "moved 2 tasks"),
+            (
+                Count::Tasks(1, Tasks::Passed(Pass::AlreadyDone)).into(),
+                "1 task already done",
+            ),
+            (
+                Clause::NothingReady(vec![
+                    (2, Skip::Blocked),
+                    (0, Skip::Later),
+                ])
+                .into(),
+                "nothing ready (2 tasks blocked)",
+            ),
+            (
+                Hint::Blocked(Some(Box::new(run(After::IgnoreBlocked))))
+                    .into(),
+                "finish what it waits for first, or use lsty do 3 \
+             --ignore-blocked",
+            ),
+            (
+                Hint::Undep(n("1"), vec![n("2"), n("3")]).into(),
+                "use lsty undep 1 on 2 3 first",
+            ),
+            (
+                Hint::StartFirst(n("1")).into(),
+                "start it first: lsty start 1",
+            ),
+            (
+                Hint::UseId("do".into(), "k3".into(), "--expect 't'".into())
+                    .into(),
+                "use id: — lsty do k3 --expect 't'",
+            ),
+            (Words::Help.into(), "run \"lsty help\""),
+            (Fixed::NothingChanged.into(), "nothing changed"),
+            (Clause::NoTask("id:k".into()).into(), "no task id:k"),
+            (
+                Msg::from(Clause::Way(Way::Undo, true))
+                    .with(Clause::Of(n("1"), Of::Fixed(Fixed::Stopped)))
+                    .with(Clause::Tail(Hint::Words(Words::Dd))),
+                "undid: 1 stopped — use dd to delete",
+            ),
+            (
+                of("1", Of::Fixed(Fixed::IsDone))
+                    .with(Clause::Screen(Screen::NewId(Shown::Row(2)))),
+                "1 is done — :id 2 gives one a new id",
+            ),
+        ]
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 5.
+    fn rows_5() -> Vec<(Msg, &'static str)> {
+        vec![
+            (
+                Msg::from(Clause::Way(Way::Redo, false))
+                    .with(Clause::Said(Fixed::ListChanged)),
+                "can't redo: the list changed — look again",
+            ),
+            (Clause::Logged("as typed".into()).into(), "as typed"),
+            (screen(Screen::Notice(Notice::NoUndo)), "nothing to undo"),
+            (
+                screen(Screen::Busy("todo.txt".into())),
+                "todo.txt is busy (locked by another writer) — nothing \
+             changed, try again",
+            ),
+            (
+                screen(Screen::Archived(Shown::Words("t".into()))),
+                "t is archived — x reopens it",
+            ),
+            (
+                screen(Screen::Closed(Shown::Done(Nr::new(3).unwrap()))),
+                "done:3 is done — x reopens it",
+            ),
+            (
+                screen(Screen::NoId(Shown::Line(Nr::new(3).unwrap()))),
+                "line 3 is archived and has no id — x reopens it first",
+            ),
+            (
+                screen(Screen::Emptied(vec![Shown::Row(1)], true)),
+                "1 has nothing to reopen — dd deletes it",
+            ),
+            (
+                screen(Screen::Emptied(vec![Shown::Row(1)], false)),
+                "1 has nothing to reopen — dd deletes it on its own",
+            ),
+            (
+                screen(Screen::Emptied(
+                    vec![Shown::Row(1), Shown::Row(2)],
+                    true,
+                )),
+                "1, 2 have nothing to reopen — dd deletes them",
+            ),
+            (
+                screen(Screen::Emptied(
+                    vec![Shown::Id("k".into()), Shown::Row(2)],
+                    false,
+                )),
+                "id:k, 2 have nothing to reopen — dd deletes each on its own",
+            ),
+            (
+                screen(Screen::Sorted("due".into())),
+                "sorted by due — press s for manual order",
+            ),
+            (screen(Screen::Opened("a.md".into())), "opened a.md"),
+            (
+                screen(Screen::Set("wrap=on".into(), None)),
+                "wrap=on for this session",
+            ),
+        ]
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 6.
+    fn rows_6() -> Vec<(Msg, &'static str)> {
+        vec![
+            (
+                Clause::TakesNoTasks("sort".into()).into(),
+                "sort takes no selected tasks",
+            ),
+            (
+                screen(Screen::Theme("dark".into(), Some("c.toml".into()))),
+                "theme dark saved to c.toml",
+            ),
+            (
+                of("1", Of::Fixed(Fixed::IsDone))
+                    .with(Clause::Screen(Screen::Hidden(None))),
+                "1 is done, none shown — gc shows them",
+            ),
+            (
+                screen(Screen::Hidden(Some(Hidden::Done))),
+                ", none shown — the Done switch in [5] Filters shows them",
+            ),
+            (
+                screen(Screen::Sticky),
+                "hides at the next key or in 2 seconds",
+            ),
+            (screen(Screen::Links(1)), "this task has 1 link"),
+            (screen(Screen::Links(2)), "this task has 2 links"),
+            (failed(Failed::Open("a.md".into())), "can't open a.md: why"),
+            (failed(Failed::SaveTheme), "can't save the theme: why"),
+            (failed(Failed::SaveSession), "can't save session state: why"),
+            (failed(Failed::Save("a,b".into())), "can't save a,b: why"),
+            (failed(Failed::Editor), "editor exited: why"),
+            (
+                failed(Failed::Watch("todo.txt".into())),
+                "can't watch todo.txt: why; reloading every minute",
+            ),
+            (
+                screen(Screen::Warning(
+                    SetIn::File("c.toml".into()),
+                    Invalid::Wrap.into(),
+                    None,
+                )),
+                "c.toml: wrap is now list_rows",
+            ),
+            (
+                screen(Screen::Warning(
+                    SetIn::File("c".into()),
+                    Invalid::Wrap.into(),
+                    Some((1, 2)),
+                )),
+                "c: wrap is now list_rows (1 of 2)",
+            ),
+        ]
+    }
+
+    /// Each kind of clause by the bytes the command line prints for it,
+    /// clauses set apart as one message sets them, messages as the TUI
+    /// shows them, and the words of the status line.
+    #[test]
+    fn each_clause_says_its_words() {
+        let table =
+            [rows_1(), rows_2(), rows_3(), rows_4(), rows_5(), rows_6()]
+                .concat();
+        for (msg, want) in table {
+            assert_eq!(String::from_utf8_lossy(&msg.cli()), want, "{msg:?}");
+        }
+        // The TUI's names and `:` in place of `lsty `; a selection leaves
+        // out a call's targets, and a message for one task alone.
+        let call =
+            Msg::from(Hint::Run(Verb::Do, vec![n("2").called()], After::None));
+        let alone =
+            Msg::from(Hint::Run(Verb::Del, vec![n("2").alone()], After::None));
+        let said = of("1", Of::Fixed(Fixed::Deleted));
+        let msgs = [said, call, alone];
+        let row = |_: &Name| "9".to_owned();
+        let shown = |sel| String::from_utf8(render_all(&msgs, row, ":", sel));
+        assert_eq!(shown(false).unwrap(), "9 deleted; use :do 9; use :del 9");
+        assert_eq!(shown(true).unwrap(), "9 deleted; use :do");
+        let status = [
+            Status::Deleted("todo.txt".into()),
+            Status::LastRead("todo.txt".into()),
+            Status::Copies(1),
+            Status::Copies(2),
+            Status::Blocks("B".into()),
+        ];
+        assert_eq!(
+            status.map(|s| s.words()),
+            [
+                "todo.txt deleted",
+                "todo.txt is busy; showing the last state read",
+                "sync conflict copy",
+                "2 sync conflict copies",
+                "blocks B",
+            ]
+        );
+    }
+}

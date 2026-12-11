@@ -5,9 +5,11 @@ use toml::de::{DeTable, DeValue};
 use super::{
     Config, Filter, Paths, SOURCE, Value, Warning,
     options::{self, string_list},
-    quote,
 };
-use crate::{errs, errs::shown, fsio};
+use crate::{
+    errs::{self, Fail, Invalid, Section, Sys},
+    fsio,
+};
 
 /// Reads the config file named by `paths`. It never fails: each problem
 /// becomes a [`Warning`] and the affected option keeps its default.
@@ -30,12 +32,11 @@ pub fn load(
         Ok(Some(data)) => data,
         Ok(None) => {
             let missing = paths.explicit.then(|| {
-                let shown = errs::lossy_path(&paths.config_file);
-                Warning::config(format!("{shown} not found"))
+                Warning::config(Sys::NotFound(paths.config_file.clone()))
             });
             return (cfg, missing.into_iter().collect());
         }
-        Err(e) => return (cfg, vec![Warning::config(e.message().to_owned())]),
+        Err(e) => return (cfg, vec![Warning::config(e.said().clone())]),
     };
     let warnings = apply_file(&mut cfg, &data, None);
     (cfg, warnings)
@@ -56,10 +57,7 @@ pub fn layer_project(
         Ok(Some(data)) => apply_file(cfg, &data, Some(file)),
         Ok(None) => Vec::new(),
         Err(e) => {
-            vec![Warning::new(
-                &errs::lossy_path(file),
-                e.message().to_owned(),
-            )]
+            vec![Warning::new(&errs::lossy_path(file), e.said().clone())]
         }
     }
 }
@@ -77,7 +75,7 @@ fn apply_file(
     let from = project.map_or_else(|| SOURCE.to_owned(), errs::lossy_path);
     match parse(data) {
         Ok(entries) => apply(cfg, entries, &from, project),
-        Err(message) => vec![Warning::new(&from, message)],
+        Err(why) => vec![Warning::new(&from, why)],
     }
 }
 
@@ -98,9 +96,8 @@ enum What {
     Filter(String, Value),
 }
 
-/// The entries of the file in file order, or the message of the syntax
-/// problem.
-fn parse(data: &[u8]) -> Result<Vec<Entry>, String> {
+/// The entries of the file in file order, or why it does not parse.
+fn parse(data: &[u8]) -> Result<Vec<Entry>, Fail> {
     let table = parse_table(data)?;
     let mut entries = Vec::new();
     for (key, value) in table.get_ref() {
@@ -110,33 +107,25 @@ fn parse(data: &[u8]) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 
-/// The TOML table of a file, or the `line N: …` message of its first
+/// The TOML table of a file, or the line and the problem of its first
 /// byte that is not UTF-8, its syntax error or its first number out of
 /// range.
 pub(crate) fn parse_table(
     data: &[u8],
-) -> Result<toml::Spanned<DeTable<'_>>, String> {
-    let text = utf8_text(data)?;
-    let table = DeTable::parse(text).map_err(|e| syntax_message(data, &e))?;
-    match range_error(text, data, table.get_ref()) {
-        Some(message) => Err(message),
+) -> Result<toml::Spanned<DeTable<'_>>, Fail> {
+    let on = |at, why: Fail| Fail::OnLine(at, why.into());
+    let text = std::str::from_utf8(data).map_err(|e| {
+        let at = e.valid_up_to();
+        on(line_at(data, at), Invalid::Utf8Byte(data[at]).into())
+    })?;
+    let table = DeTable::parse(text).map_err(|e| {
+        let at = e.span().map_or(0, |s| s.start);
+        on(error_line(data, at), Fail::Toml(e))
+    })?;
+    match range_error(text, table.get_ref()) {
+        Some((at, why)) => Err(on(line_at(data, at), why.into())),
         None => Ok(table),
     }
-}
-
-fn utf8_text(data: &[u8]) -> Result<&str, String> {
-    std::str::from_utf8(data).map_err(|e| {
-        let at = e.valid_up_to();
-        let line = line_at(data, at);
-        let byte = data[at];
-        format!("line {line}: invalid UTF-8 byte: 0x{byte:02x}")
-    })
-}
-
-/// The `line N: …` message of a TOML syntax error in `data`.
-fn syntax_message(data: &[u8], e: &toml::de::Error) -> String {
-    let at = e.span().map_or(0, |s| s.start);
-    format!("line {}: {}", error_line(data, at), e.message())
 }
 
 /// A parsed TOML table: keys and values with their spans.
@@ -204,36 +193,32 @@ pub fn toml_strings(value: &DeValue<'_>) -> Option<Vec<String>> {
         .collect()
 }
 
-/// The `line N: … is out of range` message for the first integer that
-/// does not fit an `i64` or float that does not fit an `f64` anywhere in
-/// `table`, values of unknown keys and nested tables included.
-fn range_error(text: &str, data: &[u8], table: &Table<'_>) -> Option<String> {
+/// Where the first integer that does not fit an `i64` or float that
+/// does not fit an `f64` starts anywhere in `table`, values of unknown
+/// keys and nested tables included, and the problem.
+fn range_error(text: &str, table: &Table<'_>) -> Option<(usize, Invalid)> {
     let mut first = None;
     for value in table.values() {
         first_out_of_range(value, &mut first);
     }
-    let (at, end, kind) = first?;
-    let number = &text[at..end];
-    Some(format!(
-        "line {}: {number} is out of range for {kind}",
-        line_at(data, at)
-    ))
+    let (at, end, float) = first?;
+    Some((at, Invalid::NumberRange(text[at..end].to_owned(), float)))
 }
 
-/// Keeps in `first` the start, end and type of the earliest number of
-/// `value` that is out of range.
+/// Keeps in `first` the start, end and whether it is a float of the
+/// earliest number of `value` that is out of range.
 fn first_out_of_range(
     value: &Val<'_>,
-    first: &mut Option<(usize, usize, &'static str)>,
+    first: &mut Option<(usize, usize, bool)>,
 ) {
     let span = value.span();
-    let kind = match value.get_ref() {
+    let float = match value.get_ref() {
         DeValue::Integer(i)
             if i64::from_str_radix(i.as_str(), i.radix()).is_err() =>
         {
-            "int64"
+            false
         }
-        DeValue::Float(f) if is_infinite_literal(f.as_str()) => "float64",
+        DeValue::Float(f) if is_infinite_literal(f.as_str()) => true,
         DeValue::Array(values) => {
             for value in values {
                 first_out_of_range(value, first);
@@ -253,7 +238,7 @@ fn first_out_of_range(
         | DeValue::Datetime(_) => return,
     };
     if first.is_none_or(|(at, _, _)| span.start < at) {
-        *first = Some((span.start, span.end, kind));
+        *first = Some((span.start, span.end, float));
     }
 }
 
@@ -289,14 +274,13 @@ fn apply(
     project: Option<&Path>,
 ) -> Vec<Warning> {
     let mut warnings = Vec::new();
-    let mut warn =
-        |message: String| warnings.push(Warning::new(from, message));
+    let mut warn = |why: Fail| warnings.push(Warning::new(from, why));
     for Entry { what, .. } in entries {
         match what {
             What::Option(name, _)
                 if project.is_some() && HOME_ONLY.contains(&name.as_str()) =>
             {
-                warn(format!("{name}: only the home config sets it, ignored"));
+                warn(Fail::at(name, Invalid::HomeOnly));
             }
             What::Option(name, value) => {
                 let problems = add_option(cfg, &name, &value);
@@ -305,7 +289,9 @@ fn apply(
                 }
                 problems.into_iter().for_each(&mut warn);
             }
-            What::NotTable(name) => warn(format!("{name}: expected table")),
+            What::NotTable(name) => {
+                warn(Fail::at(name, Invalid::ExpectedTable));
+            }
             What::Hint(mode, value) => {
                 add_hint(cfg, &mode, &value).into_iter().for_each(&mut warn);
             }
@@ -328,34 +314,29 @@ fn note_file(cfg: &mut Config, name: String, project: Option<&Path>) {
     };
 }
 
-/// Reads one option; the problems come back as messages.
-fn add_option(cfg: &mut Config, name: &str, value: &Value) -> Vec<String> {
+/// Reads one option, and gives its problems.
+fn add_option(cfg: &mut Config, name: &str, value: &Value) -> Vec<Fail> {
     if name == "wrap" {
-        return vec!["wrap is now list_rows".to_owned()];
+        return vec![Invalid::Wrap.into()];
     }
-    let Some(problems) = options::apply(cfg, name, value) else {
-        return vec![format!("unknown option {}", quote(name))];
-    };
-    problems
-        .into_iter()
-        .map(|p| format!("{name}: {p}"))
-        .collect()
+    options::named(cfg, name, value)
 }
 
-fn add_hint(cfg: &mut Config, mode: &str, value: &Value) -> Option<String> {
+fn add_hint(cfg: &mut Config, mode: &str, value: &Value) -> Option<Fail> {
     let Some(list) = string_list(value) else {
-        return Some(format!(
-            "hints.{}: expected list of strings",
-            shown(mode)
-        ));
+        return Some(Fail::entry(Section::Hints, mode, Invalid::ExpectedList));
     };
     cfg.hints.insert(mode.to_owned(), list);
     None
 }
 
-fn add_filter(cfg: &mut Config, name: &str, value: &Value) -> Option<String> {
+fn add_filter(cfg: &mut Config, name: &str, value: &Value) -> Option<Fail> {
     let Value::Str(query) = value else {
-        return Some(format!("filters.{}: expected string", shown(name)));
+        return Some(Fail::entry(
+            Section::Filters,
+            name,
+            Invalid::ExpectedString,
+        ));
     };
     let filter = Filter {
         name: name.to_owned(),

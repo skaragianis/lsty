@@ -2,10 +2,17 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use lsty_core::{config::Config, dates::Date};
+use lsty_core::{
+    config::Config,
+    dates::Date,
+    errs::{Clause as C, Nr, Screen, Shown as Place, Source},
+};
 
 use super::*;
-use crate::{fuzzing::Message, press::Command};
+use crate::{
+    fuzzing::{Message, said::typed},
+    press::Command,
+};
 
 /// Twins of `b` (lines 0, 2, 3), `e` (4 done, 5), `l` (6 later, 7), `k` (8
 /// waits for the open `q`, 9), `m` (11, 12, both done, and three
@@ -67,104 +74,164 @@ const OFF: &[Hidden] = &[
     Hidden::Archive,
 ];
 
-/// A list of `SHOWN`, the switches off, a message of the id after `id:`,
-/// and whether the check passes it.
-type Case = (usize, &'static [Hidden], &'static str, bool);
+/// A list of `SHOWN`, the switches off, a refusal of the id on N lines,
+/// the other lines it names, what it says after, and whether the check
+/// passes it.
+type Case = (
+    usize,
+    &'static [Hidden],
+    &'static str,
+    usize,
+    &'static [At],
+    After,
+    bool,
+);
+
+/// A line a refusal names: by its row, its line of the todo file, or of
+/// the done file.
+#[derive(Clone, Copy, Debug)]
+enum At {
+    R(usize),
+    L(u32),
+    D(u32),
+}
+
+/// What a refusal says after the lines it names: nothing, the step that
+/// gives the row, or the line of the done file, a new id, what shows the
+/// others (`gc` or a switch), or the file of its lines.
+#[derive(Clone, Copy, Debug)]
+enum After {
+    Bare,
+    NewId(usize),
+    NewDone(u32),
+    Gc,
+    Switch(Hidden),
+    Of(Source),
+}
+
+use After::{Bare, Gc, NewDone, NewId, Of, Switch};
+use At::{D, L, R};
+
+/// A refusal: its id, its count of lines, the other lines it names, and
+/// what it says after.
+type Twins<'a> = (&'a str, usize, &'a [At], After);
+
+/// The message a refusal says.
+fn said((id, lines, also, after): Twins<'_>) -> Message {
+    let at = |a: &At| match *a {
+        R(n) => typed::row(n),
+        L(n) => typed::line(n, false),
+        D(n) => typed::line(n, true),
+    };
+    let twins = C::Twins(id.into(), lines, also.iter().map(at).collect());
+    let then = match after {
+        Bare => None,
+        NewId(n) => Some(C::Screen(Screen::NewId(Place::Row(n)))),
+        NewDone(n) => {
+            let line = Place::Done(Nr::new(n).unwrap());
+            Some(C::Screen(Screen::NewId(line)))
+        }
+        Gc => Some(C::Screen(Screen::Hidden(None))),
+        Switch(what) => Some(C::Screen(Screen::Hidden(Some(what)))),
+        Of(source) => {
+            let file = typed::file(source);
+            return typed::read([C::IdOnLinesOf(id.into(), lines, file)]);
+        }
+    };
+    typed::read([twins].into_iter().chain(then))
+}
 
 #[rustfmt::skip]
-const CASES: [Case; 67] = [
+const CASES: [Case; 64] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
-    (0, OFF, "b is on 3 lines, also on 2, 3 — :id 2 gives one a new id", false),
-    (0, OFF, "b is on 3 lines, also on 2, 3 — :id 3 gives one a new id", false),
-    (0, OFF, "b is on 3 lines, also on 2, 3 — :id 1 gives one a new id", true),
+    (0, OFF, "b", 3, &[R(2), R(3)], NewId(2), false),
+    (0, OFF, "b", 3, &[R(2), R(3)], NewId(3), false),
+    (0, OFF, "b", 3, &[R(2), R(3)], NewId(1), true),
     // the waiting line is a twin too: its new id leaves line 0 twinned
-    (6, OFF, "b is on 3 lines, also on 2, 3 — :id 3 gives one a new id", false),
-    (6, OFF, "b is on 3 lines, also on 2, 3 — :id 1 gives one a new id", true),
+    (6, OFF, "b", 3, &[R(2), R(3)], NewId(3), false),
+    (6, OFF, "b", 3, &[R(2), R(3)], NewId(1), true),
     // a lookup by id renames the first line it counts, whichever it took
-    (7, OFF, "u is on 2 lines — :id 1 gives one a new id", true),
-    (7, OFF, "u is on 2 lines — :id 2 gives one a new id", false),
-    (1, OFF, "b is on 3 lines, also on line 3, line 4 — :id 1 gives one a new id", true),
-    (2, OFF, "b is on 3 lines, also on 2, 3 — :id 2 gives one a new id", false),
-    (0, OFF, "b is on 3 lines, also on 2, line 4 — :id 2 gives one a new id", false),
-    (0, OFF, "b is on 3 lines, seen on 2, 3 — :id 2 gives one a new id", false),
-    (0, OFF, "b is on 3 lines, also on 2, 3 — :id 99 gives one a new id", false),
-    (0, OFF, "b is on 3 lines, also on 1, 3 — :id 3 gives one a new id", false),
-    (0, OFF, "b is on 3 lines, also on 2, 2 — :id 2 gives one a new id", false),
+    (7, OFF, "u", 2, &[], NewId(1), true),
+    (7, OFF, "u", 2, &[], NewId(2), false),
+    (1, OFF, "b", 3, &[L(3), L(4)], NewId(1), true),
+    (2, OFF, "b", 3, &[R(2), R(3)], NewId(2), false),
+    (0, OFF, "b", 3, &[R(2), L(4)], NewId(2), false),
+    (0, OFF, "b", 3, &[R(2), R(3)], NewId(99), false),
+    (0, OFF, "b", 3, &[R(1), R(3)], NewId(3), false),
+    (0, OFF, "b", 3, &[R(2), R(2)], NewId(2), false),
     // line 3 holds the id too, and goes unnamed
-    (0, OFF, "b is on 2 lines, also on 2 — :id 1 gives one a new id", false),
+    (0, OFF, "b", 2, &[R(2)], NewId(1), false),
     // a move of several refuses for the first it moves, in the order of
     // the rows
-    (8, OFF, "r is on 2 lines, also on 3 — :id 1 gives one a new id", true),
-    (1, OFF, "b is on 3 lines — :id 1 gives one a new id", true),
+    (8, OFF, "r", 2, &[R(3)], NewId(1), true),
+    (1, OFF, "b", 3, &[], NewId(1), true),
     // the first it counts that a row shows
-    (10, OFF, "b is on 3 lines — :id 1 gives one a new id", true),
-    (10, OFF, "b is on 3 lines — :id 2 gives one a new id", false),
-    (1, OFF, "b is on 3 lines — :id 1 gives it a new id", false),
-    (0, OFF, "b is on 3 lines, also on 2, 3 — gc shows them", false),
-    (3, OFF, "b is on 3 lines, none shown — gc shows them", true),
-    (3, OFF, "b is on 2 lines, none shown — gc shows them", false),
-    (1, OFF, "b is on 3 lines, none shown — gc shows them", false),
-    (3, OFF, "b is on 3 lines, none shown — the Done switch in [5] Filters shows them", false),
-    (3, OFF, "e is on 2 lines, none shown — the Done switch in [5] Filters shows them", true),
-    (3, OFF, "e is on 2 lines, none shown — the Later switch in [5] Filters shows them", false),
-    (3, OFF, "e is on 2 lines, none shown — gc shows them", false),
-    (3, &[], "e is on 2 lines, none shown — gc shows them", true),
-    (3, OFF, "l is on 2 lines, none shown — the Later switch in [5] Filters shows them", true),
-    (3, OFF, "k is on 2 lines, none shown — the Blocked switch in [5] Filters shows them", true),
-    (4, OFF, "m is on 2 lines, none shown — the Done switch in [5] Filters shows them", true),
-    (4, OFF, "m is on 2 lines, none shown — gc shows them", false),
-    (3, OFF, "p is on 2 lines, none shown — the Later switch in [5] Filters shows them", true),
-    (3, OFF, "s is on 2 lines, none shown — gc shows them", true),
-    (3, OFF, "s is on 2 lines, none shown — the Blocked switch in [5] Filters shows them", false),
-    (3, OFF, "w is on 2 lines, none shown — gc shows them", true),
-    (3, OFF, "y is on 2 lines, none shown — the Later switch in [5] Filters shows them", false),
-    (3, &[Hidden::Later, Hidden::Blocked, Hidden::Archive], "y is on 2 lines, none shown — the Later switch in [5] Filters shows them", true),
-    (3, &[], "y is on 2 lines, none shown — gc shows them", true),
-    (3, OFF, "j is on 2 lines, none shown — the Later switch in [5] Filters shows them", true),
-    (3, OFF, "j is on 2 lines, none shown — the Blocked switch in [5] Filters shows them", false),
-    (3, OFF, "h is on 2 lines, none shown — gc shows them", true),
-    (3, OFF, "h is on 2 lines, none shown — the Blocked switch in [5] Filters shows them", false),
+    (10, OFF, "b", 3, &[], NewId(1), true),
+    (10, OFF, "b", 3, &[], NewId(2), false),
+    (0, OFF, "b", 3, &[R(2), R(3)], Gc, false),
+    (3, OFF, "b", 3, &[], Gc, true),
+    (3, OFF, "b", 2, &[], Gc, false),
+    (1, OFF, "b", 3, &[], Gc, false),
+    (3, OFF, "b", 3, &[], Switch(Hidden::Done), false),
+    (3, OFF, "e", 2, &[], Switch(Hidden::Done), true),
+    (3, OFF, "e", 2, &[], Switch(Hidden::Later), false),
+    (3, OFF, "e", 2, &[], Gc, false),
+    (3, &[], "e", 2, &[], Gc, true),
+    (3, OFF, "l", 2, &[], Switch(Hidden::Later), true),
+    (3, OFF, "k", 2, &[], Switch(Hidden::Blocked), true),
+    (4, OFF, "m", 2, &[], Switch(Hidden::Done), true),
+    (4, OFF, "m", 2, &[], Gc, false),
+    (3, OFF, "p", 2, &[], Switch(Hidden::Later), true),
+    (3, OFF, "s", 2, &[], Gc, true),
+    (3, OFF, "s", 2, &[], Switch(Hidden::Blocked), false),
+    (3, OFF, "w", 2, &[], Gc, true),
+    (3, OFF, "y", 2, &[], Switch(Hidden::Later), false),
+    (3, &[Hidden::Later, Hidden::Blocked, Hidden::Archive], "y", 2, &[], Switch(Hidden::Later), true),
+    (3, &[], "y", 2, &[], Gc, true),
+    (3, OFF, "j", 2, &[], Switch(Hidden::Later), true),
+    (3, OFF, "j", 2, &[], Switch(Hidden::Blocked), false),
+    (3, OFF, "h", 2, &[], Gc, true),
+    (3, OFF, "h", 2, &[], Switch(Hidden::Blocked), false),
     // the other lines named, none a row, and what shows the first
-    (1, OFF, "b is on 3 lines, also on line 3, line 4, none shown — gc shows them", true),
-    (1, OFF, "b is on 3 lines, also on line 3, line 4, none shown — the Done switch in [5] Filters shows them", false),
-    (1, OFF, "b is on 3 lines, also on line 3, none shown — gc shows them", false),
-    (0, OFF, "b is on 3 lines, also on 2, 3, none shown — gc shows them", false),
-    (9, OFF, "j is on 2 lines, also on line 22, none shown — the Later switch in [5] Filters shows them", true),
-    (9, OFF, "j is on 2 lines, also on line 22, none shown — gc shows them", false),
-    (3, OFF, "m is on 2 lines", true),
-    (3, OFF, "m is on 3 lines", false),
-    (3, OFF, "v is on 2 lines", true),
-    (3, OFF, "q is on 1 lines", false),
-    (3, OFF, "m is on 2 lines of todo.txt", true),
-    (3, OFF, "v is on 2 lines of done.txt", true),
-    (3, OFF, "v is on 2 lines of todo.txt", false),
-    (5, OFF, "m is on 5 lines, also on 1, 2, done:5, done:6 — :id 3 gives one a new id", true),
-    (5, OFF, "m is on 5 lines, also on 1, 2, done:5, done:6 — :id 1 gives one a new id", false),
+    (1, OFF, "b", 3, &[L(3), L(4)], Gc, true),
+    (1, OFF, "b", 3, &[L(3), L(4)], Switch(Hidden::Done), false),
+    (1, OFF, "b", 3, &[L(3)], Gc, false),
+    (9, OFF, "j", 2, &[L(22)], Switch(Hidden::Later), true),
+    (9, OFF, "j", 2, &[L(22)], Gc, false),
+    (3, OFF, "m", 2, &[], Bare, true),
+    (3, OFF, "m", 3, &[], Bare, false),
+    (3, OFF, "v", 2, &[], Bare, true),
+    (3, OFF, "q", 1, &[], Bare, false),
+    (3, OFF, "m", 2, &[], Of(Source::Todo), true),
+    (3, OFF, "v", 2, &[], Of(Source::Done), true),
+    (3, OFF, "v", 2, &[], Of(Source::Todo), false),
+    (5, OFF, "m", 5, &[R(1), R(2), D(5), D(6)], NewId(3), true),
+    (5, OFF, "m", 5, &[R(1), R(2), D(5), D(6)], NewId(1), false),
     // a move of line done:1, whose copy is on 12: the first twin named
-    (5, OFF, "m is on 3 lines, also on done:5, done:6 — :id done:5 gives one a new id", true),
-    (5, OFF, "m is on 3 lines, also on done:5, done:6 — :id done:6 gives one a new id", false),
+    (5, OFF, "m", 3, &[D(5), D(6)], NewDone(5), true),
+    (5, OFF, "m", 3, &[D(5), D(6)], NewDone(6), false),
     // line done:8 has no copy: only its own new id
-    (7, OFF, "u is on 2 lines, also on 1 — :id 1 gives one a new id", false),
-    (7, OFF, "u is on 2 lines, also on 1 — :id 2 gives one a new id", true),
+    (7, OFF, "u", 2, &[R(1)], NewId(1), false),
+    (7, OFF, "u", 2, &[R(1)], NewId(2), true),
     // `x` moves the open twin only: the done one it passes over stays
-    (11, OFF, "e is on 2 lines, also on 1 — :id 2 gives one a new id", true),
-    (11, OFF, "e is on 2 lines, also on 2 — :id 1 gives one a new id", false),
-    (11, OFF, "e is on 2 lines, also on 2 — :id 2 gives one a new id", false),
+    (11, OFF, "e", 2, &[R(1)], NewId(2), true),
+    (11, OFF, "e", 2, &[R(2)], NewId(1), false),
+    (11, OFF, "e", 2, &[R(2)], NewId(2), false),
     // `x` passes over the copied line: it finishes no move, so the new id
     // of the first twin named clears nothing
-    (12, OFF, "m is on 2 lines, also on 2 — :id 2 gives one a new id", false),
+    (12, OFF, "m", 2, &[R(2)], NewId(2), false),
 ];
 
-/// Whether the check passes `said`, a message of the id after `id:`, that a
-/// press on the lines `seen` of `files` said, `shown` the lines of the rows,
-/// `runs` the command of the key and the switches `off` off; for a `:dep`,
-/// `seen` is the waiting line and the prerequisite.
+/// Whether the check passes the refusal `twins` that a press on the lines
+/// `seen` of `files` said, `shown` the lines of the rows, `runs` the
+/// command of the key and the switches `off` off; for a `:dep`, `seen` is
+/// the waiting line and the prerequisite.
 fn passes(
     files: &Files,
     (seen, shown, runs): Shown,
     off: &[Hidden],
-    said: &str,
+    twins: Twins<'_>,
     dep: bool,
 ) -> bool {
     let rows: Rows = (1..).zip(shown.iter().copied()).collect();
@@ -172,9 +239,10 @@ fn passes(
         hidden_tasks: off.to_vec(),
         ..Config::default()
     };
+    let name = format!("{twins:?}");
     let run = || {
         let press = Press {
-            said: Message::of(&format!("id:{said}")),
+            said: said(twins),
             was: &rows,
             listed: files,
             closed: None,
@@ -186,14 +254,14 @@ fn passes(
             ranged: false,
             selected: false,
             today: Date::parse("2026-09-30").unwrap(),
-            name: said,
+            name: &name,
             files: [files; 2],
             moved: &[],
         };
         held(&press, &rows, Shows::new(&config));
         if dep {
             let link = [0, 1].map(|i| seen.get(i).copied());
-            dep_held(&press.said, link, (files, &rows), said);
+            dep_held(&press.said, link, (files, &rows), &name);
         }
     };
     catch_unwind(AssertUnwindSafe(run)).is_ok()
@@ -202,9 +270,10 @@ fn passes(
 #[test]
 fn a_twin_refusal_must_name_the_other_twins_by_the_rows_shown() {
     let files = [TWINS.to_vec(), DONE.to_vec()];
-    for (shown, off, said, want) in CASES {
-        let ok = passes(&files, SHOWN[shown], off, said, false);
-        assert_eq!(ok, want, "{said}");
+    for (shown, off, id, lines, also, after, want) in CASES {
+        let twins = (id, lines, also, after);
+        let ok = passes(&files, SHOWN[shown], off, twins, false);
+        assert_eq!(ok, want, "{id} {lines} {after:?}");
     }
 }
 
@@ -214,26 +283,26 @@ const LINKED: &[u8] = b"A id:d\nB id:d\nC id:d\nZ\nE id:e\nF id:e\nG id:e\n";
 const COPIES: &[u8] = b"x 2026-09-01 A id:d\nx 2026-09-01 F id:e\n";
 
 /// The waiting line and the prerequisite of a `:dep`, each on the row after
-/// its line, a message of the id after `id:`, and whether the check passes
-/// it.
-type Link = (Lines, &'static str, bool);
+/// its line, a refusal of the id with the other lines and the new id it names,
+/// and whether the check passes it.
+type Link = (Lines, &'static str, usize, &'static [At], usize, bool);
 
 #[rustfmt::skip]
 const LINKS: [Link; 10] = [
     // `:dep 4 on 1`, the prerequisite copied: only its new id clears the
     // refusal, though a move of it would hint the first twin
-    (&[(0, 3), (0, 0)], "d is on 3 lines, also on 2, 3 — :id 1 gives one a new id", true),
-    (&[(0, 3), (0, 0)], "d is on 3 lines, also on 2, 3 — :id 2 gives one a new id", false),
-    (&[(0, 3), (0, 0)], "d is on 3 lines, also on 2, 3 — :id 3 gives one a new id", false),
+    (&[(0, 3), (0, 0)], "d", 3, &[R(2), R(3)], 1, true),
+    (&[(0, 3), (0, 0)], "d", 3, &[R(2), R(3)], 2, false),
+    (&[(0, 3), (0, 0)], "d", 3, &[R(2), R(3)], 3, false),
     // the copied prerequisite in the middle of its twins
-    (&[(0, 3), (0, 5)], "e is on 3 lines, also on 5, 7 — :id 6 gives one a new id", true),
-    (&[(0, 3), (0, 5)], "e is on 3 lines, also on 5, 7 — :id 5 gives one a new id", false),
-    (&[(0, 3), (0, 5)], "e is on 3 lines, also on 5, 7 — :id 7 gives one a new id", false),
+    (&[(0, 3), (0, 5)], "e", 3, &[R(5), R(7)], 6, true),
+    (&[(0, 3), (0, 5)], "e", 3, &[R(5), R(7)], 5, false),
+    (&[(0, 3), (0, 5)], "e", 3, &[R(5), R(7)], 7, false),
     // the waiting line is the copied twin: named, and not given the new id
-    (&[(0, 0), (0, 1)], "d is on 3 lines, also on 1, 3 — :id 2 gives one a new id", true),
-    (&[(0, 0), (0, 1)], "d is on 3 lines, also on 1, 3 — :id 1 gives one a new id", false),
-    (&[(0, 0), (0, 1)], "d is on 3 lines, also on 1, 3 — :id 3 gives one a new id", false),
-    (&[(0, 0), (0, 1)], "d is on 2 lines, also on 3 — :id 2 gives one a new id", false),
+    (&[(0, 0), (0, 1)], "d", 3, &[R(1), R(3)], 2, true),
+    (&[(0, 0), (0, 1)], "d", 3, &[R(1), R(3)], 1, false),
+    (&[(0, 0), (0, 1)], "d", 3, &[R(1), R(3)], 3, false),
+    (&[(0, 0), (0, 1)], "d", 2, &[R(3)], 2, false),
 ];
 
 #[test]
@@ -241,8 +310,9 @@ fn a_twin_refusal_of_a_dep_gives_the_prerequisite_a_new_id() {
     let files = [LINKED.to_vec(), COPIES.to_vec()];
     let shown: Lines =
         &[(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6)];
-    for (seen, said, want) in LINKS {
-        let ok = passes(&files, (seen, shown, None), OFF, said, true);
-        assert_eq!(ok, want, "{said}");
+    for (seen, id, lines, also, new, want) in LINKS {
+        let twins = (id, lines, also, NewId(new));
+        let ok = passes(&files, (seen, shown, None), OFF, twins, true);
+        assert_eq!(ok, want, "{seen:?} {id} {lines} {new}");
     }
 }

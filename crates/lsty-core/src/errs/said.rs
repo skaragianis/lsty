@@ -1,8 +1,10 @@
-//! A message as data: plain text and the tasks it names.
+//! A message as data: its clauses and the tasks they name.
 
-use std::borrow::Cow;
-
-use super::{Id, Nr, Source};
+use super::{
+    Id, Nr, Source,
+    clause::{Clause, Count, Fail, Fixed, Hint, Of, Shown, Words},
+    words,
+};
 
 /// The list a name's line number belongs to: `Written` is the list the
 /// write leaves, `Read` the list the operation read under the lock (a task
@@ -50,6 +52,8 @@ pub struct Name {
     /// the task went.
     pub from: Option<(Source, Place)>,
     pub(crate) role: Role,
+    /// How the list on screen names it, once it has.
+    pub shown: Option<Shown>,
 }
 
 impl Name {
@@ -81,6 +85,7 @@ impl Name {
             row: None,
             from: None,
             role: Role::Plain,
+            shown: None,
         }
     }
 
@@ -101,6 +106,12 @@ impl Name {
             (_, true) => Some(text),
             _ => Some(format!(" {text}")),
         }
+    }
+
+    /// Whether a message leaves the name out where tasks are `selected`:
+    /// a target of a call is one of them already.
+    pub fn left_out(&self, selected: bool) -> bool {
+        selected && self.role != Role::Plain
     }
 
     /// This name as a target of the call a hint repeats.
@@ -148,9 +159,9 @@ impl Name {
         self
     }
 
-    /// A message that starts with this name and goes on with `text`.
-    pub fn then(self, text: impl AsRef<[u8]>) -> Msg {
-        Msg::from(self).then(text)
+    /// A message that says `of` of this task.
+    pub fn of(self, of: Of) -> Msg {
+        Clause::Of(self, of).into()
     }
 }
 
@@ -162,9 +173,9 @@ pub(crate) struct LineRef {
     pub(crate) index: usize,
 }
 
-/// A piece of a message.
+/// A piece of a message as [`super::words`] gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Part {
+pub(crate) enum Part {
     /// Text, which may be the text of a task and is never read again.
     Text(Vec<u8>),
     /// A task.
@@ -174,359 +185,79 @@ pub enum Part {
     Lsty,
 }
 
-/// What a note of a claim a human's key ended says last when the human has
-/// it now.
-pub(crate) const NOW_YOURS: &str = "; now yours";
-
-/// How a note says the claim of a task was touched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Phrase {
-    /// The task is claimed by the holder.
-    Is,
-    /// An agent took the claim over from the holder.
-    TakenOver,
-    /// A human's key ended the claim of the holder.
-    Was,
-}
-
-impl Phrase {
-    /// The words between the task and the holder.
-    #[must_use]
-    pub const fn words(self) -> &'static str {
-        match self {
-            Self::Is => " is claimed by ",
-            Self::TakenOver => " taken over from ",
-            Self::Was => " was claimed by ",
-        }
+impl Part {
+    /// The bytes of the part, as [`Msg::parts`] gives them.
+    fn said(
+        self,
+        name: &impl Fn(&Name) -> String,
+        lsty: &str,
+        selected: bool,
+    ) -> Option<Vec<u8>> {
+        Some(match self {
+            Self::Text(text) => text,
+            Self::Name(n) => n.said(name, selected)?.into_bytes(),
+            Self::Lsty => lsty.as_bytes().to_vec(),
+        })
     }
 }
 
-/// What a message that a reader acts on says, with the values it says it
-/// of; the words are made from them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Note {
-    /// A task moved.
-    Moved {
-        /// The row the task left; when `back`, the row it is at.
-        first: Name,
-        /// The row it went to; when `back`, the row it left.
-        second: Name,
-        /// Whether the move was undone.
-        back: bool,
-    },
-    /// A retry finished the interrupted move of a task.
-    FinishedMove {
-        /// The task, at the reference its target used.
-        at: Name,
-    },
-    /// Dependents were linked again.
-    Relinked(Vec<Name>),
-    /// The next occurrence of a recurring task was added.
-    NextAdded {
-        /// The recurring task.
-        name: Name,
-        /// The text of the new occurrence.
-        next: Vec<u8>,
-        /// Why it is due.
-        why: String,
-    },
-    /// A claim was touched.
-    Claim {
-        /// The task.
-        name: Name,
-        /// How the claim was touched.
-        how: Phrase,
-        /// Who has the claim.
-        holder: Vec<u8>,
-        /// Whether it is the human's now.
-        yours: bool,
-    },
-    /// A task was given an id.
-    IdGiven {
-        /// The task.
-        name: Name,
-        /// The id.
-        id: String,
-    },
-    /// A task was stopped for waiting on another.
-    Stopped(Msg),
-    /// A write brought in a loop of open tasks: an undo or redo says it
-    /// as its own write finds it.
-    Looped(Msg),
-    /// A task was reopened.
-    BackTo {
-        /// The task, where it stands now.
-        name: Name,
-        /// What the message says before whose claim it is back to.
-        reopened: Msg,
-        /// Whose claim it is back to.
-        back: Vec<u8>,
-    },
-    /// A done task was put into another file.
-    Archived {
-        /// The name of the file.
-        file: String,
-        /// The task, as it stands there.
-        at: Name,
-    },
-}
-
-impl Note {
-    /// The names of the note, in the order it says them.
-    fn names_mut(&mut self) -> Vec<&mut Name> {
-        match self {
-            Self::Moved { first, second, .. } => vec![first, second],
-            Self::Relinked(names) => names.iter_mut().collect(),
-            Self::NextAdded { name, .. }
-            | Self::Claim { name, .. }
-            | Self::IdGiven { name, .. }
-            | Self::FinishedMove { at: name }
-            | Self::Archived { at: name, .. } => vec![name],
-            Self::BackTo { name, reopened, .. } => {
-                let mut names = reopened.names_mut();
-                names.push(name);
-                names
-            }
-            Self::Stopped(said) | Self::Looped(said) => said.names_mut(),
-        }
-    }
-
-    /// What the note says when it is shown on the row the task is on
-    /// already: where it went is left out.
-    fn unmoved(&self) -> Msg {
-        if let Self::Moved { first, back, .. } = self {
-            first
-                .clone()
-                .then(if *back { " moved back" } else { " moved" })
-        } else if let Self::Archived { file, .. } = self {
-            Msg::from(format!("archived to {file}"))
-        } else {
-            self.said()
-        }
-    }
-
-    /// What the note says.
-    fn said(&self) -> Msg {
-        match self {
-            Self::Moved { second, back, .. } => self
-                .unmoved()
-                .then(if *back { " from " } else { " to " })
-                .and(second.clone()),
-            Self::FinishedMove { at } => {
-                Msg::from("finished an interrupted move of ").and(at.clone())
-            }
-            Self::Relinked(names) => {
-                Msg::from("relinked ").and_list(names.iter().cloned())
-            }
-            Self::NextAdded { name, next, why } => name
-                .clone()
-                .then(" next: ")
-                .then(next)
-                .then(format!(" ({why})")),
-            Self::Claim {
-                name,
-                how,
-                holder,
-                yours,
-            } => name.clone().then(how.words()).then(holder).then(if *yours {
-                NOW_YOURS
-            } else {
-                ""
-            }),
-            Self::IdGiven { name, id } => {
-                name.clone().then(format!(" is id:{id}"))
-            }
-            Self::BackTo { reopened, back, .. } => reopened.clone().then(back),
-            Self::Stopped(said) | Self::Looped(said) => said.clone(),
-            Self::Archived { at, .. } => {
-                self.unmoved().then(" as ").and(at.clone())
-            }
-        }
-    }
-}
-
-/// What a message says: text and the tasks it names, in order, or a note a
-/// reader acts on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Body {
-    Free(Vec<Part>),
-    Note(Box<Note>),
-}
-
-/// A message: a template of text and the tasks it names, in order, and
-/// what it says when it is one a reader acts on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Msg {
-    body: Body,
-}
-
-impl Default for Msg {
-    fn default() -> Self {
-        Self {
-            body: Body::Free(Vec::new()),
-        }
-    }
-}
+/// A message: its clauses, in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Msg(Vec<Clause>);
 
 impl Msg {
-    /// The parts, in order.
-    #[cfg(test)]
-    pub(crate) fn parts(&self) -> Vec<Part> {
-        self.parts_ref().into_owned()
+    /// The clauses, in order.
+    pub fn clauses(&self) -> &[Clause] {
+        &self.0
     }
 
-    fn parts_ref(&self) -> Cow<'_, [Part]> {
-        match &self.body {
-            Body::Free(parts) => Cow::Borrowed(parts),
-            Body::Note(note) => Cow::Owned(note.said().into_parts()),
-        }
+    /// The clauses, to change them.
+    pub fn clauses_mut(&mut self) -> &mut Vec<Clause> {
+        &mut self.0
     }
 
-    fn into_parts(self) -> Vec<Part> {
-        match self.body {
-            Body::Free(parts) => parts,
-            Body::Note(note) => note.said().into_parts(),
-        }
+    /// This message and `clause`.
+    #[must_use]
+    pub fn with(mut self, clause: impl Into<Clause>) -> Self {
+        self.0.push(clause.into());
+        self
     }
 
     /// The names, to place them.
     pub fn names_mut(&mut self) -> Vec<&mut Name> {
-        match &mut self.body {
-            Body::Free(parts) => parts
-                .iter_mut()
-                .filter_map(|part| match part {
-                    Part::Name(name) => Some(name),
-                    Part::Text(_) | Part::Lsty => None,
-                })
-                .collect(),
-            Body::Note(note) => note.names_mut(),
-        }
+        self.0.iter_mut().flat_map(Clause::names_mut).collect()
     }
 
     /// The first task the message names.
     pub fn first_name(&self) -> Option<Name> {
-        self.parts_ref().iter().find_map(|part| match part {
-            Part::Name(name) => Some(name.clone()),
-            Part::Text(_) | Part::Lsty => None,
-        })
+        let mut said = self.clone();
+        said.names_mut().into_iter().next().cloned()
     }
 
-    /// What the message says, when it is a note a reader acts on.
-    pub fn note(&self) -> Option<&Note> {
-        match &self.body {
-            Body::Note(note) => Some(note),
-            Body::Free(_) => None,
+    /// The one clause of a message that has one.
+    pub fn clause(&self) -> Option<&Clause> {
+        match self.0.as_slice() {
+            [clause] => Some(clause),
+            _ => None,
         }
-    }
-
-    fn of(note: Note) -> Self {
-        Self {
-            body: Body::Note(Box::new(note)),
-        }
-    }
-
-    /// Says that the task `from` moved to the row `to`.
-    pub fn moved(from: Name, to: Name) -> Self {
-        Self::of(Note::Moved {
-            first: from,
-            second: to,
-            back: false,
-        })
-    }
-
-    /// Says that a retry finished the interrupted move of the task `at`.
-    pub fn finished_move(at: Name) -> Self {
-        Self::of(Note::FinishedMove { at })
-    }
-
-    /// Says that the dependents of the moved lines `nrs` were linked again.
-    pub fn relinked(nrs: impl IntoIterator<Item = Name>) -> Self {
-        Self::of(Note::Relinked(nrs.into_iter().collect()))
-    }
-
-    /// Says that `next`, with the `why` it is due, is the new occurrence
-    /// of the recurring task `name`.
-    pub fn next_added(name: Name, next: impl AsRef<[u8]>, why: &str) -> Self {
-        Self::of(Note::NextAdded {
-            name,
-            next: next.as_ref().to_vec(),
-            why: why.to_owned(),
-        })
-    }
-
-    /// Says that the task `name` is now the `id`.
-    pub fn id_given(name: Name, id: impl std::fmt::Display) -> Self {
-        Self::of(Note::IdGiven {
-            name,
-            id: id.to_string(),
-        })
-    }
-
-    /// Says that `holder` has the claim of the task `name`, as `how`; and
-    /// that it is the human's now, when `yours`.
-    pub fn claim(
-        name: Name,
-        how: Phrase,
-        holder: impl AsRef<[u8]>,
-        yours: bool,
-    ) -> Self {
-        Self::of(Note::Claim {
-            name,
-            how,
-            holder: holder.as_ref().to_vec(),
-            yours,
-        })
-    }
-
-    /// Says that the done task `at` was put into the file `file`.
-    pub fn archived(file: impl std::fmt::Display, at: Name) -> Self {
-        Self::of(Note::Archived {
-            file: file.to_string(),
-            at,
-        })
     }
 
     /// What the message says when it is shown on the row the task is on
     /// already: where it went is left out.
     #[must_use]
     pub fn unmoved(&self) -> Self {
-        self.note().map_or_else(|| self.clone(), Note::unmoved)
-    }
-
-    /// Says that a task was stopped, as `said` says.
-    pub fn stopped(said: Self) -> Self {
-        Self::of(Note::Stopped(said))
-    }
-
-    /// Says that a write brought in a loop, as `said` says.
-    pub fn looped(said: Self) -> Self {
-        Self::of(Note::Looped(said))
-    }
-
-    /// Says that the task `name`, `reopened`, is back to a claim, as
-    /// `back` says; with no `back` it says no more than `reopened`.
-    pub fn back_to(name: Name, reopened: Self, back: Vec<u8>) -> Self {
-        if back.is_empty() {
-            reopened
-        } else {
-            Self::of(Note::BackTo {
-                name,
-                reopened,
-                back,
-            })
-        }
+        Self(self.0.iter().map(Clause::unmoved).collect())
     }
 
     /// The task a note of a claim, or of whose claim a reopened task is
     /// back to, is about.
     pub fn claimed(&self) -> Option<&Name> {
-        if let Some(Note::Claim { name, .. } | Note::BackTo { name, .. }) =
-            self.note()
-        {
-            Some(name)
-        } else {
-            None
-        }
+        let (Clause::Of(name, Of::Claim(..) | Of::Reopened(None, Some(_)))
+        | Clause::Of(_, Of::Reopened(Some(name), Some(_)))) = self.clause()?
+        else {
+            return None;
+        };
+        Some(name)
     }
 
     /// Says what a move says the other way, as when it is undone or done
@@ -534,70 +265,29 @@ impl Msg {
     /// name of the message to `each`, with whether it is the row the task
     /// left, when this says where a task moved.
     pub fn turn_names(&mut self, mut each: impl FnMut(&mut Name, bool)) {
-        if let Body::Note(note) = &mut self.body
-            && let Note::Moved {
+        if let [
+            Clause::Moved {
                 first,
                 second,
                 back,
-            } = &mut **note
+            },
+        ] = self.0.as_mut_slice()
         {
             *back = !*back;
             each(first, !*back);
-            each(second, *back);
+            if let Some(second) = second {
+                each(second, *back);
+            }
         } else {
             self.names_mut().into_iter().for_each(|n| each(n, false));
         }
     }
 
-    /// This message and `text`, which adds no part when it is empty. It no
-    /// longer says what it did.
-    #[must_use]
-    pub fn then(self, text: impl AsRef<[u8]>) -> Self {
-        let text = text.as_ref();
-        self.push((!text.is_empty()).then(|| Part::Text(text.to_vec())))
-    }
-
-    /// This message and a task. It no longer says what it did.
-    #[must_use]
-    pub fn and(self, name: Name) -> Self {
-        self.push(Some(Part::Name(name)))
-    }
-
-    /// This message and the program a command runs in: the command it goes
-    /// on with is written for the caller.
-    #[must_use]
-    pub fn lsty(self) -> Self {
-        self.push(Some(Part::Lsty))
-    }
-
-    /// This message and what `other` says.
-    #[must_use]
-    pub fn join(self, other: Self) -> Self {
-        let mut parts = self.into_parts();
-        parts.extend(other.into_parts());
-        Self {
-            body: Body::Free(parts),
-        }
-    }
-
-    fn push(self, part: Option<Part>) -> Self {
-        let mut parts = self.into_parts();
-        parts.extend(part);
-        Self {
-            body: Body::Free(parts),
-        }
-    }
-
-    /// This message and the tasks `names`, set apart by commas.
-    #[must_use]
-    pub fn and_list(mut self, names: impl IntoIterator<Item = Name>) -> Self {
-        for (i, name) in names.into_iter().enumerate() {
-            if i > 0 {
-                self = self.then(", ");
-            }
-            self = self.and(name);
-        }
-        self
+    /// Whether the message says anything where tasks are `selected`: one
+    /// for a task alone says nothing there.
+    pub fn says(&self, selected: bool) -> bool {
+        let mut said = self.clone();
+        !(selected && said.names_mut().iter().any(|n| n.role == Role::Alone))
     }
 
     /// The bytes of the message, with `name` writing each task and `lsty`
@@ -610,84 +300,228 @@ impl Msg {
         lsty: &str,
         selected: bool,
     ) -> Vec<u8> {
-        let mut out = Vec::new();
-        for part in &*self.parts_ref() {
-            match part {
-                Part::Text(text) => out.extend_from_slice(text),
-                Part::Name(n) => match n.said(&name, selected) {
-                    Some(text) => out.extend_from_slice(text.as_bytes()),
-                    None => return Vec::new(),
-                },
-                Part::Lsty => out.extend_from_slice(lsty.as_bytes()),
-            }
-        }
-        out
+        render_all(std::slice::from_ref(self), name, lsty, selected)
     }
 
     /// The bytes the command line prints.
     pub fn cli(&self) -> Vec<u8> {
         self.render(Name::cli, "lsty ", false)
     }
+
+    /// The parts of the message, `None` when it says nothing where tasks
+    /// are `selected`.
+    fn parts(
+        &self,
+        name: &impl Fn(&Name) -> String,
+        lsty: &str,
+        selected: bool,
+    ) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        for (i, clause) in self.0.iter().enumerate() {
+            let prev = i.checked_sub(1).and_then(|p| self.0.get(p));
+            let set = prev.map_or("", |p| words::between(p, clause));
+            out.extend_from_slice(set.as_bytes());
+            for part in words::parts(clause) {
+                out.extend(part.said(name, lsty, selected)?);
+            }
+        }
+        Some(out)
+    }
 }
 
-impl From<Name> for Msg {
-    fn from(name: Name) -> Self {
-        Self {
-            body: Body::Free(vec![Part::Name(name)]),
+/// The bytes of `msgs`, each as [`Msg::render`] gives it, those that say
+/// nothing left out, set apart as the clauses of one message are.
+pub fn render_all(
+    msgs: &[Msg],
+    name: impl Fn(&Name) -> String,
+    lsty: &str,
+    selected: bool,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut prev: Option<&Clause> = None;
+    for msg in msgs {
+        let Some(said) = msg.parts(&name, lsty, selected) else {
+            continue;
+        };
+        let (Some(first), Some(last)) = (msg.0.first(), msg.0.last()) else {
+            continue;
+        };
+        if said.is_empty() {
+            continue;
+        }
+        if let Some(p) = prev {
+            out.extend_from_slice(words::between(p, first).as_bytes());
+        }
+        out.extend_from_slice(&said);
+        prev = Some(last);
+    }
+    out
+}
+
+impl From<Clause> for Msg {
+    fn from(clause: Clause) -> Self {
+        Self(vec![clause])
+    }
+}
+
+impl From<Fail> for Msg {
+    fn from(fail: Fail) -> Self {
+        Clause::Fail(fail).into()
+    }
+}
+
+impl From<Hint> for Clause {
+    fn from(hint: Hint) -> Self {
+        Self::Hint(hint)
+    }
+}
+
+impl From<Hint> for Msg {
+    fn from(hint: Hint) -> Self {
+        Clause::Hint(hint).into()
+    }
+}
+
+impl From<Words> for Msg {
+    fn from(words: Words) -> Self {
+        Hint::Words(words).into()
+    }
+}
+
+impl From<Fixed> for Msg {
+    fn from(said: Fixed) -> Self {
+        Clause::Said(said).into()
+    }
+}
+
+impl From<Count> for Msg {
+    fn from(count: Count) -> Self {
+        Clause::Count(count).into()
+    }
+}
+
+impl Clause {
+    /// The names of the clause, in the order it says them.
+    pub fn names_mut(&mut self) -> Vec<&mut Name> {
+        match self {
+            Self::Of(name, of) => {
+                let mut names = vec![name];
+                names.extend(of.names_mut());
+                names
+            }
+            Self::Moved { first, second, .. } => {
+                let mut names = vec![first];
+                names.extend(second.as_mut());
+                names
+            }
+            Self::Archived(_, name) => name.iter_mut().collect(),
+            Self::IdTaken(_, name)
+            | Self::Mismatch(name, ..)
+            | Self::FinishedMove(name) => vec![name],
+            Self::Relinked(names)
+            | Self::Unblocked(names)
+            | Self::Looped(names)
+            | Self::Cycle(names)
+            | Self::Twins(_, _, names) => names.iter_mut().collect(),
+            Self::Blocked(name, blockers, _) => {
+                let mut names = vec![name];
+                names.extend(blockers.iter_mut().map(|b| &mut b.0));
+                names
+            }
+            Self::Hint(hint) | Self::Tail(hint) => hint.names_mut(),
+            Self::IdInBoth(..)
+            | Self::IdOnLinesOf(..)
+            | Self::IdLeftIn(..)
+            | Self::Unrestored(_)
+            | Self::DependentChanged(_)
+            | Self::DependentGone(_)
+            | Self::NotValid(_)
+            | Self::NotADate(_)
+            | Self::Count(_)
+            | Self::NothingReady(_)
+            | Self::Said(_)
+            | Self::Way(..)
+            | Self::NoTask(_)
+            | Self::Screen(_)
+            | Self::TakesNoTasks(_)
+            | Self::Fail(_)
+            | Self::Logged(_)
+            | Self::Command(_) => Vec::new(),
+        }
+    }
+
+    /// What the clause says when it is shown on the row the task is on
+    /// already: where it went is left out.
+    #[must_use]
+    pub fn unmoved(&self) -> Self {
+        let mut clause = self.clone();
+        if let Self::Moved { second: at, .. } | Self::Archived(_, at) =
+            &mut clause
+        {
+            *at = None;
+        }
+        clause
+    }
+}
+
+impl Of {
+    fn names_mut(&mut self) -> Vec<&mut Name> {
+        match self {
+            Self::Waits(_, names)
+            | Self::Stopped(names, _)
+            | Self::WasBlockedBy(names) => names.iter_mut().collect(),
+            Self::BlockedBy(blockers, _) => {
+                blockers.iter_mut().map(|b| &mut b.0).collect()
+            }
+            Self::Reopened(at, _) => at.iter_mut().collect(),
+            Self::Fixed(_)
+            | Self::Started(_)
+            | Self::StartedBy(..)
+            | Self::Resumed(_)
+            | Self::StartsOn(_)
+            | Self::Done(..)
+            | Self::Due(_)
+            | Self::Line(_)
+            | Self::HasNo(_)
+            | Self::HasNoTerm(_)
+            | Self::Untagged(_)
+            | Self::Tagged(_)
+            | Self::AlreadyHas(_)
+            | Self::Reset(..)
+            | Self::FirstCounts(_)
+            | Self::IsId(..)
+            | Self::AlreadyHasId(_)
+            | Self::AlreadyIn(_)
+            | Self::Pass(..)
+            | Self::Prioritized(_)
+            | Self::Reprioritized(..)
+            | Self::HasPriority(_)
+            | Self::Added(..)
+            | Self::WouldCloseCycle(_)
+            | Self::NextAdded(..)
+            | Self::Claim(..) => Vec::new(),
         }
     }
 }
 
-impl From<&str> for Msg {
-    fn from(text: &str) -> Self {
-        Self::default().then(text)
-    }
-}
-
-impl From<String> for Msg {
-    fn from(text: String) -> Self {
-        Self::from(text.as_str())
-    }
-}
-
-impl From<Vec<u8>> for Msg {
-    fn from(text: Vec<u8>) -> Self {
-        Self::default().then(text)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn name(typed: &str, place: Place) -> Name {
-        Name::new(typed.to_owned(), None, Source::Done, Some(place))
-    }
-
-    #[test]
-    fn renders_names_by_the_function_and_text_as_it_is() {
-        let nr = Nr::new(4).unwrap();
-        let said = name("done:4", Place::Read(nr))
-            .then(" and ")
-            .and(name("k3f9", Place::Written(nr)))
-            .then(" \u{1}%n{}");
-        assert_eq!(said.cli(), b"done:4 and k3f9 \x01%n{}");
-        assert_eq!(
-            said.render(|_| "X".into(), ":", false),
-            b"X and X \x01%n{}"
-        );
-        let run = Msg::from("use ")
-            .lsty()
-            .then("do")
-            .and(name("2", Place::Read(nr)).called());
-        assert_eq!(run.cli(), b"use lsty do 2");
-        assert_eq!(run.render(|_| "9".into(), ":", false), b"use :do 9");
-        assert_eq!(run.render(|_| "9".into(), ":", true), b"use :do");
-        let alone =
-            Msg::from("use del").and(name("2", Place::Read(nr)).alone());
-        assert_eq!(alone.render(|_| "9".into(), ":", true), b"");
-        assert_eq!(alone.render(|_| String::new(), ":", false), b"");
-        let none = run.render(|_| String::new(), ":", false);
-        assert_eq!(none, b"use :do");
+impl Hint {
+    fn names_mut(&mut self) -> Vec<&mut Name> {
+        match self {
+            Self::Run(_, names, _) => names.iter_mut().collect(),
+            Self::Undep(task, on) => {
+                let mut names = vec![task];
+                names.extend(on.iter_mut());
+                names
+            }
+            Self::Blocked(or) | Self::OwnBlocked(or) => {
+                or.as_deref_mut().map_or_else(Vec::new, Self::names_mut)
+            }
+            Self::StartFirst(name) | Self::NewId(name, _) => vec![name],
+            Self::UseId(..)
+            | Self::PriorityFirst(_)
+            | Self::Usage(_)
+            | Self::Words(_)
+            | Self::KeptIn(_) => Vec::new(),
+        }
     }
 }

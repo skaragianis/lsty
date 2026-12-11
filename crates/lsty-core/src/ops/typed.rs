@@ -20,13 +20,13 @@ use super::{
 };
 use crate::{
     dates::{self, Date},
-    errs::{Error, Result, lossy},
+    errs::{Clause, Error, Fixed, Of, Piece, Result, Words, lossy},
     list::{Snapshot, Task, TaskId},
     todotxt::{Kind, Line, Rec, TokenView, is_gap},
 };
 
 /// The warning that goes with each text the rules let through.
-type Warnings = Vec<Vec<u8>>;
+type Warnings = Vec<Clause>;
 
 /// Writes `draft` over the line `target` names. Each grant gives its id to
 /// the task it names, in the same write.
@@ -43,7 +43,7 @@ pub fn edit_typed(
     draft: &[u8],
     grants: &[Grant],
 ) -> Result<Outcome> {
-    refuse_break(draft, "a task", "")?;
+    refuse_break(draft, Piece::Task, None)?;
     run_with(env, "edit", false, Rules::WarnCycles, |tx| {
         let id = tx.anchor(target)?;
         tx.mark_primary(id)?;
@@ -77,11 +77,11 @@ fn stage_typed(
         return Err(empty_task(tx.snapshot(), task));
     }
     if text == old.raw() {
-        tx.say(name.then(" unchanged"));
+        tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
     tx.set(id, &text, Path::Typed);
-    tx.say(name.clone().then(" ").then(&text));
+    tx.say(name.clone().of(Of::Line(text.clone())));
     for warning in warns {
         tx.say(warning);
     }
@@ -90,13 +90,7 @@ fn stage_typed(
 }
 
 fn empty_task(snap: &Snapshot, task: &Task) -> Error {
-    wrong_state(
-        snap,
-        task,
-        task.state(),
-        "empty task".into(),
-        "use dd to delete".to_owned(),
-    )
+    wrong_state(snap, task, task.state(), Fixed::EmptyTask.into(), Words::Dd)
 }
 
 /// `text` without the spaces and tabs at its end.
@@ -145,7 +139,7 @@ pub(super) fn soft_tags(
             if Rec::parse(tok.value).is_some() {
                 continue;
             }
-            " is not valid"
+            Clause::NotValid
         } else if tok.is_tag(b"due") || tok.is_tag(b"t") {
             let value = lossy(tok.value);
             match dates::resolve(&value, today) {
@@ -159,12 +153,12 @@ pub(super) fn soft_tags(
                     continue;
                 }
                 Ok(_) => continue,
-                Err(_) => " is not a date",
+                Err(_) => Clause::NotADate,
             }
         } else {
             continue;
         };
-        warns.push([tok.text, bad.as_bytes()].concat());
+        warns.push(bad(tok.text.to_vec()));
     }
     out.extend_from_slice(text.get(last..).unwrap_or_default());
     (out, warns)

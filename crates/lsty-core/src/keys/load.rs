@@ -8,11 +8,11 @@ use super::{
     actions::{Action, Mode, action_in},
     defaults::defaults,
     matcher::{Binding, Matcher, starts_with},
-    notation::{Stroke, invalid, parse_keys},
+    notation::{Stroke, parse_keys},
 };
 use crate::{
     config::{self, Table, Val, Warning, parse_table, toml_strings},
-    errs::{self, quote},
+    errs::{self, Fail, Invalid, Tui},
     fsio,
 };
 
@@ -43,8 +43,18 @@ pub struct Keymap {
     bindings: [Vec<Binding>; Mode::ALL.len()],
 }
 
-fn warn(message: String) -> Warning {
-    Warning::new(KEYS_SOURCE, message)
+/// The mode `mode` is no table.
+pub(super) fn not_table(mode: Mode) -> Fail {
+    Fail::at(format!("[{}]", mode.as_str()), Invalid::ExpectedTable)
+}
+
+fn warn(why: impl Into<errs::Msg>) -> Warning {
+    Warning::new(KEYS_SOURCE, why)
+}
+
+/// What is wrong in the table of `mode`.
+pub(super) fn in_mode(mode: Mode, why: impl Into<Fail>) -> Warning {
+    warn(Tui::InMode(mode.as_str(), Box::new(why.into())))
 }
 
 /// Reads `keys.toml` over the defaults. `leader` is the `leader` option of
@@ -77,10 +87,10 @@ pub(super) fn merge(
             Ok(t) => {
                 merge_file(t.get_ref(), stroke, &mut tables, &mut warnings);
             }
-            Err(message) => warnings.push(warn(message)),
+            Err(why) => warnings.push(warn(why)),
         },
         Ok(None) => {}
-        Err(e) => warnings.push(warn(e.message().to_owned())),
+        Err(e) => warnings.push(warn(e.said().clone())),
     }
     resolve_all(tables, warnings)
 }
@@ -89,8 +99,8 @@ fn parse_leader(leader: &str, warnings: &mut Vec<Warning>) -> Stroke {
     if let Ok([one]) = parse_keys(leader, None).as_deref() {
         return *one;
     }
-    let message = format!("leader: {} is not one key", quote(leader));
-    warnings.push(Warning::config(message));
+    let why = Tui::NotOneKey(leader.into());
+    warnings.push(Warning::config(Fail::at("leader", why)));
     Stroke::char(config::DEFAULT_LEADER)
 }
 
@@ -152,14 +162,10 @@ fn merge_file(
     for part in parts {
         match part.what {
             What::UnknownMode(name) => {
-                warnings.push(warn(format!(
-                    "unknown mode {}",
-                    quote(format!("[{name}]"))
-                )));
+                warnings.push(warn(Tui::UnknownMode(Some(name))));
             }
             What::NotTable(mode) => {
-                let name = mode.as_str();
-                warnings.push(warn(format!("[{name}]: expected a table")));
+                warnings.push(warn(not_table(mode)));
             }
             What::Entry(entry) => {
                 merge_entry(&entry, leader, tables, warnings);
@@ -205,15 +211,14 @@ fn merge_entry(
     warnings: &mut Vec<Warning>,
 ) {
     let mode = entry.mode;
-    let name = mode.as_str();
     let Some(action) = action_in(mode, &entry.action) else {
-        let message =
-            format!("[{name}] unknown action {}", quote(&entry.action));
-        return warnings.push(warn(message));
+        let why = Tui::UnknownAction(entry.action.clone());
+        return warnings.push(in_mode(mode, why));
     };
     let Some(written) = &entry.list else {
-        let message = format!("[{name}] {action}: expected a list of keys");
-        return warnings.push(warn(message));
+        let why =
+            Tui::Bound(action.name(), Box::new(Tui::ExpectedKeys.into()));
+        return warnings.push(in_mode(mode, why));
     };
     let keys = parse_entry(mode, action, written, leader, warnings);
     if keys.is_empty() && !written.is_empty() {
@@ -242,8 +247,10 @@ fn parse_entry(
                 text: text.clone(),
                 strokes,
             }),
-            Err(e) => warnings
-                .push(warn(format!("[{}] {action}: {e}", mode.as_str()))),
+            Err(e) => warnings.push(in_mode(
+                mode,
+                Tui::Bound(action.name(), Box::new(e.into())),
+            )),
         }
     }
     keys
@@ -253,13 +260,10 @@ pub(super) fn parse_key(
     mode: Mode,
     text: &str,
     leader: Stroke,
-) -> errs::Result<Vec<Stroke>> {
+) -> Result<Vec<Stroke>, Tui> {
     let strokes = parse_keys(text, Some(leader))?;
     if mode.reserves_digits() && starts_with_count(&strokes) {
-        return Err(invalid(format!(
-            "invalid key {}: starts with a digit",
-            quote(text)
-        )));
+        return Err(Tui::KeyStartsWithDigit(text.into()));
     }
     Ok(strokes)
 }
@@ -356,12 +360,14 @@ fn take_key(
         });
     owner.keys.retain(|o| o.strokes != key.strokes);
     (owner.keys.len() < len && !quiet).then(|| {
-        warn(format!(
-            "[{}] {} is bound to {} and {winner}; {winner} wins",
-            mode.as_str(),
-            quote(&key.text),
-            owner.action,
-        ))
+        in_mode(
+            mode,
+            Tui::BoundTwice(
+                key.text.clone(),
+                owner.action.name(),
+                winner.name(),
+            ),
+        )
     })
 }
 
@@ -429,12 +435,10 @@ fn drop_hidden(
         match by {
             None => kept.push(b.clone()),
             Some(_) if yields(mode, b) => {}
-            Some(o) => warnings.push(warn(format!(
-                "[{}] {} is hidden by {}",
-                mode.as_str(),
-                quote(&b.written),
-                quote(&o.written),
-            ))),
+            Some(o) => warnings.push(in_mode(
+                mode,
+                Tui::HiddenBy(b.written.clone(), o.written.clone()),
+            )),
         }
     }
     kept

@@ -14,7 +14,8 @@ use super::{
 };
 use crate::{
     errs::{
-        Code, Error, Field, Msg, Name, Nr, Place, Ref, Result, Source, lossy,
+        Clause, Code, Error, Field, Name, Nr, Of, Place, Ref, Refusal, Result,
+        Source, Words, lossy,
     },
     list::{State, Task, TaskId, ambiguous, no_task, twin_error},
     todotxt::{Id, Line, Tags},
@@ -121,12 +122,9 @@ impl Tx {
             refs.rotate_left(1);
         }
         let text = lossy(id);
-        let said = Msg::from(format!(
-            "id:{text} is on {} lines, also on ",
-            others.len() + 1
-        ))
-        .and_list(others.iter().map(|&at| self.line_name(at)));
-        twin_error(&self.snap, Error::named(Code::Ambiguous, said), text, refs)
+        let also = others.iter().map(|&at| self.line_name(at)).collect();
+        let said = Clause::Twins(text.clone(), others.len() + 1, also);
+        twin_error(&self.snap, Error::new(Code::Ambiguous, said), text, refs)
     }
 
     /// The id the line had when read and how many extra `id:` tokens.
@@ -208,9 +206,8 @@ impl Tx {
             return Ok(());
         };
         let text = lossy(id);
-        let said = Msg::from(format!("id:{text} is taken by "))
-            .and(self.line_name(holder));
-        let err = Error::named(Code::IdTaken, said)
+        let said = Clause::IdTaken(text.clone(), self.line_name(holder));
+        let err = Error::new(Code::IdTaken, said)
             .with_field("taken", Field::Str(text));
         let err = self
             .row_ref(holder, Some(id))
@@ -227,7 +224,7 @@ impl Tx {
         old_id: Option<&[u8]>,
     ) -> Error {
         let id = tags.id.unwrap_or_default();
-        let err = self.already_has(at, row.task, id, "a task has one id");
+        let err = self.already_has(at, row.task, id, Words::OneId);
         self.with_row_task(err, at, old_id)
     }
 
@@ -237,15 +234,13 @@ impl Tx {
         at: LineRef,
         task: Option<TaskId>,
         id: &[u8],
-        hint: &str,
+        hint: Words,
     ) -> Error {
         let state = task
             .and_then(|i| self.snap.task(i))
             .map_or(State::Todo, Task::state);
-        let said = self
-            .line_name(at)
-            .then(format!(" already has id:{}", lossy(id)));
-        Error::named(Code::WrongState, said)
+        let said = self.line_name(at).of(Of::AlreadyHasId(lossy(id)));
+        Error::new(Code::WrongState, said)
             .with_hint(hint)
             .with_field("state", Field::Str(state.as_str().to_owned()))
     }
@@ -364,7 +359,7 @@ impl Tx {
     pub(super) fn id_kept_error(&self, at: LineRef, have: &[u8]) -> Error {
         let row = self.file(at.source).rows().get(at.index);
         let task = row.and_then(|row| row.task);
-        let err = self.already_has(at, task, have, "an id is never changed");
+        let err = self.already_has(at, task, have, Words::IdKept);
         self.with_row_task(err, at, Some(have))
     }
 
@@ -388,13 +383,9 @@ pub(super) fn refuse_agent_id(actor: &Actor, chose: bool) -> Result<()> {
     if !chose || actor.is_human() {
         return Ok(());
     }
-    Err(
-        Error::new(Code::InvalidValue, "lsty gives agents their ids")
-            .with_hint(
-                "leave the id out; read it back with --print-id or --json",
-            )
-            .with_field("field", Field::Str("id".to_owned())),
-    )
+    Err(Error::new(Code::InvalidValue, Refusal::AgentIds)
+        .with_hint(Words::AgentIds)
+        .with_field("field", Field::Str("id".to_owned())))
 }
 
 /// Refuses `new`, text an actor wrote over `old`, when it brings an id

@@ -7,7 +7,7 @@ use lsty_cli::{
 use lsty_core::{
     case::lower,
     dates::Clock,
-    errs::{self, Code, Error, quote},
+    errs::{self, Code, Error, Fail, Invalid, Msg, Tui},
     keys::Action,
     list::SortField,
     ops::{Env, Target, Unmarked},
@@ -148,12 +148,15 @@ pub(crate) fn full_name(word: &str) -> Result<String, Error> {
     match hits.as_slice() {
         [] => Ok(word.to_owned()),
         [n] => Ok(format!("{n}{bang}")),
-        _ => Err(usage(&format!(":{name} is ambiguous: {}", hits.join(", ")))),
+        _ => {
+            let hits = hits.iter().map(|&h| h.into()).collect();
+            Err(usage(Tui::AmbiguousLine(name.into(), hits)))
+        }
     }
 }
 
-pub(crate) fn usage(message: &str) -> Error {
-    Error::new(Code::Usage, message)
+pub(crate) fn usage(failed: impl Into<Msg>) -> Error {
+    Error::new(Code::Usage, failed)
 }
 
 /// The line a command line of one number goes to.
@@ -167,8 +170,9 @@ fn number_jump(words: &[String]) -> Option<usize> {
 }
 
 /// The refusal of a value of the colon line's `command`.
-pub(crate) fn invalid(command: &str, problem: &str) -> Error {
-    Error::new(Code::InvalidValue, format!(":{command}: {problem}"))
+pub(crate) fn invalid(command: &str, problem: Fail) -> Error {
+    let failed = Fail::Line(command.into(), problem.into());
+    Error::new(Code::InvalidValue, failed)
 }
 
 /// The tasks a `:` line over a range names, and why their key refuses them.
@@ -209,7 +213,7 @@ impl Model {
         let (range, rest) = (after.is_some(), after.unwrap_or(text));
         self.live.unranged = !range;
         let Some(mut words) = split_words(rest) else {
-            self.fail_line(&usage("unclosed quote"));
+            self.fail_line(&usage(Tui::UnclosedQuote));
             return Vec::new();
         };
         let Some(first) = words.first() else {
@@ -320,7 +324,8 @@ impl Model {
         (args, bang): (&[String], bool),
     ) -> Option<Vec<Cmd>> {
         if let (Some(name), false) = (own.alone(), args.is_empty()) {
-            self.fail_line(&usage(&format!(":{name} takes no arguments")));
+            let failed = Tui::TakesNoArguments(format!(":{name}"));
+            self.fail_line(&usage(failed));
             return None;
         }
         let done = match own {
@@ -420,7 +425,7 @@ impl Model {
             Inline::Wrote(outcome) => {
                 let said = self.adopt(*outcome, clock);
                 if let Some(left) = left.filter(|l| !l.why.is_empty()) {
-                    self.reword(&said, None, &left.tail());
+                    self.reword(&said, None, left.tail());
                 }
             }
             Inline::Read(lines) => {
@@ -461,12 +466,12 @@ impl Model {
         let field = match args {
             [] => "manual",
             [one] => one.as_str(),
-            _ => return Err(usage(":sort takes one field")),
+            _ => return Err(usage(Tui::SortOneField)),
         };
         let Some(sort) = SortField::parse(field) else {
-            let names = SortField::NAMES.join(", ");
-            let why = format!("{} is not one of {names}", quote(field));
-            return Err(invalid("sort", &why));
+            let names = SortField::NAMES.map(String::from).to_vec();
+            let why = Invalid::NotOneOf(field.into(), names).into();
+            return Err(invalid("sort", why));
         };
         self.sort = sort;
         self.reshow();
@@ -482,15 +487,12 @@ impl Model {
                 return Ok(());
             }
             [name] => name,
-            _ => return Err(usage(":theme takes one name")),
+            _ => return Err(usage(Tui::ThemeOneName)),
         };
         let (themes, cwd) = (&self.deps.themes, &self.deps.cwd);
         let no_config = self.deps.config.no_config;
         if !theme::names(themes, cwd, no_config).contains(name) {
-            return Err(invalid(
-                "theme",
-                &format!("no theme {}", quote(name)),
-            ));
+            return Err(invalid("theme", Tui::NoTheme(name.clone()).into()));
         }
         self.show_theme(name);
         self.deps.config.theme.clone_from(name);

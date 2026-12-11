@@ -4,51 +4,46 @@
 use lsty_core::{
     Vars,
     config::{Config, Warning},
-    errs::{self, Result},
+    errs::{self, Fail, Invalid, Result, SetIn, Usage},
     fsio::non_empty,
     todosh::Todosh,
 };
 
-use crate::parse::{self, NO_N};
+use crate::parse;
 
 /// A variable of todo.sh and where its value came from.
 struct Setting {
     value: String,
-    source: String,
-    line: Option<usize>,
+    set_in: SetIn,
 }
 
 impl Setting {
     /// `name` from the environment, else from the config file.
     fn of(todosh: &Todosh, vars: &Vars<'_>, name: &str) -> Option<Self> {
-        let env = non_empty(vars, name);
-        if let Some(value) = env {
+        if let Some(value) = non_empty(vars, name) {
+            let value = errs::lossy_path(value);
             return Some(Self {
-                value: errs::lossy_path(value),
-                source: "the environment".to_owned(),
-                line: None,
+                value,
+                set_in: SetIn::Env,
             });
         }
         let (value, line) = todosh.get(name)?;
+        let set_in = SetIn::Config(todosh.source.clone(), line);
         Some(Self {
             value: value.to_owned(),
-            source: todosh.source.clone(),
-            line: Some(line),
+            set_in,
         })
     }
 
-    /// The warning that `name` is not `wanted`.
-    fn warning(&self, name: &str, wanted: &str) -> Warning {
-        let line = self.line.map_or_default(|n| format!("line {n}: "));
-        let message =
-            format!("{line}{name}: expected {wanted}, not \"{}\"", self.value);
-        Warning::new(&self.source, message)
-    }
-
-    fn place(&self) -> String {
-        match self.line {
-            Some(line) => format!("line {line} of {}", self.source),
-            None => self.source.clone(),
+    /// The warning that `name` is not what `wanted` takes.
+    fn warning(&self, name: &str, wanted: fn(String) -> Invalid) -> Warning {
+        let why = Fail::at(name, wanted(self.value.clone()));
+        if let SetIn::Config(file, n) = &self.set_in {
+            return Warning::new(file, Fail::OnLine(*n, why.into()));
+        }
+        Warning {
+            source: self.set_in.clone(),
+            said: why.into(),
         }
     }
 }
@@ -82,7 +77,7 @@ pub(crate) fn apply(
             "1" => Some((true, set)),
             "0" => Some((false, set)),
             _ => {
-                warnings.push(set.warning(name, "0 or 1"));
+                warnings.push(set.warning(name, Invalid::NotFlag));
                 None
             }
         }
@@ -95,18 +90,15 @@ pub(crate) fn apply(
     }
     let plain = flag("TODOTXT_PLAIN").is_some_and(|(on, _)| on);
     if let Some((false, set)) = flag("TODOTXT_PRESERVE_LINE_NUMBERS") {
-        let message = format!(
-            "{NO_N} (TODOTXT_PRESERVE_LINE_NUMBERS=0 in {})",
-            set.place()
-        );
-        return Err(parse::usage(message));
+        return Err(parse::usage(Usage::NoN(Some(set.set_in))));
     }
     // As todo.sh's `-gt 0`: set and not above zero is quiet.
     let quiet =
         Setting::of(todosh, vars, "TODOTXT_VERBOSE").is_some_and(|set| {
             let level = set.value.parse::<i64>().ok();
             if level.is_none() {
-                warnings.push(set.warning("TODOTXT_VERBOSE", "an integer"));
+                warnings
+                    .push(set.warning("TODOTXT_VERBOSE", Invalid::NotLevel));
             }
             level.is_none_or(|level| level <= 0)
         });

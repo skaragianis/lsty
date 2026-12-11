@@ -6,14 +6,13 @@
 use std::collections::{BTreeMap, HashSet};
 
 use lsty_core::{
-    errs::{Nr, Source},
+    errs::{Clause, Msg, Nr, Screen, Source},
     keys::Matcher,
     list::Task,
 };
 
 use crate::{
     insert::Draft,
-    messages,
     model::Model,
     motion::View,
     rows::Row,
@@ -187,17 +186,13 @@ impl Model {
         if self.visual.is_none()
             && touched.iter().any(|t| stuck.contains(&t.now))
         {
-            self.note(messages::STICKY);
+            self.note(Clause::Screen(Screen::Sticky));
         }
     }
 
     /// Adds a notice to the status message, or shows it alone.
-    pub(crate) fn note(&mut self, text: &str) {
-        let said = self.message.text().map_or_else(
-            || text.to_owned(),
-            |message| format!("{message}; {text}"),
-        );
-        self.message.say(said);
+    pub(crate) fn note(&mut self, said: impl Into<Msg>) {
+        self.message.add(said);
     }
 
     /// The row that shows the line at `at`.

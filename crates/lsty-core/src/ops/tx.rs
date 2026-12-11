@@ -5,16 +5,21 @@ use std::{borrow::Cow, collections::HashSet, path::PathBuf, sync::Arc};
 use rustix::fs::Mode as Perm;
 
 use super::{
+    Pass,
     env::Env,
     landing::Landing,
     refs::{Target, find, no_task},
     reopen::reopens_empty,
-    result::{Pass, Passed},
+    result::Passed,
     staged::{LineRef, Path, Row, StagedFile},
 };
 use crate::{
+    dates::Date,
     discover::FileState,
-    errs::{Code, Error, Field, Msg, Name, Nr, Place, Result, Source},
+    errs::{
+        After, Code, Error, Field, Fixed, Hint, Msg, Name, Nr, Of, Place,
+        Result, Source, Verb, Words,
+    },
     fsio,
     list::{Snapshot, State, Task, TaskId},
     todotxt::{Line, share},
@@ -292,12 +297,12 @@ impl Tx {
             // The line is one of the reading, which `Read` names.
             let place = u32::try_from(nr).ok().and_then(Nr::new);
             let name = Name::new(handle, None, source, place.map(Place::Read));
-            return Ok(Picked::Gone(name.then(" already gone")));
+            return Ok(Picked::Gone(name.of(Of::Fixed(Fixed::AlreadyGone))));
         };
         if !target.accepts(task) {
             let name = self.snap.name(task, handle);
             let typed = name.clone().typed(target.reference());
-            let hint = self.reopen_hint((task.task_id(), typed), " first");
+            let hint = self.reopen_hint((task.task_id(), typed), After::First);
             return Err(closed(&self.snap, task, name, hint));
         }
         let (source, index, id) =
@@ -493,8 +498,8 @@ impl Tx {
     pub(super) fn pass(
         &mut self,
         id: TaskId,
-        why: Pass,
-        tail: impl Into<Msg>,
+        (why, due): (Pass, Option<Date>),
+        hint: Option<Hint>,
     ) {
         // Every pass is of the task the call is on, the last one marked.
         self.passes.push(Passed {
@@ -502,8 +507,8 @@ impl Tx {
             why,
             message_at: Some(self.messages.len()),
         });
-        let said = self.name(id).then(format!(" is {}", why.short()));
-        self.say(said.join(tail.into()));
+        let said = self.name(id).of(Of::Pass(why, due.map(Into::into)));
+        self.say(hint.into_iter().fold(said, Msg::with));
     }
 
     /// Adds a message that is also a note.
@@ -536,18 +541,13 @@ impl Tx {
     /// The error for an edit that would turn a word into a stamp.
     pub(super) fn stamp_word_refusal(&self, id: TaskId) -> Error {
         let handle = self.handle(id);
-        stamped(
-            &self.snap,
-            id,
-            &handle,
-            "the text would start with a stamp-like word; reword it first",
-        )
+        stamped(&self.snap, id, &handle, Words::StampWord)
     }
 }
 
 /// The error for an id that was resolved a moment ago and is not there.
 pub(super) fn gone() -> Error {
-    Error::new(Code::NoTask, "no such task")
+    Error::new(Code::NoTask, Fixed::NoSuchTask)
 }
 
 /// A `wrong_state` error about `task`, whose `state` field is `state`.
@@ -558,7 +558,7 @@ pub(super) fn wrong_state(
     said: Msg,
     hint: impl Into<Msg>,
 ) -> Error {
-    Error::named(Code::WrongState, said)
+    Error::new(Code::WrongState, said)
         .with_hint(hint)
         .with_task(snap.ref_of(task))
         .with_field("state", Field::Str(state.as_str().to_owned()))
@@ -568,15 +568,11 @@ pub(super) fn wrong_state(
 /// first`, where the TUI writes the command its own way and the tasks by
 /// their rows; each name's role says what a selection makes of it.
 pub(super) fn run_hint(
-    verb: &str,
+    verb: Verb,
     names: impl IntoIterator<Item = Name>,
-    after: &str,
-) -> Msg {
-    let mut hint = Msg::from("use ").lsty().then(verb);
-    for name in names {
-        hint = hint.and(name);
-    }
-    hint.then(after)
+    after: After,
+) -> Hint {
+    Hint::Run(verb, names.into_iter().collect(), after)
 }
 
 /// Whether the command a hint names takes a task: a call is named whole
@@ -610,7 +606,7 @@ impl Tx {
     /// The refusal of a change to the done or archived `task`.
     pub(super) fn closed(&self, task: &Task) -> Error {
         let id = task.task_id();
-        let hint = self.reopen_hint((id, self.typed(id)), " first");
+        let hint = self.reopen_hint((id, self.typed(id)), After::First);
         closed(&self.snap, task, self.name(id), hint)
     }
 
@@ -619,23 +615,21 @@ impl Tx {
     pub(super) fn reopen_hint(
         &self,
         refused: (TaskId, Name),
-        after: &str,
-    ) -> Msg {
+        after: After,
+    ) -> Hint {
         let takes = |t: &Task| !reopens_empty(self.snap.line(t));
-        self.call_hint(("reopen", &takes), refused, after)
+        self.call_hint((Verb::Reopen, &takes), refused, after)
     }
 
-    /// A hint to run `verb` on the task `id` alone, then `after`, led by
-    /// `lead`: nothing is said for a selection, which `verb` would take as
-    /// a whole.
+    /// A hint to run `verb` on the task `id` alone, then `after`: nothing
+    /// is said for a selection, which `verb` would take as a whole.
     pub(super) fn task_hint(
         &self,
-        (lead, verb): (&str, &str),
+        verb: Verb,
         id: TaskId,
-        after: &str,
-    ) -> Msg {
-        let said = Msg::from(lead).then("use ").lsty().then(verb);
-        said.and(self.typed(id).alone()).then(after)
+        after: After,
+    ) -> Hint {
+        Hint::Run(verb, vec![self.typed(id).alone()], after)
     }
 
     /// A hint to run `verb` again as the call that was refused ran: over
@@ -643,10 +637,10 @@ impl Tx {
     /// `name` calls it, is named alone, which a selection leaves out.
     pub(super) fn call_hint(
         &self,
-        (verb, takes): (&str, Takes<'_>),
+        (verb, takes): (Verb, Takes<'_>),
         (refused, name): (TaskId, Name),
-        after: &str,
-    ) -> Msg {
+        after: After,
+    ) -> Hint {
         let tasks: Vec<_> = self.called_tasks().collect();
         let inside = tasks.iter().flatten().any(|f| f.task_id() == refused);
         let each = tasks.iter().flatten().all(|f| takes(f));
@@ -668,10 +662,10 @@ pub(super) fn closed(
     snap: &Snapshot,
     task: &Task,
     name: Name,
-    hint: Msg,
+    hint: Hint,
 ) -> Error {
-    let said = task.source().pick(" is done", " is archived");
-    wrong_state(snap, task, State::Done, name.then(said), hint)
+    let said = task.source().pick(Fixed::IsDone, Fixed::IsArchived);
+    wrong_state(snap, task, State::Done, name.of(Of::Fixed(said)), hint)
 }
 
 /// The refusal of a text edit that changes a stamp.
@@ -686,6 +680,6 @@ pub(super) fn stamped(
     };
     let said = snap
         .name(task, handle.to_owned())
-        .then(": a text edit can't change a stamp");
+        .of(Of::Fixed(Fixed::StampByText));
     wrong_state(snap, task, task.state(), said, hint)
 }

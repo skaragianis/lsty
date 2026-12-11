@@ -6,8 +6,8 @@ use std::path::Path;
 use super::snapshot::{Snapshot, Task};
 use crate::{
     errs::{
-        Code, Error, Field, Id, Msg, Nr, Ref, Result, Source, lossy,
-        lossy_path, squash_bytes,
+        Clause, Code, Error, Field, Hint, Id, Msg, Nr, Ref, Result, Shown,
+        Source, lossy, squash_bytes,
     },
     fsio,
 };
@@ -16,13 +16,13 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Warned {
     id: Vec<u8>,
-    text: String,
+    said: Clause,
 }
 
 impl Warned {
     #[cfg(test)]
-    pub(super) fn text(&self) -> &str {
-        &self.text
+    pub(super) fn text(&self) -> String {
+        String::from_utf8_lossy(&Msg::from(self.said.clone()).cli()).into()
     }
 }
 
@@ -96,25 +96,24 @@ pub(super) fn warnings<'a>(
     names: [&Path; 2],
     key: impl Fn(usize) -> &'a [u8],
 ) -> Vec<Warned> {
-    let [todo, done] = names.map(|p| lossy_path(fsio::base_name(p)));
+    let [todo, done] = [Source::Todo, Source::Done]
+        .map(|source| fsio::file(source, names[source.pick(0, 1)]));
     let groups = groups(order, todo_tasks, key);
-    let warned = |g: &Group<'_>, text: String| Warned {
+    let warned = |g: &Group<'_>, said: Clause| Warned {
         id: g.id.to_vec(),
-        text,
+        said,
     };
     let mut out = Vec::new();
     for g in groups.iter().filter(|g| g.todo > 0 && g.done > 0) {
         let id = lossy(g.id);
-        let text =
-            format!("id:{id} is in {todo} and {done}; using the {todo} copy");
-        out.push(warned(g, text));
+        let said = Clause::IdInBoth(id, todo.clone(), done.clone());
+        out.push(warned(g, said));
     }
     for g in &groups {
-        let id = lossy(g.id);
         for (n, name) in [(g.todo, &todo), (g.done, &done)] {
             if n >= 2 {
-                let text = format!("id:{id} is on {n} lines of {name}");
-                out.push(warned(g, text));
+                let said = Clause::IdOnLinesOf(lossy(g.id), n, name.clone());
+                out.push(warned(g, said));
             }
         }
     }
@@ -122,11 +121,11 @@ pub(super) fn warnings<'a>(
 }
 
 /// The warnings about any of `ids`.
-pub(super) fn warnings_for(warned: &[Warned], ids: &[&[u8]]) -> Vec<String> {
+pub(super) fn warnings_for(warned: &[Warned], ids: &[&[u8]]) -> Vec<Msg> {
     warned
         .iter()
         .filter(|w| ids.contains(&w.id.as_slice()))
-        .map(|w| w.text.clone())
+        .map(|w| w.said.clone().into())
         .collect()
 }
 
@@ -221,15 +220,15 @@ impl Snapshot {
         source: Source,
         nr: Option<Nr>,
         id: Option<&Id>,
-    ) -> Option<String> {
+    ) -> Option<Shown> {
         let at = nr.map(|n| (source, n));
         let named = id.filter(|id| {
             self.finds(id.as_str().as_bytes(), at) != Some(false)
         });
-        named.map(|id| format!("id:{id}")).or_else(|| {
+        named.map(|id| Shown::Id(id.to_string())).or_else(|| {
             nr.map(|nr| match source {
-                Source::Todo => format!("line {nr}"),
-                Source::Done => source.numbered(nr),
+                Source::Todo => Shown::Line(nr),
+                Source::Done => Shown::Done(nr),
             })
         })
     }
@@ -252,8 +251,8 @@ impl Snapshot {
 /// The `ambiguous` error for an id on the lines `refs`.
 pub(crate) fn ambiguous(snap: &Snapshot, id: &[u8], refs: Vec<Ref>) -> Error {
     let text = lossy(id);
-    let message = format!("id:{text} is on {} lines", refs.len());
-    twin_error(snap, Error::new(Code::Ambiguous, message), text, refs)
+    let said = Clause::Twins(text.clone(), refs.len(), Vec::new());
+    twin_error(snap, Error::new(Code::Ambiguous, said), text, refs)
 }
 
 /// `error` for the twins `refs` of the id `text`, with their fields in
@@ -271,13 +270,7 @@ pub(crate) fn twin_error(
         Some((r, task)) => {
             let at = r.source.pick(r.nr.to_string(), format!("done:{}", r.nr));
             let expect = expect_arg(snap, task);
-            error.with_hint(
-                Msg::from("use ")
-                    .lsty()
-                    .then("id ")
-                    .and(snap.name(task, at))
-                    .then(format!(" {expect} to give one a new id")),
-            )
+            error.with_hint(Hint::NewId(snap.name(task, at), expect))
         }
         None => error,
     };
@@ -294,10 +287,8 @@ pub(crate) fn expect_arg(snap: &Snapshot, task: &Task) -> String {
     format!("--expect '{}'", text.replace('\'', "'\\''"))
 }
 
-pub(crate) const NO_TASK: &str = "no task ";
-
 pub(crate) fn no_task(id: &[u8]) -> Error {
     let text = lossy(id);
-    Error::new(Code::NoTask, format!("{NO_TASK}id:{text}"))
-        .with_field("id", Field::Str(text))
+    let said = Clause::NoTask(format!("id:{text}"));
+    Error::new(Code::NoTask, said).with_field("id", Field::Str(text))
 }

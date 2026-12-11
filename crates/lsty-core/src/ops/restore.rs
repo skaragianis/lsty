@@ -10,13 +10,9 @@ use super::{
     tx::{Picked, Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Msg, Result, Source},
+    errs::{After, Fixed, Msg, Of, Result, Source, Verb},
     list::{State, Task, TaskId},
 };
-
-/// The words between a done task moved back and its place in the todo
-/// file.
-pub(crate) const REOPENED_AS: &str = " reopened as ";
 
 /// Moves each target back to the todo file: a task of the done file is
 /// reopened, as `reopen` does, and appended; its done-file line is
@@ -54,9 +50,9 @@ fn need_archived(tx: &mut Tx, target: &Target) -> Result<()> {
         return Ok(());
     };
     let task = tx.task(id).ok_or_else(gone)?;
-    let said = tx.name(id).then(" is not archived");
+    let said = tx.name(id).of(Of::Fixed(Fixed::NotArchived));
     let hint = if task.state() == State::Done {
-        tx.task_hint(("", "reopen"), id, "")
+        tx.task_hint(Verb::Reopen, id, After::None).into()
     } else {
         Msg::default()
     };
@@ -74,8 +70,8 @@ pub(super) fn restore_task(
             finish_restore(tx, left, id)?;
             return Ok(());
         }
-        let file = tx.file_name(Source::Todo);
-        tx.say(tx.name(id).then(format!(" is already in {file}")));
+        let file = tx.file_of(Source::Todo);
+        tx.say(tx.name(id).of(Of::AlreadyIn(file)));
         return Ok(());
     }
     if let Some(copy) = tx.copy_in(Source::Todo, id) {
@@ -111,7 +107,6 @@ fn move_back(
     let (line, suffix) = unfinished(tx, env, id, opts)?;
     let (line_ref, _) = tx.send_to(Source::Todo, id, line.shared())?;
     let at = tx.written_name(line_ref)?;
-    let said = tx.name(id).then(REOPENED_AS).and(at.clone());
-    tx.did(Msg::back_to(at, said, suffix));
+    tx.did(tx.name(id).of(Of::Reopened(Some(at), suffix)));
     Ok(())
 }

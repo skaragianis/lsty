@@ -1,5 +1,7 @@
 //! Where the lines of the reading an action was aimed from stand now.
 
+/// What an action says when a line it was aimed at is not there to write.
+pub use crate::errs::LIST_CHANGED;
 use crate::{
     errs::{Code, Error, Source},
     lineid,
@@ -7,12 +9,9 @@ use crate::{
     todotxt::Line,
 };
 
-/// What an action says when a line it was aimed at is not there to write.
-pub const LIST_CHANGED: &str = "the list changed — look again";
-
 /// The refusal of an action aimed at a line that is not there to write.
 pub(super) fn list_changed() -> Error {
-    Error::new(Code::ExpectMismatch, LIST_CHANGED)
+    Error::new(Code::ExpectMismatch, crate::errs::Fixed::ListChanged)
 }
 
 /// The lines `old` as they stand in `new`, for an action aimed at them:

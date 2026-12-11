@@ -10,7 +10,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{Code, Error, Result},
+    errs::{self, Code, Error, Result},
     lock::{Cancel, Mode, Want, acquire},
     ops::IdSource,
 };
@@ -477,15 +477,22 @@ fn a_temp_file_that_stays_does_not_fail_a_saved_edit() {
 #[test]
 fn keeping_the_text_extends_a_hint() {
     let path = Path::new("/tmp/x.txt");
-    let plain = keep_text(Error::new(Code::EditConflict, "changed"), path);
+    let plain = keep_text(
+        Error::new(
+            Code::EditConflict,
+            errs::Fail::of(&io::Error::other("changed")),
+        ),
+        path,
+    );
     assert_eq!(plain.hint().as_deref(), Some("your text is in /tmp/x.txt"));
     let hinted = keep_text(
-        Error::new(Code::WrongState, "no").with_hint("reword it"),
+        Error::new(Code::WrongState, errs::Fail::of(&io::Error::other("no")))
+            .with_hint(errs::Words::Dd),
         path,
     );
     assert_eq!(
         hinted.hint().as_deref(),
-        Some("reword it; your text is in /tmp/x.txt")
+        Some("use dd to delete; your text is in /tmp/x.txt")
     );
 }
 
@@ -515,8 +522,12 @@ impl IdSource for Names {
         let at = self.1.get();
         self.1.set(at + 1);
         let name = self.0.get(at);
-        name.map(|s| (*s).to_owned())
-            .ok_or_else(|| Error::new(Code::Io, "asked too often"))
+        name.map(|s| (*s).to_owned()).ok_or_else(|| {
+            Error::new(
+                Code::Io,
+                errs::Fail::of(&io::Error::other("asked too often")),
+            )
+        })
     }
 }
 

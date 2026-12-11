@@ -13,17 +13,14 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Msg, Name, Nr, Source},
-    list::{Snapshot, State, Task},
+    errs::{Clause, Msg, Name, Nr, Of, Source},
+    list::{State, Task},
     query::contains,
     todotxt::{Line, Stamp, TokenView, anchored},
 };
 
 /// What every line with a `dep:` tag contains.
 const DEP: &[u8] = b"dep:";
-
-/// The words before the holder of a claim a stopped dependent lost.
-pub(crate) const WAS_CLAIMED: &str = " (was claimed by ";
 
 impl Tx {
     /// Says a message about an id the operation may remove. When the
@@ -81,8 +78,8 @@ impl Tx {
             };
             if let Some(message) = self.messages.get_mut(at) {
                 let said = std::mem::take(message);
-                *message = said.then("; unblocked ").and_list(names.clone());
-                self.notes.push(Msg::from("unblocked ").and_list(names));
+                *message = said.with(Clause::Unblocked(names.clone()));
+                self.notes.push(Clause::Unblocked(names).into());
             }
         }
     }
@@ -112,8 +109,10 @@ impl Tx {
             let at = self.todo.line_ref(index);
             let name = self.name_written(&after, task);
             self.restate(&name, &line, &stopped);
-            let said = self.stop_clause(&after, task, &name);
-            let said = self.with_holder(said, index, &env.actor);
+            let waits = after.blockers_of(task);
+            let waits = waits.map(|b| self.name_written(&after, b)).collect();
+            let holders = self.holders(index, &env.actor);
+            let said = name.of(Of::Stopped(waits, holders));
             if let Some(row) = self.todo.rows_mut().get_mut(index) {
                 row.raw = stopped.shared();
             }
@@ -125,23 +124,13 @@ impl Tx {
         stops
     }
 
-    /// The clause that says the stop of `task`, named `name`.
-    fn stop_clause(&self, after: &Snapshot, task: &Task, name: &Name) -> Msg {
-        let waits =
-            after.blockers_of(task).map(|b| self.name_written(after, b));
-        name.clone().then(" stopped: waits for ").and_list(waits)
-    }
-
-    /// `said`, with every holder but the actor of the claim the line of
-    /// row `index` held when read.
-    fn with_holder(&self, said: Msg, index: usize, actor: &Actor) -> Msg {
+    /// Every holder but the actor of the claim the line of row `index`
+    /// held when read, none when it had none.
+    fn holders(&self, index: usize, actor: &Actor) -> Option<Vec<u8>> {
         let was = self.todo.rows().get(index).and_then(Row::was);
         let read = was.and_then(|id| self.line(id));
         let holders = read.map(|l| other_holders(l, actor).join(&b", "[..]));
-        match holders.filter(|h| !h.is_empty()) {
-            Some(h) => said.then(WAS_CLAIMED).then(h).then(")"),
-            None => said,
-        }
+        holders.filter(|h| !h.is_empty())
     }
 
     /// The line of row `index` and the line without its claim, unless the
@@ -166,8 +155,8 @@ impl Tx {
     /// A text edit says the line it wrote: says the line `stopped` leaves
     /// of `line`, for the task `name`, in its place.
     fn restate(&mut self, name: &Name, line: &Line, stopped: &Line) {
-        let echo = name.clone().then(" ").then(line.raw());
-        let fixed = name.clone().then(" ").then(stopped.raw());
+        let echo = name.clone().of(Of::Line(line.raw().to_vec()));
+        let fixed = name.clone().of(Of::Line(stopped.raw().to_vec()));
         for m in self.messages.iter_mut().filter(|m| **m == echo) {
             *m = fixed.clone();
         }

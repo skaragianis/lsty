@@ -10,7 +10,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{self, Code, Error, Result},
+    errs::{self, Code, Error, Op, Result, Sys, Usage},
     ops::{self, EditPlan, IdSource, joined_lines, parse_one, prepare_edit},
 };
 
@@ -34,7 +34,7 @@ pub(crate) fn edit(call: &Call<'_>, env: &Env<'_>) -> Result<Output> {
         if call.parsed.args.is_empty() {
             return Err(needs());
         }
-        return Err(usage("edit takes one reference"));
+        return Err(usage(Usage::OneReference("edit".into())));
     };
     let mut target = parse_one("edit", arg)?;
     call.bind([&mut target])?;
@@ -55,8 +55,7 @@ fn run_edit(
     let text = joined_lines(&left);
     if text.is_empty() || plan.untouched(&left) {
         drop(fs::remove_file(&path));
-        let line = format!("{} unchanged", plan.handle());
-        return Ok(Output::lines([line]));
+        return Ok(Output::lines([plan.unchanged().cli()]));
     }
     let outcome = ops::edit(&call.ops, plan, &text, claim(call))
         .map_err(|e| keep_text(e, &path))?;
@@ -82,7 +81,7 @@ fn temp_file(
     drop(file);
     if let Err(e) = written {
         drop(fs::remove_file(&path));
-        return Err(errs::io("write", &path, e));
+        return Err(errs::io(Op::Write, &path, e));
     }
     Ok(path)
 }
@@ -110,7 +109,7 @@ fn create_unique(
             {
                 tries += 1;
             }
-            Err(e) => return Err(errs::io("open", &path, e)),
+            Err(e) => return Err(errs::io(Op::Open, &path, e)),
         }
     }
 }
@@ -118,26 +117,16 @@ fn create_unique(
 /// What the editor left in the temp file.
 fn edited_text(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|e| {
-        Error::new(
-            Code::Io,
-            format!(
-                "read the edited text: open {}: {}",
-                errs::lossy_path(path),
-                errs::io_text(&e)
-            ),
-        )
+        let failed = Sys::ReadEdited(path.to_owned(), (&e).into());
+        Error::new(Code::Io, failed)
     })
 }
 
 /// The error with the path of the temp file in its hint, so that nothing
 /// typed is lost.
 fn keep_text(err: Error, path: &Path) -> Error {
-    let shown = errs::lossy_path(path);
-    let where_ = format!("your text is in {shown}");
-    let hint = match err.hint() {
-        Some(hint) => format!("{hint}; {where_}"),
-        None => where_,
-    };
+    let kept = errs::Hint::KeptIn(errs::lossy_path(path));
+    let hint = err.hint_said().cloned().unwrap_or_default().with(kept);
     err.with_hint(hint)
 }
 

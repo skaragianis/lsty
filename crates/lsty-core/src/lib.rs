@@ -18,6 +18,8 @@ pub type Vars<'a> = dyn Fn(&str) -> Option<OsString> + 'a;
 
 pub mod visible;
 
+pub mod priority;
+
 pub mod errs;
 
 pub mod case;

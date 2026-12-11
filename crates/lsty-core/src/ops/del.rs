@@ -8,10 +8,7 @@ use super::{
     result::Outcome,
     run::run,
 };
-use crate::errs::Result;
-
-/// The words after a task deleted.
-pub(crate) const DELETED: &str = " deleted";
+use crate::errs::{Fixed, Of, Result};
 
 /// Blanks each target; a line of only spaces and tabs is emptied. An
 /// agent that does not hold a task needs `takeover` to delete it.
@@ -51,7 +48,7 @@ pub fn del(
             let held = tx.id_bytes(id).unwrap_or_default();
             let name = tx.name(id);
             tx.blank(id);
-            tx.say_lost(&held, name.then(DELETED));
+            tx.say_lost(&held, name.of(Of::Fixed(Fixed::Deleted)));
             Ok(())
         })
     })

@@ -13,7 +13,7 @@ use std::{
 
 use crate::{
     Vars,
-    errs::{self, Code, Error},
+    errs::{self, Code, Error, Fail, Invalid, Shell},
     fsio,
 };
 
@@ -37,7 +37,7 @@ pub struct Todosh {
     /// The path of the file as given; empty when there is none.
     pub source: String,
     /// One message per skipped line, naming its number and the line.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Fail>,
     values: BTreeMap<String, (String, usize)>,
 }
 
@@ -59,10 +59,9 @@ impl Todosh {
             fsio::non_empty(vars, "TODOTXT_CFG_FILE").map(PathBuf::from)
         });
         if let Some(path) = named {
-            let message = format!("{} not found", errs::lossy_path(&path));
             return match fsio::read_in(cwd, &path)? {
                 Some(data) => Ok(Self::parse(&path, &data, vars, home)),
-                None => Err(Error::new(Code::Io, message)),
+                None => Err(Error::new(Code::Io, errs::Sys::NotFound(path))),
             };
         }
         for path in places(vars, home) {
@@ -109,7 +108,7 @@ impl Todosh {
         home: Option<&str>,
     ) -> bool {
         let Ok(text) = std::str::from_utf8(raw) else {
-            self.warnings.push(format!("line {at}: not UTF-8"));
+            self.warn(at, Invalid::NotUtf8.into());
             return true;
         };
         let text = text.trim_ascii();
@@ -117,7 +116,7 @@ impl Todosh {
             return true;
         }
         if text.contains("<<") {
-            return self.stop(at, "a here-document", text);
+            return self.stop(at, Shell::HereDocument, text);
         }
         let body = text
             .strip_prefix("export")
@@ -126,8 +125,7 @@ impl Todosh {
         let Some((name, value)) =
             body.split_once('=').filter(|(name, _)| is_name(name))
         else {
-            self.warnings
-                .push(format!("line {at}: not an assignment: {text}"));
+            self.warn(at, Fail::Shell(Shell::NotAssignment, text.into()));
             return true;
         };
         let earlier = |n: &str| {
@@ -138,11 +136,11 @@ impl Todosh {
             Ok(text) => {
                 self.values.insert(name.to_owned(), (text, at));
             }
-            Err(why) if CONTINUES.contains(&why.as_str()) => {
-                return self.stop(at, "a line that goes on", text);
+            Err(Shell::Quote | Shell::Backslash) => {
+                return self.stop(at, Shell::GoesOn, text);
             }
             Err(why) if READ.iter().any(|r| text.contains(r)) => {
-                self.warnings.push(format!("line {at}: {why}: {text}"));
+                self.warn(at, Fail::Shell(why, text.into()));
             }
             Err(_) => {}
         }
@@ -150,10 +148,13 @@ impl Todosh {
     }
 
     /// Warns that the file is read no further than `at`.
-    fn stop(&mut self, at: usize, what: &str, text: &str) -> bool {
-        let message = format!("line {at}: stopped reading at {what}: {text}");
-        self.warnings.push(message);
+    fn stop(&mut self, at: usize, why: Shell, text: &str) -> bool {
+        self.warn(at, Fail::Shell(why, text.into()));
         false
+    }
+
+    fn warn(&mut self, at: usize, why: Fail) {
+        self.warnings.push(Fail::OnLine(at, why.into()));
     }
 }
 
@@ -188,10 +189,6 @@ fn is_name(name: &str) -> bool {
 /// What separates words in a line; any other white space is part of one.
 const BLANK: [char; 2] = [' ', '\t'];
 
-/// Faults of a line that the next line finishes.
-const CONTINUES: [&str; 2] = [QUOTE, "ends in a backslash"];
-const QUOTE: &str = "quote not closed";
-
 type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
 
@@ -200,14 +197,14 @@ fn evaluate(
     text: &str,
     home: Option<&str>,
     lookup: Lookup<'_>,
-) -> Result<String, String> {
+) -> Result<String, Shell> {
     let mut out = String::new();
     let mut rest = text;
     if let Some(after) = text.strip_prefix('~') {
         if !(after.is_empty() || after.starts_with(['/', ' ', '\t'])) {
-            return Err("cannot work out ~".to_owned());
+            return Err(Shell::WorkOut("~".into()));
         }
-        out.push_str(home.ok_or("no home folder for ~")?);
+        out.push_str(home.ok_or(Shell::NoHome)?);
         rest = after;
     }
     let mut chars = rest.chars().peekable();
@@ -215,14 +212,14 @@ fn evaluate(
         match c {
             '\'' => single(&mut chars, &mut out)?,
             '"' => double(&mut chars, &mut out, lookup)?,
-            '\\' => out.push(chars.next().ok_or("ends in a backslash")?),
+            '\\' => out.push(chars.next().ok_or(Shell::Backslash)?),
             '$' => dollar(&mut chars, &mut out, lookup)?,
-            '`' => return Err("cannot run a command".to_owned()),
+            '`' => return Err(Shell::Command),
             ';' | '&' | '|' | '<' | '>' | '(' | ')' => {
-                return Err(format!("cannot work out {c}"));
+                return Err(Shell::WorkOut(c.into()));
             }
             ':' if chars.peek() == Some(&'~') => {
-                return Err("cannot work out :~".to_owned());
+                return Err(Shell::WorkOut(":~".into()));
             }
             ' ' | '\t' => {
                 let after: String = chars.collect();
@@ -230,7 +227,7 @@ fn evaluate(
                 return if after.is_empty() || after.starts_with('#') {
                     Ok(out)
                 } else {
-                    Err("text after the value".to_owned())
+                    Err(Shell::TextAfter)
                 };
             }
             c => out.push(c),
@@ -239,21 +236,21 @@ fn evaluate(
     Ok(out)
 }
 
-fn single(chars: &mut Chars<'_>, out: &mut String) -> Result<(), String> {
+fn single(chars: &mut Chars<'_>, out: &mut String) -> Result<(), Shell> {
     for c in chars.by_ref() {
         if c == '\'' {
             return Ok(());
         }
         out.push(c);
     }
-    Err(QUOTE.to_owned())
+    Err(Shell::Quote)
 }
 
 fn double(
     chars: &mut Chars<'_>,
     out: &mut String,
     lookup: Lookup<'_>,
-) -> Result<(), String> {
+) -> Result<(), Shell> {
     while let Some(c) = chars.next() {
         match c {
             '"' => return Ok(()),
@@ -262,11 +259,11 @@ fn double(
                 None => out.push('\\'),
             },
             '$' => dollar(chars, out, lookup)?,
-            '`' => return Err("cannot run a command".to_owned()),
+            '`' => return Err(Shell::Command),
             c => out.push(c),
         }
     }
-    Err(QUOTE.to_owned())
+    Err(Shell::Quote)
 }
 
 /// The text after a `$`: `NAME`, `{NAME}`, or a `$` that stands alone.
@@ -274,7 +271,7 @@ fn dollar(
     chars: &mut Chars<'_>,
     out: &mut String,
     lookup: Lookup<'_>,
-) -> Result<(), String> {
+) -> Result<(), Shell> {
     let name: String = match chars.peek() {
         Some('{') => {
             chars.next();
@@ -287,13 +284,13 @@ fn dollar(
                 })
                 .collect();
             if !closed || !is_name(&name) {
-                return Err(format!("cannot work out ${{{name}}}"));
+                return Err(Shell::WorkOut(format!("${{{name}}}")));
             }
             name
         }
-        Some('(') => return Err("cannot run a command".to_owned()),
+        Some('(') => return Err(Shell::Command),
         Some(c) if c.is_ascii_digit() || "@*#?$!-'\"[".contains(*c) => {
-            return Err(format!("cannot work out ${c}"));
+            return Err(Shell::WorkOut(format!("${c}")));
         }
         Some(c) if c.is_ascii_alphabetic() || *c == '_' => {
             let mut name = String::new();
@@ -309,7 +306,7 @@ fn dollar(
             return Ok(());
         }
     };
-    out.push_str(&lookup(&name).ok_or_else(|| format!("{name} is not set"))?);
+    out.push_str(&lookup(&name).ok_or_else(|| Shell::NotSet(name.clone()))?);
     Ok(())
 }
 

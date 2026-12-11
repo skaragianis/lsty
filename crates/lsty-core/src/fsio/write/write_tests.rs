@@ -493,7 +493,8 @@ fn a_bare_file_name_lives_in_the_current_folder() {
 #[test]
 fn a_crash_is_told_from_other_errors_and_worded() {
     assert_eq!(Crash.to_string(), "fsio: simulated crash");
-    let plain = errs::io("write", Path::new("/x"), io::Error::other("no"));
+    let plain =
+        errs::io(errs::Op::Write, Path::new("/x"), io::Error::other("no"));
     assert!(!is_crash(&plain));
-    assert!(!is_crash(&Error::new(Code::Io, "x")));
+    assert!(!is_crash(&Error::new(Code::Io, errs::Refusal::NoFreeId)));
 }

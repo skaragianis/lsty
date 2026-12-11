@@ -6,7 +6,7 @@ use lsty_core::{
     config::{DetailPosition, Warning},
     dates::Clock,
     discover::FileState,
-    errs,
+    errs::{self, Clause, Failed, Screen},
     keys::{Action, Category, Fed, Matcher, Mode, Mods, Outcome, Stroke},
     list::{Params, Snapshot, SortField},
     lock::Cancel,
@@ -454,7 +454,8 @@ impl Model {
             Msg::Edited(result) => {
                 self.unfocused = false;
                 if let Err(why) = result {
-                    self.alert(format!("editor exited: {why}"));
+                    let failed = Failed::Editor;
+                    self.alert(Clause::Screen(Screen::Failed(failed, why)));
                 }
                 Vec::new()
             }
@@ -697,14 +698,11 @@ impl Model {
         let Some(w) = self.warnings.get(self.shown) else {
             return;
         };
-        let text = format!("{}: {}", w.source, w.message);
+        let (source, words) = (w.source.clone(), w.said.clone());
         self.shown += 1;
         let total = self.warnings.len();
-        self.warn(if total > 1 {
-            format!("{text} ({} of {total})", self.shown)
-        } else {
-            text
-        });
+        let of = (total > 1).then_some((self.shown, total));
+        self.warn(Clause::Screen(Screen::Warning(source, words, of)));
     }
 
     /// Lists the rows and the panels again, keeping the cursor row where

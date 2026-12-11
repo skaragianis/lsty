@@ -201,7 +201,7 @@ fn a_conflict_names_the_task() {
             ""
         )
     );
-    let Some(name) = err.said().and_then(crate::errs::Msg::first_name) else {
+    let Some(name) = err.said().first_name() else {
         panic!("{err:?}");
     };
     assert_eq!(name.place, None);
@@ -315,12 +315,12 @@ fn the_plan_carries_the_line_and_the_name_the_target_used() {
         plan_for(&dir, &Actor::Human, &Target::todo(2), ClaimOpts::default())
             .unwrap();
     assert_eq!(by_number.raw(), b"Buy");
-    assert_eq!(by_number.handle(), "2");
+    assert_eq!(by_number.unchanged().cli(), b"2 unchanged");
     let target = parse_one("edit", "id:k3f9").unwrap();
     let by_id =
         plan_for(&dir, &Actor::Human, &target, ClaimOpts::default()).unwrap();
     assert_eq!(by_id.raw(), b"Call client id:k3f9");
-    assert_eq!(by_id.handle(), "k3f9");
+    assert_eq!(by_id.unchanged().cli(), b"k3f9 unchanged");
 }
 
 #[test]

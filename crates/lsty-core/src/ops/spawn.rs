@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     dates::Date,
-    errs::{Code, Error, Field, Msg, Result, Source},
+    errs::{Code, Error, Field, Fixed, Msg, Of, Refusal, Result, Source},
     list::TaskId,
     todotxt::{Line, Parts, Rec, RecUnit, anchored, is_wontdo},
 };
@@ -69,13 +69,12 @@ pub(super) fn spawn_next(
     let line = tx.snapshot().line(task);
     let Some(rec) = line.tags().rec else {
         if first_of_key(line, b"rec").is_some() {
-            let said = " has a bad rec: value; no next occurrence";
-            tx.note(tx.name(id).then(said));
+            tx.note(tx.name(id).of(Of::Fixed(Fixed::BadRec)));
         }
         return Ok(None);
     };
     if done.has_wontdo() {
-        tx.note(tx.name(id).then(" has rec:; the series ended"));
+        tx.note(tx.name(id).of(Of::Fixed(Fixed::SeriesEnded)));
         return Ok(None);
     }
     let (source, after) = (task.source(), task.nr().index() + 1);
@@ -112,7 +111,7 @@ pub(super) fn say_nexts(tx: &mut Tx, pending: Vec<Pending>) -> Result<()> {
             }
         };
         if let Some(slot) = tx.messages.get_mut(at) {
-            *slot = Msg::next_added(name, next.text(), &note);
+            *slot = name.of(Of::NextAdded(next.text(), note));
         }
     }
     Ok(())
@@ -150,12 +149,9 @@ fn moved(base: Date, rec: Rec) -> Result<Date> {
 }
 
 fn range(rec: Rec) -> Error {
-    Error::new(
-        Code::InvalidValue,
-        "the next occurrence is outside the years 0000 to 9999",
-    )
-    .with_field("field", Field::Str("rec".to_owned()))
-    .with_field("value", Field::Str(rec_text(rec)))
+    Error::new(Code::InvalidValue, Refusal::OutsideYears)
+        .with_field("field", Field::Str("rec".to_owned()))
+        .with_field("value", Field::Str(rec_text(rec)))
 }
 
 fn rec_text(rec: Rec) -> String {

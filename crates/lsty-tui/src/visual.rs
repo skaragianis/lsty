@@ -2,9 +2,10 @@
 //! cursor, that an action takes as its tasks.
 
 use lsty_core::{
+    errs::Fixed,
     keys::{Action, Mode},
     list::{Snapshot, TaskId},
-    ops::{self, Landing},
+    ops::Landing,
 };
 
 use crate::{
@@ -163,7 +164,7 @@ impl Model {
     pub(crate) fn say_changed(&mut self) {
         self.exit_visual();
         self.lost = Lost::None;
-        self.look_again(ops::LIST_CHANGED);
+        self.look_again(Fixed::ListChanged);
     }
 
     /// Ends a loss of the keys typed with them, unless what holds them (a

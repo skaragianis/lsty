@@ -8,20 +8,13 @@ use jiff::{
 use super::date::Date;
 use crate::{
     Vars,
-    errs::{Error, Field, Result, lossy},
+    errs::{Accepted, Error, Field, Invalid, Result, lossy},
     todotxt::{Stamp, parse_stamp},
 };
 
 const ENV_NOW: &str = "LSTY_NOW";
 const ENV_TODAY: &str = "LSTY_TODAY";
-const FORM_NOW: &str = "YYYY-MM-DDTHHMMZ";
-const FORM_TODAY: &str = "YYYY-MM-DD";
 const NOON: i8 = 12;
-const RANGE_NOW: &str = "an instant from 0000-01-01T0000Z to 9999-12-30T2200Z";
-const RANGE_TODAY: &str =
-    "a date whose 12:00 local time is at most 9999-12-30T2200Z";
-const RANGE_LOCAL_DATE: &str =
-    "an instant whose local date is in the years 0000 to 9999";
 
 /// The single reading of time for one action.
 #[derive(Clone, Debug)]
@@ -56,7 +49,8 @@ impl Clock {
         let today_given = today_var
             .as_deref()
             .map(|v| {
-                Date::parse(v).ok_or_else(|| invalid(ENV_TODAY, v, FORM_TODAY))
+                Date::parse(v)
+                    .ok_or_else(|| invalid(ENV_TODAY, v, Accepted::Day))
             })
             .transpose()?;
         let now_given = now_var.as_deref().map(parse_now).transpose()?;
@@ -64,19 +58,19 @@ impl Clock {
         let now = match (now_given, today_given) {
             (Some(now), _) => now,
             (None, Some(day)) => noon(day, &zone).ok_or_else(|| {
-                out_of_range(ENV_TODAY, today_text, RANGE_TODAY)
+                out_of_range(ENV_TODAY, today_text, Accepted::Noon)
             })?,
             (None, None) => real,
         };
         let (today, today_stamp) = Date::local(now, &zone)
             .and_then(|d| Some((d, Stamp::parse(d.to_string().as_bytes())?)))
             .ok_or_else(|| {
-                out_of_range(ENV_NOW, now_text, RANGE_LOCAL_DATE)
+                out_of_range(ENV_NOW, now_text, Accepted::LocalDate)
             })?;
         if let (Some(_), Some(day)) = (now_given, today_given)
             && day != today
         {
-            return Err(invalid(ENV_TODAY, today_text, FORM_TODAY));
+            return Err(invalid(ENV_TODAY, today_text, Accepted::Day));
         }
         let fixed = now_var.is_some() || today_var.is_some();
         Ok(Self {
@@ -133,27 +127,25 @@ fn noon(day: Date, zone: &TimeZone) -> Option<Timestamp> {
 /// cannot hold is out of range.
 fn parse_now(s: &str) -> Result<Timestamp> {
     let time = parse_stamp(s.as_bytes())
-        .ok_or_else(|| invalid(ENV_NOW, s, FORM_NOW))?;
+        .ok_or_else(|| invalid(ENV_NOW, s, Accepted::Stamp))?;
     Offset::UTC
         .to_timestamp(time)
-        .map_err(|_| out_of_range(ENV_NOW, s, RANGE_NOW))
+        .map_err(|_| out_of_range(ENV_NOW, s, Accepted::Instant))
 }
 
-fn invalid(field: &'static str, value: &str, form: &str) -> Error {
-    Error::invalid_named(
-        format!("{field} must be {form}: {value}"),
-        value,
-        &[form],
-    )
-    .with_field("field", Field::Str(field.to_owned()))
+fn invalid(field: &'static str, value: &str, form: Accepted) -> Error {
+    let failed = Invalid::NotOfForm(field.into(), form, value.into());
+    Error::invalid_named(failed, value, &[form.words()])
+        .with_field("field", Field::Str(field.to_owned()))
 }
 
 /// A well-formed override the clock cannot represent.
-fn out_of_range(field: &'static str, value: &str, accepted: &str) -> Error {
-    Error::invalid_value(
-        format!("{field} is out of range: {value}"),
-        value,
-        &[accepted],
-    )
-    .with_field("field", Field::Str(field.to_owned()))
+fn out_of_range(
+    field: &'static str,
+    value: &str,
+    accepted: Accepted,
+) -> Error {
+    let failed = Invalid::OutOfRange(field.into(), value.into()).into();
+    Error::invalid_value(failed, value, &[accepted])
+        .with_field("field", Field::Str(field.to_owned()))
 }

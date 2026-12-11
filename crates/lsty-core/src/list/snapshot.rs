@@ -15,7 +15,7 @@ use crate::{
     config::Config,
     dates::{Clock, format_elapsed},
     discover::Found,
-    errs::{LineRef, Name, Nr, Place, Ref, Source, lossy},
+    errs::{LineRef, Msg, Name, Nr, Place, Ref, Source, lossy},
     todotxt::{File, Line, Tags},
 };
 
@@ -382,7 +382,7 @@ impl Snapshot {
 
     /// Ids found in both files or on several lines of one.
     #[cfg(test)]
-    pub(super) fn warnings(&self) -> impl ExactSizeIterator<Item = &str> {
+    pub(super) fn warnings(&self) -> impl ExactSizeIterator<Item = String> {
         self.warned.iter().map(Warned::text)
     }
 
@@ -516,7 +516,7 @@ impl Snapshot {
     pub fn warnings_for<'a>(
         &self,
         tasks: impl IntoIterator<Item = &'a Task>,
-    ) -> Vec<String> {
+    ) -> Vec<Msg> {
         let ids: Vec<&[u8]> =
             tasks.into_iter().filter_map(|i| self.id_of(i)).collect();
         ids::warnings_for(&self.warned, &ids)

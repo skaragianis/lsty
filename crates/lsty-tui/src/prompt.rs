@@ -6,7 +6,7 @@ use std::{borrow::Cow, ops::Range};
 use lsty_core::{
     case::lower,
     dates::Clock,
-    errs::{self, Code, Source},
+    errs::{self, Clause, Code, Count, Msg, Notice, Source, Tasks},
     keys::Action,
     list::{Task, TaskId},
     ops::{self, Env, Outcome, Target},
@@ -197,7 +197,7 @@ pub(crate) struct Prompt {
     /// The lines of the tasks, as they stand in the reading drawn.
     places: Vec<Place>,
     /// What the status line says while a refused `<CR>` is the last word.
-    pub(crate) refused: Option<&'static str>,
+    pub(crate) refused: Option<Notice>,
     /// Whether a reading put a task between its tasks: its next `<CR>`
     /// says so.
     split: bool,
@@ -335,7 +335,7 @@ impl Model {
         let tasks = self.prompt_tasks();
         if seen || tasks.is_empty() {
             self.say_changed();
-            return self.refuse_input(messages::REFUSED);
+            return self.refuse_input(Notice::Refused);
         }
         if text.is_empty() && kind.needs_text() {
             self.close_input();
@@ -370,7 +370,7 @@ impl Model {
             ran
         });
         if changed {
-            self.refuse_input(messages::REFUSED);
+            self.refuse_input(Notice::Refused);
         }
         ran
     }
@@ -565,7 +565,17 @@ impl Model {
             return Some(comp.spans(usize::from(self.width)));
         }
         if let LineKind::Search(_, Some(error)) = &line.kind {
-            let message = messages::hinted(error);
+            // No model shows the list yet, so a hint that named a task
+            // would name it by the wrong number: it names none.
+            let words = messages::hinted(error).render(
+                |name| {
+                    debug_assert!(false, "a query hint names a task");
+                    name.cli()
+                },
+                ":",
+                false,
+            );
+            let message = errs::lossy(&words);
             return Some(vec![Span::new(message, Some(Slot::Error))]);
         }
         let message = self.message.text()?;
@@ -690,23 +700,23 @@ pub(crate) fn summarize(outcome: &mut Outcome, chosen: usize) {
         })
         .collect();
     let n = outcome.before().len();
-    let (kept, verb) = if same.len() < n {
-        (same.len(), "changed")
+    let (kept, did) = if same.len() < n {
+        (same.len(), Tasks::Changed(true))
     } else {
         let moved = |(was, now): &&(&Task, &Task)| {
             was.source() == now.source() && was.nr() != now.nr()
         };
-        (n - same.iter().filter(moved).count(), "moved")
+        (n - same.iter().filter(moved).count(), Tasks::Moved)
     };
     if kept == n || outcome.no_op() {
         return;
     }
-    let done = format!("{} {verb}", ops::counted(n - kept, "task"));
-    outcome.count(if kept == 0 {
-        done
-    } else {
-        format!("{done}; {} unchanged", ops::counted(kept, "task"))
-    });
+    let mut said = Msg::from(Count::Tasks(n - kept, did));
+    if kept > 0 {
+        let unchanged = Count::Tasks(kept, Tasks::Changed(false));
+        said = said.with(Clause::Count(unchanged));
+    }
+    outcome.count(said);
 }
 
 /// The tags of a prompt's text.

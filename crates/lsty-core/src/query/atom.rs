@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     dates::Fuzzy,
-    errs::Error,
+    errs::{Error, Filter},
     todotxt::{Kind, holds_name, sigil, trim_name},
 };
 
@@ -124,18 +124,18 @@ pub fn split_sigil(text: &str) -> Option<(Kind, &str)> {
 /// Decodes the content of a quoted name, everything after the opening
 /// `"`: `\"`, `\\` and `\xNN` (one byte that is not UTF-8) are escapes,
 /// up to the closing `"`, which must end `body`.
-pub(super) fn decode_quoted_name(body: &str) -> Result<Vec<u8>, &'static str> {
+pub(super) fn decode_quoted_name(body: &str) -> Result<Vec<u8>, Filter> {
     let bytes = body.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
             b'"' if i + 1 == bytes.len() && !out.is_empty() => return Ok(out),
-            b'"' if i + 1 == bytes.len() => return Err("has an empty name"),
-            b'"' => return Err("has text after a quoted name"),
+            b'"' if i + 1 == bytes.len() => return Err(Filter::EmptyName),
+            b'"' => return Err(Filter::TextAfterName),
             b'\\' => {
                 let (byte, used) =
-                    escape(&bytes[i + 1..]).ok_or("has a bad escape")?;
+                    escape(&bytes[i + 1..]).ok_or(Filter::BadEscape)?;
                 out.push(byte);
                 i += 1 + used;
             }
@@ -146,7 +146,7 @@ pub(super) fn decode_quoted_name(body: &str) -> Result<Vec<u8>, &'static str> {
             }
         }
     }
-    Err("has a quote that is not closed")
+    Err(Filter::QuoteNotClosed)
 }
 
 /// The escape right after a `\`: the byte it stands for, and how many
@@ -233,7 +233,7 @@ fn state(text: &str, word: &str) -> Result<Alt, Error> {
         .find(|s| s.word.strip_prefix("is:") == Some(word));
     let Some(&StateForm { test, category, .. }) = found else {
         let forms = STATES.map(|s| s.word);
-        return Err(invalid(text, "is not a state", &forms));
+        return Err(invalid(text, Filter::NotAState, &forms));
     };
     Ok(Alt {
         test: Test::State(test),
@@ -244,7 +244,7 @@ fn state(text: &str, word: &str) -> Result<Alt, Error> {
 fn priority(text: &str, form: &str) -> Result<Alt, Error> {
     match priority_range(form) {
         Some((lo, hi)) => Ok(Alt::new(Test::Priority { lo, hi })),
-        None => Err(invalid(text, "is not a priority", &PRIORITY_FORMS)),
+        None => Err(invalid(text, Filter::NotAPriority, &PRIORITY_FORMS)),
     }
 }
 
@@ -294,11 +294,11 @@ fn date(text: &str, field: Field, form: &str) -> Result<Alt, Error> {
     }
     let (op, value) = cut_op(form);
     if value.is_empty() {
-        let problem = "has no date after the operator";
+        let problem = Filter::NoDateAfterOperator;
         return Err(invalid(text, problem, &DATE_FORMS));
     }
     let Some(fuzzy) = Fuzzy::parse(value) else {
-        return Err(invalid(text, "is not a date", &DATE_FORMS));
+        return Err(invalid(text, Filter::NotADate, &DATE_FORMS));
     };
     Ok(Alt::new(Test::Date {
         field,

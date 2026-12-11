@@ -13,16 +13,10 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Code, Error, Field, Msg, Name, Ref, Result},
+    errs::{Clause, Code, Error, Field, Name, Ref, Result},
     list::{Links, Loops, Snapshot, Task, TaskId},
     todotxt::Line,
 };
-
-/// The words after the path of a loop a write brought in, a warning.
-pub(crate) const ON_CYCLE: &str = " is now a dependency cycle";
-
-/// The words after the tasks of a cycle a change would close, a refusal.
-pub(crate) const WOULD_CYCLE: &str = " would be a dependency cycle";
 
 impl Tx {
     /// Refuses every new `dep:` that closes a loop.
@@ -71,8 +65,8 @@ impl Tx {
                 continue;
             }
             let tasks = path.iter().filter_map(|&t| after.task(t));
-            let around = arrows(tasks.map(|t| self.name_written(&after, t)));
-            self.say(Msg::looped(around.then(ON_CYCLE)));
+            let around = tasks.map(|t| self.name_written(&after, t));
+            self.say(Clause::Looped(around.collect()));
         }
     }
 
@@ -166,8 +160,7 @@ impl Tx {
         let tasks = path.iter().filter_map(|id| after.task(*id));
         let (names, refs): (Vec<_>, Vec<_>) =
             tasks.map(|task| self.name_read(after, task)).unzip();
-        let said = arrows(names.into_iter());
-        let mut err = Error::named(Code::Cycle, said.then(WOULD_CYCLE));
+        let mut err = Error::new(Code::Cycle, Clause::Cycle(names));
         if let Some(first) = refs.first() {
             err = err.with_task(first.clone());
         }
@@ -234,11 +227,4 @@ impl Hash for Ring<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.tasks().for_each(|t| t.hash(state));
     }
-}
-
-/// The tasks of a path, in its order: `1 → 2 → 1`.
-fn arrows(names: impl Iterator<Item = Name>) -> Msg {
-    names.enumerate().fold(Msg::default(), |said, (i, name)| {
-        if i == 0 { said } else { said.then(" → ") }.and(name)
-    })
 }

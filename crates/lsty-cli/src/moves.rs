@@ -1,7 +1,7 @@
 //! The commands that move lines: `up`, `down` and `reorder`.
 
 use lsty_core::{
-    errs::Result,
+    errs::{Result, Usage, Words},
     ops::{self, Placement, Target, parse_one},
 };
 
@@ -52,12 +52,11 @@ pub(crate) fn reorder(call: &Call<'_>) -> Result<Written> {
         (Some(r), _, None) => parse_one(name, r).map(Placement::After),
         (None, Some(r), None) => parse_one(name, r).map(Placement::Before),
         (None, None, Some(_)) if !call.ops.actor.is_human() => {
-            return Err(usage("agents place tasks by anchor")
-                .with_hint("use --after id:\u{2026}"));
+            return Err(usage(Usage::AgentsByAnchor).with_hint(Words::AfterId));
         }
         (None, None, Some(n)) => Ok(Placement::Position(call.position(n))),
         (None, None, None) => return Err(needs()),
-        _ => return Err(usage("give a position or an anchor, not both")),
+        _ => return Err(usage(Usage::PositionOrAnchor)),
     };
     let targets = ref_list(args)?;
     if targets.is_empty() && call.tasks.is_none() {

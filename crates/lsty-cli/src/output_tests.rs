@@ -1,4 +1,4 @@
-use lsty_core::errs::{Code, Error, Field as ErrField, Nr, Ref, Source};
+use lsty_core::errs::{self, Code, Error, Field as ErrField, Nr, Ref, Source};
 
 use super::output::{
     Field, Json, error_fields, json_object, write_lines, write_object,
@@ -60,9 +60,12 @@ fn error_fields_with_an_task() {
         source: Source::Todo,
         id: Some("k3f9".to_owned()),
     };
-    let err = Error::new(Code::NoTask, "no task 5")
-        .with_task(task)
-        .with_field("nr", ErrField::Int(5));
+    let err = Error::new(
+        Code::NoTask,
+        errs::Fail::of(&std::io::Error::other("no task 5")),
+    )
+    .with_task(task)
+    .with_field("nr", ErrField::Int(5));
     assert_eq!(
         json_object(&error_fields(&err)),
         concat!(
@@ -79,7 +82,9 @@ fn a_task_without_an_id_has_a_null_id() {
         source: Source::Done,
         id: None,
     };
-    let err = Error::new(Code::NoTask, "x").with_task(task);
+    let err =
+        Error::new(Code::NoTask, errs::Fail::of(&std::io::Error::other("x")))
+            .with_task(task);
     assert!(
         json_object(&error_fields(&err))
             .ends_with(r#""nr":2,"source":"done","id":null}"#)
@@ -93,19 +98,20 @@ fn extra_fields_of_every_kind() {
         source: Source::Todo,
         id: None,
     };
-    let err = Error::new(Code::Blocked, "m")
-        .with_hint("h")
-        .with_field("a_null", ErrField::Null)
-        .with_field("b_int", ErrField::Int(-3))
-        .with_field("c_str", ErrField::Str("s\"".to_owned()))
-        .with_field("d_strs", ErrField::Strs(vec!["x".into(), "y".into()]))
-        .with_field("e_ref", ErrField::Ref(r(1)))
-        .with_field("f_refs", ErrField::Refs(vec![r(2), r(3)]))
-        .with_field("g_none", ErrField::Refs(vec![]));
+    let err =
+        Error::new(Code::Blocked, errs::Fail::of(&std::io::Error::other("m")))
+            .with_hint(errs::Hint::KeptIn("h".to_owned()))
+            .with_field("a_null", ErrField::Null)
+            .with_field("b_int", ErrField::Int(-3))
+            .with_field("c_str", ErrField::Str("s\"".to_owned()))
+            .with_field("d_strs", ErrField::Strs(vec!["x".into(), "y".into()]))
+            .with_field("e_ref", ErrField::Ref(r(1)))
+            .with_field("f_refs", ErrField::Refs(vec![r(2), r(3)]))
+            .with_field("g_none", ErrField::Refs(vec![]));
     assert_eq!(
         json_object(&error_fields(&err)),
         concat!(
-            r#"{"code":"blocked","exit":3,"message":"m","hint":"h","#,
+            r#"{"code":"blocked","exit":3,"message":"m","hint":"your text is in h","#,
             r#""a_null":null,"b_int":-3,"c_str":"s\"","#,
             r#""d_strs":["x","y"],"#,
             r#""e_ref":{"nr":1,"source":"todo","id":null},"#,

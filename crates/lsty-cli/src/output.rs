@@ -370,9 +370,6 @@ pub(crate) fn write_object(
 
 /// `write output: write /dev/stdout: broken pipe`.
 fn write_error(device: &str, err: &io::Error) -> Error {
-    let reason = errs::io_text(err);
-    Error::new(
-        errs::Code::Io,
-        format!("write output: write {device}: {reason}"),
-    )
+    let failed = errs::Sys::WriteOutput(device.into(), err.into());
+    Error::new(errs::Code::Io, failed)
 }

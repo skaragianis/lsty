@@ -15,7 +15,10 @@ use rustix::{
 };
 
 use super::{Hooks, base_name, folder_of, read::MAX_LEN};
-use crate::{errs, errs::io_at};
+use crate::{
+    errs,
+    errs::{Op, io_at},
+};
 
 /// The mode of a new file before the umask.
 const NEW_FILE_MODE: Mode = Mode::from_bits_truncate(0o666);
@@ -88,7 +91,7 @@ fn open_folder(path: &Path) -> errs::Result<OwnedFd> {
     let dir = folder_of(path);
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     openat(CWD, dir, flags, Mode::empty())
-        .map_err(|e| io_at("write", path, "open", dir, e.into()))
+        .map_err(|e| io_at((Op::Write, path), (Op::Open, dir), e.into()))
 }
 
 /// A file to write: the open folder it is in, the path that stands for it
@@ -122,7 +125,7 @@ fn write_in_within<H: Hooks + ?Sized>(
     let name = base_name(shown);
     if data.len() as u64 > max {
         let err = io::ErrorKind::FileTooLarge.into();
-        return Err(io_at("write", shown, "write", shown, err));
+        return Err(io_at((Op::Write, shown), (Op::Write, shown), err));
     }
     write_temp(target, data, hooks)?;
     hooks.before_rename(shown)?;
@@ -153,9 +156,9 @@ fn sync_folder<H: Hooks + ?Sized>(
     hooks: &H,
 ) -> errs::Result<()> {
     let at = folder_of(shown);
-    let fail = |op| move |e| io_at("sync", at, op, at, e);
-    let folder = dir.try_clone_to_owned().map_err(fail("open"))?;
-    hooks.sync_dir(&File::from(folder)).map_err(fail("sync"))
+    let fail = |op| move |e| io_at((Op::Sync, at), (op, at), e);
+    let folder = dir.try_clone_to_owned().map_err(fail(Op::Open))?;
+    hooks.sync_dir(&File::from(folder)).map_err(fail(Op::Sync))
 }
 
 /// `.<file>.lsty-<pid>.tmp`.
@@ -193,11 +196,11 @@ fn fill_temp<H: Hooks + ?Sized>(
     hooks: &H,
 ) -> errs::Result<()> {
     let shown = target.file.path;
-    let temp = temp_path(shown);
-    let at = |op: &'static str| |e| io_at("write", shown, op, &temp, e);
+    let temp = &temp_path(shown);
+    let at = |op: Op| move |e| io_at((Op::Write, shown), (op, temp), e);
     let mut file = create_temp(target)?;
-    file.write_all(data).map_err(at("write"))?;
-    hooks.sync_file(&file).map_err(at("sync"))?;
+    file.write_all(data).map_err(at(Op::Write))?;
+    hooks.sync_file(&file).map_err(at(Op::Sync))?;
     // The file is closed by dropping it. std cannot report a failed close,
     // and the data is already synced, so nothing is lost by not seeing it.
     Ok(())
@@ -208,9 +211,9 @@ fn create_temp(target: Target<'_>) -> errs::Result<File> {
     let mode = target.file.mode;
     let name = base_name(shown);
     let (temp, at) = (temp_name(name), temp_path(shown));
-    let fail = |op, e: Errno| io_at("write", shown, op, &at, e.into());
+    let fail = |op, e: Errno| io_at((Op::Write, shown), (op, &at), e.into());
     match unlinkat(dir, &temp, AtFlags::empty()) {
-        Err(e) if e != Errno::NOENT => return Err(fail("remove", e)),
+        Err(e) if e != Errno::NOENT => return Err(fail(Op::Remove, e)),
         _ => {}
     }
     let flags = OFlags::WRONLY
@@ -220,10 +223,10 @@ fn create_temp(target: Target<'_>) -> errs::Result<File> {
         | OFlags::CLOEXEC;
     let open = mode.unwrap_or(NEW_FILE_MODE);
     let file = File::from(
-        openat(dir, &temp, flags, open).map_err(|e| fail("open", e))?,
+        openat(dir, &temp, flags, open).map_err(|e| fail(Op::Open, e))?,
     );
     if let Some(mode) = mode {
-        fchmod(&file, mode).map_err(|e| fail("chmod", e))?;
+        fchmod(&file, mode).map_err(|e| fail(Op::Chmod, e))?;
     }
     Ok(file)
 }
@@ -233,8 +236,8 @@ fn create_temp(target: Target<'_>) -> errs::Result<File> {
 pub(crate) fn clean_orphans(path: &Path) -> errs::Result<()> {
     let dir = folder_of(path);
     let base = base_name(path);
-    let open = |e| io_at("read", dir, "open", dir, e);
-    let next = |e| io_at("read", dir, "readdirent", dir, e);
+    let open = |e| io_at((Op::Read, dir), (Op::Open, dir), e);
+    let next = |e| io_at((Op::Read, dir), (Op::Readdirent, dir), e);
     for entry in fs::read_dir(dir).map_err(open)? {
         let entry = entry.map_err(next)?;
         if entry.file_type().map_err(next)?.is_dir()
@@ -244,7 +247,7 @@ pub(crate) fn clean_orphans(path: &Path) -> errs::Result<()> {
         }
         let full = entry.path();
         fs::remove_file(&full)
-            .map_err(|e| io_at("remove", &full, "remove", &full, e))?;
+            .map_err(|e| io_at((Op::Remove, &full), (Op::Remove, &full), e))?;
     }
     Ok(())
 }

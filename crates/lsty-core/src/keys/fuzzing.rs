@@ -6,7 +6,7 @@ use toml::de::DeValue;
 use super::{
     actions::{Action, Mode, action_in},
     defaults::defaults,
-    load::{Keymap, late, merge, parse_key},
+    load::{Keymap, in_mode, late, merge, not_table, parse_key},
     matcher::{Binding, Matcher, Outcome, starts_with},
     notation::{Mods, Named, Stroke},
 };
@@ -14,7 +14,7 @@ use crate::{
     config::{
         DEFAULT_LEADER, Key, Table, Val, Warning, parse_table, toml_strings,
     },
-    errs::quote,
+    errs::{Clause, Fail, SetIn, Tui},
 };
 
 /// An entry of the file that replaces an action's keys: where it starts
@@ -46,13 +46,16 @@ pub fn keys_property(data: &[u8]) {
     let (map, warnings) =
         merge(Ok(Some(data.to_vec())), &DEFAULT_LEADER.to_string());
     for w in &warnings {
-        let names = w.message.starts_with("line ")
-            || w.message.starts_with("unknown mode \"[")
-            || Mode::ALL
-                .iter()
-                .any(|m| w.message.starts_with(&format!("[{}]", m.as_str())));
+        let names = matches!(
+            w.said.clauses(),
+            [Clause::Fail(
+                Fail::OnLine(..)
+                    | Fail::At(..)
+                    | Fail::Tui(Tui::UnknownMode(Some(_)) | Tui::InMode(..))
+            )]
+        );
         assert!(
-            w.source == "keys.toml" && names,
+            w.source == SetIn::File("keys.toml".into()) && names,
             "a warning names nothing: {w:?}"
         );
     }
@@ -96,15 +99,15 @@ fn rebinds(table: &Table<'_>, warnings: &[Warning]) -> Vec<Rebind> {
     let mut out: Vec<Rebind> = Vec::new();
     for (name, value) in table {
         let Some(mode) = Mode::from_name(name.get_ref()) else {
-            let name = quote(format!("[{}]", name.get_ref()));
-            warned(warnings, &format!("unknown mode {name}"));
+            let name = Some(name.get_ref().to_string());
+            warned(
+                warnings,
+                &Warning::new("keys.toml", Tui::UnknownMode(name)),
+            );
             continue;
         };
         let DeValue::Table(entries) = value.get_ref() else {
-            warned(
-                warnings,
-                &format!("[{}]: expected a table", mode.as_str()),
-            );
+            warned(warnings, &Warning::new("keys.toml", not_table(mode)));
             continue;
         };
         let mut found: Vec<_> = entries
@@ -128,17 +131,16 @@ fn rebind(
     value: &Val<'_>,
     warnings: &[Warning],
 ) -> Option<Rebind> {
-    let m = mode.as_str();
     let Some(action) = action_in(mode, key.get_ref()) else {
-        let name = quote(key.get_ref().as_ref());
-        warned(warnings, &format!("[{m}] unknown action {name}"));
+        let name = key.get_ref().to_string();
+        warned(warnings, &in_mode(mode, Tui::UnknownAction(name)));
         return None;
     };
+    let bound = |why: Tui| {
+        in_mode(mode, Tui::Bound(action.name(), Box::new(why.into())))
+    };
     let Some(list) = toml_strings(value.get_ref()) else {
-        warned(
-            warnings,
-            &format!("[{m}] {action}: expected a list of keys"),
-        );
+        warned(warnings, &bound(Tui::ExpectedKeys));
         return None;
     };
     let (keys, written): (Vec<_>, Vec<_>) = list
@@ -146,8 +148,11 @@ fn rebind(
         .filter_map(|text| match parse_key(mode, text, leader()) {
             Ok(strokes) => Some((strokes, text.clone())),
             Err(e) => {
-                assert!(e.message().contains(&quote(text)), "{e:?}");
-                warned(warnings, &format!("[{m}] {action}: {e}"));
+                let named = matches!(&e, Tui::BadKey(t)
+                    | Tui::KeyStartsWithDigit(t)
+                    | Tui::KeyLetters(t, _) if t == text);
+                assert!(named, "{e:?}");
+                warned(warnings, &bound(e));
                 None
             }
         })
@@ -165,10 +170,10 @@ fn leader() -> Stroke {
     Stroke::char(DEFAULT_LEADER)
 }
 
-fn warned(warnings: &[Warning], message: &str) {
+fn warned(warnings: &[Warning], want: &Warning) {
     assert!(
-        warnings.iter().any(|w| w.message == message),
-        "no warning {message:?} in {warnings:?}"
+        warnings.contains(want),
+        "no warning {want:?} in {warnings:?}"
     );
 }
 
@@ -267,15 +272,9 @@ fn rebinds_kept(
             if let Some(i) = under.filter(|_| !later) {
                 // The first spelling of the key in the list is the one kept.
                 let first = r.keys.iter().position(|k| k == s).unwrap_or(0);
-                warned(
-                    warnings,
-                    &format!(
-                        "[{}] {} is hidden by {}",
-                        mode.as_str(),
-                        quote(&r.written[first]),
-                        quote(&i.written)
-                    ),
-                );
+                let key = r.written[first].clone();
+                let why = Tui::HiddenBy(key, i.written.clone());
+                warned(warnings, &in_mode(mode, why));
             }
             assert!(
                 later || kept || under.is_some(),

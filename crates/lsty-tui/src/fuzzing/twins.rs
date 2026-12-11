@@ -214,7 +214,7 @@ impl Refusal<'_> {
     /// The first switch that is off and hides `line` of todo.txt.
     fn hiding(&self, line: &Line) -> Option<Hidden> {
         let hides = |w: &Hidden| !self.shows.on(*w) && self.hides(*w, line);
-        TOGGLES.iter().map(|(w, _)| *w).find(hides)
+        TOGGLES.into_iter().find(hides)
     }
 
     /// Whether the switch `what` hides `line` of todo.txt: a task started

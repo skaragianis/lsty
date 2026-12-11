@@ -1,10 +1,10 @@
 //! Generated ids: random, and never one that a line of either file or a
 //! line staged in the same transaction carries.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, io};
 
 use crate::{
-    errs::{Code, Error, Result},
+    errs::{Code, Error, Refusal, Result, Sys},
     list::Snapshot,
     todotxt::{ID_ALPHABET, Id},
 };
@@ -32,7 +32,8 @@ impl IdSource for OsIds {
     fn next(&self, length: usize) -> Result<String> {
         let mut bytes = vec![0_u8; length];
         getrandom::fill(&mut bytes).map_err(|e| {
-            Error::new(Code::Io, format!("read random bytes: {e}"))
+            let why = Sys::RandomBytes((&io::Error::from(e)).into());
+            Error::new(Code::Io, why)
         })?;
         // The alphabet has 32 characters, so the remainder is uniform.
         let alphabet = ID_ALPHABET.len();
@@ -75,7 +76,7 @@ impl Taken {
                 return Id::new(&id).ok_or_else(unusable);
             }
         }
-        Err(Error::new(Code::Io, "no id is free"))
+        Err(Error::new(Code::Io, Refusal::NoFreeId))
     }
 
     fn draw_at(
@@ -96,7 +97,7 @@ impl Taken {
 }
 
 fn unusable() -> Error {
-    Error::new(Code::Io, "the source of ids gave an id that can't be used")
+    Error::new(Code::Io, Refusal::BadId)
 }
 
 /// An id that no line of `snap` and none of the `held` ids carries.

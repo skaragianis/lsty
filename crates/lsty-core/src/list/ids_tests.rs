@@ -2,7 +2,7 @@ use super::{
     Task,
     test_util::{snapshot, snapshot_of},
 };
-use crate::errs::{Code, Error, Field, Nr, Ref, Source};
+use crate::errs::{Code, Error, Field, Nr, Ref, Source, lossy};
 
 struct Row {
     name: &'static str,
@@ -169,7 +169,8 @@ fn warnings_for_tasks_that_carry_the_id() {
     );
     let pick = |nrs: &[usize]| {
         let tasks = nrs.iter().filter_map(|&i| snap.tasks().get(i));
-        snap.warnings_for(tasks)
+        let said = snap.warnings_for(tasks);
+        said.iter().map(|m| lossy(&m.cli())).collect::<Vec<_>>()
     };
     assert_eq!(pick(&[0]), ["id:k is on 2 lines of todo.txt"]);
     assert_eq!(

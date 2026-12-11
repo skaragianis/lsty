@@ -60,6 +60,7 @@ fn an_editor_that_fails_is_an_error_naming_it() {
         let setting = OsString::from(setting);
         run_editor(&editor_command(Some(&setting), &tmp.path().join("x")))
             .unwrap_err()
+            .to_string()
     };
     assert_eq!(
         run(&editor.display().to_string()),
@@ -123,7 +124,7 @@ fn a_program_found_through_a_relative_entry_is_not_started() {
     let want = "exec: \"tool\": cannot run executable found relative to \
                 current directory";
     let err = command_on(OsStr::new("tool"), relative.as_os_str());
-    assert_eq!(err.unwrap_err(), want);
+    assert_eq!(err.unwrap_err().to_string(), want);
     assert!(command_on(OsStr::new("tool"), tmp.path().as_os_str()).is_ok());
 }
 

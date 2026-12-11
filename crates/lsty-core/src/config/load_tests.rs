@@ -8,7 +8,7 @@ use super::{
     Config, DetailPosition, Filter, Hidden, LineNumbers, Paths, Value,
     Warning, find_paths, is_option, layer_project, load, set,
 };
-use crate::{sortfield::SortField, todotxt::Priority};
+use crate::{errs::SetIn, sortfield::SortField, todotxt::Priority};
 
 fn paths_for(file: &Path) -> Paths {
     Paths {
@@ -34,7 +34,7 @@ fn letter(c: char) -> Priority {
 fn messages(warnings: &[Warning]) -> Vec<String> {
     warnings
         .iter()
-        .map(|w| format!("{}|{}", w.source, w.message))
+        .map(|w| format!("{}|{}", w.source, w.message()))
         .collect()
 }
 
@@ -182,7 +182,7 @@ fn syntax_error_gives_defaults_and_one_warning() {
         load_text("theme = \"x\"\nauto_archive = true\n= oops\n");
     assert_eq!(cfg, Config::default());
     assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].message.starts_with("line 3:"), "{warnings:?}");
+    assert!(warnings[0].message().starts_with("line 3:"), "{warnings:?}");
 }
 
 /// Text and the line its syntax error is reported on.
@@ -235,7 +235,7 @@ fn syntax_error_lines() {
         assert_eq!(cfg, Config::default(), "{text:?}");
         assert_eq!(warnings.len(), 1, "{text:?}");
         assert!(
-            warnings[0].message.starts_with(want),
+            warnings[0].message().starts_with(want),
             "{text:?}: {warnings:?}"
         );
     }
@@ -871,7 +871,11 @@ fn set_rows() {
         let got = set(&start, option, &value(raw));
         match (got, want.is_empty()) {
             (Ok(changed), true) => assert_ne!(changed, start, "{name}"),
-            (Err(reasons), false) => assert_eq!(reasons, *want, "{name}"),
+            (Err(reasons), false) => {
+                let reasons: Vec<_> =
+                    reasons.iter().map(ToString::to_string).collect();
+                assert_eq!(reasons, *want, "{name}");
+            }
             (got, _) => panic!("{name}: {got:?}"),
         }
     }
@@ -973,7 +977,7 @@ fn a_project_file_without_a_theme_or_with_a_syntax_error() {
     fs::write(&file, "show_ids = [\n").unwrap();
     let warnings = layer_project(&mut cfg, &file, Path::new("/"));
     assert_eq!(messages(&warnings).len(), 1);
-    assert_eq!(warnings[0].source, from);
+    assert_eq!(warnings[0].source, SetIn::File(from));
     assert!(cfg.show_ids);
 }
 

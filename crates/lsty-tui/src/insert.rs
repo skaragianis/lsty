@@ -4,7 +4,7 @@
 
 use lsty_core::{
     dates::Clock,
-    errs::{self, Code, Source},
+    errs::{self, Code, Fixed, Notice, Source, Status},
     keys::{Action, Mods, Named, Stroke},
     list::{Snapshot, Task},
     ops::{self, AddParams, Landing, Outcome, Place as Where, Seen, Target},
@@ -19,15 +19,12 @@ use crate::{
     focus::Keys,
     grants::DEP,
     line::{Line, LineKind},
-    messages,
+    messages::{self, notice},
     model::{Lost, Model},
     segments::{at_end, cleared, described, line_field},
     text::head,
     track::{Moves, Place, landed_at},
 };
-
-/// What the status line says after a draft was thrown away.
-const DISCARDED: &str = "edit discarded — u restores";
 
 /// What a draft is the line of.
 #[derive(Debug)]
@@ -61,7 +58,7 @@ pub(crate) struct Draft {
     lost: Option<(Snapshot, Place)>,
     /// A commit was refused, so `<Esc>` drops the text now: what the status
     /// line says.
-    refused: Option<&'static str>,
+    refused: Option<Notice>,
     /// The first row of a field taller than the list that is shown.
     pub(crate) window: usize,
     /// The popup and the ids the text waits to give.
@@ -289,7 +286,7 @@ impl Model {
         self.edit.as_ref().filter(|d| d.blocks())?;
         let task = self.anchor_task()?;
         let name = messages::name_of(self.snap.line(task));
-        Some(format!("blocks {}", head(&name, 24)))
+        Some(Status::Blocks(head(&name, 24)).words())
     }
 
     fn open_new_at(&mut self, anchor: Option<Place>, below: bool) {
@@ -400,7 +397,7 @@ impl Model {
             return;
         };
         let Some(Place { source, nr }) = draft.place() else {
-            return self.refuse_input(messages::REFUSED);
+            return self.refuse_input(Notice::Refused);
         };
         let target = Target::at(source, i64::from(nr.get()));
         let grants = draft.live_grants(text);
@@ -415,7 +412,7 @@ impl Model {
             return;
         };
         if draft.refuses() {
-            return self.refuse_input(messages::REFUSED);
+            return self.refuse_input(Notice::Refused);
         }
         let place = draft.at.map_or(Where::End, |at| Where::Beside {
             seen: Seen::of(&self.snap),
@@ -438,7 +435,7 @@ impl Model {
     }
 
     /// Where the open field or prompt keeps what its last refusal said.
-    fn refusal(&mut self) -> Option<&mut Option<&'static str>> {
+    fn refusal(&mut self) -> Option<&mut Option<Notice>> {
         if let Some(draft) = &mut self.edit {
             return Some(&mut draft.refused);
         }
@@ -454,11 +451,11 @@ impl Model {
     /// Refuses a commit of a field or prompt whose line changed: says why it
     /// stays open and how to leave it; a field's `<Esc>` drops the text from
     /// now on.
-    pub(crate) fn refuse_input(&mut self, said: &'static str) {
+    pub(crate) fn refuse_input(&mut self, said: Notice) {
         if let Some(refused) = self.refusal() {
             *refused = Some(said);
         }
-        self.look_again(said);
+        self.look_again(notice(said));
     }
 
     /// Keeps the refusal on the status line while the field or prompt stays
@@ -492,9 +489,9 @@ impl Model {
                 self.fail(&e);
                 let dep = e.text(ops::DEAD_DEP).is_some();
                 let said = if dep {
-                    messages::DEP_REFUSED
+                    Notice::DepRefused
                 } else {
-                    messages::REFUSED
+                    Notice::Refused
                 };
                 if e.code() == Code::ExpectMismatch {
                     self.refuse_input(said);
@@ -522,7 +519,7 @@ impl Model {
                 return self.end_edit();
             }
             if draft.refuses() {
-                return self.refuse_input(messages::REFUSED);
+                return self.refuse_input(Notice::Refused);
             }
             draft.comp.popup = None;
             draft.comp.under = None;
@@ -530,7 +527,7 @@ impl Model {
         self.kept = self.edit.take();
         self.reset_keys();
         self.scroll();
-        self.message.say(DISCARDED.to_owned());
+        self.message.say(notice(Notice::Discarded));
     }
 
     /// `u` with a draft kept: opens the field again as it was.
@@ -539,7 +536,7 @@ impl Model {
             return;
         };
         if draft.refuses() {
-            self.look_again(ops::LIST_CHANGED);
+            self.look_again(Fixed::ListChanged);
             return;
         }
         let at = draft.place();
@@ -567,9 +564,11 @@ impl Model {
         if let Some(draft) = &mut self.edit {
             match draft.follow(moves, landing, &self.snap) {
                 Change::Lost if draft.bound() && draft.refused.is_none() => {
-                    self.look_again(ops::LIST_CHANGED);
+                    self.look_again(Fixed::ListChanged);
                 }
-                Change::Found if draft.bound() => self.message.put(None),
+                Change::Found if draft.bound() => {
+                    self.message.put(Vec::new(), false);
+                }
                 Change::Lost | Change::Found | Change::Same => {}
             }
         }

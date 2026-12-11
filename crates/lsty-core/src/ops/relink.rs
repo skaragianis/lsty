@@ -4,21 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use super::{staged::Path, tx::Tx};
 use crate::{
-    errs::{Msg, Name, Nr, Source, lossy},
+    errs::{Clause, Fixed, Msg, Name, Nr, Of, Source, lossy},
     todotxt::{Line, share},
 };
-
-pub(crate) const DEPENDENT_OF: &str = "a dependent of ";
-
-pub(crate) const NOT_RESTORED: &str = " not restored";
-
-/// The words after a dependent a write behind the list changed, whose
-/// `dep:` a paste did not put back.
-pub(crate) const CHANGED_SINCE: &str = " changed since";
-
-/// The words after a dependent and its `dep:` that a paste did not put
-/// back because it would close a cycle.
-pub(crate) const CLOSES_CYCLE: &str = " would close a cycle; not restored";
 
 /// The `dep:` links of the todo file as staged: for each id, the ids it
 /// waits for.
@@ -62,7 +50,7 @@ pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
         }
     }
     if !nrs.is_empty() {
-        tx.say(Msg::relinked(nrs));
+        tx.say(Clause::Relinked(nrs));
     }
     for warning in warns {
         tx.say(warning);
@@ -103,16 +91,14 @@ impl Tx {
         let Some(nr) = relink.nr else {
             return gone(&text);
         };
-        let changed = |name: Msg| {
-            Err(name
-                .then(format!("{CHANGED_SINCE}; dep:{text}{NOT_RESTORED}")))
-        };
+        let changed =
+            |said: Msg| Err(said.with(Clause::Unrestored(text.clone())));
         let landed = self.landing.as_ref().map_or_else(
             || Some(nr.index()),
             |landing| landing.line(Source::Todo, nr.index()),
         );
         let Some(index) = landed else {
-            return changed(Msg::from(format!("{DEPENDENT_OF}{text}")));
+            return changed(Clause::DependentChanged(text.clone()).into());
         };
         let Some(row) = self
             .todo
@@ -131,11 +117,11 @@ impl Tx {
             return Ok(name);
         }
         if relink.lost || *row.orig != *relink.after {
-            return changed(name.into());
+            return changed(name.of(Of::Fixed(Fixed::ChangedSince)));
         }
         let graph = graph.get_or_insert_with(|| graph_of(self));
         if closes_cycle(graph, id, &dependent) {
-            return Err(name.then(format!(": dep:{text}{CLOSES_CYCLE}")));
+            return Err(name.of(Of::WouldCloseCycle(text)));
         }
         if !dependent.is_empty() {
             graph.entry(dependent).or_default().push(id.to_vec());
@@ -150,7 +136,7 @@ impl Tx {
 }
 
 fn gone(id: &str) -> Result<Name, Msg> {
-    Err(format!("{DEPENDENT_OF}{id} is gone").into())
+    Err(Clause::DependentGone(id.to_owned()).into())
 }
 
 /// Whether `id` already waits for `dependent`, through any number of

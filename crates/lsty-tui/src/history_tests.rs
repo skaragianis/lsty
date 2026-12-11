@@ -6,6 +6,7 @@ use std::{
 
 use lsty_core::{
     config::{Config, Hidden},
+    errs,
     keys::Action,
     ops::LIST_CHANGED,
 };
@@ -14,7 +15,6 @@ use tempfile::TempDir;
 use crate::{
     Notice,
     hints::dim,
-    messages::PUT_BACK,
     model::Model,
     msg::Msg,
     test_util::{
@@ -326,7 +326,11 @@ fn lights_when_read(
     );
     keys(model, "t");
     assert_ne!(todo_of(dir), on_disk, "{name}: wrote");
-    assert_eq!(model.message.text(), Some(PUT_BACK), "{name}");
+    assert_eq!(
+        model.message.text(),
+        Some(errs::Notice::PutBack.words()),
+        "{name}"
+    );
 }
 
 // An undo or redo, or the `t` that puts claims back, that writes on a line

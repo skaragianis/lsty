@@ -4,36 +4,32 @@
 
 use super::{
     claim::owner_of,
-    counted,
     env::{Actor, Env},
     id::with_drawn_id,
     ids::Taken,
-    lifecycle::{BLOCKED_BY, and_blockers, by_actor, undep_hint, with_claim},
+    lifecycle::{blockers, by_actor, undep_hint, with_claim},
     result::Outcome,
     run::run,
     staged::Path,
-    tally,
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, Name, Ref, Result, Source},
+    errs::{
+        Clause, Count, Fixed, Hint, Msg, Name, Of, Ref, Result, Skip, Source,
+    },
     list::{Snapshot, SortField, State, Task, TaskId},
     query::{Context, Query},
 };
 
 /// What the caller is told when nothing is ready: the reasons matching
 /// tasks were skipped, in the order blocked, later, claimed.
-fn nothing_ready(chosen: &Chosen) -> String {
-    let reasons = tally(&[
-        (chosen.seen.blocked, "blocked"),
-        (chosen.seen.later, "later"),
-        (chosen.seen.claimed, "claimed"),
-    ]);
-    if reasons.is_empty() {
-        "nothing ready".to_owned()
-    } else {
-        format!("nothing ready ({})", reasons.join(", "))
-    }
+fn nothing_ready(chosen: &Chosen) -> Msg {
+    Clause::NothingReady(vec![
+        (chosen.seen.blocked, Skip::Blocked),
+        (chosen.seen.later, Skip::Later),
+        (chosen.seen.claimed, Skip::Claimed),
+    ])
+    .into()
 }
 
 /// The flags of `next`.
@@ -117,11 +113,11 @@ pub fn next_read(env: &Env<'_>, params: &NextParams) -> Result<Reading> {
             let name = snapshot.name(task, handle_of(&snapshot, task));
             said.extend(self_notes(&snapshot, task, &chosen, &name));
         }
-        None => said.push(nothing_ready(&chosen).into()),
+        None => said.push(nothing_ready(&chosen)),
     }
     said.extend(stale_note(chosen.seen.stale.len()));
     said.extend(filter_notes(&params.filter));
-    said.extend(snapshot.warnings_for(task).into_iter().map(Msg::from));
+    said.extend(snapshot.warnings_for(task));
     Ok(Reading {
         task: task.map(Task::task_id),
         seen: chosen.seen,
@@ -165,7 +161,11 @@ fn plan(tx: &mut Tx, env: &Env<'_>, chosen: &Chosen) -> Result<()> {
 }
 
 fn filter_notes(filter: &Query) -> impl Iterator<Item = Msg> {
-    filter.warnings().iter().cloned().map(Msg::from)
+    filter
+        .warnings()
+        .iter()
+        .cloned()
+        .map(|w| Clause::Fail(w).into())
 }
 
 fn claim(
@@ -191,12 +191,13 @@ fn claim(
     if let Some(fresh) = fresh {
         line = with_drawn_id(&line, &fresh, env.clock.today_stamp());
         let id = Some(fresh.clone());
-        tx.did(Msg::id_given(Name { id, ..name.clone() }, fresh));
+        let given = Of::IsId(fresh.to_string(), false);
+        tx.did(Name { id, ..name.clone() }.of(given));
     }
     if !chosen.seen.resumed {
         line = with_claim(&line, env);
-        let said = format!(" started by {}: ", env.actor.name());
-        tx.did(name.typed(handle).then(said).then(text));
+        let by = Of::StartedBy(env.actor.name().to_owned(), text);
+        tx.did(name.typed(handle).of(by));
     }
     tx.set(id, line.raw(), Path::Action);
     for note in notes {
@@ -222,39 +223,36 @@ fn self_notes(
     if !chosen.seen.resumed {
         return Vec::new();
     }
-    let said = |rest: &str| name.clone().then(rest);
-    let mut notes = vec![said(" resumed: ").then(snap.line(task).text())];
+    let said = |of| name.clone().of(of);
+    let mut notes = vec![said(Of::Resumed(snap.line(task).text()))];
     if task.blocked() {
-        notes.push(blocked_note(snap, task, said(BLOCKED_BY)));
+        notes.push(blocked_note(snap, task, name.clone()));
     }
     if task.later() {
         let until = snap.tags(task).threshold.unwrap_or_default();
-        notes.push(said(&format!(" starts on {until}")));
+        notes.push(said(Of::StartsOn(until.to_owned())));
     }
     if chosen.mismatch {
-        notes.push(said(" no longer matches the filter"));
+        notes.push(said(Of::Fixed(Fixed::NoLongerMatches)));
     }
     notes
 }
 
-/// `said` and the blockers of the agent's own `task`, by id; then the step
-/// it can take: on a cycle, where no blocker can be worked on, to take
-/// off its `dep:` on each that leads back.
-fn blocked_note(snap: &Snapshot, task: &Task, said: Msg) -> Msg {
+/// The agent's own `task`, `named`, is blocked by its blockers, by id;
+/// then the step it can take: on a cycle, where no blocker can be worked
+/// on, to take off its `dep:` on each that leads back.
+fn blocked_note(snap: &Snapshot, task: &Task, named: Name) -> Msg {
     let name = by_actor(snap, false);
-    let said = and_blockers(snap, task, said, &name);
-    match undep_hint(snap, task.task_id(), name(task), false) {
-        Some(undep) => said
-            .then(" (dependency cycle); ")
-            .join(undep)
-            .then(", or stop the claim"),
-        None => said.then("; work on the blocker or stop the claim"),
-    }
+    let blockers = blockers(snap, task, &name);
+    let undep = undep_hint(snap, task.task_id(), name(task), false);
+    let cycle = undep.is_some();
+    named
+        .of(Of::BlockedBy(blockers, cycle))
+        .with(Hint::OwnBlocked(undep.map(Box::new)))
 }
 
 fn stale_note(count: usize) -> Option<Msg> {
-    (count > 0)
-        .then(|| format!("{} skipped", counted(count, "stale claim")).into())
+    (count > 0).then(|| Count::Stale(count).into())
 }
 
 /// What a walk over the todo file collects.

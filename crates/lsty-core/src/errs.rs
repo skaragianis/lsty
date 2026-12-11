@@ -5,18 +5,28 @@ use std::{
     os::unix::ffi::OsStrExt as _, path::Path,
 };
 
+mod clause;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
 mod id;
 mod quote;
 mod quote_table;
 mod said;
+mod words;
 
+pub use clause::{
+    Accepted, Access, Added, After, Back, Blocker, Clause, Count, Did, Fail,
+    Failed, File, Filter, Fixed, FoundBy, Hidden, Hint, Invalid, Notice, Of,
+    Op, Operator, Pass, Phrase, Piece, Refusal, Screen, Section, SetIn, Shell,
+    Shown, Skip, Status, Sys, Tasks, Token, Tui, Usage, Verb, Waits, Way, Why,
+    Words,
+};
 pub(crate) use id::ID_ALPHABET;
 pub use id::Id;
 pub use quote::{quote, shown};
-pub(crate) use said::{LineRef, NOW_YOURS};
-pub use said::{Msg, Name, Note, Part, Phrase, Place};
+pub(crate) use said::LineRef;
+pub use said::{Msg, Name, Place, render_all};
+pub use words::{LIST_CHANGED, counted, pass_words};
 
 #[cfg(test)]
 mod id_tests;
@@ -70,7 +80,7 @@ pub const EXIT_TIMEOUT: u8 = 5;
 
 /// The hint of a usage error that has no synopsis to give.
 pub fn help_hint() -> Msg {
-    Msg::from("run \"").lsty().then("help\"")
+    Words::Help.into()
 }
 
 /// A stable error code, written as `error.code` in the JSON envelope.
@@ -324,8 +334,8 @@ enum About {
 struct Inner {
     code: Code,
     message: String,
-    /// The message as data, when it names tasks.
-    said: Option<Msg>,
+    /// The message as data.
+    said: Msg,
     /// The hint as data, for a caller that words commands its own way.
     hinted: Option<Msg>,
     multiline: bool,
@@ -341,35 +351,36 @@ impl Error {
     /// An `invalid_value` error for the rejected `value`: the `problem`,
     /// then the forms the caller `accepted`.
     pub fn invalid_value(
-        problem: impl fmt::Display,
+        problem: Fail,
         value: &str,
-        accepted: &[&str],
+        accepted: &[Accepted],
     ) -> Self {
-        let message = format!("{problem} — {}", accepted.join("; "));
-        Self::invalid_named(message, value, accepted)
+        let named: Vec<_> = accepted.iter().map(|a| a.words()).collect();
+        let said = Fail::Accepts(problem.into(), accepted.to_vec());
+        Self::invalid_named(said, value, &named)
     }
 
-    /// An `invalid_value` error whose `message` is whole: it names the
+    /// An `invalid_value` error whose message is whole: it names the
     /// forms it `accepted` in its own words, or they are a grammar that
     /// only the JSON lists.
     pub fn invalid_named(
-        message: impl Into<String>,
+        said: impl Into<Msg>,
         value: &str,
         accepted: &[&str],
     ) -> Self {
         let accepted = accepted.iter().map(|s| (*s).to_owned()).collect();
-        Self::new(Code::InvalidValue, message)
+        Self::new(Code::InvalidValue, said)
             .with_field("value", Field::Str(value.to_owned()))
             .with_field("accepted", Field::Strs(accepted))
     }
 
-    /// An error with `code` and the human `message`, which has no `lsty:`
-    /// prefix and no newline.
-    pub fn new(code: Code, message: impl Into<String>) -> Self {
+    /// An error with `code` that says `said`.
+    pub fn new(code: Code, said: impl Into<Msg>) -> Self {
+        let said = said.into();
         Self(Box::new(Inner {
             code,
-            message: message.into(),
-            said: None,
+            message: lossy(&said.cli()),
+            said,
             hinted: None,
             multiline: false,
             about: None,
@@ -378,16 +389,9 @@ impl Error {
         }))
     }
 
-    /// An error whose message names tasks.
-    pub fn named(code: Code, said: Msg) -> Self {
-        let mut err = Self::new(code, lossy(&said.cli()));
-        err.0.said = Some(said);
-        err
-    }
-
-    /// The message as data, when it names tasks.
-    pub fn said(&self) -> Option<&Msg> {
-        self.0.said.as_ref()
+    /// The message as data.
+    pub fn said(&self) -> &Msg {
+        &self.0.said
     }
 
     /// Sets the hint printed after the message. An empty hint is no hint.
@@ -465,7 +469,7 @@ impl Error {
     /// The tasks the message and the hint name, to change.
     pub(crate) fn names_mut(&mut self) -> impl Iterator<Item = &mut Name> {
         let Inner { said, hinted, .. } = &mut *self.0;
-        said.iter_mut().chain(hinted).flat_map(Msg::names_mut)
+        std::iter::once(said).chain(hinted).flat_map(Msg::names_mut)
     }
 
     /// The task the error is about, if any.
@@ -521,8 +525,8 @@ impl std::error::Error for Error {
 
 /// An `io` error for `op` on `path`, worded
 /// `open /x/todo.txt: no such file or directory`.
-pub fn io(op: &str, path: &Path, err: io::Error) -> Error {
-    with_source(format!("{op} {}: {}", lossy_path(path), io_text(&err)), err)
+pub fn io(op: Op, path: &Path, err: io::Error) -> Error {
+    with_source(Fail::Io(op, path.to_owned(), None, (&err).into()), err)
 }
 
 /// An `io` error with two layers, worded
@@ -530,58 +534,31 @@ pub fn io(op: &str, path: &Path, err: io::Error) -> Error {
 /// `op path` that failed, and the system call `inner_op inner_path` under
 /// it.
 pub(crate) fn io_at(
-    op: &str,
-    path: &Path,
-    inner_op: &str,
-    inner_path: &Path,
+    (op, path): (Op, &Path),
+    (inner_op, inner_path): (Op, &Path),
     err: io::Error,
 ) -> Error {
-    let message = format!(
-        "{op} {}: {inner_op} {}: {}",
-        lossy_path(path),
-        lossy_path(inner_path),
-        io_text(&err)
-    );
-    with_source(message, err)
+    let under = Some((inner_op, inner_path.to_owned()));
+    with_source(Fail::Io(op, path.to_owned(), under, (&err).into()), err)
 }
 
 /// An `io` error for a failed rename of `from` to `to`, worded
 /// `rename a: rename a b: file exists`.
 pub(crate) fn io_rename(from: &Path, to: &Path, err: io::Error) -> Error {
-    let message = format!(
-        "rename {0}: rename {0} {1}: {2}",
-        lossy_path(from),
-        lossy_path(to),
-        io_text(&err)
-    );
-    with_source(message, err)
+    let failed = Fail::Rename(from.to_owned(), to.to_owned(), (&err).into());
+    with_source(failed, err)
 }
 
-fn with_source(message: String, err: io::Error) -> Error {
-    let mut e = Error::new(Code::Io, message);
+fn with_source(failed: Fail, err: io::Error) -> Error {
+    let mut e = Error::new(Code::Io, failed);
     e.0.source = Some(err);
     e
 }
 
 impl From<io::Error> for Error {
     fn from(err: io::Error) -> Self {
-        with_source(io_text(&err), err)
+        with_source(Fail::of(&err), err)
     }
-}
-
-/// The text of an I/O error without Rust's ` (os error N)` suffix
-/// and with a lower-case first letter.
-#[must_use]
-pub fn io_text(err: &io::Error) -> String {
-    let full = err.to_string();
-    let text = err
-        .raw_os_error()
-        .and_then(|n| full.strip_suffix(&format!(" (os error {n})")))
-        .unwrap_or(&full);
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map_or_default(|first| first.to_lowercase().chain(chars).collect())
 }
 
 #[cfg(test)]
@@ -642,13 +619,8 @@ mod tests {
     #[test]
     fn two_layer_io_errors() {
         let err = io::Error::from(Errno::ACCESS);
-        let at = io_at(
-            "read",
-            Path::new("/x/t.txt"),
-            "open",
-            Path::new("/x/t.txt"),
-            err,
-        );
+        let t = Path::new("/x/t.txt");
+        let at = io_at((Op::Read, t), (Op::Open, t), err);
         assert_eq!(
             at.message(),
             "read /x/t.txt: open /x/t.txt: permission denied"
@@ -669,12 +641,15 @@ mod tests {
         assert_eq!(err.code(), Code::Io);
         assert_eq!(err.exit(), 1);
         assert_eq!(err.message(), "disk on fire");
+        // A failure of lsty's own that an `io::Error` carries stays typed.
+        let err = Error::from(io::Error::other(Fail::LockThread));
+        assert_eq!(err.said().clauses(), [Clause::Fail(Fail::LockThread)]);
     }
 
     #[test]
     fn io_error_names_the_operation_and_the_path() {
         let err = io(
-            "open",
+            Op::Open,
             Path::new("/x/todo.txt"),
             io::Error::from(Errno::NOENT),
         );
@@ -692,8 +667,9 @@ mod tests {
             source: Source::Todo,
             id: Some("k3f9".to_owned()),
         };
-        let err = Error::new(Code::Claimed, "5 is claimed by agent2")
-            .with_hint("use --takeover")
+        let said = Fail::of(&io::Error::other("5 is claimed by agent2"));
+        let err = Error::new(Code::Claimed, said)
+            .with_hint(Words::Takeover)
             .with_task(task.clone())
             .with_field("started", Field::Str("2026-09-29T0900Z".to_owned()))
             .with_field("owner", Field::Str("agent2".to_owned()));
@@ -706,7 +682,10 @@ mod tests {
 
     #[test]
     fn an_empty_hint_is_no_hint() {
-        let err = Error::new(Code::Io, "x").with_hint("first").with_hint("");
+        let first = Hint::KeptIn("first".to_owned());
+        let err = Error::new(Code::Io, Refusal::NoFreeId)
+            .with_hint(first)
+            .with_hint(Msg::default());
         assert_eq!(err.hint(), None);
     }
 

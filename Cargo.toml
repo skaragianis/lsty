@@ -15,7 +15,7 @@ lsty-core = { path = "crates/lsty-core", version = "0.12.0" }
 lsty-scripttest = { path = "crates/lsty-scripttest" }
 lsty-tui = { path = "crates/lsty-tui", version = "0.12.0" }
 
-getrandom = "0.4"
+getrandom = { version = "0.4", features = ["std"] }
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 libtest-mimic = "0.8"
 notify = { version = "8", default-features = false, features = [

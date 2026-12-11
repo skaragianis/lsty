@@ -4,7 +4,7 @@ use super::{
     test_util::{folder, parts, said},
 };
 use crate::{
-    errs::{Code, Field, Result, Source},
+    errs::{self, Code, Field, Result, Source},
     list::{State, Task},
 };
 
@@ -496,7 +496,7 @@ fn check(case: &Case) -> Outcome {
 /// report, the count, when they had any.
 fn counts_as_one_report(mut out: Outcome, name: &str) {
     let had = !out.reports().is_empty();
-    out.count("2 tasks changed".to_owned());
+    out.count(errs::Count::Tasks(2, errs::Tasks::Changed(true)));
     let want: &[usize] = if had { &[0] } else { &[] };
     assert_eq!(out.reports(), want, "{name}: reports");
 }

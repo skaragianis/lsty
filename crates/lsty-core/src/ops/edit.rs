@@ -14,7 +14,7 @@ use super::{
     tx::{Picked, Tx, closed, run_hint},
 };
 use crate::{
-    errs::{Code, Error, Name, Result, Source},
+    errs::{After, Code, Error, Fixed, Msg, Name, Of, Result, Source, Verb},
     lineid::follow,
     list::{Snapshot, TaskId},
     todotxt::{BREAKS, Line, trim},
@@ -39,9 +39,9 @@ impl EditPlan {
         &self.raw
     }
 
-    /// How messages name the task.
-    pub fn handle(&self) -> &str {
-        &self.name.typed
+    /// What is said when the editor leaves the task as it was.
+    pub fn unchanged(&self) -> Msg {
+        self.name.clone().of(Of::Fixed(Fixed::Unchanged))
     }
 
     /// Whether `data`, what the editor left, is the line as it was picked:
@@ -71,7 +71,7 @@ pub fn prepare_edit(
     if task.source() == Source::Done {
         let name = snap.name(task, handle);
         let typed = name.clone().typed(target.reference());
-        let hint = run_hint("reopen", [typed.alone()], " first");
+        let hint = run_hint(Verb::Reopen, [typed.alone()], After::First);
         return Err(closed(snap, task, name, hint));
     }
     check_task_claim(snap, actor, task, &handle, opts)?;
@@ -162,8 +162,8 @@ fn followed(tx: &mut Tx, plan: &EditPlan) -> Result<TaskId> {
 }
 
 fn conflict(plan: &EditPlan) -> Error {
-    let said = plan.name.clone().then(" changed while it was being edited");
-    Error::named(Code::EditConflict, said)
+    let said = plan.name.clone().of(Of::Fixed(Fixed::EditedMeanwhile));
+    Error::new(Code::EditConflict, said)
 }
 
 fn edit_task(
@@ -175,11 +175,11 @@ fn edit_task(
     let old = tx.line_of(id)?.clone();
     let name = tx.name(id);
     if raw == old.raw() {
-        tx.say(name.then(" unchanged"));
+        tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
     let raw = tx.set_edited_on(env, id, raw, Path::Typed)?;
-    tx.did(name.clone().then(" ").then(&raw));
+    tx.did(name.clone().of(Of::Line(raw.clone())));
     tx.say_repeats(&name, &old, &raw);
     Ok(())
 }

@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     config::{Table, Warning, parse_table},
-    errs::quote,
+    errs::{Fail, Invalid, Tui},
     fsio,
 };
 
@@ -113,8 +113,8 @@ pub fn load(
     let mut warnings = Vec::new();
     let mut user = user_file(name);
     if builtin(name).is_none() && user.is_none() {
-        let message = format!("theme: no theme {}", quote(name));
-        warnings.push(Warning::config(message));
+        let why = Tui::NoTheme(name.into());
+        warnings.push(Warning::config(Fail::at("theme", why)));
         name = DEFAULT_NAME;
         user = user_file(name);
     }
@@ -158,7 +158,7 @@ fn read_user(
         }
         Ok(None) => base.clone(),
         Err(e) => {
-            warnings.push(Warning::new(source, e.message().to_owned()));
+            warnings.push(Warning::new(source, e.said().clone()));
             base.clone()
         }
     }
@@ -173,7 +173,7 @@ pub(super) fn parse(
 ) -> (Theme, Vec<Warning>) {
     match parse_table(data) {
         Ok(table) => Reader::new(source, table.get_ref()).apply_all(base),
-        Err(message) => (base.clone(), vec![Warning::new(source, message)]),
+        Err(why) => (base.clone(), vec![Warning::new(source, why)]),
     }
 }
 
@@ -202,8 +202,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn warn(&self, message: String) -> Warning {
-        Warning::new(self.source, message)
+    fn warn(&self, why: impl Into<Fail>) -> Warning {
+        Warning::new(self.source, why.into())
     }
 
     fn apply_all(&self, base: &Theme) -> (Theme, Vec<Warning>) {
@@ -243,8 +243,7 @@ impl<'a> Reader<'a> {
         for &(name, value) in entries {
             let named = format!("{prefix}{name}");
             let Some(slot) = Slot::parse(name) else {
-                let message = format!("unknown slot {}", quote(&named));
-                warnings.push(self.warn(message));
+                warnings.push(self.warn(Invalid::UnknownSlot(named)));
                 continue;
             };
             if let Some(style) = self.style(&named, value, warnings) {
@@ -265,8 +264,8 @@ impl<'a> Reader<'a> {
         if let Some(colour) = self.colour_of(value) {
             return Some(Style::fg(colour));
         }
-        let shown = quote(value_text(value));
-        warnings.push(self.warn(format!("{name}: bad colour {shown}")));
+        let bad = Invalid::BadColour(value_text(value));
+        warnings.push(self.warn(Fail::at(name, bad)));
         None
     }
 
@@ -280,21 +279,21 @@ impl<'a> Reader<'a> {
         let mut style = Style::default();
         let mut failed = false;
         for (key, value) in in_file_order(table) {
-            let message = match self.set_key(&mut style, key, value) {
+            let why = match self.set_key(&mut style, key, value) {
                 Ok(()) => continue,
                 Err(Problem::Unknown) => {
-                    format!("{name}: unknown key {}", quote(key))
+                    Invalid::UnknownKey(key.into()).into()
                 }
                 Err(Problem::Flag) => {
                     failed = true;
-                    format!("{name}: {key}: expected bool")
+                    Fail::at(key, Invalid::ExpectedBool)
                 }
                 Err(Problem::Colour) => {
                     failed = true;
-                    format!("{name}: bad colour {}", quote(value_text(value)))
+                    Invalid::BadColour(value_text(value)).into()
                 }
             };
-            warnings.push(self.warn(message));
+            warnings.push(self.warn(Fail::at(name, why)));
         }
         (!failed).then_some(style)
     }

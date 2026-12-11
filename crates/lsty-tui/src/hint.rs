@@ -1,9 +1,10 @@
 //! What follows the message of a refusal on the status line.
 
 use lsty_cli::Places;
-use lsty_core::{config::Hidden, errs};
-
-use crate::sidebar::TOGGLES;
+use lsty_core::{
+    config::Hidden,
+    errs::{self, Clause, Screen, Shown},
+};
 
 /// What follows a refusal on the status line: the hint of the core, or for
 /// a twin the lines it is on, named once the list they were read from
@@ -53,7 +54,7 @@ impl Hint {
         }
     }
 
-    /// What follows the message, a hint worded by `said`. `:id` takes a
+    /// What follows the message, a hint placed by `said`. `:id` takes a
     /// twin by its row in `places`, else by its line of the done file. A
     /// twin of todo.txt no row shows is first brought into view: by the
     /// switch `hiding` names for it, else by clearing the filter.
@@ -61,16 +62,17 @@ impl Hint {
         &self,
         places: &Places,
         hiding: impl Fn(&errs::At) -> Option<Hidden>,
-        said: impl Fn(&errs::Msg) -> String,
-    ) -> String {
+        said: impl Fn(&errs::Msg) -> errs::Msg,
+    ) -> errs::Msg {
         let lines = match self {
             Self::Said(hint) => {
-                let said = said(hint);
-                return if said.is_empty() {
-                    said
-                } else {
-                    format!(" — {said}")
-                };
+                let mut said = said(hint);
+                if let Some(first) = said.clauses_mut().first_mut()
+                    && let Clause::Hint(hint) = first
+                {
+                    *first = Clause::Tail(hint.clone());
+                }
+                return said;
             }
             Self::Twin(lines) => lines,
         };
@@ -78,21 +80,11 @@ impl Hint {
         let done = || {
             let at =
                 lines.iter().find(|at| at.source == errs::Source::Done)?;
-            Some(at.source.numbered(at.nr))
+            Some(Shown::Done(at.nr))
         };
-        if let Some(at) = row.map(usize::to_string).or_else(done) {
-            return format!(" — :id {at} gives one a new id");
+        if let Some(at) = row.map(|&row| Shown::Row(row)).or_else(done) {
+            return Clause::Screen(Screen::NewId(at)).into();
         }
-        let switch = lines.first().and_then(hiding).and_then(|what| {
-            TOGGLES
-                .iter()
-                .find(|(w, _)| *w == what)
-                .map(|(_, name)| name)
-        });
-        let step = switch.map_or_else(
-            || "gc".to_owned(),
-            |name| format!("the {name} switch in [5] Filters"),
-        );
-        format!(", none shown — {step} shows them")
+        Clause::Screen(Screen::Hidden(lines.first().and_then(hiding))).into()
     }
 }

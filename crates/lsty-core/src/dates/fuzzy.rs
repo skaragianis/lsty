@@ -1,18 +1,19 @@
 use jiff::civil::Weekday;
 
 use super::date::Date;
-use crate::{errs::Error, todotxt::RecUnit};
+use crate::{
+    errs::{Accepted, Error, Invalid},
+    todotxt::RecUnit,
+};
 
 const MAX_OFFSET_DIGITS: usize = 4;
 
-pub(crate) const ACCEPTED: [&str; 4] = [
-    "today, tomorrow (tom), yesterday",
-    "a weekday: monday … sunday, mon … sun",
-    "an offset: 3d, +2w, -1m, 1y, 5b",
-    "a date: YYYY-MM-DD",
+pub(crate) const ACCEPTED: [Accepted; 4] = [
+    Accepted::DayWords,
+    Accepted::Weekday,
+    Accepted::Offset,
+    Accepted::Date,
 ];
-
-pub(crate) const NOT_A_DATE: &str = "not a date: ";
 
 /// A fuzzy date that has been read but not yet placed on the calendar.
 ///
@@ -69,7 +70,11 @@ pub(crate) fn resolve(
 }
 
 fn invalid(input: &str) -> Error {
-    Error::invalid_value(format!("{NOT_A_DATE}{input}"), input, &ACCEPTED)
+    Error::invalid_value(
+        Invalid::NotADate(input.into()).into(),
+        input,
+        &ACCEPTED,
+    )
 }
 
 fn keyword(word: &str) -> Option<i32> {

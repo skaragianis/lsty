@@ -3,7 +3,7 @@
 use std::os::unix::ffi::OsStrExt as _;
 
 use lsty_core::{
-    errs::Result,
+    errs::{Result, Usage},
     links::linked_files,
     list::{Snapshot, SortField, Task},
     ops::{self, NextParams, Survey},
@@ -32,7 +32,7 @@ pub(crate) fn next(call: &Call<'_>) -> Result<Output> {
         return start(call, &params);
     }
     if call.has(Opt::PrintId) {
-        return Err(usage("--print-id needs --start"));
+        return Err(usage(Usage::PrintIdNeedsStart));
     }
     let reading = ops::next_read(&call.ops, &params)?;
     let snap = &reading.snapshot;

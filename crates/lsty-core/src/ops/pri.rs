@@ -12,7 +12,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Field, Name, Result},
+    errs::{Code, Error, Field, Fixed, Invalid, Name, Of, Result},
     list::{State, TaskId},
     todotxt::{Line, Priority},
 };
@@ -78,14 +78,13 @@ fn edit_priority(
 /// letter from `A` to `Z`.
 pub fn parse_letter(text: &str) -> Result<Priority> {
     Priority::parse(text).ok_or_else(|| {
-        let message = format!("priority {text} is not a letter from A to Z");
-        Error::invalid_named(message, text, &["A-Z"])
+        Error::invalid_named(Invalid::NotALetter(text.into()), text, &["A-Z"])
             .with_field("field", Field::Str("priority".to_owned()))
     })
 }
 
 fn conflicting(name: Name) -> Error {
-    Error::named(Code::Usage, name.then(" is given two different priorities"))
+    Error::new(Code::Usage, name.of(Of::Fixed(Fixed::TwoPriorities)))
 }
 
 /// The task's line as read; a done task is refused.
@@ -107,13 +106,13 @@ fn put_priority(
     let (cur, raw) = (line.priority(), line.shared());
     let name = tx.name(id);
     let (text, said) = match (cur, want) {
-        (None, None) => (None, " has no priority".to_owned()),
+        (None, None) => (None, Of::Fixed(Fixed::NoPriority)),
         (Some(cur), Some(want)) if cur == want => {
-            (None, format!(" already has priority ({want})"))
+            (None, Of::HasPriority(want))
         }
         (None, Some(want)) => (
             Some([format!("({want}) ").as_bytes(), &raw].concat()),
-            format!(" prioritized ({want})"),
+            Of::Prioritized(want),
         ),
         (Some(cur), Some(want)) => (
             Some(
@@ -123,17 +122,17 @@ fn put_priority(
                 ]
                 .concat(),
             ),
-            format!(" re-prioritized from ({cur}) to ({want})"),
+            Of::Reprioritized(cur, want),
         ),
         (Some(_), None) => (
             Some(raw.get(4..).unwrap_or_default().to_vec()),
-            " deprioritized".to_owned(),
+            Of::Fixed(Fixed::Deprioritized),
         ),
     };
     let changed = text.is_some();
     if let Some(text) = text {
         tx.set(id, text, Path::Action);
     }
-    tx.report(changed, name.then(said));
+    tx.report(changed, name.of(said));
     Ok(())
 }

@@ -1,7 +1,8 @@
 use std::{collections::BTreeMap, fs};
 
 use lsty_core::{
-    config::{Config, Hidden},
+    config::{Config, Hidden, Warning},
+    errs::SetIn,
     keys::{Action, Mode},
     theme::{self, Profile, Slot},
 };
@@ -47,8 +48,9 @@ fn hint_warnings() {
     ];
     for (hints, want) in rows {
         let got = warnings(&hints);
-        assert!(got.iter().all(|w| w.source == "config.toml"));
-        let got: Vec<&str> = got.iter().map(|w| w.message.as_str()).collect();
+        let toml = SetIn::File("config.toml".into());
+        assert!(got.iter().all(|w| w.source == toml));
+        let got: Vec<String> = got.iter().map(Warning::message).collect();
         assert_eq!(got, want);
     }
 }

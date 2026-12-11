@@ -10,7 +10,7 @@ use std::{
 };
 
 use crate::{
-    errs::{Code, Error, Result, lossy},
+    errs::{Access, Code, Error, Fail, Result, Sys, lossy},
     links::split_words,
 };
 
@@ -33,14 +33,12 @@ const WRITE_LIMIT: Duration = Duration::from_millis(500);
 /// One direction of the clipboard: how its failures are worded and the
 /// programs tried when no command is set, in order.
 struct Way {
-    verb: &'static str,
-    noun: &'static str,
+    access: Access,
     known: &'static [(&'static str, &'static [&'static str])],
 }
 
 const READ: Way = Way {
-    verb: "read",
-    noun: "reader",
+    access: Access::Read,
     known: &[
         ("wl-paste", &["--no-newline"]),
         ("xclip", &["-selection", "clipboard", "-o"]),
@@ -49,8 +47,7 @@ const READ: Way = Way {
 };
 
 const WRITE: Way = Way {
-    verb: "write",
-    noun: "writer",
+    access: Access::Write,
     known: &[
         ("pbcopy", &[]),
         ("wl-copy", &[]),
@@ -111,7 +108,7 @@ pub trait Runner {
 /// Looks for a program by name, as the shell does.
 ///
 /// An error is why the program may not be run.
-type Finder<'a> = dyn Fn(&OsStr) -> Result<PathBuf, String> + 'a;
+type Finder<'a> = dyn Fn(&OsStr) -> Result<PathBuf, Fail> + 'a;
 
 /// The programs for `way`: the one `command` names, or else every
 /// known one that `find` finds, in order. A program that cannot be run
@@ -121,10 +118,10 @@ fn choose(
     command: &str,
     way: &Way,
     find: &Finder<'_>,
-) -> Vec<Result<Program, String>> {
+) -> Vec<Result<Program, Fail>> {
     let words = split_words(OsStr::new(command));
     if let Some((first, rest)) = words.split_first() {
-        let found = find(first).map_err(|why| failure(way, first, &why));
+        let found = find(first).map_err(|why| failure(way, first, why));
         return vec![found.map(|file| Program {
             file,
             name: first.clone(),
@@ -143,27 +140,26 @@ fn choose(
         })
         .collect();
     if found.is_empty() {
-        vec![Err(format!("no clipboard {} found", way.noun))]
+        vec![Err(Sys::NoClipboard(way.access).into())]
     } else {
         found
     }
 }
 
 /// The message of a run of `name` for `way` that failed with `why`.
-fn failure(way: &Way, name: &OsStr, why: &dyn std::fmt::Display) -> String {
-    let (verb, name) = (way.verb, lossy(name.as_bytes()));
-    format!("{verb} the clipboard with {name}: run {name}: {why}")
+fn failure(way: &Way, name: &OsStr, why: Fail) -> Fail {
+    Sys::Clipboard(way.access, lossy(name.as_bytes()), why.into()).into()
 }
 
 /// A clipboard read and written by running programs.
 #[derive(Debug)]
 pub struct Clipboard<R> {
     /// Tried in order until one reads.
-    readers: Vec<Result<Program, String>>,
+    readers: Vec<Result<Program, Fail>>,
     /// Tried in order until one writes.
-    writers: Vec<Result<Program, String>>,
+    writers: Vec<Result<Program, Fail>>,
     /// Written after the writers, whether they did or not.
-    mirror: Option<Result<Program, String>>,
+    mirror: Option<Result<Program, Fail>>,
     /// A failed writer is an error: `copy_command` named it.
     loud: bool,
     runner: R,
@@ -209,7 +205,7 @@ impl<R: Runner> Clipboard<R> {
     /// `text` to write: what it printed, else the first error.
     fn run(
         &self,
-        programs: &[Result<Program, String>],
+        programs: &[Result<Program, Fail>],
         text: Option<&[u8]>,
     ) -> Result<Vec<u8>> {
         let (way, limit) = match text {
@@ -221,7 +217,8 @@ impl<R: Runner> Clipboard<R> {
                 .as_ref()
                 .map_err(|why| Error::new(Code::Io, why.clone()))?;
             self.runner.run(program, text, limit).map_err(|e| {
-                Error::new(Code::Io, failure(way, &program.name, &e))
+                let why = Fail::of(&e);
+                Error::new(Code::Io, failure(way, &program.name, why))
             })
         });
         let first = tries.next().unwrap_or_else(|| Ok(Vec::new()));

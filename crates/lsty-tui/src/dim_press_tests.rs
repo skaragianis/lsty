@@ -449,11 +449,11 @@ fn walk(place: &Place, action: Action) -> Option<(bool, bool, bool)> {
         (*model.deps.keys.keys(model.key_mode(), action).first()?).to_owned();
     let size = (place.1, 24);
     let is_dim = dim(model.answers()(action));
-    model.message.put(None);
+    model.message.put(Vec::new(), false);
     let before = seen(dir.path(), &model, size, opened.get());
     let cmds = keys(&mut model, &key);
     let said = model.message.text().is_some();
-    model.message.put(None);
+    model.message.put(Vec::new(), false);
     let after = seen(dir.path(), &model, size, opened.get());
     let ran = cmds.iter().any(|cmd| {
         !matches!(

@@ -195,7 +195,7 @@ impl Painter {
     pub(crate) fn warning_line(&self, warning: &Warning) -> Vec<u8> {
         let mut line = self.paint(Slot::Warning, b"lsty: warning:");
         line.push(b' ');
-        let text = format!("{}: {}", warning.source, warning.message);
+        let text = format!("{}: {}", warning.source, warning.message());
         self.paint_into(&mut line, Slot::Text, text.as_bytes());
         line
     }

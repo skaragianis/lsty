@@ -2,7 +2,7 @@
 
 use lsty_core::{
     config::{self, Config, Value},
-    errs::{Error, Result},
+    errs::{Clause, Error, Fail, Failed, Invalid, Result, Screen, Tui},
 };
 
 use crate::{
@@ -16,11 +16,9 @@ use crate::{
 };
 
 /// The refusal of a change, naming its first problem.
-fn first_problem(problems: &[String]) -> Error {
-    invalid(
-        "set",
-        problems.first().map_or("not accepted", String::as_str),
-    )
+fn first_problem(problems: Vec<Fail>) -> Error {
+    let first = problems.into_iter().next();
+    invalid("set", first.unwrap_or_else(|| Tui::NotAccepted.into()))
 }
 
 /// What `cfg` is once the word `f` has changed it, or the text of a
@@ -28,23 +26,23 @@ fn first_problem(problems: &[String]) -> Error {
 fn apply(cfg: &Config, f: &Form) -> Result<(Config, Option<String>)> {
     let Some(kind) = form::kind_of(&f.name) else {
         if config::is_option(&f.name) {
-            let text = format!("{} cannot be set at run time", f.name);
-            return Err(invalid("set", &text));
+            let failed = Tui::NotAtRunTime(f.name.clone()).into();
+            return Err(invalid("set", failed));
         }
         let problems = config::set(cfg, &f.name, &Value::Other)
             .err()
             .unwrap_or_default();
-        return Err(first_problem(&problems));
+        return Err(first_problem(problems));
     };
     if f.op == Op::Query {
         return Ok((cfg.clone(), Some(value_text(cfg, &f.name))));
     }
     changed(cfg, f, kind)
         .map(|next| (next, None))
-        .map_err(|problems| first_problem(&problems))
+        .map_err(first_problem)
 }
 
-type Changed = Result<Config, Vec<String>>;
+type Changed = Result<Config, Vec<Fail>>;
 
 fn changed(cfg: &Config, f: &Form, kind: Kind) -> Changed {
     match kind {
@@ -76,7 +74,7 @@ fn change_flag(cfg: &Config, f: &Form) -> Changed {
 /// A flag given a value: the option decides whether it takes it.
 fn flag_value(cfg: &Config, f: &Form) -> Changed {
     if f.name == "nu" || f.name == "rnu" {
-        return Err(vec![format!("{}: expected bool", f.name)]);
+        return Err(vec![Fail::at(&f.name, Invalid::ExpectedBool)]);
     }
     config::set(cfg, &f.name, &Value::Str(f.value.clone()))
 }
@@ -84,9 +82,11 @@ fn flag_value(cfg: &Config, f: &Form) -> Changed {
 fn change_value(cfg: &Config, f: &Form, number: bool) -> Changed {
     match f.op {
         Op::Assign => config::set(cfg, &f.name, &typed(number, &f.value)),
-        Op::Add | Op::Remove => Err(vec![format!("{} is not a list", f.name)]),
+        Op::Add | Op::Remove => {
+            Err(vec![Tui::NotAList(f.name.clone()).into()])
+        }
         Op::On | Op::Off | Op::Query => {
-            Err(vec![format!("{} takes a value", f.name)])
+            Err(vec![Tui::TakesAValue(f.name.clone()).into()])
         }
     }
 }
@@ -112,7 +112,7 @@ fn change_list(cfg: &Config, f: &Form) -> Changed {
         Op::Add => now().chain(given).collect(),
         Op::Remove => now().filter(|value| !given.contains(value)).collect(),
         Op::On | Op::Off | Op::Query => {
-            return Err(vec![format!("{} takes a list", f.name)]);
+            return Err(vec![Tui::TakesAList(f.name.clone()).into()]);
         }
     };
     config::set(cfg, &f.name, &Value::List(values))
@@ -128,7 +128,7 @@ impl Model {
         write: bool,
     ) -> Result<()> {
         if words.is_empty() {
-            return Err(usage(":set needs an option"));
+            return Err(usage(Tui::SetNeedsOption));
         }
         let forms: Vec<Form> = words.iter().map(|w| form::parse(w)).collect();
         self.deps.config.sort = self.sort;
@@ -148,15 +148,17 @@ impl Model {
             .filter(|_| picks)
             .and_then(|name| self.filter_missing(name));
         if let Some(why) = missing {
-            return Err(invalid("set", &why));
+            return Err(invalid("set", why));
         }
         self.sync_shown(&forms);
         self.adopt_config(cfg);
         if picks {
             self.show_start_filter();
         }
-        self.message
-            .put(Some(shown.join("; ")).filter(|m| !m.is_empty()));
+        let shown = shown
+            .into_iter()
+            .map(|t| Clause::Screen(Screen::Value(t)).into());
+        self.message.put(shown.collect(), false);
         if write {
             self.write_set(words, &forms);
         }
@@ -183,13 +185,16 @@ impl Model {
         }
         let words = words.join(" ");
         match self.save_config(&edits) {
-            None => self.message.say(format!("{words} for this session")),
+            None => self.message.say(Clause::Screen(Screen::Set(words, None))),
             Some(Ok(path)) => {
-                self.message.say(format!("{words} saved to {path}"));
+                let path = Some(path);
+                self.message.say(Clause::Screen(Screen::Set(words, path)));
             }
             Some(Err(why)) => {
                 let keys: Vec<_> = edits.iter().map(|e| e.key).collect();
-                self.alert(format!("can't save {}: {why}", keys.join(",")));
+                let failed = Failed::Save(keys.join(","));
+                let failed = Screen::Failed(failed, why);
+                self.alert(Clause::Screen(failed));
             }
         }
     }

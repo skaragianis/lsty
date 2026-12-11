@@ -17,14 +17,9 @@ mod snapshot;
 mod sort;
 
 pub use counts::Count;
-/// The words a refusal of a task no line holds starts with.
-#[cfg(any(test, feature = "fuzzing"))]
-pub const NO_TASK: &str = ids::NO_TASK;
 #[cfg(test)]
 pub(crate) use cycle::{ENTERED, REACHED};
 pub(crate) use cycle::{Links, Loops, Walk};
-#[cfg(not(any(test, feature = "fuzzing")))]
-pub(crate) use ids::NO_TASK;
 pub(crate) use ids::{ambiguous, expect_arg, no_task, twin_error};
 pub use load::load;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};

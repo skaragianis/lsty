@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use lsty_cli::place_name;
 use lsty_core::{
     dates::Date,
-    errs::{Source, lossy},
+    errs::{Notice, Source, lossy},
     links::{self, Link},
     list::{State, Task},
     theme::{Parts, Slot, Today, claim_slot, due_slot, state_slot},
@@ -371,11 +371,12 @@ impl Model {
             out.push(Field::words("blocked by", words));
         }
         for id in self.snap.dangling(task) {
-            let id = lossy(id);
-            out.push(Field::warning(format!("missing prerequisite {id}")));
+            let said =
+                format!("{} {}", Notice::NoPrerequisite.words(), lossy(id));
+            out.push(Field::warning(said));
         }
         if task.cycle() {
-            out.push(Field::warning("dependency cycle"));
+            out.push(Field::warning(Notice::Cycle.words()));
         }
         out
     }

@@ -12,7 +12,7 @@ use super::{
     tx::{Picked, Tx, gone},
 };
 use crate::{
-    errs::{Result, Source},
+    errs::{Of, Result, Source, Waits},
     list::{Snapshot, Task, TaskId, Walk},
     todotxt::{Id, Line, anchored},
 };
@@ -323,9 +323,9 @@ fn add_deps(
         let (name, prereq) = (tx.name(task), tx.name(pre));
         if let Some(waiting) = with_dep(tx, task, &line, id)? {
             line = waiting;
-            tx.did(name.then(" now waits for ").and(prereq));
+            tx.did(name.of(Of::Waits(Waits::Now, vec![prereq])));
         } else {
-            tx.say(name.then(" already waits for ").and(prereq));
+            tx.say(name.of(Of::Waits(Waits::Already, vec![prereq])));
         }
     }
     tx.set(task, line.raw(), Path::Action);
@@ -400,9 +400,9 @@ fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
         })?;
         line = next;
         if removed == 0 {
-            tx.say(name.then(" does not wait for ").and(prereq));
+            tx.say(name.of(Of::Waits(Waits::DoesNot, vec![prereq])));
         } else {
-            tx.did(name.then(" no longer waits for ").and(prereq));
+            tx.did(name.of(Of::Waits(Waits::NoLonger, vec![prereq])));
         }
     }
     tx.set(task, line.raw(), Path::Action);

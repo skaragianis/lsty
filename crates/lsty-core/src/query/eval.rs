@@ -7,6 +7,7 @@ use super::model::{
 };
 use crate::{
     dates::{Date, Fuzzy},
+    errs::Fail,
     list::{Snapshot, State, Task},
     todotxt::{Kind, Line, is_single_valued, name_has_prefix},
 };
@@ -19,8 +20,8 @@ struct Subject<'a> {
 }
 
 /// `names` without repeats, in order.
-fn distinct(names: Vec<String>) -> Vec<String> {
-    let mut kept: Vec<String> = Vec::new();
+fn distinct(names: Vec<Fail>) -> Vec<Fail> {
+    let mut kept: Vec<Fail> = Vec::new();
     for name in names {
         if !kept.contains(&name) {
             kept.push(name);
@@ -45,7 +46,7 @@ impl Query {
 
     /// Warnings about words of the filter that read as text but look
     /// like operators.
-    pub fn warnings(&self) -> &[String] {
+    pub fn warnings(&self) -> &[Fail] {
         &self.warnings
     }
 

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use lsty_core::{
     config::{Config, Warning},
-    errs::quote,
+    errs::{Clause, Fail, Notice, Screen, Tui},
     keys::Action,
     query::{DOING_FILTER, Query, write_name},
     todotxt::Kind,
@@ -72,9 +72,10 @@ pub(crate) fn catalog(config: &Config) -> (Vec<Entry>, Vec<Warning>) {
         let filter = match Filter::parse(text) {
             Ok(filter) => filter,
             Err(e) => {
-                let why = messages::hinted(&e);
-                let why = format!("filters: {}: {why}", quote(name));
-                warnings.push(Warning::config(why));
+                let mut said = messages::hinted(&e);
+                let filter = Clause::Screen(Screen::Filter(name.into()));
+                said.clauses_mut().insert(0, filter);
+                warnings.push(Warning::config(said));
                 continue;
             }
         };
@@ -197,9 +198,9 @@ impl Model {
     }
 
     /// Why no filter is called `name`, when none is.
-    pub(crate) fn filter_missing(&self, name: &str) -> Option<String> {
+    pub(crate) fn filter_missing(&self, name: &str) -> Option<Fail> {
         let missing = named(&self.catalog, name.as_bytes()).is_none();
-        missing.then(|| format!("start_filter: no filter {}", quote(name)))
+        missing.then(|| Tui::NoFilter(name.into()).into())
     }
 
     /// `:set start_filter`: the filter it names is written into the
@@ -259,7 +260,7 @@ impl Model {
         }
         self.set_filter(Filter::default());
         self.refresh();
-        self.message.say(messages::FILTERS_CLEARED.to_owned());
+        self.message.say(messages::notice(Notice::FiltersCleared));
     }
 
     /// What `*` would set the filter text to: the cursor task's projects

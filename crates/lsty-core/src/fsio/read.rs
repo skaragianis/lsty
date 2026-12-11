@@ -6,7 +6,10 @@ use std::{
 
 use rustix::fs::{Mode, fstat};
 
-use crate::{errs, errs::io_at};
+use crate::{
+    errs,
+    errs::{Op, io_at},
+};
 
 /// The whole file named `path`, which is opened from `cwd` when it is
 /// relative, or `None` when it does not exist. A failure is worded with the
@@ -19,11 +22,11 @@ pub(crate) fn read_in(
     let mut file = match File::open(cwd.join(path)) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(errs::io("open", path, e)),
+        Err(e) => return Err(errs::io(Op::Open, path, e)),
     };
     let mut data = Vec::new();
     file.read_to_end(&mut data)
-        .map_err(|e| errs::io("read", path, e))?;
+        .map_err(|e| errs::io(Op::Read, path, e))?;
     Ok(Some(data))
 }
 
@@ -54,9 +57,9 @@ pub(super) fn read_within(path: &Path, max: u64) -> errs::Result<Fetched> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Ok(Fetched::default());
         }
-        Err(e) => return Err(io_at("read", path, "open", path, e)),
+        Err(e) => return Err(io_at((Op::Read, path), (Op::Open, path), e)),
     };
-    let fail = |e| io_at("read", path, "read", path, e);
+    let fail = |e| io_at((Op::Read, path), (Op::Read, path), e);
     let too_large = || fail(io::ErrorKind::FileTooLarge.into());
     // The size is a quick refusal; the bound on the bytes read covers a
     // file that grows and one with no size.

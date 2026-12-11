@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     discover::FileState,
-    errs::{self, Code, Nr, Source},
+    errs::{self, Code, Fixed, Nr, Of, Source},
     list::{self, Params, TaskId},
     lock::{Cancel, Mode, tests::held_lock},
     todotxt::{Id, Priority},
@@ -89,10 +89,10 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
             &super::id::NewId::Chosen(Id::new("q9").expect("id")),
         )?;
         tx.send_to(Source::Done, b, *b"x 2026-09-29 b")?;
-        tx.say(kept.then(" kept"));
-        tx.say(gone.then(" archived"));
+        tx.say(kept.of(Of::Fixed(Fixed::Unchanged)));
+        tx.say(gone.of(Of::Fixed(Fixed::IsArchived)));
         let err = tx.target(&Target::at(Source::Done, 1)).unwrap_err();
-        let n = err.said().and_then(errs::Msg::first_name);
+        let n = err.said().first_name();
         let (Some(n), Some("use lsty reopen done:1 first")) =
             (n, err.hint().as_deref())
         else {
@@ -121,7 +121,7 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
     assert_eq!(place(2), (Some(errs::Place::Read(nr(2))), None));
     assert_eq!(
         out.messages(),
-        said(&["3 is id:q9", "1 kept", "2 archived"])
+        said(&["3 is id:q9", "1 unchanged", "2 is archived"])
     );
 }
 
@@ -254,10 +254,10 @@ fn a_failed_plan_writes_nothing() {
         let (a, b) = (id(tx, Source::Todo, 1), id(tx, Source::Todo, 2));
         tx.set(a, "A", Path::Action);
         tx.set(b, "B", Path::Action);
-        Err(errs::Error::new(Code::Io, "plan failed"))
+        Err(errs::Error::new(Code::Io, errs::Refusal::NoFreeId))
     })
     .unwrap_err();
-    assert_eq!(err.message(), "plan failed");
+    assert_eq!(err.message(), "no id is free");
     assert_eq!(dir.todo(), "a\nb\n");
 }
 
@@ -363,12 +363,12 @@ fn messages_come_before_warnings() {
         let a = id(tx, Source::Todo, 1);
         let line = tx.line_ref(a).expect("line");
         tx.push_primary(line);
-        tx.say("hello");
+        tx.say(Fixed::NoDuplicates);
         Ok(())
     })
     .unwrap();
     assert_eq!(out.messages().len(), 2, "{:?}", out.messages());
-    assert_eq!(out.messages()[0], b"hello");
+    assert_eq!(out.messages()[0], b"no duplicates");
     let messages = out.messages();
     let warning = String::from_utf8_lossy(&messages[1]);
     assert!(warning.contains("k1"), "{warning}");
@@ -379,9 +379,8 @@ fn a_message_can_carry_bytes_that_are_not_text() {
     let dir = folder(b"caf\xe9 x\n", None);
     let out = run(&dir.env(), "x", false, |tx| {
         let line = tx.line(id(tx, Source::Todo, 1)).expect("line");
-        let mut said = b"1 done: ".to_vec();
-        said.extend_from_slice(line.raw());
-        tx.say(said);
+        let said = Of::Done(false, line.raw().to_vec());
+        tx.say(tx.name(id(tx, Source::Todo, 1)).of(said));
         Ok(())
     })
     .unwrap();

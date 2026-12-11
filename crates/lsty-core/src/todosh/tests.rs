@@ -1,7 +1,10 @@
 use std::{collections::HashMap, ffi::OsString, fs, path::Path};
 
 use super::Todosh;
-use crate::{errs::Code, fsio::test_util::dir};
+use crate::{
+    errs::{Code, Fail, Msg},
+    fsio::test_util::dir,
+};
 
 fn parse(text: &str, env: &[(&str, &str)]) -> Todosh {
     let env: HashMap<String, OsString> = env
@@ -15,6 +18,12 @@ fn parse(text: &str, env: &[(&str, &str)]) -> Todosh {
         &vars,
         Some(Path::new("/home/u")),
     )
+}
+
+/// The warnings of `file` as the command line prints them.
+fn texts(file: &Todosh) -> Vec<String> {
+    let text = |w: &Fail| String::from_utf8(Msg::from(w.clone()).cli());
+    file.warnings.iter().map(|w| text(w).unwrap()).collect()
 }
 
 fn value(file: &Todosh, name: &str) -> Option<String> {
@@ -189,8 +198,7 @@ fn each_form_of_a_value() {
     for (line, want, warning) in FORMS {
         let file = parse(line, &[("HOME", "/env/home"), ("_V", "under")]);
         assert_eq!(value(&file, "TODO_DIR").as_deref(), want, "{line}");
-        let warnings: Vec<&str> =
-            file.warnings.iter().map(String::as_str).collect();
+        let warnings = texts(&file);
         let expected: &[&str] =
             if warning.is_empty() { &[] } else { &[warning] };
         assert_eq!(warnings, expected, "{line}");
@@ -204,7 +212,7 @@ fn a_line_that_is_not_an_assignment_is_skipped_with_a_warning() {
         &[],
     );
     assert_eq!(
-        file.warnings,
+        texts(&file),
         [
             "line 4: not an assignment: cd /x",
             "line 5: not an assignment: export A",
@@ -220,7 +228,7 @@ fn a_line_that_is_not_utf8_is_skipped_with_a_warning() {
     let env = |_: &str| None;
     let file =
         Todosh::parse(Path::new("cfg"), b"A=\xff\nTODO_DIR=/a\n", &env, None);
-    assert_eq!(file.warnings, ["line 1: not UTF-8"]);
+    assert_eq!(texts(&file), ["line 1: not UTF-8"]);
     assert_eq!(value(&file, "TODO_DIR").as_deref(), Some("/a"));
 }
 
@@ -264,7 +272,7 @@ fn the_template_of_todo_sh_sets_nothing_it_cannot_work_out() {
     assert_eq!(value(&file, "DONE_FILE"), None);
     assert_eq!(value(&file, "TODOTXT_AUTO_ARCHIVE").as_deref(), Some("1"));
     assert_eq!(file.warnings.len(), 3);
-    assert!(file.warnings[1].starts_with("line 2: TODO_DIR is not set: "));
+    assert!(texts(&file)[1].starts_with("line 2: TODO_DIR is not set: "));
 }
 
 #[test]
@@ -353,7 +361,7 @@ fn text_after_a_value_warns_when_the_line_mentions_a_variable_lsty_reads() {
     let file = parse("export A=1 TODO_DIR=/x/b\nSORT=a b\nOK=\"a b\"\n", &[]);
     assert_eq!(value(&file, "TODO_DIR"), None);
     assert_eq!(
-        file.warnings,
+        texts(&file),
         ["line 1: text after the value: export A=1 TODO_DIR=/x/b"]
     );
 }
@@ -394,7 +402,7 @@ fn the_file_is_read_no_further_than_a_line_that_goes_on() {
             "{text}"
         );
         assert_eq!(
-            file.warnings,
+            texts(&file),
             [format!("line 3: stopped reading at {what}: {line}")],
             "{text}"
         );

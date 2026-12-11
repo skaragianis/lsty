@@ -1,5 +1,5 @@
 use super::{Mods, Named, Stroke, key_names, parse_keys};
-use crate::errs::Code;
+use crate::errs::Msg;
 
 fn ch(c: char) -> Stroke {
     Stroke::char(c)
@@ -220,8 +220,7 @@ fn parse_keys_rejects_bad_notation() {
         let Err(e) = parse_keys(input, leader) else {
             panic!("{case}: accepted");
         };
-        assert_eq!(e.code(), Code::InvalidValue, "{case}");
-        assert_eq!(e.message(), message, "{case}");
+        assert_eq!(Msg::from(e).cli(), message.as_bytes(), "{case}");
     }
 }
 

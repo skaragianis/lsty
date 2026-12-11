@@ -6,7 +6,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{At, Result, Source},
+    errs::{self, At, Result, Source},
     list::{Snapshot, SortField, Task},
     ops::counted,
     query::{Category, Context, Query},
@@ -55,7 +55,7 @@ pub fn place_name(
         || {
             let id = snap.id_of(task).and_then(Id::new);
             snap.unplaced(task.source(), Some(task.nr()), id.as_ref())
-                .unwrap_or_default()
+                .map_or_else(String::new, |s| s.to_string())
         },
         |place| place.to_string(),
     )
@@ -200,8 +200,10 @@ fn messages(
     snap: &Snapshot,
     sel: &Selection<'_>,
 ) -> Vec<String> {
-    let mut messages = query.warnings().to_vec();
-    messages.extend(snap.warnings_for(sel.shown.iter().copied()));
+    let mut messages: Vec<String> =
+        query.warnings().iter().map(ToString::to_string).collect();
+    let warned = snap.warnings_for(sel.shown.iter().copied());
+    messages.extend(warned.iter().map(|m| errs::lossy(&m.cli())));
     messages
 }
 

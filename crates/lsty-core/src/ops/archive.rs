@@ -7,11 +7,10 @@ use std::{
 };
 
 use super::{
-    counted, env::Env, refs::Target, result::Outcome, run::run,
-    staged::LineRef, tally, tx::Tx,
+    env::Env, refs::Target, result::Outcome, run::run, staged::LineRef, tx::Tx,
 };
 use crate::{
-    errs::{Result, Source, lossy},
+    errs::{Clause, Count, Fixed, Result, Source, Tasks, lossy},
     list::{State, TaskId},
     todotxt::Line,
 };
@@ -66,17 +65,17 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
         tx.todo.compact();
     }
     if moved > 0 {
-        let name = tx.file_name(Source::Done);
-        tx.did(format!("archived {} to {name}", counted(moved, "task")));
+        let name = tx.file_of(Source::Done);
+        tx.did(Count::Archived(moved, name));
     } else if blanks == 0 {
-        tx.say("nothing to archive");
+        tx.say(Fixed::NothingToArchive);
     }
     say_left(tx, &left);
     if let Some(named) = named {
         say_ignored(tx, named, moved + left.len());
     }
     if blanks > 0 {
-        tx.did(format!("removed {}", counted(blanks, "blank line")));
+        tx.did(Count::Blanks(blanks));
     }
     for at in finished {
         tx.say_interrupted(at)?;
@@ -87,16 +86,13 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
 /// Says which ids were left in the todo file, with how many lines have
 /// them.
 fn say_left(tx: &mut Tx, left: &[TaskId]) {
-    let name = tx.file_name(Source::Todo);
+    let name = tx.file_of(Source::Todo);
     let ids: BTreeSet<_> =
         left.iter().filter_map(|&id| tx.id_bytes(id)).collect();
     for id in ids {
         let twins = tx.snap.tasks_with_id(&id);
         let lines = twins.filter(|t| t.source() == Source::Todo).count();
-        tx.say(format!(
-            "id:{} is on {lines} lines; left in {name}",
-            lossy(&id)
-        ));
+        tx.say(Clause::IdLeftIn(lossy(&id), lines, name.clone()));
     }
 }
 
@@ -108,12 +104,12 @@ fn say_ignored(tx: &mut Tx, named: &HashSet<TaskId>, moved: usize) {
         task.is_some_and(|t| t.source() == Source::Done)
     };
     let past = named.iter().filter(in_done).count();
-    let ignored = tally(&[
-        (named.len() - past - moved, "not done"),
-        (past, "already archived"),
-    ]);
-    for said in ignored {
-        tx.say(said);
+    let ignored = [
+        (named.len() - past - moved, Tasks::NotDone),
+        (past, Tasks::AlreadyArchived),
+    ];
+    for (n, what) in ignored.into_iter().filter(|&(n, _)| n > 0) {
+        tx.say(Count::Tasks(n, what));
     }
 }
 
