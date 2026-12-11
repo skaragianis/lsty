@@ -23,7 +23,7 @@ mod same;
 mod twins;
 mod waits;
 
-use behind::{followed, rewrites, rewriting};
+use behind::{followed, rewrites, rewriting, second_owner};
 use claims::{
     Claim, Clip, Held, Reopen, back_to, clip_held, echoes_held, heads,
     said_held, said_of_lines, touched,
@@ -211,6 +211,11 @@ const HIDE: u8 = 0xB4;
 /// `started:`, into the field of `a`, then into the prompt of `gt`. No
 /// other seed holds them, so the others keep their keys.
 const STARTS: std::ops::RangeInclusive<u8> = 0xB5..=0xB6;
+
+/// The step byte for an outside edit that gives the line the next byte
+/// picks a second `owner:`, which a stop names no more than the first. No
+/// other seed holds it, so the others keep their keys.
+const OWNS: u8 = 0xBE;
 
 /// The step byte for the clock reaching a minute, whatever has the keys.
 /// It and `DAY` are none of the bytes the other seeds hold.
@@ -1500,6 +1505,10 @@ fn step(
         trail.push(format!("clipboard {text:?}"));
         side.board.set(text);
         side.clip = Clip::default();
+    } else if op == OWNS {
+        let at = usize::from(bytes.next().unwrap_or(0));
+        trail.push(format!("owner:agent3 behind {at}"));
+        second_owner(side, at, trail);
     } else if !side.list() {
         key_step(side, op, trail);
     } else if colon::is(op) {
