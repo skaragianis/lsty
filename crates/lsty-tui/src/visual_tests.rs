@@ -924,15 +924,12 @@ fn a_range_runs_the_command_on_the_selected_tasks() {
         assert_eq!(todo_of(dir.path()), file, "{name}");
         assert_eq!(typed(&model).as_deref(), line, "{name}");
         assert_eq!(model.selected_rows(), rows, "{name}");
-        if line.is_some() && says.is_some() {
-            assert_eq!(
-                model.message.tone,
-                messages::Tone::Alert,
-                "{name}: tone"
-            );
-        }
-        // A row or a message the table leaves out is not checked.
+        // A row or a message the table leaves out is not checked; a line
+        // kept with a message says it in the alert tone.
         let (said, at) = (model.message.text(), model.cursor);
+        let tone = model.message.tone;
+        let alert = line.and(says).map(|_| messages::Tone::Alert);
+        assert_eq!(alert.unwrap_or(tone), tone, "{name}: tone");
         assert_eq!(says.or(said), said, "{name}");
         assert_eq!(cursor.unwrap_or(at), at, "{name}: cursor");
         if file != list {
