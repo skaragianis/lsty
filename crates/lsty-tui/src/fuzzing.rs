@@ -8,8 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 use lsty_cli::inline_command;
 use lsty_core::{
     config::{Config, Hidden},
-    dates::Date,
-    errs::{Notice, Shown, Source},
+    errs::{Notice, Source},
     keys::{Action, Matcher, Mode, Outcome, parse_keys},
     todotxt::{Line, TokenView},
 };
@@ -18,6 +17,7 @@ use tempfile::TempDir;
 mod behind;
 mod claims;
 mod colon;
+mod pressed;
 mod said;
 mod same;
 mod twins;
@@ -28,6 +28,7 @@ use claims::{
     Claim, Clip, Held, Reopen, back_to, clip_held, echoes_held, heads,
     said_held, said_of_lines, touched,
 };
+use pressed::Press;
 use said::{Clause, Echo, Kind, Link, Message, Name, Of, Said, Tagged, Via};
 use same::{Same, Written};
 use waits::{
@@ -39,7 +40,7 @@ use crate::{
     cmdline::{full_name, split_line},
     focus::Keys,
     hints::dim,
-    history::{Again, Way},
+    history::Again,
     insert::Draft,
     line::LineKind,
     messages::{Tone, notice},
@@ -409,6 +410,7 @@ impl Side {
     }
 
     /// [`Side::checked`] of a key its mode reads as one.
+    #[expect(clippy::too_many_lines, reason = "one press read in order")]
     fn pressed(&mut self, key: &str, trail: &[String]) {
         let asked = asked(&self.model, key);
         let writes = asked.is_some_and(|(a, _)| self.commits(a));
@@ -430,11 +432,12 @@ impl Side {
         self.open(&rows);
         let said = self.model.message.text();
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
-        let wrote = self.files();
+        let (said, wrote) =
+            (Message::shown(&self.model.message), self.files());
         let unread = self.unread([&before.0, &wrote], &name);
         let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
         let mut press = Press {
-            said: Message::shown(&self.model.message),
+            said,
             was: &was,
             listed: &listed,
             closed,
@@ -780,6 +783,10 @@ impl Side {
             press.name
         );
         self.claims_held(press, &now, body);
+        // The dependents stand where the list last read them: the rows of
+        // the list now, taken back over the key.
+        let back = |(&n, &at)| Some((n, press.back(at)?));
+        let read_now: Rows = now.iter().filter_map(back).collect();
         let read = self.read();
         let undo = press.aim == Some(Action::Undo);
         for (n, c, at) in named_places(body, undo) {
@@ -804,7 +811,12 @@ impl Side {
                 "{n} unchanged: {}",
                 press.name
             );
-            let outside = self.clip.changed(press, (n, c, at), &now);
+            let lists = at.lists(&read_now, press.was);
+            let spots: Vec<_> =
+                lists.iter().filter_map(|r| r.get(&n).copied()).collect();
+            let mut links = self.clip.of(c.of.as_deref());
+            let outside =
+                links.any(|l| spots.iter().any(|&at| l.changed_since(at)));
             let held = said_held(said, moved, outside);
             assert!(held, "{n} said {said:?}: {}", press.name);
             // A key that wrote nothing names its rows by the list shown
@@ -1059,64 +1071,6 @@ type Refuses = Option<(bool, bool)>;
 
 /// Lines, each by its file and its index.
 type Lines = Vec<(usize, usize)>;
-
-/// A press and what it said.
-struct Press<'a> {
-    said: Message,
-    /// The places of the rows before the key.
-    was: &'a Rows,
-    /// The files as the list before the key read them.
-    listed: &'a Files,
-    /// How a message names the done task the key acts on, as the list
-    /// showed it before the key.
-    closed: Option<Shown>,
-    /// The lines the key acts on, of the list before it (`was`).
-    rows: &'a [(usize, usize)],
-    /// The lines on disk the key acts on: `rows`, followed to where another
-    /// writer moved them while the list has not read it.
-    seen: &'a [(usize, usize)],
-    /// What the key does; for `.`, what it repeats.
-    aim: Option<Action>,
-    /// The command the key runs, if it runs one.
-    runs: Option<Command>,
-    /// Whether the key was typed into the `:` line.
-    colon: bool,
-    /// Whether the `:` line the key ran held the range of the selection.
-    ranged: bool,
-    /// Whether a selection is on as the message is said: its hint then
-    /// names no task.
-    selected: bool,
-    /// The day the key ran on.
-    today: Date,
-    name: &'a str,
-    /// The files whose lines a message names, before and after the key; the
-    /// list shown, on both sides, when it has not read them (the key wrote
-    /// nothing). `kept_lines`, `named` and `moved` read the files on disk.
-    files: [&'a Files; 2],
-    /// Where each line of the todo file before the key is after it.
-    moved: &'a claims::Moved,
-}
-
-impl Press<'_> {
-    /// Whether the key is an undo or a redo.
-    const fn history(&self) -> bool {
-        self.way().is_some()
-    }
-
-    /// The way an undo or a redo goes; none for another key.
-    const fn way(&self) -> Option<Way> {
-        match self.aim {
-            Some(Action::Undo) => Some(Way::Undo),
-            Some(Action::Redo) => Some(Way::Redo),
-            _ => None,
-        }
-    }
-
-    /// Whether the key moves a task up or down its file.
-    const fn moves(&self) -> bool {
-        matches!(self.aim, Some(Action::MoveTaskDown | Action::MoveTaskUp))
-    }
-}
 
 type Kept = (
     Files,
