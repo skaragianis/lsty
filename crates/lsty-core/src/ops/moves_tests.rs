@@ -615,6 +615,17 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "a done line with its own priority is no copy of the word",
+        todo: "(B) Fix id:k\n",
+        done: Some("x (A) 2026-09-28 (B) Fix id:k\n"),
+        refs: "done:1",
+        want_todo: "(B) Fix id:k\n(A) (B) Fix id:k\n",
+        want_done: Some("\n"),
+        msgs: &["done:1 reopened as 2", "id:k is on 2 lines of todo.txt"],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
         name: "a done line that only shares the id is kept",
         todo: "Fix id:k\n",
         done: Some("x 2026-09-28 Old id:k\n"),
