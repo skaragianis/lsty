@@ -10,6 +10,11 @@ pub(super) enum Same {
     /// Only its tags of this key differ: `dep` for a dependent unblocked or
     /// relinked.
     But(&'static [u8]),
+    /// Only its `dep:` tags differ, and none is there more often than once
+    /// or than before: a `dep:` followed to a new id that the line named
+    /// already is dropped (no line here starts with one that holds its text
+    /// off a stamp, which stays).
+    Followed,
     /// It was given this id on this day (see `given_id`).
     Id(String, Date),
     /// It is its line before without its claim tags, and its clause names
@@ -23,6 +28,14 @@ impl Same {
             Self::But(key) => {
                 let but = |l| but_tags(l, |t| t.is_tag(key));
                 but(now) == but(was)
+            }
+            Self::Followed => {
+                let count =
+                    |l, v| Line::parse(l).deps().filter(|d| *d == v).count();
+                Self::But(b"dep").holds(now, was)
+                    && Line::parse(now)
+                        .deps()
+                        .all(|v| count(now, v) <= count(was, v).max(1))
             }
             Self::Cut(holder) => claim_cut(holder.as_deref(), now, was),
             Self::Id(id, today) => given_id(now, was, id, *today),

@@ -357,8 +357,6 @@ pub enum Refusal {
     NewLinePriority(Priority),
     EmptyTask,
     NothingToPaste,
-    /// The action.
-    DoneUnlocked(String),
     OutsideYears,
 }
 

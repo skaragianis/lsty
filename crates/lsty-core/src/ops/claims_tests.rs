@@ -963,7 +963,7 @@ const REOPEN_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "lsty id moves a dep: that is a tag, in both files",
+        name: "lsty id moves a dep: that is a tag, in both files, once a line",
         todo: "Bad id:old/key\nA dep:zz dep:old/key\nB dep:old/key\tz\n\
                dep:old/key C\nD due:2026-10-01 dep:old/key due:x\n\
                E a:b dep:old/key c:d\nF dep:old/key dep:old/key\n\
@@ -982,17 +982,39 @@ const REOPEN_ROWS: &[Case] = &[
             Want::Done(
                 "Bad id:h8wz\nA dep:zz dep:h8wz\nB dep:h8wz\tz\n\
                  dep:h8wz C\nD due:2026-10-01 dep:h8wz due:x\n\
-                 E a:b dep:h8wz c:d\nF dep:h8wz dep:h8wz\n\
+                 E a:b dep:h8wz c:d\nF dep:h8wz\n\
                  N dep:old/key,x dep:old/keyx DEP:old/key Dep:old/key\n\
                  O xdep:old/key dep:old/key, `dep:old/key` +p@dep:old/key\n\
                  --- done.txt\nx 2026-01-01 dep:h8wz G\n\
                  x 2026-01-01 H dep:zz dep:h8wz\tz\n\
-                 x 2026-01-01 I a:b dep:h8wz dep:h8wz c:d\n\
+                 x 2026-01-01 I a:b dep:h8wz c:d\n\
                  x 2026-01-01 N dep:old/key,x dep:old/keyx DEP:old/key\n\
                  x 2026-01-01 O Dep:old/key xdep:old/key dep:old/key, \
                  `dep:old/key` +p@dep:old/key\n",
                 &[
                     "1 is now id:h8wz (was id:old/key); 2, 3, 4, 5, 6, 7 now wait for id:h8wz; done:1, done:2, done:3 now link to id:h8wz",
+                ],
+            ),
+        )],
+    },
+    Case {
+        name: "lsty id keeps a dep: that holds the text off a stamp",
+        todo: "A id:old/key\nB id:bad/key\n\
+               dep:old/key x Work dep:h8wz dep:bad/key\n\
+               dep:old/key Work dep:h8wz dep:bad/key\n--- done.txt\n\
+               x 2026-01-01 dep:old/key 2025-01-01 W dep:h8wz dep:bad/key\n",
+        steps: &[step(
+            "",
+            "1,2",
+            Op::Id(None),
+            Want::Done(
+                "A id:h8wz\nB id:1v3c\n\
+                 dep:h8wz x Work dep:h8wz dep:1v3c\n\
+                 Work dep:h8wz dep:1v3c\n--- done.txt\n\
+                 x 2026-01-01 dep:h8wz 2025-01-01 W dep:h8wz dep:1v3c\n",
+                &[
+                    "1 is now id:h8wz (was id:old/key); 3, 4 now wait for id:h8wz; done:1 now links to id:h8wz",
+                    "2 is now id:1v3c (was id:bad/key); 3, 4 now wait for id:1v3c; done:1 now links to id:1v3c",
                 ],
             ),
         )],

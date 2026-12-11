@@ -230,8 +230,9 @@ impl Model {
     /// `insert_dependent`: opens the field of a new task below the one
     /// under the cursor, with the `dep:` that makes it wait for that
     /// one. Where `insert_below` has no anchor, it is `insert_below`.
-    /// An archived task is the prerequisite only with an id, as for
-    /// `dep`, and the new task goes at the end of the todo file.
+    /// An archived task is the prerequisite only with an id that finds
+    /// it, as for `dep`, and the new task goes at the end of the todo
+    /// file. A task whose id finds no single task gets a new one on save.
     pub(crate) fn open_dependent(&mut self) {
         if self.refused(Action::InsertDependent, 1) {
             return;
@@ -240,7 +241,7 @@ impl Model {
             return self.open_new(true);
         };
         let task_id = task.task_id();
-        let id = self.snap.id_of(task).map(errs::lossy);
+        let id = self.snap.found_id(task).map(errs::lossy);
         self.open_new(true);
         let word = match id {
             Some(id) => {

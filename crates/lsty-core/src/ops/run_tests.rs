@@ -396,23 +396,23 @@ const SHARED_DONE: &[fn(&mut Tx)] = &[
     |tx| tx.dest = Some(Source::Done),
 ];
 
+/// A plan that stages the done file under a shared lock runs again with
+/// the done file locked for writing, and only that run writes.
 #[test]
-fn the_done_file_is_not_staged_under_a_shared_lock() {
-    for stage in SHARED_DONE {
+fn the_done_file_is_staged_only_under_its_write_lock() {
+    for (stage, done) in SHARED_DONE.iter().zip(["B\n", "b\n"]) {
         let dir = folder("a\n", Some("b\n"));
-        let err = run(&dir.env(), "move", false, |tx| {
+        let mut runs = 0;
+        run(&dir.env(), "move", false, |tx| {
+            runs += 1;
             stage(tx);
             let a = id(tx, Source::Todo, 1);
             tx.set(a, "A", Path::Action);
             Ok(())
         })
-        .unwrap_err();
-        assert_eq!(err.code(), Code::Io);
-        assert_eq!(
-            err.message(),
-            "move changed the done file without locking it for writing"
-        );
-        assert_eq!((dir.todo().as_str(), dir.done().as_str()), ("a\n", "b\n"));
+        .unwrap();
+        assert_eq!(runs, 2);
+        assert_eq!((dir.todo().as_str(), dir.done().as_str()), ("A\n", done));
     }
 }
 

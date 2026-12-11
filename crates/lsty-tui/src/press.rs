@@ -75,8 +75,9 @@ pub(crate) enum Refusal {
     Quiet,
     /// `J` and `K` in a view that is not in file order.
     Sorted,
-    /// `go` on an archived task without an id.
-    NoId,
+    /// `go` on an archived task without an id that finds it; `true` when
+    /// it has an id, which says the lines that share it, if any do.
+    NoId(bool),
     /// The key has nothing to work on, and says this.
     Says(Notice),
     /// `gD` on tasks that are all due today or done.
@@ -434,12 +435,13 @@ fn filter_like_cursor(m: &Model) -> Answer {
     lit_if(m.like_cursor().is_some(), Refusal::Says(Notice::NoTags))
 }
 
-/// A dependent needs an id, which an archived task without one lacks.
+/// A dependent of an archived task needs an id that finds it.
 fn insert_dependent(m: &Model) -> Answer {
-    let no_id = m.cursor_task().is_some_and(|task| {
-        task.source() == Source::Done && m.snap.id_of(task).is_none()
+    let no_id = m.cursor_task().filter(|task| {
+        task.source() == Source::Done && m.snap.found_id(task).is_none()
     });
-    lit_if(!no_id, Refusal::NoId)
+    let has_id = no_id.is_some_and(|task| m.snap.id_of(task).is_some());
+    lit_if(no_id.is_none(), Refusal::NoId(has_id))
 }
 
 /// `.`: as the key it repeats over the tasks it stored or the count typed over

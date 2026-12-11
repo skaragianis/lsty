@@ -410,6 +410,48 @@ const COUNTED: &[Counted] = &[
         ":dep 2 on 1<CR><Esc>:id 1<CR>:dep 2 on 1<CR>",
         "2 now waits for 1",
     ),
+    // `go` gives no draft that its save refuses: not by an id that finds
+    // another line; one that two lines share, or that is not an id, the
+    // save puts a new one in place of
+    (
+        "Open id:o|x 2026-09-01 Old id:o\n",
+        "jgo",
+        "id:o is on 2 lines, also on 1 \u{2014} :id 2 gives one a new id",
+    ),
+    (
+        "Open|x 2026-09-01 Old id:old/key\n",
+        "jgo",
+        "Old is archived and its id finds no single task \u{2014} x reopens \
+         it first",
+    ),
+    (
+        "A id:t\nB id:t\n",
+        "jgoN<CR>",
+        "2 is now id:t001 (was id:t); 3 added as id:t002: N",
+    ),
+    (
+        "C id:old/key\n",
+        "goN<CR>",
+        "1 is now id:t001 (was id:old/key); 2 added as id:t002: N",
+    ),
+    // a done task that waits for it follows it to the new id, as with :id
+    (
+        "Call id:t\nCalm id:t|x 2026-09-01 W dep:t\n",
+        "goN<CR>",
+        "1 is now id:t001 (was id:t); 4 now links to id:t001; 2 added as \
+         id:t003: N",
+    ),
+    (
+        "Call id:t\nCalm id:t\nF|x 2026-09-01 W dep:t\n",
+        "jja dep:Call<Tab><CR>",
+        "3 F dep:t001; 1 is now id:t001 (was id:t); 4 now links to id:t001",
+    ),
+    // its `dep:` that followed to the id the save also wrote goes
+    (
+        "Call id:t\nCalm id:t\nF dep:t\n",
+        "jja dep:Call<Tab><CR>",
+        "3 F dep:t001; 1 is now id:t001 (was id:t); 3 now waits for id:t001",
+    ),
     // a line no row shows, in a message about its id, is named by its
     // line, not by that id
     (
@@ -421,6 +463,11 @@ const COUNTED: &[Counted] = &[
         "Buy\nCall id:c1\n",
         "/Buy<CR>OX id:c1<CR>",
         "id:c1 is taken by line 2",
+    ),
+    (
+        "Cat id:old/key\nW\n",
+        "/W<CR>a dep:Cat<Tab><CR>",
+        "1 W dep:t001; line 1 is now id:t001 (was id:old/key)",
     ),
     (
         "A id:a\nB\n",

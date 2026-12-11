@@ -275,9 +275,6 @@ fn refusal(fail: &Refusal) -> String {
         }
         Refusal::EmptyTask => "empty task".into(),
         Refusal::NothingToPaste => "nothing to paste".into(),
-        Refusal::DoneUnlocked(action) => format!(
-            "{action} changed the done file without locking it for writing"
-        ),
         Refusal::OutsideYears => {
             "the next occurrence is outside the years 0000 to 9999".into()
         }

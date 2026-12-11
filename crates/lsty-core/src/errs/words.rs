@@ -661,14 +661,20 @@ fn failed(what: &Failed, why: &Fail) -> String {
     }
 }
 
+/// That the archived task `name` can't be waited for, and why.
+fn unlinked(name: &Shown, why: &str) -> String {
+    format!("{name} is archived and {why} — x reopens it first")
+}
+
 fn on_screen(w: W, screen: &Screen) -> W {
     let words = match screen {
         Screen::Notice(notice) => notice.words().to_owned(),
         Screen::Busy(file) => fail::busy(file),
         Screen::Archived(name) => format!("{name} is archived — x reopens it"),
         Screen::Closed(name) => format!("{name} is done — x reopens it"),
-        Screen::NoId(name) => {
-            format!("{name} is archived and has no id — x reopens it first")
+        Screen::NoId(name) => unlinked(name, "has no id"),
+        Screen::IdFindsNone(name) => {
+            unlinked(name, "its id finds no single task")
         }
         Screen::Emptied(names, alone) => {
             let (has, step) = match (names.as_slice(), alone) {

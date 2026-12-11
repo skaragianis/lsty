@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     discover::{self, FileState},
-    errs::{Code, Error, Refusal, Result, Source},
+    errs::{Result, Source},
     fsio,
     list::Snapshot,
     lock::{self, Mode, Want},
@@ -26,7 +26,7 @@ pub(super) fn run<F>(
     plan: F,
 ) -> Result<Outcome>
 where
-    F: FnOnce(&mut Tx) -> Result<()>,
+    F: FnMut(&mut Tx) -> Result<()>,
 {
     run_with(env, action, writes_done, Rules::Apply, plan)
 }
@@ -43,51 +43,62 @@ pub(super) enum Rules {
     WarnCycles,
 }
 
-/// Like [`run`], with a choice of rules.
+/// Like [`run`], with a choice of rules. A plan that turns out to write
+/// the done file while it is locked only for reading (an id renewed that a
+/// done task waits for) runs again with it locked for writing, as `id`
+/// takes it.
 pub(super) fn run_with<F>(
     env: &Env<'_>,
     action: &str,
     writes_done: bool,
     rules: Rules,
-    plan: F,
+    mut plan: F,
 ) -> Result<Outcome>
 where
-    F: FnOnce(&mut Tx) -> Result<()>,
+    F: FnMut(&mut Tx) -> Result<()>,
 {
-    if env.dry && env.aim.is_some() {
-        return run_locked(env, action, Mode::Exclusive, rules, plan);
-    }
-    let done_mode = if writes_done {
+    // A dry run on the reading shown takes no lock.
+    let unlocked = env.dry && env.aim.is_some();
+    let mut done_mode = if writes_done || unlocked {
         Mode::Exclusive
     } else {
         Mode::Shared
     };
-    let wants = [
-        Want {
-            file: env.found.todo.clone(),
-            mode: Mode::Exclusive,
-        },
-        Want {
-            file: env.found.done.clone(),
-            mode: done_mode,
-        },
-    ];
-    let mut held = lock::acquire(&wants, env.timeout, &env.cancel)?;
-    let result = run_locked(env, action, done_mode, rules, plan);
-    let released = held.release();
-    match (result, released) {
-        (Ok(_), Err(e)) => Err(e),
-        (result, _) => result,
+    loop {
+        let wants = [
+            Want {
+                file: env.found.todo.clone(),
+                mode: Mode::Exclusive,
+            },
+            Want {
+                file: env.found.done.clone(),
+                mode: done_mode,
+            },
+        ];
+        let mut held = if unlocked {
+            None
+        } else {
+            Some(lock::acquire(&wants, env.timeout, &env.cancel)?)
+        };
+        let result = run_locked(env, action, done_mode, rules, &mut plan);
+        let released = held.as_mut().map_or(Ok(()), lock::Held::release);
+        match (result, released) {
+            (Ok(Some(outcome)), Ok(())) => return Ok(outcome),
+            (Ok(None), Ok(())) => done_mode = Mode::Exclusive,
+            (Err(e), _) | (_, Err(e)) => return Err(e),
+        }
     }
 }
 
+/// Runs `plan` with the lock held, `done_mode` on the done file; `None`
+/// when it stages the done file and holds it only for reading.
 fn run_locked<F>(
     env: &Env<'_>,
     action: &str,
     done_mode: Mode,
     rules: Rules,
     plan: F,
-) -> Result<Outcome>
+) -> Result<Option<Outcome>>
 where
     F: FnOnce(&mut Tx) -> Result<()>,
 {
@@ -106,13 +117,15 @@ where
         return Err(e);
     }
     let sealed = tx.seal();
-    sealed.check_done_lock(action, done_mode)?;
+    if done_mode == Mode::Shared && sealed.stages_done() {
+        return Ok(None);
+    }
     let written = if env.dry {
         Vec::new()
     } else {
         sealed.write(env)?
     };
-    Ok(sealed.report(env, action, &written))
+    Ok(Some(sealed.report(env, action, &written)))
 }
 
 /// Checks that the lines the action was aimed at are there, lets `plan`
@@ -208,15 +221,9 @@ impl Sealed {
         source.pick(&self.todo, &self.done)
     }
 
-    /// Refuses a plan that stages the done file when it is locked only
-    /// for reading.
-    fn check_done_lock(&self, action: &str, done_mode: Mode) -> Result<()> {
-        let stages_done =
-            self.done.changed || self.tx.dest == Some(Source::Done);
-        if done_mode == Mode::Exclusive || !stages_done {
-            return Ok(());
-        }
-        Err(Error::new(Code::Io, Refusal::DoneUnlocked(action.into())))
+    /// Whether the plan writes the done file.
+    fn stages_done(&self) -> bool {
+        self.done.changed || self.tx.dest == Some(Source::Done)
     }
 
     /// Writes each file that changed, the destination first. Returns

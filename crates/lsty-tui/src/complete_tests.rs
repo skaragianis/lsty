@@ -592,6 +592,13 @@ fn prerequisites_are_the_open_tasks_with_a_matching_text() {
         "line 5  Call client",
     ];
     assert_eq!(labels(&model), want);
+    // a task its own id does not find is offered, and linked by a new id
+    let dir = workdir("A id:t\nB id:t\nC id:old/key\nD id:d\nE\nF\n");
+    let all = ["1  A", "2  B", "3  C", "4  D", "5  E"];
+    assert_eq!(labels(&typing(dir.path(), " dep:")), all);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "Ga dep:C<Tab>");
+    assert_eq!(text_of(&model), "F dep:t001");
 }
 
 // Not the task itself, what it waits for, or a cycle.

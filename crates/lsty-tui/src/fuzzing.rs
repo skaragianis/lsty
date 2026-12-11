@@ -676,8 +676,11 @@ impl Side {
             "named a row the key did not act on: {name}"
         );
         let at = |n| line_named(n, &now, press.files[1], name);
-        let all = said.named(Of::Dependents).chain(said.named(Of::Relinked));
+        let all = [Of::Dependents, Of::Relinked];
+        let all = all.into_iter().flat_map(|of| said.named(of));
         let all = all.map(|n| (at(n), Same::But(b"dep")));
+        let all = all
+            .chain(said.named(Of::Followed).map(|n| (at(n), Same::Followed)));
         // A dependent stopped, named by its place now, loses its claim; a
         // task the key gave an id (`3 is id:t001`) gains it.
         let cut = said.clauses.iter().filter_map(|c| {

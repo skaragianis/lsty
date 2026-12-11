@@ -466,7 +466,7 @@ impl Model {
             Refusal::Emptied => self.emptied(tasks),
             Refusal::Closed
             | Refusal::Archived
-            | Refusal::NoId
+            | Refusal::NoId(_)
             | Refusal::AllDone
                 if names_x && tasks.iter().any(|task| task.emptied) =>
             {
@@ -475,7 +475,19 @@ impl Model {
             Refusal::Closed | Refusal::Archived => {
                 self.named(tasks, Screen::Archived, archived)
             }
-            Refusal::NoId => self.named(tasks, Screen::NoId, archived),
+            Refusal::NoId(has_id) => {
+                let task = |c: &Chosen| self.snap.at(c.source, c.nr);
+                let twins = tasks.first().and_then(task);
+                if let Some(e) = twins.and_then(|t| self.snap.twins_error(t)) {
+                    return self.fail(&e);
+                }
+                let one = if has_id {
+                    Screen::IdFindsNone
+                } else {
+                    Screen::NoId
+                };
+                self.named(tasks, one, archived)
+            }
             Refusal::AllDone => {
                 self.named(tasks, Screen::Closed, Notice::AllDone)
             }
@@ -667,7 +679,8 @@ fn said_again(outcome: &Outcome) -> Vec<usize> {
 }
 
 /// What a step says again: each line (`heads`, see [`said_again`]), and
-/// after it where the task went and the notes that are its own.
+/// after it where the task went, the ids it gave and the notes that are
+/// its own.
 fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
     let ends = heads.iter().skip(1).copied().chain([msgs.len()]);
     let mut said = Vec::new();
@@ -684,11 +697,13 @@ fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
         // The spawn of the task comes before its claim note.
         let notes = notes.iter().filter(|m| !next_added(m));
         let told = |(i, m): &(usize, &Msg)| {
-            (*i == 0 && moved(m).is_some()) || repeats(m, task.as_ref())
+            (*i == 0 && moved(m).is_some())
+                || repeats(m, task.as_ref())
+                || given_id(m)
         };
         said.extend(notes.enumerate().take_while(told).map(|(_, m)| Heard {
             msg: m.clone(),
-            redo_only: true,
+            redo_only: !given_id(m),
         }));
     }
     said
@@ -746,6 +761,12 @@ fn repeats(msg: &Msg, task: Option<&errs::Name>) -> bool {
             .is_none_or(|t| (t.source, t.place) == (name.source, name.place)),
         _ => false,
     }
+}
+
+/// Whether a message says the id the write gave a task: a change of that
+/// task, which an undo and a redo say again.
+fn given_id(msg: &Msg) -> bool {
+    matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(_, false))))
 }
 
 /// Whether a message says the next occurrence of a recurring task was added.

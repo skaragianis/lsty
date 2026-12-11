@@ -465,6 +465,7 @@ fn a_dependent_task_starts_with_the_dep_after_the_prefill() {
     for (case, todo, keys_, want) in [
         ("id and project", todo, "go", " +x dep:k3f9"),
         ("nothing to depend on", "", "go", ""),
+        ("not an id", "C id:old/key\n", "go", " dep:t001"),
     ] {
         assert_eq!(opened(alone(), todo, keys_), want, "{case}");
     }
