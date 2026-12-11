@@ -22,29 +22,38 @@ use super::{
 /// follows a sticky row, not a rule of its own; what became of each task,
 /// as the edit made it; and the lines before the edit and after it.
 fn rewrite(dir: &Path, op: u8, arg: usize) -> Rewrite {
+    outside(dir, |lines| {
+        let n = lines.len();
+        let at = arg % n.max(1);
+        let matches = op >= REWRITE && op & 8 != 0;
+        let op = match op % 4 {
+            _ if at >= n => 3,
+            3 if matches => 4,
+            2 if matches => 5,
+            op => op,
+        };
+        let before = lines.clone();
+        let twin = edit(lines, op, at, (arg, matches));
+        Rewrite {
+            moved: went(&before, op, at, twin.as_ref()),
+            held: held(&before, lines, op),
+            tasks: tasks([&before, lines], op, at),
+            before,
+            after: lines.clone(),
+        }
+    })
+}
+
+/// Writes the lines of the todo file in `dir` as `change` leaves them, as
+/// another writer would; gives what `change` gives.
+fn outside<T>(dir: &Path, change: impl FnOnce(&mut Vec<String>) -> T) -> T {
     let path = dir.join("todo.txt");
     let text = fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let n = lines.len();
-    let at = arg % n.max(1);
-    let matches = op >= REWRITE && op & 8 != 0;
-    let op = match op % 4 {
-        _ if at >= n => 3,
-        3 if matches => 4,
-        2 if matches => 5,
-        op => op,
-    };
-    let before = lines.clone();
-    let twin = edit(&mut lines, op, at, (arg, matches));
+    let out = change(&mut lines);
     let text = lines.iter().fold(String::new(), |all, l| all + l + "\n");
     fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
-    Rewrite {
-        moved: went(&before, op, at, twin.as_ref()),
-        held: held(&before, &lines, op),
-        tasks: tasks([&before, &lines], op, at),
-        before,
-        after: lines,
-    }
+    out
 }
 
 /// Where each line of `before` went at the edit `op` at the line `at`:
@@ -339,6 +348,21 @@ fn open(
 fn one_run(rows: &[usize]) -> bool {
     let (lo, hi) = (rows.iter().min(), rows.iter().max());
     lo.zip(hi).is_some_and(|(lo, hi)| hi - lo + 1 == rows.len())
+}
+
+/// Gives the task line `at` picks a second `owner:`, as another writer
+/// would, and reads it: a line no key of the list could write without a
+/// warning. A blank line stays blank: an owner alone there is no task.
+pub(super) fn second_owner(side: &mut Side, at: usize, trail: &[String]) {
+    outside(side.dir.path(), |lines| {
+        let mut tasks: Vec<_> =
+            lines.iter_mut().filter(|l| !l.trim().is_empty()).collect();
+        let n = tasks.len().max(1);
+        if let Some(line) = tasks.get_mut(at % n) {
+            line.push_str(" owner:agent3");
+        }
+    });
+    side.reading(None, |m| drop(reload(m)), trail);
 }
 
 /// Whether the step byte `op` is an outside edit and a key after it.
