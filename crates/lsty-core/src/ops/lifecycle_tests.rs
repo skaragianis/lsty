@@ -657,6 +657,16 @@ const ERRORS: &[ErrRow] = &[
         "finish what it waits for first, or use lsty do 3 2 --ignore-blocked",
         "",
     ),
+    (
+        "do the second of two blocked twins",
+        "B id:b dep:a\nB id:b dep:a\nA id:a\n",
+        "2",
+        Op::Do,
+        Code::Blocked,
+        "task 2 is blocked by 3 (A)",
+        "finish what it waits for first, or use lsty do 2 --ignore-blocked",
+        "",
+    ),
 ];
 
 #[test]
