@@ -818,18 +818,8 @@ const REOPEN_ROWS: &[Case] = &[
                     "use lsty id 3 with the --expect you gave, then replace and reopen it by that id",
                 ),
             ),
-            step(
-                "agent1",
-                "4",
-                Op::Reopen(PLAIN),
-                Want::WrongState("use lsty replace 4, then lsty reopen 4"),
-            ),
-            step(
-                "agent1",
-                "5",
-                Op::Reopen(PLAIN),
-                Want::WrongState("use lsty replace 5, then lsty reopen 5"),
-            ),
+            step("agent1", "4", Op::Reopen(PLAIN), Want::WrongState("")),
+            step("agent1", "5", Op::Reopen(PLAIN), Want::WrongState("")),
         ],
     },
     Case {

@@ -62,12 +62,15 @@ pub(super) fn read_as_done(
 ) -> Error {
     let mut name = tx.name(id).typed(tx.given(id));
     // The refusal leaves the files as read: the id must find the task there.
+    name.id = name.id.filter(finds(tx, id));
+    let steps = reopen_steps(actor, name, line).map(|s| lossy(&s.cli()));
+    would(tx, id, " would read as done", steps.unwrap_or_default())
+}
+
+/// Whether an id finds the task `id` in the files as read.
+pub(super) fn finds(tx: &Tx, id: TaskId) -> impl Fn(&Id) -> bool {
     let snap = tx.snapshot();
-    let found =
-        |k: &Id| snap.by_id(k.as_str()).is_ok_and(|t| t.task_id() == id);
-    name.id = name.id.filter(found);
-    let steps = reopen_steps(actor, name, line).cli();
-    would(tx, id, " would read as done", lossy(&steps))
+    move |k| snap.by_id(k.as_str()).is_ok_and(|t| t.task_id() == id)
 }
 
 /// The refusal that says what the task `id` would become, with `hint`.
@@ -89,12 +92,18 @@ fn would(tx: &Tx, id: TaskId, said: &'static str, hint: String) -> Error {
 /// one lsty may write and that finds it, else by its line; an agent, who
 /// names a task by id, gives one first to a line without one, with the
 /// text to paste when no control character in it is drawn as another,
-/// else with the `--expect` that named it. A line whose id lsty may not
-/// write keeps it through `lsty id`: only a person can reword it.
-pub(super) fn reopen_steps(actor: &Actor, name: Name, line: &Line) -> Msg {
+/// else with the `--expect` that named it. None for an agent when the line
+/// has an id that does not find it: `lsty id` keeps that id, so only a
+/// person, who names a task by line, can reword it.
+pub(super) fn reopen_steps(
+    actor: &Actor,
+    name: Name,
+    line: &Line,
+) -> Option<Msg> {
     let name = match name.id.clone() {
         Some(id) => name.typed(format!("id:{id}")),
-        None if actor.is_human() || line.tags().id.is_some() => name,
+        None if actor.is_human() => name,
+        None if line.tags().id.is_some() => return None,
         None => {
             let text = line.text();
             let guard = str::from_utf8(&text)
@@ -102,13 +111,14 @@ pub(super) fn reopen_steps(actor: &Actor, name: Name, line: &Line) -> Msg {
                 .filter(|t| !t.contains(char::is_control))
                 .map_or_else(|| "with the --expect you gave".into(), expect);
             let given = name.cli();
-            return format!("use lsty id {given} {guard}, then replace and reopen it by that id").into();
+            return Some(format!("use lsty id {given} {guard}, then replace and reopen it by that id").into());
         }
     };
-    Msg::from("use lsty replace ")
+    let steps = Msg::from("use lsty replace ")
         .and(name.clone())
         .then(", then lsty reopen ")
-        .and(name)
+        .and(name);
+    Some(steps)
 }
 
 /// `--expect` and `text`, one word of a shell: in single quotes, each `'`
