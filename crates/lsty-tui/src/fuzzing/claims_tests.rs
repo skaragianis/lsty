@@ -716,13 +716,13 @@ fn edits_say_their_row(files: &Files) {
     let rows = HashMap::from([(1, (0, 0))]);
     let todo = b"(A) A started:2026-09-29T0700Z\nB dep:a\nC id:c\nF id:f";
     let before = [todo.to_vec(), files[1].clone()];
-    let echo = |said: Vec<C>, before: &Files| {
+    let echo = |said: Vec<C>, files: [&Files; 2]| {
         let mut press = press(&rows, &[]);
-        (press.said, press.files) = (read(said), [before, files]);
+        (press.said, press.files) = (read(said), files);
         let held = || echoes_held(&press, &rows);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
-    let edit = |said: C| echo(vec![said], &before);
+    let edit = |said: C| echo(vec![said], [&before, files]);
     let line = |text: &[u8]| of(1, O::Line(text.to_vec()));
     let tag = |o: fn(Vec<u8>) -> O, t: &[u8]| of(1, o(t.to_vec()));
     let has = |o: fn(Token) -> O, t: &[u8]| of(1, o(token(t)));
@@ -767,11 +767,15 @@ fn edits_say_their_row(files: &Files) {
     assert!(held.into_iter().all(edit));
     assert!(!wrong.into_iter().any(edit));
     // An archived echo says a done line the files did not have before.
-    let archived = || vec![wontdo(b"E"), archived_to(None)];
+    let archived_wontdo = || vec![wontdo(b"E"), archived_to(None)];
     let archived_done = || vec![done(1, "E"), archived_to(None)];
     let fresh = [todo.to_vec(), b"x D id:a\nx F id:f".to_vec()];
-    assert!(!echo(archived(), &before));
-    assert!(echo(archived_done(), &fresh) && !echo(archived_done(), &before));
+    let [was, now] = [[&fresh, files], [&before, files]];
+    assert!(!echo(archived_wontdo(), now));
+    assert!(echo(archived_done(), was) && !echo(archived_done(), now));
+    let twice = [b"A id:a id:b".to_vec(), files[1].clone()];
+    let first = |t| echo(vec![has(O::FirstCounts, t)], [&before, &twice]);
+    assert!(first(b"id:a") && !first(b"id:b"));
 }
 
 /// A key counts the lines it changed and left, each in its state.
@@ -851,24 +855,22 @@ fn counts_say_their_lines(files: &Files) {
     let said = [passed(1, Pass::AlreadyDue)];
     let said = (Command::Due, said.as_slice());
     assert!(count(said, due, &[(0, 1)]) && !count(said, due, &[(0, 0)]));
-    moves_count_what_they_left_in_place(count);
+    moves_count_every_row_they_acted_on(count);
 }
 
-/// A move leaves unchanged only the lines it left in their place: the
-/// second `A` went down a line, though an `A` took its place.
-fn moves_count_what_they_left_in_place<'a, F>(count: F)
+/// A move that wrote counts every row it acted on, twins alike: `B` and the
+/// second `A` went up a line, though the last line is an `A` still; one
+/// that left the lines as they were, or wrote other lines, moved none.
+fn moves_count_every_row_they_acted_on<'a, F>(count: F)
 where
     F: Fn((Command, &[C]), [&'a [u8]; 2], &'a [(usize, usize)]) -> bool,
 {
-    let up = [b"A\nA\nB\nC".as_slice(), b"B\nA\nA\nC"];
-    let moved = |unchanged| {
-        let said = [
-            tasks(2, Tasks::Moved),
-            tasks(unchanged, Tasks::Changed(false)),
-        ];
-        count((Command::Do, &said), up, &[(0, 1), (0, 2), (0, 3)])
+    let moved = |n, after: &'a [u8]| {
+        let said = [tasks(n, Tasks::Moved)];
+        count((Command::Do, &said), [b"A\nB\nA", after], &[(0, 1), (0, 2)])
     };
-    assert!(moved(1) && !moved(2));
+    assert!(moved(2, b"B\nA\nA") && !moved(1, b"B\nA\nA"));
+    assert!(!moved(2, b"A\nB\nA") && !moved(2, b"A\nC\nD"));
 }
 
 /// A clause that says `already` or `changed since` is read as one, the
@@ -879,16 +881,13 @@ where
 /// not restore.
 #[test]
 fn a_clipboard_line_keeps_what_its_unlink_left() {
-    let said = |text: Vec<C>| -> Vec<(Said, Option<String>)> {
-        let clauses = read(text).clauses;
-        clauses.into_iter().map(|c| (c.kind.said(), c.of)).collect()
-    };
-    let says = |text, want: &[(Said, Option<&str>)]| {
-        let want: Vec<_> = want
+    let says = |text: Vec<C>, want: &[(Said, Option<&str>)]| {
+        let said = read(text).clauses;
+        let said: Vec<_> = said
             .iter()
-            .map(|(s, id)| (*s, id.map(str::to_owned)))
+            .map(|c| (c.kind.said(), c.of.as_deref()))
             .collect();
-        assert_eq!(said(text), want);
+        assert_eq!(said, want);
     };
     let since = |n| fixed(n, Fixed::ChangedSince);
     let both = vec![
@@ -909,14 +908,9 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
         C::Unrestored("p".into()),
     ];
     says(kept, &[changed, (Said::Already, None), p, changed]);
-    assert!(
-        said_held(Said::Already, false, false)
-            && !said_held(Said::Already, true, false)
-    );
-    assert!(
-        said_held(Said::Left, true, true)
-            && !said_held(Said::Left, true, false)
-    );
+    // `already` holds of a line left as it was, `left` of one changed since.
+    let held = |s, at| said_held(s, at, at) && !said_held(s, true, false);
+    assert!(held(Said::Already, false) && held(Said::Left, true));
     let files = |todo: &[u8]| [todo.to_vec(), Vec::new()];
     let [was, gone] = [files(b"B id:b\nH dep:b\n"), files(b"\nH\n")];
     let step = (false, [1, 0], &*rows_kept((&was, &gone)));

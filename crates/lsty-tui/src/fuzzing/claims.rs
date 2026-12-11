@@ -354,9 +354,11 @@ pub(super) fn counts_held(press: &Press<'_>, board: &Board) {
 /// empty, archived to done.txt in that state), from another; each count of
 /// tasks it passed over is of a reason its command gives ([`PASSES`]), and
 /// of a line it left as it was in that state; a prompt's counts of the
-/// lines it changed or left unchanged are exact. All its counts of tasks
-/// together are at most those lines, and with the tasks it names one by one
-/// cover them all (a name can also be a note on a counted task).
+/// lines it changed or left unchanged are exact; a move that wrote counts
+/// every line it acted on, twins alike, as the rows tell them and never
+/// the text. All its counts of tasks together are at most those lines, and
+/// with the tasks it names one by one cover them all (a name can also be a
+/// note on a counted task).
 fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
     let (today, runs) = (press.today.to_string(), press.runs);
     // Each seen line before and after the key, and whether it is of done.txt.
@@ -368,13 +370,7 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
             Some((was?, line?, at.0 == 1))
         })
         .collect();
-    // A move leaves as it was only a line it left in its place.
-    let moves = counts(press).any(|(.., c)| *c == Count::Moved);
-    let kept = if moves {
-        press.seen.len() - shifted(files, press.seen)
-    } else {
-        lines.iter().filter(|(was, line, _)| was == line).count()
-    };
+    let kept = lines.iter().filter(|(was, line, _)| was == line).count();
     drop_unarchived(&mut lines, (files, &press.said), runs);
     let changed = [kept, press.seen.len() - kept];
     let mut tasks = 0;
@@ -384,7 +380,7 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
                 in_count(count, runs, &lines, &today) == Some(n)
             }
             Count::Changed(c) => n == changed[usize::from(*c)],
-            Count::Moved => n == changed[1],
+            Count::Moved => n == press.seen.len() && moved(files),
             Count::Pasted { .. } | Count::Yanked => true,
         };
         tasks += if count.of_tasks() { n } else { 0 };
@@ -705,7 +701,7 @@ pub(super) fn said_of_lines(
         let Some(at) = c.name.as_ref().and_then(Name::line) else {
             continue;
         };
-        let read = back(press.moved, at);
+        let read = press.back(at);
         let outside = clip
             .of(c.of.as_deref())
             .any(|l| read.is_some_and(|at| l.changed_since(at)));
@@ -732,25 +728,9 @@ impl Clip {
         }
     }
 
-    /// Whether the row `n`, of the lists `at` says, is a dependent changed
-    /// since that the clause `c` says was not restored: it stands where the
-    /// list last read it, a row of the list `now` taken back over the key.
-    pub(super) fn changed(
-        &self,
-        press: &Press<'_>,
-        (n, c, at): (usize, &Clause, At),
-        now: &Rows,
-    ) -> bool {
-        let read = now.get(&n).and_then(|&to| back(press.moved, to));
-        let read_now = read.map(|spot| (n, spot)).into_iter().collect();
-        let lists = at.lists(&read_now, press.was);
-        let mut spots = lists.iter().filter_map(|r| r.get(&n));
-        spots.any(|&s| self.of(c.of.as_deref()).any(|l| l.changed_since(s)))
-    }
-
     /// The lines of the clipboard whose id is `id`: the one whose
     /// dependent a message says was not restored.
-    fn of(&self, id: Option<&str>) -> impl Iterator<Item = &Links> {
+    pub(super) fn of(&self, id: Option<&str>) -> impl Iterator<Item = &Links> {
         let id = id.map(str::as_bytes);
         self.links
             .iter()
@@ -792,7 +772,7 @@ impl Links {
     /// Whether the line `at`, of the files the list last read, is a
     /// dependent not as the write that unlinked it left it: one the list's
     /// keys changed, or a write behind the list moved or changed.
-    fn changed_since(&self, at: Spot) -> bool {
+    pub(super) fn changed_since(&self, at: Spot) -> bool {
         self.since.iter().any(|s| {
             let (row, line) = s.at(self.stacks[0]);
             row.map(|r| (0, r)) == Some(at) && (*line != s.left || s.lost)
@@ -950,12 +930,6 @@ pub(super) fn rows_kept(
     } else {
         lineid::remap(&read, &wrote)
     }
-}
-
-/// The line before a write that is `at` after it, followed as `moved` says.
-fn back(moved: &Moved, (file, at): Spot) -> Option<Spot> {
-    let was = moved.iter().position(|&to| to == Some(at));
-    was.map(|was| (file, was))
 }
 
 /// The row `moved` puts the row `r` on, if any.
@@ -1129,18 +1103,15 @@ pub(super) fn clip_held(
     clip_after(clip, (pasted, stacks, press.moved), (before, wrote), board)
 }
 
-/// How many of the todo lines `seen` the key wrote as they were, in another
-/// place: the line, or for twins its same-ranked twin, is there still.
-fn shifted(files: [&Files; 2], seen: &[(usize, usize)]) -> usize {
-    let [was, now] = files.map(|f| f[0].split(|b| *b == b'\n'));
-    let was: Vec<_> = was.collect();
-    let moved = |&(file, at): &(usize, usize)| {
-        let text = was.get(at).filter(|_| file == 0)?;
-        let twins = was[..at].iter().filter(|l| *l == text).count();
-        let there = now.clone().enumerate().filter(|(_, l)| l == text);
-        Some(there.map(|(i, _)| i).nth(twins)? != at)
-    };
-    seen.iter().filter_map(moved).filter(|m| *m).count()
+/// Whether the key wrote the lines of the todo file in another order, each
+/// as it was.
+fn moved(files: [&Files; 2]) -> bool {
+    let [mut was, mut now] =
+        files.map(|f| f[0].split(|b| *b == b'\n').collect::<Vec<_>>());
+    let wrote = was != now;
+    was.sort_unstable();
+    now.sort_unstable();
+    wrote && was == now
 }
 
 /// Drops the lines the key emptied beyond the done lines it wrote in the

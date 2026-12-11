@@ -51,8 +51,8 @@ fn rewrite(dir: &Path, op: u8, arg: usize) -> Rewrite {
 /// none when it changed, went or got a twin, or a twin of it went.
 fn went(before: &[String], op: u8, at: usize, twin: Option<&String>) -> Wents {
     let went = |i: usize| match (op, i.cmp(&at)) {
-        _ if matches!(op, 1 | 4) && twin == Some(&before[i]) => Vec::new(),
-        (0..=2, Ordering::Equal) => Vec::new(),
+        _ if twin == Some(&before[i]) => Vec::new(),
+        (0 | 1, Ordering::Equal) => Vec::new(),
         (1, Ordering::Greater) => vec![i - 1],
         (2, Ordering::Greater) | (3, _) => vec![i + 1],
         (5, _) if i >= at => vec![i + 1],
