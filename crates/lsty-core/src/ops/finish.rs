@@ -143,7 +143,7 @@ fn finish_task(
     fin.pending
         .extend(spawn_next(tx, env, id, &done, &mut fin.taken)?);
     if opts.ignore_blocked {
-        say_was_blocked(tx, id);
+        say_was_blocked(tx, id, env.actor.is_human());
     }
     Ok(())
 }
@@ -164,7 +164,8 @@ fn refuse_unready(
     refuse_unstarted(tx, actor, id, task)?;
     // A prerequisite of the call is done by the time its turn comes.
     if task.waits_outside(&fin.call) && !fin.opts.ignore_blocked {
-        refuse_blocked(tx, id, task, do_blocked_hint(tx, actor, task))?;
+        let hint = do_blocked_hint(tx, actor, task);
+        refuse_blocked(tx, (id, task), hint, actor.is_human())?;
     }
     Ok(())
 }

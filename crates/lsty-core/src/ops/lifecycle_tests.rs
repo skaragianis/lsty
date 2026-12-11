@@ -687,6 +687,37 @@ fn blocked_error_names_the_blockers() {
     assert_eq!(blockers[0].nr.to_string(), "1");
     assert_eq!(blockers[0].id.as_deref(), Some("a"));
     assert_eq!(blockers[0].source, Source::Todo);
+    // An agent reads each blocker by the id that finds that very task (the
+    // todo line before its done copy) and that lsty takes, else by its line.
+    let mine = "started:2026-09-29T0800Z owner:agent1";
+    let copy = "x 2026-09-28 A id:a\n";
+    let twins = copy.repeat(2);
+    let claimed = format!("A id:a\nB id:w dep:a {mine}\n");
+    let rows: [(&[u8], _, _, _); 7] = [
+        (b"A id:a\nB id:w dep:a\n", None, Op::Start, "id:a"),
+        (b"A id:a\nB id:w dep:a\n", Some(copy), Op::Start, "id:a"),
+        (claimed.as_bytes(), None, Op::Do, "id:a"),
+        (b"A id:a\nB id:w dep:a\nA id:a\n", None, Op::Start, "1"),
+        (b"A id:a\nB id:w dep:a\n", Some(&twins), Op::Start, "1"),
+        (b"A id:a+b\nB id:w dep:a+b\n", None, Op::Start, "1"),
+        (b"A id:a\xff\nB id:w dep:a\xff\n", None, Op::Start, "1"),
+    ];
+    for (todo, done, op, name) in rows {
+        let dir = folder(todo, done);
+        let mut env = dir.env();
+        env.actor = Actor::named("agent1").expect("actor");
+        let err = apply(&env, op, "id:w").expect_err(name);
+        let want = format!("task w is blocked by {name} (A)");
+        assert_eq!(parts(&err).1, want, "{}", todo.escape_ascii());
+    }
+    // Its note when it goes ahead names them the same way.
+    let dir = folder(format!("A id:a\nB id:w dep:a {mine}\n"), None);
+    let mut env = dir.env();
+    env.actor = Actor::named("agent1").expect("actor");
+    let out = apply(&env, Op::DoIgnoring, "id:w").expect("ignoring");
+    let notes = out.messages().into_iter().map(String::from_utf8);
+    let notes: Vec<_> = notes.map(Result::unwrap).collect();
+    assert!(notes.contains(&"w was blocked by id:a".into()), "{notes:?}");
 }
 
 #[test]

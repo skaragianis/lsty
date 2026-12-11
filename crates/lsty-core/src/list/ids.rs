@@ -45,8 +45,17 @@ pub(super) fn run<'o, 'k>(
     key: impl Fn(usize) -> &'k [u8],
 ) -> &'o [usize] {
     let lo = order.partition_point(|&i| key(i) < id);
-    let hi = order.partition_point(|&i| key(i) <= id);
-    order.get(lo..hi).unwrap_or_default()
+    let from = order.get(lo..).unwrap_or_default();
+    // The end is found by doubling a step while it stays in the run, so a
+    // long run costs as many looks as its length has bits.
+    let mut end = 1;
+    while from.get(end).is_some_and(|&i| key(i) == id) {
+        end *= 2;
+    }
+    let start = end / 2;
+    let tail = from.get(start..end.min(from.len())).unwrap_or_default();
+    let len = start + tail.partition_point(|&i| key(i) == id);
+    from.get(..len).unwrap_or_default()
 }
 
 /// Counts of the tasks of one id in each file.
@@ -160,23 +169,46 @@ impl Snapshot {
         })
     }
 
+    /// The `id:` of `task` when `by_id` finds that very task with it.
+    pub fn found_id(&self, task: &Task) -> Option<&[u8]> {
+        let at = Some((task.source(), task.nr()));
+        self.id_of(task)
+            .filter(|id| self.finds(id, at) == Some(true))
+    }
+
+    /// Whether `by_id` finds the line `at` with `id`; `None` when no line
+    /// holds `id`.
+    fn finds(&self, id: &[u8], at: Option<(Source, Nr)>) -> Option<bool> {
+        match self.look_up(id) {
+            Ok(task) => Some(Some((task?.source(), task?.nr())) == at),
+            Err(_) => Some(false),
+        }
+    }
+
+    /// What `by_id` finds: the one task of `id`, none when no line holds
+    /// it, or as the error the lines of a file that share it.
+    fn look_up(
+        &self,
+        id: &[u8],
+    ) -> std::result::Result<Option<&Task>, &[usize]> {
+        let found = self.with_id(id);
+        let split = found.partition_point(|&i| i < self.todo_tasks);
+        let (todo, done) = found.split_at(split);
+        match [todo, done].into_iter().find(|group| group.len() > 1) {
+            Some(twins) => Err(twins),
+            None => Ok(found.first().and_then(|&i| self.tasks.get(i))),
+        }
+    }
+
     /// The task that carries `id`. An id on one line of each file gives
     /// the todo file's task; an id on several lines of a file is
     /// `ambiguous`; an id on no line is `no_task`.
     pub fn by_id(&self, id: impl AsRef<[u8]>) -> Result<&Task> {
         let id = id.as_ref();
-        let found = self.with_id(id);
-        let Some(&first) = found.first() else {
-            return Err(no_task(id));
-        };
-        let split = found.partition_point(|&i| i < self.todo_tasks);
-        let (todo, done) = found.split_at(split);
-        for group in [todo, done] {
-            if group.len() > 1 {
-                return Err(self.ambiguous(id, group));
-            }
+        match self.look_up(id) {
+            Ok(task) => task.ok_or_else(|| no_task(id)),
+            Err(twins) => Err(self.ambiguous(id, twins)),
         }
-        self.tasks.get(first).ok_or_else(|| no_task(id))
     }
 
     /// How a message names the task at `nr` of `source` no row shows: by its
@@ -190,11 +222,9 @@ impl Snapshot {
         nr: Option<Nr>,
         id: Option<&Id>,
     ) -> Option<String> {
-        let named = id.filter(|id| match self.by_id(id.as_str().as_bytes()) {
-            Ok(task) => {
-                Some((task.source(), task.nr())) == nr.map(|n| (source, n))
-            }
-            Err(err) => err.code() == Code::NoTask,
+        let at = nr.map(|n| (source, n));
+        let named = id.filter(|id| {
+            self.finds(id.as_str().as_bytes(), at) != Some(false)
         });
         named.map(|id| format!("id:{id}")).or_else(|| {
             nr.map(|nr| match source {
