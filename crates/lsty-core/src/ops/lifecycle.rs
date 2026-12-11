@@ -62,15 +62,12 @@ pub(super) fn read_as_done(
 ) -> Error {
     let mut name = tx.name(id).typed(tx.given(id));
     // The refusal leaves the files as read: the id must find the task there.
-    name.id = name.id.filter(finds(tx, id));
+    let snap = tx.snapshot();
+    let found =
+        |k: &Id| snap.by_id(k.as_str()).is_ok_and(|t| t.task_id() == id);
+    name.id = name.id.filter(found);
     let steps = reopen_steps(actor, name, line).map(|s| lossy(&s.cli()));
     would(tx, id, " would read as done", steps.unwrap_or_default())
-}
-
-/// Whether an id finds the task `id` in the files as read.
-pub(super) fn finds(tx: &Tx, id: TaskId) -> impl Fn(&Id) -> bool {
-    let snap = tx.snapshot();
-    move |k| snap.by_id(k.as_str()).is_ok_and(|t| t.task_id() == id)
 }
 
 /// The refusal that says what the task `id` would become, with `hint`.
