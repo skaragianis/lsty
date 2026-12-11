@@ -5,7 +5,7 @@
 use std::{collections::HashMap, io::BufRead, path::Path};
 
 use lsty_core::{
-    errs::{At, Code, Error, Field, Result, quote},
+    errs::{At, Clause, Code, Error, Field, Result, Usage},
     ops::{self, Actor, Outcome, Target},
 };
 
@@ -95,12 +95,9 @@ pub fn inline_options(name: &str) -> Vec<String> {
         .collect()
 }
 
-/// The words after its name of a command that takes no selected tasks.
-pub(crate) const TAKES_NO_TASKS: &str = " takes no selected tasks";
-
 /// The refusal of selected tasks by a command that takes none.
 pub fn takes_no_tasks(name: &str) -> Error {
-    Error::new(Code::Usage, format!("{name}{TAKES_NO_TASKS}"))
+    Error::new(Code::Usage, Clause::TakesNoTasks(name.into()))
 }
 
 /// Runs the command given as `words` as the human, with the files, the
@@ -161,10 +158,9 @@ pub fn run_inline(
 
 fn refuse_options(opts: &Opts) -> Result<()> {
     match REFUSED.iter().find(|opt| opts.has(**opt)) {
-        Some(opt) => Err(Error::new(
-            Code::Usage,
-            format!("--{} is not available in the TUI", opt.name()),
-        )),
+        Some(opt) => {
+            Err(Error::new(Code::Usage, Usage::NotInTui(opt.name().into())))
+        }
         None => Ok(()),
     }
 }
@@ -172,18 +168,13 @@ fn refuse_options(opts: &Opts) -> Result<()> {
 fn unknown_first(args: &[String]) -> Error {
     match args.first() {
         Some(name) => unknown(name),
-        None => Error::new(Code::Usage, "missing command"),
+        None => Error::new(Code::Usage, Usage::MissingCommand),
     }
 }
 
-pub(crate) const UNKNOWN_COMMAND: &str = "unknown command ";
-
 pub(crate) fn unknown(name: &str) -> Error {
-    Error::new(
-        Code::UnknownCommand,
-        format!("{UNKNOWN_COMMAND}{}", quote(name)),
-    )
-    .with_field("command", Field::Str(name.to_owned()))
+    Error::new(Code::UnknownCommand, Usage::UnknownCommand(name.into()))
+        .with_field("command", Field::Str(name.to_owned()))
 }
 
 /// The lines of an output, with those of its stream read into memory.

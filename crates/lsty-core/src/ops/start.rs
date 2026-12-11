@@ -1,17 +1,18 @@
 //! `start`: mark tasks as underway.
 
 use super::{
+    Pass,
     claim::{ClaimMode, check_task_claim, claim_phrase, held_by_other},
     env::Env,
     lifecycle::{ClaimOpts, refuse_blocked, start_hint, with_claim},
     refs::Target,
-    result::{Outcome, Pass},
+    result::Outcome,
     run::run,
     staged::Path,
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, Result},
+    errs::{Of, Result},
     list::{State, TaskId},
     todotxt::Line,
 };
@@ -54,11 +55,8 @@ fn start_task(
     refuse_blocked(tx, (id, task), start_hint(tx, id, human), human)?;
     let claimed = with_claim(&line, env);
     tx.set(id, claimed.raw(), Path::Action);
-    let by = match env.actor.name() {
-        "" => String::new(),
-        name => format!(" by {name}"),
-    };
-    tx.did(name.then(format!(" started{by}")));
+    let by = Some(env.actor.name()).filter(|n| !n.is_empty());
+    tx.did(name.of(Of::Started(by.map(str::to_owned))));
     Ok(())
 }
 
@@ -74,7 +72,7 @@ fn restart_task(
     let task = tx.task(id).ok_or_else(gone)?;
     let snap = tx.snapshot();
     let Some(holder) = held_by_other(snap, &env.actor, task) else {
-        tx.pass(id, Pass::Underway, "");
+        tx.pass(id, (Pass::Underway, None), None);
         return Ok(());
     };
     let holder = holder.to_vec();
@@ -84,7 +82,8 @@ fn restart_task(
     let claimed = with_claim(line, env);
     tx.set(id, claimed.raw(), Path::Action);
     let phrase = claim_phrase(env.actor.is_human(), ClaimMode::Ends);
-    tx.note(Msg::claim(name, phrase, holder, env.actor.is_human()));
+    let yours = env.actor.is_human();
+    tx.note(name.of(Of::Claim(phrase, holder, yours, None)));
     tx.did_last();
     Ok(())
 }

@@ -13,7 +13,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{self, Code, EXIT_IO, Error},
+    errs::{Code, EXIT_IO, Error, Fail},
     keys::Stroke,
     lock::Cancel,
     visible::visible_bytes,
@@ -165,10 +165,7 @@ pub(crate) fn run_with<S: Screen>(
 }
 
 fn terminal_error(e: &io::Error, stderr: &mut dyn Write) -> u8 {
-    report(
-        &Error::new(Code::Io, format!("terminal: {}", errs::io_text(e))),
-        stderr,
-    )
+    report(&Error::new(Code::Io, Fail::Terminal(e.into())), stderr)
 }
 
 /// Writes `lsty: message` and the hint to `stderr`, and returns the exit
@@ -332,8 +329,7 @@ fn read_in_background(load: Box<Load>, tx: &Sender<Event>) {
                 drop(sender.send(Event::Msg(load.read())));
             });
     if let Err(e) = spawned {
-        let why =
-            Error::new(Code::Io, format!("reload: {}", errs::io_text(&e)));
+        let why = Error::new(Code::Io, Fail::Reload((&e).into()));
         // Nothing is left to tell when the loop has ended.
         drop(tx.send(Event::Msg(live::answer(serial, clock, Err(why)))));
     }
@@ -349,7 +345,7 @@ fn edit(
 ) {
     let result = match screen.suspend() {
         Ok(()) => (model.deps.run_editor)(words),
-        Err(e) => Err(format!("terminal: {}", errs::io_text(&e))),
+        Err(e) => Err(Fail::Terminal((&e).into())),
     };
     let back = screen.resume();
     // Nothing is left to tell when the loop has ended.

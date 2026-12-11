@@ -1,0 +1,584 @@
+//! What a message says, as data: each clause by its kind, with the tasks
+//! it names and the values it gives. [`super::words`] turns it into text.
+
+mod fail;
+
+pub use fail::{
+    Accepted, Access, Fail, Filter, FoundBy, Invalid, Op, Operator, Piece,
+    Refusal, Section, SetIn, Shell, Sys, Tui, Usage, Why,
+};
+use jiff::civil::Date;
+
+use super::{Msg, Name, Nr, Source};
+use crate::priority::Priority;
+
+/// Why an operation left a task as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pass {
+    /// `do`, `wontdo` or `due` on a task that is done.
+    AlreadyDone,
+    /// `do`, `wontdo` or `due` on a task that is won't do.
+    AlreadyWontdo,
+    /// `start` on a task that is underway.
+    Underway,
+    /// `stop` on a task that is not underway.
+    NotUnderway,
+    /// `due` on a task that has the date.
+    AlreadyDue,
+}
+
+/// One clause of a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Clause {
+    /// What is said of the task the clause starts with.
+    Of(Name, Of),
+    /// A task moved.
+    Moved {
+        /// The row the task left; when `back`, the row it is at.
+        first: Name,
+        /// The row it went to; when `back`, the row it left. None when it
+        /// is shown on the row it had.
+        second: Option<Name>,
+        /// Whether the move was undone.
+        back: bool,
+    },
+    /// A done task was put into another file: the file, the task as it
+    /// stands there, none when it is shown on the row it had.
+    Archived(File, Option<Name>),
+    /// A retry finished the interrupted move of the task, named by the
+    /// reference its target used.
+    FinishedMove(Name),
+    /// The dependents of moved lines were linked again.
+    Relinked(Vec<Name>),
+    /// The dependents a removal unblocked.
+    Unblocked(Vec<Name>),
+    /// A write brought in a loop of open tasks: its path, the first again
+    /// at the end.
+    Looped(Vec<Name>),
+    /// A `dep:` would close this path into a cycle.
+    Cycle(Vec<Name>),
+    /// The task is blocked by the blockers; `true` when on a cycle.
+    Blocked(Name, Vec<Blocker>, bool),
+    /// The task's text is not the expected one: the task, its text, the
+    /// text expected.
+    Mismatch(Name, Vec<u8>, Vec<u8>),
+    /// An id is on this many lines; the other lines, when the clause
+    /// names them.
+    Twins(String, usize, Vec<Name>),
+    /// An id another line holds.
+    IdTaken(String, Name),
+    /// An id in both files: the todo file, then the done file.
+    IdInBoth(String, File, File),
+    /// An id on this many lines of the file.
+    IdOnLinesOf(String, usize, File),
+    /// An id on this many lines, left in the file.
+    IdLeftIn(String, usize, File),
+    /// A dependent of this id that a paste did not put back.
+    Unrestored(String),
+    /// A dependent no row shows changed since: the id it waits for.
+    DependentChanged(String),
+    /// A dependent no row shows is gone: the id it waited for.
+    DependentGone(String),
+    /// A typed `rec:` token that is not valid, kept as typed.
+    NotValid(Vec<u8>),
+    /// A typed date token that is not a date, kept as typed.
+    NotADate(Vec<u8>),
+    /// A count.
+    Count(Count),
+    /// Nothing was ready: how many tasks were skipped, and why.
+    NothingReady(Vec<(usize, Skip)>),
+    /// Fixed words that name no task.
+    Said(Fixed),
+    /// What to do about it.
+    Hint(Hint),
+    /// What to do about a refusal, after it on the status line.
+    Tail(Hint),
+    /// What an undo or a redo says before the clauses of its key, or
+    /// (`false`) before why it can't run.
+    Way(Way, bool),
+    /// What only the list on screen says.
+    Screen(Screen),
+    /// `NAME takes no selected tasks`: the command `NAME` refused the
+    /// tasks a selection gave it.
+    TakesNoTasks(String),
+    /// No task is on the line or has the id of the reference, as typed.
+    NoTask(String),
+    /// Why a call failed.
+    Fail(Fail),
+    /// A line of the report file, as it is.
+    Logged(String),
+    /// The name of the command a step of the history ran.
+    Command(String),
+}
+
+/// A task that blocks another: its name and its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blocker(pub Name, pub Vec<u8>);
+
+/// Undo or redo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// An undo.
+    Undo,
+    /// A redo.
+    Redo,
+}
+
+/// Why `next` skipped tasks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skip {
+    /// They wait for other tasks.
+    Blocked,
+    /// They start later.
+    Later,
+    /// Another holds them.
+    Claimed,
+}
+
+/// What a clause says of the task it starts with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Of {
+    /// Fixed words.
+    Fixed(Fixed),
+    /// It was started, by the agent named.
+    Started(Option<String>),
+    /// `next` started it for the actor named; its text.
+    StartedBy(String, Vec<u8>),
+    /// `next` resumed it; its text.
+    Resumed(Vec<u8>),
+    /// It starts on this date.
+    StartsOn(String),
+    /// It was completed, as won't do when `true`; its text.
+    Done(bool, Vec<u8>),
+    /// It is due on this date.
+    Due(Date),
+    /// How it waits for the tasks named.
+    Waits(Waits, Vec<Name>),
+    /// It lost its claim for waiting on the tasks named; whose the claim
+    /// was, when not the actor's.
+    Stopped(Vec<Name>, Option<Vec<u8>>),
+    /// It was blocked by the tasks named.
+    WasBlockedBy(Vec<Name>),
+    /// It is the actor's own and blocked by these blockers; `true` on a
+    /// cycle.
+    BlockedBy(Vec<Blocker>, bool),
+    /// Its line as written.
+    Line(Vec<u8>),
+    /// It has no such tag.
+    HasNo(Vec<u8>),
+    /// Its text has no such term.
+    HasNoTerm(Vec<u8>),
+    /// The tag was taken off.
+    Untagged(Vec<u8>),
+    /// The tag was added.
+    Tagged(Token),
+    /// It had the tag already.
+    AlreadyHas(Token),
+    /// The tag (first) is now the other.
+    Reset(Vec<u8>, Token),
+    /// It has the key of this tag more than once: the first one counts.
+    FirstCounts(Token),
+    /// It is this id; `true` when it was already.
+    IsId(String, bool),
+    /// It has an id already, so it can't take this one.
+    AlreadyHasId(String),
+    /// It was reopened, as the task named when it moved, and whose claim
+    /// it is back to.
+    Reopened(Option<Name>, Option<Back>),
+    /// It is in the file named already.
+    AlreadyIn(File),
+    /// A key passed it over: why, and the due date it has.
+    Pass(Pass, Option<Date>),
+    /// It was given this priority.
+    Prioritized(Priority),
+    /// Its priority went from the first to the second.
+    Reprioritized(Priority, Priority),
+    /// It has this priority already.
+    HasPriority(Priority),
+    /// It was added, or found: how, its id, its text.
+    Added(Added, Option<String>, Vec<u8>),
+    /// A `dep:` on this id would close a cycle, so it was not restored.
+    WouldCloseCycle(String),
+    /// The next occurrence of it was added: its text, why it is due.
+    NextAdded(Vec<u8>, String),
+    /// Its claim: how it was touched, who has it, whether it is the
+    /// human's now, since when it is held.
+    Claim(Phrase, Vec<u8>, bool, Option<String>),
+}
+
+/// The words a clause says of its task, or, from `NothingChanged` on,
+/// the words of a clause that names none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the words say each")]
+pub enum Fixed {
+    Deleted,
+    Stopped,
+    Unchanged,
+    AlreadyOpen,
+    NoDueDate,
+    DueCleared,
+    NotArchived,
+    WouldBeEmpty,
+    NotStarted,
+    TargetAndAnchor,
+    TwoPriorities,
+    EditedMeanwhile,
+    ClaimByText,
+    StampByText,
+    IdNeverChanged,
+    PriorityByTag,
+    AlreadyGone,
+    IsDone,
+    IsArchived,
+    NoLongerMatches,
+    BadRec,
+    SeriesEnded,
+    RecStays,
+    AlreadyThere,
+    AlreadyAtTop,
+    AlreadyAtEnd,
+    Deprioritized,
+    NoPriority,
+    ChangedSince,
+    NothingChanged,
+    NothingToArchive,
+    NoDuplicates,
+    NewTaskWaits,
+    ListChanged,
+    EmptyTask,
+    NoSuchTask,
+}
+
+/// How a task waits for others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the words say each")]
+pub enum Waits {
+    Now,
+    Already,
+    NoLonger,
+    DoesNot,
+}
+
+/// Whose claim a reopened task is back to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Back {
+    /// The holder named.
+    To(Vec<u8>),
+    /// The human's again.
+    YoursAgain,
+    /// The human took it over.
+    NowYours,
+}
+
+/// How a task a line names is added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// It is new.
+    Added,
+    /// It was there.
+    Found,
+    /// It was there and took the id.
+    Named,
+}
+
+/// How a note says the claim of a task was touched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phrase {
+    /// The task is claimed by the holder.
+    Is,
+    /// An agent took the claim over from the holder.
+    TakenOver,
+    /// A human's key ended the claim of the holder.
+    Was,
+}
+
+/// What a count counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Count {
+    /// Tasks, and what of them.
+    Tasks(usize, Tasks),
+    /// Tasks archived to the file.
+    Archived(usize, File),
+    /// Blank lines removed.
+    Blanks(usize),
+    /// Duplicate tasks removed.
+    Duplicates(usize),
+    /// Stale claims skipped.
+    Stale(usize),
+    /// Tasks pasted: of them moved, and how many lines they were joined
+    /// from.
+    Pasted(usize, usize, usize),
+    /// Tasks yanked.
+    Yanked(usize),
+}
+
+/// What a count of tasks says of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tasks {
+    /// A key did them.
+    Did(Did),
+    /// A key passed them over.
+    Passed(Pass),
+    /// A prompt changed them (`true`) or did not.
+    Changed(bool),
+    /// A prompt moved them.
+    Moved,
+    /// Not done, so not archived.
+    NotDone,
+    /// Archived already.
+    AlreadyArchived,
+}
+
+/// How the list on screen names a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// By its row.
+    Row(usize),
+    /// By its line of the todo file, which no row shows.
+    Line(Nr),
+    /// By its line of the done file, which no row shows.
+    Done(Nr),
+    /// By its id.
+    Id(String),
+    /// By its words, when no row shows it.
+    Words(String),
+    /// As the command line names it: it has no line.
+    Typed(String),
+}
+
+/// What a key did to tasks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the words say each")]
+pub enum Did {
+    Done,
+    WontDo,
+    Started,
+    Stopped,
+    DueToday,
+}
+
+/// What to do about what a message says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hint {
+    /// Run the command on the tasks named, then the words after.
+    Run(Verb, Vec<Name>, After),
+    /// Take the `dep:` of the first task off each of the others.
+    Undep(Name, Vec<Name>),
+    /// Finish what the task waits for first, or the hint after.
+    Blocked(Option<Box<Self>>),
+    /// The actor's own task is blocked: the hint on a cycle, or work on the
+    /// blocker; or stop the claim.
+    OwnBlocked(Option<Box<Self>>),
+    /// Start the task first.
+    StartFirst(Name),
+    /// Give the task, by its text, a new id.
+    NewId(Name, String),
+    /// Run the command by id, on the handle, with the text.
+    UseId(String, String, String),
+    /// Give the priority first.
+    PriorityFirst(Priority),
+    /// The command's synopsis.
+    Usage(&'static str),
+    /// Fixed words.
+    Words(Words),
+    /// The person's text was kept in the file at this path.
+    KeptIn(String),
+}
+
+/// What words follow the tasks of a command a hint names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the words say each")]
+pub enum After {
+    None,
+    First,
+    IgnoreBlocked,
+    Priority(Priority),
+}
+
+/// The command a hint runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the words say each")]
+pub enum Verb {
+    Do,
+    Reopen,
+    Del,
+    Pri,
+}
+
+/// A tag a message names: its key, empty for a project or a context, and
+/// its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Token {
+    /// The key, `due` of `due:2026-01-02`.
+    pub key: Vec<u8>,
+    /// The text, as the line holds it.
+    pub text: Vec<u8>,
+}
+
+/// A kind of task the list can hide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Hidden {
+    /// Tasks with a threshold date in the future.
+    Later,
+    /// Tasks with open blockers.
+    Blocked,
+    /// Completed tasks.
+    Done,
+    /// Tasks in the done file.
+    Archive,
+}
+
+/// A file a message names: which, and its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    /// Which file.
+    pub source: Source,
+    /// Its name, as shown.
+    pub name: String,
+}
+
+/// Fixed words of a hint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the words say each")]
+pub enum Words {
+    Help,
+    HelpCommands,
+    Ended,
+    Unstarted,
+    Claimed,
+    Takeover,
+    Start,
+    Stop,
+    IdEachLine,
+    PrefixWord,
+    StampWord,
+    TagForms,
+    RefForms,
+    AgentIds,
+    NoRefs,
+    AfterId,
+    CompletionStamped,
+    CreationStamped,
+    OneId,
+    IdKept,
+    Bar,
+    Dd,
+    Addm,
+    AddThenDo,
+    AddOpenThenDo,
+    OwnerOrHuman,
+    OwnerPerWorker,
+    CheckFile,
+    CheckTodoFile,
+    CheckTodoDir,
+    CheckDefaultFile,
+    NoTodoFound,
+}
+
+/// What only the list on screen says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Screen {
+    /// Fixed words.
+    Notice(Notice),
+    /// The file named is locked by another writer.
+    Busy(String),
+    /// The one archived task, by its row or its words, can't take the key.
+    Archived(Shown),
+    /// The one done task can't take the key.
+    Closed(Shown),
+    /// The archived task has no id for a `dep:`.
+    NoId(Shown),
+    /// Reopening would leave the tasks named empty; `true` when the press
+    /// covers no other task.
+    Emptied(Vec<Shown>, bool),
+    /// The view is sorted by this field.
+    Sorted(String),
+    /// What was opened.
+    Opened(String),
+    /// A setting was set, and saved to the path when it was.
+    Set(String, Option<String>),
+    /// The twins of the task are not shown; the switch that shows them,
+    /// or none for `gc`.
+    Hidden(Option<Hidden>),
+    /// The key that gives the twin, so named, a new id.
+    NewId(Shown),
+    /// A theme was chosen, and saved to the path when it was.
+    Theme(String, Option<String>),
+    /// The task stopped matching the view: it hides soon.
+    Sticky,
+    /// The task has this many links, none of them the one asked for.
+    Links(usize),
+    /// What failed, and why.
+    Failed(Failed, Fail),
+    /// A warning of a file read: its source, its words, and which of how
+    /// many it is when there are several.
+    Warning(SetIn, Msg, Option<(usize, usize)>),
+    /// The saved filter named, before why it is left out.
+    Filter(String),
+    /// An option as `:set NAME?` shows it, as `:set` takes it back.
+    Value(String),
+}
+
+/// What failed on screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failed {
+    /// Opening the path or link.
+    Open(String),
+    /// Saving the theme.
+    SaveTheme,
+    /// Saving the session's state.
+    SaveSession,
+    /// Saving the settings of these keys.
+    Save(String),
+    /// The editor.
+    Editor,
+    /// Watching the file named.
+    Watch(String),
+}
+
+/// Fixed words of the list on screen, and of `show`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the words say each")]
+pub enum Notice {
+    Refused,
+    DepRefused,
+    Gone,
+    DueToday,
+    SomeDone,
+    SomeArchived,
+    AllDone,
+    PutBack,
+    NoLink,
+    NoLastVisual,
+    VisualNotShown,
+    NoJumpBack,
+    NoUndo,
+    NoRedo,
+    NoFilters,
+    FiltersCleared,
+    Unreadable,
+    Discarded,
+    Alike,
+    NoTags,
+    NoBox,
+    CopiedInstead,
+    Cycle,
+    NoPrerequisite,
+    NothingMatches,
+    TooSmall,
+}
+
+/// What the status line says of the files or of a new task, worded on the
+/// spot and never a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// The file named went from its folder.
+    Deleted(String),
+    /// The file named is locked: the list is the last one read.
+    LastRead(String),
+    /// This many sync conflict copies are beside the files.
+    Copies(usize),
+    /// The new task will make the task named wait: the start of its
+    /// text, cut to fit the status line by the screen that shows it.
+    Blocks(String),
+}

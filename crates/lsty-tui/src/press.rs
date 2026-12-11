@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use lsty_core::{
     dates::Date,
-    errs::Source,
+    errs::{Did, Notice, Source},
     keys::{Action, Category, Matcher, Mode},
     list::{Snapshot, State, Task},
     ops::reopens_empty,
@@ -19,7 +19,6 @@ use crate::{
     focus::Focus,
     hints,
     history::{Again, Step},
-    messages,
     model::{Lost, Model},
     panel::Panel,
     prompt::Kind as PromptKind,
@@ -47,13 +46,13 @@ pub(crate) enum Command {
 impl Command {
     /// How the short form of a press that passed tasks over says what it
     /// did, for the commands that can.
-    pub(crate) const fn did(self) -> Option<&'static str> {
+    pub(crate) const fn did(self) -> Option<Did> {
         match self {
-            Self::Do => Some("done"),
-            Self::Wontdo => Some("won't do"),
-            Self::Start => Some("started"),
-            Self::Stop => Some("stopped"),
-            Self::Due => Some("due today"),
+            Self::Do => Some(Did::Done),
+            Self::Wontdo => Some(Did::WontDo),
+            Self::Start => Some(Did::Started),
+            Self::Stop => Some(Did::Stopped),
+            Self::Due => Some(Did::DueToday),
             Self::Reopen | Self::Delete | Self::Step { .. } => None,
         }
     }
@@ -80,7 +79,7 @@ pub(crate) enum Refusal {
     /// `go` on an archived task without an id.
     NoId,
     /// The key has nothing to work on, and says this.
-    Says(&'static str),
+    Says(Notice),
     /// `gD` on tasks that are all due today or done.
     DueToday,
     /// `t` in the window after it stopped tasks whose lines changed since.
@@ -429,15 +428,12 @@ const fn quiet(lit: bool) -> Answer {
 /// `gc`: lit while the filter text, which every panel pick writes into,
 /// is there to clear.
 fn clear_filters(m: &Model) -> Answer {
-    lit_if(!m.search.is_empty(), Refusal::Says(messages::NO_FILTERS))
+    lit_if(!m.search.is_empty(), Refusal::Says(Notice::NoFilters))
 }
 
 /// `*`: lit while the cursor task has a project or context to filter by.
 fn filter_like_cursor(m: &Model) -> Answer {
-    lit_if(
-        m.like_cursor().is_some(),
-        Refusal::Says("no projects or contexts to filter by"),
-    )
+    lit_if(m.like_cursor().is_some(), Refusal::Says(Notice::NoTags))
 }
 
 /// A dependent needs an id, which an archived task without one lacks.
@@ -501,10 +497,10 @@ fn put_back_answer(m: &Model) -> Answer {
 /// and as they were; dim, with a reason, when not or none was ever made.
 fn reselect_visual(m: &Model) -> Answer {
     let Some(last) = &m.last_visual else {
-        return Answer::Refused(Refusal::Says(messages::NO_LAST_VISUAL));
+        return Answer::Refused(Refusal::Says(Notice::NoLastVisual));
     };
     let Some(shown) = m.last_visual_shown() else {
-        return Answer::Refused(Refusal::Says(messages::VISUAL_NOT_SHOWN));
+        return Answer::Refused(Refusal::Says(Notice::VisualNotShown));
     };
     lit_if(
         !last.changed && run_ends(&shown).is_some(),
@@ -523,7 +519,7 @@ fn recalls_range(m: &Model) -> bool {
 /// `<C-o>`: lit while a place is left to go back to; dim, with a reason,
 /// when none is.
 fn jump_back_answer(m: &Model) -> Answer {
-    lit_if(m.has_jump_back(), Refusal::Says(messages::NO_JUMP_BACK))
+    lit_if(m.has_jump_back(), Refusal::Says(Notice::NoJumpBack))
 }
 
 /// Whether the open field, if any, would change by `action`.
@@ -545,7 +541,7 @@ fn can_step(m: &Model) -> bool {
 fn focus_last(m: &Model) -> Answer {
     lit_if(
         m.focus_after(Action::FocusLast).is_some(),
-        Refusal::Says("no box to go back to"),
+        Refusal::Says(Notice::NoBox),
     )
 }
 
@@ -567,7 +563,7 @@ fn open_link(m: &Model, s: &Summary) -> Answer {
     }
     let wanted = if m.focus == Focus::Detail { 1 } else { s.count };
     let lit = m.cursor_links().len() >= wanted.max(1);
-    lit_if(lit, Refusal::Says(messages::NO_LINK))
+    lit_if(lit, Refusal::Says(Notice::NoLink))
 }
 
 /// What a press of `action` over the tasks of `s` would do. Every action is
@@ -634,11 +630,11 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         Action::OpenLink => return open_link(m, s),
         Action::Undo => {
             let lit = m.kept.is_some() || !m.hist.undo.is_empty();
-            return lit_if(lit, Refusal::Says(messages::NO_UNDO));
+            return lit_if(lit, Refusal::Says(Notice::NoUndo));
         }
         Action::Redo => {
             let lit = !m.hist.redo.is_empty();
-            return lit_if(lit, Refusal::Says(messages::NO_REDO));
+            return lit_if(lit, Refusal::Says(Notice::NoRedo));
         }
         Action::Repeat => return repeat(m, s.count),
         Action::DeleteChar

@@ -3,15 +3,15 @@
 
 use std::sync::Arc;
 
-use crate::discover::Found;
+use crate::{discover::Found, errs::Fail};
 
 /// What a watcher reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
     /// One of the two files may have changed.
     Changed,
-    /// The system's watch failed; the reason is its own text.
-    Failed(String),
+    /// The system's watch failed, and why.
+    Failed(Fail),
 }
 
 /// Where a watcher hands its notices. It is called from the system's
@@ -26,13 +26,13 @@ pub trait Watcher {
     /// # Errors
     ///
     /// The reason a folder cannot be watched.
-    fn rewatch(&mut self) -> Result<(), String>;
+    fn rewatch(&mut self) -> Result<(), Fail>;
 }
 
 /// Starts a watch on the files of `found`, handing its notices to the
 /// sink.
 pub type WatchFn<'a> =
-    dyn Fn(&Found, Sink) -> Result<Box<dyn Watcher>, String> + 'a;
+    dyn Fn(&Found, Sink) -> Result<Box<dyn Watcher>, Fail> + 'a;
 
 /// A watch starter the program owns.
 pub type Watch = Box<WatchFn<'static>>;

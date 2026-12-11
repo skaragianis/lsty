@@ -1,28 +1,24 @@
 //! What a message says: its clauses, each read once into what it says of the
 //! tasks it names.
 
-use std::iter;
+use std::mem::replace;
 
 use lsty_core::{
     config::Hidden,
-    errs::Phrase,
-    ops::{
-        BLOCKED_BY, CHANGED_SINCE, CLOSES_CYCLE, DELETED, ON_CYCLE, Pass,
-        REOPENED, REOPENED_AS, WAS_CLAIMED, WOULD_CYCLE,
+    errs::{
+        self, Added, After, Back as Whose, Clause as C, Fixed, Hint, Of as O,
+        Phrase, Screen, Shown, Source, Verb, Waits, Words, lossy,
     },
+    ops::Pass,
 };
 
-use crate::{
-    history::Way,
-    messages::{ARCHIVED_NO_ID, ARCHIVED_TASK, CLOSED_TASK, STICKY},
-    press::Command::{Due, Start, Stop},
-    sidebar::TOGGLES,
-};
+use crate::press::Command::{Due, Start, Stop};
 
+#[cfg(test)]
+pub(super) mod typed;
 mod words;
 
-use words::Words;
-pub(super) use words::{Count, Echo, PASSES, left_by};
+pub(super) use words::{Count, Echo, PASSES, Tagged, left_by};
 
 /// The task a message names.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,44 +34,33 @@ pub(super) enum Name {
 }
 
 impl Name {
-    /// The name `text` starts with, and what follows it; `task 3` is `3`.
-    fn lead(text: &str) -> Option<(Self, &str)> {
-        fn word(t: &str) -> (&str, &str) {
-            t.split_at(t.find([' ', ',']).unwrap_or(t.len()))
-        }
-        let text = text.strip_prefix("task ").unwrap_or(text);
-        let (head, rest) = word(text);
-        let number = |n: &str| n.parse().ok();
-        if head == "line" {
-            let (n, rest) = word(rest.strip_prefix(' ')?);
-            return Some((Self::Line(number(n)?), rest));
-        }
-        let name = if let Some(n) = head.strip_prefix("done:") {
-            Self::Done(number(n)?)
-        } else if let Some(id) = head.strip_prefix("id:") {
-            Self::Id(id.to_owned())
-        } else {
-            Self::Row(number(head)?)
-        };
-        Some((name, rest))
+    /// The task the list shows for `name`, once the message is placed.
+    fn of(name: &errs::Name) -> Self {
+        let shown = name.shown.as_ref();
+        Self::shown(shown.unwrap_or_else(|| panic!("{name:?} is not shown")))
     }
 
-    /// Whether `text` is a name and nothing more.
-    fn whole(text: &str) -> bool {
-        Self::lead(text).is_some_and(|(_, rest)| rest.is_empty())
-    }
-
-    /// The name `text` is; a text that is no name fails.
-    fn first(text: &str) -> Self {
-        match Self::lead(text) {
-            Some((name, "")) => name,
-            _ => panic!("{text:?} names no task"),
+    /// The task `shown` names: one of a row or a line.
+    fn shown(shown: &Shown) -> Self {
+        match shown {
+            Shown::Row(row) => Self::Row(*row),
+            Shown::Line(nr) => Self::Line(nr.index() + 1),
+            Shown::Done(nr) => Self::Done(nr.index() + 1),
+            Shown::Id(id) => Self::Id(id.clone()),
+            Shown::Words(_) | Shown::Typed(_) => {
+                panic!("{shown:?} names no task")
+            }
         }
     }
 
-    /// The tasks a list of names gives: `1, 3`.
-    fn list(text: &str) -> Vec<Self> {
-        text.split(", ").map(Self::first).collect()
+    /// The first task `names` name.
+    fn first(names: &[errs::Name]) -> Option<Self> {
+        names.first().map(Self::of)
+    }
+
+    /// The tasks `names` name.
+    fn list(names: &[errs::Name]) -> Vec<Self> {
+        names.iter().map(Self::of).collect()
     }
 
     /// The place of the row it names.
@@ -127,23 +112,6 @@ pub(super) struct Move {
 }
 
 impl Move {
-    /// The move the words `rest` say of the task `name`, if they do.
-    fn of(name: &Name, rest: &str) -> Option<Self> {
-        let go = |from, to, via| Some(Self { from, to, via });
-        let task = || name.clone();
-        if let Some(to) = rest.strip_prefix(REOPENED_AS) {
-            go(task(), Name::first(to), Via::Reopened)
-        } else if let Some(to) = rest.strip_prefix(" moved to ") {
-            go(task(), Name::first(to), Via::To)
-        } else if let Some(from) = rest.strip_prefix(" moved back from ") {
-            go(Name::first(from), task(), Via::Back)
-        } else {
-            let stays = [(" moved", Via::To), (" moved back", Via::Back)];
-            let (_, via) = stays.into_iter().find(|(w, _)| *w == rest)?;
-            go(task(), task(), via)
-        }
-    }
-
     /// Whether the move takes the task of the row `row` to another row, or
     /// a task of another row to it; a reopening is no such move.
     pub(super) fn shifts(&self, row: &Name) -> bool {
@@ -195,30 +163,15 @@ pub(super) enum Link {
 }
 
 impl Link {
-    /// The tasks and the link the words `rest` that follow a task say.
-    fn of(rest: &str) -> Option<(Vec<Name>, Self)> {
-        if let Some(rest) = rest.strip_prefix(" stopped: waits for ") {
-            let (rest, holder) = match rest.split_once(WAS_CLAIMED) {
-                Some((rest, by)) => {
-                    let by = by.strip_suffix(')');
-                    (rest, Some(by.unwrap_or_else(|| panic!("{rest:?} (was"))))
-                }
-                None => (rest, None),
-            };
-            let holder = holder.map(str::to_owned);
-            return Some((Name::list(rest), Self::Stopped(holder)));
-        }
-        let words = [
-            (" now waits for ", true, false),
-            (" already waits for ", true, true),
-            (" no longer waits for ", false, true),
-            (" does not wait for ", false, false),
-        ];
-        let (rest, waits, had) =
-            words.iter().find_map(|(w, waits, had)| {
-                Some((rest.strip_prefix(w)?, *waits, *had))
-            })?;
-        Some((Name::list(rest), Self::Waits { waits, had }))
+    /// What `how` says of the `dep:` before and after the key.
+    const fn of(how: Waits) -> Self {
+        let (waits, had) = match how {
+            Waits::Now => (true, false),
+            Waits::Already => (true, true),
+            Waits::NoLonger => (false, true),
+            Waits::DoesNot => (false, false),
+        };
+        Self::Waits { waits, had }
     }
 }
 
@@ -250,45 +203,134 @@ pub(super) enum Left {
 }
 
 impl Twins {
-    /// The clause the words `rest` that follow a task make, if they say it
-    /// is on N lines.
-    fn of(rest: &str) -> Option<Self> {
-        let (n, tail) = rest.strip_prefix(" is on ")?.split_once(" lines")?;
-        let lines = n.parse().ok()?;
-        let (twins, hint) = tail.split_once(" — ").unwrap_or((tail, ""));
-        let says = |name: &str| {
-            hint == format!("the {name} switch in [5] Filters shows them")
+    /// A twin on `lines` lines, the others left in the file `file`.
+    fn left_in(lines: usize, file: &errs::File) -> Self {
+        Self {
+            lines,
+            left: Left::Bare(Some(file.source.pick(0, 1))),
+            step: None,
+        }
+    }
+
+    /// A twin on `lines` lines, `also` on the other lines named.
+    fn of(lines: usize, also: &[errs::Name]) -> Self {
+        let left = if also.is_empty() {
+            Left::Bare(None)
+        } else {
+            Left::Named(Name::list(also))
         };
-        let switch = TOGGLES.iter().find(|(_, name)| says(name));
-        let hidden = (hint == "gc shows them")
-            .then_some(None)
-            .or_else(|| switch.map(|(what, _)| Some(*what)));
-        let step = hint.strip_prefix(":id ");
-        let step = step.and_then(|s| s.strip_suffix(" gives one a new id"));
-        let unshown = twins.strip_suffix(", none shown");
-        let unshown = unshown.and_then(|t| t.strip_prefix(", also on "));
-        let left = match twins {
-            ", none shown" => hidden.map(Left::Hidden),
-            _ if unshown.is_some() => unshown
-                .zip(hidden)
-                .map(|(names, h)| Left::Unshown(Name::list(names), h)),
-            // any other hint is the `:id` step, or none
-            _ if !hint.is_empty() && step.is_none() => None,
-            "" => Some(Left::Bare(None)),
-            " of todo.txt" => Some(Left::Bare(Some(0))),
-            " of done.txt" => Some(Left::Bare(Some(1))),
-            _ => twins
-                .strip_prefix(", also on ")
-                .map(|names| Left::Named(Name::list(names))),
+        Self {
+            lines,
+            left,
+            step: None,
+        }
+    }
+
+    /// Reads the screen words `after` it: the `:id` step, or what hides
+    /// the other lines when it names none.
+    fn then(&mut self, after: &Screen) {
+        let left = replace(&mut self.left, Left::Bare(None));
+        self.left = match (after, left, &self.step) {
+            (
+                Screen::NewId(at),
+                left @ (Left::Named(_) | Left::Bare(None)),
+                None,
+            ) => {
+                self.step = Some(Name::shown(at));
+                left
+            }
+            (Screen::Hidden(switch), Left::Bare(None), None) => {
+                Left::Hidden(*switch)
+            }
+            (Screen::Hidden(switch), Left::Named(names), None) => {
+                Left::Unshown(names, *switch)
+            }
+            (_, left, _) => {
+                panic!(
+                    "unknown twin refusal: {left:?} {self:?}, then {after:?}"
+                )
+            }
         };
-        let left =
-            left.unwrap_or_else(|| panic!("unknown twin refusal: {rest:?}"));
-        let step = step.map(Name::first);
-        Some(Self { lines, left, step })
     }
 }
 
-/// Whose claim a reopened task says it is back to.
+/// What a blocked task says: each open prerequisite, by its name and its
+/// text; whether it is on a cycle; and the hint after.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Blocked {
+    pub(super) by: Vec<(Name, String)>,
+    pub(super) cycle: bool,
+    /// The hint after it, once read.
+    pub(super) then: Option<Then>,
+}
+
+/// The hint after a blocked task.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Then {
+    /// Finish what it waits for first, or (`Some`) repeat the do with
+    /// `--ignore-blocked` on the tasks named.
+    Finish(Option<Vec<Name>>),
+    /// On a cycle: repeat the do with `--ignore-blocked` on the tasks
+    /// named.
+    Do(Vec<Name>),
+    /// Take the `dep:` of the task off each of the others first.
+    Undep(Name, Vec<Name>),
+    /// Write it without `started:`.
+    Unstarted,
+}
+
+impl Blocked {
+    /// The blocked task of the blockers `by`, on a cycle when `cycle`.
+    fn of(by: &[errs::Blocker], cycle: bool) -> Self {
+        let by = by
+            .iter()
+            .map(|errs::Blocker(n, text)| (Name::of(n), lossy(text)));
+        Self {
+            by: by.collect(),
+            cycle,
+            then: None,
+        }
+    }
+}
+
+impl Then {
+    /// The hint `tail` after a blocked task; a name a message leaves out
+    /// where tasks are `selected` is none of those it names.
+    fn of(tail: &Hint, selected: bool) -> Self {
+        let called = |names: &[errs::Name]| {
+            let named = names.iter().filter(|n| !n.left_out(selected));
+            named.map(Name::of).collect()
+        };
+        let ignore = |or: &Hint| {
+            let Hint::Run(Verb::Do, names, After::IgnoreBlocked) = or else {
+                return None;
+            };
+            Some(called(names))
+        };
+        let then = match tail {
+            Hint::Blocked(None) => Some(Self::Finish(None)),
+            Hint::Blocked(Some(or)) => {
+                ignore(or).map(|n| Self::Finish(Some(n)))
+            }
+            Hint::Run(..) => ignore(tail).map(Self::Do),
+            Hint::Undep(task, on) => {
+                Some(Self::Undep(Name::of(task), Name::list(on)))
+            }
+            Hint::Words(Words::Unstarted) => Some(Self::Unstarted),
+            Hint::OwnBlocked(_)
+            | Hint::StartFirst(_)
+            | Hint::NewId(..)
+            | Hint::UseId(..)
+            | Hint::PriorityFirst(_)
+            | Hint::Usage(_)
+            | Hint::Words(_)
+            | Hint::KeptIn(_) => None,
+        };
+        then.unwrap_or_else(|| panic!("blocked, then {tail:?}"))
+    }
+}
+
+/// Whose claim a reopened task is back to.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Back {
     To(String),
@@ -337,9 +379,8 @@ pub(super) enum Kind {
     /// `1: dep:b would close a cycle; not restored`: a dependent a paste did
     /// not put back, by the id it waited for.
     Closes(String),
-    /// `is blocked by` and the words after it: `1 (A), 3 (C)` and what
-    /// follows them.
-    Blocked(String),
+    /// `is blocked by` and what follows.
+    Blocked(Blocked),
     /// `4 reopened`.
     Reopened,
     /// `4 deleted`.
@@ -358,12 +399,11 @@ pub(super) enum Kind {
     /// A count, in place of a task (`2 tasks moved`) or of what a paste
     /// or a yank wrote.
     Count(usize, Count),
-    /// `X is done — x reopens it`, `is archived` and `is archived and has
-    /// no id`: the refusal of a key on the one closed task named `X`: its
-    /// row, or its words when archived.
-    Closed(String),
-    /// Words that say nothing of the lines: see [`Words::told`] and
-    /// [`Words::told_of`].
+    /// `X is done — x reopens it`, and `is archived`: the refusal of a key
+    /// on the one closed task named `X`: its row, or its words when
+    /// archived.
+    Closed(Shown),
+    /// Words that say nothing of the lines.
     Told,
     /// `sort takes no selected tasks`: a command refused a selection, which
     /// is still on.
@@ -373,101 +413,38 @@ pub(super) enum Kind {
     /// waits for it, whose `dep:` a delete would take.
     Emptied,
     /// A dependent a paste did not put back (`dep:b not restored`, `a
-    /// dependent of b is gone`), by the id it waited for:
-    /// [`Words::unrestored`].
+    /// dependent of b is gone`), by the id it waited for.
     Unrestored(String),
     /// What follows a task and no clause above says: an edit, the task's
     /// line as written, which the checks find on the row it names.
-    Edited(String),
+    Edited(Vec<u8>),
 }
 
 impl Kind {
-    /// A clause that starts with a word.
-    fn unnamed(words: &Words<'_>) -> Option<Self> {
-        let nameless =
-            words.unrestored().map(|id| Self::Unrestored(id.into()));
-        let nameless = nameless
-            .or_else(|| words.told().then_some(Self::Told))
-            .or_else(|| words.unselectable().then_some(Self::Unselectable));
-        if nameless.is_some() {
-            return nameless;
-        }
-        let text = words.text;
-        let after = |w: &str| text.strip_prefix(w);
-        let dependents =
-            [("unblocked ", Of::Dependents), ("relinked ", Of::Relinked)];
-        let dependents = dependents
-            .into_iter()
-            .find_map(|(w, of)| Some((after(w)?, of)));
-        if let Some((list, of)) = dependents {
-            Some(Self::Names(of, Name::list(list)))
-        } else if let Some(n) = after("finished an interrupted move of ") {
-            Some(Self::Finished(Name::first(n)))
-        } else if let Some(tail) = after("archived to done.txt") {
-            let to =
-                tail.strip_prefix(" as ").map_or_else(Vec::new, Name::list);
-            assert!(!to.is_empty() || tail.is_empty(), "archived to {tail:?}");
-            Some(Self::Names(Of::ArchivedTo, to))
-        } else {
-            Self::back(words)
+    /// The note that `holder` holds (`Is`) or held the claim on a task.
+    fn claim(how: Phrase, holder: &[u8]) -> Self {
+        let how = match how {
+            Phrase::Is => Note::Is,
+            Phrase::Was | Phrase::TakenOver => Note::Was,
+        };
+        Self::Claim {
+            how,
+            holder: lossy(holder),
         }
     }
 
-    /// The owner a reopened task is said to be back with.
-    fn back(words: &Words<'_>) -> Option<Self> {
-        let text = words.text;
-        match text {
-            "now yours" => Some(Self::Yours),
-            "yours again" => Some(Self::Back(Back::YoursAgain)),
-            _ => text
-                .strip_prefix("back to ")
-                .map(|owner| Self::Back(Back::To(owner.into()))),
-        }
-    }
-
-    /// The note of a claim the words `rest` that follow a task say.
-    fn claim(rest: &str) -> Option<Self> {
-        let notes = [
-            (Phrase::Is.words(), Note::Is),
-            (Phrase::Was.words(), Note::Was),
-        ];
-        notes.into_iter().find_map(|(w, how)| {
-            let holder = rest.strip_prefix(w)?.to_owned();
-            Some(Self::Claim { how, holder })
-        })
-    }
-
-    /// A clause that starts with the task `name`, then `rest`; `archived`
-    /// says the clause after it tells where the task was archived to.
-    fn named(name: &Name, rest: &str, archived: bool) -> Option<Self> {
-        let said = Self::claim(rest)
-            .or_else(|| Link::of(rest).map(|(n, link)| Self::Waits(n, link)))
-            .or_else(|| {
-                let by = rest.strip_prefix(BLOCKED_BY)?;
-                Some(Self::Blocked(by.to_owned()))
-            })
-            .or_else(|| Twins::of(rest).map(Self::Twins))
-            .or_else(|| Self::cycle(name, rest))
-            .or_else(|| Move::of(name, rest).map(Self::Moved));
-        if said.is_some() {
-            return said;
-        }
-        let added = matches!(rest.split(' ').nth(1), Some("added" | "added:"));
-        let words = Words::new(rest);
-        match rest {
-            REOPENED => Some(Self::Reopened),
-            DELETED => Some(Self::Deleted),
-            CHANGED_SINCE => Some(Self::Left),
-            _ if added => Some(Self::Added),
-            _ if words.told_of() => Some(Self::Told),
-            _ if words.emptied() => Some(Self::Emptied),
-            _ => Echo::of(&words, archived).map(Self::Echo),
+    /// The note of whose claim a reopened task is back to.
+    fn back(back: &Whose) -> Self {
+        match back {
+            Whose::To(holder) => Self::Back(Back::To(lossy(holder))),
+            Whose::YoursAgain => Self::Back(Back::YoursAgain),
+            Whose::NowYours => Self::Yours,
         }
     }
 
     /// What the clause says of the task it names: words that only tell and
     /// echoes of a line already so leave it as it was.
-    pub(super) const fn said(&self) -> Said {
+    pub(super) fn said(&self) -> Said {
         match self {
             Self::Left => Said::Left,
             Self::Told
@@ -478,8 +455,14 @@ impl Kind {
             | Self::Closes(_)
             | Self::Blocked(_)
             | Self::Echo(
-                Echo::Passed { .. } | Echo::Tag { already: true, .. },
+                Echo::Passed { .. }
+                | Echo::Tag { already: true, .. }
+                | Echo::Deprioritized { already: true }
+                | Echo::NoDue { already: true },
             ) => Said::Already,
+            Self::Echo(Echo::Prioritized(from, to)) if *from == Some(*to) => {
+                Said::Already
+            }
             Self::Waits(_, Link::Waits { waits, had }) if *waits == *had => {
                 Said::Already
             }
@@ -514,6 +497,7 @@ impl Kind {
                 | Self::Yours
                 | Self::Back(_)
                 | Self::Finished(_)
+                | Self::Echo(Echo::First(_))
                 | Self::Names(Of::ArchivedTo | Of::Relinked, _)
                 | Self::Waits(_, Link::Stopped(_))
         )
@@ -556,12 +540,10 @@ impl Kind {
         } else if let Self::Echo(Echo::Done { state, .. }) = self {
             Some(*state)
         } else if let Self::Echo(Echo::Tag {
-            key,
+            tag: Tagged::Due(_),
             has: true,
             already: false,
-            ..
         }) = self
-            && key == "due"
         {
             left_by(Due)
         } else {
@@ -578,18 +560,6 @@ impl Kind {
             return names;
         }
         &[]
-    }
-
-    /// The path of a refusal that a `dep:` would close a cycle, or of a
-    /// loop the key brought in.
-    fn cycle(name: &Name, rest: &str) -> Option<Self> {
-        let (rest, kind): (_, fn(_) -> _) =
-            match rest.strip_suffix(WOULD_CYCLE) {
-                Some(rest) => (rest, Self::Cycle),
-                None => (rest.strip_suffix(ON_CYCLE)?, Self::Loop),
-            };
-        let path = rest.strip_prefix(" → ")?.split(" → ").map(Name::first);
-        Some(kind(iter::once(name.clone()).chain(path).collect()))
     }
 
     /// Whether the clause names its task by the row it had before the key.
@@ -613,69 +583,13 @@ pub(super) struct Clause {
 }
 
 impl Clause {
-    /// The task and the id of `N: dep:ID would close a cycle; not restored`.
-    fn closes(text: &str) -> Option<(Name, &str)> {
-        let (front, id) =
-            text.strip_suffix(CLOSES_CYCLE)?.split_once(": dep:")?;
-        let (name, rest) = Name::lead(front)?;
-        (rest.is_empty() && !id.contains(' ')).then_some((name, id))
-    }
-
-    /// The clause `text`, which `archived` says an archive clause follows.
-    fn of(text: &str, archived: bool) -> Self {
-        let mut clause = Self {
-            name: None,
-            kind: Kind::Told,
+    /// A clause of the kind `kind` that starts with `name`.
+    const fn new(name: Option<Name>, kind: Kind) -> Self {
+        Self {
+            name,
+            kind,
             of: None,
-        };
-        let closed = [CLOSED_TASK, ARCHIVED_TASK, ARCHIVED_NO_ID];
-        let closed = closed.iter().find_map(|w| text.strip_suffix(w));
-        if let Some(name) = closed {
-            clause.kind = Kind::Closed(name.to_owned());
-            return clause;
         }
-        if let Some((name, id)) = Self::closes(text) {
-            clause.name = Some(name);
-            clause.kind = Kind::Closes(id.to_owned());
-            return clause;
-        }
-        let words = Words::new(text);
-        if let Some((n, count)) = Count::of(&words) {
-            clause.kind = Kind::Count(n, count);
-            return clause;
-        }
-        let Some((name, rest)) = Name::lead(text) else {
-            clause.kind = Kind::unnamed(&words)
-                .unwrap_or_else(|| panic!("unknown clause: {text:?}"));
-            return clause;
-        };
-        clause.kind =
-            Kind::named(&name, rest, archived).unwrap_or_else(|| {
-                Kind::Edited(rest.strip_prefix(' ').unwrap_or(rest).to_owned())
-            });
-        clause.name = Some(name);
-        clause
-    }
-}
-
-/// Where the clause `rest` starts with ends: at its `;`, past the `;` of a
-/// dependent a cycle kept, or at the end when a hint (` — `) comes first:
-/// its own `;` do not split it.
-fn clause_end(rest: &str) -> usize {
-    let Some(semi) = rest.find(';') else {
-        return rest.len();
-    };
-    if rest.find(" — ").is_some_and(|dash| dash < semi) {
-        return rest.len();
-    }
-    let from = semi.saturating_sub(CLOSES_CYCLE.find(';').unwrap_or(0));
-    let kept = rest
-        .get(from..)
-        .is_some_and(|t| t.starts_with(CLOSES_CYCLE));
-    if kept {
-        from + CLOSES_CYCLE.len()
-    } else {
-        semi
     }
 }
 
@@ -689,43 +603,25 @@ pub(super) struct Message {
 }
 
 impl Message {
-    pub(super) fn of(text: &str) -> Self {
-        let head = |w: Way| text.strip_prefix(w.past())?.strip_prefix(": ");
-        let undone = head(Way::Undo).or_else(|| head(Way::Redo));
-        let body = undone.unwrap_or(text);
-        let said = body.split(STICKY).next().unwrap_or(body);
-        // The clause after one tells whether it names a task archived, and
-        // the id of a dependent a `changed since` did not restore.
-        let (mut archived, mut unrestored) = (false, None);
-        let mut texts = Vec::new();
-        let mut rest = said;
-        while !rest.is_empty() {
-            let end = clause_end(rest);
-            texts.push(rest[..end].trim_start());
-            rest = rest.get(end + 1..).unwrap_or("");
-        }
-        let mut clauses: Vec<_> = texts
-            .into_iter()
-            .rev()
-            .filter(|t| !t.is_empty())
-            .map(|t| {
-                let mut clause = Clause::of(t, archived);
-                if clause.kind == Kind::Left {
-                    clause.of = unrestored.take();
-                }
-                archived =
-                    matches!(clause.kind, Kind::Names(Of::ArchivedTo, _));
-                unrestored = if let Kind::Unrestored(id) = &clause.kind {
-                    Some(id.clone())
-                } else {
-                    None
-                };
-                clause
-            })
+    /// The message the status line says.
+    pub(super) fn shown(said: &crate::said::Said) -> Self {
+        Self::of(said.said(), said.selected())
+    }
+
+    /// The message `said` says where tasks are `selected` or not, up to
+    /// its sticky note.
+    pub(super) fn of(said: &[errs::Msg], selected: bool) -> Self {
+        let says = said.iter().filter(|m| m.says(selected));
+        let all: Vec<_> = says
+            .flat_map(errs::Msg::clauses)
+            .take_while(|c| **c != C::Screen(Screen::Sticky))
             .collect();
-        clauses.reverse();
+        let mut clauses = Vec::new();
+        for c in &all {
+            read(c, selected, &mut clauses);
+        }
         Self {
-            undone: undone.is_some(),
+            undone: all.iter().any(|c| matches!(c, C::Way(_, true))),
             clauses,
         }
     }
@@ -765,5 +661,272 @@ impl Message {
             }
             _ => &[],
         })
+    }
+}
+
+/// Reads the clause `c` into `out`, where tasks are `selected` or not: a
+/// clause that tells more of the one before it (a hint, the screen words of
+/// a twin, where it was archived to, what was not restored) is read into
+/// that one too.
+#[expect(clippy::too_many_lines, reason = "every clause is listed")]
+fn read(c: &C, selected: bool, out: &mut Vec<Clause>) {
+    let id = |id: &str| Some(Name::Id(id.to_owned()));
+    let (name, kind) = match c {
+        C::Of(name, of) => return of_task(Name::of(name), of, out),
+        C::Moved {
+            first,
+            second,
+            back,
+        } => moved(first, second.as_ref(), *back),
+        C::Archived(file, at) => {
+            assert_eq!(file.source, Source::Done, "archived to {file:?}");
+            if let Some(Kind::Echo(Echo::Done { archived, .. })) = last(out) {
+                *archived = true;
+            }
+            let at = at.iter().map(Name::of).collect();
+            (None, Kind::Names(Of::ArchivedTo, at))
+        }
+        C::FinishedMove(at) => (None, Kind::Finished(Name::of(at))),
+        C::Relinked(names) => {
+            (None, Kind::Names(Of::Relinked, Name::list(names)))
+        }
+        C::Unblocked(names) => {
+            (None, Kind::Names(Of::Dependents, Name::list(names)))
+        }
+        C::Looped(path) => (Name::first(path), Kind::Loop(Name::list(path))),
+        C::Cycle(path) => (Name::first(path), Kind::Cycle(Name::list(path))),
+        C::Blocked(name, by, cycle) => {
+            (Some(Name::of(name)), Kind::Blocked(Blocked::of(by, *cycle)))
+        }
+        C::Mismatch(name, ..) => (Some(Name::of(name)), Kind::Told),
+        C::Twins(i, lines, also) => {
+            (id(i), Kind::Twins(Twins::of(*lines, also)))
+        }
+        C::IdOnLinesOf(i, lines, file) => {
+            (id(i), Kind::Twins(Twins::left_in(*lines, file)))
+        }
+        C::IdTaken(i, _) | C::IdInBoth(i, ..) | C::IdLeftIn(i, ..) => {
+            (id(i), Kind::Told)
+        }
+        C::Unrestored(i) | C::DependentGone(i) => {
+            if let Some(last) = out.last_mut()
+                && last.kind == Kind::Left
+            {
+                last.of = Some(i.clone());
+            }
+            (None, Kind::Unrestored(i.clone()))
+        }
+        C::Count(count) => (None, Count::of(count)),
+        C::TakesNoTasks(_) => (None, Kind::Unselectable),
+        C::Screen(screen) => match on_screen(screen, out) {
+            Some(kind) => (None, kind),
+            None => return,
+        },
+        C::Tail(hint) => return tail(hint, out, selected),
+        C::Way(_, true) | C::Hint(_) => return,
+        C::DependentChanged(_)
+        | C::NotValid(_)
+        | C::NotADate(_)
+        | C::NothingReady(_)
+        | C::Said(_)
+        | C::Way(_, false)
+        | C::NoTask(_)
+        | C::Fail(_)
+        | C::Logged(_)
+        | C::Command(_) => (None, Kind::Told),
+    };
+    out.push(Clause::new(name, kind));
+}
+
+/// What the clause before says, read into by one that tells more of it.
+fn last(out: &mut [Clause]) -> Option<&mut Kind> {
+    out.last_mut().map(|c| &mut c.kind)
+}
+
+/// The task `first` moved, `back` or not, to or from `second`.
+fn moved(
+    first: &errs::Name,
+    second: Option<&errs::Name>,
+    back: bool,
+) -> (Option<Name>, Kind) {
+    let first = Name::of(first);
+    let other = second.map_or_else(|| first.clone(), Name::of);
+    let (from, to, via) = if back {
+        (other, first.clone(), Via::Back)
+    } else {
+        (first.clone(), other, Via::To)
+    };
+    (Some(first), Kind::Moved(Move { from, to, via }))
+}
+
+/// What the screen words `screen` say; those that follow a twin are read
+/// into the twin of the last clause of `out` instead.
+fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
+    Some(match screen {
+        Screen::Archived(at) | Screen::Closed(at) | Screen::NoId(at) => {
+            Kind::Closed(at.clone())
+        }
+        Screen::NewId(_) | Screen::Hidden(_) => {
+            let Some(Kind::Twins(twins)) = last(out) else {
+                panic!("{screen:?} after {:?}", out.last());
+            };
+            twins.then(screen);
+            return None;
+        }
+        Screen::Sticky => return None,
+        Screen::Notice(_)
+        | Screen::Busy(_)
+        | Screen::Emptied(..)
+        | Screen::Sorted(_)
+        | Screen::Opened(_)
+        | Screen::Set(..)
+        | Screen::Theme(..)
+        | Screen::Links(_)
+        | Screen::Failed(..)
+        | Screen::Warning(..)
+        | Screen::Filter(_)
+        | Screen::Value(_) => Kind::Told,
+    })
+}
+
+/// Reads the hint `hint` that ends a refusal into the last clause of
+/// `out`, where tasks are `selected` or not.
+fn tail(hint: &Hint, out: &mut [Clause], selected: bool) {
+    match last(out) {
+        Some(Kind::Blocked(b)) => b.then = Some(Then::of(hint, selected)),
+        Some(Kind::Twins(t)) => {
+            panic!("unknown twin refusal: {t:?}, then {hint:?}")
+        }
+        Some(_) | None => {}
+    }
+}
+
+/// Reads what the clause `of` says of the task `name` into `out`, with
+/// the note after it of whose claim it is.
+fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
+    let mut note = None;
+    let kind = match of {
+        O::Fixed(fixed) => fixed_kind(*fixed),
+        O::Started(_) | O::StartedBy(..) | O::Resumed(_) => {
+            Kind::Echo(Echo::Underway(true))
+        }
+        O::Done(wontdo, text) => done(*wontdo, text),
+        O::Due(day) => tag(Tagged::Due(day.to_string()), true, false),
+        O::Waits(how, names) => Kind::Waits(Name::list(names), Link::of(*how)),
+        O::Stopped(names, holder) => {
+            let holder = holder.as_deref().map(lossy);
+            Kind::Waits(Name::list(names), Link::Stopped(holder))
+        }
+        O::BlockedBy(by, cycle) => Kind::Blocked(Blocked::of(by, *cycle)),
+        O::Line(line) => Kind::Edited(line.clone()),
+        O::Tagged(t) | O::Reset(_, t) => tag(word(&t.text), true, false),
+        O::AlreadyHas(t) => tag(word(&t.text), true, true),
+        O::FirstCounts(t) => Kind::Echo(Echo::First(t.clone())),
+        O::Untagged(t) => tag(word(t), false, false),
+        O::HasNo(t) => tag(word(t), false, true),
+        O::IsId(id, kept) => tag(Tagged::Id(id.clone()), true, *kept),
+        O::AlreadyHasId(id) => tag(Tagged::Id(id.clone()), true, true),
+        O::Reopened(at, back) => {
+            note = back.as_ref().map(Kind::back);
+            at.as_ref().map_or(Kind::Reopened, |at| {
+                Kind::Moved(Move {
+                    from: name.clone(),
+                    to: Name::of(at),
+                    via: Via::Reopened,
+                })
+            })
+        }
+        O::Pass(why, due) => Kind::Echo(Echo::Passed {
+            why: *why,
+            due: due.map(|day| day.to_string()),
+        }),
+        O::Prioritized(to) => Kind::Echo(Echo::Prioritized(None, *to)),
+        O::Reprioritized(from, to) | O::HasPriority(from @ to) => {
+            Kind::Echo(Echo::Prioritized(Some(*from), *to))
+        }
+        O::Added(Added::Added | Added::Named, ..) => Kind::Added,
+        O::Added(Added::Found, ..)
+        | O::StartsOn(_)
+        | O::WasBlockedBy(_)
+        | O::HasNoTerm(_)
+        | O::AlreadyIn(_)
+        | O::NextAdded(..) => Kind::Told,
+        O::WouldCloseCycle(id) => Kind::Closes(id.clone()),
+        O::Claim(how, holder, yours, since) => {
+            assert!(since.is_none(), "a claim since {since:?} on a key");
+            note = yours.then_some(Kind::Yours);
+            Kind::claim(*how, holder)
+        }
+    };
+    out.push(Clause::new(Some(name), kind));
+    out.extend(note.map(|kind| Clause::new(None, kind)));
+}
+
+/// What a message says of the tag `tag` of a task: whether the line `has`
+/// it after the key, and had it `already`.
+pub(super) const fn tag(tag: Tagged, has: bool, already: bool) -> Kind {
+    Kind::Echo(Echo::Tag { tag, has, already })
+}
+
+/// The word `text` a message names as a tag.
+fn word(text: &[u8]) -> Tagged {
+    Tagged::Word(text.to_vec())
+}
+
+/// A task done, or (`wontdo`) won't do, with its words `text`.
+fn done(wontdo: bool, text: &[u8]) -> Kind {
+    let state = if wontdo {
+        Pass::AlreadyWontdo
+    } else {
+        Pass::AlreadyDone
+    };
+    Kind::Echo(Echo::Done {
+        state,
+        text: lossy(text),
+        archived: false,
+    })
+}
+
+/// What the fixed words `fixed` say of a task.
+const fn fixed_kind(fixed: Fixed) -> Kind {
+    match fixed {
+        Fixed::Deleted => Kind::Deleted,
+        Fixed::Stopped => Kind::Echo(Echo::Underway(false)),
+        Fixed::ChangedSince => Kind::Left,
+        Fixed::WouldBeEmpty => Kind::Emptied,
+        Fixed::Deprioritized => {
+            Kind::Echo(Echo::Deprioritized { already: false })
+        }
+        Fixed::NoPriority => Kind::Echo(Echo::Deprioritized { already: true }),
+        Fixed::DueCleared => Kind::Echo(Echo::NoDue { already: false }),
+        Fixed::NoDueDate => Kind::Echo(Echo::NoDue { already: true }),
+        Fixed::Unchanged
+        | Fixed::AlreadyOpen
+        | Fixed::NotArchived
+        | Fixed::NotStarted
+        | Fixed::TargetAndAnchor
+        | Fixed::TwoPriorities
+        | Fixed::EditedMeanwhile
+        | Fixed::ClaimByText
+        | Fixed::StampByText
+        | Fixed::IdNeverChanged
+        | Fixed::PriorityByTag
+        | Fixed::AlreadyGone
+        | Fixed::IsDone
+        | Fixed::IsArchived
+        | Fixed::NoLongerMatches
+        | Fixed::BadRec
+        | Fixed::SeriesEnded
+        | Fixed::RecStays
+        | Fixed::AlreadyThere
+        | Fixed::AlreadyAtTop
+        | Fixed::AlreadyAtEnd
+        | Fixed::NothingChanged
+        | Fixed::NothingToArchive
+        | Fixed::NoDuplicates
+        | Fixed::NewTaskWaits
+        | Fixed::ListChanged
+        | Fixed::EmptyTask
+        | Fixed::NoSuchTask => Kind::Told,
     }
 }

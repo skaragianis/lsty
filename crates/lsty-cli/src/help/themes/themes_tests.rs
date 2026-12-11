@@ -27,7 +27,13 @@ fn load_file(name: &str, text: &str) -> (Theme, Vec<String>) {
         false,
         Profile::TrueColor,
     );
-    (theme, warnings.iter().map(|w| w.message.clone()).collect())
+    (
+        theme,
+        warnings
+            .iter()
+            .map(lsty_core::config::Warning::message)
+            .collect(),
+    )
 }
 
 #[test]

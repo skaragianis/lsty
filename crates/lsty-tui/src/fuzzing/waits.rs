@@ -2,17 +2,16 @@
 //! that a `dep:` would close a cycle. Each names tasks by the list shown
 //! after the key (its rows `now`), as every message does.
 
-use lsty_core::{keys::Action, ops::CYCLE_NOTE, todotxt::Line};
+use lsty_core::{errs::lossy, keys::Action, todotxt::Line};
 
 use super::{
-    Files, Link, Name, Press, Rows, Spot, found_by, id_at, line_at, line_named,
+    Files, Link, Name, Press, Rows, Spot, found_by, id_at, line_at,
+    line_named,
+    said::{Blocked, Then},
 };
 
 /// The lines a line links to.
 type Links = fn(&Files, Spot) -> Vec<Spot>;
-
-/// The hint after the prerequisites of a blocked task a start found.
-const START_HINT: &str = " — finish what it waits for first";
 
 /// Whether the line `at` of `files` has a `dep:` on the task of `id`.
 fn waits_for(files: &Files, at: Spot, id: Option<&str>) -> bool {
@@ -195,68 +194,69 @@ fn now_waits(
 
 /// How a message names the task on the line `b` of `files`: by its row in
 /// `now`, else by the `id:` that finds it, else by its line.
-fn called(now: &Rows, files: &Files, b: Spot) -> String {
-    let row = now.iter().find(|(_, s)| **s == b).map(|(row, _)| row);
+fn called(now: &Rows, files: &Files, b: Spot) -> Name {
+    let row = now.iter().find(|(_, s)| **s == b).map(|(row, _)| *row);
     let id = id_at(files, b).filter(|id| found_by(files, id) == Ok(Some(b)));
     let line = || match (b, id) {
-        (_, Some(id)) => format!("id:{id}"),
-        ((0, at), None) => format!("line {}", at + 1),
-        ((_, at), None) => format!("done:{}", at + 1),
+        (_, Some(id)) => Name::Id(id),
+        ((0, at), None) => Name::Line(at + 1),
+        ((_, at), None) => Name::Done(at + 1),
     };
-    row.map_or_else(line, ToString::to_string)
+    row.map_or_else(line, Name::Row)
 }
 
-/// The words after `is blocked by` of the task `task` name each open
-/// prerequisite of its line, in the order of its `dep:` tags, each by its
-/// row, else as `called` has it, and its text, as `N (text)`; then
-/// ` (dependency cycle)` exactly when the line is in one. The hint of a do
-/// (`x`, `:do`) repeats it with `--ignore-blocked` over its targets, none
-/// in a selection; of a start (a field, a prompt, `t`, a `.` of either of
-/// the last two), `START_HINT`. On a cycle, where nothing can be finished
+/// A task `task` said to be blocked names each open prerequisite of its
+/// line, in the order of its `dep:` tags, each by its row, else as
+/// `called` has it, with its text; and whether the line is on a cycle. The
+/// hint of a do (`x`, `:do`) repeats it with `--ignore-blocked` over its
+/// targets, none in a selection; of a start (a field, a prompt, `t`, a `.`
+/// of either of the last two), says to finish what it waits for first. On
+/// a cycle, where nothing can be finished
 /// first, a do's hint only repeats it, `t`'s takes off the `dep:` on each
 /// prerequisite that leads back, and a text's says to write it unstarted.
-pub(super) fn blocked(press: &Press<'_>, now: &Rows, task: &Name, said: &str) {
+pub(super) fn blocked(
+    press: &Press<'_>,
+    now: &Rows,
+    task: &Name,
+    said: &Blocked,
+) {
     let (listed, key) = (press.files[1], press.name);
     let at = line_named(task, now, listed, key);
     let name = |b: Spot| called(now, listed, b);
-    let want: Vec<_> = open_blockers(listed, at)
-        .into_iter()
-        .map(|b| {
-            let line = Line::parse(line_at(listed, b).unwrap_or_default());
-            let text = String::from_utf8_lossy(&line.text()).into_owned();
-            format!("{} ({text})", name(b))
-        })
-        .collect();
+    let by = open_blockers(listed, at).into_iter().map(|b| {
+        let line = Line::parse(line_at(listed, b).unwrap_or_default());
+        (name(b), lossy(&line.text()))
+    });
     let back = links_back(listed, at);
-    let cycle = if back.is_empty() { "" } else { CYCLE_NOTE };
     let targets = match press.aim {
         Some(Action::ToggleComplete) => Some(press.seen),
         Some(Action::Execute) if press.colon => Some(press.seen),
         _ => None,
     };
-    let hint = match (targets, back.is_empty()) {
+    let then = match (targets, back.is_empty()) {
         (Some(targets), acyclic) => {
             let targets = if press.selected { &[][..] } else { targets };
-            let called = targets.iter().map(|&t| format!(" {}", name(t)));
-            let called: String = called.collect();
-            let lead = if acyclic {
-                format!("{START_HINT}, or ")
+            let called = targets.iter().map(|&t| name(t)).collect();
+            if acyclic {
+                Then::Finish(Some(called))
             } else {
-                " — ".to_owned()
-            };
-            format!("{lead}use :do{called} --ignore-blocked")
+                Then::Do(called)
+            }
         }
         (None, false) if press.aim == Some(Action::ToggleStart) => {
-            let on = back.iter().map(|&b| format!(" {}", name(b)));
-            let on: String = on.collect();
-            format!(" — use :undep {} on{on} first", name(at))
+            let on = back.iter().map(|&b| name(b));
+            Then::Undep(name(at), on.collect())
         }
-        (None, false) => " — write it without started:".to_owned(),
-        (None, true) => START_HINT.to_owned(),
+        (None, false) => Then::Unstarted,
+        (None, true) => Then::Finish(None),
     };
-    let want = format!("{}{cycle}{hint}", want.join(", "));
+    let want = Blocked {
+        by: by.collect(),
+        cycle: !back.is_empty(),
+        then: Some(then),
+    };
     assert!(
-        said == want,
+        *said == want,
         "{at:?} is blocked by {said:?}, not {want:?}: {key}"
     );
 }

@@ -5,7 +5,6 @@ use std::collections::HashSet;
 
 use super::{
     add::{Place, drawn_id, insert_point},
-    counted,
     env::Env,
     id::with_drawn_id,
     ids::Taken,
@@ -19,7 +18,7 @@ use super::{
     typed::soft_tags,
 };
 use crate::{
-    errs::{Code, Error, Result, Source},
+    errs::{Clause, Code, Count, Error, Msg, Refusal, Result, Source},
     list::Snapshot,
     todotxt::{Line, one_line, trim},
 };
@@ -143,7 +142,7 @@ struct Pasting<'a> {
     moved: Vec<Moved<'a>>,
     /// The number of lines a foreign text was joined from, when several.
     joined: usize,
-    warns: Vec<Vec<u8>>,
+    warns: Vec<Clause>,
 }
 
 fn stage(
@@ -153,7 +152,7 @@ fn stage(
     place: &Place,
 ) -> Result<()> {
     if lines.is_empty() {
-        return Err(Error::new(Code::Usage, "nothing to paste"));
+        return Err(Error::new(Code::Usage, Refusal::NothingToPaste));
     }
     let mut p = Pasting {
         env,
@@ -259,7 +258,10 @@ impl<'a> Pasting<'a> {
         let text = capital_priority(text);
         let raw = self.copied(&Line::parse(text), &Line::parse([]));
         if !Line::parse(&raw).has_text() {
-            return Err(invalid_text("empty task", ""));
+            return Err(invalid_text(
+                Refusal::EmptyTask.into(),
+                Msg::default(),
+            ));
         }
         Ok(raw)
     }
@@ -274,18 +276,8 @@ impl<'a> Pasting<'a> {
         raw
     }
 
-    fn summary(&self, n: usize) -> String {
-        let head = format!("pasted {}", counted(n, "task"));
-        let moved = counted(self.moved.len(), "task");
-        if self.moved.len() == n {
-            format!("moved {moved}")
-        } else if !self.moved.is_empty() {
-            format!("{head} ({moved} moved)")
-        } else if self.joined > 0 {
-            format!("{head} (joined from {} lines)", self.joined)
-        } else {
-            head
-        }
+    fn summary(&self, n: usize) -> Count {
+        Count::Pasted(n, self.moved.len(), self.joined)
     }
 }
 

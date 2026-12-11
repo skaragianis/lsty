@@ -12,7 +12,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Msg, Result, Source, lossy},
+    errs::{Code, Error, Of, Refusal, Result, Source, lossy},
     list::TaskId,
     todotxt::{Id, Line, Stamp, anchored},
 };
@@ -50,7 +50,7 @@ pub(super) fn check_chosen(
     };
     let id = Id::new(chosen).ok_or_else(|| invalid_id(chosen))?;
     if count != 1 {
-        return Err(Error::new(Code::Usage, "a chosen id takes one task"));
+        return Err(Error::new(Code::Usage, Refusal::OneTaskId));
     }
     Ok(Some(id))
 }
@@ -93,7 +93,7 @@ fn give_id(
         return put_id(tx, env, task, &id);
     }
     let have = lossy(&have);
-    tx.say(tx.name(task).then(format!(" is id:{have} (unchanged)")));
+    tx.say(tx.name(task).of(Of::IsId(have, true)));
     Ok(())
 }
 
@@ -150,7 +150,7 @@ pub(super) fn put_id(
         }
     };
     tx.set(task, line.raw(), Path::Action);
-    tx.say(Msg::id_given(tx.name(task), id.id()));
+    tx.say(tx.name(task).of(Of::IsId(id.id().to_string(), false)));
     Ok(())
 }
 

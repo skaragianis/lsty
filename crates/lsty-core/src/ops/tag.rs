@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     dates::Date,
-    errs::{Code, Error, Result, lossy, quote},
+    errs::{Code, Error, Invalid, Of, Piece, Result, Token, Words, lossy},
     list::TaskId,
     todotxt::{Kind, Line, TokenView},
 };
@@ -62,7 +62,7 @@ pub fn tag(
 
 /// The tag `arg` is, or a usage error.
 pub(super) fn parse_tag(arg: &str) -> Result<Tag> {
-    refuse_break(arg.as_bytes(), "a tag", "")?;
+    refuse_break(arg.as_bytes(), Piece::Tag, None)?;
     let line = Line::parse(arg);
     let mut toks = line.tokens();
     match (toks.next(), toks.next()) {
@@ -80,8 +80,8 @@ pub(super) fn parse_tag(arg: &str) -> Result<Tag> {
 }
 
 fn not_a_tag(arg: &str) -> Error {
-    Error::new(Code::Usage, format!("{} is not a tag", quote(arg)))
-        .with_hint("use +name, @name or key:value")
+    Error::new(Code::Usage, Invalid::NotATag(arg.into()))
+        .with_hint(Words::TagForms)
 }
 
 /// The tag with a fuzzy date resolved and a recurrence checked.
@@ -101,18 +101,22 @@ fn tag_task(
     for tag in tags {
         let applied = apply_tag(tx, id, &line, tag)?;
         let changed = !matches!(applied, Applied::Kept);
+        let text = Token {
+            key: tag.key.clone(),
+            text: tag.text.clone(),
+        };
         let said = match applied {
             Applied::Added(next) => {
                 line = next;
-                [b" tagged ", &tag.text[..]].concat()
+                Of::Tagged(text)
             }
             Applied::Set(next, old) => {
                 line = next;
-                [b" ", &old[..], b" is now ", &tag.text].concat()
+                Of::Reset(old, text)
             }
-            Applied::Kept => [b" already has ", &tag.text[..]].concat(),
+            Applied::Kept => Of::AlreadyHas(text),
         };
-        let said = name.clone().then(said);
+        let said = name.clone().of(said);
         tx.report(changed, said);
     }
     tx.set_edited(env, id, line.raw().to_vec())?;
@@ -195,7 +199,7 @@ pub fn untag(
 }
 
 fn parse_untag(arg: &str) -> Result<Untag> {
-    refuse_break(arg.as_bytes(), "a tag", "")?;
+    refuse_break(arg.as_bytes(), Piece::Tag, None)?;
     let (key, given) = match arg.strip_suffix(':') {
         None => (None, lossy(&parse_tag(arg)?.text)),
         Some(key) => match parse_tag(&format!("{key}:x")) {
@@ -221,10 +225,10 @@ fn untag_task(
             tx.remove_where(id, &line, |t| removal.matches(t))?;
         line = next;
         if removed == 0 {
-            tx.say(name.clone().then(format!(" has no {}", removal.given)));
+            tx.say(name.clone().of(Of::HasNo(removal.given.clone().into())));
             continue;
         }
-        tx.did(name.clone().then(format!(" untagged {}", removal.given)));
+        tx.did(name.clone().of(Of::Untagged(removal.given.clone().into())));
     }
     tx.set_edited(env, id, line.raw().to_vec())?;
     Ok(())

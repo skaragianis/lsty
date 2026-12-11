@@ -2,11 +2,16 @@
 
 use std::ops::RangeBounds;
 
-use super::{Config, DetailPosition, Hidden, LineNumbers, Value, quote};
-use crate::{dates, sortfield::SortField, todotxt::Priority};
+use super::{Config, DetailPosition, Hidden, LineNumbers, Value};
+use crate::{
+    dates,
+    errs::{Fail, Invalid},
+    sortfield::SortField,
+    todotxt::Priority,
+};
 
 /// Why a value was not taken: one reason per problem.
-type Problems = Vec<String>;
+pub(super) type Problems = Vec<Fail>;
 
 /// Reads one option into the config; the problems are worded without the
 /// option's name.
@@ -64,11 +69,7 @@ fn setter(name: &str) -> Option<Setter> {
 
 /// Reads the scalar option `name` into `cfg`. `None` when `name` is not
 /// a scalar option; otherwise the problems, worded without the name.
-pub(super) fn apply(
-    cfg: &mut Config,
-    name: &str,
-    value: &Value,
-) -> Option<Problems> {
+fn apply(cfg: &mut Config, name: &str, value: &Value) -> Option<Problems> {
     let set = setter(name)?;
     Some(set(cfg, value).err().unwrap_or_default())
 }
@@ -80,31 +81,36 @@ pub fn is_option(name: &str) -> bool {
 
 /// Returns `cfg` with one option changed as `config.toml` would read it.
 /// When the value is not accepted, the reasons come back instead, each
-/// starting with the option's name, except for an unknown option, whose
-/// reason is that it is unknown.
+/// naming the option, except for an unknown option, whose reason is
+/// that it is unknown.
 pub fn set(
     cfg: &Config,
     name: &str,
     value: &Value,
-) -> Result<Config, Vec<String>> {
+) -> Result<Config, Problems> {
     let mut changed = cfg.clone();
-    match apply(&mut changed, name, value) {
-        None => Err(vec![format!("unknown option {}", quote(name))]),
-        Some(problems) if problems.is_empty() => Ok(changed),
-        Some(problems) => Err(problems
-            .into_iter()
-            .map(|p| format!("{name}: {p}"))
-            .collect()),
+    match named(&mut changed, name, value) {
+        problems if problems.is_empty() => Ok(changed),
+        problems => Err(problems),
     }
 }
 
-fn problem<T>(text: impl Into<String>) -> Result<T, Problems> {
-    Err(vec![text.into()])
+/// Reads the option `name` into `cfg`: the problems, each naming the
+/// option, or that it is unknown.
+pub(super) fn named(cfg: &mut Config, name: &str, value: &Value) -> Problems {
+    let Some(problems) = apply(cfg, name, value) else {
+        return vec![Invalid::UnknownSetting(name.into()).into()];
+    };
+    problems.into_iter().map(|p| Fail::at(name, p)).collect()
+}
+
+fn problem<T>(failed: Fail) -> Result<T, Problems> {
+    Err(vec![failed])
 }
 
 fn text(value: &Value) -> Result<&str, Problems> {
     let Value::Str(s) = value else {
-        return problem("expected string");
+        return problem(Invalid::ExpectedString.into());
     };
     Ok(s)
 }
@@ -116,28 +122,28 @@ fn optional(value: &Value) -> Result<Option<String>, Problems> {
 
 fn flag(value: &Value) -> Result<bool, Problems> {
     let Value::Bool(b) = value else {
-        return problem("expected bool");
+        return problem(Invalid::ExpectedBool.into());
     };
     Ok(*b)
 }
 
-/// An integer within `range`, which the message says to be `wanted`.
+/// An integer within `range`, from its least, to its most when it has one.
 fn integer(
     value: &Value,
     range: impl RangeBounds<u64>,
-    wanted: &str,
+    (least, most): (u64, Option<u64>),
 ) -> Result<u64, Problems> {
     let Value::Int(n) = value else {
-        return problem("expected integer");
+        return problem(Invalid::ExpectedInteger.into());
     };
     match u64::try_from(*n) {
         Ok(n) if range.contains(&n) => Ok(n),
-        _ => problem(format!("{n} must be {wanted}")),
+        _ => problem(Invalid::OutOfBounds(*n, least, most).into()),
     }
 }
 
 fn number(value: &Value, minimum: u64) -> Result<u64, Problems> {
-    integer(value, minimum.., &format!("{minimum} or more"))
+    integer(value, minimum.., (minimum, None))
 }
 
 /// A number from `minimum` to `maximum`, inclusive, one message for the
@@ -147,7 +153,7 @@ fn bounded(
     minimum: u64,
     maximum: u64,
 ) -> Result<u64, Problems> {
-    integer(value, minimum..=maximum, &format!("{minimum} to {maximum}"))
+    integer(value, minimum..=maximum, (minimum, Some(maximum)))
 }
 
 /// The one of `all` whose spelling `value` is.
@@ -163,16 +169,15 @@ fn choice<T: Copy, const N: usize>(
 }
 
 fn not_one_of<T>(s: &str, names: &[&str]) -> Result<T, Problems> {
-    problem(format!("{} is not one of {}", quote(s), names.join(", ")))
+    let names = names.iter().map(|&n| n.into()).collect();
+    problem(Invalid::NotOneOf(s.into(), names).into())
 }
 
 /// One ASCII letter, uppercased.
 fn letter(value: &Value) -> Result<Priority, Problems> {
     let s = text(value)?;
-    Priority::parse(s).map_or_else(
-        || problem(format!("{} must be one letter A-Z", quote(s))),
-        Ok,
-    )
+    Priority::parse(s)
+        .map_or_else(|| problem(Invalid::NotOneLetter(s.into()).into()), Ok)
 }
 
 fn sort(value: &Value) -> Result<SortField, Problems> {
@@ -190,12 +195,8 @@ fn default_priority(cfg: &mut Config, value: &Value) -> Result<(), Problems> {
 
 fn duration(value: &Value) -> Result<std::time::Duration, Problems> {
     let s = text(value)?;
-    dates::parse_duration(s).or_else(|_| {
-        problem(format!(
-            "{} is not a duration such as 500ms, 2s, 4h or 2d",
-            quote(s)
-        ))
-    })
+    dates::parse_duration(s)
+        .or_else(|_| problem(Invalid::NotADurationSuchAs(s.into()).into()))
 }
 
 /// The strings of a list, or `None` when the value is anything else.
@@ -208,13 +209,13 @@ pub(super) fn string_list(value: &Value) -> Option<Vec<String>> {
 
 fn hidden_tasks(cfg: &mut Config, value: &Value) -> Result<(), Problems> {
     let Some(values) = string_list(value) else {
-        return problem("expected list of strings");
+        return problem(Invalid::ExpectedList.into());
     };
     let mut problems = Vec::new();
     let mut kept: Vec<Hidden> = Vec::new();
     for word in &values {
         match Hidden::ALL.into_iter().find(|h| h.as_str() == word) {
-            None => problems.push(format!("unknown value {}", quote(word))),
+            None => problems.push(Invalid::UnknownValue(word.clone()).into()),
             Some(kind) if !kept.contains(&kind) => kept.push(kind),
             Some(_) => {}
         }

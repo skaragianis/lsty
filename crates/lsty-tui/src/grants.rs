@@ -2,7 +2,7 @@
 //! when a candidate of `dep:` is accepted, written on commit.
 
 use lsty_core::{
-    errs::{self, Code},
+    errs::{self, Code, Notice},
     list::TaskId,
     ops::{self, Grant},
     todotxt::{Id, Line},
@@ -94,8 +94,10 @@ impl Model {
         let id =
             ops::fresh_id(&self.snap, &draft.held(), self.deps.ids.as_ref())?;
         let word = format!("{DEP}{id}");
-        let grant = Grant::new(&self.snap, task, id)
-            .ok_or_else(|| errs::Error::new(Code::NoTask, messages::GONE))?;
+        let grant = Grant::new(&self.snap, task, id).ok_or_else(|| {
+            let gone = messages::notice(Notice::Gone);
+            errs::Error::new(Code::NoTask, gone)
+        })?;
         draft.comp.grants.push(grant);
         Ok(word)
     }

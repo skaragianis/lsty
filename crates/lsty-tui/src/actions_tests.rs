@@ -2,7 +2,7 @@ use std::{fs, sync::Arc, time::Duration};
 
 use lsty_core::{
     config::{Config, Hidden},
-    errs::{Nr, Source},
+    errs::{Notice, Nr, Source},
     ops::{FileRecord, LIST_CHANGED},
     todotxt::Priority,
 };
@@ -10,7 +10,7 @@ use lsty_core::{
 use crate::{
     actions::stepped,
     focus::Focus,
-    messages::{self, Tone},
+    messages::Tone,
     model::Model,
     test_util::{
         alone, cursor_text, held_lock, instant, keys, model_of, model_with,
@@ -50,18 +50,6 @@ fn the_priority_cycle() {
         );
         assert_eq!(got, want.and_then(letter), "{name}");
     }
-}
-
-#[test]
-fn the_archived_messages() {
-    assert_eq!(
-        messages::archived_task("Old task"),
-        "Old task is archived — x reopens it"
-    );
-    assert_eq!(
-        messages::busy("todo.txt"),
-        "todo.txt is busy (locked by another writer) — nothing changed, try again"
-    );
 }
 
 /// The lines of a file that the record does not report, before and
@@ -450,7 +438,7 @@ fn a_key_aims_from_the_list_it_was_pressed_on() {
         let (dir, mut model) = ahead(shown, outside);
         keys(&mut model, typed);
         assert_eq!(files_of(&dir), latin(outside), "{name}");
-        let words = kept.map_or(LIST_CHANGED, |_| messages::REFUSED);
+        let words = kept.map_or(LIST_CHANGED, |_| Notice::Refused.words());
         let said = (model.message.tone, model.message.text());
         assert_eq!(said, (Tone::Alert, Some(words)), "{name}");
         assert_eq!(model.hist.undo.len(), 0, "{name}");
@@ -517,7 +505,7 @@ fn a_refused_write_changes_nothing_and_records_nothing() {
     let before = todo_of(dir.path());
     let mut model = model_of(dir.path());
     press(&mut model, "3t");
-    assert_eq!(model.message.text(), Some(messages::SOME_DONE));
+    assert_eq!(model.message.text(), Some(Notice::SomeDone.words()));
     assert_eq!(model.message.tone, Tone::Alert);
     keys(&mut model, "jjjx");
     assert_eq!(model.message.tone, Tone::Alert);

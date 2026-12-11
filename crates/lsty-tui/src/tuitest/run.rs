@@ -3,7 +3,7 @@
 use std::{
     cell::Cell as Shared,
     collections::HashMap,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     rc::Rc,
     thread,
@@ -15,7 +15,7 @@ use lsty_core::{
     config::{self, Config, Hidden, Paths},
     dates::{Clock, parse_duration},
     discover::{self, Input},
-    errs::Result as Fallible,
+    errs::{Fail, Result as Fallible},
     keys::{self, Stroke},
     lock::{self, Cancel, Held, Mode, Want},
     ops::IdSource,
@@ -138,7 +138,7 @@ struct Fake {
 struct FakeWatcher(Rc<Fake>);
 
 impl Watcher for FakeWatcher {
-    fn rewatch(&mut self) -> Result<(), String> {
+    fn rewatch(&mut self) -> Result<(), Fail> {
         self.0.dead.set(false);
         Ok(())
     }
@@ -370,7 +370,7 @@ impl Harness {
     fn press_all(&mut self, args: &str) -> Done {
         for arg in args.split_whitespace() {
             let strokes = keys::parse_keys(arg, self.leader)
-                .map_err(|e| format!("keys: {}", e.message()))?;
+                .map_err(|e| format!("keys: {e:?}"))?;
             for stroke in strokes {
                 self.send(Msg::Key(stroke))?;
             }
@@ -551,7 +551,8 @@ impl Harness {
         let Some(reason) = args.strip_prefix("error") else {
             return self.notify(Notice::Changed);
         };
-        self.notify(Notice::Failed(reason.trim().to_owned()))?;
+        let why = io::Error::other(reason.trim());
+        self.notify(Notice::Failed(Fail::of(&why)))?;
         if let Some(fake) = &self.fake {
             fake.dead.set(true);
         }
@@ -578,7 +579,7 @@ impl Harness {
         let path = self.dir.join(name);
         let mut staged = path.clone().into_os_string();
         staged.push(".tmp");
-        let io = |e: std::io::Error| format!("write: {e}");
+        let io = |e: io::Error| format!("write: {e}");
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(io)?;
         }
@@ -596,7 +597,7 @@ impl Harness {
             fs::remove_file(&path)
         };
         match gone {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
                 return Err(format!("remove: {e}"));
             }
             Ok(()) | Err(_) => {}

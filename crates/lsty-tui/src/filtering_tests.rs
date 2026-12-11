@@ -3,6 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use jiff::Timestamp;
 use lsty_core::{
     config::{Config, Filter as ConfigFilter, Hidden},
+    errs::Notice,
     keys::{Action, Mods, Named, Stroke},
     ops::LIST_CHANGED,
     todotxt::Kind as TermKind,
@@ -16,7 +17,6 @@ use crate::{
     filter::Filter,
     filters::catalog,
     hit::Kind,
-    messages,
     model::Model,
     msg::Msg,
     sidebar::{CONTEXTS, FILTERS, PROJECTS},
@@ -1157,7 +1157,7 @@ fn a_day_showing_a_task_inside_an_open_prompt_refuses_once() {
     let msg = load_of(model.update(Msg::Minute)).read();
     model.update(msg);
     keys(&mut model, "<CR>");
-    assert_eq!(model.message.text(), Some(messages::REFUSED));
+    assert_eq!(model.message.text(), Some(Notice::Refused.words()));
     keys(&mut model, "<CR>");
     let want = "A due:2026-10-02\nB t:2026-09-30\nC due:2026-10-02\n";
     assert_eq!(todo_of(dir.path()), want);
@@ -1167,7 +1167,7 @@ fn a_day_showing_a_task_inside_an_open_prompt_refuses_once() {
 fn the_refilter_timer_leaves_the_message_alone() {
     let (_dir, mut model) = workdir_model(SPREAD, plain());
     let step = keys(&mut model, "<C-w>4x");
-    model.update(Msg::Edited(Err("exit status 1".to_owned())));
+    model.update(Msg::Edited(Err(lsty_core::errs::Sys::Exited(1).into())));
     let said = model.message.text().map(str::to_owned);
     assert!(said.is_some());
     model.update(refiltering(&step).unwrap_or_else(|| panic!("no timer")));
@@ -1191,5 +1191,5 @@ fn a_bar_with_a_space_beside_it_says_how_to_write_it() {
         ..plain()
     };
     let (_, warnings) = catalog(&config);
-    assert!(warnings[0].message.ends_with(hint), "{:?}", warnings[0]);
+    assert!(warnings[0].message().ends_with(hint), "{:?}", warnings[0]);
 }

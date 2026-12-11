@@ -137,7 +137,7 @@ fn a_name_that_is_not_text_finds_its_copies() {
     };
     let said: Vec<_> = super::warnings(&found)
         .into_iter()
-        .map(|w| w.message)
+        .map(|w| w.message())
         .collect();
     let want =
         format!("sync conflict copy {}", String::from_utf8_lossy(&copy));

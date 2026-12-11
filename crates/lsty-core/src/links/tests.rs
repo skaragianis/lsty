@@ -6,14 +6,14 @@ use std::{
 };
 
 use super::{Kind, classify, editor_command};
-use crate::fsio::test_util::dir;
+use crate::{errs::Sys, fsio::test_util::dir};
 
 fn missing(path: &Path) -> Kind {
-    Kind::Missing(format!("{} does not exist", path.display()))
+    Kind::Missing(Sys::NotThere(path.to_owned()).into())
 }
 
 fn refused(path: &Path) -> Kind {
-    Kind::Refused(format!("won't open executable: {}", path.display()))
+    Kind::Refused(Sys::Executable(path.to_owned()).into())
 }
 
 fn file(root: &Path, name: &str, content: &[u8], mode: u32) -> PathBuf {

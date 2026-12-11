@@ -6,7 +6,12 @@
 
 use std::{fs, os::unix::ffi::OsStrExt as _, path::Path};
 
-use crate::{config::Warning, discover::Found, errs::lossy, fsio::base_name};
+use crate::{
+    config::Warning,
+    discover::Found,
+    errs::{Sys, lossy},
+    fsio::base_name,
+};
 
 /// What the middle of Syncthing's name starts with, after the file's stem.
 const SYNCTHING: &str = ".sync-conflict-";
@@ -109,7 +114,7 @@ pub fn warnings(found: &Found) -> Vec<Warning> {
         }
         let copies = copies_of(source, names.iter().map(String::as_str));
         warnings.extend(copies.into_iter().map(|copy| {
-            Warning::new(source, format!("sync conflict copy {copy}"))
+            Warning::new(source, Sys::ConflictCopy(copy.to_owned()))
         }));
     }
     warnings

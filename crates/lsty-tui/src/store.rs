@@ -12,7 +12,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{io_text, lossy_path},
+    errs::{Clause, Error, Fail, Invalid},
     fsio::{self, OsHooks},
 };
 use rustix::{
@@ -63,13 +63,13 @@ impl Store {
 
     /// The saved history; empty when the file is missing, an error
     /// naming the file when it cannot be read or does not parse.
-    pub(crate) fn history(&self) -> Result<Saved, String> {
+    pub(crate) fn history(&self) -> Result<Saved, Fail> {
         self.read(HISTORY_FILE, parse_history)
             .map(|(saved, _)| saved)
     }
 
     /// Writes both histories.
-    pub(crate) fn save_history(&self, saved: &Saved) -> Result<(), String> {
+    pub(crate) fn save_history(&self, saved: &Saved) -> Result<(), Fail> {
         let text = format!(
             "command = {}\nsearch = {}\n",
             array(&saved.command),
@@ -79,7 +79,7 @@ impl Store {
         self.write(HISTORY_FILE, mode, text.as_bytes())
     }
 
-    fn all_folds(&self) -> Result<(FoldsOf, Option<Perm>), String> {
+    fn all_folds(&self) -> Result<(FoldsOf, Option<Perm>), Fail> {
         self.read(FOLDS_FILE, parse_folds)
     }
 
@@ -97,7 +97,7 @@ impl Store {
         &self,
         todo: &str,
         folds: Folds,
-    ) -> Result<(), String> {
+    ) -> Result<(), Fail> {
         let (mut all, mode) = self.all_folds()?;
         if folds.is_empty() {
             all.remove(todo);
@@ -113,20 +113,19 @@ impl Store {
         &self,
         name: &str,
         parse: fn(&DeTable<'_>) -> Option<T>,
-    ) -> Result<(T, Option<Perm>), String> {
+    ) -> Result<(T, Option<Perm>), Fail> {
         let Some(dir) = &self.dir else {
             return Ok((T::default(), None));
         };
         let path = dir.join(name);
         let fsio::Fetched { data, mode } =
             fsio::read(&path).map_err(|e| saved_err(&path, &e))?;
-        let shown = lossy_path(&path);
         let text = String::from_utf8(data)
-            .map_err(|_| format!("{shown}: not UTF-8"))?;
-        let table = DeTable::parse(&text)
-            .map_err(|_| format!("{shown}: not valid TOML"))?;
+            .map_err(|_| at(&path, Invalid::NotUtf8))?;
+        let table =
+            DeTable::parse(&text).map_err(|_| at(&path, Invalid::NotToml))?;
         let parsed = parse(table.get_ref())
-            .ok_or_else(|| format!("{shown}: an entry has the wrong type"))?;
+            .ok_or_else(|| at(&path, Invalid::WrongType))?;
         Ok((parsed, mode))
     }
 
@@ -142,7 +141,7 @@ impl Store {
         name: &str,
         mode: Option<Perm>,
         data: &[u8],
-    ) -> Result<(), String> {
+    ) -> Result<(), Fail> {
         let Some(dir) = &self.dir else {
             return Ok(());
         };
@@ -157,7 +156,7 @@ pub(crate) fn save(
     path: &Path,
     mode: Option<Perm>,
     data: &[u8],
-) -> Result<(), String> {
+) -> Result<(), Fail> {
     let target = linked(path).map_err(|e| reason(path, &e))?;
     let path = target.as_path();
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -167,11 +166,18 @@ pub(crate) fn save(
         .map_err(|e| saved_err(path, &e))
 }
 
-/// A failed write of `path`, worded as `path: cause`.
-pub(crate) fn saved_err(path: &Path, e: &lsty_core::errs::Error) -> String {
+/// A failed read or write of `path`, worded as `path: cause`: the
+/// system's error that every failed read or write has under it. One
+/// without says its own failure, and one that names none the system's
+/// `other error`.
+pub(crate) fn saved_err(path: &Path, e: &Error) -> Fail {
     let cause = std::error::Error::source(e)
         .and_then(|s| s.downcast_ref::<io::Error>());
-    cause.map_or_else(|| e.message().to_owned(), |c| reason(path, c))
+    match (cause, e.said().clauses()) {
+        (Some(c), _) => reason(path, c),
+        (None, [Clause::Fail(own), ..]) => own.clone(),
+        (None, _) => reason(path, &io::ErrorKind::Other.into()),
+    }
 }
 
 /// How many symlinks [`linked`] follows before it gives up.
@@ -216,8 +222,14 @@ fn make_folders(path: &Path) -> Result<(), (PathBuf, io::Error)> {
     }
 }
 
-pub(crate) fn reason(path: &Path, err: &io::Error) -> String {
-    format!("{}: {}", lossy_path(path), io_text(err))
+/// What failed at `path`, worded as `path: why`.
+pub(crate) fn at(path: &Path, why: impl Into<Fail>) -> Fail {
+    Fail::In(path.to_owned(), Box::new(why.into()))
+}
+
+/// What `err` says at `path`.
+pub(crate) fn reason(path: &Path, err: &io::Error) -> Fail {
+    at(path, Fail::of(err))
 }
 
 /// The list at `key`, empty when the key is missing, `None` when it is

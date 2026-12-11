@@ -2,6 +2,7 @@ use std::fs;
 
 use lsty_core::{
     config::{Config, Hidden},
+    errs::Notice,
     keys::Mode,
     ops::LIST_CHANGED,
 };
@@ -105,7 +106,7 @@ fn gv_after_an_outside_edit_selects_the_same_tasks_or_says_why_not() {
             // Dim with the reason, and looking again finds none.
             assert_eq!(model.message.text(), Some(LIST_CHANGED), "{after:?}");
             press(&mut model, "gv");
-            let none = Some(messages::NO_LAST_VISUAL);
+            let none = Some(Notice::NoLastVisual.words());
             assert_eq!(model.message.text(), none, "{after:?}");
         }
     }
@@ -117,7 +118,7 @@ fn gv_follows_the_last_selection_across_a_reading() {
     let dir = workdir(LIST);
     let mut model = model_of(dir.path());
     press(&mut model, "gv");
-    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
+    assert_eq!(model.message.text(), Some(Notice::NoLastVisual.words()));
 
     // A write that keeps the tasks: gv selects them again, the cursor
     // on the end it was on, not the end a write happened to land on.
@@ -136,14 +137,14 @@ fn gv_follows_the_last_selection_across_a_reading() {
     let mut model = then_after(LIST, "jvjj:pri A<CR>", put, ":<Up><CR>");
     assert_eq!(model.message.text(), Some(LIST_CHANGED));
     keys(&mut model, "<Esc>gv");
-    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
+    assert_eq!(model.message.text(), Some(Notice::NoLastVisual.words()));
 
     // A filter that hides one of the two tasks without deleting its
     // line: dim, with the reason that it is not shown. A write that
     // removes the tasks: the lines are gone, so there is nothing to
     // select again.
-    let gone = Some(messages::NO_LAST_VISUAL);
-    let hidden = Some(messages::VISUAL_NOT_SHOWN);
+    let gone = Some(Notice::NoLastVisual.words());
+    let hidden = Some(Notice::VisualNotShown.words());
     for (typed, says) in [("jvjj<Esc>/D<CR>gv", hidden), ("jvjjdgv", gone)] {
         let dir = workdir(LIST);
         let mut model = model_of(dir.path());
@@ -154,7 +155,7 @@ fn gv_follows_the_last_selection_across_a_reading() {
     // An outside edit that takes the tasks while they are selected ends
     // the selection: nothing to select again either.
     let model = then_after(LIST, "jvj", "A\nD\nE\n", "gv");
-    assert_eq!(model.message.text(), Some(messages::NO_LAST_VISUAL));
+    assert_eq!(model.message.text(), Some(Notice::NoLastVisual.words()));
 }
 
 #[test]
@@ -206,7 +207,7 @@ fn a_refused_action_keeps_the_selection() {
     press(&mut model, "vjt");
     assert_eq!(model.mode(), Mode::Visual);
     assert_eq!(model.selected_rows(), Some((0, 1)));
-    assert_eq!(model.message.text(), Some(messages::SOME_DONE));
+    assert_eq!(model.message.text(), Some(Notice::SomeDone.words()));
 }
 
 #[test]
@@ -229,7 +230,7 @@ fn a_counted_action_never_shows_visual() {
     let mut model = model_of(dir.path());
     press(&mut model, "2t");
     assert_eq!(model.mode(), Mode::Normal);
-    assert_eq!(model.message.text(), Some(messages::SOME_DONE));
+    assert_eq!(model.message.text(), Some(Notice::SomeDone.words()));
 }
 
 #[test]
@@ -449,7 +450,7 @@ const BNC: &str = "A\nB\nN\nC\nD\n";
 const ZABCD: &str = "Z\nA\nB\nC\nD\n";
 const LOOK: Option<&str> = Some(LIST_CHANGED);
 /// What a prompt says of the same, as a field does.
-const KEPT: Option<&str> = Some(messages::REFUSED);
+const KEPT: Option<&str> = Some(Notice::Refused.words());
 const SAME: &str = "A\nB +k\nC\n";
 const LINKED: &str = "A https://a.test +k\nB\n";
 const CLOSED: &str = "x 2026-09-01 A\nx 2026-09-01 B\n";
@@ -461,10 +462,11 @@ const ARCHIVED_C: &str = "A\nB\n|x 2026-09-01 C\n";
 const BDUE: &str = "B due:2026-10-02\n";
 const DUE_AB: &str = "A due:2026-09-29\nB due:2026-09-29\nC\nD\n";
 const DUE_ABD: &str = "A due:2026-09-29\nB due:2026-09-29\nD\n";
-const DUE: Option<&str> = Some(messages::ALREADY_DUE_TODAY);
+const DUE: Option<&str> = Some(Notice::DueToday.words());
+const PASTE: Option<&str> = Some("nothing to paste");
 const WAITS: &str = "A dep:z\nC\nZ id:z\n";
 const WAITS_Z: &str = "A dep:z\nZ id:z\n";
-const SOME_ARCHIVED: Option<&str> = Some(messages::SOME_ARCHIVED);
+const SOME_ARCHIVED: Option<&str> = Some(Notice::SomeArchived.words());
 
 /// The file, the done file after a `|`, keys to where they are typed, those
 /// typed before the reading, what it reads, each reading after a `|`, those
@@ -523,33 +525,9 @@ const UNDER_WAY: &[Under] = &[
     (ARCHIVED_C, "gg", "2", "B\n", "gdfri<CR>", "B\n", KEPT),
     (ARCHIVED_C, "gg", "2", "B\n", "gdfri<CR><CR>", BDUE, None),
     (ARCHIVED_C, "gg", "2", "B\n", "dd", "B\n", LOOK),
-    (
-        ABC,
-        "j",
-        "y",
-        "A\nC\n",
-        "yP",
-        "A\nC\n",
-        Some(messages::NO_PASTE),
-    ),
-    (
-        ABCD,
-        "j",
-        "vj",
-        "A\nB\nD\n",
-        "yP",
-        "A\nB\nD\n",
-        Some(messages::NO_PASTE),
-    ),
-    (
-        ARCHIVED_C,
-        "gg",
-        "2",
-        "B\n",
-        "yyP",
-        "B\n",
-        Some(messages::NO_PASTE),
-    ),
+    (ABC, "j", "y", "A\nC\n", "yP", "A\nC\n", PASTE),
+    (ABCD, "j", "vj", "A\nB\nD\n", "yP", "A\nB\nD\n", PASTE),
+    (ARCHIVED_C, "gg", "2", "B\n", "yyP", "B\n", PASTE),
     // A dim key refuses over them, never over a row it never covered.
     (DUE_AB, "gg", "3", DUE_ABD, "gD", DUE_ABD, DUE),
     (
@@ -1325,7 +1303,7 @@ const RANGED: &[Ranged] = &[
         ..kept(
             ":'<lt>,'>append z<CR>",
             "'<,'>append z",
-            messages::NO_LAST_VISUAL,
+            Notice::NoLastVisual.words(),
         )
     },
 ];

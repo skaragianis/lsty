@@ -2,7 +2,7 @@
 //! and the safety matrix, and how it reaches the reader.
 
 use lsty_core::{
-    errs::{self, Code, Result},
+    errs::{self, Code, Result, Usage},
     links,
 };
 
@@ -345,7 +345,7 @@ pub(crate) fn retry_text(retry: &Retry) -> String {
 pub(crate) fn help(bare: &mut Bare<'_, '_>) -> Result<Output> {
     if bare.parsed.opts.has(Opt::Agent) {
         if !bare.parsed.args.is_empty() {
-            return Err(usage("help --agent takes no command"));
+            return Err(usage(Usage::AgentNoCommand));
         }
         let lines = crate::agent_guide::agent_guide(MATRIX);
         return Ok(Output::lines(&lines));
@@ -367,7 +367,7 @@ pub(crate) fn shorthelp(bare: &mut Bare<'_, '_>) -> Result<Output> {
 /// `lsty command` when parsing found no built-in after it.
 pub(crate) fn command(bare: &mut Bare<'_, '_>) -> Result<Output> {
     Err(bare.parsed.args.first().map_or_else(
-        || usage("command needs an action"),
+        || usage(Usage::NeedsAction),
         |action| unknown_command(action),
     ))
 }

@@ -10,7 +10,7 @@
 use std::{ffi::OsString, io, path::Path};
 
 use lsty_core::{
-    errs::{Error, Result, quote},
+    errs::{Error, Invalid, Result},
     list::SortField,
 };
 
@@ -565,9 +565,9 @@ fn script(args: &[String]) -> Result<Output> {
     };
     let names = SHELLS.map(|s| s.0);
     let Some((_, stub)) = SHELLS.iter().find(|s| s.0 == shell) else {
-        let message =
-            format!("{} is not one of {}", quote(shell), names.join(", "));
-        return Err(Error::invalid_named(message, shell, &names));
+        let all = names.iter().map(|&n| n.into()).collect();
+        let failed = Invalid::NotOneOf(shell.into(), all);
+        return Err(Error::invalid_named(failed, shell, &names));
     };
     Ok(Output::lines(stub.lines()))
 }

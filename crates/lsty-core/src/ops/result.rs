@@ -10,41 +10,9 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Id, Msg, Name, Nr, Place, Source},
+    errs::{Fixed, Id, Msg, Name, Nr, Pass, Place, Source},
     list::{Snapshot, Task, TaskId},
 };
-
-/// The message of an operation that changed nothing and said nothing.
-const NOTHING_CHANGED: &str = "nothing changed";
-
-/// Why an operation left a task as it was.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Pass {
-    /// `do`, `wontdo` or `due` on a task that is done.
-    AlreadyDone,
-    /// `do`, `wontdo` or `due` on a task that is won't do.
-    AlreadyWontdo,
-    /// `start` on a task that is underway.
-    Underway,
-    /// `stop` on a task that is not underway.
-    NotUnderway,
-    /// `due` on a task that has the date.
-    AlreadyDue,
-}
-
-impl Pass {
-    /// What a count of the tasks passed over says of them, as a key's
-    /// short message does.
-    pub const fn short(self) -> &'static str {
-        match self {
-            Self::AlreadyDone => "already done",
-            Self::AlreadyWontdo => "already won't do",
-            Self::Underway => "already underway",
-            Self::NotUnderway => "not underway",
-            Self::AlreadyDue => "already due",
-        }
-    }
-}
 
 /// A task an operation left as it was: which of its primary lines, why, and
 /// the place of what it said, none once `count` replaced the messages.
@@ -168,7 +136,7 @@ impl Outcome {
     /// Says `said` in place of what the operation said of each task it
     /// changed. The notes stay after it, and `said` reports the change
     /// the messages it replaces did.
-    pub fn count(&mut self, said: String) {
+    pub fn count(&mut self, said: impl Into<Msg>) {
         self.messages = std::mem::take(&mut self.notes);
         self.messages.insert(0, said.into());
         self.reports.truncate(1);
@@ -251,7 +219,7 @@ impl Sealed {
         let (mut messages, mut notes) =
             (tx.messages.clone(), tx.notes.clone());
         if no_op && silent {
-            messages.push(NOTHING_CHANGED.into());
+            messages.push(Fixed::NothingChanged.into());
         }
         tx.place_names(&mut messages, &after);
         tx.place_names(&mut notes, &after);

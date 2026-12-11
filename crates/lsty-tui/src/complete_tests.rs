@@ -722,7 +722,10 @@ struct NoIds;
 
 impl IdSource for NoIds {
     fn next(&self, _: usize) -> errs::Result<String> {
-        Err(errs::Error::new(errs::Code::Io, "no randomness"))
+        Err(errs::Error::new(
+            errs::Code::Io,
+            errs::Fail::of(&std::io::Error::other("no randomness")),
+        ))
     }
 }
 

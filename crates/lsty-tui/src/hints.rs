@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use lsty_core::{
     config::Warning,
-    errs::{quote, shown},
+    errs::{Fail, Section, Tui},
     keys::{Action, Keymap, Mode},
     theme::Slot,
 };
@@ -71,18 +71,17 @@ pub(crate) fn defaults(mode: Mode) -> &'static [Action] {
 pub(crate) fn warnings(hints: &BTreeMap<String, Vec<String>>) -> Vec<Warning> {
     let mut out = Vec::new();
     for (mode, names) in hints {
-        if Mode::from_name(mode).is_none() {
-            out.push(Warning::config(format!(
-                "hints.{}: unknown mode",
-                shown(mode)
-            )));
-            continue;
-        }
-        for name in names.iter().filter(|n| Action::from_name(n).is_none()) {
-            out.push(Warning::config(format!(
-                "hints.{mode}: unknown action {}",
-                quote(name)
-            )));
+        let whys: Vec<_> = if Mode::from_name(mode).is_none() {
+            vec![Tui::UnknownMode(None)]
+        } else {
+            let unknown =
+                names.iter().filter(|n| Action::from_name(n).is_none());
+            unknown
+                .map(|name| Tui::UnknownAction(name.clone()))
+                .collect()
+        };
+        for why in whys {
+            out.push(Warning::config(Fail::entry(Section::Hints, mode, why)));
         }
     }
     out

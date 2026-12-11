@@ -10,7 +10,7 @@ use lsty_core::{
     conflicts,
     dates::Clock,
     discover::{self, FileState, Found},
-    errs::{self, Code, Nr},
+    errs::{self, Clause, Code, Fail, Failed, Nr, Screen, Status},
     list::{self, Params, Snapshot},
     lock::Cancel,
     ops::{Change, UndoRecord},
@@ -134,6 +134,9 @@ struct Shown {
     unwatched: bool,
 }
 
+/// A message, with the count of the status message that said it.
+pub(crate) type Counted = (errs::Msg, u64);
+
 /// What the model knows about the files beyond the list.
 #[derive(Default)]
 pub(crate) struct Live {
@@ -142,9 +145,11 @@ pub(crate) struct Live {
     /// The lists the core read when it refused a write, and the clock it
     /// read them by, shown once the input is over.
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
-    /// The message of the last refusal, to name by places once they are
-    /// shown, and what follows it on the status line, read against them.
-    pub(crate) refused: (Option<errs::Msg>, Option<Hint>),
+    /// The message of the last refusal, with the count of the status
+    /// message that said it, to name by places once they are shown while
+    /// it still shows; and what follows it on the status line, read
+    /// against them.
+    pub(crate) refused: (Option<Counted>, Option<Hint>),
     /// The messages of a write that changed nothing, and the count of the
     /// message that said them: the tasks they name keep their places until
     /// the rows kept in sight go.
@@ -206,7 +211,7 @@ impl Model {
         };
         match start(self.snap.found(), sink) {
             Ok(watcher) => self.live.watcher = Some(watcher),
-            Err(why) => self.unwatched_because(&why),
+            Err(why) => self.unwatched_because(why),
         }
     }
 
@@ -215,7 +220,7 @@ impl Model {
         match notice {
             Notice::Changed => self.on_event().into_iter().collect(),
             Notice::Failed(why) => {
-                self.unwatched_because(&why);
+                self.unwatched_because(why);
                 Vec::new()
             }
         }
@@ -223,15 +228,13 @@ impl Model {
 
     /// Says once that the watch is down and the list reloads every
     /// minute.
-    fn unwatched_because(&mut self, why: &str) {
+    fn unwatched_because(&mut self, why: Fail) {
         if self.live.shown.unwatched {
             return;
         }
         self.live.shown.unwatched = true;
-        self.warn(format!(
-            "can't watch {}: {why}; reloading every minute",
-            self.base_name()
-        ));
+        let failed = Failed::Watch(self.base_name());
+        self.warn(Clause::Screen(Screen::Failed(failed, why)));
     }
 
     /// An event starts the debounce. Events within it extend nothing;
@@ -259,7 +262,7 @@ impl Model {
             Ok(clock) => clock,
             Err(e) => {
                 self.live.phase = Phase::Idle;
-                self.alert(e.message().to_owned());
+                self.alert(e.said().clone());
                 return None;
             }
         };
@@ -302,7 +305,7 @@ impl Model {
         if e.code() == Code::LockTimeout {
             self.live.shown.busy = true;
         } else {
-            self.alert(e.message().to_owned());
+            self.alert(e.said().clone());
         }
     }
 
@@ -619,20 +622,17 @@ impl Model {
 
     /// What the status line says about the files.
     pub(crate) fn notices(&self) -> Vec<String> {
-        let name = self.base_name();
-        let mut out = Vec::new();
-        if self.live.shown.deleted {
-            out.push(format!("{name} deleted"));
-        }
-        if self.live.shown.busy {
-            out.push(format!("{name} is busy; showing the last state read"));
-        }
-        match self.live.copies {
-            0 => {}
-            1 => out.push("sync conflict copy".to_owned()),
-            n => out.push(format!("{n} sync conflict copies")),
-        }
-        out
+        let (name, shown) = (self.base_name(), &self.live.shown);
+        let copies = self.live.copies;
+        [
+            shown.deleted.then(|| Status::Deleted(name.clone())),
+            shown.busy.then_some(Status::LastRead(name)),
+            (copies > 0).then_some(Status::Copies(copies)),
+        ]
+        .iter()
+        .flatten()
+        .map(Status::words)
+        .collect()
     }
 }
 

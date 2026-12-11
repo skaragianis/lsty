@@ -2,7 +2,10 @@
 //! line and of the search, walked with the history keys, and the folds
 //! of the trees.
 
-use lsty_core::keys::Action;
+use lsty_core::{
+    errs::{Clause, Fail, Failed, Screen},
+    keys::Action,
+};
 
 use crate::{
     line::LineKind,
@@ -51,7 +54,7 @@ pub(crate) struct Session {
     /// A failed save was already shown.
     failed: bool,
     /// Why the history file could not be read, which keeps it unwritten.
-    unread: Option<String>,
+    unread: Option<Fail>,
 }
 
 impl Session {
@@ -122,7 +125,7 @@ impl Model {
     }
 
     /// Shows why a save failed, once, unless a message is up.
-    fn persisted(&mut self, result: Result<(), String>) {
+    fn persisted(&mut self, result: Result<(), Fail>) {
         let Err(why) = result else {
             return;
         };
@@ -130,7 +133,8 @@ impl Model {
             return;
         }
         self.session.failed = true;
-        self.alert(format!("can't save session state: {why}"));
+        let failed = Screen::Failed(Failed::SaveSession, why);
+        self.alert(Clause::Screen(failed));
     }
 
     /// Keeps a line run on the `:` line.

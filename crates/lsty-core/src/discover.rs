@@ -9,10 +9,11 @@
 
 use std::{
     ffi::OsString,
-    fmt, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
+pub use crate::errs::FoundBy;
 use crate::{Vars, errs, fsio, todosh::Todosh};
 
 mod done;
@@ -43,44 +44,6 @@ pub struct Input<'a> {
     pub todosh: Option<&'a Todosh>,
 }
 
-/// The step that chose the todo file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FoundBy {
-    /// An explicit path.
-    File,
-    /// `$TODO_FILE`.
-    TodoFile,
-    /// A `todo.txt` on the way up from the current folder.
-    WalkUp,
-    /// `$TODO_DIR/todo.txt`.
-    TodoDir,
-    /// `default_file` of the config.
-    DefaultFile,
-    /// `todo.txt` where a new list belongs.
-    Fallback,
-}
-
-impl FoundBy {
-    /// The name reported to the user: `--file`, `TODO_FILE`, `walk-up`,
-    /// `TODO_DIR`, `default_file` or `fallback`.
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::File => "--file",
-            Self::TodoFile => "TODO_FILE",
-            Self::WalkUp => "walk-up",
-            Self::TodoDir => "TODO_DIR",
-            Self::DefaultFile => "default_file",
-            Self::Fallback => "fallback",
-        }
-    }
-}
-
-impl fmt::Display for FoundBy {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// The todo and done files and the step that chose them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
@@ -102,11 +65,8 @@ impl Found {
     /// chose the path; advice is left to the caller.
     pub fn no_file(&self) -> errs::Error {
         let found_by = self.found_by;
-        let message = format!(
-            "no todo file at {} (chosen by {found_by})",
-            errs::lossy_path(&self.todo)
-        );
-        errs::Error::new(errs::Code::NoFile, message).with_field(
+        let failed = errs::Sys::NoFile(self.todo.clone(), found_by);
+        errs::Error::new(errs::Code::NoFile, failed).with_field(
             "found_by",
             errs::Field::Str(found_by.as_str().to_owned()),
         )
@@ -268,10 +228,8 @@ pub fn locate(path: &Path) -> errs::Result<(PathBuf, FileState)> {
     };
     let state = match fs::metadata(&todo) {
         Ok(meta) if meta.is_dir() => {
-            return Err(errs::Error::new(
-                errs::Code::Io,
-                format!("{} is a folder", errs::lossy_path(&todo)),
-            ));
+            let failed = errs::Sys::IsFolder(todo);
+            return Err(errs::Error::new(errs::Code::Io, failed));
         }
         Ok(_) => FileState::Exists,
         // The path resolved, so only a missing file can fail to stat.

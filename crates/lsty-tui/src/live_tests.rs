@@ -35,7 +35,7 @@ struct Feed {
 struct Scripted(Rc<Feed>);
 
 impl Watcher for Scripted {
-    fn rewatch(&mut self) -> Result<(), String> {
+    fn rewatch(&mut self) -> Result<(), lsty_core::errs::Fail> {
         self.0.rewatched.set(self.0.rewatched.get() + 1);
         Ok(())
     }
@@ -276,7 +276,8 @@ fn every_minute_reads_the_files_watched_or_not() {
         s.watch = Some(if watch {
             Box::new(move |_, _| Ok(Box::new(Scripted(Rc::clone(&feed)))))
         } else {
-            Box::new(|_, _| Err("no inotify".to_owned()))
+            let why = std::io::Error::other("no inotify");
+            Box::new(move |_, _| Err(lsty_core::errs::Fail::of(&why)))
         });
         let mut model = started_from(s, deps(dir.path(), alone()));
         assert_eq!(model.message.text(), (!watch).then_some(said), "{watch}");

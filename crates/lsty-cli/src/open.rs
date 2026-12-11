@@ -4,7 +4,7 @@
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, path::Path};
 
 use lsty_core::{
-    errs::{Code, Error, Result, lossy, lossy_path},
+    errs::{Code, Error, Fail, Result, lossy, lossy_path},
     links::{HookResult, Kind, Link, classify, links},
     ops::{Target, parse_one, resolve},
     visible::visible,
@@ -24,7 +24,7 @@ pub(crate) fn open(call: &Call<'_>, env: &Env<'_>) -> Result<Output> {
         return Err(needs());
     };
     if number.len() > 1 {
-        return Err(usage("open takes a reference and a number"));
+        return Err(usage(Fail::OpenArgs));
     }
     let mut target = parse_one("open", arg)?;
     call.bind([&mut target])?;
@@ -63,24 +63,22 @@ fn pick_link<'a>(
     number: &[String],
 ) -> Result<&'a Link> {
     match (all, number) {
-        ([], _) => Err(usage(format!("{handle} has no link"))),
+        ([], _) => Err(usage(Fail::NoLink(handle.into()))),
         (_, [given]) => numbered_link(all, given),
         ([only], []) => Ok(only),
         _ => Err(usage(link_list(handle, all)).with_lines()),
     }
 }
 
-fn link_list(handle: &str, all: &[Link]) -> String {
-    let mut lines =
-        vec![format!("{handle} has {} links; pass a number", all.len())];
-    for (i, link) in all.iter().enumerate() {
+fn link_list(handle: &str, all: &[Link]) -> Fail {
+    let shown = all.iter().map(|link| {
         let shown = match link {
             Link::File(file) => lossy_path(&file.path),
             Link::Url(url) => lossy(url),
         };
-        lines.push(format!("  {} {}", i + 1, visible(shown.into())));
-    }
-    lines.join("\n")
+        visible(shown.into()).into_owned()
+    });
+    Fail::Links(handle.into(), shown.collect())
 }
 
 fn numbered_link<'a>(all: &'a [Link], given: &str) -> Result<&'a Link> {
@@ -88,9 +86,7 @@ fn numbered_link<'a>(all: &'a [Link], given: &str) -> Result<&'a Link> {
     let n = given.parse::<usize>().ok().filter(|_| digits);
     let picked = n.filter(|n| *n >= 1).and_then(|n| all.get(n - 1));
     picked.ok_or_else(|| {
-        Error::new(
-            Code::InvalidValue,
-            format!("link {given} is not between 1 and {}", all.len()),
-        )
+        let failed = Fail::LinkRange(given.into(), all.len());
+        Error::new(Code::InvalidValue, failed)
     })
 }

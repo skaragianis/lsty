@@ -6,7 +6,6 @@ use std::collections::HashSet;
 
 use super::{
     claim::ClaimMode,
-    counted,
     env::Env,
     refs::Target,
     result::Outcome,
@@ -14,7 +13,10 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Field, Msg, Nr, Result, Source},
+    errs::{
+        Clause, Code, Count, Error, Field, Fixed, Invalid, Nr, Of, Result,
+        Source,
+    },
     list::{Task, TaskId},
     todotxt::Line,
 };
@@ -55,10 +57,10 @@ impl Way {
         }
     }
 
-    const fn edge(self) -> &'static str {
+    const fn edge(self) -> Fixed {
         match self {
-            Self::Down => "at the end",
-            Self::Up => "at the top",
+            Self::Down => Fixed::AlreadyAtEnd,
+            Self::Up => Fixed::AlreadyAtTop,
         }
     }
 }
@@ -100,7 +102,7 @@ fn shift(
         if let Some(at) = tx.find(&block, way, n) {
             return tx.regroup(env, &block, at);
         }
-        tx.say_each(&block, &format!("is already {}", way.edge()));
+        tx.say_each(&block, way.edge());
         Ok(())
     })
 }
@@ -133,7 +135,7 @@ pub fn reorder(
 }
 
 fn invalid_place(field: &str, value: i64) -> Error {
-    Error::new(Code::InvalidValue, format!("{field} must be 1 or more"))
+    Error::new(Code::InvalidValue, Invalid::BelowOne(field.into()))
         .with_field("field", Field::Str(field.to_owned()))
         .with_field("value", Field::Int(value))
 }
@@ -192,9 +194,9 @@ impl Tx {
         }
     }
 
-    fn say_each(&mut self, block: &Block, what: &str) {
+    fn say_each(&mut self, block: &Block, what: Fixed) {
         for &id in &block.tasks {
-            self.say(self.name(id).then(format!(" {what}")));
+            self.say(self.name(id).of(Of::Fixed(what)));
         }
     }
 
@@ -210,8 +212,8 @@ impl Tx {
         };
         let id = self.anchor(anchor)?;
         if block.tasks.contains(&id) {
-            let said = self.name(id).then(" is both a target and the anchor");
-            return Err(Error::named(Code::Usage, said));
+            let said = self.name(id).of(Of::Fixed(Fixed::TargetAndAnchor));
+            return Err(Error::new(Code::Usage, said));
         }
         let task = self.task(id).ok_or_else(gone)?;
         let line = task.nr().index();
@@ -235,14 +237,18 @@ impl Tx {
         let lines = &self.snap.file(Source::Todo).lines;
         let now = seq.iter().map(|&l| lines[l].raw());
         if now.eq(lines.iter().map(Line::raw)) {
-            self.say_each(block, "is already there");
+            self.say_each(block, Fixed::AlreadyThere);
             return Ok(());
         }
         let prev = head.last();
         self.relocate(&block.tasks, prev.map_or(0, |p| p + 1));
         for &id in &block.tasks {
             let to = self.written_name(self.line_ref(id)?)?;
-            self.did(Msg::moved(self.name(id).read(), to));
+            self.did(Clause::Moved {
+                first: self.name(id).read(),
+                second: Some(to),
+                back: false,
+            });
             self.note_claim(&env.actor, id, ClaimMode::Edit);
         }
         Ok(())
@@ -273,12 +279,9 @@ pub fn deduplicate(env: &Env<'_>) -> Result<Outcome> {
             tx.blank(id);
         }
         if repeats.is_empty() {
-            tx.say("no duplicates");
+            tx.say(Fixed::NoDuplicates);
         } else {
-            tx.did(format!(
-                "removed {}",
-                counted(repeats.len(), "duplicate task")
-            ));
+            tx.did(Count::Duplicates(repeats.len()));
         }
         Ok(())
     })

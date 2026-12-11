@@ -1,18 +1,19 @@
 //! `stop`: take underway tasks back to todo.
 
 use super::{
+    Pass,
     claim::{ClaimMode, Guard},
     env::Env,
     lifecycle::ClaimOpts,
     refs::Target,
-    result::{Outcome, Pass},
+    result::Outcome,
     run::run,
     staged::Path,
     tokens::is_claim_tag,
     tx::{Tx, gone},
 };
 use crate::{
-    errs::Result,
+    errs::{Fixed, Of, Result},
     list::{State, TaskId},
     todotxt::anchored,
 };
@@ -44,13 +45,13 @@ fn stop_task(tx: &mut Tx, env: &Env<'_>, id: TaskId) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
     let (state, line) = (task.state(), tx.snapshot().line(task).clone());
     if state != State::Doing {
-        tx.pass(id, Pass::NotUnderway, "");
+        tx.pass(id, (Pass::NotUnderway, None), None);
         return Ok(());
     }
     let stopped = anchored(&line.parts(), env.clock.today_stamp(), |l| {
         l.cut(is_claim_tag)
     });
     tx.set(id, stopped.raw(), Path::Action);
-    tx.did(name.then(" stopped"));
+    tx.did(name.of(Of::Fixed(Fixed::Stopped)));
     Ok(())
 }

@@ -227,6 +227,7 @@ fn operator_words_warn() {
         assert_eq!(found.warnings().len(), words.len(), "{text}");
         for (warning, word) in found.warnings().iter().zip(words) {
             let want = format!("filter: \"{word}\" is read as a word;");
+            let warning = warning.to_string();
             assert!(warning.starts_with(&want), "{text}: {warning}");
         }
     }
@@ -237,10 +238,8 @@ fn operator_words_warn() {
     let twice = Query::and([Query::parse("or or").expect("p"), both]);
     assert_eq!(twice.warnings().len(), 2);
     assert_eq!(
-        Query::parse("or").expect("p").warnings(),
-        [
-            "filter: \"or\" is read as a word; use a|b for either, --filter -a for not"
-        ]
+        Query::parse("or").expect("p").warnings()[0].to_string(),
+        "filter: \"or\" is read as a word; use a|b for either, --filter -a for not"
     );
 }
 

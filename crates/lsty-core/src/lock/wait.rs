@@ -15,7 +15,10 @@ use std::{
 };
 
 use super::{Flock, Mode};
-use crate::errs;
+use crate::{
+    errs,
+    errs::{Fail, Op},
+};
 
 /// How often a wait looks at its deadline and its token.
 const PAUSE: Duration = Duration::from_millis(2);
@@ -79,12 +82,12 @@ impl Failure {
         match self {
             Self::Busy => errs::Error::new(
                 errs::Code::LockTimeout,
-                format!("{name} is busy (locked by another writer)"),
+                Fail::Busy(name.into()),
             ),
             Self::Cancelled => {
-                errs::Error::new(errs::Code::Io, "context canceled")
+                errs::Error::new(errs::Code::Io, Fail::Canceled)
             }
-            Self::Io(e) => errs::io("lock", path, e),
+            Self::Io(e) => errs::io(Op::Lock, path, e),
         }
     }
 }
@@ -171,7 +174,9 @@ impl<'a> Waiter<'a> {
                 Ok(taken) => return taken.map_err(Failure::Io),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(Failure::Io(io::Error::other("lock thread")));
+                    return Err(Failure::Io(io::Error::other(
+                        Fail::LockThread,
+                    )));
                 }
             }
             if self.cancel.is_cancelled() {

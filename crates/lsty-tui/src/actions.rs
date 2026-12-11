@@ -6,7 +6,10 @@ use std::cell::Cell;
 use lsty_cli::Places;
 use lsty_core::{
     dates::Clock,
-    errs::{self, Code, Msg, Note, Nr, Source},
+    errs::{
+        self, Clause, Code, Count, Did, Fixed, Msg, Notice, Nr, Of, Screen,
+        Shown, Source, Tasks,
+    },
     keys::Action,
     list::{Claim, Snapshot, TaskId},
     ops::{
@@ -129,9 +132,9 @@ impl Model {
         if let Some(did) = command.did().filter(|_| !left.why.is_empty()) {
             // A selection keeps the whole message.
             let head = (!selected)
-                .then(|| shortened(&said, said.len() - moves, &left, did));
-            let tail = left.tail();
-            self.reword(&said, head, &tail);
+                .then(|| shortened(said.len() - moves, &left, did))
+                .flatten();
+            self.reword(&said, head, left.tail());
         }
         self.scroll();
         true
@@ -142,18 +145,17 @@ impl Model {
     /// there is one.
     pub(crate) fn reword(
         &mut self,
-        said: &[String],
-        head: Option<String>,
-        tail: &str,
+        said: &[Msg],
+        head: Option<Msg>,
+        tail: Vec<Msg>,
     ) {
         // Passed over, every task: the count is all there is to say.
         if said.is_empty() {
-            return self.message.say(tail.to_owned());
+            return self.message.put(tail, false);
         }
-        let told = said.join("; ");
-        let head = head.unwrap_or_else(|| told.clone());
-        let new = format!("{head}; {tail}");
-        self.message.edit(|m| m.replacen(&told, &new, 1));
+        let mut new = head.map_or_else(|| said.to_vec(), |head| vec![head]);
+        new.extend(tail);
+        self.message.reword(said.len(), new);
     }
 
     /// Takes what an operation did, or shows why it did not run. Gives
@@ -161,7 +163,7 @@ impl Model {
     pub(crate) fn settle(
         &mut self,
         result: errs::Result<(Outcome, Clock)>,
-    ) -> Option<Vec<String>> {
+    ) -> Option<Vec<Msg>> {
         match result {
             Ok((outcome, clock)) => Some(self.adopt(outcome, clock)),
             Err(e) => {
@@ -254,7 +256,7 @@ impl Model {
         &mut self,
         outcome: Outcome,
         clock: Clock,
-    ) -> Vec<String> {
+    ) -> Vec<Msg> {
         self.adopt_then(outcome, clock, |_| ())
     }
 
@@ -265,14 +267,14 @@ impl Model {
         mut outcome: Outcome,
         clock: Clock,
         then: impl FnOnce(&mut Self),
-    ) -> Vec<String> {
+    ) -> Vec<Msg> {
         let was = self.accept_read(outcome.read(), &clock);
         let msgs = outcome.said().to_vec();
         let heads = said_again(&outcome);
         if outcome.no_op() {
             then(self);
-            let said = self.rendered(&msgs, &was);
-            self.message.put(join(&said));
+            let said = self.placed(&msgs, &was);
+            self.message.put(said.clone(), self.visual.is_some());
             self.live.no_op = Some((msgs, self.message.count()));
             return said;
         }
@@ -290,8 +292,8 @@ impl Model {
             self.keep_links(record);
         }
         then(self);
-        let said = self.rendered(&msgs, &was);
-        self.message.put(join(&said));
+        let said = self.placed(&msgs, &was);
+        self.message.put(said.clone(), self.visual.is_some());
         if !landed {
             self.stick_cursor(&touched, from);
         }
@@ -327,22 +329,33 @@ impl Model {
         was
     }
 
-    /// Names the tasks of the message of a refusal, and the lines of its
-    /// hint, by their places in the list shown, which is the one the core
-    /// read.
+    /// Names the tasks of the message of a refusal, while it shows, and
+    /// the lines of its hint, by their places in the list shown, which is
+    /// the one the core read.
     pub(crate) fn name_refusal(&mut self) {
         let (said, hint) = std::mem::take(&mut self.live.refused);
         if said.is_none() && hint.is_none() {
             return;
         }
+        let count = self.message.count();
+        let said = said.map(|(said, c)| (c == count).then_some(said));
         if said.is_some() {
             self.release_sticky();
         }
+        let said = said.flatten();
+        if self.message.text().is_none() {
+            return;
+        }
         let places = self.lines();
-        let tail = hint.map_or_default(|hint| self.hint_tail(hint, &places));
-        let text = said.map(|said| self.rendered(&[said], &places).concat());
-        self.message
-            .edit(|was| format!("{}{tail}", text.as_deref().unwrap_or(was)));
+        let mut said = said.map_or_else(
+            || self.message.said().to_vec(),
+            |said| self.placed(&[said], &places),
+        );
+        said.extend(hint.map(|hint| self.hint_tail(hint, &places)));
+        // A `:` line typed without the range does not run over the tasks
+        // selected, so its hint is not aimed at them.
+        let selected = self.visual.is_some() && !self.live.unranged;
+        self.message.put(said, selected);
     }
 
     /// Names the tasks of a message of a write that changed nothing by the
@@ -351,9 +364,9 @@ impl Model {
         let Some((msgs, count)) = self.live.no_op.take() else {
             return;
         };
-        if self.message.count() == count {
-            let said = self.rendered(&msgs, &self.lines());
-            self.message.edit(|_| said.join("; "));
+        if self.message.count() == count && self.message.text().is_some() {
+            let said = self.placed(&msgs, &self.lines());
+            self.message.put(said, self.visual.is_some());
         }
     }
 
@@ -367,34 +380,40 @@ impl Model {
     /// `msgs` with each task named by its place in the list shown, or in
     /// `was` when the write removed it; a task with no row by its `id:`,
     /// else its line. The clause that says where a task went (archived or
-    /// moved) is left out when it shows at the row it had.
-    pub(crate) fn rendered(&self, msgs: &[Msg], was: &Places) -> Vec<String> {
+    /// moved) is left out when it shows at the row it had, and a message
+    /// that only says a task no row shows is the id it was named by goes.
+    pub(crate) fn placed(&self, msgs: &[Msg], was: &Places) -> Vec<Msg> {
         let now = self.lines();
         let row = |source, place| match place? {
             errs::Place::Written(nr) => now.get(&Place { source, nr }),
             errs::Place::Read(nr) => was.get(&Place { source, nr }),
         };
         // A task the write only adds is the field open for it.
-        let name = |name: &errs::Name| match name.place {
-            None if self.new_field() => (self.field_at() + 1).to_string(),
-            place => row(name.source, place)
-                .map_or_else(|| unshown(&self.snap, name), usize::to_string),
+        let shown = |name: &errs::Name| match name.place {
+            None if self.new_field() => Shown::Row(self.field_at() + 1),
+            place => row(name.source, place).map_or_else(
+                || unshown(&self.snap, name),
+                |&at| Shown::Row(at),
+            ),
         };
-        let shows = |n: &errs::Name| row(n.source, n.place).is_some();
-        let selected = self.visual.is_some() && !self.live.unranged;
-        let text = |msg: &Msg| worth_saying(msg, &name, &shows, selected);
+        let in_view = |n: &errs::Name| row(n.source, n.place).is_some();
+        // a task that shows at the row it had did not go anywhere
+        let stays = |m: Moved<'_>| {
+            let from = row(m.from.0, Some(m.from.1));
+            from.is_some() && from == row(m.to.source, m.to.place)
+        };
         msgs.iter()
-            .filter_map(|msg| match moved(msg) {
-                Some(Moved {
-                    from: (source, place),
-                    to,
-                }) if row(source, Some(place)).is_some()
-                    && row(source, Some(place))
-                        == row(to.source, to.place) =>
-                {
-                    text(&msg.unmoved())
+            .filter(|msg| !unseen_id(msg, in_view))
+            .map(|msg| {
+                let mut msg = if moved(msg).is_some_and(stays) {
+                    msg.unmoved()
+                } else {
+                    msg.clone()
+                };
+                for name in msg.names_mut() {
+                    name.shown = Some(shown(name));
                 }
-                _ => text(msg),
+                msg
             })
             .collect()
     }
@@ -413,14 +432,14 @@ impl Model {
     /// Says why a press over `tasks` writes nothing: in the error style when
     /// a task stands in the way, else as a plain message.
     pub(crate) fn refuse(&mut self, why: Refusal, tasks: &[Chosen]) {
-        let archived = messages::SOME_ARCHIVED;
+        let archived = Notice::SomeArchived;
         // Words that would name `x`, which a row with nothing to reopen
         // refuses too.
         let names_x = tasks.len() == 1 || why == Refusal::AllDone;
-        let text = match why {
+        let said = match why {
             Refusal::Quiet => return,
-            Refusal::Sorted => messages::sorted(self.sort.name()),
-            Refusal::Says(text) => text.to_owned(),
+            Refusal::Sorted => Screen::Sorted(self.sort.name().to_owned()),
+            Refusal::Says(notice) => Screen::Notice(notice),
             Refusal::Emptied => self.emptied(tasks),
             Refusal::Closed
             | Refusal::Archived
@@ -431,44 +450,41 @@ impl Model {
                 self.emptied(tasks)
             }
             Refusal::Closed | Refusal::Archived => {
-                self.named(tasks, messages::archived_task, archived)
+                self.named(tasks, Screen::Archived, archived)
             }
-            Refusal::NoId => {
-                self.named(tasks, messages::archived_no_id, archived)
+            Refusal::NoId => self.named(tasks, Screen::NoId, archived),
+            Refusal::AllDone => {
+                self.named(tasks, Screen::Closed, Notice::AllDone)
             }
-            Refusal::AllDone => self.named(
-                tasks,
-                messages::closed_task,
-                messages::CLOSED_TASKS,
-            ),
-            Refusal::DueToday => messages::ALREADY_DUE_TODAY.to_owned(),
-            Refusal::SomeDone => messages::SOME_DONE.to_owned(),
-            Refusal::Changed => return self.look_again(ops::LIST_CHANGED),
+            Refusal::DueToday => Screen::Notice(Notice::DueToday),
+            Refusal::SomeDone => Screen::Notice(Notice::SomeDone),
+            Refusal::Changed => return self.look_again(Fixed::ListChanged),
             Refusal::LastChanged => {
                 self.last_visual = None;
-                return self.look_again(ops::LIST_CHANGED);
+                return self.look_again(Fixed::ListChanged);
             }
         };
+        let said = Clause::Screen(said);
         if matches!(why, Refusal::Sorted | Refusal::Says(_)) {
-            self.warn(text);
+            self.warn(said);
         } else {
-            self.alert(text);
+            self.alert(said);
         }
     }
 
     /// The refusal of `x` or `dd` over `tasks`, naming by their places the
     /// ones with nothing to reopen.
-    fn emptied(&self, tasks: &[Chosen]) -> String {
+    fn emptied(&self, tasks: &[Chosen]) -> Screen {
         let alone = tasks.iter().all(|task| task.emptied);
         let at = self.places_of(tasks.iter().filter(|task| task.emptied));
-        messages::emptied(&at, alone)
+        Screen::Emptied(at, alone)
     }
 
     /// The places of `tasks` in the list shown.
     fn places_of<'a>(
         &self,
         tasks: impl Iterator<Item = &'a Chosen>,
-    ) -> Vec<String> {
+    ) -> Vec<Shown> {
         let places = self.lines();
         let at = tasks.filter_map(|task| {
             places.get(&Place {
@@ -476,7 +492,7 @@ impl Model {
                 nr: task.nr,
             })
         });
-        at.map(usize::to_string).collect()
+        at.map(|&at| Shown::Row(at)).collect()
     }
 
     /// A refusal: `one` of the name of a lone task, `many` of several (or
@@ -486,39 +502,39 @@ impl Model {
     fn named(
         &self,
         tasks: &[Chosen],
-        one: fn(&str) -> String,
-        many: &str,
-    ) -> String {
+        one: fn(Shown) -> Screen,
+        many: Notice,
+    ) -> Screen {
         let lone = match tasks {
             [task] => self.snap.at(task.source, task.nr),
             _ => None,
         };
         let Some(task) = lone else {
-            return many.to_owned();
+            return Screen::Notice(many);
         };
         let todo = task.source() == Source::Todo;
         let place = todo.then(|| self.lines().get(&place_of(task)).copied());
-        let words = || messages::name_of(self.snap.line(task));
-        one(&place.flatten().map_or_else(words, |at| at.to_string()))
+        let words = || Shown::Words(messages::name_of(self.snap.line(task)));
+        one(place.flatten().map_or_else(words, Shown::Row))
     }
 
     /// Shows a refusal of the keys in the error style.
-    pub(crate) fn alert(&mut self, text: String) {
+    pub(crate) fn alert(&mut self, said: impl Into<Msg>) {
         self.message.tone = Tone::Alert;
-        self.message.say(text);
+        self.message.say(said);
     }
 
     /// Shows that the list changed under what was under way, in the error
     /// style, in the words `said`.
-    pub(crate) fn look_again(&mut self, said: &str) {
+    pub(crate) fn look_again(&mut self, said: impl Into<Msg>) {
         self.message.tone = Tone::Alert;
-        self.message.look_again(said.to_owned());
+        self.message.look_again(said);
     }
 
     /// Shows a warning, or a refusal that is no error.
-    pub(crate) fn warn(&mut self, text: String) {
+    pub(crate) fn warn(&mut self, said: impl Into<Msg>) {
         self.message.tone = Tone::Warning;
-        self.message.say(text);
+        self.message.say(said);
     }
 
     /// Shows why an operation did not run, followed by what to do about it
@@ -529,30 +545,34 @@ impl Model {
             self.exit_visual();
             self.lost = Lost::None;
         }
-        let text = if e.code() == Code::LockTimeout {
-            messages::busy(&self.base_name())
+        let said = if e.code() == Code::LockTimeout {
+            Clause::Screen(Screen::Busy(self.base_name())).into()
         } else {
-            e.message().to_owned()
+            e.said().clone()
         };
-        if text.ends_with(ops::LIST_CHANGED) {
-            self.look_again(&text);
+        if let Some(Clause::Said(Fixed::ListChanged)) = said.clauses().last() {
+            self.look_again(said);
         } else {
-            self.alert(text);
+            self.alert(said);
         }
         // Its names are lines of the list the core refused against, which
-        // `show_read` names them by once it is shown.
-        self.live.refused = (e.said().cloned(), Hint::of(e));
+        // `show_read` names them by once it is shown; a failure names none.
+        let failure = |c: &Clause| matches!(c, Clause::Fail(_));
+        let named = !e.said().clauses().iter().all(failure);
+        let said = named.then(|| (e.said().clone(), self.message.count()));
+        self.live.refused = (said, Hint::of(e));
     }
 
     /// What follows the message of a refusal: `hint`, its twins whose id
     /// may change named by `places` or by what keeps them out of the list.
-    fn hint_tail(&self, hint: Hint, places: &Places) -> String {
+    pub(crate) fn hint_tail(&self, hint: Hint, places: &Places) -> Msg {
         let scope = self.scope();
         let task = |at: &errs::At| self.snap.at(at.source, at.nr);
         let hint =
             hint.renaming(|at| task(at).is_some_and(|t| self.snap.twinned(t)));
         let said = |msg: &Msg| {
-            self.rendered(std::slice::from_ref(msg), places).concat()
+            let mut named = self.placed(std::slice::from_ref(msg), places);
+            named.pop().unwrap_or_default()
         };
         hint.tail(places, |at| task(at).and_then(|t| scope.hiding(t)), said)
     }
@@ -585,31 +605,22 @@ impl Left {
     }
 
     /// The count of the tasks passed over, for each reason.
-    pub(crate) fn tail(&self) -> String {
+    pub(crate) fn tail(&self) -> Vec<Msg> {
         let mut why = self.why.clone();
         why.sort();
         let part = |run: &[Pass]| {
-            format!("{} {}", ops::counted(run.len(), "task"), run[0].short())
+            Count::Tasks(run.len(), Tasks::Passed(run[0])).into()
         };
-        let parts: Vec<String> =
-            why.chunk_by(|a, b| a == b).map(part).collect();
-        parts.join("; ")
+        why.chunk_by(|a, b| a == b).map(part).collect()
     }
 }
 
-/// What `said` becomes when some tasks were already as asked, before the
-/// count of those: a count of the changed ones where one line says each.
-/// `did` is how the command says each.
-fn shortened(said: &[String], lines: usize, left: &Left, did: &str) -> String {
-    if left.plain && lines == left.changed {
-        format!("{} {did}", ops::counted(left.changed, "task"))
-    } else {
-        said.join("; ")
-    }
-}
-
-fn join(said: &[String]) -> Option<String> {
-    Some(said.join("; ")).filter(|m| !m.is_empty())
+/// What the message of a write becomes when some tasks were already as
+/// asked, before the count of those: a count of the changed ones where one
+/// of its `lines` says each. `did` is what the command did to each.
+fn shortened(lines: usize, left: &Left, did: Did) -> Option<Msg> {
+    (left.plain && lines == left.changed)
+        .then(|| Count::Tasks(left.changed, Tasks::Did(did)).into())
 }
 
 /// Where a task went: the task before the write, and the name that says
@@ -627,7 +638,7 @@ struct Moved<'a> {
 fn said_again(outcome: &Outcome) -> Vec<usize> {
     let msgs = outcome.said();
     let lines = (outcome.reports().iter())
-        .filter(|&&at| msgs.get(at).is_some_and(|m| m.note().is_none()));
+        .filter(|&&at| msgs.get(at).is_some_and(|m| !is_note(m)));
     let heads = outcome.heads();
     let first = if heads.is_empty() { &[0][..] } else { heads };
     let mut heads: Vec<usize> = first.iter().chain(lines).copied().collect();
@@ -668,10 +679,37 @@ fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
 /// went, else the first task it names; none for a message that names no
 /// task (a count, `pasted 1 task`).
 fn subject(line: &Msg) -> Option<errs::Name> {
-    match line.note() {
-        Some(Note::Moved { second, .. }) => Some(second.clone()),
+    match line.clause() {
+        Some(Clause::Moved {
+            second: Some(second),
+            ..
+        }) => Some(second.clone()),
         _ => line.first_name(),
     }
+}
+
+/// Whether a message is a note a reader acts on rather than a change it
+/// reports: where a task went, a finished move, dependents linked again, a
+/// loop, a spawn, a claim, an id given, a stop, a reopen back to a claim.
+fn is_note(msg: &Msg) -> bool {
+    matches!(
+        msg.clause(),
+        Some(
+            Clause::Moved { .. }
+                | Clause::Archived(..)
+                | Clause::FinishedMove(_)
+                | Clause::Relinked(_)
+                | Clause::Looped(_)
+                | Clause::Of(
+                    _,
+                    Of::NextAdded(..)
+                        | Of::Claim(..)
+                        | Of::IsId(_, false)
+                        | Of::Stopped(..)
+                        | Of::Reopened(_, Some(_))
+                )
+        )
+    )
 }
 
 /// Whether a message is a note that a redo says again: a retry finished an
@@ -679,11 +717,13 @@ fn subject(line: &Msg) -> Option<errs::Name> {
 /// the claim of the task `task` of the first message was touched; with no
 /// such task (a count), the claim of any task of the step.
 fn repeats(msg: &Msg, task: Option<&errs::Name>) -> bool {
-    match msg.note() {
+    match msg.clause() {
         Some(
-            Note::FinishedMove { .. } | Note::Relinked(_) | Note::Stopped(_),
+            Clause::FinishedMove(_)
+            | Clause::Relinked(_)
+            | Clause::Of(_, Of::Stopped(..)),
         ) => true,
-        Some(Note::Claim { name, .. }) => task
+        Some(Clause::Of(name, Of::Claim(..))) => task
             .is_none_or(|t| (t.source, t.place) == (name.source, name.place)),
         _ => false,
     }
@@ -691,23 +731,39 @@ fn repeats(msg: &Msg, task: Option<&errs::Name>) -> bool {
 
 /// Whether a message says the next occurrence of a recurring task was added.
 fn next_added(msg: &Msg) -> bool {
-    matches!(msg.note(), Some(Note::NextAdded { .. }))
+    matches!(msg.clause(), Some(Clause::Of(_, Of::NextAdded(..))))
+}
+
+/// Whether `msg` only says the id of a task no row shows (`in_view`).
+fn unseen_id(msg: &Msg, in_view: impl Fn(&errs::Name) -> bool) -> bool {
+    let Some(Clause::Of(n, Of::IsId(_, false))) = msg.clause() else {
+        return false;
+    };
+    !in_view(n)
 }
 
 /// What a message that says where a task went names: an archived task, or a
 /// move, an undone or redone one too.
 fn moved(msg: &Msg) -> Option<Moved<'_>> {
-    match msg.note() {
-        Some(Note::Moved { first, second, .. }) => Some(Moved {
-            from: (first.source, first.place?),
-            to: second,
-        }),
-        Some(Note::Archived { at, .. }) => Some(Moved {
+    let clause = msg.clause()?;
+    if let Clause::Archived(_, Some(at)) = clause {
+        return Some(Moved {
             from: at.from?,
             to: at,
-        }),
-        _ => None,
+        });
     }
+    let Clause::Moved {
+        first,
+        second: Some(second),
+        ..
+    } = clause
+    else {
+        return None;
+    };
+    Some(Moved {
+        from: (first.source, first.place?),
+        to: second,
+    })
 }
 
 /// The lines the operation was about, each with the place it stands in
@@ -735,28 +791,14 @@ pub(crate) fn places(snap: &Snapshot, ids: &[TaskId]) -> Vec<Place> {
         .collect()
 }
 
-/// The message with names written by `name`, or none if it only says that a
-/// task is the id it was named by and no row `shows` the task.
-fn worth_saying(
-    msg: &Msg,
-    name: &impl Fn(&errs::Name) -> String,
-    shows: &impl Fn(&errs::Name) -> bool,
-    selected: bool,
-) -> Option<String> {
-    match msg.note() {
-        Some(Note::IdGiven { name: n, .. }) if !shows(n) => None,
-        _ => Some(errs::lossy(&msg.render(name, ":", selected))),
-    }
-}
-
 /// How a message names a task no row shows (see `Snapshot::unplaced`), or as
 /// the command line does when it has no line.
-fn unshown(snap: &Snapshot, name: &errs::Name) -> String {
+fn unshown(snap: &Snapshot, name: &errs::Name) -> Shown {
     let nr = name.place.map(|place| match place {
         errs::Place::Written(nr) | errs::Place::Read(nr) => nr,
     });
     snap.unplaced(name.source, nr, name.id.as_ref())
-        .unwrap_or_else(|| name.cli())
+        .unwrap_or_else(|| Shown::Typed(name.cli()))
 }
 
 /// The priority after `cur` in the cycle none, `last`, … A, none when

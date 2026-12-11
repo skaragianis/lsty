@@ -3,7 +3,7 @@
 use std::{os::unix::ffi::OsStrExt as _, path::Path};
 
 use lsty_core::{
-    errs::Result,
+    errs::{self, Notice, Result},
     links::{Link, LinkedFile, links},
     list::{Snapshot, State, Task, TaskId},
     ops::{Landing, Target, resolve},
@@ -34,7 +34,9 @@ pub(crate) fn show(call: &Call<'_>) -> Result<Output> {
             return Err(e);
         }
     };
-    let messages = snap.warnings_for(tasks.iter().copied());
+    let warned = snap.warnings_for(tasks.iter().copied());
+    let messages: Vec<String> =
+        warned.iter().map(|m| errs::lossy(&m.cli())).collect();
     Ok(Output::either(
         call.json(),
         || {
@@ -173,11 +175,11 @@ fn relation_facts(
     let dangling: Vec<&[u8]> = snap.dangling(task).collect();
     if !dangling.is_empty() {
         let list = dangling.join(&b", "[..]);
-        facts.push(labelled("missing prerequisite", &list));
+        facts.push(labelled(Notice::NoPrerequisite.words(), &list));
     }
     if task.cycle() {
         let text = cycle_text(snap, task, numbers);
-        facts.push(labelled("dependency cycle", text.as_bytes()));
+        facts.push(labelled(Notice::Cycle.words(), text.as_bytes()));
     }
     facts
 }

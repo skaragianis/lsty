@@ -13,7 +13,7 @@ use std::{
 
 use lsty_core::{
     case::lower,
-    errs::lossy_path,
+    errs::{Clause, Fail, Failed, Invalid, Notice, Screen, Sys},
     fsio::{self, OsHooks},
     keys::{Action, Fed, Mode, Outcome},
     theme::{self, Profile, Slot, Theme},
@@ -31,19 +31,17 @@ use crate::{
     field::{Field, filter_keys},
     layout::{BORDER, cells},
     line::{Line, LineKind},
+    messages,
     model::Model,
     motion::Step,
     output::prompt_cursor,
     sizes::Sizes,
-    store::{quoted, reason, save, saved_err},
+    store::{at, quoted, reason, save, saved_err},
     styles::Styles,
     text::{Span, fit, pad, titled_spans, width_of, window},
 };
 
-const TITLE: &str = " Theme ";
-/// The title at 16 colours, so that nobody has to find out by trying, and
-/// what `:theme NAME` says there. Status line messages go with the next key.
-const ALIKE: &str = " built-in themes look alike at 16 colours ";
+const TITLE: &str = "Theme";
 /// How many themes show at once.
 const ROWS: usize = 5;
 /// The least width inside the borders.
@@ -203,24 +201,28 @@ impl Model {
             theme::load(name, themes, cwd, no_config, profile);
         self.use_theme(theme);
         if let Some(w) = warnings.first() {
-            self.warn(format!("{}: {}", w.source, w.message));
+            let (source, words) = (w.source.clone(), w.said.clone());
+            self.warn(Clause::Screen(Screen::Warning(source, words, None)));
         }
     }
 
     /// Says so when `:theme NAME` chose a built-in at 16 colours.
     pub(crate) fn say_alike(&mut self) {
         if self.deps.profile == Profile::Ansi && !self.deps.theme.from_file() {
-            self.message.say(ALIKE.trim().to_owned());
+            self.message.say(messages::notice(Notice::Alike));
         }
     }
 
-    /// The popup's title.
-    fn themes_title(&self) -> &'static str {
-        if self.deps.profile == Profile::Ansi {
-            ALIKE
+    /// The popup's title. At 16 colours it says what `:theme NAME` says
+    /// there, so that nobody has to find out by trying; status line
+    /// messages go with the next key.
+    fn themes_title(&self) -> String {
+        let title = if self.deps.profile == Profile::Ansi {
+            Notice::Alike.words()
         } else {
             TITLE
-        }
+        };
+        format!(" {title} ")
     }
 
     /// Shows the theme named by the candidate the `:` line stepped to,
@@ -380,12 +382,16 @@ impl Model {
             key: KEY,
             value: quoted(&name),
         }]) {
-            None => self.message.say(format!("theme {name} for this session")),
+            None => {
+                self.message.say(Clause::Screen(Screen::Theme(name, None)));
+            }
             Some(Ok(path)) => {
-                self.message.say(format!("theme {name} saved to {path}"));
+                let path = Some(path);
+                self.message.say(Clause::Screen(Screen::Theme(name, path)));
             }
             Some(Err(why)) => {
-                self.alert(format!("can't save the theme: {why}"));
+                let failed = Screen::Failed(Failed::SaveTheme, why);
+                self.alert(Clause::Screen(failed));
             }
         }
     }
@@ -396,7 +402,7 @@ impl Model {
     pub(crate) fn save_config(
         &self,
         edits: &[Edit<'_>],
-    ) -> Option<Result<String, String>> {
+    ) -> Option<Result<String, Fail>> {
         let deps = &self.deps;
         let project = deps.config.project_file.as_ref();
         let file = project
@@ -416,7 +422,7 @@ impl Model {
     fn themes_box(&self) -> Option<Rect> {
         let picker = self.choosing.as_ref()?;
         let pane = self.panes(self.dims()).list;
-        let inner = picker.inner().max(width_of(self.themes_title()));
+        let inner = picker.inner().max(width_of(&self.themes_title()));
         let w = cells(inner + BORDER).min(pane.width);
         let h = cells(picker.wanted() + BORDER).min(pane.height);
         Some(Rect::new(
@@ -449,7 +455,7 @@ impl Model {
         let slot = Some(self.edge(&[self.focus]));
         let text = Some(self.title_slot(self.focus));
         let title = self.themes_title();
-        let top = titled_spans(("┌", title, "┐"), w, (slot, text));
+        let top = titled_spans(("┌", &title, "┐"), w, (slot, text));
         self.put_at(buf, (at.x, at.y), w, &top);
         for i in 0..rows {
             let entry = first + i;
@@ -487,7 +493,7 @@ impl Model {
 
 /// Sets `edits` in the config file at `path`, which is made when it
 /// is missing; a link at the file is followed.
-fn write_options(path: &Path, edits: &[Edit<'_>]) -> Result<(), String> {
+fn write_options(path: &Path, edits: &[Edit<'_>]) -> Result<(), Fail> {
     let fsio::Fetched { data, mode } =
         fsio::read(path).map_err(|e| saved_err(path, &e))?;
     save(path, mode, edited(data, path, edits)?.as_bytes())
@@ -499,35 +505,32 @@ fn edited(
     data: Vec<u8>,
     path: &Path,
     edits: &[Edit<'_>],
-) -> Result<String, String> {
-    let shown = lossy_path(path);
+) -> Result<String, Fail> {
     let text =
-        String::from_utf8(data).map_err(|_| format!("{shown}: not UTF-8"))?;
+        String::from_utf8(data).map_err(|_| at(path, Invalid::NotUtf8))?;
     edits.iter().try_fold(text, |text, Edit { key, value }| {
         with_option(&text, key, value).map_err(|why| match why {
-            Unset::NotToml => format!("{shown}: not valid TOML"),
-            Unset::Table => {
-                format!("{shown}: {key} is a table, not a value")
-            }
+            Unset::NotToml => at(path, Invalid::NotToml),
+            Unset::Table => at(path, Invalid::TableNotValue((*key).into())),
         })
     })
 }
 
 /// Opens `entry` of the folder `from` without following a link. A link is
-/// `link`, said against `at`.
+/// refused, said against `path`, which `folder` says is a folder.
 fn open_in(
     from: impl AsFd,
-    (entry, at, link): (&OsStr, &Path, &str),
+    (entry, path, folder): (&OsStr, &Path, bool),
     flags: OFlags,
-) -> Result<Option<OwnedFd>, String> {
+) -> Result<Option<OwnedFd>, Fail> {
     let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     match openat(from, entry, flags, Perm::empty()) {
         Ok(fd) => Ok(Some(fd)),
         Err(Errno::NOENT) => Ok(None),
         Err(Errno::LOOP | Errno::NOTDIR) => {
-            Err(format!("{}: {link}", lossy_path(at)))
+            Err(at(path, Sys::LinkOrNot(folder)))
         }
-        Err(e) => Err(reason(at, &e.into())),
+        Err(e) => Err(reason(path, &e.into())),
     }
 }
 
@@ -536,21 +539,21 @@ fn open_in(
 /// links followed, so a linked project saves; `.lsty` and the file are
 /// opened and the new file made and renamed in the folder handles, never
 /// by a path, so a link put there since is not followed.
-fn write_project(path: &Path, edits: &[Edit<'_>]) -> Result<(), String> {
+fn write_project(path: &Path, edits: &[Edit<'_>]) -> Result<(), Fail> {
     let (Some(folder), Some(project), Some(file)) =
         (path.parent(), path.ancestors().nth(2), path.file_name())
     else {
-        return Err(format!("{}: it cannot be resolved", lossy_path(path)));
+        return Err(at(path, Sys::Unresolved));
     };
-    let gone = || format!("{}: it cannot be resolved", lossy_path(folder));
+    let gone = || at(folder, Sys::Unresolved);
     let dir = OFlags::RDONLY | OFlags::DIRECTORY;
     let root = openat(CWD, project, dir, Perm::empty()).map_err(|_| gone())?;
     let lsty = folder.file_name().unwrap_or_default();
-    let lsty_at = (lsty, folder, "is a link or not a folder");
+    let lsty_at = (lsty, folder, true);
     let lsty = open_in(root, lsty_at, dir)?.ok_or_else(gone)?;
     let old = open_in(
         &lsty,
-        (file, path, "is a link or not a file"),
+        (file, path, false),
         OFlags::RDONLY | OFlags::NONBLOCK,
     )?
     .map(File::from);
@@ -558,10 +561,7 @@ fn write_project(path: &Path, edits: &[Edit<'_>]) -> Result<(), String> {
     if let Some(mut old) = old {
         let stat = fstat(&old).map_err(|e| reason(path, &e.into()))?;
         if !FileType::from_raw_mode(stat.st_mode).is_file() {
-            return Err(format!(
-                "{}: is a link or not a file",
-                lossy_path(path)
-            ));
+            return Err(at(path, Sys::LinkOrNot(false)));
         }
         old.read_to_end(&mut data).map_err(|e| reason(path, &e))?;
         mode = Some(Perm::from_bits_truncate(stat.st_mode & 0o777));

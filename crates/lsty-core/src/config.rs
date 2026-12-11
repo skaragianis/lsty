@@ -6,7 +6,11 @@
 
 use std::{collections::BTreeMap, fmt, path::PathBuf, time::Duration};
 
-use crate::{errs::quote, sortfield::SortField, todotxt::Priority};
+use crate::{
+    errs::{self, Msg, SetIn},
+    sortfield::SortField,
+    todotxt::Priority,
+};
 
 mod load;
 mod options;
@@ -79,18 +83,7 @@ impl DetailPosition {
     }
 }
 
-/// A kind of task the list can hide.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Hidden {
-    /// Tasks with a threshold date in the future.
-    Later,
-    /// Tasks with open blockers.
-    Blocked,
-    /// Completed tasks.
-    Done,
-    /// Tasks in the done file.
-    Archive,
-}
+pub use crate::errs::Hidden;
 
 impl Hidden {
     /// Every kind.
@@ -201,9 +194,12 @@ impl Config {
     /// The `warnings` of loading the theme, with the one about its name
     /// put against the project file that set it.
     pub fn theme_warnings(&self, mut warnings: Vec<Warning>) -> Vec<Warning> {
-        if let Some(file) = self.project_files.get("theme") {
-            for w in warnings.iter_mut().filter(|w| w.source == SOURCE) {
-                w.source = crate::errs::lossy_path(file);
+        let Some(file) = self.project_files.get("theme") else {
+            return warnings;
+        };
+        for w in &mut warnings {
+            if matches!(&w.source, SetIn::File(f) if f == SOURCE) {
+                w.source = SetIn::File(errs::lossy_path(file));
             }
         }
         warnings
@@ -270,24 +266,30 @@ pub enum Value {
 /// A config problem that was ignored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warning {
-    /// The file the warning is about.
-    pub source: String,
+    /// Where the value the warning is about was set: the environment or
+    /// a file, the line going into `said`.
+    pub source: SetIn,
     /// What is wrong and what was done about it.
-    pub message: String,
+    pub said: Msg,
 }
 
 impl Warning {
     /// A warning about `source`.
-    pub fn new(source: &str, message: String) -> Self {
+    pub fn new(source: &str, said: impl Into<Msg>) -> Self {
         Self {
-            source: source.to_owned(),
-            message,
+            source: SetIn::File(source.to_owned()),
+            said: said.into(),
         }
     }
 
     /// A warning about `config.toml`.
-    pub fn config(message: String) -> Self {
-        Self::new(SOURCE, message)
+    pub fn config(said: impl Into<Msg>) -> Self {
+        Self::new(SOURCE, said)
+    }
+
+    /// What is wrong, as the command line words it.
+    pub fn message(&self) -> String {
+        errs::lossy(&self.said.cli())
     }
 }
 
@@ -295,6 +297,6 @@ impl fmt::Display for Warning {
     /// The line the CLI prints on stderr:
     /// `lsty: warning: config.toml: auto_archive: expected bool`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "lsty: warning: {}: {}", self.source, self.message)
+        write!(f, "lsty: warning: {}: {}", self.source, self.message())
     }
 }

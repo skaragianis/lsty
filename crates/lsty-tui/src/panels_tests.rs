@@ -339,7 +339,7 @@ fn the_filters_panel_lists_saved_filters_after_the_built_in_ones() {
         ]
     );
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].message.starts_with("filters: \"Broken\": "));
+    assert!(warnings[0].message().starts_with("filters: \"Broken\": "));
 }
 
 /// A part's cells: (x, y, w, h).

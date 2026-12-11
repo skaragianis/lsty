@@ -54,7 +54,7 @@ fn a_flag_that_is_not_0_or_1_warns_and_changes_nothing() {
     assert_eq!(config.include_creation, before);
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].message,
+        warnings[0].message(),
         "line 2: TODOTXT_DATE_ON_ADD: expected 0 or 1, not \"yes\""
     );
     let warnings = apply(
@@ -64,7 +64,11 @@ fn a_flag_that_is_not_0_or_1_warns_and_changes_nothing() {
     )
     .unwrap()
     .0;
-    assert_eq!(warnings[0].source, "the environment");
+    assert_eq!(
+        warnings[0].to_string(),
+        "lsty: warning: the environment: TODOTXT_PLAIN: expected 0 or 1, \
+         not \"2\""
+    );
 }
 
 #[test]

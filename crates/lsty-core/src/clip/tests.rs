@@ -11,12 +11,12 @@ use super::*;
 /// Finds the names it is given, as `name` itself.
 fn finds<'a>(
     names: &'a [&'a str],
-) -> impl Fn(&OsStr) -> Result<PathBuf, String> + 'a {
+) -> impl Fn(&OsStr) -> Result<PathBuf, Fail> + 'a {
     move |name| {
         name.to_str()
             .filter(|n| names.contains(n))
             .map(PathBuf::from)
-            .ok_or_else(|| "not found".to_owned())
+            .ok_or_else(|| Fail::of(&std::io::Error::other("not found")))
     }
 }
 
@@ -96,7 +96,7 @@ fn the_reader_program_is_chosen() {
 fn a_paste_command_is_looked_up_in_the_path() {
     let find = |name: &OsStr| match name.to_str() {
         Some("tmux") => Ok(PathBuf::from("/opt/bin/tmux")),
-        _ => Err("refused".to_owned()),
+        _ => Err(Fail::of(&std::io::Error::other("refused"))),
     };
     assert_eq!(
         choose("tmux save-buffer -", &READ, &find),
@@ -107,9 +107,12 @@ fn a_paste_command_is_looked_up_in_the_path() {
     );
     assert_eq!(
         choose("planted -x", &READ, &find),
-        [Err(
-            "read the clipboard with planted: run planted: refused".into()
-        )],
+        [Err(Sys::Clipboard(
+            Access::Read,
+            "planted".into(),
+            (&std::io::Error::other("refused")).into()
+        )
+        .into())],
         "a name the lookup refuses is never run, found or not"
     );
 }

@@ -2,7 +2,7 @@
 
 use crate::{
     case::{lower, simple_upper},
-    errs::{self, Code, quote},
+    errs::Tui,
 };
 
 /// The modifier keys held with a [`Stroke`].
@@ -229,33 +229,23 @@ fn name_of(lower: &str) -> Option<Name> {
         })
 }
 
-pub(super) fn invalid(message: String) -> errs::Error {
-    errs::Error::new(Code::InvalidValue, message)
-}
-
 /// Reads a binding written in key notation into its strokes. `leader` is
 /// what `<leader>` stands for; `None` makes `<leader>` invalid.
 pub fn parse_keys(
     s: &str,
     leader: Option<Stroke>,
-) -> errs::Result<Vec<Stroke>> {
+) -> Result<Vec<Stroke>, Tui> {
     if s.is_empty() {
-        return Err(invalid(format!("invalid key {}", quote(s))));
+        return Err(Tui::BadKey(s.into()));
     }
     if let Some(name) = name_of(&lower(s)) {
-        let letters: Vec<String> = s.chars().map(String::from).collect();
-        return Err(invalid(format!(
-            "{} reads as the keys {}; write {}",
-            quote(s),
-            letters.join("-"),
-            quote(format!("<{}>", name.label())),
-        )));
+        return Err(Tui::KeyLetters(s.into(), name.label().into()));
     }
     let mut strokes = Vec::new();
     let mut rest = s;
     while !rest.is_empty() {
         let Some((stroke, next)) = next_stroke(rest, leader) else {
-            return Err(invalid(format!("invalid key {}", quote(s))));
+            return Err(Tui::BadKey(s.into()));
         };
         strokes.push(stroke);
         rest = next;

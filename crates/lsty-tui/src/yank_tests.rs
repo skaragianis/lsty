@@ -309,12 +309,12 @@ fn a_busy_lock_pastes_nothing() {
     let board = Board::default();
     board.set("Buy milk");
     let mut model = model_with(dir.path(), &board);
-    let want = crate::messages::busy("todo.txt");
+    let want = "todo.txt is busy (locked by another writer) — nothing changed, try again";
     let mut held = held_lock(dir.path());
     model.deps.config.lock_timeout = std::time::Duration::from_millis(50);
     press(&mut model, "p");
     drop(held.release());
-    assert_eq!(model.message.text(), Some(want.as_str()));
+    assert_eq!(model.message.text(), Some(want));
     assert_eq!(todo_of(dir.path()), "A\n");
 }
 

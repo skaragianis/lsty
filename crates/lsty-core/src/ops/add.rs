@@ -9,19 +9,21 @@ use super::{
     idrules::refuse_agent_id,
     ids::Taken,
     ifabsent::{How, Placed},
-    lifecycle::UNSTARTED_HINT,
-    newline::{NEEDS_TEXT, clean_text},
+    newline::{clean_text, needs_text},
     refs::{Target, invalid_id},
     result::Outcome,
     rules::{blocked_error, check_rec, expand_first},
     run::run,
     seen::Seen,
     staged::{LineRef, Path},
-    tokens::{ENDED_HINT, is_claim_tag},
+    tokens::is_claim_tag,
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Field, Msg, Name, Result, Source, lossy},
+    errs::{
+        Added, Code, Error, Field, Fixed, Msg, Name, Of, Refusal, Result,
+        Source, Words, lossy,
+    },
     list::{Snapshot, Task},
     todotxt::{Id, Line, Parts, Priority, build},
 };
@@ -144,13 +146,10 @@ impl AddParams {
     /// `invalid_value` for an id that is not one.
     pub fn check(&self) -> Result<()> {
         if self.texts.is_empty() {
-            return Err(Error::new(Code::Usage, NEEDS_TEXT));
+            return Err(Error::new(Code::Usage, needs_text()));
         }
         if self.blocks.is_some() && (self.texts.len() > 1 || self.if_absent) {
-            return Err(Error::new(
-                Code::Usage,
-                "a task that blocks another is added alone",
-            ));
+            return Err(Error::new(Code::Usage, Refusal::AddedAlone));
         }
         check_chosen(self)
     }
@@ -161,11 +160,8 @@ fn check_chosen(p: &AddParams) -> Result<()> {
         return Ok(());
     };
     if p.texts.len() > 1 {
-        return Err(Error::new(
-            Code::Usage,
-            "several tasks can't share an id",
-        )
-        .with_hint("write id:ID in each line"));
+        return Err(Error::new(Code::Usage, Refusal::SharedId)
+            .with_hint(Words::IdEachLine));
     }
     if !Id::is_valid(chosen) {
         return Err(invalid_id(chosen));
@@ -179,10 +175,7 @@ fn compose(env: &Env<'_>, p: &AddParams, raw: &str) -> Result<NewLine> {
     if let (Some(own), Some(given)) = (own, p.pri)
         && own != given
     {
-        return Err(Error::new(
-            Code::Usage,
-            format!("the text has priority ({own}) already"),
-        ));
+        return Err(Error::new(Code::Usage, Refusal::HasPriority(own)));
     }
     let today = env.clock.today();
     let stamp = p.date.resolve(env.config.include_creation);
@@ -259,11 +252,7 @@ fn wanted_id(typed: bool, choice: &IdChoice, agent: bool) -> Wanted {
 
 /// An id typed in the text that is not the one chosen.
 fn mismatch(typed: &[u8], chosen: &str) -> Error {
-    let typed = lossy(typed);
-    Error::new(
-        Code::Usage,
-        format!("id:{typed} in the text and --id={chosen}"),
-    )
+    Error::new(Code::Usage, Refusal::TwoIds(lossy(typed), chosen.into()))
 }
 
 fn refuse_claim_tags(line: &Line) -> Result<()> {
@@ -271,16 +260,13 @@ fn refuse_claim_tags(line: &Line) -> Result<()> {
         return Ok(());
     };
     let key = lossy(tok.key);
-    Err(Error::new(
-        Code::WrongState,
-        format!("an agent can't write {key}: in a new task"),
-    )
-    .with_hint(if tok.is_tag(b"ended") {
-        Msg::from(ENDED_HINT)
-    } else {
-        Msg::from("use ").lsty().then("start")
-    })
-    .with_field("state", Field::Str("todo".to_owned())))
+    Err(Error::new(Code::WrongState, Refusal::AgentKey(key))
+        .with_hint(if tok.is_tag(b"ended") {
+            Words::Ended
+        } else {
+            Words::Start
+        })
+        .with_field("state", Field::Str("todo".to_owned())))
 }
 
 fn stage(
@@ -366,8 +352,8 @@ pub(super) fn append_id(line: &Line, id: &[u8]) -> Result<Arc<[u8]>> {
 fn word_id_error(raw: &[u8], id: &[u8]) -> Error {
     let raw = lossy(raw);
     let id = lossy(id);
-    Error::new(Code::InvalidValue, format!("can't give {raw} the id:{id}"))
-        .with_hint("the text is only a prefix-like word; reword it first")
+    Error::new(Code::InvalidValue, Refusal::CantGiveId(raw, id.clone()))
+        .with_hint(Words::PrefixWord)
         .with_field("field", Field::Str("id".to_owned()))
         .with_field("value", Field::Str(id))
 }
@@ -421,23 +407,17 @@ fn named(after: &Snapshot, (task, at): (&Task, LineRef)) -> Name {
 }
 
 fn message(how: How, after: &Snapshot, task: &Task, name: &Name) -> Msg {
-    let id = after.id_of(task);
-    let head = match (how, id) {
-        (How::Added, None) => " added",
-        (How::Added, Some(_)) => " added as id:",
-        (How::Found, None) => " already there",
-        (How::Found, Some(_)) => " already there as id:",
-        (How::Named, _) => " already there, now id:",
+    let how = match how {
+        How::Added => Added::Added,
+        How::Found => Added::Found,
+        How::Named => Added::Named,
     };
-    name.clone()
-        .then(head)
-        .then(id.unwrap_or_default())
-        .then(": ")
-        .then(after.line(task).text())
+    let id = after.id_of(task).map(lossy);
+    name.clone().of(Of::Added(how, id, after.line(task).text()))
 }
 
 fn blocked_start(tx: &Tx, after: &Snapshot, task: &Task) -> Error {
-    let said = "a new task can't start while it waits for another".into();
+    let said = Fixed::NewTaskWaits.into();
     blocked_error(after, task, said, &|b| tx.name_read(after, b).1)
-        .with_hint(UNSTARTED_HINT)
+        .with_hint(Words::Unstarted)
 }

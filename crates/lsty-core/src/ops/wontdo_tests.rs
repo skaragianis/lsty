@@ -6,7 +6,7 @@ use super::{
     untag,
 };
 use crate::{
-    errs::{Code, Result},
+    errs::{self, Code, Result},
     list::{Snapshot, TaskId},
 };
 
@@ -173,9 +173,10 @@ fn check(case: &Case) {
     let mut env = other.env();
     env.actor = Actor::named(case.actor).expect("actor");
     let mut again = call(&env, &other, case.refs, case.op).expect(name);
-    again.count("N".to_owned());
+    again.count(errs::Count::Yanked(9));
     again.take_passes();
-    assert_eq!(again.messages().first(), said(&["N"]).first(), "{name}");
+    let n = said(&["yanked 9 tasks"]);
+    assert_eq!(again.messages().first(), n.first(), "{name}");
     assert!(again.reports().iter().all(|at| *at == 0), "{name}");
     passes_leave(&mut got, case);
     assert_eq!(dir.todo(), case.want, "{name}");

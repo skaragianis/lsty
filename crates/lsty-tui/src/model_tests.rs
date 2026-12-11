@@ -2,6 +2,7 @@ use std::{cell::Cell, fs, rc::Rc, time::Duration};
 
 use lsty_core::{
     config::{Config, Warning},
+    errs::{Fail, Invalid},
     keys::Action,
 };
 use ratatui::{buffer::Buffer, layout::Rect};
@@ -339,17 +340,18 @@ fn warnings_are_shown_one_per_key_press() {
     let dir = workdir(SAMPLE);
     let d = deps(dir.path(), Config::default());
     let mut s = start(dir.path());
-    s.warnings = ["one", "two"]
-        .map(|m| Warning {
-            source: "config.toml".to_owned(),
-            message: m.to_owned(),
-        })
+    s.warnings = [Invalid::Wrap, Invalid::HomeOnly]
+        .map(Warning::config)
         .to_vec();
     let mut model = started_from(s, d);
     let status = |m: &Model| screen(m, 80, 24).pop().unwrap_or_default();
-    assert!(status(&model).contains("config.toml: one (1 of 2)"));
+    assert!(
+        status(&model).contains("config.toml: wrap is now list_rows (1 of 2)")
+    );
     press(&mut model, "j");
-    assert!(status(&model).contains("config.toml: two (2 of 2)"));
+    assert!(status(&model).contains(
+        "config.toml: only the home config sets it, ignored (2 of 2)"
+    ));
     press(&mut model, "j");
     assert!(!status(&model).contains("config.toml"));
 }
@@ -409,7 +411,9 @@ fn a_message_put_up_again_by_the_next_key_gets_its_own_timer() {
 fn a_message_that_input_did_not_cause_is_cleared_too() {
     let (_dir, mut model) = workdir_model(SAMPLE, Config::default());
     let timer = no_link(&mut model);
-    let cmds = model.update(Msg::Notice(Notice::Failed("gone".to_owned())));
+    let cmds = model.update(Msg::Notice(Notice::Failed(Fail::of(
+        &std::io::Error::other("gone"),
+    ))));
     let Some(later) = expiry(&cmds) else {
         panic!("no timer in {cmds:?}")
     };
@@ -443,17 +447,17 @@ fn a_warning_shown_at_launch_is_cleared_after_two_seconds() {
     let dir = workdir(SAMPLE);
     let d = deps(dir.path(), Config::default());
     let mut s = start(dir.path());
-    s.warnings = vec![Warning {
-        source: "config.toml".to_owned(),
-        message: "one".to_owned(),
-    }];
+    s.warnings = vec![Warning::config(Invalid::Wrap)];
     let mut model =
         Model::new(s, d).unwrap_or_else(|e| panic!("{}", e.message()));
     let Some(timer) = expiry(&model.init()) else {
         panic!("no timer")
     };
     assert_eq!(expiry(&model.update(Msg::Resize(80, 24))), None);
-    assert_eq!(model.message.text(), Some("config.toml: one"));
+    assert_eq!(
+        model.message.text(),
+        Some("config.toml: wrap is now list_rows")
+    );
     model.update(timer);
     assert_eq!(model.message.text(), None);
 }

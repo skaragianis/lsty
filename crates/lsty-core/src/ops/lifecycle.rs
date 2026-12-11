@@ -8,7 +8,10 @@ use super::{
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Error, Msg, Name, Result},
+    errs::{
+        After, Blocker, Clause, Error, Fixed, Hint, Msg, Name, Of, Result,
+        Verb,
+    },
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, anchored},
 };
@@ -34,25 +37,10 @@ pub struct DoOpts {
     pub wontdo: bool,
 }
 
-/// What a refusal of a blocked task tells to do.
-pub(super) const BLOCKED_HINT: &str = "finish what it waits for first";
-
-/// What a refusal of a blocked task that the text starts tells to do.
-pub(super) const UNSTARTED_HINT: &str = "write it without started:";
-
 /// Whether `new` has no description where `old` had one.
 pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
     old.has_text() && !new.has_text()
 }
-
-/// The words after a task a change would leave with no description.
-pub(crate) const EMPTIED: &str = " would be empty";
-
-/// The words between a task and the tasks it waits for.
-pub(crate) const BLOCKED_BY: &str = " is blocked by ";
-
-/// The words after the blockers of a task on a dependency cycle.
-pub(crate) const CYCLE_NOTE: &str = " (dependency cycle)";
 
 /// The refusal of a change that would leave a task with no description.
 pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
@@ -63,8 +51,8 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
         tx.snapshot(),
         task,
         task.state(),
-        tx.name(id).then(EMPTIED),
-        tx.task_hint(("", "del"), id, ""),
+        tx.name(id).of(Of::Fixed(Fixed::WouldBeEmpty)),
+        tx.task_hint(Verb::Del, id, After::None),
     )
 }
 
@@ -89,7 +77,7 @@ pub(super) fn refuse_blocked(
 /// cycle, its `undep_hint`.
 pub(super) fn start_hint(tx: &Tx, id: TaskId, human: bool) -> Msg {
     let undep = undep_hint(tx.snapshot(), id, tx.typed(id), human);
-    undep.unwrap_or_else(|| BLOCKED_HINT.into())
+    undep.unwrap_or(Hint::Blocked(None)).into()
 }
 
 /// For the task `id`, named `task`, on a cycle, where nothing it waits
@@ -100,16 +88,10 @@ pub(super) fn undep_hint(
     id: TaskId,
     task: Name,
     human: bool,
-) -> Option<Msg> {
+) -> Option<Hint> {
     let backs = snap.blockers_back(id).filter_map(|b| snap.task(b));
-    let mut backs = backs.map(by_actor(snap, human)).peekable();
-    backs.peek()?;
-    let hint = Msg::from("use ")
-        .lsty()
-        .then("undep ")
-        .and(task)
-        .then(" on");
-    Some(backs.fold(hint, |h, b| h.then(" ").and(b)).then(" first"))
+    let backs: Vec<Name> = backs.map(by_actor(snap, human)).collect();
+    (!backs.is_empty()).then_some(Hint::Undep(task, backs))
 }
 /// That `task`, named `name`, is blocked as `snap` has it, with each
 /// blocker named by `blocker`.
@@ -119,12 +101,8 @@ pub(super) fn blocked_said(
     name: Name,
     blocker: &impl Fn(&Task) -> Name,
 ) -> Msg {
-    let said = Msg::from("task ").and(name).then(BLOCKED_BY);
-    let said = and_blockers(snap, task, said, blocker);
-    if task.cycle() {
-        return said.then(CYCLE_NOTE);
-    }
-    said
+    let blockers = blockers(snap, task, blocker);
+    Clause::Blocked(name, blockers, task.cycle()).into()
 }
 
 /// A task of `snap` named for an agent by the `id:` that finds it, when
@@ -145,24 +123,16 @@ pub(super) fn by_actor(
     }
 }
 
-/// `said` and the blockers of `task`, each named by `name`, with its text.
-pub(super) fn and_blockers(
+/// The blockers of `task`, each named by `name`, with its text.
+pub(super) fn blockers(
     snap: &Snapshot,
     task: &Task,
-    mut said: Msg,
     name: &impl Fn(&Task) -> Name,
-) -> Msg {
-    let mut blockers = snap.blockers_of(task).peekable();
-    while let Some(b) = blockers.next() {
-        let end: &[u8] = if blockers.peek().is_some() {
-            b"), "
-        } else {
-            b")"
-        };
-        let text = [b" (", &*snap.line(b).text(), end].concat();
-        said = said.and(name(b)).then(text);
-    }
-    said
+) -> Vec<Blocker> {
+    let blockers = snap.blockers_of(task);
+    blockers
+        .map(|b| Blocker(name(b), snap.line(b).text()))
+        .collect()
 }
 
 /// `line` with a new claim for the actor in place of its old one, and a
@@ -199,11 +169,8 @@ pub(super) fn refuse_unstarted(
         tx.snapshot(),
         task,
         task.state(),
-        tx.name(id).then(" is not started"),
-        Msg::from("start it first: ")
-            .lsty()
-            .then("start ")
-            .and(tx.name(id).typed(tx.given(id))),
+        tx.name(id).of(Of::Fixed(Fixed::NotStarted)),
+        Hint::StartFirst(tx.name(id).typed(tx.given(id))),
     ))
 }
 
@@ -214,6 +181,5 @@ pub(super) fn say_was_blocked(tx: &mut Tx, id: TaskId, human: bool) {
     };
     let snap = tx.snapshot();
     let nrs = snap.blockers_of(task).map(by_actor(snap, human));
-    let said = tx.name(id).then(" was blocked by ").and_list(nrs);
-    tx.note(said);
+    tx.note(tx.name(id).of(Of::WasBlockedBy(nrs.collect())));
 }

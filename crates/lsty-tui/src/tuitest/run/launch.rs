@@ -4,13 +4,13 @@
 use std::{
     cell::{Cell, RefCell},
     ffi::OsString,
-    fs,
+    fs, io,
     os::unix::fs::{PermissionsExt as _, symlink},
     path::Path,
     rc::Rc,
 };
 
-use lsty_core::errs::lossy_path;
+use lsty_core::errs::{Fail, Sys, lossy_path};
 
 use super::{Done, Harness};
 use crate::{EditorRun, Opener, msg::Msg};
@@ -28,7 +28,7 @@ pub(super) struct Launch {
     started: Rc<RefCell<Vec<String>>>,
     missing: Rc<Cell<bool>>,
     /// How the next editor ends, `None` for a success.
-    exit: Option<String>,
+    exit: Option<Fail>,
     /// Whether the next editor stays open until `editor return`.
     holding: bool,
     /// The result of the editor that is open.
@@ -53,7 +53,7 @@ impl Launch {
         let missing = Rc::clone(&self.missing);
         Box::new(move |path: &Path| {
             if missing.get() {
-                return Err(NO_OPENER.to_owned());
+                return Err(Fail::of(&io::Error::other(NO_OPENER)));
             }
             let shown = lossy_path(path);
             started.borrow_mut().push(format!("opened {shown}"));
@@ -65,7 +65,7 @@ impl Launch {
 /// The editor of the real terminal, which a transcript never runs: the
 /// harness records the command instead.
 pub(super) fn no_editor() -> EditorRun {
-    Box::new(|_| Err("no editor in a transcript".to_owned()))
+    Box::new(|_| Err(Fail::of(&io::Error::other("no editor in a transcript"))))
 }
 
 impl Harness {
@@ -138,10 +138,10 @@ impl Harness {
         let (verb, status) = args.split_once(' ').unwrap_or((args, ""));
         match verb {
             "exit" => {
-                let n: u32 = status.trim().parse().map_err(|_| {
+                let n: i32 = status.trim().parse().map_err(|_| {
                     format!("editor: want exit N, got {args:?}")
                 })?;
-                self.launch.exit = Some(format!("exit status {n}"));
+                self.launch.exit = Some(Sys::Exited(n).into());
                 Ok(())
             }
             "hold" => {
@@ -171,7 +171,7 @@ impl Harness {
 
     fn binary(&mut self, name: &str) -> Done {
         let path = self.dir.join(name);
-        let io = |e: std::io::Error| format!("binary: {e}");
+        let io = |e: io::Error| format!("binary: {e}");
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(io)?;
         }

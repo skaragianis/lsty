@@ -6,7 +6,11 @@ use std::{
 };
 
 pub use lsty_core::watch::{Notice, Sink, Watch, Watcher};
-use lsty_core::{conflicts::is_copy_of, discover::Found, errs};
+use lsty_core::{
+    conflicts::is_copy_of,
+    discover::Found,
+    errs::{Fail, Sys},
+};
 use notify::{
     Config, Error, ErrorKind, Event, RecommendedWatcher, RecursiveMode,
     Watcher as _,
@@ -76,23 +80,19 @@ pub(crate) fn forward(
 }
 
 /// Why the system's watch failed, worded as an I/O error is elsewhere.
-pub(crate) fn reason(e: &Error) -> String {
+pub(crate) fn reason(e: &Error) -> Fail {
     match &e.kind {
-        ErrorKind::Io(err) => errs::io_text(err),
-        ErrorKind::MaxFilesWatch => {
-            errs::io_text(&io::Error::from(Errno::NOSPC))
-        }
-        ErrorKind::PathNotFound => {
-            errs::io_text(&io::Error::from(Errno::NOENT))
-        }
-        ErrorKind::Generic(text) => text.clone(),
-        ErrorKind::WatchNotFound => "watch not found".to_owned(),
-        ErrorKind::InvalidConfig(_) => "invalid configuration".to_owned(),
+        ErrorKind::Io(err) => Fail::of(err),
+        ErrorKind::MaxFilesWatch => Fail::of(&Errno::NOSPC.into()),
+        ErrorKind::PathNotFound => Fail::of(&Errno::NOENT.into()),
+        ErrorKind::Generic(text) => Fail::of(&io::Error::other(text.clone())),
+        ErrorKind::WatchNotFound => Sys::WatchNotFound.into(),
+        ErrorKind::InvalidConfig(_) => Sys::WatchConfig.into(),
     }
 }
 
 impl Watcher for FolderWatcher {
-    fn rewatch(&mut self) -> Result<(), String> {
+    fn rewatch(&mut self) -> Result<(), Fail> {
         let mut first = None;
         for (dir, watched) in &mut self.dirs {
             // inotify watches an inode, so Linux adds every folder again;
@@ -106,8 +106,8 @@ impl Watcher for FolderWatcher {
                 && first.is_none()
                 && !is_absent(&e)
             {
-                let path = errs::lossy_path(dir);
-                first = Some(format!("watch {path}: {}", reason(&e)));
+                let why = reason(&e).into();
+                first = Some(Sys::Watch(Some(dir.clone()), why).into());
             }
         }
         first.map_or(Ok(()), Err)
@@ -135,14 +135,14 @@ fn is_absent(e: &Error) -> bool {
 pub fn watch_folders(
     found: &Found,
     sink: Sink,
-) -> Result<Box<dyn Watcher>, String> {
+) -> Result<Box<dyn Watcher>, Fail> {
     let targets = Targets::of(found);
     let dirs = targets.dirs.iter().map(|d| (d.clone(), false)).collect();
     let handler = move |result: notify::Result<Event>| {
         forward(&targets, &sink, result);
     };
     let inner = RecommendedWatcher::new(handler, Config::default())
-        .map_err(|e| format!("watch: {}", reason(&e)))?;
+        .map_err(|e| Sys::Watch(None, reason(&e).into()))?;
     let mut watcher = FolderWatcher { inner, dirs };
     watcher.rewatch()?;
     Ok(Box::new(watcher))

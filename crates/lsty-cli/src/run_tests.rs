@@ -9,6 +9,7 @@ use std::{
 use jiff::{Timestamp, tz::TimeZone};
 use lsty_core::{
     discover::FoundBy,
+    errs::{Fail, Sys},
     links::HookResult,
     watch::{Notice, Sink, Watcher},
 };
@@ -53,7 +54,7 @@ pub(crate) struct Ran {
 struct Later(Option<(Rc<EditorFn>, PathBuf)>);
 
 impl Watcher for Later {
-    fn rewatch(&mut self) -> Result<(), String> {
+    fn rewatch(&mut self) -> Result<(), Fail> {
         if let Some((change, dir)) = self.0.take() {
             change(&dir).expect("the change");
         }
@@ -182,8 +183,8 @@ impl Fake {
 
     /// The fake watch: tells of the change of [`Fake::watching`], which
     /// it runs at the first rewatch.
-    fn watch(&self, sink: &Sink) -> Result<Box<dyn Watcher>, String> {
-        let change = self.change.as_ref().ok_or("no watch")?;
+    fn watch(&self, sink: &Sink) -> Result<Box<dyn Watcher>, Fail> {
+        let change = self.change.as_ref().ok_or(Sys::WatchNotFound)?;
         sink(Notice::Changed);
         Ok(Box::new(Later(Some((Rc::clone(change), self.path())))))
     }
@@ -203,16 +204,17 @@ impl Fake {
             let path = Path::new(words.last().unwrap());
             self.editor
                 .as_ref()
-                .map_or(Ok(()), |edit| edit(path).map_err(|e| e.to_string()))
+                .map_or(Ok(()), |edit| edit(path).map_err(|e| Fail::of(&e)))
         };
         let open_path = |path: &Path| -> HookResult {
             opened.borrow_mut().push(path.to_path_buf());
-            let why = format!("open {}: not found", path.display());
+            let why = Fail::of(&io::Error::other("not found"));
+            let why = Sys::Open(path.to_owned(), why.into()).into();
             if self.opener_fails { Err(why) } else { Ok(()) }
         };
         let run_pager = |words: &[OsString], text: &[u8]| -> HookResult {
             if self.pager_fails {
-                return Err("no such program".to_owned());
+                return Err(Fail::of(&io::Error::other("no such program")));
             }
             let text = String::from_utf8_lossy(text).into_owned();
             paged.borrow_mut().push((words.to_vec(), text));
@@ -504,7 +506,7 @@ fn without_a_tui_the_stub_fails() {
         open_path: &hook,
         run_pager: &pager,
         run_tui: None,
-        watch: &|_, _| Err("no watch".to_owned()),
+        watch: &|_, _| Err(Sys::WatchNotFound.into()),
     });
     assert_eq!(code, 1);
     assert_eq!(err, b"lsty: the TUI is not built yet\n");
@@ -601,9 +603,11 @@ fn no_file_hints() {
         (FoundBy::WalkUp, None),
     ];
     for (found_by, want) in rows {
-        let hint = no_file_hint(found_by);
-        assert_eq!(hint, want, "{found_by}");
-        assert!(!hint.unwrap_or("").contains("--create"));
+        let hint = no_file_hint(found_by).map(|w| {
+            lsty_core::errs::lossy(&lsty_core::errs::Msg::from(w).cli())
+        });
+        assert_eq!(hint.as_deref(), want, "{found_by}");
+        assert!(!hint.unwrap_or_default().contains("--create"));
     }
 }
 

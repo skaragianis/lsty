@@ -9,7 +9,7 @@ use std::{
 
 use lsty_core::{
     clip::Pasteboard,
-    errs::{Source, lossy},
+    errs::{Shown, Source, lossy},
     keys::Action,
     lineid,
     ops::Pass,
@@ -208,7 +208,7 @@ pub(super) fn count(model: &Model, action: Option<Action>) -> usize {
 /// How a message names the one done task `action` acts on, as the list
 /// shows it, over the rows of the [`count`] it runs with: by its place on a
 /// row of the todo file, else (archived) by its words.
-pub(super) fn closed(model: &Model, action: Option<Action>) -> Option<String> {
+pub(super) fn closed(model: &Model, action: Option<Action>) -> Option<Shown> {
     let [row] = model.rows_of(count(model, action)) else {
         return None;
     };
@@ -218,7 +218,7 @@ pub(super) fn closed(model: &Model, action: Option<Action>) -> Option<String> {
     }
     let lines = (row.source == Source::Todo).then(|| model.lines());
     let place = lines.and_then(|l| l.get(&row.place()).copied());
-    Some(place.map_or_else(|| name_of(line), |at| at.to_string()))
+    Some(place.map_or_else(|| Shown::Words(name_of(line)), Shown::Row))
 }
 
 /// Each clause that echoes a line holds of it: an edit, the line as
@@ -242,7 +242,7 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows) {
         };
         let held = match (&c.name, &c.kind) {
             (Some(task), Kind::Edited(line)) => {
-                lines(task, usize::from(!undo)).0[0] == line.as_bytes()
+                lines(task, usize::from(!undo)).0[0] == line.as_slice()
             }
             (Some(_), Kind::Echo(Echo::Done { state, text, .. }))
                 if c.kind.turned() && !undo =>
@@ -280,8 +280,6 @@ fn echo_held(
     let kept = |holds: &dyn Fn(&Line) -> bool, already: bool| {
         holds(line) && holds(was) == already
     };
-    let tagged =
-        |l: &Line, tag: &str| l.tokens().any(|t| t.text == tag.as_bytes());
     match echo {
         Echo::Done { state, text, .. } => {
             let held = in_state(*state, line, false, "");
@@ -297,11 +295,19 @@ fn echo_held(
             let due = due.as_deref().unwrap_or_default();
             kept(&|l| in_state(*why, l, done_file, due), true)
         }
-        Echo::Tag {
-            tag, has, already, ..
-        } => kept(&|l| tagged(l, tag) == *has, *already),
-        Echo::Deprioritized => kept(&|l| l.priority().is_none(), false),
-        Echo::Prioritized { from, to } => {
+        Echo::Tag { tag, has, already } => {
+            kept(&|l| tag.on(l) == *has, *already)
+        }
+        Echo::First(tag) => {
+            let mut keyed = line.tokens().filter(|t| t.is_tag(&tag.key));
+            keyed.next().is_some_and(|t| t.text == tag.text)
+                && keyed.next().is_some()
+        }
+        Echo::Deprioritized { already } => {
+            kept(&|l| l.priority().is_none(), *already)
+        }
+        Echo::NoDue { already } => kept(&|l| l.tags().due.is_none(), *already),
+        Echo::Prioritized(from, to) => {
             line.priority() == Some(*to) && was.priority() == *from
         }
     }

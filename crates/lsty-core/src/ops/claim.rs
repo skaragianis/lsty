@@ -10,7 +10,8 @@ use super::{
 };
 use crate::{
     errs::{
-        Code, Error, Field, Msg, Name, Note, Phrase, Place, Result, lossy,
+        Clause, Code, Error, Field, Msg, Name, Of, Phrase, Place, Result,
+        Words, lossy,
     },
     list::{Snapshot, Task, TaskId},
     todotxt::Line,
@@ -19,9 +20,6 @@ use crate::{
 /// What the holder of a task that is not the actor's own is called when
 /// it is the human.
 pub(super) const HUMAN_NAME: &[u8] = b"the human";
-
-const CLAIMED_HINT: &str = "pick another task with lsty next; \
-                            pass --takeover only when told to";
 
 /// Who acts, how the claim of another is treated and whether the actor
 /// takes it over.
@@ -162,7 +160,7 @@ impl Tx {
         };
         let holder = holder.to_vec();
         let phrase = claim_phrase(actor.is_human(), mode);
-        self.note(Msg::claim(self.name(id), phrase, holder, false));
+        self.note(self.name(id).of(Of::Claim(phrase, holder, false, None)));
     }
 
     /// Says every claim the write touched once, by the lines it read and
@@ -180,8 +178,9 @@ impl Tx {
             let Some(name) = said.claimed() else {
                 continue;
             };
-            let keep = matches!(said.note(), Some(Note::Claim { how, .. })
-                if !actor.is_human() || *how != Phrase::Is);
+            let keep = matches!(said.clause(),
+                Some(Clause::Of(_, Of::Claim(how, ..)))
+                    if !actor.is_human() || *how != Phrase::Is);
             if !keep {
                 let now = said_after(said, self.written(name).as_ref());
                 self.restate_note(at, now);
@@ -196,10 +195,9 @@ impl Tx {
     /// note of its claim, when the write said one.
     fn say_stop(&mut self, at: LineRef, said: Msg) {
         let theirs = self.messages.iter().position(|m| {
-            matches!(m.note(),
-                Some(Note::Claim { name, .. }) if name.row == Some(at))
+            matches!(m.clause(),
+                Some(Clause::Of(name, Of::Claim(..))) if name.row == Some(at))
         });
-        let said = Msg::stopped(said);
         match theirs {
             Some(at) => self.restate_note(at, said),
             None => self.note(said),
@@ -307,16 +305,18 @@ pub fn claim_after(said: &Msg, after: &Snapshot) -> Msg {
 /// [`claim_after`] by `line`, the line the task has after the write, none
 /// when it has none.
 fn said_after(said: &Msg, line: Option<&Line>) -> Msg {
-    match said.note() {
-        Some(Note::Claim { name, holder, .. }) => {
+    match said.clause() {
+        Some(Clause::Of(name, Of::Claim(_, holder, _, since))) => {
             let (phrase, yours) =
                 phrased(line, holder, Phrase::Is, Phrase::Was);
-            Msg::claim(name.clone(), phrase, holder, yours)
+            let claim =
+                Of::Claim(phrase, holder.clone(), yours, since.clone());
+            name.clone().of(claim)
         }
-        Some(Note::BackTo { reopened, .. })
+        Some(Clause::Of(name, Of::Reopened(at, Some(_))))
             if !line.is_some_and(|l| !l.is_done() && l.tags().underway) =>
         {
-            reopened.clone()
+            name.clone().of(Of::Reopened(at.clone(), None))
         }
         _ => said.clone(),
     }
@@ -338,19 +338,12 @@ fn claimed_error(snap: &Snapshot, task: &Task, handle: &str) -> Error {
         [] => (HUMAN_NAME, Field::Null),
         name => (name, Field::Str(lossy(name))),
     };
-    let mut said = Msg::claim(
-        snap.name(task, handle.to_owned()),
-        Phrase::Is,
-        lossy(holder).as_bytes(),
-        false,
-    );
-    let mut started = Field::Null;
-    if let Some(at) = task.started() {
-        said = said.then(format!(" since {}", at.strftime("%Y-%m-%dT%H:%MZ")));
-        started = Field::Str(at.to_string());
-    }
-    Error::named(Code::Claimed, said)
-        .with_hint(CLAIMED_HINT)
+    let since = task.started();
+    let started = since.map_or(Field::Null, |at| Field::Str(at.to_string()));
+    let since = since.map(|at| at.strftime("%Y-%m-%dT%H:%MZ").to_string());
+    let claim = Of::Claim(Phrase::Is, lossy(holder).into(), false, since);
+    Error::new(Code::Claimed, snap.name(task, handle.to_owned()).of(claim))
+        .with_hint(Words::Claimed)
         .with_field("owner", owner)
         .with_field("started", started)
         .with_task(snap.ref_of(task))

@@ -4,14 +4,13 @@
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, path::Path};
 
 use lsty_core::{
-    errs::lossy_path,
+    errs::{Clause, Failed, Notice, Screen, lossy_path},
     keys::Action,
     links::{self, Kind, Link, editor_command},
-    ops,
 };
 
 use crate::{
-    focus::Focus, hit::Target, messages::OPENED, model::Model, msg::Cmd,
+    focus::Focus, hit::Target, messages, model::Model, msg::Cmd,
     picker::Picker,
 };
 
@@ -62,10 +61,7 @@ impl Model {
         n: usize,
     ) -> Vec<Cmd> {
         let Some(link) = n.checked_sub(1).and_then(|i| links.get(i)) else {
-            self.warn(format!(
-                "this task has {}",
-                ops::counted(links.len(), "link")
-            ));
+            self.warn(Clause::Screen(Screen::Links(links.len())));
             return Vec::new();
         };
         self.launch(link)
@@ -82,7 +78,7 @@ impl Model {
                 if self.start_opener(Path::new(OsStr::from_bytes(url))) {
                     return Vec::new();
                 }
-                self.note("copied it instead");
+                self.note(messages::notice(Notice::CopiedInstead));
                 self.copy_out(url.clone())
             }
         }
@@ -92,7 +88,7 @@ impl Model {
     fn launch_file(&mut self, path: &Path) -> Vec<Cmd> {
         match links::classify(path) {
             Kind::Missing(reason) | Kind::Refused(reason) => {
-                self.alert(reason);
+                self.alert(Clause::Fail(reason));
             }
             Kind::Text => {
                 let editor = self.deps.editor.as_deref();
@@ -108,8 +104,14 @@ impl Model {
         let started = (self.deps.opener)(path);
         let shown = lossy_path(path);
         match &started {
-            Ok(()) => self.message.say(format!("{OPENED}{shown}")),
-            Err(reason) => self.alert(format!("can't open {shown}: {reason}")),
+            Ok(()) => self.message.say(Clause::Screen(Screen::Opened(shown))),
+            Err(reason) => {
+                let failed = Failed::Open(shown);
+                self.alert(Clause::Screen(Screen::Failed(
+                    failed,
+                    reason.clone(),
+                )));
+            }
         }
         started.is_ok()
     }

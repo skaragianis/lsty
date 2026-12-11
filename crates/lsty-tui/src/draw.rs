@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use lsty_core::{
     config::{Hidden, LineNumbers},
-    errs::Source,
+    errs::{Notice, Source},
     query::Category,
     theme::Slot,
 };
@@ -24,8 +24,6 @@ use crate::{
 
 pub(crate) const MIN_WIDTH: u16 = 20;
 pub(crate) const MIN_HEIGHT: u16 = 5;
-const TOO_SMALL: &str = "terminal too small";
-const NOTHING: &str = "nothing matches";
 
 /// How wide the list pane is, where it starts and how its columns are
 /// laid out.
@@ -72,7 +70,7 @@ impl Model {
             self.styles.fill(Slot::Background),
         );
         if width < MIN_WIDTH || height < MIN_HEIGHT {
-            let text = prefix(TOO_SMALL, usize::from(width));
+            let text = prefix(Notice::TooSmall.words(), usize::from(width));
             buf.set_string(0, 0, text, Style::default());
             return;
         }
@@ -279,7 +277,10 @@ impl Model {
         if !self.snap.tasks().iter().any(|i| shows.lists(i, archived)) {
             return Vec::new();
         }
-        vec![Span::new(format!(" {NOTHING}"), Some(Slot::Muted))]
+        vec![Span::new(
+            format!(" {}", Notice::NothingMatches.words()),
+            Some(Slot::Muted),
+        )]
     }
 
     /// The width of the number column, 0 when numbers are off: that of the

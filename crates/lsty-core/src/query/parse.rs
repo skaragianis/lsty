@@ -3,7 +3,7 @@ use super::{
     model::{Alt, Query, Term},
 };
 use crate::{
-    errs::{Error, Field, quote},
+    errs::{Error, Fail, Field, Filter, Invalid, Msg, Operator, Words},
     todotxt::{Kind, holds_name},
 };
 
@@ -14,16 +14,16 @@ const TERM_FORMS: [&str; 4] = [
     "a quoted name: +\"a|b\", with \\\", \\\\ and \\xNN as escapes",
 ];
 
-/// The hint of a term that starts or ends with a bar, which a space
-/// around the bar most likely made.
-const BAR_HINT: &str = "write a|b, without spaces around the bar";
-
 /// The error of a term that is not valid: `invalid_value` for the field
 /// `filter`. The message says only the problem: `accepted` is a grammar,
 /// too long for a line.
-pub(super) fn invalid(value: &str, problem: &str, accepted: &[&str]) -> Error {
-    let message = format!("filter: {} {problem}", quote(value));
-    Error::invalid_named(message, value, accepted)
+pub(super) fn invalid(
+    value: &str,
+    problem: Filter,
+    accepted: &[&str],
+) -> Error {
+    let failed = Invalid::Filter(value.into(), problem);
+    Error::invalid_named(failed, value, accepted)
         .with_field("field", Field::Str("filter".to_owned()))
 }
 
@@ -74,7 +74,7 @@ pub(super) fn term_texts(s: &str) -> Result<Vec<&str>, Error> {
         parts.into_iter().filter(|p| !p.is_empty()).collect();
     if !closed {
         let last = texts.last().copied().unwrap_or(s);
-        let problem = "has a quote that is not closed";
+        let problem = Filter::QuoteNotClosed;
         return Err(invalid(last, problem, &TERM_FORMS));
     }
     Ok(texts)
@@ -82,22 +82,19 @@ pub(super) fn term_texts(s: &str) -> Result<Vec<&str>, Error> {
 
 /// One warning for each term that is exactly `not`, `or` or
 /// `and`, in any ASCII case: they are plain words, not operators.
-fn operator_warnings<S: AsRef<str>>(terms: &[S]) -> Vec<String> {
+fn operator_warnings<S: AsRef<str>>(terms: &[S]) -> Vec<Fail> {
     terms
         .iter()
         .filter_map(|term| {
             let word = term.as_ref();
-            let (_, advice) = [
-                ("not", "use --filter -a for not"),
-                ("or", "use a|b for either, --filter -a for not"),
-                ("and", "terms already all have to match"),
+            let (_, op) = [
+                ("not", Operator::Not),
+                ("or", Operator::Or),
+                ("and", Operator::And),
             ]
             .into_iter()
             .find(|(op, _)| word.eq_ignore_ascii_case(op))?;
-            Some(format!(
-                "filter: {} is read as a word; {advice}",
-                quote(word)
-            ))
+            Some(Invalid::OperatorWord(word.into(), op).into())
         })
         .collect()
 }
@@ -128,7 +125,7 @@ fn cut_negation(text: &str) -> (bool, &str) {
 fn parse_term(text: &str) -> Result<Term, Error> {
     let (negated, body) = cut_negation(text);
     if body.is_empty() && negated {
-        return Err(invalid(text, "negates nothing", &TERM_FORMS));
+        return Err(invalid(text, Filter::NegatesNothing, &TERM_FORMS));
     }
     let (parts, _) = split_outside(body, b'|');
     let edge = parts.first() == Some(&"") || parts.last() == Some(&"");
@@ -152,8 +149,12 @@ fn parse_alt(
     edge: bool,
 ) -> Result<Alt, Error> {
     if part.is_empty() {
-        let problem = "has an empty alternative";
-        let hint = if edge { BAR_HINT } else { "" };
+        let problem = Filter::EmptyAlternative;
+        let hint = if edge {
+            Words::Bar.into()
+        } else {
+            Msg::default()
+        };
         return Err(invalid(text, problem, &TERM_FORMS).with_hint(hint));
     }
     if part.starts_with('"') {
@@ -177,17 +178,17 @@ fn quoted_name(kind: Kind, body: &str, text: &str) -> Result<Alt, Error> {
         .and_then(|name| {
             holds_name(kind, &name)
                 .then(|| atom::named(kind, &name))
-                .ok_or("names nothing a task can hold")
+                .ok_or(Filter::NamesNothing)
         })
         .map_err(|problem| invalid(text, problem, &TERM_FORMS))
 }
 
 /// What is wrong with an unquoted word of an alternative, if anything.
-fn bad_word(part: &str, later: bool) -> Option<&'static str> {
+fn bad_word(part: &str, later: bool) -> Option<Filter> {
     if later && part.starts_with('-') {
-        Some("negates inside an alternative")
+        Some(Filter::NegatesInsideAlternative)
     } else if part.contains('"') {
-        Some("has a quote inside a word")
+        Some(Filter::QuoteInsideWord)
     } else {
         None
     }
@@ -196,10 +197,10 @@ fn bad_word(part: &str, later: bool) -> Option<&'static str> {
 fn parse_phrase(part: &str, text: &str) -> Result<Alt, Error> {
     let rest = part.strip_prefix('"').unwrap_or(part);
     let problem = match rest.split_once('"') {
-        None => "has a quote that is not closed",
-        Some(("", _)) => "has an empty phrase",
+        None => Filter::QuoteNotClosed,
+        Some(("", _)) => Filter::EmptyPhrase,
         Some((inner, "")) => return Ok(atom::word(inner)),
-        Some(_) => "has text after a phrase",
+        Some(_) => Filter::TextAfterPhrase,
     };
     Err(invalid(text, problem, &TERM_FORMS))
 }

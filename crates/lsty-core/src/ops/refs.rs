@@ -8,8 +8,11 @@ use super::{
     landing::{Landing, list_changed},
 };
 use crate::{
-    errs::{At, Code, Error, Field, Nr, Result, Source, help_hint, quote},
-    list::{self, NO_TASK, Snapshot, Task},
+    errs::{
+        Accepted, At, Clause, Code, Error, Field, Invalid, Nr, Result, Source,
+        Usage, Words, help_hint,
+    },
+    list::{self, Snapshot, Task},
     todotxt::Id,
 };
 
@@ -229,7 +232,7 @@ pub fn parse_refs(arg: &str) -> Result<Vec<Target>> {
 pub fn parse_some(arg: &str) -> Result<Vec<Target>> {
     let refs = parse_refs(arg)?;
     let none =
-        Error::new(Code::Usage, "missing argument").with_hint(help_hint());
+        Error::new(Code::Usage, Usage::MissingArgument).with_hint(help_hint());
     if refs.is_empty() { Err(none) } else { Ok(refs) }
 }
 
@@ -237,7 +240,7 @@ pub fn parse_some(arg: &str) -> Result<Vec<Target>> {
 /// error.
 pub fn parse_one(command: &str, arg: &str) -> Result<Target> {
     let [only] = <[Target; 1]>::try_from(parse_some(arg)?).map_err(|_| {
-        Error::new(Code::Usage, format!("{command} takes one reference"))
+        Error::new(Code::Usage, Usage::OneReference(command.into()))
             .with_hint(help_hint())
     })?;
     Ok(only)
@@ -255,19 +258,15 @@ fn parse_ref(text: &str) -> Result<Target> {
     let all_digits = digits.bytes().all(|b| b.is_ascii_digit());
     match digits.parse::<i64>() {
         Ok(nr) if all_digits => Ok(Target::at(source, nr).written(text)),
-        _ => Err(Error::new(
-            Code::Usage,
-            format!("{} is not a reference", quote(text)),
-        )
-        .with_hint("use 12, id:k3f9 or done:12")),
+        _ => Err(Error::new(Code::Usage, Invalid::NotAReference(text.into()))
+            .with_hint(Words::RefForms)),
     }
 }
 
 /// The error for an id that lsty may not write.
 pub(super) fn invalid_id(id: &str) -> Error {
-    let accepted = ["letters, digits, - _ . (up to 64), starting with a \
-                     letter or digit"];
-    Error::invalid_value(format!("id {id} is not a valid id"), id, &accepted)
+    let failed = Invalid::NotAnId(id.into()).into();
+    Error::invalid_value(failed, id, &[Accepted::Id])
         .with_field("field", Field::Str("id".to_owned()))
 }
 
@@ -299,8 +298,8 @@ pub(super) fn find<'s>(
 pub(super) fn no_task(target: &Target) -> Error {
     match &target.key {
         Key::Line { nr, .. } => {
-            Error::new(Code::NoTask, format!("{NO_TASK}{}", target.handle()))
-                .with_field("nr", Field::Int(*nr))
+            let said = Clause::NoTask(target.handle());
+            Error::new(Code::NoTask, said).with_field("nr", Field::Int(*nr))
         }
         Key::Id(id) => list::no_task(id.as_str().as_bytes()),
     }

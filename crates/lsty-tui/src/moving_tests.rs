@@ -9,7 +9,7 @@ use lsty_core::{
 };
 
 use crate::{
-    messages::{self, Tone},
+    messages::Tone,
     model::Model,
     msg::Msg,
     test_util::{
@@ -175,10 +175,7 @@ fn archive_rows_are_not_moved_or_passed() {
     press(&mut model, "j");
     assert_eq!(model.rows[model.cursor].source, Source::Done);
     press(&mut model, "J");
-    assert_eq!(
-        model.message.text(),
-        Some(messages::archived_task("Old").as_str())
-    );
+    assert_eq!(model.message.text(), Some("Old is archived — x reopens it"));
     assert_eq!(model.message.tone, Tone::Alert);
     // Nor passed from a selection by `:`, whose hint would reopen that.
     keys(&mut model, "ggVj:reorder --after done:1<CR>");

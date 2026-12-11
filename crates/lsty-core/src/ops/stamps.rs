@@ -11,7 +11,10 @@ use super::{
     tx::{Tx, gone, run_hint, stamped, wrong_state},
 };
 use crate::{
-    errs::{Code, Error, Field, Msg, Result, Source, lossy},
+    errs::{
+        After, Code, Error, Fail, Field, Fixed, Hint, Msg, Of, Refusal,
+        Result, Source, Verb, Words, lossy,
+    },
     list::{State, Task, TaskId},
     todotxt::{Line, Priority},
 };
@@ -72,7 +75,7 @@ impl Tx {
             return Err(stamped(&self.snap, id, &handle, hint));
         }
         if self.id_fixed(task, cur) {
-            let said = (": an id is never changed", Msg::default());
+            let said = (Fixed::IdNeverChanged, Msg::default());
             return Err(self.refused(task, handle, said));
         }
         if old.is_done()
@@ -92,19 +95,19 @@ impl Tx {
         cur: &Line,
         (id, actor): (TaskId, &Actor),
         typed: bool,
-    ) -> Option<Msg> {
+    ) -> Option<Hint> {
         let old = self.line(id)?;
         let named = || (id, self.typed(id));
         if !old.is_done() && cur.is_done() {
             Some(do_hint(self, actor, id))
         } else if old.is_done() && !cur.is_done() {
-            Some(self.reopen_hint(named(), ""))
+            Some(self.reopen_hint(named(), After::None))
         } else if typed {
             None
         } else if old.completed() != cur.completed() {
-            Some("the completion date is stamped".into())
+            Some(Hint::Words(Words::CompletionStamped))
         } else if old.created() != cur.created() {
-            Some("the creation date is stamped".into())
+            Some(Hint::Words(Words::CreationStamped))
         } else {
             None
         }
@@ -123,9 +126,9 @@ impl Tx {
         &self,
         task: &Task,
         handle: String,
-        (said, hint): (&str, Msg),
+        (said, hint): (Fixed, Msg),
     ) -> Error {
-        let said = self.snap.name(task, handle).then(said);
+        let said = self.snap.name(task, handle).of(Of::Fixed(said));
         wrong_state(&self.snap, task, task.state(), said, hint)
     }
 
@@ -146,8 +149,8 @@ impl Tx {
     fn pri_tag_error(&self, row: &Row, priority: Priority) -> Error {
         let Some(id) = row.task else {
             return new_line(
-                &format!("a new line can't carry pri:{priority}"),
-                Msg::from(format!("give the priority first, as ({priority})")),
+                Refusal::NewLinePriority(priority).into(),
+                Hint::PriorityFirst(priority),
             );
         };
         let Some(task) = self.snap.task(id) else {
@@ -156,8 +159,8 @@ impl Tx {
         // `pri` gives one priority to each task named: the refused one, or
         // under a selection every task of it
         let name = self.typed(id).called();
-        let hint = run_hint("pri", [name], &format!(" {priority}"));
-        let said = (": a priority isn't set by tag", hint);
+        let hint = run_hint(Verb::Pri, [name], After::Priority(priority));
+        let said = (Fixed::PriorityByTag, hint.into());
         self.refused(task, self.handle(id), said)
     }
 }
@@ -178,14 +181,11 @@ fn new_line_error(cur: &Line) -> Result<()> {
     if !cur.is_done() {
         return Ok(());
     }
-    Err(new_line(
-        "a new line can't start as done",
-        Msg::from("add it open, then use ").lsty().then("do"),
-    ))
+    Err(new_line(Refusal::NewLineDone.into(), Words::AddOpenThenDo))
 }
 
 /// The refusal of a new line, which no task holds yet.
-fn new_line(said: &str, hint: Msg) -> Error {
+fn new_line(said: Fail, hint: impl Into<Msg>) -> Error {
     Error::new(Code::WrongState, said)
         .with_hint(hint)
         .with_field("state", Field::Str(State::Todo.as_str().to_owned()))

@@ -8,7 +8,7 @@ use std::{
 
 use lsty_core::{
     dates::parse_duration,
-    errs::{Code, Error, Result, Source},
+    errs::{Code, Error, Fail, Result, Source},
     list::{Snapshot, State},
     todotxt::Id,
     watch::Sink,
@@ -110,12 +110,10 @@ fn ids(args: &[String]) -> Result<Vec<Id>> {
     targets
         .iter()
         .map(|target| {
-            target.id().cloned().ok_or_else(|| {
-                usage(format!(
-                    "wait takes id: references, not {}",
-                    target.handle()
-                ))
-            })
+            target
+                .id()
+                .cloned()
+                .ok_or_else(|| usage(Fail::WaitById(target.handle())))
         })
         .collect()
 }
@@ -132,7 +130,7 @@ fn timeout(text: &str) -> Result<Option<Duration>> {
 }
 
 fn timed_out(given: &str) -> Error {
-    Error::new(Code::Timeout, format!("no task changed within {given}"))
+    Error::new(Code::Timeout, Fail::NoChange(given.into()))
 }
 
 /// Where a task is: its file and its raw line; `None` when it is gone or

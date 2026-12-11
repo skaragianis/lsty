@@ -5,8 +5,8 @@ use std::{
 
 use rustix::io::Errno;
 
-use super::{NoDir, clean};
-use crate::errs;
+use super::clean;
+use crate::{errs, errs::Op};
 
 const MAX_LINK_DEPTH: usize = 255;
 
@@ -35,17 +35,14 @@ fn resolve_abs(abs: &Path) -> errs::Result<PathBuf> {
 /// `resolve P: lstat Q: permission denied`.
 fn resolve_err(path: &Path, err: io::Error) -> errs::Error {
     if Errno::from_io_error(&err) == Some(Errno::LOOP) {
-        let message = format!(
-            "resolve {}: EvalSymlinks: too many links",
-            errs::lossy_path(path)
-        );
-        return errs::Error::new(errs::Code::Io, message);
+        let failed = errs::Sys::LinkLoop(path.to_owned());
+        return errs::Error::new(errs::Code::Io, failed);
     }
     match failing_prefix(path) {
         Some((prefix, cause)) => {
-            errs::io_at("resolve", path, "lstat", &prefix, cause)
+            errs::io_at((Op::Resolve, path), (Op::Lstat, &prefix), cause)
         }
-        None => errs::io("resolve", path, err),
+        None => errs::io(Op::Resolve, path, err),
     }
 }
 
@@ -115,5 +112,6 @@ fn resolve_link(link: &Path, target: &Path) -> errs::Result<PathBuf> {
 }
 
 fn no_dir(dir: &Path) -> errs::Error {
-    errs::Error::from(io::Error::other(NoDir(dir.to_path_buf())))
+    let gone = errs::Fail::FolderGone(dir.to_path_buf());
+    errs::Error::from(io::Error::other(gone))
 }

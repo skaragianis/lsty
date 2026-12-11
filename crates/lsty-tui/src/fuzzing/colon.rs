@@ -1,7 +1,7 @@
 //! The `:` steps of the `hints` property: a command typed on one row, or
 //! linking two.
 
-use lsty_core::list::NO_TASK;
+use lsty_core::errs::Clause;
 
 use super::{
     Files, Kind, Message, Name, Rows, Side, Spot, id_at, in_todo, keys, line,
@@ -84,18 +84,18 @@ fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
     keys(&mut side.model, &text);
     side.opened = row.into_iter().collect();
     side.checked("<CR>", trail);
-    let said = side.model.message.text();
+    let message = &side.model.message;
     let Some(row) = row else {
-        let want = format!("{NO_TASK}{place}");
-        assert_eq!(said, Some(want.as_str()), "{trail:?}");
+        let want = Clause::NoTask(place.to_string());
+        assert_eq!(message.said(), [want.into()], "{trail:?}");
         return;
     };
+    let mut said = Message::shown(message);
     // a place is named whatever the outcome; an `id:` may be refused as
     // ambiguous, so it is named when it wrote
     if !by_id || side.files() != files {
-        let key = format!("{said:?}: {trail:?}");
-        let first =
-            Message::of(said.unwrap_or_default()).clauses.swap_remove(0);
+        let key = format!("{:?}: {trail:?}", message.said());
+        let first = said.clauses.swap_remove(0);
         let twin = matches!(first.kind, Kind::Twins(_));
         let now = shown(&side.model);
         assert!(
@@ -167,7 +167,7 @@ fn link(side: &mut Side, op: u8, at: [u8; 2], trail: &mut Vec<String>) {
         return;
     }
     let (files, now) = (side.files(), shown(&side.model));
-    let said = Message::of(side.model.message.text().unwrap_or_default());
+    let said = Message::shown(&side.model.message);
     dep_held(&said, lines, (&files, &now), &format!("{trail:?}"));
 }
 

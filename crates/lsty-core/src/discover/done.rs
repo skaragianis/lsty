@@ -68,9 +68,9 @@ pub fn report_file(found: &Found) -> errs::Result<PathBuf> {
 
 fn same_file(var: &str, path: &Path, name: &str) -> errs::Error {
     let shown = errs::lossy_path(path);
-    let message = format!("{var} is the {name} file: {shown}");
+    let failed = errs::Sys::SameFile(var.into(), name.into(), path.into());
     let accepted = format!("a path other than the {name} file");
-    errs::Error::invalid_named(message, &shown, &[&accepted])
+    errs::Error::invalid_named(failed, &shown, &[&accepted])
         .with_field("field", errs::Field::Str(var.to_owned()))
 }
 

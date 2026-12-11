@@ -1,13 +1,20 @@
-//! The message in the status line: its text, its tone, and the count that
-//! lets a timer clear only the message it was set for.
+//! The message in the status line: what it says, its tone, and the count
+//! that lets a timer clear only the message it was set for.
+
+use lsty_core::errs::{Msg, Name, render_all};
 
 use crate::messages::Tone;
 
-/// The status message. Every write that puts up text that differs from what
-/// was there counts it, so that the model starts a life timer without
+/// The status message: the messages it says, each task named as the list
+/// shows it, and their text. Every write that puts up text that differs from
+/// what was there counts it, so that the model starts a life timer without
 /// comparing before and after.
 #[derive(Default)]
 pub(crate) struct Said {
+    msgs: Vec<Msg>,
+    /// Whether tasks were selected when it was put up: a command it names
+    /// is aimed at them.
+    selected: bool,
     text: Option<String>,
     /// How the message is drawn.
     pub(crate) tone: Tone,
@@ -21,6 +28,17 @@ pub(crate) struct Said {
 impl Said {
     pub(crate) fn text(&self) -> Option<&str> {
         self.text.as_deref()
+    }
+
+    /// The messages the text says.
+    pub(crate) fn said(&self) -> &[Msg] {
+        &self.msgs
+    }
+
+    /// Whether tasks were selected when it was put up.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub(crate) const fn selected(&self) -> bool {
+        self.selected
     }
 
     pub(crate) const fn looks(&self) -> bool {
@@ -38,39 +56,60 @@ impl Said {
         self.text.is_some() && self.count != count
     }
 
-    /// Replaces the text.
-    pub(crate) fn put(&mut self, text: Option<String>) {
+    /// Puts up `said`, aimed at the tasks `selected`; none when it says
+    /// nothing.
+    pub(crate) fn put(&mut self, said: Vec<Msg>, selected: bool) {
+        let text = render_all(&said, shown, ":", selected);
+        let text = Some(String::from_utf8_lossy(&text).into_owned())
+            .filter(|t| !t.is_empty());
         if text.is_some() && text != self.text {
             self.count += 1;
         }
         if text != self.text {
             self.looks = false;
         }
+        self.msgs = if text.is_some() { said } else { Vec::new() };
+        self.selected = selected;
         self.text = text;
     }
 
-    pub(crate) fn say(&mut self, text: String) {
-        self.put(Some(text));
+    pub(crate) fn say(&mut self, said: impl Into<Msg>) {
+        self.put(vec![said.into()], false);
     }
 
-    /// Puts up `text`, which asks to look again.
-    pub(crate) fn look_again(&mut self, text: String) {
-        self.say(text);
+    /// Puts up `said`, which asks to look again.
+    pub(crate) fn look_again(&mut self, said: impl Into<Msg>) {
+        self.say(said);
         self.looks = true;
     }
 
-    /// Changes the text in place, if there is any.
-    pub(crate) fn edit(&mut self, change: impl FnOnce(&str) -> String) {
-        if let Some(new) = self.text().map(change) {
-            self.say(new);
-        }
+    /// Puts `new` in the place of the first `n` messages.
+    pub(crate) fn reword(&mut self, n: usize, mut new: Vec<Msg>) {
+        new.extend(self.msgs.drain(n.min(self.msgs.len())..));
+        self.put(new, self.selected);
+    }
+
+    /// Adds `note` to the message, or shows it alone.
+    pub(crate) fn add(&mut self, note: impl Into<Msg>) {
+        let mut said = self.msgs.clone();
+        said.push(note.into());
+        self.put(said, self.selected);
     }
 
     /// Clears the message and its tone.
     pub(crate) fn clear(&mut self) {
         self.count += 1;
+        self.msgs.clear();
         self.text = None;
         self.tone = Tone::Notice;
         self.looks = false;
     }
+}
+
+/// How the status line names a task: as the list shows it, once the
+/// message is placed, else as the command line does.
+pub(crate) fn shown(name: &Name) -> String {
+    name.shown
+        .as_ref()
+        .map_or_else(|| name.cli(), ToString::to_string)
 }

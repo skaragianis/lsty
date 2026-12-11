@@ -23,7 +23,7 @@ use lsty_core::{
     config::Config,
     dates::Clock,
     discover::{FileState, Found, FoundBy},
-    errs::{self, Code, Error, Source},
+    errs::{self, Error, Source},
     list::{self, Params},
     lock::Cancel,
     ops::{
@@ -273,7 +273,11 @@ fn read_until_stopped(dir: &Path) -> errs::Result<bool> {
 }
 
 fn io_at(dir: &Path, err: &io::Error) -> Error {
-    Error::new(Code::Io, format!("{}: {err}", dir.display()))
+    errs::io(
+        errs::Op::Write,
+        dir,
+        io::Error::new(err.kind(), err.to_string()),
+    )
 }
 
 fn moves_and_reader() -> Result<(), String> {
@@ -343,7 +347,7 @@ fn archive_rounds(dir: &Path, done: &Path, nr: &str) -> errs::Result<()> {
         for round in 0..50 {
             let row = format!("x 2026-09-28 {nr}-{round}\n");
             append_to(&found.todo, &row)
-                .map_err(|e| errs::io("append", &found.todo, e))?;
+                .map_err(|e| errs::io(errs::Op::Write, &found.todo, e))?;
             archive(env)?;
         }
         Ok(())

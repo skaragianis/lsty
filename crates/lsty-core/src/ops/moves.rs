@@ -9,15 +9,15 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, Name, Nr, Result, Source, lossy_path},
+    errs::{Clause, File, Name, Nr, Result, Source},
     fsio,
     list::{Task, TaskId},
 };
 
 impl Tx {
-    /// The name of the file of `source`, without its folder.
-    pub(super) fn file_name(&self, source: Source) -> String {
-        lossy_path(fsio::base_name(self.snap.found().path(source)))
+    /// The file of `source`, named without its folder.
+    pub(super) fn file_of(&self, source: Source) -> File {
+        fsio::file(source, self.snap.found().path(source))
     }
 
     /// The id of a task, if it has one.
@@ -72,7 +72,7 @@ impl Tx {
         if let Some(id) = &at.id {
             at.typed = format!("id:{id}");
         }
-        self.note(Msg::finished_move(at));
+        self.note(Clause::FinishedMove(at));
         self.did_last();
         Ok(())
     }

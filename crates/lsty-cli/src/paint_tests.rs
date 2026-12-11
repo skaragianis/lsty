@@ -2,7 +2,7 @@ use std::path::Path;
 
 use lsty_core::{
     config::Warning,
-    errs::{Code, Error},
+    errs::{self, Code, Error},
     theme::{self, Profile, Slot, Theme},
 };
 
@@ -144,16 +144,15 @@ fn text_that_is_not_utf8_is_drawn_in_a_plain_run() {
 #[test]
 fn errors_and_warnings_have_their_first_words_painted() {
     let p = painter("ansi", Profile::TrueColor);
-    let err = Error::new(Code::Usage, "bad").with_hint("try");
+    let err =
+        Error::new(Code::Usage, errs::Fail::of(&std::io::Error::other("bad")))
+            .with_hint(errs::Words::Dd);
     let lines = p.error_lines(&err);
     assert_eq!(text(lines[0].clone()), "\x1b[1;91mlsty:\x1b[m bad");
-    assert_eq!(text(lines[1].clone()), "hint: try");
-    let warning = Warning {
-        source: "config.toml".to_owned(),
-        message: "x".to_owned(),
-    };
+    assert_eq!(text(lines[1].clone()), "hint: use dd to delete");
+    let warning = Warning::config(errs::Invalid::Wrap);
     assert_eq!(
         text(p.warning_line(&warning)),
-        "\x1b[1mlsty: warning:\x1b[m config.toml: x"
+        "\x1b[1mlsty: warning:\x1b[m config.toml: wrap is now list_rows"
     );
 }

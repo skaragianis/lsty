@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     discover::{self, FileState},
-    errs::{Code, Error, Result, Source},
+    errs::{Code, Error, Refusal, Result, Source},
     fsio,
     list::Snapshot,
     lock::{self, Mode, Want},
@@ -216,12 +216,7 @@ impl Sealed {
         if done_mode == Mode::Exclusive || !stages_done {
             return Ok(());
         }
-        Err(Error::new(
-            Code::Io,
-            format!(
-                "{action} changed the done file without locking it for writing"
-            ),
-        ))
+        Err(Error::new(Code::Io, Refusal::DoneUnlocked(action.into())))
     }
 
     /// Writes each file that changed, the destination first. Returns

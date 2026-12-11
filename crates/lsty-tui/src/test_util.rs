@@ -3,7 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -32,11 +32,13 @@ use tempfile::TempDir;
 use crate::{
     Deps, Start,
     actions::Chosen,
+    hint::Hint,
     hints::dim,
     live::Load,
     model::Model,
     msg::{Button, Cmd, Gesture, Mouse, Msg},
     press::{Answer, Command},
+    said::shown,
     track::Place,
 };
 
@@ -284,7 +286,7 @@ pub(crate) fn keys(model: &mut Model, notation: &str) -> Vec<Cmd> {
     let strokes = Some(notation)
         .filter(|n| !n.is_empty())
         .map_or(Ok(Vec::new()), |n| parse_keys(n, None))
-        .unwrap_or_else(|e| panic!("{notation}: {e}"));
+        .unwrap_or_else(|e| panic!("{notation}: {e:?}"));
     let mut cmds = Vec::new();
     for stroke in strokes {
         cmds = model.update(Msg::Key(stroke));
@@ -340,11 +342,11 @@ pub(crate) fn files(dir: &Path) -> [Vec<u8>; 2] {
 /// Checks that the status line says the refusal `e`: its message, its
 /// hint, and the tasks of both named by the places the list shows.
 pub(crate) fn assert_says(model: &Model, e: &errs::Error, name: &str) {
-    let say = |m| model.rendered(&[m], &model.lines()).concat();
-    let hint = e.hint_said().map(|h| format!(" — {}", say(h.clone())));
-    let said = e.said().cloned().unwrap_or_else(|| e.message().into());
-    let want = say(said) + &hint.unwrap_or_default();
-    assert_eq!(model.message.text(), Some(&*want), "{name}");
+    let places = model.lines();
+    let mut said = model.placed(&[e.said().clone()], &places);
+    said.extend(Hint::of(e).map(|h| model.hint_tail(h, &places)));
+    let want = errs::render_all(&said, shown, ":", model.visual.is_some());
+    assert_eq!(model.message.text(), Some(&*errs::lossy(&want)), "{name}");
 }
 
 /// The hint of `action` is `fresh`, what a list that read the files says;
@@ -413,17 +415,21 @@ impl Board {
 
 impl Pasteboard for Board {
     fn read(&self) -> errs::Result<Vec<u8>> {
-        self.0
-            .borrow()
-            .text
-            .clone()
-            .ok_or_else(|| errs::Error::new(Code::Io, "empty"))
+        self.0.borrow().text.clone().ok_or_else(|| {
+            errs::Error::new(
+                Code::Io,
+                errs::Fail::of(&io::Error::other("empty")),
+            )
+        })
     }
 
     fn write(&self, text: &[u8]) -> errs::Result<()> {
         let mut state = self.0.borrow_mut();
         if let Some(why) = state.failing {
-            return Err(errs::Error::new(Code::Io, why));
+            return Err(errs::Error::new(
+                Code::Io,
+                errs::Fail::of(&io::Error::other(why)),
+            ));
         }
         state.written.push(text.to_vec());
         Ok(())

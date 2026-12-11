@@ -12,7 +12,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{lossy, lossy_path},
+    errs::{Fail, Sys, lossy},
     links::HookResult,
     program::{self, exec_failure, exit_text},
 };
@@ -30,12 +30,12 @@ const fn launcher() -> &'static str {
 /// from the file found, so no later search can pick another; one found
 /// through a relative entry is an error: the current folder is never
 /// searched.
-fn command(program: &OsStr) -> Result<Command, String> {
+fn command(program: &OsStr) -> Result<Command, Fail> {
     command_on(program, &crate::var("PATH").unwrap_or_default())
 }
 
 /// [`command`] with `path` as the search path.
-fn command_on(program: &OsStr, path: &OsStr) -> Result<Command, String> {
+fn command_on(program: &OsStr, path: &OsStr) -> Result<Command, Fail> {
     let mut command =
         Command::new(program::lookup(Path::new(""), path, program)?);
     command.arg0(program);
@@ -48,14 +48,14 @@ pub(crate) fn run_editor(words: &[OsString]) -> HookResult {
     let name = words
         .first()
         .map_or_default(|program| lossy(program.as_bytes()));
-    edit_on_terminal(words).map_err(|why| format!("editor {name}: {why}"))
+    edit_on_terminal(words).map_err(|why| Sys::Editor(name, why.into()).into())
 }
 
 /// Runs the editor `words` on the terminal and waits for it. The error
 /// is why it failed, without the name of the program.
 pub(crate) fn edit_on_terminal(words: &[OsString]) -> HookResult {
     let Some((program, args)) = words.split_first() else {
-        return Err("no editor".to_owned());
+        return Err(Sys::NoEditor.into());
     };
     let status = command(program)?
         .args(args)
@@ -70,7 +70,7 @@ pub(crate) fn edit_on_terminal(words: &[OsString]) -> HookResult {
 /// Starts the system's opener for `path` and does not wait for it.
 pub(crate) fn start_opener(path: &Path) -> HookResult {
     open_reason(path, crate::var)
-        .map_err(|why| format!("open {}: {why}", lossy_path(path)))
+        .map_err(|why| Sys::Open(path.to_owned(), why.into()).into())
 }
 
 /// Starts the system's opener for `path` and does not wait for it, but
@@ -83,7 +83,7 @@ pub(crate) fn open_reason(
 ) -> HookResult {
     let program = launcher();
     if !can_show(program, &var) {
-        return Err("no display".to_owned());
+        return Err(Sys::NoDisplay.into());
     }
     let mut command =
         command_on(OsStr::new(program), &var("PATH").unwrap_or_default())?;
@@ -99,7 +99,7 @@ pub(crate) fn open_reason(
     thread::Builder::new()
         .name("opener".to_owned())
         .spawn(move || take.recv().map(|mut child| child.wait()))
-        .map_err(|e| format!("{program}: {e}"))?;
+        .map_err(|e| Fail::at(program, Fail::of(&e)))?;
     let child = command
         .spawn()
         .map_err(|e| exec_failure(OsStr::new(program), &e))?;
@@ -120,7 +120,7 @@ fn can_show(program: &str, var: impl Fn(&str) -> Option<OsString>) -> bool {
 /// be started; quitting it early is no failure.
 pub(crate) fn run_pager(words: &[OsString], text: &[u8]) -> HookResult {
     let Some((program, args)) = words.split_first() else {
-        return Err("no pager".to_owned());
+        return Err(Sys::NoPager.into());
     };
     let mut child = command(program)?
         .args(args)

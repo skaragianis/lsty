@@ -6,7 +6,11 @@ use super::{
     Colour, Profile, Slot, Style, Theme, builtin::BUILTIN, load, load::parse,
     names,
 };
-use crate::{config::Warning, errs::quote, ops::test_util::strings};
+use crate::{
+    config::Warning,
+    errs::{SetIn, quote},
+    ops::test_util::strings,
+};
 
 const BUILTIN_NAMES: [&str; 15] = [
     "ansi",
@@ -53,7 +57,7 @@ fn builtin_at(name: &str, profile: Profile) -> Theme {
 fn texts(warnings: &[Warning]) -> Vec<String> {
     warnings
         .iter()
-        .map(|w| format!("{}|{}", w.source, w.message))
+        .map(|w| format!("{}|{}", w.source, w.message()))
         .collect()
 }
 
@@ -671,11 +675,7 @@ fn an_unknown_theme_warns_and_loads_the_default() {
         true,
         Profile::TrueColor,
     );
-    let want = vec![Warning {
-        source: "config.toml".to_owned(),
-        message: "theme: no theme \"nope\"".to_owned(),
-    }];
-    assert_eq!(warnings, want);
+    assert_eq!(texts(&warnings), ["config.toml|theme: no theme \"nope\""]);
     assert_eq!(theme, builtin_theme("catppuccin-frappe"));
 }
 
@@ -710,8 +710,9 @@ fn a_syntax_error_keeps_the_base() {
     for (name, base) in [("mine", "ansi"), ("nord", "nord")] {
         let (theme, warnings) = load_user(name, "[slots\nproject = 1\n");
         assert_eq!(warnings.len(), 1, "{name}");
-        assert_eq!(warnings[0].source, format!("themes/{name}.toml"));
-        assert!(warnings[0].message.starts_with("line "), "{warnings:?}");
+        let source = SetIn::File(format!("themes/{name}.toml"));
+        assert_eq!(warnings[0].source, source);
+        assert!(warnings[0].message().starts_with("line "), "{warnings:?}");
         let want = builtin_theme(base);
         for slot in Slot::ALL {
             assert_eq!(theme.style(slot), want.style(slot), "{name}");
@@ -733,7 +734,10 @@ fn an_integer_out_of_range_is_a_warning() {
     let (_, warnings) =
         load_user("mine", "[slots]\nproject = 99999999999999999999\n");
     assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].message.contains("out of range"), "{warnings:?}");
+    assert!(
+        warnings[0].message().contains("out of range"),
+        "{warnings:?}"
+    );
 }
 
 #[test]

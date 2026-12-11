@@ -1,9 +1,8 @@
 use std::{fmt::Write as _, fs};
 
-use crate::{
-    messages,
-    test_util::{keys, model_of, reload, workdir},
-};
+use lsty_core::errs::Notice;
+
+use crate::test_util::{keys, model_of, reload, workdir};
 
 const LIST: &str = "A\nB\nC\nD\nE\n";
 const TAGGED: &str = "A +keep\nB\nC +keep\nD +keep\nE +keep\n";
@@ -95,7 +94,7 @@ fn c_o_goes_back_to_the_place_before_a_jump() {
         let dir = workdir(row.fixture);
         let mut model = model_of(dir.path());
         keys(&mut model, &row.keys);
-        let refused = model.message.text() == Some(messages::NO_JUMP_BACK);
+        let refused = model.message.text() == Some(Notice::NoJumpBack.words());
         match row.want {
             Want::Row(want) => {
                 assert_eq!(model.cursor, want, "{}", row.case);

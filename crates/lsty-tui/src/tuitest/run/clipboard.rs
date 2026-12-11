@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use lsty_core::{
     clip::Pasteboard,
-    errs::{Code, Error, Result},
+    errs::{Code, Error, Fail, Result},
 };
 
 use super::{Done, Harness};
@@ -51,7 +51,12 @@ impl Pasteboard for Clip {
         let state = self.0.borrow();
         match (&state.text, state.failing) {
             (Some(text), false) => Ok(text.clone()),
-            _ => Err(Error::new(Code::Io, "the clipboard is not readable")),
+            _ => Err(Error::new(
+                Code::Io,
+                Fail::of(&std::io::Error::other(
+                    "the clipboard is not readable",
+                )),
+            )),
         }
     }
 

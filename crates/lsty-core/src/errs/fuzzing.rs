@@ -5,7 +5,18 @@
     reason = "a property fails by panicking; two hex digits fit a byte"
 )]
 
-use super::quote;
+use super::{Name, Shown, Source, quote};
+
+impl Name {
+    /// A name the list shows as `shown`, as a message names a task once
+    /// placed on the screen.
+    pub fn on_screen(shown: Shown) -> Self {
+        Self {
+            shown: Some(shown),
+            ..Self::new(String::new(), None, Source::Todo, None)
+        }
+    }
+}
 
 /// Any bytes quote to text between double quotes with nothing unprintable
 /// left raw, and reading the escapes back gives the same bytes.

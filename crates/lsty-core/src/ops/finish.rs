@@ -3,46 +3,46 @@
 use std::{collections::HashSet, sync::Arc};
 
 use super::{
+    Pass,
     claim::{ClaimMode, Guard, check_task_claim},
     env::{Actor, Env, Unmarked},
     ids::Taken,
     lifecycle::{
-        BLOCKED_HINT, ClaimOpts, DoOpts, refuse_blocked, refuse_unstarted,
-        say_was_blocked,
+        ClaimOpts, DoOpts, refuse_blocked, refuse_unstarted, say_was_blocked,
     },
     refs::Target,
-    result::{Outcome, Pass},
+    result::Outcome,
     run::run,
     spawn::{Pending, say_nexts, spawn_next},
     staged::Path,
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Msg, Result, Source},
+    errs::{After, Clause, Hint, Of, Result, Source, Verb},
     list::{Task, TaskId},
     todotxt::{Line, Parts, anchored},
 };
 
 /// What the refusal of the blocked `task` tells `actor` to do.
-fn do_blocked_hint(tx: &Tx, actor: &Actor, task: &Task) -> Msg {
+fn do_blocked_hint(tx: &Tx, actor: &Actor, task: &Task) -> Hint {
     let id = task.task_id();
     let again = (id, tx.typed(id));
-    let again =
-        tx.call_hint(("do", &takes(tx, actor)), again, " --ignore-blocked");
+    let takes = takes(tx, actor);
+    let again = tx.call_hint((Verb::Do, &takes), again, After::IgnoreBlocked);
     // Nothing on a cycle can be finished first.
     if task.cycle() {
         return again;
     }
-    Msg::from(BLOCKED_HINT).then(", or ").join(again)
+    Hint::Blocked(Some(Box::new(again)))
 }
 
 /// What a text edit that marks `id` done tells `actor` to do: `do`, over
 /// the call when no task of it waits outside it.
-pub(super) fn do_hint(tx: &Tx, actor: &Actor, id: TaskId) -> Msg {
+pub(super) fn do_hint(tx: &Tx, actor: &Actor, id: TaskId) -> Hint {
     let call = named_tasks(tx.called_tasks());
     let takes = takes(tx, actor);
     let takes = |t: &Task| takes(t) && !t.waits_outside(&call);
-    tx.call_hint(("do", &takes), (id, tx.typed(id)), "")
+    tx.call_hint((Verb::Do, &takes), (id, tx.typed(id)), After::None)
 }
 
 /// Whether a `do` by `actor` takes a task: one the actor started, or may
@@ -124,17 +124,12 @@ fn finish_task(
     let left_be = source == Source::Done && env.unmarked == Unmarked::PassOver;
     if line.is_done() || left_be {
         let (why, hint) = already_done(tx, id, &line, opts.wontdo);
-        tx.pass(id, why, hint);
+        tx.pass(id, (why, None), hint);
         return Ok(());
     }
     refuse_unready(tx, &env.actor, task, fin)?;
     let done = completion(env, &line, opts.wontdo);
-    let said = if opts.wontdo {
-        " won't do: "
-    } else {
-        " done: "
-    };
-    tx.did(name.then(said).then(line.text()));
+    tx.did(name.of(Of::Done(opts.wontdo, line.text())));
     if fin.archive && source == Source::Todo {
         archive_done(tx, id, done.shared())?;
     } else {
@@ -186,17 +181,14 @@ pub(super) fn already_done(
     id: TaskId,
     line: &Line,
     wontdo: bool,
-) -> (Pass, Msg) {
+) -> (Pass, Option<Hint>) {
     let why = if line.has_wontdo() {
         Pass::AlreadyWontdo
     } else {
         Pass::AlreadyDone
     };
-    let hint = if line.has_wontdo() == wontdo {
-        Msg::default()
-    } else {
-        tx.task_hint(("; ", "reopen"), id, " first")
-    };
+    let hint = (line.has_wontdo() != wontdo)
+        .then(|| tx.task_hint(Verb::Reopen, id, After::First));
     (why, hint)
 }
 
@@ -227,9 +219,9 @@ fn spawns_from_done(
 fn archive_done(tx: &mut Tx, id: TaskId, done: Arc<[u8]>) -> Result<()> {
     tx.dest = Some(Source::Done);
     let (line, over) = tx.send_to(Source::Done, id, done)?;
-    let file = tx.file_name(Source::Done);
+    let file = tx.file_of(Source::Done);
     let at = tx.written_name(line)?.moved_from(&tx.name(id));
-    tx.did(Msg::archived(file, at));
+    tx.did(Clause::Archived(file, Some(at)));
     if over {
         tx.say_interrupted(line)?;
     }

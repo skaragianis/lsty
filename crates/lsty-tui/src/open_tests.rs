@@ -75,7 +75,7 @@ fn a_text_link_asks_for_one_editor_and_changes_no_state() {
 #[test]
 fn a_failed_editor_is_an_error_message() {
     let (_dir, mut model) = linked(None);
-    model.update(Msg::Edited(Err("exit status 1".to_owned())));
+    model.update(Msg::Edited(Err(lsty_core::errs::Sys::Exited(1).into())));
     assert_eq!(model.message.text(), Some("editor exited: exit status 1"));
     assert_eq!(model.message.tone, crate::messages::Tone::Alert);
     model.update(Msg::Edited(Ok(())));
@@ -276,7 +276,9 @@ fn failing_opener(board: &Board) -> Model {
     let dir = workdir("Read https://x.org/a.\n");
     let deps = Deps {
         clipboard: Box::new(board.clone()),
-        opener: Box::new(|_| Err("nope".to_owned())),
+        opener: Box::new(|_| {
+            Err(lsty_core::errs::Fail::of(&std::io::Error::other("nope")))
+        }),
         ..deps(dir.path(), alone())
     };
     started(deps)
@@ -331,7 +333,9 @@ fn a_control_character_in_a_url_is_drawn_as_a_picture() {
             ..alone()
         };
         let mut model = started(Deps {
-            opener: Box::new(|_| Err("nope".to_owned())),
+            opener: Box::new(|_| {
+                Err(lsty_core::errs::Fail::of(&std::io::Error::other("nope")))
+            }),
             clipboard: Box::new(Board::default()),
             ..deps(dir.path(), config)
         });

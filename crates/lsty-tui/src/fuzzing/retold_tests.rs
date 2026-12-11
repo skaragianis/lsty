@@ -1,0 +1,307 @@
+//! The checks of the `hints` property: what an undo or a redo says again
+//! of the step it takes.
+
+use super::*;
+
+/// A key's message and the words of each task it names by its line, an
+/// undo's or a redo's and its words, the stacks after it, and whether it
+/// says the key again.
+type Retold = (Vec<C>, Texts, Vec<C>, Texts, Stacks);
+type Texts = &'static [&'static str];
+type Stacks = ([usize; 2], bool);
+
+/// `2 tasks done; 1 task already done`.
+fn counted() -> Vec<C> {
+    vec![
+        tasks(2, Tasks::Did(Did::Done)),
+        tasks(1, Tasks::Passed(Pass::AlreadyDone)),
+    ]
+}
+
+/// An undo or a redo says what its key did: the tasks it counted, by count
+/// or by each task's line, but no task it passed over; else each task it
+/// named, by its words, with what it said of it. Each press leaves the
+/// stacks as they hold the steps.
+fn retold() -> Vec<Retold> {
+    [
+        retold_archives(),
+        retold_counts(),
+        retold_deletes(),
+        retold_others(),
+        retold_pastes(),
+    ]
+    .concat()
+}
+
+/// An undo of a key that counted the tasks it did.
+fn undid(clauses: &[C]) -> Vec<C> {
+    again(Way::Undo, clauses.to_vec())
+}
+
+/// [`retold`] of keys that counted.
+fn retold_counts() -> Vec<Retold> {
+    vec![
+        (counted(), &[], undid(&[did(2)]), &[], ([0, 1], true)),
+        (
+            counted(),
+            &[],
+            undid(&[done(1, "A"), done(2, "B")]),
+            &["A", "B"],
+            ([0, 1], true),
+        ),
+        (
+            counted(),
+            &[],
+            undid(&[did(2), claim(row(1), Phrase::Is, false)]),
+            &[],
+            ([0, 1], false),
+        ),
+        (
+            counted(),
+            &[],
+            undid(&[done(1, "A"), of(2, O::Done(true, b"B".to_vec()))]),
+            &["A", "B"],
+            ([0, 1], false),
+        ),
+        (counted(), &[], undid(&[]), &[], ([0, 1], false)),
+        (counted(), &[], undid(&[did(1)]), &[], ([0, 1], false)),
+        (
+            counted(),
+            &[],
+            undid(&[done(1, "A")]),
+            &["A"],
+            ([0, 1], false),
+        ),
+        (
+            counted(),
+            &[],
+            again(Way::Undo, counted()),
+            &[],
+            ([0, 1], false),
+        ),
+        (counted(), &[], undid(&[did(2)]), &[], ([1, 1], false)),
+        (counted(), &[], vec![did(1)], &[], ([2, 0], true)),
+    ]
+}
+
+/// A redo of a key that counted the tasks it did.
+fn redid(clauses: &[C]) -> Vec<C> {
+    again(Way::Redo, clauses.to_vec())
+}
+
+/// `archived to done.txt as N`.
+fn to(n: usize) -> C {
+    archived_to(Some(n))
+}
+
+/// [`retold`] of pastes: their words on the dependents they did not put
+/// back are no step's.
+fn retold_pastes() -> Vec<Retold> {
+    let moved = C::Count(Count::Pasted(1, 1, 0));
+    let changed = fixed(1, Fixed::ChangedSince);
+    let unrestored = C::Unrestored("b".into());
+    let closes = of(2, O::WouldCloseCycle("b".into()));
+    vec![
+        (
+            vec![moved.clone(), changed.clone(), unrestored.clone()],
+            &["H"],
+            undid(std::slice::from_ref(&moved)),
+            &[],
+            ([0, 1], true),
+        ),
+        (
+            vec![moved.clone(), closes],
+            &["H"],
+            redid(std::slice::from_ref(&moved)),
+            &[],
+            ([1, 0], true),
+        ),
+        (
+            vec![moved.clone(), changed.clone(), unrestored],
+            &["H"],
+            undid(&[moved, changed]),
+            &["H"],
+            ([0, 1], false),
+        ),
+    ]
+}
+
+/// [`retold`] of keys that deleted.
+fn retold_deletes() -> Vec<Retold> {
+    let was = claim(row(1), Phrase::Was, false);
+    let relinked =
+        |rows: &[usize]| C::Relinked(rows.iter().map(|n| row(*n)).collect());
+    vec![
+        (
+            vec![deleted(1)],
+            &["A"],
+            undid(&[deleted(2)]),
+            &["A"],
+            ([0, 1], true),
+        ),
+        (
+            vec![deleted(1)],
+            &["A"],
+            undid(&[deleted(2)]),
+            &["B"],
+            ([0, 1], false),
+        ),
+        (
+            vec![deleted(1)],
+            &["A"],
+            undid(&[done(2, "A")]),
+            &["A"],
+            ([0, 1], false),
+        ),
+        (vec![deleted(1)], &["A"], undid(&[]), &[], ([0, 1], false)),
+        (
+            vec![deleted(1), deleted(2)],
+            &["A", "B"],
+            undid(&[deleted(1)]),
+            &["A"],
+            ([0, 1], false),
+        ),
+        (
+            vec![deleted(1), deleted(2)],
+            &["A", "B"],
+            undid(&[deleted(3), deleted(1)]),
+            &["B", "A"],
+            ([0, 1], false),
+        ),
+        (
+            vec![deleted(1), was.clone(), relinked(&[2])],
+            &["A"],
+            again(Way::Redo, [deleted(1), was]),
+            &["A"],
+            ([1, 0], false),
+        ),
+        (
+            vec![deleted(1), relinked(&[2, 3])],
+            &["A", "B", "CD"],
+            again(Way::Redo, [deleted(1), relinked(&[2, 3])]),
+            &["A", "BC", "D"],
+            ([1, 0], false),
+        ),
+    ]
+}
+
+/// [`retold`] of redos of keys that archived: a redo names each task the
+/// count did, and where it archived it to, once a task; a key that named
+/// its task said that already.
+fn retold_archives() -> Vec<Retold> {
+    vec![
+        (
+            counted(),
+            &[],
+            redid(&[done(1, "A"), to(4), done(2, "B")]),
+            &["A", "B"],
+            ([1, 0], true),
+        ),
+        (
+            counted(),
+            &[],
+            redid(&[done(1, "A"), to(4), done(2, "B"), to(5), to(6)]),
+            &["A", "B"],
+            ([1, 0], false),
+        ),
+        (
+            vec![done(1, "A")],
+            &["A"],
+            redid(&[done(1, "A"), to(4)]),
+            &["A"],
+            ([1, 0], false),
+        ),
+    ]
+}
+
+/// [`retold`] of keys that named their tasks otherwise.
+fn retold_others() -> Vec<Retold> {
+    let twins = C::Twins("b".into(), 2, vec![]);
+    let waits = |how| of(2, O::Waits(how, vec![row(1)]));
+    vec![
+        (
+            vec![of(1, O::Prioritized(pri(b'A')))],
+            &["A"],
+            undid(&[of(1, O::Prioritized(pri(b'B')))]),
+            &["A"],
+            ([0, 1], false),
+        ),
+        (
+            vec![waits(Waits::NoLonger)],
+            &["B"],
+            again(Way::Redo, [waits(Waits::Now)]),
+            &["B"],
+            ([1, 0], false),
+        ),
+        (
+            vec![done(1, "A"), archived_to(Some(1))],
+            &["A"],
+            undid(&[done(1, "A"), archived_to(Some(1))]),
+            &["A"],
+            ([0, 1], false),
+        ),
+        (
+            vec![tasks(3, Tasks::Changed(true))],
+            &[],
+            undid(&[deleted(1), deleted(2), deleted(3)]),
+            &["A", "B", "C"],
+            ([0, 1], false),
+        ),
+        (
+            vec![of(1, O::Started(None)), claim(row(2), Phrase::Was, true)],
+            &["A", "G"],
+            undid(&[of(1, O::Started(None))]),
+            &["A"],
+            ([0, 1], false),
+        ),
+        (
+            vec![did(1), twins.clone()],
+            &[],
+            undid(&[deleted(1)]),
+            &["A"],
+            ([0, 1], false),
+        ),
+        (
+            vec![did(1), twins],
+            &[],
+            undid(&[done(1, "A")]),
+            &["A"],
+            ([0, 1], true),
+        ),
+        (
+            vec![did(2), tasks(1, Tasks::Did(Did::Started))],
+            &[],
+            undid(&[done(1, "A"), done(2, "B"), done(3, "C")]),
+            &["A", "B", "C"],
+            ([0, 1], false),
+        ),
+    ]
+}
+
+/// The clauses `press` says, each task named by the next of `words`.
+fn heads(press: &Press<'_>, words: Texts) -> [Vec<Head>; 2] {
+    let mut words = words.iter().map(|w| w.as_bytes().to_vec());
+    let undo = press.aim == Some(Action::Undo);
+    heads_of(&press.said, undo, |_, _| words.next().unwrap_or_default())
+}
+
+pub(super) fn undos_count_what_their_key_did() {
+    let rows = HashMap::new();
+    for (key, named, said, words, (stacks, holds)) in retold() {
+        let mut steps = Steps::default();
+        let mut press = press(&rows, &[]);
+        press.said = read(key.clone());
+        steps.follow(&press, [1, 0], || heads(&press, named));
+        // A redo takes the step an undo put on its stack.
+        let redo = said[0] == C::Way(Way::Redo, true);
+        press.said = read(said.clone());
+        if redo {
+            steps.0.swap(0, 1);
+        }
+        let way = if redo { Action::Redo } else { Action::Undo };
+        press.aim = press.said.undone.then_some(way);
+        let follow = || steps.follow(&press, stacks, || heads(&press, words));
+        let held = catch_unwind(AssertUnwindSafe(follow)).is_ok();
+        assert_eq!(held, holds, "{key:?} {said:?} {stacks:?}");
+    }
+}

@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use lsty_core::discover::Found;
+use lsty_core::{discover::Found, errs::Fail};
 use notify::{
     Config, Event, RecommendedWatcher, Watcher as _,
     event::{
@@ -254,7 +254,7 @@ fn failures_of_the_watch_are_worded_like_io_errors() {
         (Error::watch_not_found(), "watch not found"),
     ];
     for (err, want) in rows {
-        assert_eq!(reason(&err), want);
+        assert_eq!(reason(&err).to_string(), want);
     }
 }
 
@@ -269,7 +269,8 @@ fn an_overflow_of_the_queue_is_a_change_and_an_error_a_failure() {
     forward(&targets, &sink, Ok(overflow));
     assert_eq!(rx.try_recv(), Ok(Notice::Changed));
     forward(&targets, &sink, Err(notify::Error::generic("boom")));
-    assert_eq!(rx.try_recv(), Ok(Notice::Failed("boom".to_owned())));
+    let boom = Fail::of(&std::io::Error::other("boom"));
+    assert_eq!(rx.try_recv(), Ok(Notice::Failed(boom)));
 }
 
 #[test]
@@ -287,6 +288,7 @@ fn a_folder_that_cannot_be_watched_says_why() {
         .unwrap_or_else(|e| panic!("{e}"));
     // A user who may read the folder anyway has nothing to fail.
     if let Err(why) = made {
-        assert_eq!(why, format!("watch {}: permission denied", sub.display()));
+        let want = format!("watch {}: permission denied", sub.display());
+        assert_eq!(why.to_string(), want);
     }
 }

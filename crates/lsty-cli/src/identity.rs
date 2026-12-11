@@ -3,7 +3,7 @@
 
 use lsty_core::{
     Vars,
-    errs::{Code, Error, Field, Result},
+    errs::{Code, Error, Fail, Field, Msg, Refusal, Result, Words},
     ops::Actor,
 };
 
@@ -39,7 +39,7 @@ fn actor(opts: &Opts, vars: &Vars<'_>) -> Result<Actor> {
     }
     if let Some(name) = opts.first(Opt::Owner) {
         if name.is_empty() {
-            return Err(invalid_owner("an agent name is not empty"));
+            return Err(invalid_owner(Refusal::EmptyAgentName));
         }
         return Actor::named(name);
     }
@@ -47,13 +47,13 @@ fn actor(opts: &Opts, vars: &Vars<'_>) -> Result<Actor> {
         None => Ok(Actor::Human),
         Some(value) => match value.to_str() {
             Some(name) => Actor::named(name),
-            None => Err(invalid_owner("an agent name must be valid UTF-8")),
+            None => Err(invalid_owner(Refusal::AgentNameNotUtf8)),
         },
     }
 }
 
-fn invalid_owner(message: &str) -> Error {
-    Error::new(Code::InvalidValue, message)
+fn invalid_owner(failed: impl Into<Msg>) -> Error {
+    Error::new(Code::InvalidValue, failed)
         .with_field("field", Field::Str("owner".to_owned()))
 }
 
@@ -68,10 +68,7 @@ fn require(
     }
     refuse_start(opts)?;
     if command.writes && !opts.has(Opt::Human) && !stdin_tty {
-        return Err(no_identity(
-            "a write without a terminal must say who is acting",
-            "set LSTY_OWNER, or pass --human",
-        ));
+        return Err(no_identity(Refusal::WhoActs.into(), Words::OwnerOrHuman));
     }
     Ok(())
 }
@@ -80,14 +77,12 @@ fn require(
 /// has none.
 pub(crate) fn refuse_start(opts: &Opts) -> Result<()> {
     if opts.has(Opt::Start) {
-        return Err(no_identity(
-            "next --start needs an identity",
-            "set LSTY_OWNER, one name per worker",
-        ));
+        let failed = Refusal::StartNeedsIdentity.into();
+        return Err(no_identity(failed, Words::OwnerPerWorker));
     }
     Ok(())
 }
 
-fn no_identity(message: &str, hint: &str) -> Error {
-    Error::new(Code::NoIdentity, message).with_hint(hint)
+fn no_identity(failed: Fail, hint: Words) -> Error {
+    Error::new(Code::NoIdentity, failed).with_hint(hint)
 }

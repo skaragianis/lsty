@@ -9,7 +9,7 @@ use std::{
 
 use jiff::Timestamp;
 use lsty_core::{
-    errs::{self, Code, Msg, Nr, Source},
+    errs::{self, Clause, Code, Msg, Notice, Nr, Source},
     keys::{Action, Outcome},
     lineid,
     list::Snapshot,
@@ -19,7 +19,7 @@ use lsty_core::{
 
 use crate::{
     hints::dim,
-    messages,
+    messages::notice,
     model::{MESSAGE_LIFE, Model},
     msg::Cmd,
     prompt::Kind as PromptKind,
@@ -59,7 +59,7 @@ impl Step {
     fn new(rec: UndoRecord, said: Vec<Heard>, pairs: Vec<Pair>) -> Self {
         let said = if said.is_empty() {
             vec![Heard {
-                msg: Msg::from(rec.action.as_str()),
+                msg: Clause::Command(rec.action.clone()).into(),
                 redo_only: false,
             }]
         } else {
@@ -146,10 +146,11 @@ impl Way {
         }
     }
 
-    pub(crate) const fn past(self) -> &'static str {
+    /// The way, as a message says it.
+    pub(crate) const fn said(self) -> errs::Way {
         match self {
-            Self::Undo => "undid",
-            Self::Redo => "redid",
+            Self::Undo => errs::Way::Undo,
+            Self::Redo => errs::Way::Redo,
         }
     }
 
@@ -263,7 +264,7 @@ impl Model {
         let looped = outcome
             .said()
             .iter()
-            .filter(|m| matches!(m.note(), Some(errs::Note::Looped(_))));
+            .filter(|m| matches!(m.clause(), Some(Clause::Looped(_))));
         let looped: Vec<Msg> = looped.cloned().collect();
         let snap = outcome.into_after();
         // An undo says a claim as the lines it put back hold it; a redo says
@@ -282,8 +283,9 @@ impl Model {
             undone: true,
         };
         self.install(snap, clock, Some(&wrote));
-        let told = self.rendered(&told, &was).join("; ");
-        self.message.say(format!("{}: {told}", way.past()));
+        let mut shown = vec![Clause::Way(way.said(), true).into()];
+        shown.extend(self.placed(&told, &was));
+        self.message.put(shown, self.visual.is_some());
         self.keep_sticky(&touched);
         self.keep_links(&record);
         let next = Step::new(record, said, step.pairs);
@@ -352,10 +354,10 @@ impl Model {
         if self.settle(result).is_none() {
             return false;
         }
-        self.message.say(messages::PUT_BACK.to_owned());
+        self.message.say(notice(Notice::PutBack));
         if let Some(step) = self.hist.undo.last_mut() {
             step.said = vec![Heard {
-                msg: Msg::from(messages::PUT_BACK),
+                msg: notice(Notice::PutBack).into(),
                 redo_only: false,
             }];
         }

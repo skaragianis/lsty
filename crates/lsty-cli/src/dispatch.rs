@@ -13,7 +13,7 @@ use lsty_core::{
     conflicts,
     dates::Clock,
     discover::{self, FileState, Found, FoundBy},
-    errs::{self, Code, Error, Result},
+    errs::{self, Code, Error, Msg, Result, Sys, Usage, Words},
     ops::{self, Actor},
     theme::{self, Profile, Theme},
     todosh::Todosh,
@@ -177,7 +177,7 @@ impl<'a> Session<'a> {
 
     fn check_terminals(&self, name: &str) -> Result<()> {
         if !self.terminals.has_terminals() {
-            return Err(no_tty(&format!("{name} needs a terminal")));
+            return Err(no_tty(Usage::NeedsTerminal(name.into())));
         }
         Ok(())
     }
@@ -270,7 +270,7 @@ impl<'a> Session<'a> {
         let mut warnings: Vec<Warning> = todosh
             .warnings
             .iter()
-            .map(|m| Warning::new(&todosh.source, m.clone()))
+            .map(|w| Warning::new(&todosh.source, w.clone()))
             .collect();
         let paths = self.config_paths();
         let (mut config, from_toml) = self.read_config(&paths);
@@ -447,10 +447,7 @@ impl<'a> Session<'a> {
             FileState::Exists => Ok(()),
             FileState::DirMissing if create => {
                 let dir = found.todo.parent().unwrap_or_else(|| Path::new(""));
-                Err(Error::new(
-                    Code::Io,
-                    format!("folder {} does not exist", errs::lossy_path(dir)),
-                ))
+                Err(Error::new(Code::Io, Sys::NoFolder(dir.to_owned())))
             }
             FileState::Missing | FileState::DirMissing if create => Ok(()),
             FileState::Missing | FileState::DirMissing => {
@@ -462,7 +459,7 @@ impl<'a> Session<'a> {
 
     fn run_tui_command(&mut self) -> u8 {
         if self.parsed.args.len() > 1 {
-            let err = parse::usage("tui takes at most one file");
+            let err = parse::usage(Usage::TuiOneFile);
             return self.fail(&parse::with_synopsis(err, commands::TUI));
         }
         let file = self.parsed.args.first().cloned();
@@ -478,10 +475,10 @@ impl<'a> Session<'a> {
 
     fn try_open_tui(&mut self, explicit: Option<&str>) -> Result<u8> {
         if !self.terminals.can_run_tui() {
-            return Err(no_tty("the TUI needs a terminal"));
+            return Err(no_tty(Usage::TuiNeedsTerminal));
         }
         let Some(run_tui) = self.env.run_tui else {
-            return Err(Error::new(Code::Io, "the TUI is not built yet"));
+            return Err(Error::new(Code::Io, Usage::NoTui));
         };
         let explicit = explicit.filter(|f| !f.is_empty());
         let Loaded { config, found } = self.load_tui_config(explicit)?;
@@ -558,10 +555,8 @@ fn parse_args(args: &[OsString]) -> (Parsed, Option<Error>) {
     let error = match (result.err(), bad) {
         (Some(e), _) => Some(e),
         (None, Some(arg)) => {
-            let err = parse::usage(format!(
-                "argument {} is not valid UTF-8",
-                errs::quote(arg.as_bytes())
-            ));
+            let failed = Usage::NotUtf8Argument(arg.as_bytes().to_vec());
+            let err = parse::usage(failed);
             Some(parsed.command.into_iter().fold(err, parse::with_synopsis))
         }
         (None, None) => None,
@@ -575,25 +570,22 @@ fn looks_like_file(cwd: &Path, arg: &str) -> bool {
 }
 
 pub(crate) fn unknown_command(name: &str) -> Error {
-    inline::unknown(name).with_hint("run \"lsty help\" for the commands")
+    inline::unknown(name).with_hint(Words::HelpCommands)
 }
 
-fn no_tty(message: &str) -> Error {
-    Error::new(Code::NoTty, message)
+fn no_tty(failed: impl Into<Msg>) -> Error {
+    Error::new(Code::NoTty, failed)
 }
 
 /// Where to look when the file this step chose is missing; walking up
 /// has nothing to add.
-pub(crate) const fn no_file_hint(found_by: FoundBy) -> Option<&'static str> {
+pub(crate) const fn no_file_hint(found_by: FoundBy) -> Option<Words> {
     match found_by {
-        FoundBy::File => Some("check the path given with --file"),
-        FoundBy::TodoFile => Some("check TODO_FILE"),
-        FoundBy::TodoDir => Some("check TODO_DIR"),
-        FoundBy::DefaultFile => Some("check default_file in config.toml"),
-        FoundBy::Fallback => Some(
-            "no todo.txt was found from here upwards; \
-             set TODO_FILE or pass --file",
-        ),
+        FoundBy::File => Some(Words::CheckFile),
+        FoundBy::TodoFile => Some(Words::CheckTodoFile),
+        FoundBy::TodoDir => Some(Words::CheckTodoDir),
+        FoundBy::DefaultFile => Some(Words::CheckDefaultFile),
+        FoundBy::Fallback => Some(Words::NoTodoFound),
         FoundBy::WalkUp => None,
     }
 }
