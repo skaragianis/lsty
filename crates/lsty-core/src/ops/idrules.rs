@@ -89,24 +89,6 @@ impl Tx {
         Line::parse_shared(&row.raw).tags().id.map(<[u8]>::to_vec)
     }
 
-    /// The id of the task `id` when `id:<it>` finds that task once the
-    /// lines staged so far are written: one lsty may write, on no other
-    /// line of its file, nor on a todo line when the task is done. A line
-    /// the write gives the id to is refused as taken (`check_ids`), so the
-    /// lines that carry it are those that did when read and still do.
-    /// The rule is `Snapshot::by_id`'s, over the staged rows.
-    pub(super) fn usable_id(&self, id: TaskId) -> Option<Vec<u8>> {
-        let have = self.id_bytes(id).filter(|have| Id::is_valid(have))?;
-        let still = |row: &Row| self.row_id(row).as_ref() == Some(&have);
-        let held: Vec<&Task> = (self.snap.tasks_with_id(&have))
-            .filter(|t| self.row(t).is_some_and(|r| !r.is_gone() && still(r)))
-            .collect();
-        let todo = held.iter().filter(|t| t.source() == Source::Todo).count();
-        let one_each = todo <= 1 && held.len() - todo <= 1;
-        let first = held.first().map(|t| t.task_id());
-        (one_each && first == Some(id)).then_some(have)
-    }
-
     /// The id of every line that will be written, with its place.
     pub(super) fn live_ids(&self) -> impl Iterator<Item = (LineRef, Vec<u8>)> {
         [Source::Todo, Source::Done]
@@ -120,20 +102,6 @@ impl Tx {
                     },
                 )
             })
-    }
-
-    /// Refuses `chosen` for the task `task` when another line carries it,
-    /// as a write that gives it is refused: also when it is the id the
-    /// task has, which the write would leave as it is.
-    pub(super) fn refuse_taken(
-        &self,
-        task: TaskId,
-        chosen: &str,
-    ) -> Result<()> {
-        let at = self.line_ref(task)?;
-        let have = self.id_bytes(task);
-        let held = self.held_ids();
-        self.check_taken(at, chosen.as_bytes(), have.as_deref(), &held)
     }
 
     fn check_taken(

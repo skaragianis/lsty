@@ -53,26 +53,11 @@ impl Tx {
                 let rows = self.file(source).rows().iter().enumerate();
                 rows.map(move |(index, row)| DepRow {
                     at: LineRef { source, index },
-                    added: self.added_deps(row),
+                    added: new_deps(row),
                 })
             })
             .filter(|row| !row.added.is_empty())
             .collect()
-    }
-
-    /// The ids of the `dep:` tokens `row` gained, but for one that follows
-    /// a `dep:` it had to the id put in that one's place: the same link.
-    fn added_deps(&self, row: &Row) -> Vec<Vec<u8>> {
-        let mut added = new_deps(row);
-        if added.is_empty() || self.renamed.is_empty() {
-            return added;
-        }
-        let was = Line::parse_shared(&row.orig);
-        let had = was.tags().deps;
-        added.retain(|id| {
-            !had.iter().any(|old| self.renamed.get(*old) == Some(id))
-        });
-        added
     }
 
     /// The refusal, with the numbers the lines will have; each task is

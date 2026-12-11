@@ -1,10 +1,6 @@
 //! The changes of one operation, staged until it has passed every check.
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use rustix::fs::Mode as Perm;
 
@@ -86,9 +82,6 @@ pub(super) struct Tx {
     /// Messages about an id the operation may remove: the message's
     /// index and the id.
     pub(super) lost: Vec<(usize, Vec<u8>)>,
-    /// The new id of the line each replaced id found: a `dep:` on it
-    /// follows.
-    pub(super) renamed: HashMap<Vec<u8>, Vec<u8>>,
     /// Lines of the other file that a moved line has taken the place of.
     pub(super) paired: HashSet<TaskId>,
     /// A file written after the two lists, whole: its path and bytes.
@@ -159,7 +152,6 @@ impl Tx {
             heads: Vec::new(),
             passes: Vec::new(),
             lost: Vec::new(),
-            renamed: HashMap::new(),
             paired: HashSet::new(),
             log: None,
             modes: (None, None),
@@ -247,7 +239,7 @@ impl Tx {
         Some(Line::parse_shared(&row.raw))
     }
 
-    pub(super) fn row(&self, task: &Task) -> Option<&Row> {
+    fn row(&self, task: &Task) -> Option<&Row> {
         self.file(task.source()).rows().get(task.nr().index())
     }
 
