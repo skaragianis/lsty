@@ -1,7 +1,7 @@
 //! VISUAL mode: a selection of whole shown rows, from the anchor to the
 //! cursor, that an action takes as its tasks.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lsty_core::{
     keys::{Action, Mode},
@@ -34,6 +34,11 @@ impl Selected {
         }
         Self(lines)
     }
+
+    /// The lines of its two ends, when both are still found.
+    fn ends(&self) -> Option<(Place, Place)> {
+        Some(((*self.0.first()?)?, (*self.0.last()?)?))
+    }
 }
 
 impl Model {
@@ -50,11 +55,8 @@ impl Model {
     /// `exit_visual`: ends the selection, remembering its lines for `gv`,
     /// and what a reading took from under it; the cursor stays.
     pub(crate) fn exit_visual(&mut self) {
-        if let Some((a, c)) = self
-            .selection_ends()
-            .and_then(|(a, c)| Some((self.rows.get(a)?, self.rows.get(c)?)))
-        {
-            self.last_visual = Some((a.place(), c.place()));
+        if let Some(held) = self.held().filter(|s| s.ends().is_some()) {
+            self.last_visual = Some(held);
         }
         if self.visual.take().is_some() {
             self.lost = Lost::None;
@@ -92,15 +94,27 @@ impl Model {
 
     /// The rows of the last selection's ends, when both lines are still
     /// shown.
-    pub(crate) fn last_visual_rows(&self) -> Option<(usize, usize)> {
-        let (a, c) = self.last_visual?;
+    pub(crate) fn last_visual_ends(&self) -> Option<(usize, usize)> {
+        let (a, c) = self.last_visual.as_ref()?.ends()?;
         Some((self.row_at(a)?, self.row_at(c)?))
+    }
+
+    /// [`Self::last_visual_ends`], when every row between them is one the
+    /// selection held: a row shown there since is never selected again.
+    pub(crate) fn last_visual_rows(&self) -> Option<(usize, usize)> {
+        let (a, c) = self.last_visual_ends()?;
+        let Selected(lines) = self.last_visual.as_ref()?;
+        let held: BTreeSet<&Place> = lines.iter().flatten().collect();
+        self.rows_between(a.min(c), a.max(c))
+            .iter()
+            .all(|r| held.contains(&r.place()))
+            .then_some((a, c))
     }
 
     /// Follows the places remembered across a reading `moves` made: the
     /// history, the clipboard, the sticky lines, the peek, the pointer, the
-    /// last selection's ends (gone when either line is gone, not merely
-    /// unshown) and the jump list (`jumps.rs`).
+    /// last selection's lines (gone when either end's line is gone, not
+    /// merely unshown) and the jump list (`jumps.rs`).
     pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
         self.hist.follow(&moves.remap);
         self.remap_clip(moves);
@@ -109,7 +123,13 @@ impl Model {
         self.remap_pointer(&moves.remap);
         self.last_visual = self
             .last_visual
-            .and_then(|(a, c)| Some((moves.follow(a)?, moves.follow(c)?)));
+            .take()
+            .map(|Selected(lines)| {
+                Selected(
+                    lines.into_iter().map(|at| moves.follow(at?)).collect(),
+                )
+            })
+            .filter(|s| s.ends().is_some());
         self.remap_jumps(moves);
     }
 
@@ -226,9 +246,7 @@ impl Model {
     /// between its ends are not in it. The cursor is shown when that moved it,
     /// and stays among the pinned rows (see `keeping_span`).
     pub(crate) fn keeping_selection(&mut self, list: impl FnOnce(&mut Self)) {
-        let held = self.selection_ends().map(|ends| {
-            Selected::of(ends, |row| Some(self.rows.get(row)?.place()))
-        });
+        let held = self.held();
         self.keeping_span(|m| {
             list(m);
             let at = m.cursor;
@@ -237,6 +255,13 @@ impl Model {
                 m.scroll();
             }
         });
+    }
+
+    /// The lines of the selection, when there is one.
+    fn held(&self) -> Option<Selected> {
+        self.selection_ends().map(|ends| {
+            Selected::of(ends, |row| Some(self.rows.get(row)?.place()))
+        })
     }
 
     /// Puts a selection back after a reading, on the tasks of it that are
