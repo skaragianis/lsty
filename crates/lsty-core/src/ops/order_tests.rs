@@ -361,7 +361,7 @@ fn done_tasks_of_the_todo_file_move() {
 }
 
 #[test]
-fn claimed_task_moves_with_a_warning() {
+fn a_claimed_task_moves_with_no_word_of_its_claim() {
     let dir = folder(
         "A id:a started:2026-09-29T0900Z owner:agent2\nB id:b\n",
         None,
@@ -370,10 +370,7 @@ fn claimed_task_moves_with_a_warning() {
     env.actor = Actor::named("agent1").expect("actor");
     let place = Placement::After(parse_one("reorder", "id:b").unwrap());
     let out = reorder(&env, &parse_refs("id:a").unwrap(), &place).unwrap();
-    assert_eq!(
-        out.messages(),
-        said(&["a moved to 2", "a is claimed by agent2"]),
-    );
+    assert_eq!(out.messages(), said(&["a moved to 2"]));
     assert_eq!(
         dir.todo(),
         "B id:b\nA id:a started:2026-09-29T0900Z owner:agent2\n"

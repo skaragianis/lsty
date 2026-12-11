@@ -883,13 +883,13 @@ fn a_message_names_tasks_by_their_place() {
             "2 B id:b dep:a; 2 stopped: waits for 1; 2 → 1 → 2 is now a \
              dependency cycle",
         ),
-        // a move names the task by the row it left, and a note of its claim
-        // by the row it is on
+        // a move names the task by the row it left, and says nothing of
+        // its claim
         (
             "A\nB\nC started:2026-09-29T0800Z owner:agent2\n",
             "",
             "GK",
-            "3 moved to 2; 2 is claimed by agent2",
+            "3 moved to 2",
         ),
         // archived to a row other than the one it left
         (

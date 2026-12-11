@@ -147,9 +147,9 @@ fn hidden_tasks_are_not_passed() {
     assert_eq!(todo_of(dir.path()), "H1\nH2\nB +x\nA +x\nC +x\n");
 }
 
-// The warning of a claimed task.
+// A move of a claimed task says only that it moved.
 #[test]
-fn moving_a_claimed_task_warns() {
+fn moving_a_claimed_task_says_only_the_move() {
     let todo = "A started:2026-09-29T0800Z owner:agent1\nB\n";
     let dir = workdir(todo);
     let mut model = model_of(dir.path());
@@ -158,8 +158,7 @@ fn moving_a_claimed_task_warns() {
         todo_of(dir.path()),
         "B\nA started:2026-09-29T0800Z owner:agent1\n"
     );
-    let said = model.message.text().unwrap_or_default().to_owned();
-    assert!(said.contains("is claimed by agent1"), "{said}");
+    assert_eq!(model.message.text(), Some("1 moved to 2"));
 }
 
 // Archive rows are not passed and cannot be moved.

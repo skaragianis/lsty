@@ -5,7 +5,6 @@
 use std::collections::HashSet;
 
 use super::{
-    claim::ClaimMode,
     env::Env,
     refs::Target,
     result::Outcome,
@@ -100,7 +99,7 @@ fn shift(
             return Ok(());
         }
         if let Some(at) = tx.find(&block, way, n) {
-            return tx.regroup(env, &block, at);
+            return tx.regroup(&block, at);
         }
         tx.say_each(&block, way.edge());
         Ok(())
@@ -130,7 +129,7 @@ pub fn reorder(
             return Ok(());
         }
         let at = tx.place_at(&block, place)?;
-        tx.regroup(env, &block, at)
+        tx.regroup(&block, at)
     })
 }
 
@@ -224,12 +223,7 @@ impl Tx {
     }
 
     /// Puts the block at `at` in `rest`.
-    fn regroup(
-        &mut self,
-        env: &Env<'_>,
-        block: &Block,
-        at: usize,
-    ) -> Result<()> {
+    fn regroup(&mut self, block: &Block, at: usize) -> Result<()> {
         let at = at.min(block.rest.len());
         let (head, tail) = block.rest.split_at(at);
         let seq: Vec<usize> = [head, &block.lines, tail].concat();
@@ -249,7 +243,6 @@ impl Tx {
                 second: Some(to),
                 back: false,
             });
-            self.note_claim(&env.actor, id, ClaimMode::Edit);
         }
         Ok(())
     }

@@ -727,8 +727,8 @@ const COUNTED: &[Counted] = &[
         "jddpu<C-r>",
         "redid: moved 1 task; 3 stopped: waits for 1",
     ),
-    // A redo of a move, a delete or a count says the claim by the row the
-    // task is on now; an undo of them says none.
+    // A redo of a delete or a count says the claim by the row the task is
+    // on now; an undo of them, and a move either way, says none.
     (
         "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
         "jJu",
@@ -737,12 +737,12 @@ const COUNTED: &[Counted] = &[
     (
         "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
         "jJu<C-r>",
-        "redid: 2 moved to 3; 3 is claimed by agent2",
+        "redid: 2 moved to 3",
     ),
     (
         "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
         "jKu<C-r>",
-        "redid: 2 moved to 1; 1 is claimed by agent2",
+        "redid: 2 moved to 1",
     ),
     (
         "A\nG started:2026-09-29T0700Z owner:agent2\nC\n",
