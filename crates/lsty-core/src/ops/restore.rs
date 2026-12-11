@@ -2,7 +2,7 @@
 
 use super::{
     env::Env,
-    lifecycle::{ClaimOpts, reopen_steps},
+    lifecycle::{ClaimOpts, finds, reopen_steps},
     refs::Target,
     reopen::{claimed, unfinished},
     result::Outcome,
@@ -122,8 +122,15 @@ fn move_back(
         (" reopened as ", "")
     };
     tx.did(tx.name(id).then(how).and(at.clone()).then(tail).then(back));
-    if still && let Some(steps) = reopen_steps(&env.actor, at, &line) {
-        tx.note(Msg::still_done(steps));
+    if still {
+        let mut at = at;
+        // An agent names it by id: one shared before the write is after it.
+        if !env.actor.is_human() {
+            at.id = at.id.filter(finds(tx, id));
+        }
+        if let Some(steps) = reopen_steps(&env.actor, at, &line) {
+            tx.note(Msg::still_done(steps));
+        }
     }
     Ok(())
 }
