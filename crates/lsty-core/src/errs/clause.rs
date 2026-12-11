@@ -524,6 +524,9 @@ pub enum Screen {
     Closed(Shown),
     /// The archived task has no id for a `dep:`.
     NoId(Shown),
+    /// The archived task's id, not one lsty may write, finds no task for
+    /// a `dep:`.
+    IdFindsNone(Shown),
     /// Reopening would leave the tasks named empty; `true` when the press
     /// covers no other task.
     Emptied(Vec<Shown>, bool),

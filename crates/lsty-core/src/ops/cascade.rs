@@ -227,11 +227,12 @@ impl Tx {
         Some((line, stopped))
     }
 
-    /// A text edit says the line it wrote: says the line `stopped` leaves
-    /// of `line`, for the task `name`, in its place.
-    fn restate(&mut self, name: &Name, line: &Line, stopped: &Line) {
+    /// A text edit says the line it wrote: says `now`, the line a claim
+    /// stopped or a `dep:` followed or cut leaves of `line`, for the task
+    /// `name`, in its place.
+    fn restate(&mut self, name: &Name, line: &Line, now: &Line) {
         let echo = name.clone().of(Of::Line(line.raw().to_vec()));
-        let fixed = name.clone().of(Of::Line(stopped.raw().to_vec()));
+        let fixed = name.clone().of(Of::Line(now.raw().to_vec()));
         for m in self.messages.iter_mut().filter(|m| **m == echo) {
             *m = fixed.clone();
         }
@@ -271,6 +272,7 @@ impl Tx {
             }
             next = cut;
         }
+        self.restate(&self.row_name(at), &line, &next);
         let row = self.file_mut(at.source).rows_mut().get_mut(at.index)?;
         row.raw = next.shared();
         row.path = row.path.max(Path::Action);
@@ -279,15 +281,26 @@ impl Tx {
     }
 
     /// `line` with each `dep:` of an id `lsty id` replaced pointing at the
-    /// new id.
+    /// new id, or dropped where the line names that id already, as `lsty
+    /// dep` adds no `dep:` a line has (`with_dep`). One that holds the text
+    /// off a stamp can't be dropped: it points at the new id too.
     fn follow(&self, line: &Line) -> Option<Line> {
+        let tokens = line.tokens().enumerate();
+        let deps: Vec<_> = tokens.filter(|(_, t)| t.is_tag(b"dep")).collect();
         let mut next = line.clone();
-        for (i, tok) in line.tokens().enumerate() {
-            let now =
-                self.renamed.get(tok.value).filter(|_| tok.is_tag(b"dep"));
-            if let Some(now) = now {
-                next = next.replace_token(i, &[DEP, now].concat())?;
-            }
+        for (k, (i, tok)) in deps.iter().enumerate().rev() {
+            let Some(now) = self.renamed.get(tok.value) else {
+                continue;
+            };
+            let named = deps.iter().any(|(_, t)| t.value == now.as_slice());
+            let before = deps.get(..k).unwrap_or_default();
+            let to = |(_, t): &(_, TokenView<'_>)| self.renamed.get(t.value);
+            let twice = named || before.iter().any(|d| to(d) == Some(now));
+            next = if twice && let Ok(dropped) = next.remove_token(*i) {
+                dropped
+            } else {
+                next.replace_token(*i, &[DEP, now].concat())?
+            };
         }
         Some(next)
     }

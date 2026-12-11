@@ -352,6 +352,8 @@ pub(super) enum Of {
     Dependents,
     /// `relinked N`, a note a redo says again.
     Relinked,
+    /// `N now waits for id:X`: a `dep:` followed a renewed id.
+    Followed,
 }
 
 /// What a clause is, past the task it starts with.
@@ -752,8 +754,10 @@ fn read(c: &C, selected: bool, out: &mut Vec<Clause>) {
         | C::NoTask(_)
         | C::Fail(_)
         | C::Logged(_)
-        | C::Command(_)
-        | C::Followed(..) => (None, Kind::Told),
+        | C::Command(_) => (None, Kind::Told),
+        C::Followed(names, _) => {
+            (None, Kind::Names(Of::Followed, Name::list(names)))
+        }
     };
     out.push(Clause::new(name, kind));
 }
@@ -783,9 +787,10 @@ fn moved(
 /// into the twin of the last clause of `out` instead.
 fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
     Some(match screen {
-        Screen::Archived(at) | Screen::Closed(at) | Screen::NoId(at) => {
-            Kind::Closed(at.clone())
-        }
+        Screen::Archived(at)
+        | Screen::Closed(at)
+        | Screen::NoId(at)
+        | Screen::IdFindsNone(at) => Kind::Closed(at.clone()),
         Screen::NewId(_) | Screen::Hidden(_) => {
             let Some(Kind::Twins(twins)) = last(out) else {
                 panic!("{screen:?} after {:?}", out.last());
@@ -853,6 +858,7 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         O::Untagged(t) => tag(word(t), false, false),
         O::HasNo(t) => tag(word(t), false, true),
         O::IsId(id, kept) => tag(Tagged::Id(id.clone()), true, *kept),
+        O::IsNowId(id, _) => tag(Tagged::Id(id.clone()), true, false),
         O::AlreadyHasId(id) => tag(Tagged::Id(id.clone()), true, true),
         O::Reopened(at, back) => {
             note = back.as_ref().map(Kind::back);
@@ -877,8 +883,7 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         | O::StartsOn(_)
         | O::WasBlockedBy(_)
         | O::HasNoTerm(_)
-        | O::AlreadyIn(_)
-        | O::IsNowId(..) => Kind::Told,
+        | O::AlreadyIn(_) => Kind::Told,
         O::NextAdded(..) => Kind::Unkept,
         O::WouldCloseCycle(id) => Kind::Closes(id.clone()),
         O::Claim(how, holder, yours, since) => {

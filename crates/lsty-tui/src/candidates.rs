@@ -36,7 +36,7 @@ const MORE_KEYS: [&str; 3] = ["started:", "ended:", "owner:"];
 struct Open {
     id: TaskId,
     nr: Nr,
-    /// The id the line has.
+    /// The id that finds the task.
     given: Option<String>,
     text: String,
     lower: String,
@@ -118,7 +118,7 @@ fn open_task(snap: &Snapshot, task: &Task, line: &Line, today: Today) -> Open {
     Open {
         id: task.task_id(),
         nr: task.nr(),
-        given: snap.id_of(task).map(errs::lossy),
+        given: snap.found_id(task).map(errs::lossy),
         lower: lower(&text),
         tail: tail_of(task, line, &text, today),
         text,

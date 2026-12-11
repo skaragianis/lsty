@@ -12,7 +12,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Msg, Of, Refusal, Result, Source, lossy},
+    errs::{Code, Error, Msg, Name, Of, Refusal, Result, Source, lossy},
     list::{Task, TaskId},
     todotxt::{Id, Line, Stamp, anchored},
 };
@@ -100,18 +100,37 @@ fn give_id(
     // line draws its new id from the old one, which a retry of a write
     // stopped between the files draws again wherever the line has moved;
     // any other line draws as one without an id does.
-    let found = tx.snapshot().tasks_with_id(&have).next();
-    if found.is_none_or(|t| t.task_id() != task) {
-        let id = chosen_or_drawn(tx, env, chosen, taken)?;
-        let said = renew_id(tx, task, &have, &id)?;
+    let id = if leads(tx, task, &have) {
+        chosen_or(env, chosen, || taken.draw_seeded(tx.snapshot(), &have))?
+    } else {
+        chosen_or_drawn(tx, env, chosen, taken)?
+    };
+    replace_id(tx, task, &have, &id)
+}
+
+/// Whether `task` is the first line of the id `have`, the one a `dep:`
+/// finds.
+fn leads(tx: &Tx, task: TaskId, have: &[u8]) -> bool {
+    let first = tx.snapshot().tasks_with_id(have).next();
+    first.is_some_and(|t| t.task_id() == task)
+}
+
+/// Puts `id` in place of `have`, the id of `task`, one that does not find
+/// it, and says so; each `dep:` that found the task follows it.
+fn replace_id(
+    tx: &mut Tx,
+    task: TaskId,
+    have: &[u8],
+    id: &NewId,
+) -> Result<()> {
+    if !leads(tx, task, have) {
+        let said = renew_id(tx, task, have, id)?;
         tx.say(said);
         return Ok(());
     }
-    let draw = || taken.draw_seeded(tx.snapshot(), &have);
-    let id = chosen_or(env, chosen, draw)?;
     followers_first(tx, task)?;
-    let said = renew_id(tx, task, &have, &id)?;
-    tx.say_renamed(&have, id.id(), said);
+    let said = renew_id(tx, task, have, id)?;
+    tx.say_renamed(have, id.id(), said);
     Ok(())
 }
 
@@ -135,16 +154,19 @@ fn followers_first(tx: &mut Tx, task: TaskId) -> Result<()> {
 }
 
 /// Puts `id` in place of `was`, the id of the task, one that does not
-/// find it, and gives what to say.
+/// find it, and gives what to say: of the line, named without its id, as a
+/// message about the id names it.
 fn renew_id(tx: &mut Tx, task: TaskId, was: &[u8], id: &NewId) -> Result<Msg> {
     let line = tx.current(task).ok_or_else(gone)?;
     let at = first_of_key(&line, b"id").ok_or_else(gone)?;
     let token = format!("id:{}", id.id());
     let new = line.replace_token(at, token.as_bytes()).ok_or_else(gone)?;
     tx.set(task, new.raw(), Path::Action);
-    Ok(tx
-        .name(task)
-        .of(Of::IsNowId(id.id().to_string(), lossy(was))))
+    let line = Name {
+        id: None,
+        ..tx.name(task)
+    };
+    Ok(line.of(Of::IsNowId(id.id().to_string(), lossy(was))))
 }
 
 /// An id for a task that has none, and who worded it.
@@ -186,8 +208,9 @@ fn chosen_or(
     })
 }
 
-/// Appends `id:ID` to the task and says so: one that has an id is refused
-/// by the rules, since only `lsty id` puts one in place of another. A
+/// Appends `id:ID` to the task and says so; puts it in place of an id
+/// that does not find the task, as `lsty id` does. One that has an id
+/// that finds it is refused by the rules: a task has one id. A
 /// drawn id that leaves the text starting like a stamp puts today's
 /// creation date in front; a chosen one is refused there, as a tag is.
 pub(super) fn put_id(
@@ -196,6 +219,12 @@ pub(super) fn put_id(
     task: TaskId,
     id: &NewId,
 ) -> Result<()> {
+    let found = tx.task(task).ok_or_else(gone)?;
+    if tx.snapshot().found_id(found).is_none()
+        && let Some(have) = tx.id_bytes(task)
+    {
+        return replace_id(tx, task, &have, id);
+    }
     let line = tx.current(task).ok_or_else(gone)?;
     let line = match id {
         NewId::Chosen(id) => {

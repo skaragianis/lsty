@@ -184,6 +184,27 @@ impl Snapshot {
         !task.found() && self.id_of(task).is_some_and(Id::is_valid)
     }
 
+    /// The `ambiguous` error of the id of `task` when other lines share it
+    /// (see `twinned`), its hint giving `task` a new id.
+    pub fn twins_error(&self, task: &Task) -> Option<Error> {
+        let id = self.id_of(task).filter(|_| self.twinned(task))?;
+        let others = self.tasks_with_id(id).filter(|t| *t != task);
+        let mut refs = vec![self.ref_of(task)];
+        let mut also = Vec::new();
+        for t in others {
+            refs.push(self.ref_of(t));
+            also.push(self.name(t, t.handle()));
+        }
+        let text = lossy(id);
+        let said = Clause::Twins(text.clone(), refs.len(), also);
+        Some(twin_error(
+            self,
+            Error::new(Code::Ambiguous, said),
+            text,
+            refs,
+        ))
+    }
+
     /// The `id:` of `task` when typing it finds that very task: lsty may
     /// write it, and no other line shares it (see `finds`).
     pub fn found_id(&self, task: &Task) -> Option<&[u8]> {

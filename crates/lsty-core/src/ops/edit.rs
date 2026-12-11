@@ -138,7 +138,7 @@ pub fn edit(
             mode: ClaimMode::Guarded,
             opts,
         };
-        tx.guarded(guard, id, |tx| edit_task(tx, env, id, text))
+        tx.guarded(guard, id, |tx| edit_task(tx, env, id, text.clone()))
     })
 }
 
