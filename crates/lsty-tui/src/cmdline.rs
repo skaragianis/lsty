@@ -276,7 +276,8 @@ impl Model {
 
     /// The rows a range names: the selection, or the last one as `gv`
     /// would bring it back. `None` after saying why there are none: the
-    /// list changed under either, which closes the line, or `gv` is dim.
+    /// list changed under the selection, or `gv` is dim, which says why
+    /// over the line.
     fn range_rows(&mut self) -> Option<(usize, usize)> {
         if self.lost != Lost::None {
             self.close_input();
@@ -287,9 +288,7 @@ impl Model {
             return Some(rows);
         }
         if self.refused(Action::ReselectVisual, 1) {
-            if self.message.text() == Some(ops::LIST_CHANGED) {
-                self.close_input();
-            }
+            self.message.tone = messages::Tone::Alert;
             return None;
         }
         let (a, c) = self.last_visual_rows()?;

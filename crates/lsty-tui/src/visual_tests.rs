@@ -963,7 +963,8 @@ fn a_range_after_an_outside_edit_says_the_list_changed() {
         assert_eq!(todo_of(dir.path()), text, "{open} {text:?}");
         assert_eq!(model.message.text(), Some(LIST_CHANGED), "{text:?}");
         assert_eq!(model.message.tone, messages::Tone::Alert, "{text:?}");
-        assert!(model.line.is_none(), "{text:?}: the line closes");
+        let kept = range == ":'<,'>";
+        assert_eq!(model.line.is_some(), kept, "{text:?}: the line kept");
         assert_eq!(model.visual, None);
     }
 }
