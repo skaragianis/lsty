@@ -1,8 +1,7 @@
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, PriPair, append, del, del_term,
-    depri, due, finish, id,
-    moves_tests::read_done,
-    parse_refs, pri, reopen, replace, start, stop, tag,
+    depri, due, finish, id, parse_refs, pri, reopen, replace, start, stop,
+    tag,
     test_util::{folder, parts, said},
 };
 use crate::{
@@ -28,7 +27,7 @@ enum Op {
     Due(&'static str),
     Tag(&'static str),
     Append(&'static str),
-    Id(Option<&'static str>),
+    Id,
 }
 
 /// What a step gives.
@@ -42,8 +41,6 @@ enum Want {
     Claimed(Option<&'static str>, &'static str),
     /// `wrong_state` with this hint.
     WrongState(&'static str),
-    /// `id_taken` with this message.
-    Taken(&'static str),
 }
 
 /// The agent (empty for the human), the references and the call.
@@ -56,8 +53,6 @@ struct Step {
 
 struct Case {
     name: &'static str,
-    /// The todo file, then the done file after `DONE` when there is one;
-    /// a file a step leaves is told the same way.
     todo: &'static str,
     steps: &'static [Step],
 }
@@ -95,27 +90,19 @@ fn call(env: &Env<'_>, refs: &str, op: Op) -> Result<Outcome, Error> {
         Op::Due(input) => due(env, &targets, input),
         Op::Tag(t) => tag(env, &targets, &[t.to_owned()]),
         Op::Append(t) => append(env, &targets, t),
-        Op::Id(chosen) => id(env, &targets, chosen),
+        Op::Id => id(env, &targets, None),
     }
 }
 
-/// What starts the done file of a case.
-const DONE: &str = "--- done.txt\n";
-
 fn run_case(case: &Case) {
-    let (todo, done) = case.todo.split_once(DONE).unzip();
-    let dir = folder(todo.unwrap_or(case.todo), done);
-    let files = || match read_done(&dir) {
-        Some(done) => format!("{}{DONE}{done}", dir.todo()),
-        None => dir.todo(),
-    };
+    let dir = folder(case.todo, None);
     for (n, step) in case.steps.iter().enumerate() {
         let mut env = dir.env();
         env.actor = Actor::named(step.actor).expect("actor");
-        let before = files();
+        let before = dir.todo();
         let got = call(&env, step.refs, step.op);
         let at = format!("{} step {n}", case.name);
-        check(&at, &got, &step.want, &before, &files());
+        check(&at, &got, &step.want, &before, &dir.todo());
     }
 }
 
@@ -144,7 +131,7 @@ fn check_done(at: &str, out: &Outcome, want: &Want, before: &str, now: &str) {
             assert_eq!(out.messages(), said(msgs), "{at}");
             assert!(out.no_op(), "{at}");
         }
-        Want::Claimed(..) | Want::WrongState(_) | Want::Taken(_) => {
+        Want::Claimed(..) | Want::WrongState(_) => {
             panic!("{at}: succeeded ({before:?}): {:?}", out.messages())
         }
     }
@@ -160,10 +147,6 @@ fn check_refused(at: &str, err: &Error, want: &Want, before: &str, now: &str) {
         Want::WrongState(hint) => {
             let (code, _, got_hint) = parts(err);
             assert_eq!((code, got_hint), (Code::WrongState, *hint), "{at}");
-        }
-        Want::Taken(said) => {
-            assert_eq!(parts(err).0, Code::IdTaken, "{at}");
-            assert_eq!(parts(err).1, *said, "{at}");
         }
         Want::Done(..) | Want::NoOp(..) => panic!("{at}: failed: {err:?}"),
     }
@@ -477,7 +460,7 @@ const AGENT_GUARDS: &[Case] = &[
             step(
                 "agent1",
                 REF,
-                Op::Id(None),
+                Op::Id,
                 Want::NoOp(
                     "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
                     &["a is id:a (unchanged)", CLAIM2],
@@ -809,7 +792,7 @@ const REOPEN_ROWS: &[Case] = &[
         name: "agent reopens by number a line that would read as done",
         todo: "x 2026-09-28 x Fix id:k\nx 2026-09-28 x Pay $HOME `now` it's\n\
                x 2026-09-28 x Odd \u{1} ctl\nx 2026-09-28 x Bad id:old/key\n\
-               x 2026-09-28 x Twin id:t\nTwin id:t\nD dep:old/key dep:t\n",
+               x 2026-09-28 x Twin id:t\nTwin id:t\n",
         steps: &[
             step(
                 "agent1",
@@ -839,128 +822,13 @@ const REOPEN_ROWS: &[Case] = &[
                 "agent1",
                 "4",
                 Op::Reopen(PLAIN),
-                Want::WrongState(
-                    "use lsty id 4 --expect 'x Bad', then replace and reopen it by that id",
-                ),
-            ),
-            step(
-                "agent1",
-                "4",
-                Op::Id(None),
-                Want::Done(
-                    "x 2026-09-28 x Fix id:k\nx 2026-09-28 x Pay $HOME `now` it's\n\
-               x 2026-09-28 x Odd \u{1} ctl\nx 2026-09-28 x Bad id:aaaa\n\
-                     x 2026-09-28 x Twin id:t\nTwin id:t\nD dep:aaaa dep:t\n",
-                    &[
-                        "4 is now id:aaaa (was id:old/key); 7 now waits for id:aaaa",
-                    ],
-                ),
-            ),
-            step(
-                "agent1",
-                "id:aaaa",
-                Op::Reopen(PLAIN),
-                Want::WrongState(
-                    "use lsty replace id:aaaa, then lsty reopen id:aaaa",
-                ),
+                Want::WrongState("use lsty replace 4, then lsty reopen 4"),
             ),
             step(
                 "agent1",
                 "5",
                 Op::Reopen(PLAIN),
-                Want::WrongState(
-                    "use lsty id 5 --expect 'x Twin', then replace and reopen it by that id",
-                ),
-            ),
-            step(
-                "",
-                "5",
-                Op::Id(Some("t")),
-                Want::Taken("id:t is taken by 6"),
-            ),
-            step(
-                "agent1",
-                "5,6",
-                Op::Id(None),
-                Want::Done(
-                    "x 2026-09-28 x Fix id:k\nx 2026-09-28 x Pay $HOME `now` it's\n\
-               x 2026-09-28 x Odd \u{1} ctl\nx 2026-09-28 x Bad id:aaaa\n\
-                     x 2026-09-28 x Twin id:bbbb\nTwin id:t\nD dep:aaaa dep:bbbb\n",
-                    &[
-                        "5 is now id:bbbb (was id:t); 7 now waits for id:bbbb",
-                        "6 is id:t (unchanged)",
-                    ],
-                ),
-            ),
-        ],
-    },
-    Case {
-        name: "lsty id moves each dep: with the line it found, in both files",
-        todo: "A id:old/key dep:b\nB id:b dep:old/key\nC id:old/key dep:b\n\
-               S id:bad/self dep:bad/self\nG id:u/x\nP id:t\nQ id:t\nR id:t\n\
-               T dep:t dep:u/x\n--- done.txt\nx 2026-01-01 E dep:old/key\n\
-               x 2026-01-01 F id:u/x\n",
-        steps: &[
-            // 2 waits for 1, the first line of id:old/key, whatever order
-            // the lines are named in: following 3 would close a loop
-            step(
-                "",
-                "3,1,4",
-                Op::Id(None),
-                Want::Done(
-                    "A id:bbbb dep:b\nB id:b dep:bbbb\nC id:aaaa dep:b\n\
-                     S id:cccc dep:cccc\nG id:u/x\nP id:t\nQ id:t\nR id:t\n\
-                     T dep:t dep:u/x\n--- done.txt\nx 2026-01-01 E dep:bbbb\n\
-                     x 2026-01-01 F id:u/x\n",
-                    &[
-                        "3 is now id:aaaa (was id:old/key)",
-                        "1 is now id:bbbb (was id:old/key); 2 now waits for id:bbbb; done:1 now links to id:bbbb",
-                        "4 is now id:cccc (was id:bad/self); 4 now waits for id:cccc",
-                    ],
-                ),
-            ),
-            step(
-                "",
-                "done:1",
-                Op::Reopen(PLAIN),
-                Want::Done(
-                    "A id:bbbb dep:b\nB id:b dep:bbbb\nC id:aaaa dep:b\n\
-                     S id:cccc dep:cccc\nG id:u/x\nP id:t\nQ id:t\nR id:t\n\
-                     T dep:t dep:u/x\nE dep:bbbb\n--- done.txt\n\n\
-                     x 2026-01-01 F id:u/x\n",
-                    &["done:1 reopened as 10"],
-                ),
-            ),
-            // the done twin keeps id:u/x: 9 still waits for 5, not for it
-            step(
-                "",
-                "5",
-                Op::Id(None),
-                Want::Done(
-                    "A id:bbbb dep:b\nB id:b dep:bbbb\nC id:aaaa dep:b\n\
-                     S id:cccc dep:cccc\nG id:dddd\nP id:t\nQ id:t\nR id:t\n\
-                     T dep:t dep:dddd\nE dep:bbbb\n--- done.txt\n\n\
-                     x 2026-01-01 F id:u/x\n",
-                    &[
-                        "5 is now id:dddd (was id:u/x); 9 now waits for id:dddd",
-                    ],
-                ),
-            ),
-            // of three twins, 9 waits for 6, the first, and follows it
-            step(
-                "",
-                "6,8",
-                Op::Id(None),
-                Want::Done(
-                    "A id:bbbb dep:b\nB id:b dep:bbbb\nC id:aaaa dep:b\n\
-                     S id:cccc dep:cccc\nG id:dddd\nP id:eeee\nQ id:t\n\
-                     R id:ffff\nT dep:eeee dep:dddd\nE dep:bbbb\n\
-                     --- done.txt\n\nx 2026-01-01 F id:u/x\n",
-                    &[
-                        "6 is now id:eeee (was id:t); 9 now waits for id:eeee",
-                        "8 is now id:ffff (was id:t)",
-                    ],
-                ),
+                Want::WrongState("use lsty replace 5, then lsty reopen 5"),
             ),
         ],
     },

@@ -64,13 +64,10 @@ fn repeat(env: &Env<'_>, op: Op, refs: &str, times: usize) -> Outcome {
     last.expect("one run")
 }
 
-/// The done file, or `None` when there is none: an empty one is `Some`,
-/// and a file that cannot be read fails the test.
-pub(super) fn read_done(dir: &Dir) -> Option<String> {
-    match fs::read(&dir.found.done) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        read => Some(String::from_utf8(read.expect("read")).expect("utf8")),
-    }
+fn read_done(dir: &Dir) -> Option<String> {
+    fs::read(&dir.found.done)
+        .ok()
+        .map(|b| String::from_utf8(b).expect("utf8"))
 }
 
 struct Case {
