@@ -10,6 +10,7 @@ use lsty_core::{
     errs::Source,
     keys::{Action, Category, Matcher, Mode},
     list::{Snapshot, State, Task},
+    ops::LIST_CHANGED,
 };
 
 use crate::{
@@ -462,10 +463,10 @@ fn reselect_visual(m: &Model) -> Answer {
     if m.last_visual.is_none() {
         return Answer::Refused(Refusal::Says(messages::NO_LAST_VISUAL));
     }
-    lit_if(
-        m.last_visual_rows().is_some(),
-        Refusal::Says(messages::VISUAL_NOT_SHOWN),
-    )
+    if m.last_visual_ends().is_none() {
+        return Answer::Refused(Refusal::Says(messages::VISUAL_NOT_SHOWN));
+    }
+    lit_if(m.last_visual_rows().is_some(), Refusal::Says(LIST_CHANGED))
 }
 
 /// Whether the command line holds a recalled range with a command after it,

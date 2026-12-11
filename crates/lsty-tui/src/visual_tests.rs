@@ -948,6 +948,8 @@ fn a_range_after_an_outside_edit_says_the_list_changed() {
         ("jvjj<Esc>:", "'<,'>", "A\nB more\nC\nD\nE\n"),
         ("jvjj<Esc>:", "'<,'>", "A\nB\nC more\nD\nE\n"),
         ("jvjj<Esc>:", "'<,'>", "A\nB\nC\nD more\nE\n"),
+        // A line put between the last selection's tasks before `:`.
+        ("jvj<Esc>", ":'<,'>", "A\nB\nX\nC\nD\nE\n"),
     ];
     for (open, range, text) in rows {
         let dir = workdir(LIST);

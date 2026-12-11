@@ -995,6 +995,18 @@ fn a_key_before_the_refilter_acts_on_the_rows_as_drawn() {
         ("jjjjv", "gg", "x", "Alpha Free Delta"),
         ("vjjj", "", "T", "Alpha Free Charlie"),
         ("2", "", "dd", ""),
+        // Free shows between the selected Bravo and Charlie: a selection,
+        // a line or `gv` after it never takes Free.
+        ("<C-w>3x|<C-w>1|vj", "", "x", ""),
+        ("<C-w>3x|<C-w>1|vj", ":", "del<CR>", ""),
+        (
+            "<C-w>3x|<C-w>1|vj<Esc>",
+            ":'<lt>,'>del<CR>",
+            "",
+            "Bravo Charlie",
+        ),
+        ("<C-w>3x|<C-w>1|vj<Esc>", "", ":'<lt>,'>del<CR>", ""),
+        ("<C-w>3x|<C-w>1|vj<Esc>", "", "gvd", ""),
     ] {
         let (dir, _model) = across_a_refilter(to, gap, then);
         let file = todo_of(dir.path());
