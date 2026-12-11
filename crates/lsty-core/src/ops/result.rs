@@ -10,7 +10,7 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Id, Msg, Name, Nr, Place, Source},
+    errs::{Id, Msg, Name, NoteKind, Nr, Part, Place, Source},
     list::{Snapshot, Task, TaskId},
 };
 
@@ -153,15 +153,8 @@ impl Outcome {
         leave(&mut self.tasks);
         let said: Vec<usize> =
             passed.iter().filter_map(|p| p.message_at).collect();
-        for at in self.reports.iter_mut().chain(&mut self.heads) {
-            *at -= said.partition_point(|m| m < at);
-        }
-        let mut said = said.into_iter().peekable();
-        let mut at = 0;
-        self.messages.retain(|_| {
-            at += 1;
-            said.next_if_eq(&(at - 1)).is_none()
-        });
+        let at = self.reports.iter_mut().chain(&mut self.heads);
+        unsay(&mut self.messages, &said, at);
         passed.iter().map(|p| p.why).collect()
     }
 
@@ -255,6 +248,16 @@ impl Sealed {
         }
         tx.place_names(&mut messages, &after);
         tx.place_names(&mut notes, &after);
+        if !env.actor.is_human() {
+            let lost: Vec<usize> = (0..messages.len())
+                .filter(|&at| by_line(&messages[at]))
+                .collect();
+            notes.retain(|note| !by_line(note));
+            let passes =
+                tx.passes.iter_mut().filter_map(|p| p.message_at.as_mut());
+            let at = tx.reports.iter_mut().chain(&mut tx.heads).chain(passes);
+            unsay(&mut messages, &lost, at);
+        }
         // A write that only took blank lines away has nothing to undo.
         let undo = (env.record_undo && !no_op)
             .then(|| tx.undo(action, written, (&todo, &done), &after))
@@ -394,6 +397,32 @@ impl Tx {
             files,
         }
     }
+}
+
+/// Takes the messages at `said`, in ascending order, out of `messages`,
+/// and moves each index of `at` back past those it pointed after.
+fn unsay<'a>(
+    messages: &mut Vec<Msg>,
+    said: &[usize],
+    at: impl IntoIterator<Item = &'a mut usize>,
+) {
+    for at in at {
+        *at -= said.partition_point(|m| m < at);
+    }
+    let mut said = said.iter().peekable();
+    let mut at = 0;
+    messages.retain(|_| {
+        at += 1;
+        said.next_if_eq(&&(at - 1)).is_none()
+    });
+}
+
+/// Whether `msg` gives the steps out of a still done line by its line, as
+/// it does once the write left its id on another line too: an agent, who
+/// names a task by id, cannot run them, and `lsty id` keeps that id.
+fn by_line(msg: &Msg) -> bool {
+    let lost = |part: &Part| matches!(part, Part::Name(n) if n.id.is_none());
+    msg.kind() == Some(NoteKind::StillDone) && msg.parts().iter().any(lost)
 }
 
 /// `ids` in file order, the todo file first.

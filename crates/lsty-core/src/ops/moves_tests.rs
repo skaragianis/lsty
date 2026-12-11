@@ -699,12 +699,12 @@ const RESTORE_ROWS: &[Case] = &[
         name: "two that would read as done and end on one id, by an agent",
         done: Some("x 2026-09-28 x Fix id:k\nx 2026-09-28 Other id:k\n"),
         agent: "agent1",
-        refs: "done:2,done:1",
-        want_todo: "Other id:k\nx 2026-09-28 x Fix id:k\n",
+        refs: "done:1,done:2",
+        want_todo: "x 2026-09-28 x Fix id:k\nOther id:k\n",
         want_done: Some("\n\n"),
         msgs: &[
-            "done:2 reopened as 1",
-            "done:1 is back as 2, still done",
+            "done:1 is back as 1, still done",
+            "done:2 reopened as 2",
             "id:k is on 2 lines of todo.txt",
         ],
         op: Op::Restore(false),
@@ -753,15 +753,17 @@ const RESTORE_ROWS: &[Case] = &[
     Case {
         name: "restore of a line that would read as done keeps the claim",
         done: Some(
-            "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
+            "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n\
+             x 2026-09-28 Old id:k\n",
         ),
         agent: "agent2",
-        refs: "id:k",
+        refs: "done:1",
         want_todo: "x 2026-09-28 x Fix started:2026-09-29T0800Z owner:agent1 id:k\n",
-        want_done: Some("\n"),
+        want_done: Some("\nx 2026-09-28 Old id:k\n"),
         msgs: &[
-            "k is back as 1, still done; back to agent1",
+            "done:1 is back as 1, still done; back to agent1",
             "use lsty replace id:k, then lsty reopen id:k",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
         ],
         op: Op::Restore(false),
         ..BASE
