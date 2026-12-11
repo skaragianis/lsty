@@ -8,7 +8,7 @@ use super::{
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{Error, Msg, Name, Result, lossy},
+    errs::{Error, Msg, Name, Result},
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, anchored},
 };
@@ -68,18 +68,19 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
     )
 }
 
-/// Refuses a task that waits for another open task, with `hint`.
+/// Refuses a task that waits for another open task, with `hint`, its
+/// blockers named `by_actor`.
 pub(super) fn refuse_blocked(
     tx: &Tx,
-    id: TaskId,
-    task: &Task,
+    (id, task): (TaskId, &Task),
     hint: impl Into<Msg>,
+    human: bool,
 ) -> Result<()> {
     if !task.blocked() {
         return Ok(());
     }
     let snap = tx.snapshot();
-    let said = blocked_said(snap, task, tx.name(id), &by_nr(snap));
+    let said = blocked_said(snap, task, tx.name(id), &by_actor(snap, human));
     let err = blocked_error(snap, task, said, &|b| snap.ref_of(b));
     Err(err.with_hint(hint))
 }
@@ -126,20 +127,21 @@ pub(super) fn blocked_said(
     said
 }
 
-/// A task of `snap` named by its number.
-pub(super) fn by_nr(snap: &Snapshot) -> impl Fn(&Task) -> Name {
-    |b| snap.name(b, b.nr().to_string())
-}
-
-/// A task of `snap` named by its `id:` for an agent, by its number for
-/// the `human` or when it has none.
+/// A task of `snap` named for an agent by the `id:` that finds it, when
+/// lsty takes that id; else, and for the `human`, by its number.
 pub(super) fn by_actor(
     snap: &Snapshot,
     human: bool,
 ) -> impl Fn(&Task) -> Name {
-    move |b| match snap.id_of(b) {
-        Some(i) if !human => snap.name(b, format!("id:{}", lossy(i))),
-        _ => by_nr(snap)(b),
+    move |b| {
+        let mut name = snap.name(b, String::new());
+        name.typed = match &name.id {
+            Some(id) if !human && snap.found_id(b).is_some() => {
+                ["id:", id.as_str()].concat()
+            }
+            _ => b.nr().to_string(),
+        };
+        name
     }
 }
 
@@ -150,15 +152,15 @@ pub(super) fn and_blockers(
     mut said: Msg,
     name: &impl Fn(&Task) -> Name,
 ) -> Msg {
-    for (i, b) in snap.blockers_of(task).enumerate() {
-        if i > 0 {
-            said = said.then(", ");
-        }
-        said = said
-            .and(name(b))
-            .then(" (")
-            .then(snap.line(b).text())
-            .then(")");
+    let mut blockers = snap.blockers_of(task).peekable();
+    while let Some(b) = blockers.next() {
+        let end: &[u8] = if blockers.peek().is_some() {
+            b"), "
+        } else {
+            b")"
+        };
+        let text = [b" (", &*snap.line(b).text(), end].concat();
+        said = said.and(name(b)).then(text);
     }
     said
 }
@@ -206,12 +208,12 @@ pub(super) fn refuse_unstarted(
 }
 
 /// Says which tasks `id` was blocked by, if it is blocked.
-pub(super) fn say_was_blocked(tx: &mut Tx, id: TaskId) {
+pub(super) fn say_was_blocked(tx: &mut Tx, id: TaskId, human: bool) {
     let Some(task) = tx.task(id).filter(|i| i.blocked()) else {
         return;
     };
     let snap = tx.snapshot();
-    let nrs = snap.blockers_of(task).map(by_nr(snap));
+    let nrs = snap.blockers_of(task).map(by_actor(snap, human));
     let said = tx.name(id).then(" was blocked by ").and_list(nrs);
     tx.note(said);
 }
