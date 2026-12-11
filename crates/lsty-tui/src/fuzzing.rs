@@ -954,8 +954,8 @@ impl Side {
 
     /// Whether the task of `claim` is one the key acted on: a task the key
     /// deleted by its row before the key; any other by its line, the one
-    /// its row stands on after the key, followed back across a move to a
-    /// line of the same bytes; for an undo or a redo, a row or a line it
+    /// its row stands on after the key, for a key that is no move (a move
+    /// says only that it moved); for an undo or a redo, a row or a line it
     /// wrote (`files`, before and after).
     fn claim_acted(
         &self,
@@ -980,13 +980,7 @@ impl Side {
         if press.history() {
             return wrote(at);
         }
-        let moves = matches!(
-            press.aim,
-            Some(Action::MoveTaskDown | Action::MoveTaskUp)
-        );
-        let line = line_at(files.1, at);
-        press.seen.contains(&at)
-            || moves && press.seen.iter().any(|&q| line_at(files.0, q) == line)
+        !press.moves() && press.seen.contains(&at)
     }
 
     /// Whether the list has the keys: no field or line open, no other

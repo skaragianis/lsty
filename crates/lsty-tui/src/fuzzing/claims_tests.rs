@@ -207,13 +207,15 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
         says(&side, (note, false), (&before, &after), (seen, None))
     };
     assert!(at(&[(0, 0)]) && !at(&[(0, 1)]) && !at(&[]));
-    // An undo or a redo acted on a task whose line it wrote.
-    let redo = |after: &str| {
+    // An undo or a redo acted on a task whose line it wrote; a move, on
+    // none whose claim it names.
+    let redo = |after: &str, key| {
         let files = (&files(CLAIM), &files(after));
         let note = claim(row(1), IS, false);
-        says(&side, (note, false), files, (&[], Some(Action::Redo)))
+        says(&side, (note, false), files, (&[(0, 0)], Some(key)))
     };
-    assert!(redo(&format!("{CLAIM} +p")) && !redo(CLAIM));
+    assert!(redo(&format!("{CLAIM} +p"), Action::Redo));
+    assert!(!redo(CLAIM, Action::Redo) && !redo(CLAIM, Action::MoveTaskUp));
     // a reopened task says whose claim it is back to, by the line after
     let open = "H started:2026-09-29T0700Z";
     let yours = Some(Back::YoursAgain);
