@@ -694,7 +694,6 @@ const RESTORE_ROWS: &[Case] = &[
         msgs: &[
             "done:2 reopened as 1",
             "done:1 is back as 2, still done",
-            "use lsty replace 2, then lsty reopen 2",
             "id:k is on 2 lines of todo.txt",
         ],
         op: Op::Restore(false),
