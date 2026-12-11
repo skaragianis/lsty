@@ -1,7 +1,7 @@
 size 140 10
 start
 keys a
-type ␣due:soon
+type ␣due:soon␣t:later
 keys <CR>
 frame a-frame
 file todo.txt a-file
@@ -12,7 +12,7 @@ show_detail = false
 Buy
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│  1   Buy                                                                                                                               ? │
+│  1   Buy t:later                                                                                                                       ? │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
@@ -20,6 +20,6 @@ Buy
 │                                                                                                                                          │
 │                                                                                                                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  due:soon is not a date; 1 Buy due:soon  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo            1|1  9.9.9
+ N  1 has due:soon, t:later, which are not dates; 1 Buy due:soon t:later  sort(manual)  n new  x done  t start  T wont           1|1  9.9.9
 -- a-file --
-Buy due:soon
+Buy due:soon t:later

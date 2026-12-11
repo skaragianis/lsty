@@ -79,10 +79,6 @@ pub enum Clause {
     DependentChanged(String),
     /// A dependent no row shows is gone: the id it waited for.
     DependentGone(String),
-    /// A typed `rec:` token that is not valid, kept as typed.
-    NotValid(Vec<u8>),
-    /// A typed date token that is not a date, kept as typed.
-    NotADate(Vec<u8>),
     /// A count.
     Count(Count),
     /// Nothing was ready: how many tasks were skipped, and why.
@@ -176,6 +172,11 @@ pub enum Of {
     AlreadyHas(Token),
     /// The tag (first) is now the other.
     Reset(Vec<u8>, Token),
+    /// It has typed date tokens that are not dates, kept as typed.
+    NotDates(Vec<Vec<u8>>),
+    /// It has typed tokens that are not valid, kept as typed: a `rec:`
+    /// among them.
+    NotValid(Vec<Vec<u8>>),
     /// It has the key of each of these tags more than once: the first one
     /// counts.
     FirstCounts(Vec<First>),

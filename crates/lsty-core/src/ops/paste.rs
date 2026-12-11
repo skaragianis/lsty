@@ -15,10 +15,10 @@ use super::{
     spawn::spawn,
     staged::Path,
     tx::Tx,
-    typed::soft_tags,
+    typed::{Warning, soft_tags},
 };
 use crate::{
-    errs::{Clause, Code, Count, Error, Msg, Refusal, Result, Source},
+    errs::{Code, Count, Error, Msg, Refusal, Result, Source},
     list::Snapshot,
     todotxt::{Line, one_line, trim},
 };
@@ -142,7 +142,6 @@ struct Pasting<'a> {
     moved: Vec<Moved<'a>>,
     /// The number of lines a foreign text was joined from, when several.
     joined: usize,
-    warns: Vec<Clause>,
 }
 
 fn stage(
@@ -162,26 +161,33 @@ fn stage(
         deps: Vec::new(),
         moved: Vec::new(),
         joined: 0,
-        warns: Vec::new(),
     };
     let mut typed = Vec::new();
     for line in lines {
-        let (raw, path) = p.prepare(tx, line)?;
+        let (raw, path, foreign) = match line {
+            PasteLine::Foreign(text) => {
+                let (raw, warning) = p.foreign(tx, text)?;
+                (raw, Path::Text, Some(warning))
+            }
+            PasteLine::Own { raw, relink } => {
+                let (raw, path) = p.own(tx, raw, relink)?;
+                (raw, path, None)
+            }
+        };
         let at = tx.insert(Source::Todo, p.after, raw.clone(), path);
         tx.push_primary(at);
-        if matches!(line, PasteLine::Foreign(_)) {
-            typed.push((at, raw));
+        if let Some(warning) = foreign {
+            typed.push((at, raw, warning));
         }
     }
     for dep in &p.deps {
         tx.check_dep_target(dep)?;
     }
     tx.say(p.summary(lines.len()));
-    for warning in p.warns {
-        tx.say(warning);
-    }
-    for (at, raw) in typed {
-        tx.say_repeats(&tx.row_name(at), &Line::parse([]), &raw);
+    for (at, raw, warning) in typed {
+        let name = tx.row_name(at);
+        tx.say_not_valid(&name, warning);
+        tx.say_repeats(&name, &Line::parse([]), &raw);
     }
     relink(tx, &p.moved);
     Ok(())
@@ -198,22 +204,6 @@ fn own_ids(lines: &[PasteLine]) -> impl Iterator<Item = Vec<u8>> {
 }
 
 impl<'a> Pasting<'a> {
-    /// The text a line goes in as, and the rules it passes.
-    fn prepare(
-        &mut self,
-        tx: &Tx,
-        line: &'a PasteLine,
-    ) -> Result<(Vec<u8>, Path)> {
-        match line {
-            PasteLine::Foreign(text) => {
-                let raw = self.foreign(text)?;
-                let raw = self.drawn(tx, raw)?;
-                Ok((raw, Path::Text))
-            }
-            PasteLine::Own { raw, relink } => self.own(tx, raw, relink),
-        }
-    }
-
     /// An own line goes in as a copy when the list holds it, and as a
     /// move when it does not.
     fn own(
@@ -228,7 +218,7 @@ impl<'a> Pasting<'a> {
         if copy {
             // A copy is lsty's own line: a text that is one stamp-like word
             // gets today's creation date in front and its id.
-            let copied = Line::parse(self.copied(&parsed, &parsed));
+            let copied = Line::parse(self.copied(&parsed, &parsed).0);
             let id = self.taken.draw(tx.snapshot(), self.env.ids)?;
             let today = self.env.clock.today_stamp();
             let line = with_drawn_id(&copied, &id, today);
@@ -249,31 +239,29 @@ impl<'a> Pasting<'a> {
     }
 
     /// The line of foreign text: joined into one line, with the priority
-    /// in capitals.
-    fn foreign(&mut self, text: &[u8]) -> Result<Vec<u8>> {
+    /// in capitals and a new id; and the warning about its values.
+    fn foreign(&mut self, tx: &Tx, text: &[u8]) -> Result<(Vec<u8>, Warning)> {
         let (text, lines) = join_foreign(text);
         if lines > 1 {
             self.joined = lines;
         }
         let text = capital_priority(text);
-        let raw = self.copied(&Line::parse(text), &Line::parse([]));
+        let (raw, warning) = self.copied(&Line::parse(text), &Line::parse([]));
         if !Line::parse(&raw).has_text() {
             return Err(invalid_text(
                 Refusal::EmptyTask.into(),
                 Msg::default(),
             ));
         }
-        Ok(raw)
+        Ok((self.drawn(tx, raw)?, warning))
     }
 
     /// A new open task made from `line`, with the dates of its tags
-    /// written out unless `held` has them already.
-    fn copied(&mut self, line: &Line, held: &Line) -> Vec<u8> {
+    /// written out unless `held` has them already, and the warning about
+    /// the values it could not.
+    fn copied(&self, line: &Line, held: &Line) -> (Vec<u8>, Warning) {
         let spawned = spawn(self.env, line);
-        let today = self.env.clock.today();
-        let (raw, warns) = soft_tags(spawned.raw(), held, today);
-        self.warns.extend(warns);
-        raw
+        soft_tags(spawned.raw(), held, self.env.clock.today())
     }
 
     fn summary(&self, n: usize) -> Count {

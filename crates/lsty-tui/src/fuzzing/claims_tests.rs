@@ -445,11 +445,6 @@ type Finish = (&'static [u8], usize, &'static [(usize, usize)], usize, bool);
 /// A clause names its own row, and says whether it changed it, found it
 /// already so, or left it (`changed since`), besides the rows it moves to.
 fn places_say_what_their_clause_does() {
-    let moved = C::Moved {
-        first: row(3),
-        second: Some(row(1)),
-        back: false,
-    };
     let rows = [
         (
             of(1, O::Pass(Pass::AlreadyDone, None)),
@@ -463,6 +458,8 @@ fn places_say_what_their_clause_does() {
             of(2, O::HasNo(b"owner:agent2".to_vec())),
             [(2, Said::Already, At::After)].to_vec(),
         ),
+        (of(2, O::NotDates(vec![b"due:soon".to_vec()])), Vec::new()),
+        (of(2, O::NotValid(vec![b"rec:x".to_vec()])), Vec::new()),
         (
             fixed(2, Fixed::IsArchived),
             [(2, Said::Already, At::After)].to_vec(),
@@ -472,7 +469,11 @@ fn places_say_what_their_clause_does() {
             [(2, Said::Changed, At::After)].to_vec(),
         ),
         (
-            moved,
+            C::Moved {
+                first: row(3),
+                second: Some(row(1)),
+                back: false,
+            },
             [
                 (1, Said::Changed, At::Placed),
                 (3, Said::Changed, At::Before),
