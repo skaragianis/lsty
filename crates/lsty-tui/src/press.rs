@@ -10,7 +10,6 @@ use lsty_core::{
     errs::Source,
     keys::{Action, Category, Matcher, Mode},
     list::{Snapshot, State, Task},
-    ops::LIST_CHANGED,
 };
 
 use crate::{
@@ -78,7 +77,8 @@ pub(crate) enum Refusal {
     Says(&'static str),
     /// `gD` on tasks that are all due today or done.
     DueToday,
-    /// `t` in the window after it stopped tasks whose lines changed since.
+    /// `t` in the window after it stopped tasks whose lines changed since,
+    /// or `gv` once a row stands between the last selection's tasks.
     Changed,
 }
 
@@ -466,7 +466,7 @@ fn reselect_visual(m: &Model) -> Answer {
     if m.last_visual_ends().is_none() {
         return Answer::Refused(Refusal::Says(messages::VISUAL_NOT_SHOWN));
     }
-    lit_if(m.last_visual_rows().is_some(), Refusal::Says(LIST_CHANGED))
+    lit_if(m.last_visual_rows().is_some(), Refusal::Changed)
 }
 
 /// Whether the command line holds a recalled range with a command after it,
