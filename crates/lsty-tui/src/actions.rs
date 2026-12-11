@@ -314,9 +314,10 @@ impl Model {
             m.clauses().iter().any(|c| {
                 matches!(
                     c,
-                    Clause::Of(_, Of::FirstCounts(_))
-                        | Clause::NotValid(_)
-                        | Clause::NotADate(_)
+                    Clause::Of(
+                        _,
+                        Of::FirstCounts(_) | Of::NotDates(_) | Of::NotValid(_)
+                    )
                 )
             })
         };

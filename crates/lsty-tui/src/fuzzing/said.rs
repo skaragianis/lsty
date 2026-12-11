@@ -725,8 +725,6 @@ fn read(c: &C, selected: bool, out: &mut Vec<Clause>) {
         C::Tail(hint) => return tail(hint, out, selected),
         C::Way(_, true) | C::Hint(_) => return,
         C::DependentChanged(_)
-        | C::NotValid(_)
-        | C::NotADate(_)
         | C::NothingReady(_)
         | C::Said(_)
         | C::Way(_, false)
@@ -822,6 +820,10 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         O::Tagged(t) | O::Reset(_, t) => tag(word(&t.text), true, false),
         O::AlreadyHas(t) => tag(word(&t.text), true, true),
         O::FirstCounts(f) => Kind::Echo(Echo::First(f.clone())),
+        // what the person typed and the write kept: nothing of the line
+        O::NotDates(_) | O::NotValid(_) => {
+            return out.push(Clause::new(None, Kind::Told));
+        }
         O::Untagged(t) => tag(word(t), false, false),
         O::HasNo(t) => tag(word(t), false, true),
         O::IsId(id, kept) => tag(Tagged::Id(id.clone()), true, *kept),

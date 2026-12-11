@@ -146,7 +146,7 @@ const ROWS: &[Row] = &[
         1,
         "Buy due:soon",
         "Buy due:soon\n",
-        Ok(&["due:soon is not a date"]),
+        Ok(&["1 has due:soon, which is not a date"]),
     ),
     (
         "bad t date",
@@ -154,7 +154,7 @@ const ROWS: &[Row] = &[
         1,
         "Buy t:later",
         "Buy t:later\n",
-        Ok(&["t:later is not a date"]),
+        Ok(&["1 has t:later, which is not a date"]),
     ),
     (
         "a bad date already there is left alone",
@@ -170,7 +170,7 @@ const ROWS: &[Row] = &[
         1,
         "Buy rec:often",
         "Buy rec:often\n",
-        Ok(&["rec:often is not valid"]),
+        Ok(&["1 has rec:often, which is not valid"]),
     ),
     (
         "second due",
@@ -376,7 +376,7 @@ fn an_edit_keeps_the_record_for_undo() {
 fn a_quoted_word_spelled_like_a_typed_tag_does_not_hold_it() {
     let (out, warns) = soft("x due:tomorrow", "`y due:tomorrow z`");
     assert_eq!(out, "x due:2026-09-30");
-    assert_eq!(warns, Vec::<String>::new());
+    assert_eq!(warns, None);
 }
 
 #[test]
@@ -397,18 +397,17 @@ fn day() -> crate::dates::Date {
     crate::dates::Date::new(2026, 9, 29).unwrap()
 }
 
-/// The text after the fuzzy dates are written out, and the warnings.
-fn soft(text: &str, old: &str) -> (String, Vec<String>) {
+/// The text after the fuzzy dates are written out, and the warning.
+fn soft(text: &str, old: &str) -> (String, Option<String>) {
     let old = crate::todotxt::Line::parse(old);
-    let (out, warns) = super::soft_tags(text.as_bytes(), &old, day());
-    let warns = warns
-        .iter()
-        .map(|w| {
-            let said = crate::errs::Msg::from(w.clone()).cli();
-            String::from_utf8_lossy(&said).into_owned()
-        })
-        .collect();
-    (String::from_utf8(out).unwrap(), warns)
+    let (out, warning) = super::soft_tags(text.as_bytes(), &old, day());
+    (String::from_utf8(out).unwrap(), warning.map(said))
+}
+
+/// What `of` says after the name of its task.
+fn said(of: Of) -> String {
+    let name = Name::new(String::new(), None, Source::Todo, None);
+    String::from_utf8(name.of(of).cli()).unwrap()
 }
 
 #[test]
@@ -417,32 +416,59 @@ fn typed_dates_are_written_out_and_bad_ones_are_kept_with_a_warning() {
         &'static str,
         &'static str,
         &'static str,
-        &'static [&'static str],
+        Option<&'static str>,
     );
-    let rows: [Row; 13] = [
-        ("x due:tomorrow", "x", "x due:2026-09-30", &[]),
-        ("x t:+3d y", "x", "x t:2026-10-02 y", &[]),
-        ("x due:zzz", "x", "x due:zzz", &["due:zzz is not a date"]),
+    let rows: [Row; 15] = [
+        ("x due:tomorrow", "x", "x due:2026-09-30", None),
+        ("x t:+3d y", "x", "x t:2026-10-02 y", None),
+        (
+            "x due:zzz",
+            "x",
+            "x due:zzz",
+            Some(" has due:zzz, which is not a date"),
+        ),
         (
             "due:tomorrow due:zzz x",
             "x",
             "due:2026-09-30 due:zzz x",
-            &["due:zzz is not a date"],
+            Some(" has due:zzz, which is not a date"),
         ),
-        ("x due:tomorrow", "x due:tomorrow", "x due:tomorrow", &[]),
-        ("x due:zzz", "x due:zzz", "x due:zzz", &[]),
-        ("x foo:tomorrow", "x", "x foo:tomorrow", &[]),
-        ("x t:zzz", "x", "x t:zzz", &["t:zzz is not a date"]),
-        ("x rec:zz", "x", "x rec:zz", &["rec:zz is not valid"]),
-        ("x rec:+1w", "x", "x rec:+1w", &[]),
-        ("x rec:1d", "x", "x rec:1d", &[]),
-        ("x pri:zzz", "x", "x pri:zzz", &[]),
-        ("x foo:zzz", "x", "x foo:zzz", &[]),
+        ("x due:tomorrow", "x due:tomorrow", "x due:tomorrow", None),
+        ("x due:zzz", "x due:zzz", "x due:zzz", None),
+        ("x foo:tomorrow", "x", "x foo:tomorrow", None),
+        (
+            "x t:zzz",
+            "x",
+            "x t:zzz",
+            Some(" has t:zzz, which is not a date"),
+        ),
+        (
+            "x rec:zz",
+            "x",
+            "x rec:zz",
+            Some(" has rec:zz, which is not valid"),
+        ),
+        (
+            "x due:zzz t:+1d t:yy",
+            "x",
+            "x due:zzz t:2026-09-30 t:yy",
+            Some(" has due:zzz, t:yy, which are not dates"),
+        ),
+        (
+            "x rec:zz due:zzz",
+            "x",
+            "x rec:zz due:zzz",
+            Some(" has rec:zz, due:zzz, which are not valid"),
+        ),
+        ("x rec:+1w", "x", "x rec:+1w", None),
+        ("x rec:1d", "x", "x rec:1d", None),
+        ("x pri:zzz", "x", "x pri:zzz", None),
+        ("x foo:zzz", "x", "x foo:zzz", None),
     ];
-    for (text, old, want, warns) in rows {
+    for (text, old, want, warning) in rows {
         let (out, got) = soft(text, old);
         assert_eq!(out, want, "{text}");
-        assert_eq!(got, warns, "{text}");
+        assert_eq!(got.as_deref(), warning, "{text}");
     }
 }
 
@@ -527,9 +553,7 @@ fn a_key_typed_twice_is_warned_about_once_for_the_first_value() {
     for &(typed, old, want) in REPEATS {
         let old = crate::todotxt::Line::parse(old);
         let got = crate::ops::rules::repeated_keys(&old, typed.as_bytes());
-        let name = Name::new(String::new(), None, Source::Todo, None);
-        let said = name.of(Of::FirstCounts(got.clone())).cli();
-        let got = (!got.is_empty()).then(|| String::from_utf8(said).unwrap());
+        let got = (!got.is_empty()).then(|| said(Of::FirstCounts(got)));
         assert_eq!(got.as_deref(), want, "{typed}");
     }
 }

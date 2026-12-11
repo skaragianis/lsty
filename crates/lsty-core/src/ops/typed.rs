@@ -20,13 +20,13 @@ use super::{
 };
 use crate::{
     dates::{self, Date},
-    errs::{Clause, Error, Fixed, Of, Piece, Result, Words, lossy},
+    errs::{Error, Fixed, Name, Of, Piece, Result, Words, lossy},
     list::{Snapshot, Task, TaskId},
     todotxt::{Kind, Line, Rec, TokenView, is_gap},
 };
 
-/// The warning that goes with each text the rules let through.
-type Warnings = Vec<Clause>;
+/// The warning that goes with a text the rules let through, of its task.
+pub(super) type Warning = Option<Of>;
 
 /// Writes `draft` over the line `target` names. Each grant gives its id to
 /// the task it names, in the same write.
@@ -71,7 +71,7 @@ fn stage_typed(
         return Err(empty_task(tx.snapshot(), task));
     }
     let typed = trim_end(draft);
-    let (text, warns) = soft_tags(typed, &old, env.clock.today());
+    let (text, warning) = soft_tags(typed, &old, env.clock.today());
     let text = without_claim(env, &old, &Line::parse(&text)).raw().to_vec();
     if !Line::parse(&text).has_text() {
         return Err(empty_task(tx.snapshot(), task));
@@ -82,9 +82,7 @@ fn stage_typed(
     }
     tx.set(id, &text, Path::Typed);
     tx.say(name.clone().of(Of::Line(text.clone())));
-    for warning in warns {
-        tx.say(warning);
-    }
+    tx.say_not_valid(&name, warning);
     tx.say_repeats(&name, &old, &text);
     Ok(())
 }
@@ -123,23 +121,23 @@ fn typed_tags<'a>(text: &'a Line, old: &Line) -> Vec<TokenView<'a>> {
 }
 
 /// `text` with the fuzzy dates of the tags typed in it written as ISO
-/// dates, and a warning for each typed value that is not valid. Tags
-/// that `old` already holds are left alone.
+/// dates, and one warning that names every typed value that is not valid.
+/// Tags that `old` already holds are left alone.
 pub(super) fn soft_tags(
     text: &[u8],
     old: &Line,
     today: Date,
-) -> (Vec<u8>, Warnings) {
+) -> (Vec<u8>, Warning) {
     let line = Line::parse(text);
     let mut out = Vec::with_capacity(text.len());
-    let mut warns = Vec::new();
+    let (mut bad, mut dates) = (Vec::new(), true);
     let mut last = 0;
     for tok in typed_tags(&line, old) {
-        let bad = if tok.is_tag(b"rec") {
+        let date = if tok.is_tag(b"rec") {
             if Rec::parse(tok.value).is_some() {
                 continue;
             }
-            Clause::NotValid
+            false
         } else if tok.is_tag(b"due") || tok.is_tag(b"t") {
             let value = lossy(tok.value);
             match dates::resolve(&value, today) {
@@ -153,15 +151,26 @@ pub(super) fn soft_tags(
                     continue;
                 }
                 Ok(_) => continue,
-                Err(_) => Clause::NotADate,
+                Err(_) => true,
             }
         } else {
             continue;
         };
-        warns.push(bad(tok.text.to_vec()));
+        dates &= date;
+        bad.push(tok.text.to_vec());
     }
     out.extend_from_slice(text.get(last..).unwrap_or_default());
-    (out, warns)
+    let of = if dates { Of::NotDates } else { Of::NotValid };
+    (out, (!bad.is_empty()).then(|| of(bad)))
+}
+
+impl Tx {
+    /// Says the warning of [`soft_tags`] of `name`, if there is one.
+    pub(super) fn say_not_valid(&mut self, name: &Name, warning: Warning) {
+        if let Some(of) = warning {
+            self.say(name.clone().of(of));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -179,8 +179,6 @@ fn said(clause: &Clause) -> W {
         Clause::DependentGone(id) => {
             w.t(format!("a dependent of {id} is gone"))
         }
-        Clause::NotValid(token) => w.t(token).t(" is not valid"),
-        Clause::NotADate(token) => w.t(token).t(" is not a date"),
         Clause::Count(count) => w.t(counting(count)),
         Clause::Logged(text) | Clause::Command(text) => w.t(text),
         Clause::Fail(fail) => w.t(fail::words(fail)),
@@ -247,6 +245,15 @@ fn of_task(w: W, of: &Of) -> W {
         Of::Tagged(tag) => w.t(" tagged ").t(&tag.text),
         Of::AlreadyHas(tag) => w.t(" already has ").t(&tag.text),
         Of::Reset(old, new) => w.t(" ").t(old).t(" is now ").t(&new.text),
+        Of::NotDates(bad) | Of::NotValid(bad) => {
+            let tail = match (of, bad.len()) {
+                (Of::NotDates(_), 1) => "is not a date",
+                (Of::NotDates(_), _) => "are not dates",
+                (_, 1) => "is not valid",
+                _ => "are not valid",
+            };
+            w.t(" has ").t(bad.join(&b", "[..])).t(", which ").t(tail)
+        }
         Of::FirstCounts(firsts) => first_counts(w, firsts),
         Of::IsId(id, unchanged) => w.t(format!(
             " is id:{id}{}",
@@ -983,8 +990,8 @@ mod tests {
     fn rows_4() -> Vec<(Msg, &'static str)> {
         vec![
             (
-                Clause::NotADate(b"due:x".to_vec()).into(),
-                "due:x is not a date",
+                of("1", Of::NotDates(vec![b"due:x".to_vec()])),
+                "1 has due:x, which is not a date",
             ),
             (
                 Count::Pasted(3, 1, 0).into(),
