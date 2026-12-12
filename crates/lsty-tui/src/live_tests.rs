@@ -453,6 +453,8 @@ fn an_outside_edit_follows_the_task_through_a_sorted_list() {
         ("(A) a\n", "", "(B) b"),
         ("(B) b\n", "", "(C) c"),
         ("(B) b", "x 2026-12-03 b", "(C) c"),
+        // The line below the gone one is hidden now: the next shown is z.
+        ("(C) c\n(A) a\n(B) b\n", "x 2026-12-03 c\n(A) a\n", "z"),
     ];
     for (from, to, under) in rows {
         let dir = workdir(list);

@@ -444,21 +444,21 @@ impl Model {
         if !moves.outside() {
             return moves.follow(at);
         }
-        let shown = self.row_index();
         let aim = |at: Place| {
             let (Went::To(j) | Went::Near(j)) = moves.went(at) else {
                 return None;
             };
-            let to = Place {
-                source: at.source,
-                nr: Nr::from_index(j)?,
-            };
-            shown(to).map(|_| to)
+            let nr = Nr::from_index(j)?;
+            Some(Place { nr, ..at })
         };
         if moves.went(at) == Went::Unknown {
             return None;
         }
-        aim(at).or_else(|| {
+        // One row is looked for by a pass; the rows near it, many, by an
+        // index built only then.
+        aim(at).filter(|&to| self.row_at(to).is_some()).or_else(|| {
+            let shown = self.row_index();
+            let aim = |at| aim(at).filter(|&to| shown(to).is_some());
             let near = |r: &Row| aim(r.place()).is_some();
             aim(nearest(old, from, true, near)?.place())
         })
