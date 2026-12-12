@@ -23,7 +23,6 @@ use crate::{
     panel::Panel,
     prompt::Kind as PromptKind,
     rows::Row,
-    visual::run_ends,
 };
 
 /// The `lsty` command a key resolves to.
@@ -82,11 +81,10 @@ pub(crate) enum Refusal {
     Says(Notice),
     /// `gD` on tasks that are all due today or done.
     DueToday,
-    /// `t` in the window after it stopped tasks whose lines changed since.
+    /// `t` in the window after it stopped tasks whose lines changed since;
+    /// `gv`, or a recalled range, when the rows between the ends of the
+    /// last selection are not its tasks.
     Changed,
-    /// `gv`, or a recalled range, after an outside edit changed the last
-    /// selection: it is dropped.
-    LastChanged,
 }
 
 /// What a press would do.
@@ -496,16 +494,8 @@ fn put_back_answer(m: &Model) -> Answer {
 /// `gv`: lit while the tasks of the last selection are all shown, as one run
 /// and as they were; dim, with a reason, when not or none was ever made.
 fn reselect_visual(m: &Model) -> Answer {
-    let Some(last) = &m.last_visual else {
-        return Answer::Refused(Refusal::Says(Notice::NoLastVisual));
-    };
-    let Some(shown) = m.last_visual_shown() else {
-        return Answer::Refused(Refusal::Says(Notice::VisualNotShown));
-    };
-    lit_if(
-        !last.changed && run_ends(&shown).is_some(),
-        Refusal::LastChanged,
-    )
+    m.last_visual_rows()
+        .map_or_else(Answer::Refused, |_| Answer::Applies)
 }
 
 /// Whether the command line holds a recalled range with a command after it,

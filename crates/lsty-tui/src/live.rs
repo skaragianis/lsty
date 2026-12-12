@@ -478,7 +478,7 @@ impl Model {
     /// as its range.
     fn open_range(&self) -> Option<Vec<Place>> {
         let open = self.line.is_some() && self.visual.is_none();
-        let (a, c) = self.last_visual_rows().filter(|_| open)?;
+        let (a, c) = open.then(|| self.last_visual_rows().ok()).flatten()?;
         Some(places(
             &self.snap,
             &ids_of(self.rows_between(a.min(c), a.max(c))),

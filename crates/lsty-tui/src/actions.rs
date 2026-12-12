@@ -482,10 +482,6 @@ impl Model {
             Refusal::DueToday => Screen::Notice(Notice::DueToday),
             Refusal::SomeDone => Screen::Notice(Notice::SomeDone),
             Refusal::Changed => return self.look_again(Fixed::ListChanged),
-            Refusal::LastChanged => {
-                self.last_visual = None;
-                return self.look_again(Fixed::ListChanged);
-            }
         };
         let said = Clause::Screen(said);
         if matches!(why, Refusal::Sorted | Refusal::Says(_)) {
