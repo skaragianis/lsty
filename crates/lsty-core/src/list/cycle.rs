@@ -16,8 +16,12 @@ pub(crate) type Links = fn(&Task) -> &[TaskId];
 pub(super) fn members(tasks: &[Task]) -> Vec<bool> {
     let mut search = Tarjan::new(tasks, Task::blockers);
     search.cyclic = Some(Vec::new());
-    for root in 0..tasks.len() {
-        search.search(root);
+    // A task without blockers is a component of its own and on no cycle:
+    // it needs no walk of its own, and one that reaches it finishes it.
+    for (root, task) in tasks.iter().enumerate() {
+        if !task.blockers().is_empty() {
+            search.search(root);
+        }
     }
     let mut out = vec![false; tasks.len()];
     for m in search.cyclic.into_iter().flatten() {
