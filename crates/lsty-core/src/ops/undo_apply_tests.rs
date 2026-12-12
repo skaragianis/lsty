@@ -1,15 +1,14 @@
-use std::{cell::RefCell, fs, io, path::Path as FsPath};
+use std::fs;
 
 use super::{
     AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord,
     Outcome, PriPair, Target, UndoRecord, add, archive, del, dep, down,
     finish, parse_refs, pri, redo, restore,
-    test_util::{Dir, folder, shared},
+    test_util::{Dir, Order, folder, shared},
     undo, up,
 };
 use crate::{
     errs::{Code, Nr, Result, Source},
-    fsio::Hooks,
     todotxt::Priority,
 };
 
@@ -102,21 +101,17 @@ fn a_changed_done_line_refuses_the_undo_of_an_archive() {
     assert_eq!((dir.todo(), dir.done()), (todo, done), "36.28 wrote");
 }
 
-/// Records the files renamed over.
-struct Order(RefCell<Vec<String>>);
-
-impl Hooks for Order {
-    fn before_rename(&self, target: &FsPath) -> io::Result<()> {
-        let name = target.file_name().unwrap_or_default();
-        self.0
-            .borrow_mut()
-            .push(name.to_string_lossy().into_owned());
-        Ok(())
-    }
-}
-
 fn target(arg: &str) -> Vec<Target> {
     parse_refs(arg).expect("reference")
+}
+
+/// The files the undo renames over, in order.
+fn renamed_by_undo(dir: &Dir, rec: &UndoRecord) -> Vec<String> {
+    let order = Order::default();
+    let mut env = dir.env();
+    env.hooks = &order;
+    undo_it(&env, rec).expect("undo");
+    order.seen.take()
 }
 
 #[test]
@@ -135,11 +130,7 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
     ];
     for (dir, rec, want) in rows {
         let rec = rec.expect("record");
-        let order = Order(RefCell::new(Vec::new()));
-        let mut env = dir.env();
-        env.hooks = &order;
-        undo_it(&env, &rec).expect("undo");
-        assert_eq!(*order.0.borrow(), want, "36.30");
+        assert_eq!(renamed_by_undo(dir, &rec), want, "36.30");
     }
 }
 
