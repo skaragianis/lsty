@@ -52,6 +52,19 @@ pub enum Claim {
     Agent,
 }
 
+/// How the id of a task stands with the other lines that carry it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Twins {
+    /// No other line has the id, or the task has none.
+    #[default]
+    None,
+    /// Other lines have the id, and typing it finds this task (see
+    /// [`super::ids::finds`]).
+    Found,
+    /// Another line keeps the id from finding this task.
+    Hidden,
+}
+
 /// The position of a task in [`Snapshot::tasks`]. It is only meaningful
 /// for the snapshot that gave it out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -111,6 +124,7 @@ pub struct Task {
     pub(super) later: bool,
     pub(crate) overdue: bool,
     pub(super) stale: bool,
+    pub(super) twins: Twins,
     pub(super) key: TaskId,
     pub(super) id: Option<Range<usize>>,
     pub(super) started: Option<Timestamp>,
@@ -197,6 +211,11 @@ impl Task {
     /// Whether a `dep:` names an id found in neither file.
     pub(crate) fn has_dangling(&self) -> bool {
         !self.dangling.is_empty()
+    }
+
+    /// Whether typing the task's id, when it has one, finds it.
+    pub(super) fn found(&self) -> bool {
+        self.twins != Twins::Hidden
     }
 
     /// The open prerequisites, once each, in the order of the `dep:`
@@ -442,12 +461,12 @@ impl Snapshot {
     }
 
     /// The reference to `task` that errors carry: its place, and its `id:`
-    /// when it has one.
+    /// when typing it finds the task.
     pub fn ref_of(&self, task: &Task) -> Ref {
         Ref {
             nr: task.nr,
             source: task.source,
-            id: self.id_of(task).map(lossy),
+            id: self.found_id(task).map(lossy),
         }
     }
 
@@ -470,14 +489,10 @@ impl Snapshot {
     }
 
     /// Whether `id:<id>` names the task on line `nr` of `source`, as
-    /// `by_id` finds it; an id no warning is about is on that line alone.
+    /// `by_id` finds it.
     pub(crate) fn id_finds(&self, id: &[u8], source: Source, nr: Nr) -> bool {
-        let Some(task) = self.at(source, nr) else {
-            return false;
-        };
-        let warned = || !ids::warnings_for(&self.warned, &[id]).is_empty();
-        self.id_of(task) == Some(id)
-            && (!warned() || self.by_id(id).is_ok_and(|t| t.key == task.key))
+        self.at(source, nr)
+            .is_some_and(|task| task.found() && self.id_of(task) == Some(id))
     }
 
     /// The `id:` of `task`, if it has one.

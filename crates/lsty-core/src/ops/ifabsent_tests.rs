@@ -310,6 +310,21 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
+        label: "an id that does not find the task is kept and not said",
+        todo: "Write parser id:x1\nB id:x1\nC id:old/key\n",
+        calls: &[&["Write parser", "C"]],
+        id: Id::Random,
+        want: "Write parser id:x1\nB id:x1\nC id:old/key\n",
+        no_op: true,
+        messages: &[
+            "1 already there: Write parser",
+            "3 already there: C",
+            "id:x1 is on 2 lines of todo.txt",
+        ],
+        tasks: &[1, 3],
+        ..BASE
+    },
+    Case {
         label: "id in the text",
         todo: "Other id:parser\n",
         calls: &[&["Write parser id:parser"]],
@@ -472,7 +487,7 @@ const REFUSALS: &[Refusal] = &[
         id: Id::Implied,
         code: Code::WrongState,
         holder: "",
-        task: "a",
+        task: "",
     },
     Refusal {
         label: "the text is checked first",

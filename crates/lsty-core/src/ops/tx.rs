@@ -276,7 +276,12 @@ impl Tx {
     }
 
     fn row(&self, task: &Task) -> Option<&Row> {
-        self.file(task.source()).rows().get(task.nr().index())
+        self.row_at(task.line_ref())
+    }
+
+    /// The row at `at`.
+    pub(super) fn row_at(&self, at: LineRef) -> Option<&Row> {
+        self.file(at.source).rows().get(at.index)
     }
 
     /// The target as the action aimed it, at its line now.

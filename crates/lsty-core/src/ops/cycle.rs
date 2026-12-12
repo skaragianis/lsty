@@ -9,11 +9,12 @@ use std::{
 
 use super::{
     env::Env,
+    lifecycle::for_actor,
     staged::{LineRef, Row},
     tx::Tx,
 };
 use crate::{
-    errs::{Clause, Code, Error, Field, Id, Name, Ref, Result},
+    errs::{Clause, Code, Error, Field, Name, Ref, Result},
     list::{Links, Loops, Snapshot, Task, TaskId},
     todotxt::Line,
 };
@@ -23,7 +24,9 @@ impl Tx {
     pub(super) fn check_cycles(&mut self, env: &Env<'_>) -> Result<()> {
         let after = self.snapshot_after(env);
         match self.dep_loop(&after) {
-            Some(path) => Err(self.cycle_error(&after, &path)),
+            Some(path) => {
+                Err(self.cycle_error(&after, &path, env.actor.is_human()))
+            }
             None => Ok(()),
         }
     }
@@ -65,7 +68,10 @@ impl Tx {
                 continue;
             }
             let tasks = path.iter().filter_map(|&t| after.task(t));
-            let around = tasks.map(|t| self.name_written(&after, t));
+            let human = env.actor.is_human();
+            let name =
+                |t| for_actor(&after, t, self.name_written(&after, t), human);
+            let around = tasks.map(name);
             self.say(Clause::Looped(around.collect()));
         }
     }
@@ -159,16 +165,18 @@ impl Tx {
         })
     }
 
-    /// The refusal: each task named by its line as read and the id it was
-    /// read with, or, one the write would add, by the line it would have.
+    /// The refusal: each task named, for the `human` or the agent, by its
+    /// line as read and the id it was read with, or, one the write would
+    /// add, by the line it would have.
     pub(super) fn cycle_error(
         &self,
         after: &Snapshot,
         path: &[TaskId],
+        human: bool,
     ) -> Error {
         let tasks = path.iter().filter_map(|id| after.task(*id));
         let (names, refs): (Vec<_>, Vec<_>) =
-            tasks.map(|task| self.name_read(after, task)).unzip();
+            tasks.map(|task| self.name_read(after, task, human)).unzip();
         let mut err = Error::new(Code::Cycle, Clause::Cycle(names));
         if let Some(first) = refs.first() {
             err = err.with_task(first.clone());
@@ -179,21 +187,33 @@ impl Tx {
     /// The task `task` of the list the write leaves as a refusal names it
     /// and refers to it. A refused write leaves both files as read, so a
     /// task the write read, in place or moved, is named by its line and id
-    /// as read; one the write added is in neither file, and is named by the
-    /// line it would have, as an added line is.
+    /// as read, for an agent by that id when it finds the task; one the
+    /// write added is in neither file, and is named by the line it would
+    /// have, as an added line is.
     pub(super) fn name_read(
         &self,
         after: &Snapshot,
         task: &Task,
+        human: bool,
     ) -> (Name, Ref) {
-        let (name, r) = match self.read_as(task) {
+        let name = match self.read_as(task) {
             Some(read) => {
-                (self.snap.name(read, read.handle()), self.snap.ref_of(read))
+                let name = self.snap.name(read, read.handle());
+                for_actor(&self.snap, read, name, human)
             }
-            None => (self.name_written(after, task), after.ref_of(task)),
+            None => self.name_written(after, task),
         };
-        let id = name.id.as_ref().map(Id::to_string);
-        (name, Ref { id, ..r })
+        (name, self.ref_read(after, task))
+    }
+
+    /// The task as `name_read` refers to it: one the write added has no id,
+    /// as the refused write leaves it in no file.
+    pub(super) fn ref_read(&self, after: &Snapshot, task: &Task) -> Ref {
+        let read = self.read_as(task).map(|read| self.snap.ref_of(read));
+        read.unwrap_or_else(|| Ref {
+            id: None,
+            ..after.ref_of(task)
+        })
     }
 
     /// The task as a message names it: by its row when the write read it,

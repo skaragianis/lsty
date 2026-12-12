@@ -10,7 +10,7 @@ use super::{
 use crate::{
     errs::{
         After, Blocker, Clause, Error, Fixed, Hint, Msg, Name, Of, Result,
-        Verb,
+        Verb, lossy,
     },
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, anchored},
@@ -105,21 +105,26 @@ pub(super) fn blocked_said(
     Clause::Blocked(name, blockers, task.cycle()).into()
 }
 
-/// A task of `snap` named for an agent by the `id:` that finds it, when
-/// lsty takes that id; else, and for the `human`, by its number.
+/// A task of `snap` named for an agent by the `id:` that finds it, for
+/// the `human` or when no id finds it alone by its number.
 pub(super) fn by_actor(
     snap: &Snapshot,
     human: bool,
 ) -> impl Fn(&Task) -> Name {
-    move |b| {
-        let mut name = snap.name(b, String::new());
-        name.typed = match &name.id {
-            Some(id) if !human && snap.found_id(b).is_some() => {
-                ["id:", id.as_str()].concat()
-            }
-            _ => b.nr().to_string(),
-        };
-        name
+    move |b| for_actor(snap, b, snap.name(b, b.nr().to_string()), human)
+}
+
+/// `name`, of `task` in `snap`, as an agent reads it: by the `id:` that
+/// finds the task; as it is for the `human` or when no id finds it alone.
+pub(super) fn for_actor(
+    snap: &Snapshot,
+    task: &Task,
+    name: Name,
+    human: bool,
+) -> Name {
+    match snap.found_id(task) {
+        Some(id) if !human => name.typed(format!("id:{}", lossy(id))),
+        _ => name,
     }
 }
 

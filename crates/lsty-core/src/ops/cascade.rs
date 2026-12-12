@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use super::{
     claim::other_holder,
     env::{Actor, Env},
+    lifecycle::for_actor,
     staged::{LineRef, Path, Row},
     tokens::is_claim_tag,
     tx::Tx,
@@ -74,7 +75,7 @@ impl Tx {
             return;
         }
         let today = env.clock.today_stamp();
-        let mut freed: HashMap<Vec<u8>, Vec<Name>> = HashMap::new();
+        let mut freed: HashMap<Vec<u8>, Vec<LineRef>> = HashMap::new();
         let (todo, done) = self.dep_lines();
         let at = |source| move |index| LineRef { source, index };
         let todo = todo.into_iter().map(at(Source::Todo));
@@ -82,12 +83,11 @@ impl Tx {
             let Some(cut) = self.unlink(at, &lost, today) else {
                 continue;
             };
-            let nr = self.row_nr(at).map(|nr| at.source.numbered(nr));
-            let name = self.row_name(at).typed(nr.unwrap_or_default());
             for id in cut {
-                freed.entry(id).or_default().push(name.clone());
+                freed.entry(id).or_default().push(at);
             }
         }
+        let mut freed = self.freed_names(env, freed);
         for (at, id) in std::mem::take(&mut self.lost) {
             let Some(names) = freed.remove(&id) else {
                 continue;
@@ -100,6 +100,31 @@ impl Tx {
                 self.notes.push(note);
             }
         }
+    }
+
+    /// The tasks each lost id freed, by number in the list the write
+    /// leaves, and for an agent by the id that finds each.
+    fn freed_names(
+        &mut self,
+        env: &Env<'_>,
+        freed: HashMap<Vec<u8>, Vec<LineRef>>,
+    ) -> HashMap<Vec<u8>, Vec<Name>> {
+        if freed.is_empty() {
+            return HashMap::new();
+        }
+        let after = self.snapshot_after(env);
+        let human = env.actor.is_human();
+        let task = self.task_after(&after);
+        let name = |at: &LineRef| {
+            let nr = self.row_nr(*at).map(|nr| at.source.numbered(nr));
+            let name = self.row_name(*at).typed(nr.unwrap_or_default());
+            match task(*at) {
+                Some(task) => for_actor(&after, task, name, human),
+                None => name,
+            }
+        };
+        let names = |at: Vec<LineRef>| at.iter().map(name).collect();
+        freed.into_iter().map(|(id, at)| (id, names(at))).collect()
     }
 
     /// The clauses of the `names` the cascade touched for the id `id`:
@@ -157,10 +182,12 @@ impl Tx {
             let at = self.todo.line_ref(index);
             let name = self.name_written(&after, task);
             self.restate(&name, &line, &stopped);
-            let waits = after.blockers_of(task);
-            let waits = waits.map(|b| self.name_written(&after, b)).collect();
+            let human = env.actor.is_human();
+            let named =
+                |t| for_actor(&after, t, self.name_written(&after, t), human);
+            let waits = after.blockers_of(task).map(named).collect();
             let holder = self.holder(index, &env.actor);
-            let said = name.of(Of::Stopped(waits, holder));
+            let said = named(task).of(Of::Stopped(waits, holder));
             if let Some(row) = self.todo.rows_mut().get_mut(index) {
                 row.raw = stopped.shared();
             }
@@ -220,7 +247,7 @@ impl Tx {
         lost: &BTreeSet<Vec<u8>>,
         today: Stamp,
     ) -> Option<BTreeSet<Vec<u8>>> {
-        let row = self.file(at.source).rows().get(at.index)?;
+        let row = self.row_at(at)?;
         let is_lost =
             |t: &TokenView<'_>| t.is_tag(b"dep") && lost.contains(t.value);
         if !may_name(&row.raw, |id| lost.contains(id)) {

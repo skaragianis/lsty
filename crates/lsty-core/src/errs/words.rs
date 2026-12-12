@@ -23,7 +23,9 @@ pub(super) const fn between(prev: &Clause, next: &Clause) -> &'static str {
         | (
             _,
             Clause::Tail(_)
-            | Clause::Screen(Screen::Hidden(_) | Screen::NewId(_)),
+            | Clause::Screen(
+                Screen::Hidden(_) | Screen::NewId(_) | Screen::RenewId(_),
+            ),
         ) => "",
         _ => "; ",
     }
@@ -671,6 +673,7 @@ fn on_screen(w: W, screen: &Screen) -> W {
             format!(", none shown — {step} shows them")
         }
         Screen::NewId(at) => format!(" — :id {at} gives one a new id"),
+        Screen::RenewId(at) => format!(" — :id {at} gives it a new id"),
         Screen::Sticky => "hides at the next key or in 2 seconds".to_owned(),
         Screen::Links(n) => format!("this task has {}", counted(*n, "link")),
         Screen::Failed(what, why) => failed(what, why),

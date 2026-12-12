@@ -15,10 +15,13 @@ use super::{
 };
 use crate::{
     errs::{
-        Clause, Code, Error, Field, Name, Nr, Of, Place, Ref, Refusal, Result,
-        Source, Words, lossy,
+        Accepted, Clause, Code, Error, Fail, Field, Hint, Invalid, Name, Nr,
+        Of, Place, Ref, Refusal, Result, Source, Words, lossy,
     },
-    list::{State, Task, TaskId, ambiguous, no_task, twin_error},
+    list::{
+        State, Task, TaskId, ambiguous, expect_arg, finds, no_task,
+        twin_error, twin_of,
+    },
     todotxt::{Id, Line, Tags},
 };
 
@@ -72,7 +75,7 @@ impl Tx {
         let tags = cur.tags();
         let (old_id, old_extra) = self.old_ids(row);
         if tags.extra_ids.len() > old_extra {
-            return Err(self.second_id(at, row, &tags, old_id.as_deref()));
+            return Err(self.second_id(at, row, &tags));
         }
         let Some(id) = tags.id else {
             return Ok(());
@@ -84,7 +87,7 @@ impl Tx {
             return Err(invalid_id(&lossy(id)));
         }
         let held = held.get_or_init(|| self.held_ids());
-        self.check_taken(at, id, old_id.as_deref(), held)
+        self.check_taken(at, id, held)
     }
 
     /// Refuses a move that leaves a line with the id of the moved task in
@@ -118,9 +121,7 @@ impl Tx {
         others: &[LineRef],
     ) -> Error {
         let mut refs = vec![self.snap.ref_of(task)];
-        refs.extend(
-            others.iter().filter_map(|&at| self.row_ref(at, Some(id))),
-        );
+        refs.extend(others.iter().filter_map(|&at| self.row_ref(at)));
         if self.paired.contains(&task.task_id()) {
             refs.rotate_left(1);
         }
@@ -153,10 +154,8 @@ impl Tx {
     /// rows: those read with it that are as read, found in the snapshot's
     /// id index, and those of `edited` that have it.
     pub(super) fn holders(&self, id: &[u8], edited: &Held) -> Vec<LineRef> {
-        let as_read = |at: &LineRef| {
-            let row = self.file(at.source).rows().get(at.index);
-            row.is_some_and(|row| !row.changed())
-        };
+        let as_read =
+            |at: &LineRef| self.row_at(*at).is_some_and(|row| !row.changed());
         let read = self.snap.tasks_with_id(id).map(Task::line_ref);
         let edited = edited.get(id).into_iter().flatten().copied();
         let mut all: Vec<LineRef> =
@@ -176,28 +175,28 @@ impl Tx {
         Line::parse_shared(&row.raw).tags().id.map(<[u8]>::to_vec)
     }
 
-    /// The other lines that will be written with the id of `task`, in
-    /// its own file or in todo.txt, where a `dep:` looks first; none for
-    /// a task without an id. A line that changed its id earlier in the
-    /// write counts with its new one.
+    /// The other lines that will be written with the id of `task` that
+    /// keep it from finding the task (see `finds`); none for a task without
+    /// an id. A line that changed its id earlier in the write counts with
+    /// its new one.
     fn twins(&self, task: &Task) -> Vec<LineRef> {
         let Some(id) = self.snap.id_of(task) else {
             return Vec::new();
         };
-        let own = task.line_ref();
         let mut twins = self.holders(id, &self.held_ids());
-        twins.retain(|at| {
-            *at != own
-                && (at.source == own.source || at.source == Source::Todo)
-        });
+        twins.retain(twin_of(task.line_ref(), source));
         twins
     }
 
-    /// Whether a `dep:` on the id of `task` would not name its line
-    /// alone, so `lsty id` may give it a new one: it has twins. Over every
-    /// line of an id, the line a `dep:` on it names keeps it.
+    /// As `Snapshot::twinned`, over the lines that will be written: an id
+    /// lsty may write that does not find `task`, so `lsty id` may give the
+    /// line a new one.
     pub(super) fn twinned(&self, task: &Task) -> bool {
-        !self.twins(task).is_empty()
+        let id = self.snap.id_of(task).filter(|id| Id::is_valid(id));
+        id.is_some_and(|id| {
+            let held = self.holders(id, &self.held_ids());
+            !finds(task.line_ref(), &held, source)
+        })
     }
 
     /// Refuses `id` for the task `task` when another line carries it, as
@@ -205,17 +204,10 @@ impl Tx {
     /// has, which the write would leave as it is.
     pub(super) fn refuse_taken(&self, task: TaskId, id: &[u8]) -> Result<()> {
         let at = self.line_ref(task)?;
-        let have = self.id_bytes(task);
-        self.check_taken(at, id, have.as_deref(), &self.held_ids())
+        self.check_taken(at, id, &self.held_ids())
     }
 
-    fn check_taken(
-        &self,
-        at: LineRef,
-        id: &[u8],
-        old_id: Option<&[u8]>,
-        held: &Held,
-    ) -> Result<()> {
+    fn check_taken(&self, at: LineRef, id: &[u8], held: &Held) -> Result<()> {
         let others = self.holders(id, held);
         let Some(&holder) = others.iter().find(|&&h| h != at) else {
             return Ok(());
@@ -225,22 +217,16 @@ impl Tx {
         let err = Error::new(Code::IdTaken, said)
             .with_field("taken", Field::Str(text));
         let err = self
-            .row_ref(holder, Some(id))
+            .row_ref(holder)
             .into_iter()
             .fold(err, |err, r| err.with_field("holder", Field::Ref(r)));
-        Err(self.with_row_task(err, at, old_id))
+        Err(self.with_row_task(err, at))
     }
 
-    fn second_id(
-        &self,
-        at: LineRef,
-        row: &Row,
-        tags: &Tags<'_>,
-        old_id: Option<&[u8]>,
-    ) -> Error {
+    fn second_id(&self, at: LineRef, row: &Row, tags: &Tags<'_>) -> Error {
         let id = tags.id.unwrap_or_default();
         let err = self.already_has(at, row.task, id, Words::OneId);
-        self.with_row_task(err, at, old_id)
+        self.with_row_task(err, at)
     }
 
     /// `wrong_state`: the row has an id, so it can't take another.
@@ -260,31 +246,29 @@ impl Tx {
             .with_field("state", Field::Str(state.as_str().to_owned()))
     }
 
-    fn with_row_task(
-        &self,
-        err: Error,
-        at: LineRef,
-        old_id: Option<&[u8]>,
-    ) -> Error {
-        let row = self.row_ref(at, old_id);
-        row.into_iter().fold(err, Error::with_task)
+    fn with_row_task(&self, err: Error, at: LineRef) -> Error {
+        self.row_ref(at).into_iter().fold(err, Error::with_task)
     }
 
     /// The line number a row has now: the one it was read at, or its
     /// place among the lines to be written.
     pub(super) fn row_nr(&self, at: LineRef) -> Option<Nr> {
-        let file = self.file(at.source);
-        match file.rows().get(at.index)?.nr {
+        match self.row_at(at)?.nr {
             Some(nr) => Some(nr),
-            None => Nr::from_index(file.position(at.index)?),
+            None => Nr::from_index(self.file(at.source).position(at.index)?),
         }
     }
 
-    fn row_ref(&self, at: LineRef, id: Option<&[u8]>) -> Option<Ref> {
+    /// The reference to the line of `at` that errors carry: its line now,
+    /// and, as `Snapshot::ref_of` gives, the id that found it as read; a
+    /// refused write leaves every line as read, so an added line has none.
+    fn row_ref(&self, at: LineRef) -> Option<Ref> {
+        let read = self.row_at(at).and_then(Row::was);
+        let read = read.and_then(|t| self.snap.task(t));
         Some(Ref {
             nr: self.row_nr(at)?,
             source: at.source,
-            id: id.map(lossy),
+            id: read.and_then(|t| self.snap.found_id(t)).map(lossy),
         })
     }
 
@@ -292,7 +276,7 @@ impl Tx {
     /// named by the line it was read at; one that was added has no line
     /// in the list read, and the command line names it by its place.
     pub(super) fn row_name(&self, at: LineRef) -> Name {
-        let row = self.file(at.source).rows().get(at.index);
+        let row = self.row_at(at);
         let typed = row
             .and_then(|r| r.handle.clone())
             .or_else(|| Some(at.source.numbered(self.row_nr(at)?)));
@@ -308,16 +292,15 @@ impl Tx {
         name
     }
 
-    /// Gives `name`, when it names an id, the one its line was read with. A
-    /// refused write leaves every line as read, so a refusal never names a
-    /// task by an id the write would have given; a line the write added
-    /// keeps the one it has.
+    /// Gives `name`, when it names an id, the one its line was read with,
+    /// when that finds it. A refused write leaves every line as read, so a
+    /// refusal never names a task by an id the write would have given; a
+    /// line the write added keeps the one it has.
     pub(super) fn as_read(&self, name: &mut Name) {
-        let row = name
-            .row
-            .and_then(|r| self.file(r.source).rows().get(r.index));
-        if let (Some(task), Some(_)) = (row.and_then(Row::was), &name.id) {
-            name.id = self.id_bytes(task).and_then(Id::new);
+        let row = name.row.and_then(|at| self.row_at(at));
+        let read = row.and_then(Row::was).and_then(|t| self.snap.task(t));
+        if let (Some(task), Some(_)) = (read, &name.id) {
+            name.id = self.snap.found_id(task).and_then(Id::new);
         }
     }
 
@@ -334,29 +317,48 @@ impl Tx {
     /// (todo.txt's, else done.txt's), as `ambiguous`.
     pub(super) fn check_dep_target(&self, id: &[u8]) -> Result<()> {
         let held = self.holders(id, &self.held_ids());
-        let Some(first) = held.first() else {
+        let Some(&first) = held.first() else {
             return Err(no_task(id));
         };
-        let here = held.iter().filter(|at| at.source == first.source);
-        if here.clone().count() > 1 {
-            let refs =
-                here.filter_map(|&at| self.row_ref(at, Some(id))).collect();
-            return Err(ambiguous(&self.snap, id, refs));
+        if finds(first, &held, source) {
+            return Ok(());
         }
-        Ok(())
+        let here = held.iter().filter(|at| at.source == first.source);
+        let refs = here.filter_map(|&at| self.row_ref(at)).collect();
+        Err(ambiguous(&self.snap, id, refs))
     }
 
-    /// The id a `dep:` on the task `pre` writes, refused as `ambiguous`
-    /// when `pre` is twinned: the refusal names its twins, and the hint
-    /// gives `pre` a new id, which `lsty id` then allows.
+    /// The id a `dep:` on the task `pre` writes, one that finds it: refused
+    /// as `ambiguous` when `pre` is twinned, naming its twins, and as
+    /// `invalid_value` when lsty may not write it; the hint gives `pre` a
+    /// new id, which `lsty id` then allows.
     pub(super) fn link_id(&self, pre: TaskId) -> Result<Option<Vec<u8>>> {
+        let task = self.snap.task(pre).ok_or_else(gone)?;
+        let Some(id) = self.named_id(pre)? else {
+            return Ok(None);
+        };
+        if let Some(found) = self.snap.found_id(task) {
+            return Ok(Some(found.to_vec()));
+        }
+        let name = self.snap.name(task, task.handle());
+        let hint = Hint::RenewId(name, expect_arg(&self.snap, task));
+        let text = lossy(id);
+        let said: Fail = Invalid::NotAnId(text.clone()).into();
+        let err = Error::invalid_named(said, &text, &[Accepted::Id.words()])
+            .with_field("field", Field::Str("id".to_owned()));
+        Err(err.with_hint(hint).with_task(self.snap.ref_of(task)))
+    }
+
+    /// The id of `pre` that a `dep:` names, refused as `ambiguous` when
+    /// `pre` is twinned: a `dep:` on it names another line.
+    pub(super) fn named_id(&self, pre: TaskId) -> Result<Option<&[u8]>> {
         let task = self.snap.task(pre).ok_or_else(gone)?;
         let Some(id) = self.snap.id_of(task) else {
             return Ok(None);
         };
         let twins = self.twins(task);
         if twins.is_empty() {
-            return Ok(Some(id.to_vec()));
+            return Ok(Some(id));
         }
         Err(self.twin_refusal(id, task, &twins))
     }
@@ -368,10 +370,9 @@ impl Tx {
 
     /// The error for asking a row that has an id for another one.
     pub(super) fn id_kept_error(&self, at: LineRef, have: &[u8]) -> Error {
-        let row = self.file(at.source).rows().get(at.index);
-        let task = row.and_then(|row| row.task);
+        let task = self.row_at(at).and_then(|row| row.task);
         let err = self.already_has(at, task, have, Words::IdKept);
-        self.with_row_task(err, at, Some(have))
+        self.with_row_task(err, at)
     }
 
     /// The ids of the lines that will be written and are not as they were
@@ -408,4 +409,9 @@ pub(super) fn check_typed_ids(
 
 fn id_values(line: &Line) -> impl Iterator<Item = &[u8]> {
     line.tokens().filter(|t| t.is_tag(b"id")).map(|t| t.value)
+}
+
+/// The file of a line, for [`finds`].
+const fn source(at: LineRef) -> Source {
+    at.source
 }

@@ -329,21 +329,25 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
     }
     waits_name_their_tasks();
     // A stopped task named by its `id:` is the line that holds it, the todo
-    // file's first; an id two lines of a file hold names no task.
+    // file's first, whatever twins the done file has; an id two lines of
+    // the first file that holds it share names no task.
     let files = [
         b"A id:a\nB dep:a\nC id:c\nF id:f".to_vec(),
-        b"x D id:a\nx E id:e\nx F id:f\nx G id:f\nH\nI wontdo:true".to_vec(),
+        b"x D id:a\nx E id:e\nx F id:f\nx G id:f\nH\nI wontdo:true\n\
+          x J id:h\nx K id:h"
+            .to_vec(),
     ];
     let rows = HashMap::from([(1, (0, 0))]);
     let lines = [
         Name::Id("a".into()),
         Name::Id("c".into()),
         Name::Id("e".into()),
+        Name::Id("f".into()),
         Name::Row(1),
     ]
     .map(|n| line_named(&n, &rows, &files, ""));
-    assert_eq!(lines, [(0, 0), (0, 2), (1, 1), (0, 0)]);
-    let id = Name::Id("f".into());
+    assert_eq!(lines, [(0, 0), (0, 2), (1, 1), (0, 3), (0, 0)]);
+    let id = Name::Id("h".into());
     let twins = catch_unwind(|| line_named(&id, &rows, &files, ""));
     assert!(twins.is_err());
     pastes_are_read();
@@ -1141,6 +1145,8 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
 /// in a link of it: a `dep:` gained, a line reopened, or a link of an id
 /// that had a twin before.
 fn kept_cycles_are_read(files: &impl Fn(&[u8]) -> Files) {
+    // before, after, the paths said, whether they are what the key says
+    type Said<'a> = (&'a [u8], &'a [u8], Vec<Vec<(usize, usize)>>, bool);
     let closes = |todo: &[u8]| {
         let files = files(todo);
         catch_unwind(|| closes(&files, (0, 0), "b", "")).is_ok()
@@ -1149,24 +1155,36 @@ fn kept_cycles_are_read(files: &impl Fn(&[u8]) -> Files) {
     assert!(!closes(b"H id:h\nB id:b dep:c\nC id:c"));
     assert!(!closes(b"H id:h dep:b\nB id:b dep:h"));
     let rows = HashMap::new();
-    let said = |before: &[u8], after: &[u8], path: Vec<(usize, usize)>| {
+    let said = |before: &[u8], after: &[u8], paths: &[Vec<(usize, usize)>]| {
         let [before, after] = [before, after].map(files);
         let mut press = press(&rows, &[]);
         press.files = [&before, &after];
-        let held = || loops_said(&press, &[path]);
+        let held = || loops_said(&press, paths);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
-    let ab = || vec![(0, 0), (0, 1), (0, 0)];
-    let looped = b"A id:a dep:b\nB id:b dep:a";
-    assert!(said(b"A id:a\nB id:b dep:a", looped, ab()));
-    assert!(said(b"A id:a dep:b\nx B id:b dep:a", looped, ab()));
-    assert!(said(b"A id:a dep:b\nB id:b dep:a\nB id:b", looped, ab()));
-    assert!(said(b"A id:a", b"A id:a dep:a", vec![(0, 0); 2]));
+    let ab = || vec![vec![(0, 0), (0, 1), (0, 0)]];
+    let looped: &[u8] = b"A id:a dep:b\nB id:b dep:a";
     // A twin the key brought back: the files tell neither from the other.
-    let twins = b"A id:a dep:a\nA id:a dep:a";
-    assert!(said(b"A id:a dep:a", twins, vec![(0, 0); 2]));
-    let stale = b"A id:a dep:b dep:c\nB id:b dep:a\nC id:c";
-    assert!(!said(looped, stale, ab()));
+    let twins: &[u8] = b"A id:a dep:a\nA id:a dep:a";
+    let stale: &[u8] = b"A id:a dep:b dep:c\nB id:b dep:a\nC id:c";
+    // A `dep:` on twins links to the first: an id typed on the dependent
+    // closes a loop through it, which the key says.
+    let twinned: &[u8] = b"A id:t dep:f\nB id:t\nX dep:t";
+    let typed: &[u8] = b"A id:t dep:f\nB id:t\nX dep:t id:f";
+    let rows: [Said<'_>; 8] = [
+        (b"A id:a\nB id:b dep:a", looped, ab(), true),
+        (b"A id:a dep:b\nx B id:b dep:a", looped, ab(), true),
+        (b"A id:a dep:b\nB id:b dep:a\nB id:b", looped, ab(), true),
+        (b"A id:a", b"A id:a dep:a", vec![vec![(0, 0); 2]], true),
+        (b"A id:a dep:a", twins, vec![vec![(0, 0); 2]], true),
+        (looped, stale, ab(), false),
+        (twinned, typed, vec![vec![(0, 0), (0, 2), (0, 0)]], true),
+        (twinned, typed, vec![], false),
+    ];
+    for (before, after, paths, want) in rows {
+        let got = said(before, after, &paths);
+        assert_eq!(got, want, "{}", String::from_utf8_lossy(after));
+    }
 }
 
 /// A prompt counts the lines it changed, left and moved, exactly (a line

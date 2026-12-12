@@ -119,7 +119,7 @@ impl Tx {
     pub(super) fn written_name(&self, line: LineRef) -> Result<Name> {
         let at = self.file(line.source).position(line.index);
         let nr = at.and_then(Nr::from_index).ok_or_else(gone)?;
-        let row = self.file(line.source).rows().get(line.index);
+        let row = self.row_at(line);
         let id = row.and_then(|r| self.row_id(r));
         let typed = line.source.numbered(nr);
         let name = Name::new(typed, id.as_deref(), line.source, None);
