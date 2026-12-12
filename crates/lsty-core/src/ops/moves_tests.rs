@@ -23,6 +23,7 @@ enum Op {
     Restore(bool),
     Reopen,
     Del,
+    Id(Option<&'static str>),
 }
 
 fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
@@ -42,6 +43,7 @@ fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
         }
         Op::Reopen => reopen(env, &targets, ClaimOpts::default()),
         Op::Del => del(env, &targets, ClaimOpts::default()),
+        Op::Id(chosen) => id(env, &targets, chosen),
     }
 }
 
@@ -54,10 +56,13 @@ fn repeat(env: &Env<'_>, op: Op, refs: &str, times: usize) -> Outcome {
     last.expect("one run")
 }
 
-fn read_done(dir: &Dir) -> Option<String> {
-    fs::read(&dir.found.done)
-        .ok()
-        .map(|b| String::from_utf8(b).expect("utf8"))
+/// The done file, or `None` when there is none: an empty one is `Some`,
+/// and a file that cannot be read fails the test.
+pub(super) fn read_done(dir: &Dir) -> Option<String> {
+    match fs::read(&dir.found.done) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        read => Some(String::from_utf8(read.expect("read")).expect("utf8")),
+    }
 }
 
 struct Case {
@@ -563,7 +568,7 @@ const DO_ROWS: &[Case] = &[
             "id:k is on 2 lines, also on 1",
             TWIN_HINT,
         )),
-        want_todo: "B\n\n",
+        want_todo: "B id:2gx1\n\n",
         want_done: Some("x 2026-09-29 B id:k\n"),
         msgs: &[
             "2 done: B",
@@ -584,7 +589,7 @@ const DO_ROWS: &[Case] = &[
             "id:k is on 2 lines, also on 1",
             TWIN_HINT,
         )),
-        want_todo: "B\n\n",
+        want_todo: "B id:2gx1\n\n",
         want_done: Some("x 2026-09-29 B id:k\n"),
         msgs: &[
             "2 done: B",
@@ -1059,8 +1064,39 @@ const RESTORE_ROWS: &[Case] = &[
             "done:1 reopened as 1",
             "done:2 reopened as 2",
             "id:k is on 2 lines of todo.txt",
+            "use lsty id 1 --expect 'x Fix' to give one a new id",
         ],
         op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "the same, named the other way round",
+        done: Some("x 2026-09-28 x Fix id:k\nx 2026-09-28 Other id:k\n"),
+        agent: "agent1",
+        refs: "done:2,done:1",
+        want_todo: "Other id:k\n2026-09-29 x Fix id:k\n",
+        want_done: Some("\n\n"),
+        msgs: &[
+            "done:2 reopened as 1",
+            "done:1 reopened as 2",
+            "id:k is on 2 lines of todo.txt",
+            "use lsty id 1 --expect 'Other' to give one a new id",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "an id lsty may not write, by an agent",
+        done: Some("x 2026-09-28 Fix id:old/key\n"),
+        agent: "agent1",
+        refs: "done:1",
+        want_todo: "Fix id:old/key\n",
+        want_done: Some("\n"),
+        msgs: &[
+            "done:1 reopened as 1",
+            "use lsty id 1 --expect 'Fix' to give it a new id",
+        ],
+        op: Op::Reopen,
         ..BASE
     },
     Case {
@@ -1232,6 +1268,16 @@ fn a_move_locks_both_folders() {
     held.release().unwrap();
     archive(&env).unwrap();
     assert_eq!(dir.done(), lines(&[B]));
+    // `lsty id` locks the done file for writing, as a repair a done task
+    // waits on writes it.
+    fs::write(&dir.found.todo, "C id:old/key\n").unwrap();
+    fs::write(&dir.found.done, "x 2026-09-28 E dep:old/key\n").unwrap();
+    let mut held = held_lock(&dir.found.done, Mode::Shared);
+    let err = apply(&env, Op::Id(None), "1").unwrap_err();
+    assert_eq!(err.code(), Code::LockTimeout);
+    held.release().unwrap();
+    apply(&env, Op::Id(None), "1").unwrap();
+    assert_eq!(dir.done(), "x 2026-09-28 E dep:h8wz\n");
 }
 
 #[test]
@@ -1358,6 +1404,11 @@ struct CrashRow {
     refs: &'static str,
     at: Crash,
     after: (&'static str, Option<&'static str>),
+    /// A call of the same op by another between the crash and the retry:
+    /// its references and messages.
+    between: Option<(&'static str, &'static [&'static str])>,
+    /// The references of the retry, when they differ.
+    retry_refs: Option<&'static str>,
     retry: (&'static str, Option<&'static str>),
     msgs: &'static [&'static str],
     no_op: bool,
@@ -1380,12 +1431,91 @@ const CRASH_BASE: CrashRow = CrashRow {
     refs: "1",
     at: Crash::AfterFirst,
     after: ("", None),
+    between: None,
+    retry_refs: None,
     retry: ("", None),
     msgs: &[],
     no_op: false,
 };
 
 const CRASH_ROWS: &[CrashRow] = &[
+    CrashRow {
+        name: "id repair of a line a done task waits on, chosen",
+        todo: "A id:old/key\n",
+        done: Some("x 2026-09-28 E dep:old/key\n"),
+        op: Op::Id(Some("fixed")),
+        after: ("A id:old/key\n", Some("x 2026-09-28 E dep:fixed\n")),
+        retry: ("A id:fixed\n", Some("x 2026-09-28 E dep:fixed\n")),
+        msgs: &["1 is now id:fixed (was id:old/key)"],
+        ..CRASH_BASE
+    },
+    CrashRow {
+        name: "id repair of a line a done task waits on, drawn",
+        todo: "A id:old/key\n",
+        done: Some("x 2026-09-28 E dep:old/key\n"),
+        op: Op::Id(None),
+        after: ("A id:old/key\n", Some("x 2026-09-28 E dep:h8wz\n")),
+        retry: ("A id:h8wz\n", Some("x 2026-09-28 E dep:h8wz\n")),
+        msgs: &["1 is now id:h8wz (was id:old/key)"],
+        ..CRASH_BASE
+    },
+    // A call may repair lines whose dependents make it write the same
+    // file first.
+    CrashRow {
+        name: "id repair of two lines, one a done task waits on",
+        todo: "A id:old/key\nB id:bad/x\nC dep:bad/x\n",
+        done: Some("x 2026-09-28 E dep:old/key\n"),
+        op: Op::Id(None),
+        refs: "1,2",
+        after: (
+            "A id:old/key\nB id:bad/x\nC dep:bad/x\n",
+            Some("x 2026-09-28 E dep:h8wz\n"),
+        ),
+        retry: (
+            "A id:h8wz\nB id:c215\nC dep:c215\n",
+            Some("x 2026-09-28 E dep:h8wz\n"),
+        ),
+        msgs: &[
+            "1 is now id:h8wz (was id:old/key)",
+            "2 is now id:c215 (was id:bad/x); 3 now waits for id:c215",
+        ],
+        ..CRASH_BASE
+    },
+    // Only the line a `dep:` finds draws from the old id: a line repaired
+    // in between, or first, never takes the id its dependents now name.
+    CrashRow {
+        name: "id repair of the line a done task waits on, its twin in between",
+        todo: "A id:old/key\nB\nC id:old/key\n",
+        done: Some("x 2026-09-28 E dep:old/key\n"),
+        op: Op::Id(None),
+        after: (
+            "A id:old/key\nB\nC id:old/key\n",
+            Some("x 2026-09-28 E dep:h8wz\n"),
+        ),
+        between: Some(("3", &["3 is now id:aaaa (was id:old/key)"])),
+        // (`id:aaaa`, drawn as a line without one draws, is left out.)
+        retry: ("A id:h8wz\nB\nC\n", Some("x 2026-09-28 E dep:h8wz\n")),
+        msgs: &["1 is now id:h8wz (was id:old/key)"],
+        ..CRASH_BASE
+    },
+    CrashRow {
+        name: "id repair of a twin first, retried for the line a done task waits on",
+        todo: "A id:old/key\nB\nC id:old/key\n",
+        done: Some("x 2026-09-28 E dep:old/key\n"),
+        op: Op::Id(None),
+        refs: "3,1",
+        after: (
+            "A id:old/key\nB\nC id:old/key\n",
+            Some("x 2026-09-28 E dep:h8wz\n"),
+        ),
+        retry_refs: Some("1"),
+        retry: (
+            "A id:h8wz\nB\nC id:old/key\n",
+            Some("x 2026-09-28 E dep:h8wz\n"),
+        ),
+        msgs: &["1 is now id:h8wz (was id:old/key)"],
+        ..CRASH_BASE
+    },
     CrashRow {
         name: "archive of a text that starts as done, crash after the first",
         todo: "x 2026-09-28 x Fix id:k\n",
@@ -1662,7 +1792,12 @@ fn a_crash_after_a_rename_then_a_retry() {
         assert!(fsio::is_crash(&err), "{}: {err}", row.name);
         expect_files(&dir, row.after, row.name);
         env.hooks = &fsio::OsHooks;
-        let out = apply(&env, row.op, row.refs).expect(row.name);
+        if let Some((refs, msgs)) = row.between {
+            let out = apply(&env, row.op, refs).expect(row.name);
+            assert_eq!(out.messages(), said(msgs), "{}: between", row.name);
+        }
+        let refs = row.retry_refs.unwrap_or(row.refs);
+        let out = apply(&env, row.op, refs).expect(row.name);
         expect_files(&dir, row.retry, row.name);
         assert_eq!(out.messages(), said(row.msgs), "{}: retry", row.name);
         assert_eq!(out.no_op(), row.no_op, "{}: retry no-op", row.name);

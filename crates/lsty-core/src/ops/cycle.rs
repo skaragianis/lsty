@@ -131,7 +131,8 @@ impl Tx {
     }
 
     /// The first loop a new `dep:` closes: the row's task, then the tasks
-    /// around back to it, open or done.
+    /// around back to it, open or done. A `dep:` that follows its task to
+    /// a new id is the same link, not a new one.
     fn dep_loop(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
         let loops = after.loops(Task::waits);
         self.edited_rows().find_map(|(at, row)| {
@@ -141,11 +142,15 @@ impl Tx {
             }
             let id = *self.tasks_after(after, [at]).first()?;
             let task = after.task(id)?;
-            let named = |&p: &TaskId| {
+            let read = self.read_as(task);
+            let named = |p: TaskId| {
                 let p = after.task(p).and_then(|p| after.id_of(p));
                 p.is_some_and(|n| added.iter().any(|a| a == n))
             };
-            let pres = task.waits().iter().copied().filter(named);
+            let new = |&p: &TaskId| {
+                named(p) && !self.was_link(after, (read, p), Task::waits)
+            };
+            let pres = task.waits().iter().copied().filter(new);
             loops.through(id, pres)
         })
     }

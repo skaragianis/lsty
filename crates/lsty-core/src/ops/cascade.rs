@@ -1,7 +1,8 @@
 //! The cascade: an id that no line carries any more is removed from the
-//! `dep:` tokens of the todo file, in the same write; and a task the write
-//! leaves started and blocked loses its claim, as a blocked task is never
-//! underway.
+//! `dep:` tokens of the todo file, in the same write, or, for an id `lsty
+//! id` replaced, followed with the line it found to that line's new id in
+//! both files; and a task the write leaves started and blocked loses its
+//! claim, as a blocked task is never underway.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -13,10 +14,9 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Clause, Msg, Name, Nr, Of, Source},
-    list::{State, Task},
-    query::contains,
-    todotxt::{Line, Stamp, TokenView, anchored},
+    errs::{Clause, Msg, Name, Of, Source, lossy},
+    list::{State, Task, TaskId},
+    todotxt::{Id, Line, Stamp, TokenView, anchored, is_gap},
 };
 
 /// What every line with a `dep:` tag contains.
@@ -30,15 +30,28 @@ impl Tx {
         self.did(message);
     }
 
-    /// The ids a line carried when read and no line will carry.
+    /// Says `message` about the id `now` put in place of `was` on the
+    /// line a `dep:` on `was` found when read. Each such `dep:` follows
+    /// that line to `now`, and the message tells which.
+    pub(super) fn say_renamed(&mut self, was: &[u8], now: &Id, message: Msg) {
+        self.lost.push((self.messages.len(), was.to_vec()));
+        self.renamed
+            .insert(was.to_vec(), now.as_str().as_bytes().to_vec());
+        self.say(message);
+    }
+
+    /// The ids a line carried when read and no line will carry, and the
+    /// ids `lsty id` replaced, followed whether a line keeps them or not:
+    /// only for the others are the lines of both files read.
     fn lost_ids(&self) -> BTreeSet<Vec<u8>> {
         let mut lost = self.gone_ids();
-        if lost.is_empty() {
-            return lost;
+        lost.retain(|id| !self.renamed.contains_key(id));
+        if !lost.is_empty() {
+            for (_, id) in self.live_ids() {
+                lost.remove(&id);
+            }
         }
-        for (_, id) in self.live_ids() {
-            lost.remove(&id);
-        }
+        lost.extend(self.renamed.keys().cloned());
         lost
     }
 
@@ -52,8 +65,10 @@ impl Tx {
             .collect()
     }
 
-    /// Removes the `dep:` of every lost id from the todo file, and adds
-    /// the numbers of the tasks it freed to the messages about the ids.
+    /// Removes the `dep:` of every lost id from the todo file, or, in
+    /// either file, makes it follow the line it found to its new id, and
+    /// adds the names of the tasks it touched to the messages about the
+    /// ids.
     pub(super) fn cascade(&mut self, env: &Env<'_>) {
         let lost = self.lost_ids();
         if lost.is_empty() {
@@ -61,13 +76,15 @@ impl Tx {
         }
         let today = env.clock.today_stamp();
         let mut freed: HashMap<Vec<u8>, Vec<Name>> = HashMap::new();
-        for index in self.todo.order().to_vec() {
-            let Some(cut) = self.unlink(index, &lost, today) else {
+        let (todo, done) = self.dep_lines();
+        let at = |source| move |index| LineRef { source, index };
+        let todo = todo.into_iter().map(at(Source::Todo));
+        for at in todo.chain(done.into_iter().map(at(Source::Done))) {
+            let Some(cut) = self.unlink(at, &lost, today) else {
                 continue;
             };
-            let at = self.todo.line_ref(index);
-            let nr = self.row_nr(at).map_or(0, Nr::get);
-            let name = self.row_name(at).typed(nr.to_string());
+            let nr = self.row_nr(at).map(|nr| at.source.numbered(nr));
+            let name = self.row_name(at).typed(nr.unwrap_or_default());
             for id in cut {
                 freed.entry(id).or_default().push(name.clone());
             }
@@ -76,12 +93,44 @@ impl Tx {
             let Some(names) = freed.remove(&id) else {
                 continue;
             };
+            let clauses = self.touched(&id, names);
             if let Some(message) = self.messages.get_mut(at) {
                 let said = std::mem::take(message);
-                *message = said.with(Clause::Unblocked(names.clone()));
-                self.notes.push(Clause::Unblocked(names).into());
+                *message = clauses.iter().cloned().fold(said, Msg::with);
+                let note = clauses.into_iter().fold(Msg::default(), Msg::with);
+                self.notes.push(note);
             }
         }
+    }
+
+    /// The clauses of the `names` the cascade touched for the id `id`:
+    /// unblocked, or, for a renamed id, now waiting for the new one.
+    fn touched(&self, id: &[u8], names: Vec<Name>) -> Vec<Clause> {
+        match self.renamed.get(id) {
+            None => vec![Clause::Unblocked(names)],
+            Some(now) => followed(names, &lossy(now)),
+        }
+    }
+
+    /// The rows the cascade may change, of the todo file and of the done
+    /// file. A line `lsty id` gave a new id is followed by the tasks that
+    /// waited for it when read, in either file; any other lost id is cut
+    /// from the todo file, read in the order written.
+    fn dep_lines(&self) -> (Vec<usize>, Vec<usize>) {
+        if self.renamed.is_empty() {
+            return (self.todo.order().to_vec(), Vec::new());
+        }
+        // A task waits for the first line of an id, the one that is renamed.
+        let firsts: Vec<TaskId> = (self.renamed.keys())
+            .filter_map(|id| self.snap.tasks_with_id(id).next())
+            .map(Task::task_id)
+            .collect();
+        let follows = |t: &&Task| t.waits().iter().any(|w| firsts.contains(w));
+        let rows = |source| {
+            let tasks = self.snap.in_source(source).iter().filter(follows);
+            tasks.map(|t| t.line_ref().index).collect()
+        };
+        (rows(Source::Todo), rows(Source::Done))
     }
 
     /// Takes the claim off every task of the todo file that the write
@@ -162,45 +211,85 @@ impl Tx {
         }
     }
 
-    /// Takes the `dep:` tokens of `lost` ids out of row `index`. Gives
-    /// the ids it cut; nothing when the row had none.
+    /// Points each `dep:` token of an id `lsty id` replaced at its new id,
+    /// in the line `at` of either file, and takes those of the other
+    /// `lost` ids out of a todo line. Gives the ids it touched; nothing
+    /// when the row had none.
     fn unlink(
         &mut self,
-        index: usize,
+        at: LineRef,
         lost: &BTreeSet<Vec<u8>>,
         today: Stamp,
     ) -> Option<BTreeSet<Vec<u8>>> {
-        let row = self.todo.rows().get(index)?;
-        if !contains(&row.raw, DEP, <[u8]>::eq) {
+        let row = self.file(at.source).rows().get(at.index)?;
+        let is_lost =
+            |t: &TokenView<'_>| t.is_tag(b"dep") && lost.contains(t.value);
+        if !may_name(&row.raw, |id| lost.contains(id)) {
             return None;
         }
         let line = Line::parse_shared(&row.raw);
-        let cut: BTreeSet<Vec<u8>> = line
-            .tokens()
-            .filter(|t| is_lost_dep(t, lost))
+        let touched: BTreeSet<Vec<u8>> = (line.tokens())
+            .filter(is_lost)
             .map(|t| t.value.to_vec())
             .collect();
-        if cut.is_empty() {
+        if touched.is_empty() {
             return None;
         }
-        let next = anchored(&line.parts(), today, |l| {
-            l.cut(|t| is_lost_dep(t, lost))
-        });
-        // A done line with no completion date keeps a `dep:` that holds
-        // its text off a stamp (see `anchored`): nothing to write.
-        if next.tokens().any(|t| is_lost_dep(&t, lost)) {
-            return None;
+        let mut next = self.follow(&line)?;
+        if at.source == Source::Todo {
+            let cut = anchored(&next.parts(), today, |l| l.cut(is_lost));
+            // A done line with no completion date keeps a `dep:` that holds
+            // its text off a stamp (see `anchored`): nothing to write.
+            if cut.tokens().any(|t| is_lost(&t)) {
+                return None;
+            }
+            next = cut;
         }
-        let row = self.todo.rows_mut().get_mut(index)?;
+        let row = self.file_mut(at.source).rows_mut().get_mut(at.index)?;
         row.raw = next.shared();
         row.path = row.path.max(Path::Action);
-        let line_ref = self.todo.line_ref(index);
-        self.side.push(line_ref);
-        Some(cut)
+        self.side.push(at);
+        Some(touched)
+    }
+
+    /// `line` with each `dep:` of an id `lsty id` replaced pointing at the
+    /// new id.
+    fn follow(&self, line: &Line) -> Option<Line> {
+        let mut next = line.clone();
+        for (i, tok) in line.tokens().enumerate() {
+            let now =
+                self.renamed.get(tok.value).filter(|_| tok.is_tag(b"dep"));
+            if let Some(now) = now {
+                next = next.replace_token(i, &[DEP, now].concat())?;
+            }
+        }
+        Some(next)
     }
 }
 
-/// Whether `tok` is a `dep:` of an id in `lost`.
-fn is_lost_dep(tok: &TokenView<'_>, lost: &BTreeSet<Vec<u8>>) -> bool {
-    tok.is_tag(b"dep") && lost.contains(tok.value)
+/// Whether some `dep:` in `raw` is followed, up to the next colon or gap,
+/// by an id `named` takes. A tag's value runs to a gap and has no colon,
+/// so every line whose `dep:` names one is kept, without parsing the many
+/// that do not.
+fn may_name(raw: &[u8], named: impl Fn(&[u8]) -> bool) -> bool {
+    let mut parts = raw.split(|b| *b == b':');
+    let mut key = parts.next().unwrap_or_default();
+    parts.any(|rest| {
+        let value = rest.split(|b| is_gap(*b)).next().unwrap_or_default();
+        let found = key.ends_with(b"dep") && named(value);
+        key = rest;
+        found
+    })
+}
+
+/// The clauses of the `names` whose `dep:` followed a line to the id
+/// `now`: those of the todo file, then those of the done file.
+fn followed(names: Vec<Name>, now: &str) -> Vec<Clause> {
+    let (todo, done): (Vec<Name>, Vec<Name>) =
+        names.into_iter().partition(|n| n.source == Source::Todo);
+    [todo, done]
+        .into_iter()
+        .filter(|names| !names.is_empty())
+        .map(|names| Clause::Followed(names, now.to_owned()))
+        .collect()
 }

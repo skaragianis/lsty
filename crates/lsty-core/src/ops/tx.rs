@@ -1,6 +1,11 @@
 //! The changes of one operation, staged until it has passed every check.
 
-use std::{borrow::Cow, collections::HashSet, path::PathBuf, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use rustix::fs::Mode as Perm;
 
@@ -61,7 +66,8 @@ pub(super) struct Tx {
     pub(super) landing: Option<Landing>,
     pub(super) todo: StagedFile,
     pub(super) done: StagedFile,
-    /// The file the operation moves lines into; it is written first.
+    /// The file written first: the one the operation moves lines into, or
+    /// the one whose `dep:` tokens follow an id put in place of another.
     pub(super) dest: Option<Source>,
     /// The lines the operation is about; they are reported as tasks.
     pub(super) primary: Vec<Primary>,
@@ -88,6 +94,9 @@ pub(super) struct Tx {
     /// Messages about an id the operation may remove: the message's
     /// index and the id.
     pub(super) lost: Vec<(usize, Vec<u8>)>,
+    /// The new id of the line each replaced id found: a `dep:` on it
+    /// follows.
+    pub(super) renamed: HashMap<Vec<u8>, Vec<u8>>,
     /// Both lines of each pair: a task and the copy of it in the other
     /// file. Neither can be paired again.
     pub(super) paired: HashSet<TaskId>,
@@ -164,6 +173,7 @@ impl Tx {
             heads: Vec::new(),
             passes: Vec::new(),
             lost: Vec::new(),
+            renamed: HashMap::new(),
             paired: HashSet::new(),
             crowded: Vec::new(),
             log: None,

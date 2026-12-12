@@ -38,6 +38,7 @@ pub fn restore(
         }
         tx.each_task(&targets, |tx, id| restore_task(tx, env, id, opts))
     })
+    .map(|out| out.with_new_id_hints(env))
 }
 
 /// Refuses a target that names a task of the todo file by number, whose

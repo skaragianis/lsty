@@ -420,6 +420,7 @@ impl Clause {
             | Self::FinishedMove(name) => vec![name],
             Self::Relinked(names)
             | Self::Unblocked(names)
+            | Self::Followed(names, _)
             | Self::Looped(names)
             | Self::Cycle(names)
             | Self::Twins(_, _, names) => names.iter_mut().collect(),
@@ -490,6 +491,7 @@ impl Of {
             | Self::NotValid(_)
             | Self::FirstCounts(_)
             | Self::IsId(..)
+            | Self::IsNowId(..)
             | Self::AlreadyHasId(_)
             | Self::AlreadyIn(_)
             | Self::Pass(..)
@@ -516,7 +518,9 @@ impl Hint {
             Self::Blocked(or) | Self::OwnBlocked(or) => {
                 or.as_deref_mut().map_or_else(Vec::new, Self::names_mut)
             }
-            Self::StartFirst(name) | Self::NewId(name, _) => vec![name],
+            Self::StartFirst(name)
+            | Self::NewId(name, _)
+            | Self::RenewId(name, _) => vec![name],
             Self::UseId(..)
             | Self::PriorityFirst(_)
             | Self::Usage(_)

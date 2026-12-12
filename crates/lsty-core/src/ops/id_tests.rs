@@ -317,12 +317,12 @@ const TWIN_ROWS: [Row; 9] = {
             Files("A id:c\nB id:k\nC id:z\n", ""),
         ),
         (
-            "both: one changes, and a dep on the id stays",
+            "both: the first changes, and the dep that found it follows",
             "A id:k\nB id:k\nC dep:k\n",
             "",
             "1,2",
             None,
-            Files("A id:aaaa\nB id:k\nC dep:k\n", ""),
+            Files("A id:2gx1\nB id:k\nC dep:2gx1\n", ""),
         ),
         (
             "one line: refused",

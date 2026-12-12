@@ -344,6 +344,7 @@ pub enum Refusal {
     /// The reference, and the text expected of it.
     NoTaskExpected(String, Vec<u8>),
     OneTaskId,
+    IdsOneFileAtATime,
     AgentIds,
     NoFreeId,
     BadId,

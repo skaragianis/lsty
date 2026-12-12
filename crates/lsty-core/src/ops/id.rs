@@ -12,30 +12,31 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Of, Refusal, Result, Source, lossy},
-    list::TaskId,
+    errs::{Code, Error, Msg, Of, Refusal, Result, Source, lossy},
+    list::{Task, TaskId},
     todotxt::{Id, Line, Stamp, anchored},
 };
 
 /// Gives each target an id: the one chosen, or else a random one. A
-/// task that has an id keeps it.
+/// task keeps an id that finds it; one that does not (an id lsty may not
+/// write, or one another line carries) is replaced, by one drawn from it
+/// when none is chosen; each `dep:` that found it follows it to the new
+/// one.
 ///
 /// # Errors
 ///
 /// `invalid_value` for a chosen id that is not one or that an agent
-/// chose for a task without one, `wrong_state` for one that differs
-/// from the task's id, a usage error for one chosen for several tasks,
-/// and what the rules refuse.
+/// chose, `wrong_state` for one that differs from an id that finds its
+/// task, `id_taken` for one another line carries, a usage error for one
+/// chosen for several tasks, and what the rules refuse.
 pub fn id(
     env: &Env<'_>,
     targets: &[Target],
     chosen: Option<&str>,
 ) -> Result<Outcome> {
     let chosen = check_chosen(chosen, targets.len())?;
-    let archived = targets
-        .iter()
-        .any(|t| t.line().is_some_and(|(source, _)| source == Source::Done));
-    run(env, "id", archived, |tx| {
+    // A done target, or a repair a done task waits on, writes done.txt.
+    run(env, "id", true, |tx| {
         give_ids(tx, env, targets, chosen.as_ref())
     })
 }
@@ -86,15 +87,64 @@ fn give_id(
         let id = chosen_or_drawn(tx, env, chosen, taken)?;
         return put_id(tx, env, task, &id);
     };
-    if keep_id(tx, task, &have, chosen)?
-        && chosen.is_none_or(|c| c.as_str().as_bytes() != have)
-    {
-        let id = chosen_or_drawn(tx, env, chosen, taken)?;
-        return put_id(tx, env, task, &id);
+    // Only `lsty id` replaces an id lsty may not write.
+    if Id::is_valid(&have) && !keep_id(tx, task, &have, chosen)? {
+        tx.say(tx.name(task).of(Of::IsId(lossy(&have), true)));
+        return Ok(());
     }
-    let have = lossy(&have);
-    tx.say(tx.name(task).of(Of::IsId(have, true)));
+    if chosen.is_some_and(|c| c.as_str().as_bytes() == have) {
+        // The same id as the line has stages nothing for the rules to see.
+        tx.refuse_taken(task, &have)?;
+    }
+    // A `dep:` finds the first line of an id, the todo file first. That
+    // line draws its new id from the old one, which a retry of a write
+    // stopped between the files draws again wherever the line has moved;
+    // any other line draws as one without an id does.
+    let found = tx.snapshot().tasks_with_id(&have).next();
+    if found.is_none_or(|t| t.task_id() != task) {
+        let id = chosen_or_drawn(tx, env, chosen, taken)?;
+        let said = renew_id(tx, task, &have, &id)?;
+        tx.say(said);
+        return Ok(());
+    }
+    let draw = || taken.draw_seeded(tx.snapshot(), &have);
+    let id = chosen_or(env, chosen, draw)?;
+    followers_first(tx, task)?;
+    let said = renew_id(tx, task, &have, &id)?;
+    tx.say_renamed(&have, id.id(), said);
     Ok(())
+}
+
+/// Writes first the other file, when a task there waits for `task`:
+/// written last, the line still has its old id when the write stops
+/// between the files, and a retry finishes it. Refuses a call whose lines
+/// would need each file first.
+fn followers_first(tx: &mut Tx, task: TaskId) -> Result<()> {
+    let snap = tx.snapshot();
+    let found = snap.task(task).ok_or_else(gone)?;
+    let other = found.source().pick(Source::Done, Source::Todo);
+    let waits = |t: &Task| t.waits().contains(&task);
+    if !snap.in_source(other).iter().any(waits) {
+        return Ok(());
+    }
+    if tx.dest.is_some_and(|d| d != other) {
+        return Err(Error::new(Code::Usage, Refusal::IdsOneFileAtATime));
+    }
+    tx.dest = Some(other);
+    Ok(())
+}
+
+/// Puts `id` in place of `was`, the id of the task, one that does not
+/// find it, and gives what to say.
+fn renew_id(tx: &mut Tx, task: TaskId, was: &[u8], id: &NewId) -> Result<Msg> {
+    let line = tx.current(task).ok_or_else(gone)?;
+    let at = first_of_key(&line, b"id").ok_or_else(gone)?;
+    let token = format!("id:{}", id.id());
+    let new = line.replace_token(at, token.as_bytes()).ok_or_else(gone)?;
+    tx.set(task, new.raw(), Path::Action);
+    Ok(tx
+        .name(task)
+        .of(Of::IsNowId(id.id().to_string(), lossy(was))))
 }
 
 /// An id for a task that has none, and who worded it.
@@ -120,10 +170,19 @@ pub(super) fn chosen_or_drawn(
     chosen: Option<&Id>,
     taken: &mut Taken,
 ) -> Result<NewId> {
+    chosen_or(env, chosen, || taken.draw(tx.snapshot(), env.ids))
+}
+
+/// `chosen`, which an agent may not give, or else the id `draw` gives.
+fn chosen_or(
+    env: &Env<'_>,
+    chosen: Option<&Id>,
+    draw: impl FnOnce() -> Result<Id>,
+) -> Result<NewId> {
     refuse_agent_id(&env.actor, chosen.is_some())?;
     Ok(match chosen {
         Some(chosen) => NewId::Chosen(chosen.clone()),
-        None => NewId::Drawn(taken.draw(tx.snapshot(), env.ids)?),
+        None => NewId::Drawn(draw()?),
     })
 }
 
