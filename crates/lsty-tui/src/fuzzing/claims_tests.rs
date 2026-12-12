@@ -332,7 +332,7 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
     // file's first; an id two lines of a file hold names no task.
     let files = [
         b"A id:a\nB dep:a\nC id:c\nF id:f".to_vec(),
-        b"x D id:a\nx E id:e\nx F id:f\nx G id:f".to_vec(),
+        b"x D id:a\nx E id:e\nx F id:f\nx G id:f\nH\nI wontdo:true".to_vec(),
     ];
     let rows = HashMap::from([(1, (0, 0))]);
     let lines = [
@@ -859,7 +859,36 @@ fn counts_say_their_lines(files: &Files) {
     let said = [passed(1, Pass::AlreadyDue)];
     let said = (Command::Due, said.as_slice());
     assert!(count(said, due, &[(0, 1)]) && !count(said, due, &[(0, 0)]));
+    done_lines_count_as_marked(count, todo);
     moves_count_every_row_they_acted_on(count);
+}
+
+/// A line of done.txt that a `do` or `wontdo` left as it was counts already
+/// done when marked, archived when not, whatever its tags.
+fn done_lines_count_as_marked<'a, F>(count: F, todo: &'a [u8])
+where
+    F: Fn((Command, &[C]), [&'a [u8]; 2], &'a [(usize, usize)]) -> bool,
+{
+    let finish = [
+        (Command::Do, Did::Done, b"x A id:a\nB".as_slice()),
+        (Command::Wontdo, Did::WontDo, b"x A id:a wontdo:true\nB"),
+    ];
+    let left: [(&[_], _); 3] = [
+        (&[(0, 0), (1, 1)], Pass::AlreadyDone),
+        (&[(0, 0), (1, 4)], Pass::Archived),
+        (&[(0, 0), (1, 5)], Pass::Archived),
+    ];
+    let whys = [Pass::AlreadyDone, Pass::AlreadyWontdo, Pass::Archived];
+    for (c, d, after) in finish {
+        for (seen, right) in left {
+            for why in whys {
+                let said =
+                    [tasks(1, Tasks::Did(d)), tasks(1, Tasks::Passed(why))];
+                let held = count((c, &said), [todo, after], seen);
+                assert_eq!(held, why == right, "{c:?} {seen:?} {why:?}");
+            }
+        }
+    }
 }
 
 /// A move that wrote counts every row it acted on, twins alike: `B` and the

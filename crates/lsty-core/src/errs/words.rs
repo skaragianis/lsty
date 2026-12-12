@@ -458,6 +458,7 @@ pub const fn pass_words(why: Pass) -> &'static str {
     match why {
         Pass::AlreadyDone => "already done",
         Pass::AlreadyWontdo => "already won't do",
+        Pass::Archived => "already archived",
         Pass::Underway => "already underway",
         Pass::NotUnderway => "not underway",
         Pass::AlreadyDue => "already due",

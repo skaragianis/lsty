@@ -19,6 +19,8 @@ pub enum Pass {
     AlreadyDone,
     /// `do`, `wontdo` or `due` on a task that is won't do.
     AlreadyWontdo,
+    /// `do` or `wontdo` pressed on an unmarked line of the done file.
+    Archived,
     /// `start` on a task that is underway.
     Underway,
     /// `stop` on a task that is not underway.

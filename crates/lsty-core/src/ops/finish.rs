@@ -178,21 +178,28 @@ fn named_tasks<'a>(
 }
 
 /// Why, and what follows it, a command says about a task that is already
-/// done, or won't do: the way to change the decision, as the task was
-/// given, unless a `wontdo` repeats it.
+/// done, won't do or (an unmarked line of the done file) archived: the way
+/// to change that, as the task was given, unless the command repeats it.
 pub(super) fn already_done(
     tx: &Tx,
     id: TaskId,
     line: &Line,
     wontdo: bool,
 ) -> (Pass, Option<Hint>) {
-    let why = if line.has_wontdo() {
+    let why = if !line.is_done() {
+        Pass::Archived
+    } else if line.has_wontdo() {
         Pass::AlreadyWontdo
     } else {
         Pass::AlreadyDone
     };
-    let hint = (line.has_wontdo() != wontdo)
-        .then(|| tx.task_hint(Verb::Reopen, id, After::First));
+    let repeats = if wontdo {
+        Pass::AlreadyWontdo
+    } else {
+        Pass::AlreadyDone
+    };
+    let hint =
+        (why != repeats).then(|| tx.task_hint(Verb::Reopen, id, After::First));
     (why, hint)
 }
 

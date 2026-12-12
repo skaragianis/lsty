@@ -11,13 +11,14 @@ use crate::press::Command::{self, Do, Due, Start, Stop, Wontdo};
 
 /// Each reason a key passes a task over, with the commands that give it,
 /// read off the core's `tx.pass` calls, the first the one that leaves a
-/// task in that state.
-pub(in crate::fuzzing) const PASSES: [(Pass, &[Command]); 5] = [
+/// task in that state; none leaves one archived, so that row comes last.
+pub(in crate::fuzzing) const PASSES: [(Pass, &[Command]); 6] = [
     (Pass::AlreadyDone, &[Do, Wontdo, Due]),
     (Pass::AlreadyWontdo, &[Wontdo, Do, Due]),
     (Pass::Underway, &[Start]),
     (Pass::NotUnderway, &[Stop]),
     (Pass::AlreadyDue, &[Due]),
+    (Pass::Archived, &[Do, Wontdo]),
 ];
 
 /// The state the command `c` leaves a task in, as the reason it passes
