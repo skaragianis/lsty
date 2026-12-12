@@ -13,7 +13,7 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Clause, Code, Error, Field, Name, Ref, Result},
+    errs::{Clause, Code, Error, Field, Id, Name, Ref, Result},
     list::{Links, Loops, Snapshot, Task, TaskId},
     todotxt::Line,
 };
@@ -130,14 +130,17 @@ impl Tx {
             .collect()
     }
 
-    /// The first loop a new `dep:` closes: the row's task, then the tasks
-    /// around back to it, open or done. A `dep:` that follows its task to
-    /// a new id is the same link, not a new one.
+    /// The first loop a new link closes: the row's task, then the tasks
+    /// around back to it, open or done. A link is new when the task did
+    /// not have it when read, and made by a `dep:` the row gained or, for a
+    /// task that now waits for itself, by any edit (an `id:` its own
+    /// `dep:` names). A `dep:` that follows its task to a new id is the
+    /// same link.
     fn dep_loop(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
         let loops = after.loops(Task::waits);
         self.edited_rows().find_map(|(at, row)| {
             let added = self.new_deps(row);
-            if added.is_empty() {
+            if added.is_empty() && !names_itself(row) {
                 return None;
             }
             let id = *self.tasks_after(after, [at]).first()?;
@@ -148,7 +151,8 @@ impl Tx {
                 p.is_some_and(|n| added.iter().any(|a| a == n))
             };
             let new = |&p: &TaskId| {
-                named(p) && !self.was_link(after, (read, p), Task::waits)
+                (p == id || named(p))
+                    && !self.was_link(after, (read, p), Task::waits)
             };
             let pres = task.waits().iter().copied().filter(new);
             loops.through(id, pres)
@@ -182,12 +186,14 @@ impl Tx {
         after: &Snapshot,
         task: &Task,
     ) -> (Name, Ref) {
-        match self.read_as(task) {
+        let (name, r) = match self.read_as(task) {
             Some(read) => {
                 (self.snap.name(read, read.handle()), self.snap.ref_of(read))
             }
             None => (self.name_written(after, task), after.ref_of(task)),
-        }
+        };
+        let id = name.id.as_ref().map(Id::to_string);
+        (name, Ref { id, ..r })
     }
 
     /// The task as a message names it: by its row when the write read it,
@@ -232,4 +238,11 @@ impl Hash for Ring<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.tasks().for_each(|t| t.hash(state));
     }
+}
+
+/// Whether the line of `row` has a `dep:` on its own id.
+fn names_itself(row: &Row) -> bool {
+    let line = Line::parse_shared(&row.raw);
+    let tags = line.tags();
+    tags.id.is_some_and(|id| tags.deps.contains(&id))
 }

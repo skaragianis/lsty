@@ -182,6 +182,7 @@ const ALSO_ON_1: Want = twinned(
     "use lsty id done:1 --expect 'D' to give one a new id",
 );
 const D2: &str = "x 2026-09-28 D id:d\nx 2026-09-28 E id:d\n";
+const SELF_WAIT: Want = cycle("1 → 1 would be a dependency cycle", &[1, 1]);
 const GONE1_NL: &str = "x 2026-09-28 A id:a\n";
 const HELD2: &str = "A id:a started:2026-09-29T0800Z owner:agent2\n";
 const HELD1_DEP: &str =
@@ -838,6 +839,25 @@ const DEP_ROWS: &[Case] = &[
                 &["1 is id:new", "2 → 1 → 2 is now a dependency cycle"],
             ),
         )],
+    },
+    // A task made to wait for itself is refused, whatever writes the id.
+    Case {
+        name: "an id its own dep: names makes a task wait for itself",
+        todo: "A dep:new\n",
+        done: None,
+        steps: &[
+            step(Call::Id("1", Some("new")), SELF_WAIT),
+            step(Call::Append("1", "id:new"), SELF_WAIT),
+            step(Call::Replace("1", "A dep:new id:new"), SELF_WAIT),
+            step(Call::Tag("1", "id:new"), SELF_WAIT),
+            step(Call::Prepend("1", "id:new"), SELF_WAIT),
+        ],
+    },
+    Case {
+        name: "an id put in place that its own dep: names",
+        todo: "A id:a/k dep:new\n",
+        done: None,
+        steps: &[step(Call::Id("1", Some("new")), SELF_WAIT)],
     },
     Case {
         name: "prepend that closes a loop",
