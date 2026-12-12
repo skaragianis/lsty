@@ -19,48 +19,53 @@ fn ended() -> usize {
     ENDED.with(Cell::get)
 }
 
-/// A selection the list ended, by the lines of the todo file it held.
+/// A selection the list ended, by the texts of the todo file it held.
 pub(super) struct Remembered {
     /// Which selection of the list it is ([`ended`]).
     ended: usize,
     /// How many rows it held.
     len: usize,
-    /// Where each line of the todo file it held is now, none once gone, and
-    /// its text as it was selected or the person's own writes left it.
-    lines: Vec<Line>,
+    /// The texts of the todo file it held, and the new text of each line
+    /// the person's own writes since rewrote between its ends.
+    plus: Vec<Vec<u8>>,
+    /// The old text of each of those lines.
+    minus: Vec<Vec<u8>>,
 }
-
-/// Where a line held is now, if anywhere, and its text.
-type Line = (Option<usize>, Vec<u8>);
 
 impl Remembered {
     /// The selection of the rows `rows` of the todo file `todo` and of the
     /// done file, not yet ended.
     fn of(rows: &[Row], todo: &[u8]) -> Self {
         let texts = claims::lines(todo);
-        let line = |r: &Row| (Some(r.nr.index()), texts[r.nr.index()].into());
         let todo = rows.iter().filter(|r| r.source == Source::Todo);
         Self {
             ended: 0,
             len: rows.len(),
-            lines: todo.map(line).collect(),
+            plus: todo.map(|r| texts[r.nr.index()].into()).collect(),
+            minus: Vec::new(),
         }
     }
 
-    /// Follows the lines through a write that put each line of the todo
-    /// file at `moved`. The person's own write, which made the todo file
-    /// `own[0]` into `own[1]`, gives a line it left standing its new text,
-    /// only while the line was the text held; another program's write
-    /// changes no text, so a line it rewrote is no longer one of the texts
-    /// held, even after the person's own write.
-    fn follow(&mut self, moved: &[Option<usize>], own: Option<[&[u8]; 2]>) {
-        let [was, now] = own.map_or_default(|f| f.map(claims::lines));
-        for (at, text) in &mut self.lines {
-            let held = at.and_then(|i| was.get(i)) == Some(&&text[..]);
-            *at = at.and_then(|i| moved.get(i).copied().flatten());
-            let new = at.and_then(|j| now.get(j)).filter(|_| held);
-            if let Some(new) = new.filter(|l| !l.trim_ascii().is_empty()) {
-                *text = new.to_vec();
+    /// Follows the person's own write, which made the todo file `was` into
+    /// `now`, putting each of its lines at `moved`: each line `between` the
+    /// ends (of `was`), a task before and after, counts with its text after
+    /// in place of its text before. As a task is told by its text, which
+    /// line it is does not matter; another program's write changes no text.
+    fn follow(
+        &mut self,
+        moved: &[Option<usize>],
+        [was, now]: [&[u8]; 2],
+        between: &[usize],
+    ) {
+        let [was, now] = [was, now].map(claims::lines);
+        let task = |l: &&&[u8]| !l.trim_ascii().is_empty();
+        for &i in between {
+            let new = moved.get(i).copied().flatten().and_then(|j| now.get(j));
+            if let Some((old, new)) =
+                was.get(i).filter(task).zip(new.filter(task))
+            {
+                self.plus.push(new.to_vec());
+                self.minus.push(old.to_vec());
             }
         }
     }
@@ -78,17 +83,20 @@ impl Remembered {
         assert_eq!(rows.len(), self.len, "gv: another count: {name}");
         let texts = claims::lines(todo);
         let rows = rows.iter().filter(|r| r.source == Source::Todo);
-        let mut shown: Vec<_> = rows.map(|r| texts[r.nr.index()]).collect();
-        let mut held: Vec<_> = self.lines.iter().map(|l| &l.1[..]).collect();
+        let minus = self.minus.iter().map(Vec::as_slice);
+        let shown = rows.map(|r| texts[r.nr.index()]);
+        let mut shown: Vec<_> = shown.chain(minus).collect();
+        let mut held: Vec<_> = self.plus.iter().map(Vec::as_slice).collect();
         shown.sort_unstable();
         held.sort_unstable();
         assert_eq!(shown, held, "gv: other texts than it held: {name}");
     }
 }
 
-/// How many selections the list had ended before a key, and the selection
-/// then, if the list had read the files.
-type Made = (usize, Option<Remembered>);
+/// How many selections the list had ended before a key, the selection
+/// then, if the list had read the files, and the lines of the todo file on
+/// disk from end to end of the last selection and of this one.
+type Made = (usize, Option<Remembered>, [Vec<usize>; 2]);
 
 impl Side {
     /// Whether the list holds the todo file as it is on disk.
@@ -108,7 +116,16 @@ impl Side {
         let rows = m.selected_rows().map(|(a, b)| &m.rows[a..=b]);
         let read = m.snap.todo().to_bytes() == todo;
         let rows = rows.unwrap_or_default();
-        (ended(), read.then(|| Remembered::of(rows, todo)))
+        let lines = |rows: &[Row]| {
+            let todo = rows.iter().filter(|r| r.source == Source::Todo);
+            let on_disk = todo.flat_map(|r| self.follow((0, r.nr.index())));
+            on_disk.map(|(_, line)| line).collect()
+        };
+        (
+            ended(),
+            read.then(|| Remembered::of(rows, todo)),
+            [lines(m.last_visual_between()), lines(rows)],
+        )
     }
 
     /// Takes the selection the key `press` ended, or follows the one
@@ -116,7 +133,7 @@ impl Side {
     /// selected, if the list `read` the files.
     pub(super) fn remember(
         &mut self,
-        (before, selected): Made,
+        (before, selected, [between, ending]): Made,
         press: &Press<'_>,
         (asked, read): (Hint, bool),
     ) {
@@ -129,20 +146,12 @@ impl Side {
             return;
         };
         let [was, wrote] = press.files.map(|f| &f[0][..]);
-        last.follow(press.moved, (was != wrote).then_some([was, wrote]));
+        // A key that ended the selection wrote between its ends.
+        let between = if now == before { between } else { ending };
+        last.follow(press.moved, [was, wrote], &between);
         let gv = |(a, answer)| a == Action::ReselectVisual && !dim(answer);
         if asked.is_some_and(gv) && read {
             last.held(&self.model, wrote, press.name);
         }
-    }
-
-    /// Follows the last selection through a write of another program, which
-    /// made the todo file `before` into `after`.
-    pub(super) fn rewritten(&mut self, before: Vec<u8>, after: Vec<u8>) {
-        let Some(last) = &mut self.last else {
-            return;
-        };
-        let [before, after] = [before, after].map(|f| [f, Vec::new()]);
-        last.follow(&claims::rows_kept((&before, &after)), None);
     }
 }
