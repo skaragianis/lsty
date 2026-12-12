@@ -526,7 +526,8 @@ impl std::error::Error for Error {
 /// An `io` error for `op` on `path`, worded
 /// `open /x/todo.txt: no such file or directory`.
 pub fn io(op: Op, path: &Path, err: io::Error) -> Error {
-    with_source(Fail::Io(op, path.to_owned(), None, (&err).into()), err)
+    let at = Box::new((path.to_owned(), None));
+    with_source(Fail::Io(op, at, (&err).into()), err)
 }
 
 /// An `io` error with two layers, worded
@@ -538,8 +539,9 @@ pub(crate) fn io_at(
     (inner_op, inner_path): (Op, &Path),
     err: io::Error,
 ) -> Error {
-    let under = Some((inner_op, inner_path.to_owned()));
-    with_source(Fail::Io(op, path.to_owned(), under, (&err).into()), err)
+    let at =
+        Box::new((path.to_owned(), Some((inner_op, inner_path.to_owned()))));
+    with_source(Fail::Io(op, at, (&err).into()), err)
 }
 
 /// An `io` error for a failed rename of `from` to `to`, worded

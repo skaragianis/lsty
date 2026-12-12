@@ -86,7 +86,8 @@ pub(in super::super) fn words(fail: &Fail) -> String {
     let p = |path: &Path| lossy_path(path);
     match fail {
         Fail::System(why) => why.to_string(),
-        Fail::Io(op, path, under, why) => {
+        Fail::Io(op, at, why) => {
+            let (path, under) = &**at;
             let under = under.as_ref().map_or_else(String::new, |(op, at)| {
                 format!("{}: ", step(*op, at))
             });
@@ -106,7 +107,7 @@ pub(in super::super) fn words(fail: &Fail) -> String {
             };
             format!("{section}.{}: {why}", shown(key))
         }
-        Fail::Toml(e) => e.message().to_owned(),
+        Fail::Toml(message) => message.clone(),
         Fail::Shell(why, text) => format!("{}: {text}", shell(why)),
         Fail::Line(command, why) => format!(":{command}: {why}"),
         Fail::Busy(name) => {

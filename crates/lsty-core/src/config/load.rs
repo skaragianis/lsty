@@ -120,7 +120,7 @@ pub(crate) fn parse_table(
     })?;
     let table = DeTable::parse(text).map_err(|e| {
         let at = e.span().map_or(0, |s| s.start);
-        on(error_line(data, at), Fail::Toml(e))
+        on(error_line(data, at), Fail::Toml(e.message().to_owned()))
     })?;
     match range_error(text, table.get_ref()) {
         Some((at, why)) => Err(on(line_at(data, at), why.into())),

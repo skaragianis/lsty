@@ -162,6 +162,9 @@ pub enum Operator {
     And,
 }
 
+/// A failed file's path, and the system call's when it is given.
+type IoPaths = (PathBuf, Option<(Op, PathBuf)>);
+
 /// Why a call failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fail {
@@ -171,7 +174,7 @@ pub enum Fail {
     Accepts(Box<Self>, Vec<Accepted>),
     /// A file operation on a path failed, as the system call under it
     /// did when it is given, then why.
-    Io(Op, PathBuf, Option<(Op, PathBuf)>, Box<Self>),
+    Io(Op, Box<IoPaths>, Box<Self>),
     /// The rename of a file onto another failed, and why.
     Rename(PathBuf, PathBuf, Box<Self>),
     /// What failed, by its name as written, then why.
@@ -185,7 +188,7 @@ pub enum Fail {
     /// An entry of a table of `config.toml`, then why.
     Entry(Section, String, Box<Self>),
     /// What the TOML parser says of a file.
-    Toml(toml::de::Error),
+    Toml(String),
     /// Why a line of todo.sh's config file is not read, then the line.
     Shell(Shell, String),
     /// A colon-line command refused a value, and why.
