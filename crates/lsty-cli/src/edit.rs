@@ -46,7 +46,8 @@ pub(crate) fn pri(call: &Call<'_>) -> Result<Written> {
     call.mutate(|env| ops::pri(env, &pairs))
 }
 
-/// `lsty id`: gives each reference an id, chosen or random.
+/// `lsty id`: gives each reference an id, chosen or random, in place of
+/// one that does not find it.
 pub(crate) fn id(call: &Call<'_>) -> Result<Written> {
     if call.parsed.args.len() > 2 {
         return Err(too_many());

@@ -10,8 +10,8 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Fixed, Id, Msg, Name, Nr, Pass, Place, Source},
-    list::{Snapshot, Task, TaskId},
+    errs::{Fixed, Hint, Id, Msg, Name, Nr, Pass, Place, Source},
+    list::{Snapshot, Task, TaskId, expect_arg},
 };
 
 /// A task an operation left as it was: which of its primary lines, why, and
@@ -368,6 +368,53 @@ impl Tx {
 fn sorted(mut ids: Vec<TaskId>) -> Vec<TaskId> {
     ids.sort();
     ids
+}
+
+impl Outcome {
+    /// For an agent, who names tasks by id, the outcome with a hint for
+    /// each id of its tasks that does not find its task in the list the
+    /// write leaves.
+    pub(super) fn with_new_id_hints(mut self, env: &Env<'_>) -> Self {
+        if !env.actor.is_human() {
+            for hint in new_id_hints(&self.after, &self.tasks) {
+                self.notes.push(hint.clone().into());
+                self.messages.push(hint.into());
+            }
+        }
+        self
+    }
+}
+
+/// Each id of `tasks` that does not find its task in `after`: the `lsty
+/// id` that gives the first of them, in file order, a new one.
+fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
+    let mut seen = HashSet::new();
+    let mut hints = Vec::new();
+    for task in sorted(tasks.to_vec()).iter().filter_map(|t| after.task(*t)) {
+        let Some(id) = after.id_of(task) else {
+            continue;
+        };
+        let finds = Id::is_valid(id) && after.found_id(task).is_some();
+        if finds || !seen.insert(id) {
+            continue;
+        }
+        hints.push(new_id_hint(after, task, id));
+    }
+    hints
+}
+
+/// The `lsty id` that gives `task` a new id in place of `id`: one more
+/// line has, or one that is not valid.
+fn new_id_hint(after: &Snapshot, task: &Task, id: &[u8]) -> Hint {
+    let at = task.source().numbered(task.nr());
+    let name =
+        Name::new(at, None, task.source(), Some(Place::Written(task.nr())));
+    let expect = expect_arg(after, task);
+    if after.with_id(id).len() > 1 {
+        Hint::NewId(name, expect)
+    } else {
+        Hint::RenewId(name, expect)
+    }
 }
 
 /// Takes from `name`, line `nr` of `source`, an id that does not find

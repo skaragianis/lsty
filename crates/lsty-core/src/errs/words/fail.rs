@@ -254,6 +254,11 @@ fn refusal(fail: &Refusal) -> String {
             format!("task {handle} does not exist, expected {}", quote(text))
         }
         Refusal::OneTaskId => "a chosen id takes one task".into(),
+        Refusal::IdsOneFileAtATime => {
+            "repair the ids of the todo file and of the done file in \
+             separate calls"
+                .into()
+        }
         Refusal::AgentIds => "lsty gives agents their ids".into(),
         Refusal::NoFreeId => "no id is free".into(),
         Refusal::BadId => {

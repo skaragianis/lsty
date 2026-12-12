@@ -194,6 +194,15 @@ impl Tx {
             })
     }
 
+    /// Refuses `id` for the task `task` when another line carries it, as
+    /// a write that gives it is refused: also when it is the id the task
+    /// has, which the write would leave as it is.
+    pub(super) fn refuse_taken(&self, task: TaskId, id: &[u8]) -> Result<()> {
+        let at = self.line_ref(task)?;
+        let have = self.id_bytes(task);
+        self.check_taken(at, id, have.as_deref(), &self.held_ids())
+    }
+
     fn check_taken(
         &self,
         at: LineRef,

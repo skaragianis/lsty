@@ -187,6 +187,14 @@ const HELD2: &str = "A id:a started:2026-09-29T0800Z owner:agent2\n";
 const HELD1_DEP: &str =
     "A id:a started:2026-09-29T0800Z owner:agent1\nB dep:a\n";
 
+const ONE_FILE_AT_A_TIME: Want = Want::Refused(Refused {
+    message: Some(
+        "repair the ids of the todo file and of the done file in separate \
+         calls",
+    ),
+    ..REFUSED
+});
+
 const DEP_ROWS: &[Case] = &[
     Case {
         name: "dep gives the prerequisite an id",
@@ -508,6 +516,16 @@ const DEP_ROWS: &[Case] = &[
             refused(Code::WrongState),
         )],
     },
+    // Only `lsty id` puts an id in place of one lsty may not write.
+    Case {
+        name: "dep with a chosen id, on an id lsty may not write",
+        todo: "A id:old/key\nB\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("2", "1", Some("parser")),
+            refused(Code::WrongState),
+        )],
+    },
     Case {
         name: "dep for two waiting tasks",
         todo: "A\nB\nC\n",
@@ -795,6 +813,33 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
+        name: "an id lsty id puts in place that a dep: named: said",
+        todo: "A id:old/key dep:b\nB id:b dep:new\n",
+        done: None,
+        steps: &[step(
+            Call::Id("1", Some("new")),
+            said_ok(
+                "A id:new dep:b\nB id:b dep:new\n",
+                &[
+                    "1 is now id:new (was id:old/key)",
+                    "2 → 1 → 2 is now a dependency cycle",
+                ],
+            ),
+        )],
+    },
+    Case {
+        name: "an id lsty id gives that a dep: named: said",
+        todo: "A dep:b\nB id:b dep:new\n",
+        done: None,
+        steps: &[step(
+            Call::Id("1", Some("new")),
+            said_ok(
+                "A dep:b id:new\nB id:b dep:new\n",
+                &["1 is id:new", "2 → 1 → 2 is now a dependency cycle"],
+            ),
+        )],
+    },
+    Case {
         name: "prepend that closes a loop",
         todo: "A id:a dep:b\nB id:b\n",
         done: None,
@@ -878,6 +923,18 @@ const DEP_ROWS: &[Case] = &[
         todo: "A\nB\n",
         done: None,
         steps: &[step(Call::Dep("1,2", "1", None), refused(Code::Cycle))],
+    },
+    // Each repair writes the file of its dependents first, so that a
+    // retry finishes a write stopped between the files: a call whose
+    // repairs need each file first is refused, in either order.
+    Case {
+        name: "repairs whose dependents are each in the other file",
+        todo: "A id:old/key\nG dep:bad/x\n",
+        done: Some("x 2026-01-01 E dep:old/key\nx 2026-01-01 F id:bad/x\n"),
+        steps: &[
+            step(Call::Id("1,done:2", None), ONE_FILE_AT_A_TIME),
+            step(Call::Id("done:2,1", None), ONE_FILE_AT_A_TIME),
+        ],
     },
 ];
 
@@ -985,13 +1042,13 @@ const DEL_ROWS: &[Case] = &[
     },
     Case {
         name: "del cascades, and a retry by id finds nothing",
-        todo: "A id:a\nB dep:a\nC dep:a dep:x\n",
+        todo: "A id:a\nB dep:a\tb\nC dep:a dep:x\n",
         done: None,
         steps: &[
             step(
                 Call::Del("1", PLAIN),
                 Want::Done(Done {
-                    file: "\nB\nC dep:x\n",
+                    file: "\nB\tb\nC dep:x\n",
                     msgs: Some(&["1 deleted; unblocked 2, 3"]),
                     changed: Some(&[2, 3]),
                     ..DONE
@@ -1490,9 +1547,10 @@ fn check_read_ids(at: &str, err: &Error, read: &[&str]) {
     }
 }
 
-/// The id a line of the list read holds.
+/// The id a line of the list read holds, if lsty may write it.
 fn read_id(line: &str) -> Option<String> {
-    Line::parse(line.as_bytes()).tags().id.map(lossy)
+    let line = Line::parse(line.as_bytes());
+    line.tags().id.filter(|id| Id::is_valid(id)).map(lossy)
 }
 
 /// The refusal names every task of the path by its line in the list

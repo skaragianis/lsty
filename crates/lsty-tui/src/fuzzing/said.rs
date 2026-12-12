@@ -320,6 +320,7 @@ impl Then {
             Hint::OwnBlocked(_)
             | Hint::StartFirst(_)
             | Hint::NewId(..)
+            | Hint::RenewId(..)
             | Hint::UseId(..)
             | Hint::PriorityFirst(_)
             | Hint::Usage(_)
@@ -745,7 +746,8 @@ fn read(c: &C, selected: bool, out: &mut Vec<Clause>) {
         | C::NoTask(_)
         | C::Fail(_)
         | C::Logged(_)
-        | C::Command(_) => (None, Kind::Told),
+        | C::Command(_)
+        | C::Followed(..) => (None, Kind::Told),
     };
     out.push(Clause::new(name, kind));
 }
@@ -864,7 +866,8 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         | O::StartsOn(_)
         | O::WasBlockedBy(_)
         | O::HasNoTerm(_)
-        | O::AlreadyIn(_) => Kind::Told,
+        | O::AlreadyIn(_)
+        | O::IsNowId(..) => Kind::Told,
         O::NextAdded(..) => Kind::Unkept,
         O::WouldCloseCycle(id) => Kind::Closes(id.clone()),
         O::Claim(how, holder, yours, since) => {

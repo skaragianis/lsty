@@ -54,6 +54,9 @@ pub enum Clause {
     Relinked(Vec<Name>),
     /// The dependents a removal unblocked.
     Unblocked(Vec<Name>),
+    /// The dependents, all of one file, whose `dep:` followed the task it
+    /// found to its new id.
+    Followed(Vec<Name>, String),
     /// A write brought in a loop of open tasks: its path, the first again
     /// at the end.
     Looped(Vec<Name>),
@@ -184,6 +187,8 @@ pub enum Of {
     FirstCounts(Vec<First>),
     /// It is this id; `true` when it was already.
     IsId(String, bool),
+    /// It is now this id, in place of one that did not find it.
+    IsNowId(String, String),
     /// It has an id already, so it can't take this one.
     AlreadyHasId(String),
     /// It was reopened, as the task named when it moved, and whose claim
@@ -375,8 +380,11 @@ pub enum Hint {
     OwnBlocked(Option<Box<Self>>),
     /// Start the task first.
     StartFirst(Name),
-    /// Give the task, by its text, a new id.
+    /// Give the task, by its text, a new id: one of the lines it shares
+    /// its id with.
     NewId(Name, String),
+    /// Give the task, by its text, a new id: its own does not find it.
+    RenewId(Name, String),
     /// Run the command by id, on the handle, with the text.
     UseId(String, String, String),
     /// Give the priority first.

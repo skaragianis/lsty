@@ -5,7 +5,7 @@ mod fail;
 use std::fmt;
 
 use super::{
-    Name,
+    Name, Source,
     clause::{
         Added, After, Back, Blocker, Clause, Count, Did, Fail, Failed, File,
         First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase, Screen, Shown,
@@ -146,6 +146,7 @@ fn said(clause: &Clause) -> W {
         }
         Clause::Relinked(names) => w.t("relinked ").list(names),
         Clause::Unblocked(names) => w.t("unblocked ").list(names),
+        Clause::Followed(names, now) => followed(w, names, now),
         Clause::Looped(path) => w.arrows(path).t(" is now a dependency cycle"),
         Clause::Cycle(path) => {
             w.arrows(path).t(" would be a dependency cycle")
@@ -217,6 +218,19 @@ const fn way_words(
     }
 }
 
+/// The dependents of one file whose `dep:` followed a task to the id
+/// `now`. An archived task waits for nothing: its line only names the id.
+fn followed(w: W, names: &[Name], now: &str) -> W {
+    let done = names.first().is_some_and(|n| n.source == Source::Done);
+    let verb = match (done, names.len()) {
+        (false, 1) => "waits for",
+        (false, _) => "wait for",
+        (true, 1) => "links to",
+        (true, _) => "link to",
+    };
+    w.list(names).t(format!(" now {verb} id:{now}"))
+}
+
 #[expect(clippy::too_many_lines, reason = "every note is listed")]
 fn of_task(w: W, of: &Of) -> W {
     match of {
@@ -245,20 +259,16 @@ fn of_task(w: W, of: &Of) -> W {
         Of::Tagged(tag) => w.t(" tagged ").t(&tag.text),
         Of::AlreadyHas(tag) => w.t(" already has ").t(&tag.text),
         Of::Reset(old, new) => w.t(" ").t(old).t(" is now ").t(&new.text),
-        Of::NotDates(bad) | Of::NotValid(bad) => {
-            let tail = match (of, bad.len()) {
-                (Of::NotDates(_), 1) => "is not a date",
-                (Of::NotDates(_), _) => "are not dates",
-                (_, 1) => "is not valid",
-                _ => "are not valid",
-            };
-            w.t(" has ").t(bad.join(&b", "[..])).t(", which ").t(tail)
-        }
+        Of::NotDates(bad) => not_kept(w, true, bad),
+        Of::NotValid(bad) => not_kept(w, false, bad),
         Of::FirstCounts(firsts) => first_counts(w, firsts),
         Of::IsId(id, unchanged) => w.t(format!(
             " is id:{id}{}",
             if *unchanged { " (unchanged)" } else { "" }
         )),
+        Of::IsNowId(now, was) => {
+            w.t(format!(" is now id:{now} (was id:{was})"))
+        }
         Of::AlreadyHasId(id) => w.t(format!(" already has id:{id}")),
         Of::Reopened(at, back) => reopened(w, at.as_ref(), back.as_ref()),
         Of::AlreadyIn(file) => w.t(format!(" is already in {}", file.name)),
@@ -287,6 +297,18 @@ fn of_task(w: W, of: &Of) -> W {
             .t(if *yours { NOW_YOURS } else { "" })
             .opt(since.as_ref(), |w, at| w.t(format!(" since {at}"))),
     }
+}
+
+/// The values `bad` a task has, which are not dates when `dates`, or else
+/// not valid.
+fn not_kept(w: W, dates: bool, bad: &[Vec<u8>]) -> W {
+    let tail = match (dates, bad.len()) {
+        (true, 1) => "is not a date",
+        (true, _) => "are not dates",
+        (false, 1) => "is not valid",
+        (false, _) => "are not valid",
+    };
+    w.t(" has ").t(bad.join(&b", "[..])).t(", which ").t(tail)
 }
 
 /// ` already has` the tag of each key that counted, then that the first
@@ -526,6 +548,12 @@ fn hinted(w: W, hint: &Hint) -> W {
             .t("id ")
             .n(at)
             .t(format!(" {expect} to give one a new id")),
+        Hint::RenewId(at, expect) => w
+            .t("use ")
+            .lsty()
+            .t("id ")
+            .n(at)
+            .t(format!(" {expect} to give it a new id")),
         Hint::UseId(verb, handle, expect) => w
             .t("use id: \u{2014} ")
             .lsty()
@@ -1172,14 +1200,51 @@ mod tests {
         ]
     }
 
+    /// Rows of [`each_clause_says_its_words`], part 7: an id put in place
+    /// of one that does not find its task.
+    fn rows_7() -> Vec<(Msg, &'static str)> {
+        vec![
+            (
+                of("1", Of::IsNowId("vpa1".into(), "old/key".into()))
+                    .with(Clause::Followed(vec![n("2")], "vpa1".into()))
+                    .with(Clause::Followed(
+                        vec![Name::new(
+                            "done:1".into(),
+                            None,
+                            Source::Done,
+                            None,
+                        )],
+                        "vpa1".into(),
+                    )),
+                "1 is now id:vpa1 (was id:old/key); 2 now waits for id:vpa1; \
+                 done:1 now links to id:vpa1",
+            ),
+            (
+                Clause::Followed(vec![n("2"), n("3")], "k".into()).into(),
+                "2, 3 now wait for id:k",
+            ),
+            (
+                Hint::RenewId(n("1"), "--expect 'Fix'".into()).into(),
+                "use lsty id 1 --expect 'Fix' to give it a new id",
+            ),
+        ]
+    }
+
     /// Each kind of clause by the bytes the command line prints for it,
     /// clauses set apart as one message sets them, messages as the TUI
     /// shows them, and the words of the status line.
     #[test]
     fn each_clause_says_its_words() {
-        let table =
-            [rows_1(), rows_2(), rows_3(), rows_4(), rows_5(), rows_6()]
-                .concat();
+        let table = [
+            rows_1(),
+            rows_2(),
+            rows_3(),
+            rows_4(),
+            rows_5(),
+            rows_6(),
+            rows_7(),
+        ]
+        .concat();
         for (msg, want) in table {
             assert_eq!(String::from_utf8_lossy(&msg.cli()), want, "{msg:?}");
         }

@@ -1,7 +1,8 @@
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, PriPair, append, del, del_term,
-    depri, due, finish, id, parse_refs, prepend, pri, reopen, replace, start,
-    stop, tag,
+    depri, due, finish, id,
+    moves_tests::read_done,
+    parse_refs, prepend, pri, reopen, replace, start, stop, tag,
     test_util::{folder, parts, said},
 };
 use crate::{
@@ -28,7 +29,7 @@ enum Op {
     Tag(&'static str),
     Append(&'static str),
     Prepend(&'static str),
-    Id,
+    Id(Option<&'static str>),
 }
 
 /// What a step gives.
@@ -42,6 +43,8 @@ enum Want {
     Claimed(Option<&'static str>, &'static str),
     /// `wrong_state` with this hint.
     WrongState(&'static str),
+    /// `id_taken` with this message.
+    Taken(&'static str),
 }
 
 /// The agent (empty for the human), the references and the call.
@@ -54,6 +57,8 @@ struct Step {
 
 struct Case {
     name: &'static str,
+    /// The todo file, then the done file after `DONE` when there is one;
+    /// a file a step leaves is told the same way.
     todo: &'static str,
     steps: &'static [Step],
 }
@@ -92,19 +97,27 @@ fn call(env: &Env<'_>, refs: &str, op: Op) -> Result<Outcome, Error> {
         Op::Tag(t) => tag(env, &targets, &[t.to_owned()]),
         Op::Append(t) => append(env, &targets, t),
         Op::Prepend(t) => prepend(env, &targets, t),
-        Op::Id => id(env, &targets, None),
+        Op::Id(chosen) => id(env, &targets, chosen),
     }
 }
 
+/// What starts the done file of a case.
+const DONE: &str = "--- done.txt\n";
+
 fn run_case(case: &Case) {
-    let dir = folder(case.todo, None);
+    let (todo, done) = case.todo.split_once(DONE).unzip();
+    let dir = folder(todo.unwrap_or(case.todo), done);
+    let files = || match read_done(&dir) {
+        Some(done) => format!("{}{DONE}{done}", dir.todo()),
+        None => dir.todo(),
+    };
     for (n, step) in case.steps.iter().enumerate() {
         let mut env = dir.env();
         env.actor = Actor::named(step.actor).expect("actor");
-        let before = dir.todo();
+        let before = files();
         let got = call(&env, step.refs, step.op);
         let at = format!("{} step {n}", case.name);
-        check(&at, &got, &step.want, &before, &dir.todo());
+        check(&at, &got, &step.want, &before, &files());
     }
 }
 
@@ -133,7 +146,7 @@ fn check_done(at: &str, out: &Outcome, want: &Want, before: &str, now: &str) {
             assert_eq!(out.messages(), said(msgs), "{at}");
             assert!(out.no_op(), "{at}");
         }
-        Want::Claimed(..) | Want::WrongState(_) => {
+        Want::Claimed(..) | Want::WrongState(_) | Want::Taken(_) => {
             panic!("{at}: succeeded ({before:?}): {:?}", out.messages())
         }
     }
@@ -149,6 +162,10 @@ fn check_refused(at: &str, err: &Error, want: &Want, before: &str, now: &str) {
         Want::WrongState(hint) => {
             let (code, _, got_hint) = parts(err);
             assert_eq!((code, got_hint), (Code::WrongState, *hint), "{at}");
+        }
+        Want::Taken(said) => {
+            let (code, got, _) = parts(err);
+            assert_eq!((code, got), (Code::IdTaken, *said), "{at}");
         }
         Want::Done(..) | Want::NoOp(..) => panic!("{at}: failed: {err:?}"),
     }
@@ -462,7 +479,7 @@ const AGENT_GUARDS: &[Case] = &[
             step(
                 "agent1",
                 REF,
-                Op::Id,
+                Op::Id(None),
                 Want::NoOp(
                     "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
                     &["a is id:a (unchanged)", CLAIM2],
@@ -771,7 +788,7 @@ const HUMAN_ROWS: &[Case] = &[
         steps: &[step(
             "",
             "1",
-            Op::Id,
+            Op::Id(None),
             Want::Done("2026-09-29 2026-01-01 id:aaaa\n", &["1 is id:aaaa"]),
         )],
     },
@@ -781,7 +798,7 @@ const HUMAN_ROWS: &[Case] = &[
         steps: &[step(
             "",
             "1",
-            Op::Id,
+            Op::Id(None),
             Want::Done(
                 "x 2026-09-28 2026-09-28 2026-01-01 id:aaaa\n",
                 &["1 is id:aaaa"],
@@ -909,6 +926,146 @@ const REOPEN_ROWS: &[Case] = &[
                 &["a reopened; now yours"],
             ),
         )],
+    },
+    Case {
+        name: "lsty id gives a line whose id does not find it a new one",
+        todo: "Bad id:old/key\nTwin id:t\nTwin id:t\nD dep:old/key dep:t\n",
+        steps: &[
+            step(
+                "agent1",
+                "1",
+                Op::Id(None),
+                Want::Done(
+                    "Bad id:h8wz\nTwin id:t\nTwin id:t\nD dep:h8wz dep:t\n",
+                    &[
+                        "1 is now id:h8wz (was id:old/key); 4 now waits for id:h8wz",
+                    ],
+                ),
+            ),
+            step(
+                "",
+                "2",
+                Op::Id(Some("t")),
+                Want::Taken("id:t is taken by 3"),
+            ),
+            step(
+                "agent1",
+                "2,3",
+                Op::Id(None),
+                Want::Done(
+                    "Bad id:h8wz\nTwin id:33ey\nTwin id:t\nD dep:h8wz dep:33ey\n",
+                    &[
+                        "2 is now id:33ey (was id:t); 4 now waits for id:33ey",
+                        "3 is id:t (unchanged)",
+                    ],
+                ),
+            ),
+        ],
+    },
+    Case {
+        name: "lsty id moves a dep: that is a tag, in both files",
+        todo: "Bad id:old/key\nA dep:zz dep:old/key\nB dep:old/key\tz\n\
+               dep:old/key C\nD due:2026-10-01 dep:old/key due:x\n\
+               E a:b dep:old/key c:d\nF dep:old/key dep:old/key\n\
+               N dep:old/key,x dep:old/keyx DEP:old/key Dep:old/key\n\
+               O xdep:old/key dep:old/key, `dep:old/key` +p@dep:old/key\n\
+               --- done.txt\nx 2026-01-01 dep:old/key G\n\
+               x 2026-01-01 H dep:zz dep:old/key\tz\n\
+               x 2026-01-01 I a:b dep:old/key dep:old/key c:d\n\
+               x 2026-01-01 N dep:old/key,x dep:old/keyx DEP:old/key\n\
+               x 2026-01-01 O Dep:old/key xdep:old/key dep:old/key, \
+               `dep:old/key` +p@dep:old/key\n",
+        steps: &[step(
+            "",
+            "1",
+            Op::Id(None),
+            Want::Done(
+                "Bad id:h8wz\nA dep:zz dep:h8wz\nB dep:h8wz\tz\n\
+                 dep:h8wz C\nD due:2026-10-01 dep:h8wz due:x\n\
+                 E a:b dep:h8wz c:d\nF dep:h8wz dep:h8wz\n\
+                 N dep:old/key,x dep:old/keyx DEP:old/key Dep:old/key\n\
+                 O xdep:old/key dep:old/key, `dep:old/key` +p@dep:old/key\n\
+                 --- done.txt\nx 2026-01-01 dep:h8wz G\n\
+                 x 2026-01-01 H dep:zz dep:h8wz\tz\n\
+                 x 2026-01-01 I a:b dep:h8wz dep:h8wz c:d\n\
+                 x 2026-01-01 N dep:old/key,x dep:old/keyx DEP:old/key\n\
+                 x 2026-01-01 O Dep:old/key xdep:old/key dep:old/key, \
+                 `dep:old/key` +p@dep:old/key\n",
+                &[
+                    "1 is now id:h8wz (was id:old/key); 2, 3, 4, 5, 6, 7 now wait for id:h8wz; done:1, done:2, done:3 now link to id:h8wz",
+                ],
+            ),
+        )],
+    },
+    Case {
+        name: "lsty id moves each dep: with the line it found, in both files",
+        todo: "A id:old/key dep:b\nB id:b dep:old/key\nC id:old/key dep:b\n\
+               S id:bad/self dep:bad/self\nG id:u/x\nP id:t\nQ id:t\nR id:t\n\
+               T dep:t dep:u/x\n--- done.txt\nx 2026-01-01 E dep:old/key\n\
+               x 2026-01-01 F id:u/x\n",
+        steps: &[
+            // 2 waits for 1, the first line of id:old/key, whatever order
+            // the lines are named in: following 3 would close a loop
+            step(
+                "",
+                "3,1,4",
+                Op::Id(None),
+                Want::Done(
+                    "A id:h8wz dep:b\nB id:b dep:h8wz\nC id:aaaa dep:b\n\
+                     S id:81dj dep:81dj\nG id:u/x\nP id:t\nQ id:t\nR id:t\n\
+                     T dep:t dep:u/x\n--- done.txt\nx 2026-01-01 E dep:h8wz\n\
+                     x 2026-01-01 F id:u/x\n",
+                    &[
+                        "3 is now id:aaaa (was id:old/key)",
+                        "1 is now id:h8wz (was id:old/key); 2 now waits for id:h8wz; done:1 now links to id:h8wz",
+                        "4 is now id:81dj (was id:bad/self); 4 now waits for id:81dj",
+                    ],
+                ),
+            ),
+            step(
+                "",
+                "done:1",
+                Op::Reopen(PLAIN),
+                Want::Done(
+                    "A id:h8wz dep:b\nB id:b dep:h8wz\nC id:aaaa dep:b\n\
+                     S id:81dj dep:81dj\nG id:u/x\nP id:t\nQ id:t\nR id:t\n\
+                     T dep:t dep:u/x\nE dep:h8wz\n--- done.txt\n\n\
+                     x 2026-01-01 F id:u/x\n",
+                    &["done:1 reopened as 10"],
+                ),
+            ),
+            // the done twin keeps id:u/x: 9 still waits for 5, not for it
+            step(
+                "",
+                "5",
+                Op::Id(None),
+                Want::Done(
+                    "A id:h8wz dep:b\nB id:b dep:h8wz\nC id:aaaa dep:b\n\
+                     S id:81dj dep:81dj\nG id:22y8\nP id:t\nQ id:t\nR id:t\n\
+                     T dep:t dep:22y8\nE dep:h8wz\n--- done.txt\n\n\
+                     x 2026-01-01 F id:u/x\n",
+                    &[
+                        "5 is now id:22y8 (was id:u/x); 9 now waits for id:22y8",
+                    ],
+                ),
+            ),
+            // of three twins, 9 waits for 6, the first, and follows it
+            step(
+                "",
+                "6,8",
+                Op::Id(None),
+                Want::Done(
+                    "A id:h8wz dep:b\nB id:b dep:h8wz\nC id:aaaa dep:b\n\
+                     S id:81dj dep:81dj\nG id:22y8\nP id:33ey\nQ id:t\n\
+                     R id:bbbb\nT dep:33ey dep:22y8\nE dep:h8wz\n\
+                     --- done.txt\n\nx 2026-01-01 F id:u/x\n",
+                    &[
+                        "6 is now id:33ey (was id:t); 9 now waits for id:33ey",
+                        "8 is now id:bbbb (was id:t)",
+                    ],
+                ),
+            ),
+        ],
     },
     Case {
         name: "agent starts a stale claim",

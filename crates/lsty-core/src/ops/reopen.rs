@@ -36,6 +36,7 @@ pub fn reopen(
         tx.dest = Some(Source::Todo);
         tx.each_task(&targets, |tx, id| reopen_task(tx, env, id, opts))
     })
+    .map(|out| out.with_new_id_hints(env))
 }
 
 fn reopen_task(
