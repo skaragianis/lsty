@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use lsty_core::{
     errs::{
-        Code, Error, Fail, Field, Hint, Invalid, Msg, Result, Usage, help_hint,
+        Code, Error, Fail, Field, Hint, Invalid, Lsty, Msg, Result, Usage,
+        help_hint, shell_word,
     },
     list::SortField,
 };
@@ -215,6 +216,40 @@ pub(crate) struct Parsed {
     pub config: Option<String>,
     /// What the last token is.
     pub last: Last,
+}
+
+impl Parsed {
+    /// The options of the line that choose its list (`--file`, `-d` and
+    /// `--no-config`), as words: what another call needs to reach it.
+    pub(crate) fn list_words(&self) -> Vec<String> {
+        let mut words = Vec::new();
+        if let Some(file) = self.opts.first(Opt::File) {
+            words.extend(["--file".into(), file.to_owned()]);
+        }
+        if let Some(config) = &self.config {
+            words.extend([format!("-{CONFIG_SHORT}"), config.clone()]);
+        }
+        if self.opts.has(Opt::NoConfig) {
+            words.push("--no-config".into());
+        }
+        words
+    }
+
+    /// How a command lsty suggests starts, so that it runs as printed:
+    /// `lsty `, then the options of the line that choose its list and, when
+    /// its command takes them, its actor (`--owner`, `--human`).
+    pub(crate) fn lsty(&self) -> Lsty {
+        let mut words = self.list_words();
+        if self.command.is_some_and(|c| c.takes(Opt::Owner)) {
+            if let Some(owner) = self.opts.first(Opt::Owner) {
+                words.extend(["--owner".into(), owner.to_owned()]);
+            }
+            if self.opts.has(Opt::Human) {
+                words.push("--human".into());
+            }
+        }
+        Lsty::cli(words.iter().map(|w| shell_word(w) + " ").collect())
+    }
 }
 
 /// What the last token of a line is.

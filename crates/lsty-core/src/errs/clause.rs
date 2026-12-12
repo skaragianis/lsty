@@ -396,8 +396,8 @@ pub enum Hint {
     NewId(Name, String),
     /// Give the task, by its text, a new id: its own does not find it.
     RenewId(Name, String),
-    /// Run the command by id, on the handle, with the text.
-    UseId(String, String, String),
+    /// Name the tasks by id.
+    ById(ById),
     /// Give the priority first.
     PriorityFirst(Priority),
     /// The command's synopsis.
@@ -409,6 +409,18 @@ pub enum Hint {
     /// An undo or redo would put back the id, which another writer gave
     /// these lines.
     NowOn(String, Vec<Name>),
+}
+
+/// How a hint names tasks by id in place of their numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ById {
+    /// Run the command by id, on the handle, with the text.
+    Use(String, String, String),
+    /// Run the call again with the id in place of its number: the id, the
+    /// command and the words after the number.
+    Call(String, String, Vec<String>),
+    /// The id to use for each handle: the id, then the handle.
+    Each(Vec<(String, String)>),
 }
 
 /// What words follow the tasks of a command a hint names.

@@ -4,7 +4,7 @@ stderr '^lsty: missing argument$'
 
 exit 2 lsty wait 1 --no-config
 stderr '^lsty: wait takes id: references, not 1$'
-stderr '^hint: usage: lsty wait IDS…$'
+stderr '^hint: usage: lsty --no-config wait IDS…$'
 
 exit 2 lsty wait id:c1 done:1 --no-config
 stderr '^lsty: wait takes id: references, not done:1$'

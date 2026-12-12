@@ -10,7 +10,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{self, Code, Error, Result},
+    errs::{self, Code, Error, Lsty, Result},
     lock::{Cancel, Mode, Want, acquire},
     ops::IdSource,
 };
@@ -484,15 +484,19 @@ fn keeping_the_text_extends_a_hint() {
         ),
         path,
     );
-    assert_eq!(plain.hint().as_deref(), Some("your text is in /tmp/x.txt"));
+    assert_eq!(
+        plain.hint(&Lsty::CLI).as_deref(),
+        Some("your text is in /tmp/x.txt")
+    );
+    // a command in the hint still starts as the call does
     let hinted = keep_text(
         Error::new(Code::WrongState, errs::Fail::of(&io::Error::other("no")))
-            .with_hint(errs::Words::Dd),
+            .with_hint(errs::Words::Start),
         path,
     );
     assert_eq!(
-        hinted.hint().as_deref(),
-        Some("use dd to delete; your text is in /tmp/x.txt")
+        hinted.hint(&Lsty::cli("--file a.txt ".into())).as_deref(),
+        Some("use lsty --file a.txt start; your text is in /tmp/x.txt")
     );
 }
 

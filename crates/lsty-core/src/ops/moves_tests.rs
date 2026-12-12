@@ -6,7 +6,7 @@ use super::{
     test_util::{Dir, Order, folder, lines, parts, said},
 };
 use crate::{
-    errs::{Code, Field, Result, Source},
+    errs::{Code, Field, Lsty, Result, Source},
     fsio::{self, Hooks},
     lock::{Mode, tests::held_lock},
 };
@@ -1315,7 +1315,7 @@ fn restore_refuses_an_emptied_line() {
         };
         let old = del("done:2").unwrap_err();
         assert_eq!(
-            old.hint().as_deref(),
+            old.hint(&Lsty::CLI).as_deref(),
             Some("use lsty reopen done:2 first")
         );
         let deleted = del("done:1").unwrap().messages();

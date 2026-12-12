@@ -3,20 +3,52 @@
 use super::refs::{Target, resolve};
 use crate::{
     errs::{
-        Clause, Code, Error, Field, Hint, Msg, Refusal, Result, Source, lossy,
-        squash_bytes,
+        ById, Clause, Code, Error, Field, Hint, Msg, Refusal, Result, Source,
+        lossy, squash_bytes,
     },
     list::{Snapshot, Task, expect_arg},
     query::contains,
 };
 
-/// The hint that gives an agent the command naming `target` by id: `verb`
-/// with the task's own text as its guard, so that running it as given
-/// works. None when the target names no task.
-pub fn id_hint(snap: &Snapshot, target: &Target, verb: &str) -> Option<Msg> {
-    let task = resolve(snap, target).ok()?;
-    let expect = expect_arg(snap, task);
-    Some(Hint::UseId(verb.to_owned(), target.handle(), expect).into())
+/// The hint that gives an agent the way to name `targets` by id. When an
+/// id finds each, a todo.txt task, that id: in `call` (the command and the
+/// arguments after its one number), the call itself run with it; else the
+/// id to use for each number. Otherwise, for the first other target,
+/// `verb` of it with the task's own text as its guard, so that running it
+/// as given works: `lsty id` for a task with no such id, and the step
+/// that reaches a done.txt line by number. None when a target names no
+/// task.
+pub fn id_hint(
+    snap: &Snapshot,
+    targets: &[&Target],
+    call: Option<(&str, &[String])>,
+    verb: impl Fn(&Target) -> &'static str,
+) -> Option<Msg> {
+    let tasks = targets.iter().map(|t| resolve(snap, t).ok());
+    let tasks: Vec<&Task> = tasks.collect::<Option<_>>()?;
+    let found = |task: &Task| {
+        let id = snap.found_id(task);
+        id.filter(|_| task.source() == Source::Todo).map(lossy)
+    };
+    let Some(ids) = tasks.iter().map(|t| found(t)).collect::<Option<Vec<_>>>()
+    else {
+        let (target, task) = (targets.iter().zip(&tasks))
+            .find(|(_, task)| found(task).is_none())?;
+        let (verb, handle) = (verb(target).to_owned(), target.handle());
+        let expect = expect_arg(snap, task);
+        return Some(Hint::ById(ById::Use(verb, handle, expect)).into());
+    };
+    let by = match (call, &ids[..]) {
+        (Some((name, rest)), [id]) => {
+            ById::Call(id.clone(), name.to_owned(), rest.to_vec())
+        }
+        _ => ById::Each(
+            ids.into_iter()
+                .zip(targets.iter().map(|t| t.handle()))
+                .collect(),
+        ),
+    };
+    Some(Hint::ById(by).into())
 }
 
 /// The text a caller expects a task to have, and how strictly.

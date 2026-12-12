@@ -8,7 +8,7 @@ use super::{
     undep, undo, up,
 };
 use crate::{
-    errs::{Code, Error, Nr, Result, Source, Way},
+    errs::{Code, Error, Lsty, Nr, Result, Source, Way},
     list::LOOKED,
     todotxt::Priority,
 };
@@ -360,7 +360,7 @@ fn refused_after((step, todo, at, [now, later], hint): Outside, way: Way) {
         Way::Undo => (undo_it(&dir.env(), &rec).err(), "undo"),
         Way::Redo => (redo(&dir.env(), &rec).err(), "redo"),
     };
-    let said = err.as_ref().map(|e| (e.message(), e.hint()));
+    let said = err.as_ref().map(|e| (e.message(), e.hint(&Lsty::CLI)));
     let refused = format!("can't {word}: the list changed — look again");
     let want = hint.map(|h| (refused.as_str(), Some(format!("id:{h}"))));
     assert_eq!(said, want, "{todo} {now} {later}");
@@ -616,7 +616,7 @@ fn would_share(e: &Error, lists: [&Files; 4]) -> Option<bool> {
     let [then, from, files, _] = lists;
     let held =
         |files: &Files, id| holding(files.iter().flat_map(|f| f.lines()), id);
-    let hint = e.hint()?;
+    let hint = e.hint(&Lsty::CLI)?;
     let id = hint.strip_prefix("id:").and_then(|h| h.split(' ').next());
     let id = id.expect("an id named");
     // what running would have left: the writer's list, with the lines the

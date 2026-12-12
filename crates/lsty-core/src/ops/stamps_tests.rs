@@ -4,7 +4,7 @@ use super::{
     test_util::{Dir, folder, parts},
     tx::Tx,
 };
-use crate::errs::{Code, Nr, Result, Source};
+use crate::errs::{Code, Lsty, Nr, Result, Source};
 
 fn set_text(dir: &Dir, raw: &str) -> Result<()> {
     run(&dir.env(), "text", false, |tx: &mut Tx| {
@@ -197,7 +197,7 @@ fn a_new_line_on_the_text_path_must_not_be_done() {
                 assert_eq!(err.code(), Code::WrongState, "{raw}");
                 assert_eq!(err.message(), message, "{raw}");
                 assert_eq!(
-                    err.hint().as_deref(),
+                    err.hint(&Lsty::CLI).as_deref(),
                     Some("add it open, then use lsty do")
                 );
             }

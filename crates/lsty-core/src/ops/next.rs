@@ -73,9 +73,11 @@ pub struct Reading {
     pub said: Vec<Msg>,
 }
 
+#[cfg(test)]
 impl Reading {
-    /// What to tell the caller, as the command line prints it.
-    pub fn messages(&self) -> Vec<Vec<u8>> {
+    /// What to tell the caller, each command after a bare `lsty`, for
+    /// tests; the command line repeats the call's options.
+    pub(crate) fn messages(&self) -> Vec<Vec<u8>> {
         self.said.iter().map(Msg::cli).collect()
     }
 }

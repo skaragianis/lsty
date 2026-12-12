@@ -62,7 +62,7 @@ fn run_edit(
     // The edit is saved; a temp file that stays is only litter.
     drop(fs::remove_file(&path));
     Ok(Output::lines(
-        call.said(outcome.messages(), outcome.reports()),
+        call.said(call.spoken(outcome.said()), outcome.reports()),
     ))
 }
 

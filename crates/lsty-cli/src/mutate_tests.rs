@@ -383,7 +383,9 @@ fn a_bad_command_line_is_a_usage_error() {
         let fake = fake(FIXTURE);
         let ran = fake.human(args);
         assert_eq!(ran.code, 2, "{args:?}");
-        assert!(ran.err.contains(text), "{args:?}: {}", ran.err);
+        // the usage line repeats the options of the call
+        let text = text.replacen("lsty ", "lsty --no-config --human ", 1);
+        assert!(ran.err.contains(&text), "{args:?}: {}", ran.err);
         assert_eq!(fake.todo(), FIXTURE, "{args:?}");
     }
 }

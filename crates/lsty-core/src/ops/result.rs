@@ -76,12 +76,14 @@ impl Outcome {
     }
 
     /// What the operation said, then the warnings about touched tasks,
-    /// as the command line prints it.
-    pub fn messages(&self) -> Vec<Vec<u8>> {
+    /// each command after a bare `lsty`, for tests; the command line
+    /// repeats the call's options.
+    #[cfg(test)]
+    pub(crate) fn messages(&self) -> Vec<Vec<u8>> {
         self.messages.iter().map(Msg::cli).collect()
     }
 
-    /// The indices in [`Outcome::messages`], in ascending order, of the
+    /// The indices in [`Outcome::said`], in ascending order, of the
     /// lines that report a change the operation made.
     pub fn reports(&self) -> &[usize] {
         &self.reports

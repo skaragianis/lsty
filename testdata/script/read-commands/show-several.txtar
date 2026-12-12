@@ -17,7 +17,7 @@ stderr '^lsty: no task 9$'
 
 exit 2 lsty show --no-config
 stderr '^lsty: missing argument$'
-stderr '^hint: usage: lsty show REFS…$'
+stderr '^hint: usage: lsty --no-config show REFS…$'
 
 -- todo.txt --
 Write parser +spec id:parser

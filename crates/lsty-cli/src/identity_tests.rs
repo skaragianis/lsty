@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 
-use lsty_core::errs::Code;
+use lsty_core::errs::{Code, Lsty};
 
 use super::{commands::find, identity::identify, parse::parse};
 
@@ -96,7 +96,7 @@ fn a_refused_write_says_how_to_fix_it() {
     let command = find("pri").unwrap();
     let err = identify(command, &parsed.opts, &|_| None, false).unwrap_err();
     assert_eq!(
-        err.hint().as_deref(),
+        err.hint(&Lsty::CLI).as_deref(),
         Some("set LSTY_OWNER, or pass --human")
     );
     assert_eq!(err.exit(), 2);
@@ -109,7 +109,7 @@ fn next_start_asks_for_one_name_per_worker() {
     let command = parsed.command.unwrap();
     let err = identify(command, &parsed.opts, &|_| None, true).unwrap_err();
     assert_eq!(
-        err.hint().as_deref(),
+        err.hint(&Lsty::CLI).as_deref(),
         Some("set LSTY_OWNER, one name per worker")
     );
 }

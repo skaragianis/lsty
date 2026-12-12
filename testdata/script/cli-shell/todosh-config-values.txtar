@@ -146,7 +146,7 @@ exec lsty --human do 2
 exec lsty --human do 2
 stdout '^2 is already done$'
 exec lsty --human wontdo 2
-stdout '^2 is already done; use lsty reopen 2 first$'
+stdout '^2 is already done; use lsty --human reopen 2 first$'
 exec lsty --human stop 3
 stdout '^3 is not underway$'
 exec lsty --human deduplicate

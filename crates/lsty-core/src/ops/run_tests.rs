@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     discover::FileState,
-    errs::{self, Code, Fixed, Nr, Of, Source},
+    errs::{self, Code, Fixed, Lsty, Nr, Of, Source},
     list::{self, Params, TaskId},
     lock::{Cancel, Mode, tests::held_lock},
     todotxt::{Id, Priority},
@@ -94,7 +94,7 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         let err = tx.target(&Target::at(Source::Done, 1)).unwrap_err();
         let n = err.said().first_name();
         let (Some(n), Some("use lsty reopen done:1 first")) =
-            (n, err.hint().as_deref())
+            (n, err.hint(&Lsty::CLI).as_deref())
         else {
             panic!("{err:?}");
         };

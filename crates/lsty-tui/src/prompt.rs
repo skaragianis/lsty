@@ -6,7 +6,7 @@ use std::{borrow::Cow, ops::Range};
 use lsty_core::{
     case::lower,
     dates::Clock,
-    errs::{self, Clause, Code, Count, Msg, Notice, Source, Tasks},
+    errs::{self, Clause, Code, Count, Lsty, Msg, Notice, Source, Tasks},
     keys::Action,
     list::{Task, TaskId},
     ops::{self, Env, Outcome, Target},
@@ -572,7 +572,7 @@ impl Model {
                     debug_assert!(false, "a query hint names a task");
                     name.cli()
                 },
-                ":",
+                &Lsty::TUI,
                 false,
             );
             let message = errs::lossy(&words);

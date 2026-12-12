@@ -1,7 +1,7 @@
 //! The message in the status line: what it says, its tone, and the count
 //! that lets a timer clear only the message it was set for.
 
-use lsty_core::errs::{Msg, Name, render_all};
+use lsty_core::errs::{Lsty, Msg, Name, render_all};
 
 use crate::messages::Tone;
 
@@ -59,7 +59,7 @@ impl Said {
     /// Puts up `said`, aimed at the tasks `selected`; none when it says
     /// nothing.
     pub(crate) fn put(&mut self, said: Vec<Msg>, selected: bool) {
-        let text = render_all(&said, shown, ":", selected);
+        let text = render_all(&said, shown, &Lsty::TUI, selected);
         let text = Some(String::from_utf8_lossy(&text).into_owned())
             .filter(|t| !t.is_empty());
         if text.is_some() && text != self.text {

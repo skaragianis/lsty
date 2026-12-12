@@ -23,7 +23,7 @@ exec lsty next --json --no-config
 exec lsty wontdo id:a --human --no-config
 stdout '^a is already won''t do$'
 exec lsty wontdo 4 --human --no-config
-stdout '^4 is already done; use lsty reopen 4 first$'
+stdout '^4 is already done; use lsty --no-config --human reopen 4 first$'
 exec lsty reopen 4 --human --no-config
 stdout '^4 reopened$'
 
@@ -59,13 +59,13 @@ stdout 'Retry: no-op'
 stdout 'Checks: claim guard$'
 stdout '--takeover'
 
-# By number an agent gets the usual route to an id; a done line no task has
+# By number an agent gets the call by the line's id; a done line no task has
 # (done:1 was restored) gets none.
 env LSTY_OWNER=agent1
 cp todo.txt before
 exit 2 lsty wontdo 5 --no-config
 stderr 'agents name tasks by id'
-stderr 'lsty id 5 --expect'
+stderr 'use id:[a-z0-9]+ — lsty --no-config wontdo id:[a-z0-9]+$'
 exit 2 lsty wontdo done:1 --no-config
 stderr 'agents name tasks by id'
 ! stderr 'hint:'

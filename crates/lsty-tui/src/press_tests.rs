@@ -6,7 +6,7 @@ use std::{cell::Cell, fs, path::Path, rc::Rc, time::Duration};
 
 use lsty_core::{
     config::{Config, Hidden},
-    errs::{self, Code},
+    errs::{Code, Msg},
     keys::{Action, Mode},
 };
 use tempfile::TempDir;
@@ -1145,9 +1145,8 @@ fn what_the_commands_do() {
         match named(&model, command, &tasks) {
             Ok((outcome, _)) => {
                 assert_eq!(code, None, "{kind} {command:?}");
-                let said = errs::lossy(
-                    outcome.messages().first().map_or(&[][..], |m| m),
-                );
+                let said = outcome.said().first().map(Msg::text);
+                let said = said.unwrap_or_default();
                 assert!(said.starts_with(says), "{command:?}: {said}");
             }
             Err(e) => assert_eq!(Some(e.code()), code, "{kind} {command:?}"),
