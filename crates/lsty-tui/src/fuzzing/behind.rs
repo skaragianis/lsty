@@ -56,7 +56,6 @@ fn outside<T>(
     let out = change(&mut lines);
     let new = lines.iter().fold(String::new(), |all, l| all + l + "\n");
     fs::write(&path, &new).unwrap_or_else(|e| panic!("{e}"));
-    side.rewritten(text.into_bytes(), new.into_bytes());
     out
 }
 

@@ -389,6 +389,19 @@ impl Model {
         Some(rows)
     }
 
+    /// The rows from end to end of the last selection, when both are shown:
+    /// those whose own rewrites [`Model::own_rewrites`] counts. Found as
+    /// [`Model::end_rows`] finds them, leaving where it looks first as it was.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub(crate) fn last_visual_between(&self) -> &[Row] {
+        let Some(last) = &self.last_visual else {
+            return &[];
+        };
+        let ((anchor, cursor), (a, c)) = (last.ends, last.rows.get());
+        let ends = self.row_near(anchor, a).zip(self.row_near(cursor, c));
+        ends.map_or_default(|(a, c)| self.rows_between(a.min(c), a.max(c)))
+    }
+
     /// The digest of the last selection after the person's own write in
     /// `moves`: each line it rewrote that was a row between the ends, the
     /// rows still those of the reading before, counts with its new text.
