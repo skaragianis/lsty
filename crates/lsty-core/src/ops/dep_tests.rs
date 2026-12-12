@@ -691,6 +691,12 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
+        name: "a typed dep finds the edited todo line before done twins",
+        todo: "A id:d\n",
+        done: Some(D2),
+        steps: &[step(Call::Tag("1", "dep:d"), SELF_WAIT)],
+    },
+    Case {
         name: "dep that closes a longer loop",
         todo: "A id:a dep:b\nB id:b dep:c\nC id:c\n",
         done: None,
