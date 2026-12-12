@@ -360,10 +360,19 @@ impl Msg {
             let set = prev.map_or("", |p| words::between(p, clause));
             out.extend_from_slice(set.as_bytes());
             for part in words::parts(clause) {
-                out.extend(part.said(name, lsty, selected)?);
+                append(&mut out, part.said(name, lsty, selected)?);
             }
         }
         Some(out)
+    }
+}
+
+/// Puts `bytes` after `out`, taking them as they are when `out` is empty.
+fn append(out: &mut Vec<u8>, bytes: Vec<u8>) {
+    if out.is_empty() {
+        *out = bytes;
+    } else {
+        out.extend(bytes);
     }
 }
 
@@ -387,13 +396,10 @@ pub fn render_all(
         if said.is_empty() {
             continue;
         }
-        match prev {
-            Some(p) => {
-                out.extend_from_slice(words::between(p, first).as_bytes());
-                out.extend_from_slice(&said);
-            }
-            None => out = said,
+        if let Some(p) = prev {
+            out.extend_from_slice(words::between(p, first).as_bytes());
         }
+        append(&mut out, said);
         prev = Some(last);
     }
     out
