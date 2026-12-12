@@ -186,7 +186,8 @@ fn chosen_or(
     })
 }
 
-/// Gives the task `id:ID`, in place of the one it has, and says so. A
+/// Appends `id:ID` to the task and says so: one that has an id is refused
+/// by the rules, since only `lsty id` puts one in place of another. A
 /// drawn id that leaves the text starting like a stamp puts today's
 /// creation date in front; a chosen one is refused there, as a tag is.
 pub(super) fn put_id(
@@ -196,17 +197,11 @@ pub(super) fn put_id(
     id: &NewId,
 ) -> Result<()> {
     let line = tx.current(task).ok_or_else(gone)?;
-    let token = || format!("id:{}", id.id());
-    let line = match (first_of_key(&line, b"id"), id) {
-        (Some(at), _) => line
-            .replace_token(at, token().as_bytes())
-            .ok_or_else(gone)?,
-        (None, NewId::Chosen(_)) => {
-            tx.append_tok(task, &line, token().as_bytes())?
+    let line = match id {
+        NewId::Chosen(id) => {
+            tx.append_tok(task, &line, format!("id:{id}").as_bytes())?
         }
-        (None, NewId::Drawn(id)) => {
-            with_drawn_id(&line, id, env.clock.today_stamp())
-        }
+        NewId::Drawn(id) => with_drawn_id(&line, id, env.clock.today_stamp()),
     };
     tx.set(task, line.raw(), Path::Action);
     tx.say(tx.name(task).of(Of::IsId(id.id().to_string(), false)));
