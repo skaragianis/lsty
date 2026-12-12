@@ -1193,16 +1193,19 @@ fn is_in(
     (was == line) == already && is(was) == already && left
 }
 
-/// Whether `line` is in the state `why` names, as the core reads it: a
-/// line is done when marked or a line of done.txt (`done_file`), won't do
-/// when done with `wontdo:`, underway when started and not done, already
-/// due when open and due on `due`.
+/// Whether `line` is in the state `why` names, as the core reads it:
+/// already done (or won't do, with `wontdo:`) when marked, archived when an
+/// unmarked line of done.txt (`done_file`); underway when started, unmarked
+/// and not of done.txt, and already due when unmarked, not of done.txt and
+/// due on `due`.
 fn in_state(why: Pass, line: &Line, done_file: bool, due: &str) -> bool {
     let done = line.is_done() || done_file;
     let tags = line.tags();
     match why {
-        Pass::AlreadyDone => done && !line.has_wontdo(),
-        Pass::AlreadyWontdo => done && line.has_wontdo(),
+        Pass::AlreadyDone | Pass::AlreadyWontdo => {
+            line.is_done() && line.has_wontdo() == (why == Pass::AlreadyWontdo)
+        }
+        Pass::Archived => done_file && !line.is_done(),
         Pass::Underway => tags.underway && !done,
         Pass::NotUnderway => !tags.underway || done,
         Pass::AlreadyDue => !done && tags.due == Some(due),

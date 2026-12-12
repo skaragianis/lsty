@@ -466,17 +466,33 @@ const COUNTED: &[Counted] = &[
         "Vj:do 3<CR>",
         "the selected tasks are the only tasks \u{2014} leave out the task numbers or ids",
     ),
-    // An unmarked line of the done file is passed over, not completed.
-    ("A\n|B\n", "Vjx", "1 task changed; 1 task already done"),
+    // An unmarked line of the done file is passed over, not completed, as
+    // archived whatever its tags; a marked one keeps its own words.
+    ("A\n|B\n", "Vjx", "1 task changed; 1 task already archived"),
     (
         "A\n|B\n",
         "Vj:do<CR>",
-        "1 task changed; 1 task already done",
+        "1 task changed; 1 task already archived",
     ),
     (
         "A\n|B\n",
         "Vj:wontdo<CR>",
-        "1 task changed; 1 task already done",
+        "1 task changed; 1 task already archived",
+    ),
+    (
+        "A\n|B wontdo:true\n",
+        "2T",
+        "1 task won't do; 1 task already archived",
+    ),
+    (
+        "A\n|x 2026-09-29 B\nC\n",
+        "3x",
+        "1 task done; 1 task already done; 1 task already archived",
+    ),
+    (
+        "Z\n|B\n",
+        "jV:do<CR>",
+        "2 is already archived; use :reopen 2 first",
     ),
     // Every task passed over: the line says what its key says (the refusal
     // rows are in `a_refused_key_says_what_it_always_said`).
