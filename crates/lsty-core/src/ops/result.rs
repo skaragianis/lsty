@@ -213,7 +213,14 @@ impl Sealed {
             .flatten()
             .filter_map(|id| after.task(*id));
         let silent = tx.messages.is_empty();
-        for warning in after.warnings_for(touched) {
+        // An undo (the one to say its own lines) says them of each line it
+        // put back, as an edit does of the line it touched.
+        let task = tx.task_after(&after);
+        let undo = tx.own.is_some().then(|| tx.edited_rows());
+        let back = undo.into_iter().flatten().filter_map(|(at, _)| task(at));
+        let said: Vec<Msg> = after.warnings_for(touched.chain(back)).collect();
+        drop(task);
+        for warning in said {
             tx.note(warning);
         }
         let (mut messages, mut notes) =
@@ -349,16 +356,18 @@ impl Tx {
         let mut files: Vec<_> = written
             .iter()
             .map(|&s| {
-                let (before, now) = (self.snap.file(s), after.file(s));
                 let rows = own.iter().filter(|r| r.source == s);
                 self.file(s).record(
-                    before,
-                    now,
+                    [&self.snap, after],
                     s.pick(&todo.bytes, &done.bytes),
                     &rows.map(|r| r.index).collect(),
                 )
             })
             .collect();
+        // the lines of a file both records hold are in its own
+        for f in files.iter_mut().filter(|_| written.len() == 2) {
+            f.elsewhere = Vec::new();
+        }
         // An operation that made no change itself (it is all side
         // effects) is about every change it made.
         if !files.iter().flat_map(|f| &f.changes).any(|c| c.own) {

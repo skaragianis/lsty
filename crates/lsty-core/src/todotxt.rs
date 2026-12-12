@@ -30,7 +30,7 @@ pub(crate) use line::{Eol, Stamp, is_wontdo};
 pub use line::{Kind, Line, Priority, TokenView, starts_key};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};
 pub(crate) use name::{holds_name, name_has_prefix, trim_name};
-pub(crate) use parse::{BOM, is_date};
+pub(crate) use parse::{BOM, is_date, own_id};
 pub use parse::{inside_span, is_gap};
 pub use tags::{Rec, Tags, is_claim_key, is_structural};
 pub(crate) use tags::{RecUnit, is_single_valued, parse_stamp};

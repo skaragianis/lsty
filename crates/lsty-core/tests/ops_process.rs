@@ -258,7 +258,7 @@ fn read_until_stopped(dir: &Path) -> errs::Result<bool> {
             &params,
         )?;
         let task = snap.by_id("k")?;
-        if !snap.warnings_for([task]).is_empty() {
+        if snap.warnings_for([task]).next().is_some() {
             return Ok(false);
         }
         let in_done = task.source() == Source::Done;

@@ -306,6 +306,74 @@ fn edited_after(
     (dir, model)
 }
 
+const LINK: &str = "ccA id:b<Esc>:dep 3 on 1<CR>";
+const AGAIN: &str = "ccA id:b<Esc>:dep 3 on 1<CR>u";
+const UNLINK: &str = "ccA id:b<Esc>:dep 3 on 1<CR>:undep 3 on 1<CR>";
+const AGAIN_UNLINK: &str = "ccA id:b<Esc>:dep 3 on 1<CR>:undep 3 on 1<CR>u";
+
+/// The keys, the file another writer leaves, the key, and what it says.
+type Retold = (&'static str, &'static str, &'static str, &'static str);
+
+/// A `dep:` an undo or a redo gives back or takes, whose id another writer
+/// moved since (`a_retold_link_names_the_task_its_id_finds_now`).
+const RETOLD: &[Retold] = &[
+    (AGAIN, "A\nB id:b\nC\n", "<C-r>", "redid: 3 now waits for 2"),
+    (
+        AGAIN,
+        "A id:b\nB id:b\nC\n",
+        "<C-r>",
+        "redid: id:b is on 2 lines of todo.txt",
+    ),
+    (AGAIN, "A\nB\nC\n", "<C-r>", "redid: no task id:b"),
+    (
+        LINK,
+        "A\nB id:b\nC dep:b\n",
+        "u",
+        "undid: 3 now waits for 2",
+    ),
+    (LINK, "A id:b\nB id:b\nC dep:b\n", "u", "undid: 3 C"),
+    (LINK, "A\nB\nC dep:b\n", "u", "undid: 3 C"),
+    (
+        UNLINK,
+        "A\nB id:b\nC\n",
+        "u",
+        "undid: 3 no longer waits for 2",
+    ),
+    (
+        AGAIN_UNLINK,
+        "A\nB id:b\nC dep:b\n",
+        "<C-r>",
+        "redid: 3 no longer waits for 2",
+    ),
+    (
+        AGAIN_UNLINK,
+        "A id:b\nB id:b\nC dep:b\n",
+        "<C-r>",
+        "redid: 3 C",
+    ),
+    (AGAIN_UNLINK, "A\nB\nC dep:b\n", "<C-r>", "redid: 3 C"),
+    // shared when read, the id is on 2 alone once the undo takes it off 1
+    (
+        ":dep 3 on 1<CR>",
+        "A id:t001\nB id:t001\nC dep:t001\n",
+        "u",
+        "undid: 1 is id:t001; 3 C",
+    ),
+];
+
+/// A `dep:` an undo or a redo gives back or takes names the task the id
+/// finds now in the list that holds the `dep:`, and none it finds no
+/// single task for: one it gives back says what an edit says of that id
+/// instead, one it takes off the waiting line, as an undo of an edit.
+#[test]
+fn a_retold_link_names_the_task_its_id_finds_now() {
+    for &(first, edit, key, said) in RETOLD {
+        let (_dir, mut model) = edited_after(first, edit, false, false);
+        keys(&mut model, key);
+        assert_eq!(model.message.text(), Some(said), "{first} {edit:?}");
+    }
+}
+
 /// A dim put-back in the gap kept its `steps` and its window: once its
 /// lines are read back, `t` is lit and writes.
 fn lights_when_read(
@@ -376,6 +444,34 @@ fn an_outside_edit_under_an_undo_or_redo() {
                 assert_eq!(shown, todo_of(dir.path()).as_bytes(), "{name}");
             }
             lights_when_read(&mut model, dir.path(), steps, &name);
+        }
+    }
+}
+
+// An undo or redo that would put back an id now on another line says so at
+// each press and keeps its step: once the id is free, it lands.
+#[test]
+fn a_step_whose_id_is_on_another_line_lands_once_it_is_free() {
+    for (first, edit, key, way) in [
+        ("ccA id:a<Esc>dd", "\nB\nC id:a\n", "u", "undo"),
+        ("ccA id:a<Esc>u", "A\nB id:a\nC\n", "<C-r>", "redo"),
+    ] {
+        let said = format!("can't {way}: {LIST_CHANGED} — id:a is now on 2");
+        for read in [false, true] {
+            let (dir, mut model) = edited_after(first, edit, read, false);
+            let steps = kept(&model);
+            for _ in 0..2 {
+                keys(&mut model, key);
+                assert_eq!(model.message.text(), Some(&*said));
+                assert_eq!(kept(&model), steps, "{way}: step kept");
+                assert_eq!(todo_of(dir.path()), edit, "{way}");
+                assert_eq!(model.snap.todo().to_bytes(), edit.as_bytes());
+            }
+            let free = edit.replace(" id:a", "");
+            fs::write(dir.path().join("todo.txt"), free)
+                .unwrap_or_else(|e| panic!("{e}"));
+            keys(&mut model, key);
+            assert_eq!(todo_of(dir.path()), "A id:a\nB\nC\n", "{way}");
         }
     }
 }

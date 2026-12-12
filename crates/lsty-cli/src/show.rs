@@ -3,7 +3,7 @@
 use std::{os::unix::ffi::OsStrExt as _, path::Path};
 
 use lsty_core::{
-    errs::{self, Notice, Result},
+    errs::{Notice, Result},
     links::{Link, LinkedFile, links},
     list::{Snapshot, State, Task, TaskId},
     ops::{Landing, Target, resolve},
@@ -35,8 +35,7 @@ pub(crate) fn show(call: &Call<'_>) -> Result<Output> {
         }
     };
     let warned = snap.warnings_for(tasks.iter().copied());
-    let messages: Vec<String> =
-        warned.iter().map(|m| errs::lossy(&m.cli())).collect();
+    let messages: Vec<String> = warned.map(|m| m.text()).collect();
     Ok(Output::either(
         call.json(),
         || {

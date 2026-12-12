@@ -2,7 +2,7 @@ use super::{
     Task,
     test_util::{snapshot, snapshot_of},
 };
-use crate::errs::{Code, Error, Field, Id, Nr, Ref, Source, lossy};
+use crate::errs::{Code, Error, Field, Id, Nr, Ref, Source};
 
 struct Row {
     name: &'static str,
@@ -197,7 +197,7 @@ fn warnings_for_tasks_that_carry_the_id() {
     let pick = |nrs: &[usize]| {
         let tasks = nrs.iter().filter_map(|&i| snap.tasks().get(i));
         let said = snap.warnings_for(tasks);
-        said.iter().map(|m| lossy(&m.cli())).collect::<Vec<_>>()
+        said.map(|m| m.text()).collect::<Vec<_>>()
     };
     assert_eq!(pick(&[0]), ["id:k is on 2 lines of todo.txt"]);
     assert_eq!(
@@ -245,5 +245,31 @@ fn an_id_is_in_use_on_any_id_tag_of_either_file() {
     }
     for id in ["", "aaa", "aaaaa", "gggg"] {
         assert!(!snap.id_in_use(id.as_bytes()), "{id}");
+    }
+}
+
+/// Every line of an id is found in each file, however long its run in
+/// the index and whatever ids sort beside it.
+#[test]
+fn with_id_finds_every_line_of_an_id_in_each_file() {
+    for (todo, done) in (0..=9).flat_map(|t| [0, 1, 4].map(|d| (t, d))) {
+        let k = |line: &'static str, n| std::iter::repeat_n(line, n);
+        let todo_lines: Vec<&str> = ["A id:a"]
+            .into_iter()
+            .chain(k("K id:k", todo))
+            .chain(["Z id:z"])
+            .collect();
+        let done_lines: Vec<&str> = k("x 2026-09-01 K id:k", done).collect();
+        let snap = snapshot(&todo_lines, &done_lines);
+        let held = |id: &str| {
+            let tasks = snap.tasks_with_id(id.as_bytes());
+            let mut n = [0, 0];
+            tasks.for_each(|t| n[t.source().pick(0, 1)] += 1);
+            n
+        };
+        assert_eq!(held("k"), [todo, done], "{todo} {done}");
+        for (id, n) in [("a", [1, 0]), ("j", [0, 0]), ("z", [1, 0])] {
+            assert_eq!(held(id), n, "{id}");
+        }
     }
 }

@@ -84,6 +84,13 @@ fn at_skips_blank_lines() {
     let snap = snapshot(&["A", "", "B"], &[]);
     assert!(snap.at(Source::Todo, nr(2)).is_none());
     assert_eq!(snap.at(Source::Todo, nr(3)), snap.tasks().get(1));
+    // A blank line before shifts each task after it from its line's place.
+    let snap = snapshot(&["", "A", "", "B", "C"], &[]);
+    let tasks = snap.tasks();
+    let want = [None, tasks.first(), None, tasks.get(1), tasks.get(2), None];
+    for (n, want) in (1..).zip(want) {
+        assert_eq!(snap.at(Source::Todo, nr(n)), want, "{n}");
+    }
 }
 
 struct BlockRow {

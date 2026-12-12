@@ -380,7 +380,7 @@ impl Error {
         let said = said.into();
         Self(Box::new(Inner {
             code,
-            message: lossy(&said.cli()),
+            message: said.text(),
             said,
             hinted: None,
             multiline: false,

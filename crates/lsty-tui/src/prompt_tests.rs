@@ -844,20 +844,26 @@ const COUNTED: &[Counted] = &[
         "ddu/zzz<CR><C-r>",
         "redid: line 1 deleted",
     ),
+    // twins and their dependents come back as they were, done twins too
+    (
+        "T0 id:s\nT1 id:s\nW0 dep:s\nW1 dep:s\n|x 2026-09-01 D0 id:s\nx 2026-09-01 D1 id:s\n",
+        "V3jdu",
+        "undid: 4 tasks changed; id:s is in todo.txt and done.txt; using the todo.txt copy; id:s is on 2 lines of todo.txt; id:s is on 2 lines of done.txt",
+    ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>/zzz<CR>u",
-        "undid: 1 reopened as line 3; hides at the next key or in 2 seconds",
+        "undid: 1 reopened as line 3; id:b is in todo.txt and done.txt; using the todo.txt copy; hides at the next key or in 2 seconds",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>/zzz<CR>u<C-r>",
-        "redid: 1 reopened as 1; hides at the next key or in 2 seconds",
+        "redid: 1 reopened as 1; id:b is on 2 lines of todo.txt; hides at the next key or in 2 seconds",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>/A<CR>u<C-r>",
-        "redid: 2 reopened as 2; hides at the next key or in 2 seconds",
+        "redid: 2 reopened as 2; id:b is on 2 lines of todo.txt; hides at the next key or in 2 seconds",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
@@ -872,22 +878,22 @@ const COUNTED: &[Counted] = &[
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>u",
-        "undid: 3 reopened as 3",
+        "undid: 3 reopened as 3; id:b is in todo.txt and done.txt; using the todo.txt copy",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>u<C-r>",
-        "redid: 3 reopened as 3",
+        "redid: 3 reopened as 3; id:b is on 2 lines of todo.txt",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":restore done:1<CR>u",
-        "undid: 3 reopened as 3",
+        "undid: 3 reopened as 3; id:b is in todo.txt and done.txt; using the todo.txt copy",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":restore done:1<CR>u<C-r>",
-        "redid: 3 reopened as 3",
+        "redid: 3 reopened as 3; id:b is on 2 lines of todo.txt",
     ),
 ];
 

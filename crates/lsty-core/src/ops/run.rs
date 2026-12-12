@@ -36,7 +36,7 @@ where
 pub(super) enum Rules {
     /// Claims, stamps, ids and cycles are checked.
     Apply,
-    /// The plan restores what was there and nothing is checked.
+    /// The plan restores what was there and checks it itself.
     Skip,
     /// As `Apply`, but a `dep:` that closes a loop, through tasks open or
     /// done, is only said, so that typing is never lost.

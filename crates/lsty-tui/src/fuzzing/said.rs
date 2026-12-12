@@ -325,7 +325,8 @@ impl Then {
             | Hint::PriorityFirst(_)
             | Hint::Usage(_)
             | Hint::Words(_)
-            | Hint::KeptIn(_) => None,
+            | Hint::KeptIn(_)
+            | Hint::NowOn(..) => None,
         };
         then.unwrap_or_else(|| panic!("blocked, then {tail:?}"))
     }
@@ -411,6 +412,10 @@ pub(super) enum Kind {
     /// typed and the write kept; `1 next: t (due 2026-01-02)`, the next
     /// occurrence of a recurring task.
     Unkept,
+    /// `can't undo: the list changed — look again — id:b is now on 1, 2`:
+    /// the id an undo or redo would put back, and the lines its hint names
+    /// that hold it.
+    NowOn(String, Vec<Name>),
     /// `sort takes no selected tasks`: a command refused a selection, which
     /// is still on.
     Unselectable,
@@ -455,6 +460,7 @@ impl Kind {
             Self::Left => Said::Left,
             Self::Told
             | Self::Unkept
+            | Self::NowOn(..)
             | Self::Unselectable
             | Self::Emptied
             | Self::Twins(_)
@@ -804,8 +810,13 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
 }
 
 /// Reads the hint `hint` that ends a refusal into the last clause of
-/// `out`, where tasks are `selected` or not.
-fn tail(hint: &Hint, out: &mut [Clause], selected: bool) {
+/// `out`, where tasks are `selected` or not; that of an undo or a redo
+/// into a clause of its own.
+fn tail(hint: &Hint, out: &mut Vec<Clause>, selected: bool) {
+    if let Hint::NowOn(i, names) = hint {
+        let kind = Kind::NowOn(i.clone(), Name::list(names));
+        return out.push(Clause::new(None, kind));
+    }
     match last(out) {
         Some(Kind::Blocked(b)) => b.then = Some(Then::of(hint, selected)),
         Some(Kind::Twins(t)) => {

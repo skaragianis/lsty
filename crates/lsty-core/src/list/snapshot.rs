@@ -15,7 +15,7 @@ use crate::{
     config::Config,
     dates::{Clock, format_elapsed},
     discover::Found,
-    errs::{LineRef, Msg, Name, Nr, Place, Ref, Source, lossy},
+    errs::{LineRef, Name, Nr, Place, Ref, Source, lossy},
     todotxt::{File, Line, Tags},
 };
 
@@ -213,6 +213,11 @@ impl Task {
         !self.dangling.is_empty()
     }
 
+    /// Whether another line of either file has the task's id.
+    pub(crate) fn shares_id(&self) -> bool {
+        self.twins != Twins::None
+    }
+
     /// Whether typing the task's id, when it has one, finds it.
     pub(super) fn found(&self) -> bool {
         self.twins != Twins::Hidden
@@ -399,12 +404,6 @@ impl Snapshot {
         &self.tasks
     }
 
-    /// Ids found in both files or on several lines of one.
-    #[cfg(test)]
-    pub(super) fn warnings(&self) -> impl ExactSizeIterator<Item = String> {
-        self.warned.iter().map(Warned::text)
-    }
-
     /// Takes the snapshot apart, so a rebuild can reuse the files.
     pub fn into_files(self) -> (Found, File, File) {
         (self.found, self.todo, self.done)
@@ -429,8 +428,12 @@ impl Snapshot {
     /// line.
     pub fn at(&self, source: Source, nr: Nr) -> Option<&Task> {
         let tasks = self.in_source(source);
-        let at = tasks.binary_search_by_key(&nr, |i| i.nr).ok()?;
-        tasks.get(at)
+        // Each task before it has a line, so it is at most at its line's
+        // place, and there in a file without blank lines.
+        let fits = tasks.get(nr.index()).filter(|t| t.nr == nr);
+        let before = tasks.get(..nr.index()).unwrap_or(tasks);
+        let at = || before.binary_search_by_key(&nr, |i| i.nr).ok();
+        fits.or_else(|| tasks.get(at()?))
     }
 
     /// The tasks of one file, in file order.
@@ -497,6 +500,7 @@ impl Snapshot {
 
     /// The `id:` of `task`, if it has one.
     pub fn id_of(&self, task: &Task) -> Option<&[u8]> {
+        ids::looked();
         self.line(task).raw().get(task.id.clone()?)
     }
 
@@ -525,15 +529,5 @@ impl Snapshot {
             .get(index)
             .and_then(|task| self.id_of(task))
             .unwrap_or_default()
-    }
-
-    /// The warnings about the ids that `tasks` carry, in warning order.
-    pub fn warnings_for<'a>(
-        &self,
-        tasks: impl IntoIterator<Item = &'a Task>,
-    ) -> Vec<Msg> {
-        let ids: Vec<&[u8]> =
-            tasks.into_iter().filter_map(|i| self.id_of(i)).collect();
-        ids::warnings_for(&self.warned, &ids)
     }
 }

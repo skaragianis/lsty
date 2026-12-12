@@ -50,7 +50,7 @@ fn both_files_are_read() {
     assert_eq!(snap.tasks().len(), 3);
     assert_eq!(snap.found(), &found);
     assert!(snap.tasks().get(1).is_some_and(Task::blocked));
-    assert_eq!(snap.warnings().len(), 1);
+    assert_eq!(snap.warnings().count(), 1);
 }
 
 #[test]
