@@ -66,18 +66,51 @@ fn a_typed_edit_gives_the_id_in_the_same_write_or_neither() {
     }
 }
 
+/// The file, the grant to line 1, the new task, and the file after the
+/// add; none for a refusal, which leaves the file as it was.
+type AddRow = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+);
+
 #[test]
 fn a_new_task_gives_the_id_too() {
-    let dir = folder("Write docs\n", None);
-    let g = grant(&dir, "Write docs\n", 1, "t001");
-    let params = AddParams {
-        texts: vec!["Call client dep:t001".to_owned()],
-        grants: vec![g],
-        ..AddParams::default()
-    };
-    add(&dir.env(), &params).unwrap();
-    assert_eq!(
-        dir.todo(),
-        "Write docs id:t001\n2026-09-29 Call client dep:t001 id:aaaa\n"
-    );
+    let rows: &[AddRow] = &[
+        (
+            "Write docs\n",
+            "t001",
+            "Call client dep:t001",
+            Some(
+                "Write docs id:t001\n2026-09-29 Call client dep:t001 id:aaaa\n",
+            ),
+        ),
+        // The task has an id by the time of the write: a grant never moves
+        // it, and the new task never takes it.
+        ("Alpha id:a\nT dep:a\n", "f", "New id:a dep:f", None),
+    ];
+    for &(file, id, text, want) in rows {
+        let dir = folder(file, None);
+        let params = AddParams {
+            texts: vec![text.to_owned()],
+            grants: vec![grant(&dir, file, 1, id)],
+            ..AddParams::default()
+        };
+        let got = add(&dir.env(), &params);
+        if let Some(want) = want {
+            got.unwrap();
+            assert_eq!(dir.todo(), want, "{text}");
+        } else {
+            let e = got.unwrap_err();
+            assert_eq!(e.code(), Code::WrongState, "{text}");
+            assert_eq!(e.message(), "1 already has id:a", "{text}");
+            assert_eq!(
+                e.hint().as_deref(),
+                Some("a task has one id"),
+                "{text}"
+            );
+            assert_eq!(dir.todo(), file, "{text}");
+        }
+    }
 }
