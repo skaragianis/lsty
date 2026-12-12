@@ -33,7 +33,8 @@ use pressed::Press;
 use said::{Clause, Echo, Kind, Link, Message, Name, Of, Said, Tagged, Via};
 use same::{Same, Written};
 use waits::{
-    blocked, closes, cycle_in, loop_in, loops_said, waits_on, waits_on_one,
+    blocked, closes, cycle_in, found_by, loop_in, loops_said, waits_on,
+    waits_on_one,
 };
 
 pub use crate::field::fuzz::field_property;
@@ -1235,28 +1236,10 @@ fn unshown(
 }
 
 /// The line of `files` that holds the task `id`, as the list names it:
-/// `found_by`, where an id that two lines of a file hold fails.
+/// `found_by`, where an id on two lines of the first file with it fails.
 fn with_id(files: &Files, id: &str, name: &str) -> Option<(usize, usize)> {
     found_by(files, id)
         .unwrap_or_else(|()| panic!("id:{id} is on two lines: {name}"))
-}
-
-/// The line of `files` that the task `id` is found by: the todo file's
-/// before the done file's; an error when two lines of a file hold it, as
-/// it then names no task.
-fn found_by(files: &Files, id: &str) -> Result<Option<Spot>, ()> {
-    // Each file is read whole, so that a twin in the done file counts too.
-    let mut found = None;
-    for (f, text) in files.iter().enumerate() {
-        let lines = text.split(|b| *b == b'\n').enumerate();
-        let mut at = lines.filter(|(_, l)| has_id(l, id)).map(|(at, _)| at);
-        let first = at.next();
-        if at.next().is_some() {
-            return Err(());
-        }
-        found = found.or_else(|| first.map(|at| (f, at)));
-    }
-    Ok(found)
 }
 
 /// The line `(file, at)` of `files`, when it has one.

@@ -6,7 +6,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::{
     cycle, ids,
-    snapshot::{Claim, Params, Snapshot, State, Task, TaskId, next_serial},
+    snapshot::{
+        Claim, Params, Snapshot, State, Task, TaskId, Twins, next_serial,
+    },
 };
 use crate::{
     dates::Date,
@@ -162,8 +164,10 @@ fn derive(
     lines.add_file(done, Source::Done, &when, serial);
     let by_id = ids::sorted(&lines.ids);
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
-    let warned =
-        ids::warnings(&by_id, todo_tasks, [&found.todo, &found.done], key);
+    // The groups go once the warnings are made, before the links.
+    let groups = ids::groups(&by_id, todo_tasks, key, &mut lines.tasks);
+    let warned = ids::warnings(&groups, [&found.todo, &found.done]);
+    drop(groups);
     link(&mut lines, &by_id, serial);
     let cyclic = cycle::members(&lines.tasks);
     for (task, in_cycle) in lines.tasks.iter_mut().zip(cyclic) {
@@ -205,6 +209,7 @@ fn task(line: &Line, tags: &Tags<'_>, at: &Place, when: &When) -> Task {
         later: date(tags.threshold).is_some_and(|d| d > when.today),
         overdue: open && date(tags.due).is_some_and(|d| d < when.today),
         stale: open && is_stale(claim, tags.started, when),
+        twins: Twins::None,
         key: at.key,
         id: tags.id.and_then(|id| tag_value(line, b"id", id)),
         started: tags.started,

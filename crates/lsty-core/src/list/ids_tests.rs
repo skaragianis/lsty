@@ -2,7 +2,7 @@ use super::{
     Task,
     test_util::{snapshot, snapshot_of},
 };
-use crate::errs::{Code, Error, Field, Nr, Ref, Source, lossy};
+use crate::errs::{Code, Error, Field, Id, Nr, Ref, Source, lossy};
 
 struct Row {
     name: &'static str,
@@ -70,6 +70,24 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
+        name: "one todo line is found before twins in the done file",
+        todo: &["A id:k"],
+        done: &["x 2026-09-28 A id:k", "x 2026-09-28 B id:k"],
+        found: Some((Source::Todo, 1)),
+        warnings: &[
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Row {
+        name: "an id lsty may not write finds its line but is not its id",
+        todo: &["A id:old/k"],
+        id: "old/k",
+        found: Some((Source::Todo, 1)),
+        ..BASE
+    },
+    Row {
         name: "unknown id",
         todo: &["A id:k"],
         id: "zz",
@@ -131,6 +149,15 @@ fn by_id_and_warnings() {
             }
             (got, _) => panic!("{}: {:?}", row.name, got.map(Task::nr)),
         }
+        // The id lsty names a task by is one lsty may write that finds it.
+        for task in snap.tasks() {
+            let finds = snap.id_of(task).is_some_and(|id| {
+                Id::is_valid(id)
+                    && snap.by_id(id).ok().map(Task::task_id)
+                        == Some(task.task_id())
+            });
+            assert_eq!(snap.found_id(task).is_some(), finds, "{}", row.name);
+        }
     }
 }
 
@@ -144,7 +171,7 @@ fn error_fields() {
     let want = [1, 2].map(|n| Ref {
         nr: Nr::new(n).expect("nr"),
         source: Source::Todo,
-        id: Some("k".into()),
+        id: None,
     });
     assert!(fields.contains(&("refs", &Field::Refs(want.to_vec()))));
     let err = snap.by_id("zz").expect_err("missing");

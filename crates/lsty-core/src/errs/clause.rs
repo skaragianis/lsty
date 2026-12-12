@@ -355,6 +355,17 @@ pub enum Shown {
     Typed(String),
 }
 
+impl Shown {
+    /// The line `nr` of `source`, which no row shows.
+    #[must_use]
+    pub const fn unrowed(source: Source, nr: Nr) -> Self {
+        match source {
+            Source::Todo => Self::Line(nr),
+            Source::Done => Self::Done(nr),
+        }
+    }
+}
+
 /// What a key did to tasks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the words say each")]
@@ -524,6 +535,9 @@ pub enum Screen {
     Hidden(Option<Hidden>),
     /// The key that gives the twin, so named, a new id.
     NewId(Shown),
+    /// The key that gives the task, so named, a new id: its own finds
+    /// none.
+    RenewId(Shown),
     /// A theme was chosen, and saved to the path when it was.
     Theme(String, Option<String>),
     /// The task stopped matching the view: it hides soon.

@@ -216,22 +216,6 @@ pub(super) fn with_drawn_id(line: &Line, id: &Id, today: Stamp) -> Line {
 }
 
 /// Refuses `chosen` for a task that has the id `have`, unless it is
-/// the same.
-pub(super) fn keep_chosen(
-    tx: &Tx,
-    task: TaskId,
-    have: &[u8],
-    chosen: Option<&Id>,
-) -> Result<()> {
-    match (tx.task(task), chosen) {
-        (Some(found), Some(c)) if c.as_str().as_bytes() != have => {
-            Err(tx.id_kept_error(found.line_ref(), have))
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Refuses `chosen` for a task that has the id `have`, unless it is
 /// the same or the id is a twin's, which a text edit may change too. Says
 /// whether it is a twin's.
 pub(super) fn keep_id(
@@ -240,8 +224,11 @@ pub(super) fn keep_id(
     have: &[u8],
     chosen: Option<&Id>,
 ) -> Result<bool> {
-    if tx.task(task).is_some_and(|found| tx.twinned(found)) {
-        return Ok(true);
+    match (tx.task(task), chosen) {
+        (Some(found), _) if tx.twinned(found) => Ok(true),
+        (Some(found), Some(c)) if c.as_str().as_bytes() != have => {
+            Err(tx.id_kept_error(found.line_ref(), have))
+        }
+        _ => Ok(false),
     }
-    keep_chosen(tx, task, have, chosen).map(|()| false)
 }

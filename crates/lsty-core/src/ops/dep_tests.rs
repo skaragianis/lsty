@@ -584,6 +584,15 @@ const DEP_ROWS: &[Case] = &[
                 Call::Dep("2", "1", None),
                 cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
             ),
+            // An agent reads each task by the id that finds it.
+            as_agent(
+                "agent1",
+                Call::Dep("2", "1", None),
+                cycle(
+                    "id:b → 1 → id:b would be a dependency cycle",
+                    &[2, 1, 2],
+                ),
+            ),
             // a prerequisite it waits for already is no new link
             step(
                 Call::Dep("2", "4,1", None),
@@ -676,6 +685,27 @@ const DEP_ROWS: &[Case] = &[
                 "id:d is on 4 lines, also on 1, 2, done:1",
                 "use lsty id done:2 --expect 'E' to give one a new id",
             ),
+        )],
+    },
+    Case {
+        name: "a dep names the one todo line over done twins",
+        todo: "A id:d\nC\n",
+        done: Some(D2),
+        steps: &[step(Call::Dep("2", "1", None), ok("A id:d\nC dep:d\n"))],
+    },
+    Case {
+        name: "dep on an id lsty may not write is refused with the renewal",
+        todo: "A id:old/key\nC\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("2", "1", None),
+            Want::Refused(Refused {
+                code: Code::InvalidValue,
+                message: Some("id old/key is not a valid id"),
+                hint: Some("use lsty id 1 --expect 'A' to give it a new id"),
+                path: None,
+                added: None,
+            }),
         )],
     },
     Case {
@@ -1084,6 +1114,22 @@ const DEL_ROWS: &[Case] = &[
         ],
     },
     Case {
+        name: "an agent's del names whom it unblocked by the id that finds them",
+        todo: "A id:a\nB id:b dep:a\nC dep:a\nD id:d dep:a\nE id:d\n",
+        done: None,
+        steps: &[as_agent(
+            "agent1",
+            Call::Del("id:a", PLAIN),
+            said_ok(
+                "\nB id:b\nC\nD id:d\nE id:d\n",
+                &[
+                    "a deleted; unblocked id:b, 3, 4",
+                    "id:d is on 2 lines of todo.txt",
+                ],
+            ),
+        )],
+    },
+    Case {
         name: "del whose cascade would leave a dependent with no text",
         todo: "Q id:q\n2026-01-01 dep:q\n",
         done: None,
@@ -1181,7 +1227,7 @@ const CLAIM_ROWS: &[Case] = &[
                 "A id:a dep:b\nB id:b\n",
                 &[
                     "a now waits for b",
-                    "a stopped: waits for b (was claimed by agent2)",
+                    "id:a stopped: waits for id:b (was claimed by agent2)",
                 ],
             ),
         )],
@@ -1382,7 +1428,7 @@ const CLAIM_ROWS: &[Case] = &[
                 ),
                 said_ok(
                     "A id:a\nB dep:a\nC dep:a\n",
-                    &["3 C dep:a", "3 stopped: waits for 1"],
+                    &["3 C dep:a", "3 stopped: waits for id:a"],
                 ),
             ),
         ],
@@ -1580,10 +1626,10 @@ fn read_id(line: &str) -> Option<String> {
 }
 
 /// The refusal names every task of the path by its line in the list
-/// `read` and in its `path` by the id the line was read with: a refused
-/// write gives no line an id and moves none. The task the write would add
-/// is in neither file: it alone has no line, and is numbered `added`. A
-/// done task is named by its message only.
+/// `read` and in its `path` by the id the line was read with when no other
+/// line read has it: a refused write gives no line an id and moves none.
+/// The task the write would add is in neither file: it alone has no line,
+/// and is numbered `added`. A done task is named by its message only.
 fn check_path_names(
     at: &str,
     err: &Error,
@@ -1602,10 +1648,13 @@ fn check_path_names(
         }
         let Some(Place::Read(nr)) = n.place else {
             assert_eq!(Some(p), added, "{at} {n:?}");
+            assert_eq!(r.id, None, "{at} {r:?}");
             continue;
         };
         assert_eq!(nr.get(), p, "{at} {n:?}");
-        assert_eq!(r.id, read_id(read[nr.index()]), "{at} {r:?}");
+        let id = read_id(read[nr.index()]);
+        let twin = read.iter().filter(|l| read_id(l) == id).count() > 1;
+        assert_eq!(r.id, id.filter(|_| !twin), "{at} {r:?}");
     }
 }
 

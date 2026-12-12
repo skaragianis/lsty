@@ -412,12 +412,12 @@ fn message(how: How, after: &Snapshot, task: &Task, name: &Name) -> Msg {
         How::Found => Added::Found,
         How::Named => Added::Named,
     };
-    let id = after.id_of(task).map(lossy);
+    let id = after.found_id(task).map(lossy);
     name.clone().of(Of::Added(how, id, after.line(task).text()))
 }
 
 fn blocked_start(tx: &Tx, after: &Snapshot, task: &Task) -> Error {
     let said = Fixed::NewTaskWaits.into();
-    blocked_error(after, task, said, &|b| tx.name_read(after, b).1)
+    blocked_error(after, task, said, &|b| tx.ref_read(after, b))
         .with_hint(Words::Unstarted)
 }

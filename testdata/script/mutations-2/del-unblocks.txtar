@@ -2,7 +2,7 @@ env TODO_FILE=$WORK/todo.txt
 env LSTY_OWNER=agent1
 exec lsty del id:parser --json --no-config
 stdout '"changed":\[\{"nr":2'
-stdout '"messages":\["parser deleted; unblocked 2"\]'
+stdout '"messages":\["parser deleted; unblocked id:k3f9"\]'
 cmp todo.txt want
 
 -- todo.txt --

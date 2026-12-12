@@ -5,8 +5,7 @@
 use lsty_core::{errs::lossy, keys::Action, todotxt::Line};
 
 use super::{
-    Files, Link, Name, Press, Rows, Spot, found_by, id_at, line_at,
-    line_named,
+    Files, Link, Name, Press, Rows, Spot, id_at, line_at, line_named,
     said::{Blocked, Then},
 };
 
@@ -42,13 +41,28 @@ pub(super) fn holders(files: &Files, id: &[u8]) -> Vec<Spot> {
         .unwrap_or_default()
 }
 
+/// The line of `files` that the task `id` is found by, the only one of
+/// its `holders`; an error when there are more, as it then names no task.
+pub(super) fn found_by(files: &Files, id: &str) -> Result<Option<Spot>, ()> {
+    match holders(files, id.as_bytes())[..] {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        _ => Err(()),
+    }
+}
+
+/// The line a `dep:` on `id` links to: the first of its `holders`, even
+/// when the id finds none of them.
+fn linked(files: &Files, id: &[u8]) -> Option<Spot> {
+    holders(files, id).first().copied()
+}
+
 /// The prerequisites of the line `at`, open or done, in the order of its
-/// `dep:` tags: for each, the first of its `holders`.
+/// `dep:` tags: for each, the line it is `linked` to.
 fn prereqs(files: &Files, at: Spot) -> Vec<Spot> {
     let line = Line::parse(line_at(files, at).unwrap_or_default());
-    let first = |id: &[u8]| holders(files, id).first().copied();
     let deps = line.tags().deps.into_iter();
-    deps.filter_map(first).collect()
+    deps.filter_map(|id| linked(files, id)).collect()
 }
 
 /// Whether the line `at` of `files` is an open task.
@@ -315,9 +329,8 @@ fn id_links(files: &Files) -> Vec<IdLink> {
     let links = |(id, at): (String, Spot)| {
         let line = Line::parse(line_at(files, at).unwrap_or_default());
         let deps = line.tags().deps.into_iter();
-        let to = |d: &[u8]| holders(files, d).first().copied();
         let lossy = |d: &[u8]| String::from_utf8_lossy(d).into_owned();
-        let links = deps.map(|d| (id.clone(), lossy(d), at, to(d)));
+        let links = deps.map(|d| (id.clone(), lossy(d), at, linked(files, d)));
         links.collect::<Vec<_>>()
     };
     with_ids.flat_map(links).collect()

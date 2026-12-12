@@ -787,7 +787,7 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
             twins.then(screen);
             return None;
         }
-        Screen::Sticky => return None,
+        Screen::Sticky | Screen::RenewId(_) => return None,
         Screen::Notice(_)
         | Screen::Busy(_)
         | Screen::Emptied(..)

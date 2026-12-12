@@ -97,7 +97,7 @@ impl TaskJson<'_> {
         obj.opt_string("due", tags.due);
         obj.opt_string("threshold", tags.threshold);
         obj.opt_bytes("rec", rec);
-        obj.opt_bytes("id", tags.id);
+        obj.opt_bytes("id", self.snap.found_id(task));
         obj.array("deps", |arr| {
             for dep in &tags.deps {
                 arr.bytes(dep);

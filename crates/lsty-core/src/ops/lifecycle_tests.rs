@@ -698,17 +698,19 @@ fn blocked_error_names_the_blockers() {
     assert_eq!(blockers[0].id.as_deref(), Some("a"));
     assert_eq!(blockers[0].source, Source::Todo);
     // An agent reads each blocker by the id that finds that very task (the
-    // todo line before its done copy) and that lsty takes, else by its line.
+    // todo line before its done copies) and that lsty takes, else by its
+    // line.
     let mine = "started:2026-09-29T0800Z owner:agent1";
     let copy = "x 2026-09-28 A id:a\n";
     let twins = copy.repeat(2);
     let claimed = format!("A id:a\nB id:w dep:a {mine}\n");
-    let rows: [(&[u8], _, _, _); 7] = [
+    let rows: [(&[u8], _, _, _); 8] = [
         (b"A id:a\nB id:w dep:a\n", None, Op::Start, "id:a"),
         (b"A id:a\nB id:w dep:a\n", Some(copy), Op::Start, "id:a"),
         (claimed.as_bytes(), None, Op::Do, "id:a"),
         (b"A id:a\nB id:w dep:a\nA id:a\n", None, Op::Start, "1"),
-        (b"A id:a\nB id:w dep:a\n", Some(&twins), Op::Start, "1"),
+        (b"A id:a\nB id:w dep:a\n", Some(&twins), Op::Start, "id:a"),
+        (b"A id:old/key\nB id:w dep:old/key\n", None, Op::Start, "1"),
         (b"A id:a+b\nB id:w dep:a+b\n", None, Op::Start, "1"),
         (b"A id:a\xff\nB id:w dep:a\xff\n", None, Op::Start, "1"),
     ];
@@ -718,7 +720,14 @@ fn blocked_error_names_the_blockers() {
         env.actor = Actor::named("agent1").expect("actor");
         let err = apply(&env, op, "id:w").expect_err(name);
         let want = format!("task w is blocked by {name} (A)");
-        assert_eq!(parts(&err).1, want, "{}", todo.escape_ascii());
+        let todo = todo.escape_ascii();
+        assert_eq!(parts(&err).1, want, "{todo}");
+        // Its reference carries that id too, and no id that misses it.
+        let Some(Field::Refs(blockers)) = err.field("blockers") else {
+            panic!("no blockers");
+        };
+        let id = name.strip_prefix("id:");
+        assert_eq!(blockers[0].id.as_deref(), id, "{todo}");
     }
     // Its note when it goes ahead names them the same way.
     let dir = folder(format!("A id:a\nB id:w dep:a {mine}\n"), None);

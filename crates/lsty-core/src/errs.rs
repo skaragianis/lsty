@@ -295,7 +295,8 @@ pub struct Ref {
     pub nr: Nr,
     /// The file the task lives in.
     pub source: Source,
-    /// The task's `id:`, if it has one.
+    /// The task's `id:` when typing it finds that very task, as the list
+    /// was read; none otherwise, even when the error is about that id.
     pub id: Option<String>,
 }
 

@@ -20,7 +20,9 @@ pub use counts::Count;
 #[cfg(test)]
 pub(crate) use cycle::{ENTERED, REACHED};
 pub(crate) use cycle::{Links, Loops, Walk};
-pub(crate) use ids::{ambiguous, expect_arg, no_task, twin_error};
+pub(crate) use ids::{
+    ambiguous, expect_arg, finds, no_task, twin_error, twin_of,
+};
 pub use load::load;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};
 

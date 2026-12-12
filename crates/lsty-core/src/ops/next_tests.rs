@@ -143,6 +143,17 @@ const READS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "an own claim whose id does not find it is named by line",
+        todo: "A started:2026-09-29T0800Z owner:agent1 id:t\nB id:t\n",
+        owner: "agent1",
+        nr: Some(1),
+        messages: &["1 resumed: A", "id:t is on 2 lines of todo.txt"],
+        stale: &[],
+        later: 0,
+        blocked: 0,
+        ..BASE
+    },
+    Case {
         name: "an own claim that is blocked and later",
         todo: "A id:a1 dep:b t:2026-10-05 started:2026-09-29T0800Z owner:agent1\n\
                B id:b\n",
@@ -435,6 +446,24 @@ const STARTS: &[Start] = &[
         "2026-09-29 2026-01-01 started:2026-09-29T0900Z owner:agent1 \
          id:k3f9\n",
         &["1 is id:k3f9", "k3f9 started by agent1: 2026-01-01"],
+        false,
+    ),
+    // an id that does not find its task is kept, and the task named by
+    // line: a twin's, and one lsty may not write
+    (
+        "(B) Write docs id:t\nOther id:t\n",
+        "(B) Write docs started:2026-09-29T0900Z owner:agent1 id:t\n\
+         Other id:t\n",
+        &[
+            "1 started by agent1: Write docs",
+            "id:t is on 2 lines of todo.txt",
+        ],
+        false,
+    ),
+    (
+        "(B) Write docs id:old/key\n",
+        "(B) Write docs started:2026-09-29T0900Z owner:agent1 id:old/key\n",
+        &["1 started by agent1: Write docs"],
         false,
     ),
 ];

@@ -207,8 +207,7 @@ impl Tx {
     /// The line the task `name` has as the write leaves it; none when it
     /// left it.
     fn written(&self, name: &Name) -> Option<Line> {
-        let LineRef { source, index } = name.row?;
-        let row = self.file(source).rows().get(index)?;
+        let row = self.row_at(name.row?)?;
         (!row.removed).then(|| Line::parse_shared(&row.raw))
     }
 

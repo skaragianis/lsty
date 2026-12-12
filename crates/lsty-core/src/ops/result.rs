@@ -253,15 +253,24 @@ impl Tx {
         after: &Snapshot,
         refs: impl IntoIterator<Item = LineRef>,
     ) -> Vec<TaskId> {
-        let todo = self.todo.positions();
-        let done = self.done.positions();
+        let task = self.task_after(after);
         refs.into_iter()
-            .filter_map(|r| {
-                let at = r.source.pick(&todo, &done);
-                let at = at.get(r.index).copied().flatten()?;
-                after.at(r.source, Nr::from_index(at)?).map(Task::task_id)
-            })
+            .filter_map(|r| task(r).map(Task::task_id))
             .collect()
+    }
+
+    /// The task each line is in `after`, from one lookup of the positions
+    /// of each file.
+    pub(super) fn task_after<'a>(
+        &self,
+        after: &'a Snapshot,
+    ) -> impl Fn(LineRef) -> Option<&'a Task> {
+        let (todo, done) = (self.todo.positions(), self.done.positions());
+        move |r| {
+            let at = r.source.pick(&todo, &done);
+            let at = at.get(r.index).copied().flatten()?;
+            after.at(r.source, Nr::from_index(at)?)
+        }
     }
 
     /// Gives the names in `messages` the line their row has in the list
@@ -272,10 +281,10 @@ impl Tx {
     fn place_names(&self, messages: &mut [Msg], after: &Snapshot) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
         for name in messages.iter_mut().flat_map(Msg::names_mut) {
-            let Some(LineRef { source, index }) = name.row.take() else {
+            let Some(at @ LineRef { source, index }) = name.row.take() else {
                 continue;
             };
-            let row = self.file(source).rows().get(index);
+            let row = self.row_at(at);
             // A name read at a row a move reused is of the task it was, no
             // longer the id the row has: it keeps its read line alone.
             let reused = row.is_some_and(Row::replaced)
@@ -394,8 +403,7 @@ fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
         let Some(id) = after.id_of(task) else {
             continue;
         };
-        let finds = Id::is_valid(id) && after.found_id(task).is_some();
-        if finds || !seen.insert(id) {
+        if after.found_id(task).is_some() || !seen.insert(id) {
             continue;
         }
         hints.push(new_id_hint(after, task, id));

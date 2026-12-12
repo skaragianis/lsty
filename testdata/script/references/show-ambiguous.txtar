@@ -8,4 +8,4 @@ B id:k
 -- want --
 {"version": 3, "file": "$WORK/todo.txt", "done_file": "$WORK/done.txt", "today": "2026-09-29",
  "error": {"code": "ambiguous", "exit": 3, "message": "id:k is on 2 lines", "hint": "use lsty id 1 --expect 'A' to give one a new id",
-  "id": "k", "refs": [{"nr": 1, "source": "todo", "id": "k"}, {"nr": 2, "source": "todo", "id": "k"}]}}
+  "id": "k", "refs": [{"nr": 1, "source": "todo", "id": null}, {"nr": 2, "source": "todo", "id": null}]}}

@@ -82,7 +82,8 @@ impl Call<'_> {
 
     /// With `--print-id`, the output is the ids of `tasks`, one per line,
     /// and what it said goes to standard error. Every task passed has an
-    /// id (the callers make sure), so one id comes out per task.
+    /// id (the callers make sure); one that does not find its task (an id
+    /// lsty may not write) is left out.
     pub(crate) fn print_ids<'a>(
         &self,
         mut output: Output,
@@ -92,7 +93,7 @@ impl Call<'_> {
         if self.has(Opt::PrintId) {
             output.notes = std::mem::take(&mut output.lines);
             output.lines = tasks
-                .filter_map(|i| snap.id_of(i))
+                .filter_map(|i| snap.found_id(i))
                 .map(|id| visible_bytes(id).into_owned())
                 .collect();
         }

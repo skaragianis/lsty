@@ -3,7 +3,7 @@
 use super::{
     claim::Guard,
     env::Env,
-    id::{NewId, check_chosen, chosen_or_drawn, keep_chosen, put_id},
+    id::{NewId, check_chosen, chosen_or_drawn, keep_id, put_id},
     ids::Taken,
     refs::{Target, no_task},
     result::Outcome,
@@ -36,7 +36,7 @@ pub fn dep(
     let chosen = check_chosen(chosen, prereqs.len())?;
     run(env, "dep", false, |tx| {
         let pres = prerequisites(tx, prereqs)?;
-        no_loop(tx, waiting, &pres)?;
+        no_loop(tx, waiting, &pres, env.actor.is_human())?;
         let mut ids: Option<Vec<Vec<u8>>> = None;
         tx.each_edit(waiting, &env.actor, |tx, task| {
             if ids.is_none() {
@@ -50,8 +50,14 @@ pub fn dep(
 
 /// Refuses to make a waiting task wait for a prerequisite that is it or
 /// waits for it, before any link reads an id: no new id lifts it. A
-/// prerequisite it waits for already is no new link.
-fn no_loop(tx: &mut Tx, waiting: &[Target], pres: &[TaskId]) -> Result<()> {
+/// prerequisite it waits for already is no new link. Its tasks are named
+/// for the `human` or the agent who acts.
+fn no_loop(
+    tx: &mut Tx,
+    waiting: &[Target],
+    pres: &[TaskId],
+    human: bool,
+) -> Result<()> {
     // The links are not in the list yet: a loop closes through a task only
     // when a prerequisite it does not hold is it or leads to it. The first
     // task is walked to from those alone. Then one walk from them all, in
@@ -87,7 +93,7 @@ fn no_loop(tx: &mut Tx, waiting: &[Target], pres: &[TaskId]) -> Result<()> {
         all.restart_rooted(held.pres.iter().copied());
     }
     let path = held.first_loop(&mut all, &tx.snap).or(first);
-    path.map_or(Ok(()), |path| Err(tx.cycle_error(&tx.snap, &path)))
+    path.map_or(Ok(()), |path| Err(tx.cycle_error(&tx.snap, &path, human)))
 }
 
 /// The waiting tasks the prerequisites `pres` reach that already hold
@@ -284,9 +290,9 @@ fn prerequisite_id(
     taken: &mut Taken,
 ) -> Result<Vec<u8>> {
     let task = tx.task(pre).ok_or_else(gone)?;
-    if let Some(have) = tx.link_id(pre)? {
-        keep_chosen(tx, pre, &have, chosen)?;
-        return Ok(have);
+    if let Some(have) = tx.id_bytes(pre) {
+        keep_id(tx, pre, &have, chosen)?;
+        return Ok(tx.link_id(pre)?.unwrap_or_default());
     }
     if task.source() == Source::Done {
         return Err(tx.closed(task));
@@ -394,7 +400,7 @@ fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
     let mut line = tx.current(task).ok_or_else(gone)?;
     for &pre in pres {
         let (name, prereq) = (tx.name(task), tx.name(pre));
-        let id = tx.link_id(pre)?.unwrap_or_default();
+        let id = tx.named_id(pre)?.unwrap_or_default().to_vec();
         let (next, removed) = tx.remove_where(task, &line, |t| {
             t.is_tag(b"dep") && t.value == id
         })?;

@@ -356,6 +356,19 @@ const COUNTED: &[Counted] = &[
         ":set auto_archive<CR>:do 1<CR>",
         "id:b is on 2 lines, also on 3 \u{2014} :id 1 gives one a new id",
     ),
+    // an id lsty may not write: its twins are named as any twin's
+    (
+        "Blocker id:old/key\nA\nBlocker id:old/key\n",
+        ":set auto_archive<CR>:do 1<CR>",
+        "id:old/key is on 2 lines, also on 3 \u{2014} :id 1 gives one a new \
+         id",
+    ),
+    (
+        "Blocker id:old/key\nA\nBlocker id:old/key\n",
+        ":set auto_archive<CR>x:id 1<CR>x",
+        "1 done: Blocker; archived to done.txt; hides at the next key or in \
+         2 seconds",
+    ),
     (
         "Zed\nBlocker id:b\nAlpha id:b\n",
         ":set auto_archive<CR>:sort alpha<CR>ggjx:id 2<CR>x",
@@ -385,6 +398,17 @@ const COUNTED: &[Counted] = &[
         "A\nB id:k\n|x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n",
         ":restore done:2<CR><Esc>:id 3<CR>:restore done:2<CR>",
         "finished an interrupted move of 2",
+    ),
+    // nor on an id lsty may not write
+    (
+        "C id:old/key\nW\n",
+        ":dep 2 on 1<CR>",
+        "id old/key is not a valid id \u{2014} :id 1 gives it a new id",
+    ),
+    (
+        "C id:old/key\nW\n",
+        ":dep 2 on 1<CR><Esc>:id 1<CR>:dep 2 on 1<CR>",
+        "2 now waits for 1",
     ),
     // a line no row shows, in a message about its id, is named by its
     // line, not by that id
