@@ -91,8 +91,10 @@ impl<'a> Lines<'a> {
         let tags = line.tags();
         let start = self.deps.len();
         self.deps.extend_from_slice(&tags.deps);
-        self.extra_ids
-            .extend(tags.extra_ids.iter().map(|v| v.to_vec()));
+        // A loop: `extend` would reserve on every line, and few have any.
+        for id in &tags.extra_ids {
+            self.extra_ids.push(id.to_vec());
+        }
         let task = task(line, &tags, at, when);
         let open = task.is_open();
         self.tasks.push(task);
