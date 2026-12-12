@@ -459,13 +459,24 @@ impl Panel {
     pub(crate) fn land(&mut self, was: &[Entry], seen: bool, rows: usize) {
         let last = self.entries.len().saturating_sub(1);
         let after = was.get(self.cursor..).unwrap_or_default();
-        let mut at = HashMap::new();
-        for (i, now) in self.entries.iter().enumerate() {
-            if let Some(key) = now.identity() {
-                at.entry(key).or_insert(i);
-            }
-        }
-        let found = after.iter().find_map(|e| at.get(&e.identity()?)).copied();
+        // The cursor's own entry is looked for by a pass; the entries after
+        // it, many, by an index built only then.
+        let found = after
+            .first()
+            .and_then(|e| {
+                let key = e.identity()?;
+                self.entries
+                    .iter()
+                    .position(|now| now.identity() == Some(key))
+            })
+            .or_else(|| {
+                // Reversed, so that the first of equal entries is kept.
+                let entries = self.entries.iter().enumerate().rev();
+                let at: HashMap<_, _> = entries
+                    .filter_map(|(i, now)| Some((now.identity()?, i)))
+                    .collect();
+                after.iter().find_map(|e| at.get(&e.identity()?)).copied()
+            });
         let past = if self.cursor < was.len() {
             last
         } else {

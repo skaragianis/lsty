@@ -1029,11 +1029,14 @@ fn a_chosen_name_goes_when_no_task_has_it() {
 // else on the last.
 #[test]
 fn the_panel_cursor_lands_on_the_row_that_takes_its_place() {
-    let todo = "A +a\nB +b\nC +c\n";
+    let todo = "A +a\nB +b\nC +c\nD +d\n";
     let (_dir, mut m) = model(plain(), (130, 30), todo);
     keys(&mut m, "<C-w>3j<C-w>1jdd");
-    assert_eq!(shown(&m, 0), ["+a 1/1", "+c 1/1"]);
+    assert_eq!(shown(&m, 0), ["+a 1/1", "+c 1/1", "+d 1/1"]);
     assert_eq!(m.panels[0].cursor, 1, "+c took its place");
+    keys(&mut m, "Gdd");
+    assert_eq!(shown(&m, 0), ["+a 1/1", "+c 1/1"]);
+    assert_eq!(m.panels[0].cursor, 1, "its own row");
     keys(&mut m, "Gdd");
     assert_eq!(shown(&m, 0), ["+a 1/1"]);
     assert_eq!(m.panels[0].cursor, 0, "the last row");
