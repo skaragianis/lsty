@@ -5,11 +5,13 @@
 //! action is aimed from, and covers both files: one line that changed,
 //! moved or went refuses the whole undo, and nothing is written. A line
 //! that was taken away is put back whatever became of its neighbours. The
-//! rule layer does not run, since an undo restores what was there.
+//! rule layer does not run, since an undo restores what was there; the
+//! ids it puts back are checked against those another writer gave out.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::RangeInclusive,
+    sync::Arc,
 };
 
 use super::{
@@ -25,7 +27,7 @@ use crate::{
     errs::{Clause, Code, Error, Fixed, Msg, Nr, Result, Source, Way},
     lineid,
     list::Snapshot,
-    todotxt::{Line, share},
+    todotxt::{Line, own_id, share},
 };
 
 /// Reverts `rec`, or refuses when a line it wrote no longer stands.
@@ -143,6 +145,9 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
         }
         tx.own = Some(own);
         tx.dest = Some(returned_to(tx));
+        if let Some(id) = tx.retaken(&plans) {
+            return Err(refused().with_hint(tx.held_by(&id)));
+        }
         Ok(())
     })?;
     // A line the record wrote stands, but one it moved or blanked went:
@@ -153,6 +158,109 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
     env.give_back(out.into_after());
     Err(refused())
 }
+
+impl Tx {
+    /// A line's own id the undo gives back on the rows it put back text on
+    /// that it makes shared: on at most one line before the operation (for
+    /// a redo, the undo) and on several after, another writer having put it
+    /// on a line since. An id shared before is given back as it was.
+    fn retaken(&self, plans: &[Plan<'_>]) -> Option<Vec<u8>> {
+        if unchanged(&self.snap, plans) {
+            return None;
+        }
+        // the ids of the lines put back that the step did not read there,
+        // and that the list read on a line: two lines put back with one
+        // were two before the step, so only a line read can make it shared
+        let mut given: Vec<&[u8]> = self
+            .edited_rows()
+            .filter_map(|(_, row)| {
+                let had = row.task.and_then(|t| self.snap.task(t));
+                let had = had.and_then(|t| self.snap.id_of(t));
+                own_id(&row.raw).filter(|&id| had != Some(id))
+            })
+            .filter(|id| self.snap.tasks_with_id(id).next().is_some())
+            .collect();
+        given.sort_unstable();
+        // on a line now: those read with it that stay as read, and the run
+        // of lines put back with it; a line put back that keeps the id it
+        // was read with held it before the step too, so `then` counts it
+        let as_read = |id| {
+            let read = self.snap.tasks_with_id(id);
+            read.filter(|t| {
+                self.row_at(t.line_ref()).is_some_and(|r| !r.changed())
+            })
+            .count()
+        };
+        let shared: Vec<&[u8]> = given
+            .chunk_by(|a, b| a == b)
+            .filter_map(|run| Some((*run.first()?, run.len())))
+            .filter(|&(id, n)| as_read(id) + n > 1)
+            .map(|(id, _)| id)
+            .collect();
+        // A file whose lines the record did not keep held none of them.
+        let then = [Source::Todo, Source::Done]
+            .into_iter()
+            .filter_map(|source| before(plans, source))
+            .flatten();
+        let then = held(&shared, then);
+        let lost = shared.into_iter().zip(then).find(|&(_, n)| n <= 1);
+        lost.map(|(id, _)| id.to_vec())
+    }
+}
+
+/// How many lines of `lines` hold each of `ids`, sorted, counted up to
+/// two: one pass, which stops at a second holder of each.
+fn held<'a>(
+    ids: &[&[u8]],
+    lines: impl Iterator<Item = &'a Bytes>,
+) -> Vec<usize> {
+    let at = |id: &[u8]| ids.binary_search(&id).ok();
+    let mut held = vec![0_usize; ids.len()];
+    let mut left = ids.len();
+    for line in lines {
+        if left == 0 {
+            break;
+        }
+        // only a line with a word `id:` of one of them is read as a line
+        let mut words = line.split(|&b| b == b' ' || b == b'\t');
+        if !words.any(|w| w.strip_prefix(b"id:").and_then(at).is_some()) {
+            continue;
+        }
+        if let Some(i) = own_id(line).and_then(at) {
+            held[i] += 1;
+            left -= usize::from(held[i] == 2);
+        }
+    }
+    held
+}
+
+/// Whether the list is as the operation left it: no file it wrote changed
+/// since, and the other file is as the record kept it, or empty.
+fn unchanged(snap: &Snapshot, plans: &[Plan<'_>]) -> bool {
+    [Source::Todo, Source::Done].into_iter().all(|source| {
+        if let Some(plan) = plans.iter().find(|p| p.rec.source == source) {
+            return plan.kept.is_none();
+        }
+        let then = before(plans, source).unwrap_or_default();
+        let now = &snap.file(source).lines;
+        then.len() == now.len()
+            && then.iter().zip(now).all(|(t, l)| **t == *l.raw())
+    })
+}
+
+/// The lines of the file `source` before the operation: those it wrote
+/// over, or those of the other file the record kept; `None` when it kept
+/// none.
+fn before<'p>(plans: &'p [Plan<'_>], source: Source) -> Option<&'p [Bytes]> {
+    let written = plans.iter().find(|p| p.rec.source == source);
+    written.map(|p| p.rec.pre()).or_else(|| {
+        let mut kept = plans.iter().map(|p| p.rec.elsewhere.as_slice());
+        kept.find(|lines| !lines.is_empty())
+    })
+}
+
+/// A line's bytes, shared with the list it was read in.
+type Bytes = Arc<[u8]>;
 
 /// The file that lines were put back into: the first with a line that
 /// was empty and is not any more. The todo file when there is none.

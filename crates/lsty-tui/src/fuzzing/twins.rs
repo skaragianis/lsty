@@ -13,7 +13,18 @@ use crate::{rows::Shows, sidebar::TOGGLES};
 /// Reads each refusal of a twin the press said, against the `rows`, the
 /// files of the press and the switches `shows` after it.
 pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
+    let (files, name) = (press.files[1], press.name);
     for c in &press.said.clauses {
+        if let Kind::NowOn(id, names) = &c.kind {
+            // the undo wrote nothing; each line its hint names holds the id
+            assert!(press.files[0] == files, "wrote: {name}");
+            let holds = |n| id_at(files, line_named(n, rows, files, name));
+            assert!(
+                !names.is_empty()
+                    && names.iter().all(|n| holds(n).as_ref() == Some(id)),
+                "{name}"
+            );
+        }
         let Kind::Twins(twins) = &c.kind else {
             continue;
         };

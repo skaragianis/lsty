@@ -54,6 +54,16 @@ pub(super) fn parse_line(raw: &Arc<[u8]>) -> Line {
     head.line(Arc::clone(raw), Eol::None, tokens)
 }
 
+/// The own id of `raw`, its first `id:` tag, read as [`parse_line`] reads
+/// it, without keeping its tokens.
+pub(crate) fn own_id(raw: &Arc<[u8]>) -> Option<&[u8]> {
+    let mut words = quoting_words(raw, Head::of(raw).desc_start);
+    let id = words.find(|t| {
+        t.kind == Kind::Tag && raw.get(t.start..t.colon) == Some(b"id")
+    })?;
+    raw.get(id.colon + 1..id.end)
+}
+
 /// The done mark, priority and dates at the start of a line.
 struct Head {
     blank: bool,

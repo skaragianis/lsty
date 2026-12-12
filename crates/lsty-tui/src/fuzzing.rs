@@ -270,6 +270,23 @@ fn line(p: Place) -> (usize, usize) {
 /// follows but the line. The range is none of the bytes the seeds hold.
 const AFTER: std::ops::RangeInclusive<u8> = 0xA0..=0xAF;
 
+/// A step byte of these is one of `AFTER` whose edit moves the `id:` of
+/// the line to the next one; the first presses an undo, the second a redo.
+/// The bytes are none the seeds held before them.
+const SHIFT: [u8; 2] = [0x94, 0x9C];
+
+/// As `SHIFT`, for the done file: its `id:` moves to the next done line,
+/// or, when it cannot, the line gets a twin at the end of the file. The
+/// bytes are none the seeds held before them.
+const DONE_SHIFT: [u8; 2] = [0x95, 0x9F];
+
+/// Step bytes of `AFTER` whose edit gives the `id:` of a line to another
+/// line of the todo file, as `behind::Reid` picks them: copied there (a
+/// twin made), moved there, or the two lines' ids swapped. The first of
+/// each pair presses an undo, the second a redo. The bytes are none the
+/// seeds held before them.
+const REIDS: [[u8; 2]; 3] = [[0xC4, 0xCC], [0xC5, 0xCD], [0xC6, 0xCE]];
+
 /// A list and the folder of its files.
 struct Side {
     dir: TempDir,
@@ -458,7 +475,7 @@ impl Side {
         self.name_finished(&mut press.said, &now, &name);
         let written = self.named(&press, &before.0);
         let seen = self.finished(&press, &before.0);
-        self.told(&press, &now);
+        self.told(&press, &now, [&before.0, &wrote]);
         archived_as(&now, &press, &seen);
         let moves = press.moves();
         let kept = || kept_lines(&before.0, &wrote, &seen, &written, !moves);
@@ -491,7 +508,7 @@ impl Side {
     /// The message of `press` holds of its files before and after it and
     /// of the rows shown `now`, and its step follows the undo and redo
     /// stacks.
-    fn told(&mut self, press: &Press<'_>, now: &Rows) {
+    fn told(&mut self, press: &Press<'_>, now: &Rows, files: [&Files; 2]) {
         echoes_held(press, now);
         // a twin's switch is read off the switches alone: no filter asks
         assert!(self.model.scope().asked.is_empty(), "asked: {}", press.name);
@@ -500,7 +517,7 @@ impl Side {
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
         self.steps
-            .follow(press, stacks, || heads(press, now, press.files));
+            .follow(press, (stacks, files), || heads(press, now, press.files));
     }
 
     /// The command a key the hint `asked` of runs; for `.`, what it repeats;
@@ -1427,13 +1444,15 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// list is shown, a rewrite instead, its low bits picking which (see
 /// `rewrite`, `behind`): the next byte picks the line, the two after it the
 /// count and the key pressed then. One in `AFTER` is the same with an undo
-/// or a redo pressed then, and one byte after it. One in `COLON` is, while
-/// the list is shown, a `:` command instead (see `colon`): the next byte
-/// picks its row. One in `DEP` is `:dep` or `:undep` between two rows the next
-/// two bytes pick. `OPENER` is a count, an outside edit and a prompt on the
-/// count's tasks; `AMID` an edit while a field or prompt is open. `MINUTE`
-/// and `DAY` are the clock moving instead; `CLIP` another program's text
-/// on the clipboard, the next byte picking it; `DUE` and
+/// or a redo pressed then, and one byte after it; one of `SHIFT`,
+/// `DONE_SHIFT` or `REIDS` too. One
+/// in `COLON` is, while the list is shown, a `:` command instead (see
+/// `colon`): the next byte picks its row. One in `DEP` is `:dep` or
+/// `:undep` between two rows the next two bytes pick. `OPENER` is a count,
+/// an outside edit and a prompt on the count's tasks; `AMID` an edit while
+/// a field or prompt is open. `MINUTE` and `DAY` are the clock moving
+/// instead; `CLIP` another program's text on the clipboard, the next byte
+/// picking it; `DUE` and
 /// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` adds `x`, and
 /// `DEP_ONLY` `dep:b`; `GO` presses `go`.
 ///

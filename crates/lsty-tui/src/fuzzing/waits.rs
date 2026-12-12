@@ -157,7 +157,8 @@ fn links_back(files: &Files, at: Spot) -> Vec<Spot> {
 /// the id are that task's line alone; and it closes no loop: no path of
 /// `dep:`s, through open or done tasks, leads from that line back. An undo
 /// says the key's clause again: of its lines after it and before it the
-/// other way round.
+/// other way round; its `now`, as a redo's, names the task the `dep:`
+/// finds in the files it wrote.
 pub(super) fn waits_on(
     press: &Press<'_>,
     now: &Rows,
@@ -192,7 +193,7 @@ pub(super) fn waits_on(
 }
 
 /// The line `at` now waits for the line `on`, by the id `id`: a `now`
-/// clause, as `waits_on` reads it.
+/// clause, as `waits_on` reads it, an undo's and a redo's too.
 fn now_waits(
     listed: &Files,
     (at, on): (Spot, Spot),

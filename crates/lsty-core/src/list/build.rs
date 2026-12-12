@@ -135,7 +135,7 @@ impl Snapshot {
         params: &Params,
     ) -> Self {
         let serial = next_serial();
-        let derived = derive(&found, &todo, &done, params, serial);
+        let derived = derive(&todo, &done, params, serial);
         Self {
             serial,
             found,
@@ -150,13 +150,7 @@ impl Snapshot {
     }
 }
 
-fn derive(
-    found: &Found,
-    todo: &File,
-    done: &File,
-    params: &Params,
-    serial: u32,
-) -> Derived {
+fn derive(todo: &File, done: &File, params: &Params, serial: u32) -> Derived {
     let when = When::of(params);
     let mut lines = Lines::with_capacity(todo.lines.len() + done.lines.len());
     lines.add_file(todo, Source::Todo, &when, serial);
@@ -164,10 +158,7 @@ fn derive(
     lines.add_file(done, Source::Done, &when, serial);
     let by_id = ids::sorted(&lines.ids);
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
-    // The groups go once the warnings are made, before the links.
-    let groups = ids::groups(&by_id, todo_tasks, key, &mut lines.tasks);
-    let warned = ids::warnings(&groups, [&found.todo, &found.done]);
-    drop(groups);
+    let warned = ids::groups(&by_id, todo_tasks, key, &mut lines.tasks);
     link(&mut lines, &by_id, serial);
     let cyclic = cycle::members(&lines.tasks);
     for (task, in_cycle) in lines.tasks.iter_mut().zip(cyclic) {

@@ -308,6 +308,12 @@ impl Msg {
         self.render(Name::cli, "lsty ", false)
     }
 
+    /// The text the command line prints, as [`super::lossy`] reads it.
+    pub fn text(&self) -> String {
+        String::from_utf8(self.cli())
+            .unwrap_or_else(|e| super::lossy(e.as_bytes()))
+    }
+
     /// The parts of the message, `None` when it says nothing where tasks
     /// are `selected`.
     fn parts(
@@ -349,10 +355,13 @@ pub fn render_all(
         if said.is_empty() {
             continue;
         }
-        if let Some(p) = prev {
-            out.extend_from_slice(words::between(p, first).as_bytes());
+        match prev {
+            Some(p) => {
+                out.extend_from_slice(words::between(p, first).as_bytes());
+                out.extend_from_slice(&said);
+            }
+            None => out = said,
         }
-        out.extend_from_slice(&said);
         prev = Some(last);
     }
     out
@@ -509,7 +518,9 @@ impl Of {
 impl Hint {
     fn names_mut(&mut self) -> Vec<&mut Name> {
         match self {
-            Self::Run(_, names, _) => names.iter_mut().collect(),
+            Self::Run(_, names, _) | Self::NowOn(_, names) => {
+                names.iter_mut().collect()
+            }
             Self::Undep(task, on) => {
                 let mut names = vec![task];
                 names.extend(on.iter_mut());

@@ -9,6 +9,7 @@ use super::staged::{ChangeKind, StagedFile};
 use crate::{
     errs::{Nr, Source},
     lineid,
+    list::{Snapshot, Task},
     todotxt::{File, Line},
 };
 
@@ -19,6 +20,18 @@ pub struct UndoRecord {
     pub action: String,
     /// The files the operation wrote, in the order it wrote them.
     pub files: Vec<FileRecord>,
+}
+
+/// The id the undo of `c`, a change of the file `source`, gives back to
+/// `read`, the task it was read as: its own, when another line shared it.
+fn given_back<'a>(
+    [before, after]: [&'a Snapshot; 2],
+    read: &'a Task,
+    (source, c): (Source, &Change),
+) -> Option<&'a [u8]> {
+    let id = read.shares_id().then(|| before.id_of(read)).flatten()?;
+    let now = c.nr_after.and_then(|n| after.at(source, n));
+    (now.and_then(|t| after.id_of(t)) != Some(id)).then_some(id)
 }
 
 /// One written file: all its lines before and after, the bytes written
@@ -37,6 +50,10 @@ pub struct FileRecord {
     pub data: Vec<u8>,
     /// The staged lines, side effects included, and no others.
     pub changes: Vec<Change>,
+    /// Every line of the other file, when one of them held the own id a
+    /// line of `changes` gets back from an undo; else empty, as when the
+    /// operation wrote that file too, whose lines are in its own record.
+    pub(crate) elsewhere: Vec<Arc<[u8]>>,
     /// Whether the file ended without a newline before the write.
     pub(crate) open_end: bool,
     /// Where each line of `pre` is in `post` as a line diff pairs them;
@@ -60,6 +77,7 @@ impl FileRecord {
             post,
             data,
             changes,
+            elsewhere: Vec::new(),
             open_end: false,
             diff: OnceLock::new(),
         }
@@ -143,41 +161,49 @@ impl StagedFile {
     /// written as `data`, the bytes of its sealed file.
     pub(super) fn record(
         &self,
-        before: &File,
-        after: &File,
+        [before, after]: [&Snapshot; 2],
         data: &[u8],
         own: &HashSet<usize>,
     ) -> FileRecord {
         let at = self.positions();
-        let changes = self
-            .rows()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, row)| {
-                let nr_after =
-                    at.get(i).copied().flatten().and_then(Nr::from_index);
-                // Blank lines taken away are never put back.
-                let kind = row.kind(nr_after).filter(|&kind| {
-                    kind != ChangeKind::Removed
-                        || !Line::is_blank_text(&row.orig)
-                })?;
-                Some(Change {
-                    kind,
-                    before: row.orig.to_vec(),
-                    after: row.after().to_vec(),
-                    nr_before: row.nr,
-                    nr_after,
-                    own: own.contains(&i),
-                })
-            })
-            .collect();
+        let (mut changes, mut elsewhere) = (Vec::new(), false);
+        for (i, row) in self.rows().iter().enumerate() {
+            let nr_after =
+                at.get(i).copied().flatten().and_then(Nr::from_index);
+            // Blank lines taken away are never put back.
+            let Some(kind) = row.kind(nr_after).filter(|&kind| {
+                kind != ChangeKind::Removed || !Line::is_blank_text(&row.orig)
+            }) else {
+                continue;
+            };
+            let c = Change {
+                kind,
+                before: row.orig.to_vec(),
+                after: row.after().to_vec(),
+                nr_before: row.nr,
+                nr_after,
+                own: own.contains(&i),
+            };
+            let read = row.task.and_then(|t| before.task(t));
+            let back = read.and_then(|read| {
+                given_back([before, after], read, (self.source, &c))
+            });
+            let mut held =
+                back.into_iter().flat_map(|id| before.tasks_with_id(id));
+            elsewhere |= held.any(|t| t.source() != self.source);
+            changes.push(c);
+        }
         let mut rec = FileRecord::new(
             self.source,
-            shared_lines(before),
-            shared_lines(after),
+            shared_lines(before.file(self.source)),
+            shared_lines(after.file(self.source)),
             data.to_vec(),
             changes,
         );
+        if elsewhere {
+            let other = self.source.pick(Source::Done, Source::Todo);
+            rec.elsewhere = shared_lines(before.file(other));
+        }
         rec.open_end = self.last_has_no_eol;
         rec
     }

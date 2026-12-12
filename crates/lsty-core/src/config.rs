@@ -289,7 +289,7 @@ impl Warning {
 
     /// What is wrong, as the command line words it.
     pub fn message(&self) -> String {
-        errs::lossy(&self.said.cli())
+        self.said.text()
     }
 }
 

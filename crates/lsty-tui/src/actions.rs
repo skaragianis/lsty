@@ -378,7 +378,7 @@ impl Model {
         // A `:` line typed without the range does not run over the tasks
         // selected, so its hint is not aimed at them.
         let selected = self.visual.is_some() && !self.live.unranged;
-        self.message.put(said, selected);
+        self.message.rename(said, selected);
     }
 
     /// Names the tasks of a message of a write that changed nothing by the

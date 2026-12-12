@@ -9,7 +9,7 @@ use std::{
 
 use jiff::Timestamp;
 use lsty_core::{
-    errs::{self, Clause, Code, Msg, Notice, Nr, Source},
+    errs::{self, Clause, Code, Hint, Msg, Notice, Nr, Source},
     keys::{Action, Outcome},
     lineid,
     list::Snapshot,
@@ -207,8 +207,9 @@ impl Model {
     }
 
     /// Applies the top step of one stack and moves it to the other. A
-    /// step that is refused is dropped; one that met a busy lock stays,
-    /// which is what it tells.
+    /// step refused as its lines changed is dropped; one refused as its id
+    /// is now on another line stays, to land once the id is free. One that
+    /// met a busy lock stays too, which is what it tells.
     fn rewind(&mut self, way: Way) -> bool {
         let stack = match way {
             Way::Undo => &self.hist.undo,
@@ -232,7 +233,10 @@ impl Model {
                 false
             }
             Err(e) => {
-                if e.code() == Code::ExpectMismatch {
+                let hint = e.hint_said().and_then(Msg::clause);
+                let taken =
+                    matches!(hint, Some(Clause::Hint(Hint::NowOn(..))));
+                if e.code() == Code::ExpectMismatch && !taken {
                     self.hist.stack(way).pop();
                 }
                 self.fail(&e);
@@ -260,20 +264,31 @@ impl Model {
         for heard in &mut said {
             turn(&mut heard.msg, &step.rec, &record, files);
         }
-        // A loop is said as this write finds it, not as the step did.
-        let looped = outcome
-            .said()
-            .iter()
-            .filter(|m| matches!(m.clause(), Some(Clause::Looped(_))));
+        // A loop, and an id several lines carry that a line put back holds
+        // or waits on, are said as this write finds them, not as the step
+        // did.
+        let looped = outcome.said().iter().filter(|m| {
+            matches!(
+                m.clause(),
+                Some(
+                    Clause::Looped(_)
+                        | Clause::IdInBoth(..)
+                        | Clause::IdOnLinesOf(..)
+                )
+            )
+        });
         let looped: Vec<Msg> = looped.cloned().collect();
+        let told: Vec<Msg> = (said.iter())
+            .filter(|h| way == Way::Redo || !h.redo_only)
+            .flat_map(|h| refound(h.msg.clone(), (way, &record), files))
+            .collect();
         let snap = outcome.into_after();
         // An undo says a claim as the lines it put back hold it; a redo says
         // again what the write said: its lines are the same.
-        let told: Vec<Msg> = (said.iter())
-            .filter(|h| way == Way::Redo || !h.redo_only)
-            .map(|h| match way {
-                Way::Undo => ops::claim_after(&h.msg, &snap),
-                Way::Redo => h.msg.clone(),
+        let told: Vec<Msg> = (told.into_iter())
+            .map(|msg| match way {
+                Way::Undo => ops::claim_after(&msg, &snap),
+                Way::Redo => msg,
             })
             .chain(looped)
             .collect();
@@ -447,6 +462,118 @@ fn turn(
     msg.turn_names(|name, held| {
         name.map_places(|source, p| turned(source, p, held).unwrap_or(p));
     });
+}
+
+/// `msg`, with each task a clause of what a task waits for names as the
+/// `dep:` on its id finds it now (see [`Snapshot::by_id`]), in the list
+/// that holds the `dep:`: `left` when the write `undone` gives it back,
+/// else `read`, tracked to its line in `left` as [`turn`] does. Another
+/// writer may have put the id on another line since. A task its id finds
+/// no single task for is left out, and a clause left naming none is said
+/// no more. When the write gives the `dep:` back, what an edit says of
+/// such an id is said in its place (`no task id:b`, or the lines that
+/// share it); when it takes the `dep:` off, the waiting line as it leaves
+/// it, as the undo of an edit says its line (`undid: 3 C`).
+fn refound(
+    mut msg: Msg,
+    (way, undone): (Way, &UndoRecord),
+    (read, left): (&Snapshot, &Snapshot),
+) -> Vec<Msg> {
+    let [Clause::Of(waiter, of)] = msg.clauses_mut().as_mut_slice() else {
+        return vec![msg];
+    };
+    let errs::Of::Waits(waits, names) = of else {
+        return vec![msg];
+    };
+    let Some(taken) = takes(way, *waits) else {
+        return vec![msg];
+    };
+    let snap = if taken { read } else { left };
+    let remap = Remap::new(read, left, Some(undone), &[]);
+    let place = |at: Place| {
+        let now = if taken { remap.track(at) } else { Some(at) };
+        now.map_or(errs::Place::Read(at.nr), |now| {
+            errs::Place::Written(now.nr)
+        })
+    };
+    let gone = refind(names, snap, place, !taken);
+    if names.is_empty() {
+        let Some(line) = line_in(left, waiter).filter(|_| taken) else {
+            return gone;
+        };
+        *of = errs::Of::Line(line);
+    }
+    let mut told = vec![msg];
+    told.extend(gone);
+    told
+}
+
+/// Names each of `names` as its id finds it in `snap`, at the place
+/// `place` gives, and leaves out one its id finds no single task for, with
+/// what an edit says of that id when `say`.
+fn refind(
+    names: &mut Vec<errs::Name>,
+    snap: &Snapshot,
+    place: impl Fn(Place) -> errs::Place,
+    say: bool,
+) -> Vec<Msg> {
+    let mut gone = Vec::new();
+    names.retain_mut(|name| {
+        let Some(id) = name.id.as_ref() else {
+            return true;
+        };
+        let task = match snap.by_id(id.as_str()) {
+            Ok(task) => task,
+            Err(e) => {
+                if say {
+                    gone.extend(unfound(snap, id.as_str().as_bytes(), &e));
+                }
+                return false;
+            }
+        };
+        name.typed = task.handle();
+        name.id = snap.found_id(task).and_then(errs::Id::new);
+        name.source = task.source();
+        name.place = Some(place(Place {
+            source: task.source(),
+            nr: task.nr(),
+        }));
+        name.shown = None;
+        true
+    });
+    gone
+}
+
+/// Whether the write `way` takes off the `dep:` a clause that it `waits`
+/// says of, so that `read` holds it; `None` when it neither takes one off
+/// nor gives one back.
+const fn takes(way: Way, waits: errs::Waits) -> Option<bool> {
+    match (way, waits) {
+        (Way::Redo, errs::Waits::Now) | (Way::Undo, errs::Waits::NoLonger) => {
+            Some(false)
+        }
+        (Way::Undo, errs::Waits::Now) | (Way::Redo, errs::Waits::NoLonger) => {
+            Some(true)
+        }
+        _ => None,
+    }
+}
+
+/// The line `name` has in `snap`, where the list shows it.
+fn line_in(snap: &Snapshot, name: &errs::Name) -> Option<Vec<u8>> {
+    let Some(errs::Place::Written(nr)) = name.place else {
+        return None;
+    };
+    Some(snap.line(snap.at(name.source, nr)?).raw().to_vec())
+}
+
+/// What an edit that writes a `dep:` on `id` says when `id` finds no single
+/// task in `snap` (`e`): no task, or the lines that share it.
+fn unfound(snap: &Snapshot, id: &[u8], e: &errs::Error) -> Vec<Msg> {
+    if e.code() == Code::NoTask {
+        return vec![e.said().clone()];
+    }
+    snap.warnings_for(snap.tasks_with_id(id).next()).collect()
 }
 
 /// Refines where each line the record `rec` read is in the list its undo

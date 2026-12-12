@@ -1245,3 +1245,50 @@ fn a_prompt_a_move_and_a_yank_count_what_they_did() {
     press.files = [&pasted, &before];
     counts_held(&press, &board);
 }
+
+/// The todo files a step gives back, its undo found and wrote; the same of
+/// the done files; whether the undo made no id shared.
+type Shared = ([&'static [u8]; 3], [&'static [u8]; 3], bool);
+
+/// An undo or a redo over another writer's edit makes no id shared that the
+/// files its step gives back held on one line at most, in either file; a
+/// `dep:` given back, or an id shared before the step, is none.
+#[test]
+fn an_undo_makes_no_id_shared_its_step_held_once() {
+    let rows: [Shared; 6] = [
+        // the holder another writer copied, put back beside it
+        ([b"A id:q", b"B id:q", b"A id:q\nB id:q"], [b""; 3], false),
+        // into the done file, where the copy went
+        (
+            [b"A id:q", b"", b"A id:q"],
+            [b"", b"x B id:q", b"x B id:q"],
+            false,
+        ),
+        // shared before the step
+        (
+            [b"A id:q\nB id:q", b"B id:q", b"A id:q\nB id:q"],
+            [b""; 3],
+            true,
+        ),
+        // a `dep:` given back
+        (
+            [b"A id:q\nB dep:q", b"A id:q", b"A id:q\nB dep:q"],
+            [b""; 3],
+            true,
+        ),
+        // on one line still
+        ([b"A id:q", b"B", b"A id:q\nB"], [b""; 3], true),
+        // the copy was there when the undo found the files
+        (
+            [b"A id:q", b"A id:q\nB id:q", b"A id:q\nB id:q"],
+            [b""; 3],
+            true,
+        ),
+    ];
+    for (todo, done, holds) in rows {
+        let [back, now, wrote] =
+            [0, 1, 2].map(|i| [todo[i].to_vec(), done[i].to_vec()]);
+        let held = none_made_shared(&back, &now, &wrote);
+        assert_eq!(held, holds, "{todo:?} {done:?}");
+    }
+}

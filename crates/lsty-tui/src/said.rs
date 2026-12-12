@@ -83,6 +83,14 @@ impl Said {
         self.looks = true;
     }
 
+    /// Puts `said` in the place of the message it names anew, which still
+    /// asks to look again when it did.
+    pub(crate) fn rename(&mut self, said: Vec<Msg>, selected: bool) {
+        let looks = self.looks;
+        self.put(said, selected);
+        self.looks = looks;
+    }
+
     /// Puts `new` in the place of the first `n` messages.
     pub(crate) fn reword(&mut self, n: usize, mut new: Vec<Msg>) {
         new.extend(self.msgs.drain(n.min(self.msgs.len())..));

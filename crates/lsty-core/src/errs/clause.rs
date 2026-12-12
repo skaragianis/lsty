@@ -406,6 +406,9 @@ pub enum Hint {
     Words(Words),
     /// The person's text was kept in the file at this path.
     KeptIn(String),
+    /// An undo or redo would put back the id, which another writer gave
+    /// these lines.
+    NowOn(String, Vec<Name>),
 }
 
 /// What words follow the tasks of a command a hint names.

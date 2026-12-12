@@ -19,10 +19,10 @@ use crate::{
         Of, Place, Ref, Refusal, Result, Source, Words, lossy,
     },
     list::{
-        State, Task, TaskId, ambiguous, expect_arg, finds, no_task,
+        State, Task, TaskId, ambiguous, expect_arg, finds, looked, no_task,
         twin_error, twin_of,
     },
-    todotxt::{Id, Line, Tags},
+    todotxt::{Id, Line, Tags, own_id},
 };
 
 /// The rows not as read that carry an id: the file and the index into
@@ -167,12 +167,13 @@ impl Tx {
     /// The id a row carries. A row as read uses the id the snapshot
     /// found; only a changed row is parsed again.
     pub(super) fn row_id(&self, row: &Row) -> Option<Vec<u8>> {
+        looked();
         if row.as_read()
             && let Some(id) = row.task
         {
             return self.id_bytes(id);
         }
-        Line::parse_shared(&row.raw).tags().id.map(<[u8]>::to_vec)
+        own_id(&row.raw).map(<[u8]>::to_vec)
     }
 
     /// The other lines that will be written with the id of `task` that
@@ -310,6 +311,14 @@ impl Tx {
             id: None,
             ..self.row_name(at)
         }
+    }
+
+    /// The hint of an undo or redo that would put `id` back after another
+    /// writer gave it to the lines that hold it as read.
+    pub(super) fn held_by(&self, id: &[u8]) -> Hint {
+        let held = self.snap.tasks_with_id(id);
+        let names = held.map(|t| self.line_name(t.line_ref())).collect();
+        Hint::NowOn(lossy(id), names)
     }
 
     /// Refuses an id that no line to be written carries, as `no_task`,

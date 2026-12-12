@@ -15,11 +15,13 @@ use super::{
     said::Part,
 };
 
-/// What sets `next` apart from the clause `prev` before it: nothing
-/// after the words of an undo or before what follows a refusal.
+/// What sets `next` apart from the clause `prev` before it: a colon after
+/// the words of an undo, whether it ran or can't, and nothing before what
+/// follows a refusal.
 pub(super) const fn between(prev: &Clause, next: &Clause) -> &'static str {
     match (prev, next) {
-        (Clause::Way(..) | Clause::Screen(Screen::Filter(_)), _)
+        (Clause::Way(..), _) => ": ",
+        (Clause::Screen(Screen::Filter(_)), _)
         | (
             _,
             Clause::Tail(_)
@@ -45,15 +47,39 @@ macro_rules! id_kept {
     };
 }
 
+/// Text a message is given: owned text is kept as it is, borrowed text
+/// copied.
+trait Text {
+    fn bytes(self) -> Vec<u8>;
+}
+
+impl<T: AsRef<[u8]> + ?Sized> Text for &T {
+    fn bytes(self) -> Vec<u8> {
+        self.as_ref().to_vec()
+    }
+}
+
+impl Text for String {
+    fn bytes(self) -> Vec<u8> {
+        self.into_bytes()
+    }
+}
+
+impl Text for Vec<u8> {
+    fn bytes(self) -> Vec<u8> {
+        self
+    }
+}
+
 /// The text and the names of a message, built in order.
 #[derive(Default)]
 struct W(Vec<Part>);
 
 impl W {
-    fn t(mut self, text: impl AsRef<[u8]>) -> Self {
-        let text = text.as_ref();
+    fn t(mut self, text: impl Text) -> Self {
+        let text = text.bytes();
         if !text.is_empty() {
-            self.0.push(Part::Text(text.to_vec()));
+            self.0.push(Part::Text(text));
         }
         self
     }
@@ -190,11 +216,9 @@ fn said(clause: &Clause) -> W {
         Clause::Said(said) => w.t(fixed_words(*said)),
         Clause::Hint(hint) => hinted(w, hint),
         Clause::Tail(hint) => hinted(w.t(" \u{2014} "), hint),
-        Clause::Way(way, true) => {
-            w.t(format!("{}: ", way_words(*way, "undid", "redid")))
-        }
+        Clause::Way(way, true) => w.t(way_words(*way, "undid", "redid")),
         Clause::Way(way, false) => {
-            w.t(format!("can't {}: ", way_words(*way, "undo", "redo")))
+            w.t("can't ").t(way_words(*way, "undo", "redo"))
         }
         Clause::Screen(screen) => on_screen(w, screen),
     }
@@ -566,6 +590,9 @@ fn hinted(w: W, hint: &Hint) -> W {
         Hint::Usage(synopsis) => w.t("usage: ").lsty().t(synopsis),
         Hint::Words(words) => w.join(hint_words(*words)),
         Hint::KeptIn(path) => w.t(format!("your text is in {path}")),
+        Hint::NowOn(id, names) => {
+            w.t(format!("id:{id} is now on ")).list(names)
+        }
     }
 }
 
@@ -1086,6 +1113,7 @@ mod tests {
                     .with(Clause::Said(Fixed::ListChanged)),
                 "can't redo: the list changed — look again",
             ),
+            (Clause::Way(Way::Redo, true).into(), "redid"),
             (Clause::Logged("as typed".into()).into(), "as typed"),
             (screen(Screen::Notice(Notice::NoUndo)), "nothing to undo"),
             (
@@ -1229,6 +1257,10 @@ mod tests {
             (
                 Hint::RenewId(n("1"), "--expect 'Fix'".into()).into(),
                 "use lsty id 1 --expect 'Fix' to give it a new id",
+            ),
+            (
+                Hint::NowOn("k".into(), vec![n("1"), n("done:2")]).into(),
+                "id:k is now on 1, done:2",
             ),
         ]
     }

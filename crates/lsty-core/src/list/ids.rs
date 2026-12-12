@@ -12,18 +12,12 @@ use crate::{
     fsio,
 };
 
-/// A warning and the id it is about.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An id several lines carry, which a warning is about: the first task
+/// that carries it, whose `id:` it is, and how many lines of each file do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Warned {
-    id: Vec<u8>,
-    said: Clause,
-}
-
-impl Warned {
-    #[cfg(test)]
-    pub(super) fn text(&self) -> String {
-        String::from_utf8_lossy(&Msg::from(self.said.clone()).cli()).into()
-    }
+    first: usize,
+    held: [usize; 2],
 }
 
 /// The indices of the tasks that have an id, sorted by id, then index.
@@ -58,22 +52,14 @@ pub(super) fn run<'o, 'k>(
     from.get(..len).unwrap_or_default()
 }
 
-/// The tasks of one id that several carry: how many in each file.
-pub(super) struct Group<'a> {
-    id: &'a [u8],
-    first: usize,
-    todo: usize,
-    done: usize,
-}
-
-/// The groups of the ids several of `tasks` carry, in order of first
-/// appearance. Marks the task each id finds, and each that shares its id.
+/// The ids several of `tasks` carry, sorted by id. Marks the task each id
+/// finds, and each that shares its id.
 pub(super) fn groups<'a>(
     order: &[usize],
     todo_tasks: usize,
     key: impl Fn(usize) -> &'a [u8],
     tasks: &mut [Task],
-) -> Vec<Group<'a>> {
+) -> Vec<Warned> {
     let source = |i| {
         if i < todo_tasks {
             Source::Todo
@@ -81,23 +67,19 @@ pub(super) fn groups<'a>(
             Source::Done
         }
     };
-    let mut out = Vec::new();
+    let mut list = Vec::new();
     for run in order.chunk_by(|&a, &b| key(a) == key(b)) {
         let Some(&first) = run.first().filter(|_| run.len() > 1) else {
             continue;
         };
         mark(tasks, run, finds(first, run, source));
         let todo = run.partition_point(|&i| i < todo_tasks);
-        let done = run.len() - todo;
-        out.push(Group {
-            id: key(first),
+        list.push(Warned {
             first,
-            todo,
-            done,
+            held: [todo, run.len() - todo],
         });
     }
-    out.sort_unstable_by_key(|g| g.first);
-    out
+    list
 }
 
 /// Marks the tasks of `run`, which share an id: the first `Found` when
@@ -114,48 +96,66 @@ fn mark(tasks: &mut [Task], run: &[usize], found: bool) {
     }
 }
 
-/// The warnings of both files' ids: first those in both files, then those
-/// repeated within a file, each in order of first appearance.
-pub(super) fn warnings(
-    groups: &[Group<'_>],
+/// The warnings about the ids `warned`, each once, the id of each read by
+/// `key`: first those in both files, then those repeated within a file,
+/// each in order of first appearance. Each is made as it is taken.
+pub(super) fn warnings<'k>(
+    mut warned: Vec<&'k Warned>,
+    key: impl Fn(usize) -> &'k [u8] + Copy + 'k,
     names: [&Path; 2],
-) -> Vec<Warned> {
-    let [todo, done] = [Source::Todo, Source::Done]
+) -> impl Iterator<Item = Msg> + 'k {
+    warned.sort_unstable_by_key(|w| w.first);
+    warned.dedup_by_key(|w| w.first);
+    let files = [Source::Todo, Source::Done]
         .map(|source| fsio::file(source, names[source.pick(0, 1)]));
-    let warned = |g: &Group<'_>, said: Clause| Warned {
-        id: g.id.to_vec(),
-        said,
-    };
-    let mut out = Vec::new();
-    for g in groups.iter().filter(|g| g.todo > 0 && g.done > 0) {
-        let id = lossy(g.id);
-        let said = Clause::IdInBoth(id, todo.clone(), done.clone());
-        out.push(warned(g, said));
-    }
-    for g in groups {
-        for (n, name) in [(g.todo, &todo), (g.done, &done)] {
-            if n >= 2 {
-                let said = Clause::IdOnLinesOf(lossy(g.id), n, name.clone());
-                out.push(warned(g, said));
-            }
-        }
-    }
-    out
-}
-
-/// The warnings about any of `ids`.
-pub(super) fn warnings_for(warned: &[Warned], ids: &[&[u8]]) -> Vec<Msg> {
-    warned
-        .iter()
-        .filter(|w| ids.contains(&w.id.as_slice()))
-        .map(|w| w.said.clone().into())
-        .collect()
+    let [todo, done] = files.clone();
+    let both = warned.clone().into_iter();
+    let both = both
+        .filter(|w| w.held.iter().all(|&n| n > 0))
+        .map(move |w| {
+            Clause::IdInBoth(lossy(key(w.first)), todo.clone(), done.clone())
+        });
+    let within = warned.into_iter().flat_map(|w| [0, 1].map(|f| (w, f)));
+    let within = within.filter(|(w, f)| w.held[*f] >= 2).map(move |(w, f)| {
+        let id = lossy(key(w.first));
+        Clause::IdOnLinesOf(id, w.held[f], files[f].clone())
+    });
+    both.chain(within).map(Msg::from)
 }
 
 impl Snapshot {
     /// The indices of the tasks that carry `id`, in file order.
     pub(crate) fn with_id(&self, id: &[u8]) -> &[usize] {
         run(&self.by_id, id, |i| self.id_at(i))
+    }
+
+    /// The id several lines carry that is `id`, each entry compared a look.
+    fn warned(&self, id: &[u8]) -> Option<&Warned> {
+        let at = self
+            .warned
+            .binary_search_by(|w| self.id_at(w.first).cmp(id));
+        self.warned.get(at.ok()?)
+    }
+
+    /// The warnings about the ids that `tasks` carry, in warning order.
+    pub fn warnings_for<'a>(
+        &self,
+        tasks: impl IntoIterator<Item = &'a Task>,
+    ) -> impl Iterator<Item = Msg> {
+        let shared = tasks.into_iter().filter(|t| t.twins != Twins::None);
+        let ids = shared.filter_map(|t| self.id_of(t));
+        let warned = ids.filter_map(|id| self.warned(id)).collect();
+        let key = |i| self.id_at(i);
+        warnings(warned, key, [&self.found.todo, &self.found.done])
+    }
+
+    /// Ids found in both files or on several lines of one.
+    #[cfg(test)]
+    pub(super) fn warnings(&self) -> impl Iterator<Item = String> {
+        let warned = self.warned.iter().collect();
+        let key = |i| self.id_at(i);
+        let said = warnings(warned, key, [&self.found.todo, &self.found.done]);
+        said.map(|m| m.text())
     }
 
     /// Whether a line of either file carries `id`, as its first `id:`
@@ -169,7 +169,7 @@ impl Snapshot {
     }
 
     /// Every task that carries `id`, in file order, the todo file first.
-    pub(crate) fn tasks_with_id<'a>(
+    pub fn tasks_with_id<'a>(
         &'a self,
         id: &[u8],
     ) -> impl ExactSizeIterator<Item = &'a Task> + use<'a> {
@@ -270,6 +270,20 @@ pub(crate) fn twin_of<T: Copy + PartialEq>(
 ) -> impl Fn(&T) -> bool {
     let here = source(own);
     move |&t| t != own && (source(t) == here || source(t) == Source::Todo)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many lines were looked at for an id, so that a test can hold
+    /// each question about an id to a cost that does not grow with it.
+    pub(crate) static LOOKED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Counts one line looked at for an id (`LOOKED`).
+pub(crate) fn looked() {
+    #[cfg(test)]
+    LOOKED.with(|n| n.set(n.get() + 1));
 }
 
 /// The `ambiguous` error for an id on the lines `refs`.

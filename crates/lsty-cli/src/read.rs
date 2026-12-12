@@ -6,7 +6,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{self, At, Result, Source},
+    errs::{At, Result, Source},
     list::{Snapshot, SortField, Task},
     ops::counted,
     query::{Category, Context, Query},
@@ -203,7 +203,7 @@ fn messages(
     let mut messages: Vec<String> =
         query.warnings().iter().map(ToString::to_string).collect();
     let warned = snap.warnings_for(sel.shown.iter().copied());
-    messages.extend(warned.iter().map(|m| errs::lossy(&m.cli())));
+    messages.extend(warned.map(|m| m.text()));
     messages
 }
 
