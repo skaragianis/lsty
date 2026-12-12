@@ -29,8 +29,34 @@ fn retold() -> Vec<Retold> {
         retold_deletes(),
         retold_others(),
         retold_pastes(),
+        retold_unkept(),
     ]
     .concat()
+}
+
+/// [`retold`] of keys that said words a step drops ([`Kind::dropped`]),
+/// which neither an undo nor a redo says again.
+fn retold_unkept() -> Vec<Retold> {
+    let line = of(1, O::Line(b"A x:1 x:2".to_vec()));
+    // a word that names its task takes a word too
+    let words: Texts = &["A", "A"];
+    let mut rows: Vec<Retold> = Vec::new();
+    for word in [
+        first(b"x:1", None),
+        of(1, O::NotDates(vec![b"due:soon".to_vec()])),
+        of(1, O::NotValid(vec![b"rec:zz".to_vec()])),
+        of(1, O::WouldCloseCycle("b".into())),
+        of(1, O::NextAdded(b"t".to_vec(), "due 2026-01-02".into())),
+    ] {
+        let key = vec![word, line.clone()];
+        for (way, stacks) in [(Way::Redo, [1, 0]), (Way::Undo, [0, 1])] {
+            let said = again(way, [line.clone()]);
+            rows.push((key.clone(), words, said, &["A"], (stacks, true)));
+            let said = again(way, key.clone());
+            rows.push((key.clone(), words, said, words, (stacks, false)));
+        }
+    }
+    rows
 }
 
 /// An undo of a key that counted the tasks it did.

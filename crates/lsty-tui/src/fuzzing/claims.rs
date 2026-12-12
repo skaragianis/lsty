@@ -589,9 +589,10 @@ pub(super) fn heads_of(
     mut words: impl FnMut(&Name, Option<&Clause>) -> Vec<u8>,
 ) -> [Vec<Head>; 2] {
     let mut heads = [Vec::new(), Vec::new()];
-    // `loops_said` checks a loop as the files hold it.
+    // `loops_said` checks a loop as the files hold it; a word no step keeps
+    // stays, so that an undo or a redo that says it again does not hold
     let kept = |k: &Kind| {
-        k.said() != Said::Already
+        (k.said() != Said::Already || k.dropped())
             && !matches!(k, Kind::Count(..) | Kind::Loop(_))
     };
     let mut lead = None;

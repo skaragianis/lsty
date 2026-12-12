@@ -405,6 +405,11 @@ pub(super) enum Kind {
     Closed(Shown),
     /// Words that say nothing of the lines.
     Told,
+    /// A note no step keeps, nothing of the line: `1 has due:soon, which
+    /// is not a date` (or `rec:often, which is not valid`), what the person
+    /// typed and the write kept; `1 next: t (due 2026-01-02)`, the next
+    /// occurrence of a recurring task.
+    Unkept,
     /// `sort takes no selected tasks`: a command refused a selection, which
     /// is still on.
     Unselectable,
@@ -448,6 +453,7 @@ impl Kind {
         match self {
             Self::Left => Said::Left,
             Self::Told
+            | Self::Unkept
             | Self::Unselectable
             | Self::Emptied
             | Self::Twins(_)
@@ -497,17 +503,25 @@ impl Kind {
                 | Self::Yours
                 | Self::Back(_)
                 | Self::Finished(_)
-                | Self::Echo(Echo::First(_))
                 | Self::Names(Of::ArchivedTo | Of::Relinked, _)
                 | Self::Waits(_, Link::Stopped(_))
         )
     }
 
-    /// Whether the clause is a paste's word on a dependent it did not put
-    /// back, which a step does not keep (`heard` in actions.rs keeps the
-    /// notes `repeats` names): neither an undo nor a redo says it again.
+    /// Whether the clause is a word a step does not keep (`heard` in
+    /// actions.rs keeps the notes `repeats` names), which neither an undo
+    /// nor a redo says again: a paste's on a dependent it did not put back,
+    /// a warning about the text the key was given, or another note
+    /// ([`Self::Unkept`]).
     pub(super) const fn dropped(&self) -> bool {
-        matches!(self, Self::Left | Self::Unrestored(_) | Self::Closes(_))
+        matches!(
+            self,
+            Self::Left
+                | Self::Unrestored(_)
+                | Self::Closes(_)
+                | Self::Unkept
+                | Self::Echo(Echo::First(_))
+        )
     }
 
     /// What the clause says past the tasks it names, as an undo (`undo`)
@@ -820,9 +834,8 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         O::Tagged(t) | O::Reset(_, t) => tag(word(&t.text), true, false),
         O::AlreadyHas(t) => tag(word(&t.text), true, true),
         O::FirstCounts(f) => Kind::Echo(Echo::First(f.clone())),
-        // what the person typed and the write kept: nothing of the line
         O::NotDates(_) | O::NotValid(_) => {
-            return out.push(Clause::new(None, Kind::Told));
+            return out.push(Clause::new(None, Kind::Unkept));
         }
         O::Untagged(t) => tag(word(t), false, false),
         O::HasNo(t) => tag(word(t), false, true),
@@ -851,8 +864,8 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         | O::StartsOn(_)
         | O::WasBlockedBy(_)
         | O::HasNoTerm(_)
-        | O::AlreadyIn(_)
-        | O::NextAdded(..) => Kind::Told,
+        | O::AlreadyIn(_) => Kind::Told,
+        O::NextAdded(..) => Kind::Unkept,
         O::WouldCloseCycle(id) => Kind::Closes(id.clone()),
         O::Claim(how, holder, yours, since) => {
             assert!(since.is_none(), "a claim since {since:?} on a key");
