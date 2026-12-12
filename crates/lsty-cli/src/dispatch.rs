@@ -13,7 +13,7 @@ use lsty_core::{
     conflicts,
     dates::Clock,
     discover::{self, FileState, Found, FoundBy},
-    errs::{self, Code, Error, Msg, Result, Sys, Usage, Words},
+    errs::{self, Code, Error, Lsty, Msg, Result, Sys, Usage, Words},
     ops::{self, Actor},
     theme::{self, Profile, Theme},
     todosh::Todosh,
@@ -103,7 +103,7 @@ impl<'a> Session<'a> {
             return self.print_help();
         }
         if let Some(err) = self.parse_error.take() {
-            return self.fail(&err);
+            return self.refuse(&err, &Lsty::CLI);
         }
         self.dispatch()
     }
@@ -143,7 +143,7 @@ impl<'a> Session<'a> {
     fn open_checked(&mut self, bare: bool, file: Option<&str>) -> u8 {
         let tui = commands::TUI;
         if let Err(e) = parse::check_taken(tui, &self.parsed.opts) {
-            return self.fail(&parse::with_synopsis(e, tui));
+            return self.refuse(&parse::with_synopsis(e, tui), &Lsty::CLI);
         }
         if bare && !self.terminals.can_run_tui() {
             let wrote = self.env.err(&[USAGE_TEXT.as_bytes()]);
@@ -518,16 +518,23 @@ impl<'a> Session<'a> {
     }
 
     fn fail(&mut self, err: &Error) -> u8 {
+        self.refuse(err, &self.parsed.lsty())
+    }
+
+    /// Prints `err` with the commands of its hint and its `usage:` line
+    /// after `lsty`: the options lsty accepted, none for a refusal of the
+    /// call's options, so that each runs as printed.
+    fn refuse(&mut self, err: &Error, lsty: &Lsty) -> u8 {
         let written = if self.has(Opt::Json) {
             self.write_envelope(
                 &[Field::new(
                     "error",
-                    Json::object(&output::error_fields(err)),
+                    Json::object(&output::error_fields(err, lsty)),
                 )],
                 None,
             )
         } else {
-            let lines = self.error_painter().error_lines(err);
+            let lines = self.error_painter().error_lines(err, lsty);
             self.env.err(&lines)
         };
         written.map_or(errs::EXIT_IO, |()| err.exit())

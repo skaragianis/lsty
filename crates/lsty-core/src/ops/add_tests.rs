@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     discover::FileState,
-    errs::{Code, Error, Field, Source},
+    errs::{Code, Error, Field, Lsty, Source},
     todotxt::Priority,
 };
 
@@ -728,7 +728,7 @@ fn refuses_and_writes_nothing() {
             panic!("{label}: accepted");
         };
         assert_eq!(err.code(), *code, "{label}: {}", err.message());
-        assert_eq!(err.hint().unwrap_or_default(), *hint, "{label}");
+        assert_eq!(err.hint(&Lsty::CLI).unwrap_or_default(), *hint, "{label}");
         if !field_name.is_empty() {
             assert_eq!(err.text("field"), Some(*field_name), "{label}");
         }

@@ -15,17 +15,17 @@ mod said;
 mod words;
 
 pub use clause::{
-    Accepted, Access, Added, After, Back, Blocker, Clause, Count, Did, Fail,
-    Failed, File, Filter, First, Fixed, FoundBy, Hidden, Hint, Invalid,
+    Accepted, Access, Added, After, Back, Blocker, ById, Clause, Count, Did,
+    Fail, Failed, File, Filter, First, Fixed, FoundBy, Hidden, Hint, Invalid,
     Notice, Of, Op, Operator, Pass, Phrase, Piece, Refusal, Screen, Section,
     SetIn, Shell, Shown, Skip, Status, Sys, Tasks, Token, Tui, Usage, Verb,
     Waits, Way, Why, Words,
 };
 pub(crate) use id::ID_ALPHABET;
 pub use id::Id;
-pub use quote::{quote, shown};
+pub use quote::{quote, shell_word, shown};
 pub(crate) use said::LineRef;
-pub use said::{Msg, Name, Place, render_all};
+pub use said::{Lsty, Msg, Name, Place, render_all};
 pub use words::{LIST_CHANGED, counted, pass_words};
 
 #[cfg(test)]
@@ -456,9 +456,11 @@ impl Error {
         &self.0.message
     }
 
-    /// The hint, if there is one, as the command line prints it.
-    pub fn hint(&self) -> Option<String> {
-        self.0.hinted.as_ref().map(|m| lossy(&m.cli()))
+    /// The hint, if there is one, with each command it gives started by
+    /// `lsty`.
+    pub fn hint(&self, lsty: &Lsty) -> Option<String> {
+        let hint = self.0.hinted.as_ref();
+        hint.map(|m| lossy(&m.render(Name::cli, lsty, false)))
     }
 
     /// The hint, if there is one, as data: the tasks and commands it names
@@ -677,7 +679,7 @@ mod tests {
             .with_field("started", Field::Str("2026-09-29T0900Z".to_owned()))
             .with_field("owner", Field::Str("agent2".to_owned()));
         assert_eq!(err.exit(), 3);
-        assert_eq!(err.hint().as_deref(), Some("use --takeover"));
+        assert_eq!(err.hint(&Lsty::CLI).as_deref(), Some("use --takeover"));
         assert_eq!(err.task(), Some(&task));
         let keys: Vec<_> = err.fields().map(|(k, _)| k).collect();
         assert_eq!(keys, ["owner", "started"]);
@@ -689,7 +691,7 @@ mod tests {
         let err = Error::new(Code::Io, Refusal::NoFreeId)
             .with_hint(first)
             .with_hint(Msg::default());
-        assert_eq!(err.hint(), None);
+        assert_eq!(err.hint(&Lsty::CLI), None);
     }
 
     #[test]

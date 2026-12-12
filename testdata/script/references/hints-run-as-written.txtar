@@ -1,37 +1,37 @@
 env TODO_FILE=$WORK/todo.txt
 # A hint that names a command keeps the reference as given, so it runs.
 exit 3 lsty start id:d --human --no-config
-stderr '^hint: use lsty reopen id:d first$'
-exec lsty reopen id:d --human --no-config
+stderr '^hint: use lsty --no-config --human reopen id:d first$'
+exec lsty --no-config --human reopen id:d
 
 exit 3 lsty replace id:b 'x 2026-09-29 Beta id:b' --human --no-config
-stderr '^hint: use lsty do id:b$'
-exec lsty do id:b --human --no-config
+stderr '^hint: use lsty --no-config --human do id:b$'
+exec lsty --no-config --human do id:b
 
 exit 3 lsty pri id:f A --human --no-config
-stderr '^hint: use lsty reopen id:f first$'
-exec lsty reopen id:f --human --no-config
+stderr '^hint: use lsty --no-config --human reopen id:f first$'
+exec lsty --no-config --human reopen id:f
 
 exit 3 lsty stop 5 --human --no-config
-stderr '^hint: use lsty del 5$'
-exec lsty del 5 --human --no-config
+stderr '^hint: use lsty --no-config --human del 5$'
+exec lsty --no-config --human del 5
 
 env LSTY_OWNER=agent-x
-exit 3 lsty do id:e --no-config
-stderr '^hint: start it first: lsty start id:e$'
-exec lsty start id:e --no-config
+exit 3 lsty do id:e --no-config --owner agent-x
+stderr '^hint: start it first: lsty --no-config --owner agent-x start id:e$'
+exec lsty --no-config --owner agent-x start id:e
 
 exit 3 lsty del id:g --human --no-config
-stderr '^hint: use lsty reopen id:g first$'
-exec lsty reopen id:g --human --no-config
+stderr '^hint: use lsty --no-config --human reopen id:g first$'
+exec lsty --no-config --human reopen id:g
 
 exit 3 lsty tag id:h +q --human --no-config
-stderr '^hint: use lsty reopen id:h first$'
-exec lsty reopen id:h --human --no-config
+stderr '^hint: use lsty --no-config --human reopen id:h first$'
+exec lsty --no-config --human reopen id:h
 
 exit 3 lsty replace id:i 'x 2026-09-28 Iota id:i' --human --no-config
-stderr '^hint: use lsty reopen id:i first$'
-exec lsty reopen id:i --human --no-config
+stderr '^hint: use lsty --no-config --human reopen id:i first$'
+exec lsty --no-config --human reopen id:i
 
 -- todo.txt --
 Alpha id:a

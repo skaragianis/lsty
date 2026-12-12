@@ -180,9 +180,41 @@ pub(crate) enum Part {
     Text(Vec<u8>),
     /// A task.
     Name(Name),
-    /// The program a command a message names runs in: `lsty ` on the
-    /// command line, `:` in the TUI.
+    /// How a command a message names starts: the program, then the
+    /// options of the call that choose its list and its actor.
     Lsty,
+}
+
+/// How a command a message names starts: the program (`lsty ` on the
+/// command line, `:` in the TUI), then the options of the call that choose
+/// its list and its actor, each word and a space.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lsty {
+    program: &'static str,
+    options: String,
+}
+
+impl Lsty {
+    /// The bare program of the command line.
+    pub const CLI: Self = Self::cli(String::new());
+    /// The TUI's command line.
+    pub const TUI: Self = Self {
+        program: ":",
+        options: String::new(),
+    };
+
+    /// The command line's, with the options of the call that choose its
+    /// list and its actor.
+    pub const fn cli(options: String) -> Self {
+        Self {
+            program: "lsty ",
+            options,
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        [self.program, &self.options].concat().into_bytes()
+    }
 }
 
 impl Part {
@@ -190,13 +222,13 @@ impl Part {
     fn said(
         self,
         name: &impl Fn(&Name) -> String,
-        lsty: &str,
+        lsty: &Lsty,
         selected: bool,
     ) -> Option<Vec<u8>> {
         Some(match self {
             Self::Text(text) => text,
             Self::Name(n) => n.said(name, selected)?.into_bytes(),
-            Self::Lsty => lsty.as_bytes().to_vec(),
+            Self::Lsty => lsty.bytes(),
         })
     }
 }
@@ -291,13 +323,13 @@ impl Msg {
     }
 
     /// The bytes of the message, with `name` writing each task and `lsty`
-    /// the program of a command. Where the person has `selected` tasks, a
+    /// starting each command. Where the person has `selected` tasks, a
     /// command is aimed at them: the targets of a call are left out, and a
     /// message for one task alone says nothing.
     pub fn render(
         &self,
         name: impl Fn(&Name) -> String,
-        lsty: &str,
+        lsty: &Lsty,
         selected: bool,
     ) -> Vec<u8> {
         render_all(std::slice::from_ref(self), name, lsty, selected)
@@ -305,7 +337,7 @@ impl Msg {
 
     /// The bytes the command line prints.
     pub fn cli(&self) -> Vec<u8> {
-        self.render(Name::cli, "lsty ", false)
+        self.render(Name::cli, &Lsty::CLI, false)
     }
 
     /// The text the command line prints, as [`super::lossy`] reads it.
@@ -319,7 +351,7 @@ impl Msg {
     fn parts(
         &self,
         name: &impl Fn(&Name) -> String,
-        lsty: &str,
+        lsty: &Lsty,
         selected: bool,
     ) -> Option<Vec<u8>> {
         let mut out = Vec::new();
@@ -340,7 +372,7 @@ impl Msg {
 pub fn render_all(
     msgs: &[Msg],
     name: impl Fn(&Name) -> String,
-    lsty: &str,
+    lsty: &Lsty,
     selected: bool,
 ) -> Vec<u8> {
     let mut out = Vec::new();
@@ -532,7 +564,7 @@ impl Hint {
             Self::StartFirst(name)
             | Self::NewId(name, _)
             | Self::RenewId(name, _) => vec![name],
-            Self::UseId(..)
+            Self::ById(_)
             | Self::PriorityFirst(_)
             | Self::Usage(_)
             | Self::Words(_)

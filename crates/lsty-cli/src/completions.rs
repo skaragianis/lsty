@@ -272,19 +272,9 @@ fn run_lines(env: &Env<'_>, set: &[Var], args: Vec<OsString>) -> Rows {
 
 /// The projects or contexts, of the file the line would use.
 fn names_of(env: &Env<'_>, line: &Line, names: Names) -> Rows {
-    let mut args: Vec<OsString> = Vec::new();
-    let mut pass =
-        |flag: &str, value: &str| args.extend([flag, value].map(Into::into));
     let Line { parsed: line, set } = line;
-    if let Some(file) = line.opts.first(Opt::File) {
-        pass("--file", file);
-    }
-    if let Some(config) = &line.config {
-        pass(&format!("-{CONFIG_SHORT}"), config);
-    }
-    if line.opts.has(Opt::NoConfig) {
-        args.push("--no-config".into());
-    }
+    let mut args: Vec<OsString> =
+        line.list_words().into_iter().map(Into::into).collect();
     args.push(
         match names {
             Names::Projects => "listproj",

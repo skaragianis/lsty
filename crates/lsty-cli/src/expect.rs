@@ -8,7 +8,7 @@ use lsty_core::{
 
 use crate::{
     commands::Call,
-    parse::{Opt, needs, usage},
+    parse::{Opt, Scope, needs, usage},
 };
 
 /// The commands an agent may give a number to, when each number has an
@@ -132,17 +132,35 @@ impl Call<'_> {
         if guarded && by_number(name, nrs) {
             return Ok(());
         }
-        let Some(first) = nrs.first() else {
+        if nrs.is_empty() {
             return Ok(());
-        };
+        }
         let listed = BY_NR_WITH_EXPECT.contains(&name);
-        let verb = match (on_done(first), listed) {
+        let verb = |target: &Target| match (on_done(target), listed) {
             (false, _) => "id",
             (true, true) => name,
             (true, false) => "reopen",
         };
-        let hint = self.ops.load().ok().and_then(|s| id_hint(&s, first, verb));
+        let targets: Vec<&Target> = nrs.iter().map(|t| &**t).collect();
+        let hint = self.ops.load().ok().and_then(|snap| {
+            id_hint(&snap, &targets, self.plain_call(&targets), verb)
+        });
         Err(usage(Usage::AgentsById).with_hint(hint.unwrap_or_default()))
+    }
+
+    /// The command and the arguments after its number, when the call
+    /// names one task by a plain line number as its first argument and
+    /// gives the command no option but `--expect`: the call a hint can
+    /// give again with an id in the number's place.
+    fn plain_call(&self, targets: &[&Target]) -> Option<(&str, &[String])> {
+        let [target] = targets else { return None };
+        let (first, rest) = self.parsed.args.split_first()?;
+        let own = |o: Opt| matches!(o.scope(), Scope::Own) && o != Opt::Expect;
+        let plain = *first == target.handle()
+            && self.tasks.is_none()
+            && !self.parsed.opts.given().any(own)
+            && !rest.iter().any(|w| w.starts_with('-'));
+        plain.then_some((self.command.name, rest))
     }
 }
 

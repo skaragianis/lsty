@@ -1,7 +1,7 @@
 //! What a write command hands to the operations and prints after them.
 
 use lsty_core::{
-    errs::Result,
+    errs::{Msg, Name, Result},
     list::{Snapshot, Task, TaskId},
     ops::{self, Outcome},
     visible::visible_bytes,
@@ -27,9 +27,18 @@ impl Call<'_> {
         let output = Output::either(
             self.json(),
             || self.mutation_fields(&outcome, &[], &[]),
-            || self.said(outcome.messages(), outcome.reports()),
+            || self.said(self.spoken(outcome.said()), outcome.reports()),
         );
         Ok(Written { output, outcome })
+    }
+
+    /// What `said` tells the caller, as the command line prints it: each
+    /// command it gives starts as the call's did.
+    pub(crate) fn spoken(&self, said: &[Msg]) -> Vec<Vec<u8>> {
+        let lsty = self.parsed.lsty();
+        said.iter()
+            .map(|m| m.render(Name::cli, &lsty, false))
+            .collect()
     }
 
     /// The lines of `messages`. With `TODOTXT_VERBOSE` not above 0 those
@@ -75,7 +84,7 @@ impl Call<'_> {
         fields.extend_from_slice(before_messages);
         fields.push(Field::array(
             "messages",
-            outcome.messages().iter().map(|m| Json::bytes(m)),
+            self.spoken(outcome.said()).iter().map(|m| Json::bytes(m)),
         ));
         fields
     }

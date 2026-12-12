@@ -1,4 +1,4 @@
-use lsty_core::errs::{Code, Error, help_hint};
+use lsty_core::errs::{Code, Error, Lsty, help_hint};
 
 use crate::parse::{Opt, Parsed, parse};
 
@@ -129,7 +129,7 @@ fn malformed_options_are_usage_errors() {
         assert_eq!(e.code(), Code::Usage, "{line}");
         assert_eq!(e.message(), message, "{line}");
         assert_eq!(
-            e.hint().as_deref(),
+            e.hint(&Lsty::CLI).as_deref(),
             Some("usage: lsty ls [TERM…]"),
             "{line}"
         );
@@ -272,11 +272,11 @@ fn errors_without_a_command_keep_the_generic_hint() {
 #[test]
 fn a_command_gives_its_synopsis_as_the_hint() {
     assert_eq!(
-        failed("add --frob").hint().as_deref(),
+        failed("add --frob").hint(&Lsty::CLI).as_deref(),
         Some("usage: lsty add TEXT…")
     );
     assert_eq!(
-        failed("do --json --raw").hint().as_deref(),
+        failed("do --json --raw").hint(&Lsty::CLI).as_deref(),
         Some("usage: lsty do REFS…")
     );
 }
@@ -341,7 +341,7 @@ fn bad_color_and_sort_are_invalid_values() {
             ),
             "{line}"
         );
-        assert_eq!(e.hint(), None, "{line}");
+        assert_eq!(e.hint(&Lsty::CLI), None, "{line}");
         assert_eq!(e.fields().count(), 3, "{line}");
     }
 }

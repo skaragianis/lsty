@@ -3,7 +3,7 @@ use super::{
     test_util::{Dir, folder, snapshot},
 };
 use crate::{
-    errs::{Code, Nr, Source},
+    errs::{Code, Lsty, Nr, Source},
     todotxt::Id,
 };
 
@@ -106,7 +106,7 @@ fn a_new_task_gives_the_id_too() {
             assert_eq!(e.code(), Code::WrongState, "{text}");
             assert_eq!(e.message(), "1 already has id:a", "{text}");
             assert_eq!(
-                e.hint().as_deref(),
+                e.hint(&Lsty::CLI).as_deref(),
                 Some("a task has one id"),
                 "{text}"
             );

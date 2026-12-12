@@ -15,7 +15,7 @@ use crate::{
     config::Config,
     dates::Clock,
     discover::{FileState, Found, FoundBy},
-    errs::{Code, Error, Nr, Result},
+    errs::{Code, Error, Lsty, Nr, Result},
     fsio::{self, Hooks},
     list::Snapshot,
     todotxt::{File, Priority},
@@ -101,7 +101,7 @@ fn read(path: &std::path::Path) -> String {
 /// The code, message and hint of an error. The hint is kept for as long
 /// as the test process runs, which is short.
 pub(super) fn parts(err: &Error) -> (Code, &str, &str) {
-    let hint = err.hint().unwrap_or_default().leak();
+    let hint = err.hint(&Lsty::CLI).unwrap_or_default().leak();
     (err.code(), err.message(), hint)
 }
 

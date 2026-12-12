@@ -7,63 +7,178 @@ const LIST: &str = "Call client +work\nAdd CLI ls id:k3f9\nWrite docs\n";
 fn fake() -> Fake {
     Fake::new()
         .file("todo.txt", LIST)
+        .file("done.txt", "x 2026-09-01 Old id:o\n")
+        .file("my list/todo.txt", "Other\nSub task id:s1\n")
         .var("TODO_FILE", "todo.txt")
 }
 
-/// The agent's command line, and the stderr it earns.
-const AGENT_NUMBERS: &[(&[&str], &str)] = &[
+/// A command line, and the exit code and output it earns.
+type Refused = (&'static [&'static str], u8, &'static str);
+
+/// Refused command lines and what each earns; the command a hint gives
+/// runs as printed.
+const REFUSED: &[Refused] = &[
     (
         &["pri", "3", "A"],
+        2,
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty id 3 --expect 'Write docs'\n",
     ),
     (
         &["pri", "id:k3f9", "A", "2", "B"],
-        "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty id 2 --expect 'Add CLI ls'\n",
+        2,
+        "lsty: agents name tasks by id\nhint: use id:k3f9 for 2\n",
     ),
     (
         &["pri", "2", "A", "--expect", "Add CLI ls"],
+        2,
         "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty id 2 --expect 'Add CLI ls'\n",
+         hint: use id:k3f9 \u{2014} lsty pri id:k3f9 A\n",
     ),
     (
-        &["del", "3"],
+        &["append", "2", "it's done", "=1"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id:k3f9 \u{2014} lsty append id:k3f9 'it'\\''s done' '=1'\n",
+    ),
+    (
+        &["--file", "my list/todo.txt", "append", "2", "x"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id:s1 \u{2014} lsty --file 'my list/todo.txt' append id:s1 x\n",
+    ),
+    (
+        &["--file", "my list/todo.txt", "pri", "1", "A"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty --file 'my list/todo.txt' id 1 --expect 'Other'\n",
+    ),
+    (
+        &["--owner", "agent2", "--no-config", "append", "2", "x"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id:k3f9 \u{2014} lsty --no-config --owner agent2 append id:k3f9 x\n",
+    ),
+    (
+        &["add", "--after", "2", "Next"],
+        2,
+        "lsty: agents name tasks by id\nhint: use id:k3f9 for 2\n",
+    ),
+    (
+        &["pri", "2,3", "A"],
+        2,
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty id 3 --expect 'Write docs'\n",
     ),
     (
+        &["--owner", "agent2", "del", "3"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty --owner agent2 id 3 --expect 'Write docs'\n",
+    ),
+    (
+        &["reopen", "done:1"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty reopen done:1 --expect 'Old'\n",
+    ),
+    (
         &["del", "1", "--expect", "Call client"],
+        2,
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty id 1 --expect 'Call client'\n",
     ),
     (
         &["reopen", "1", "--expect", "Call client"],
+        2,
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty id 1 --expect 'Call client'\n",
     ),
     (
         &["id", "1"],
+        2,
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty id 1 --expect 'Call client'\n",
     ),
     (
         &["id", "1,2", "--expect", "Call client"],
+        2,
         "lsty: 1 --expect for 2 NR references\n\
          hint: usage: lsty id REFS [ID]\n",
+    ),
+    (
+        &["--file", "my list/todo.txt", "do", "id:s1"],
+        3,
+        "lsty: s1 is not started\n\
+         hint: start it first: lsty --file 'my list/todo.txt' start id:s1\n",
+    ),
+    // a refusal of the line's options does not give them back
+    (
+        &["--owner", "a", "--human", "add", "x"],
+        2,
+        "lsty: --owner and --human cannot be used together\n\
+         hint: usage: lsty add TEXT\u{2026}\n",
+    ),
+    (
+        &["--owner", "a", "--human", "--json", "add", "x"],
+        2,
+        concat!(
+            r#"{"version":3,"file":null,"done_file":null,"#,
+            r#""today":"2026-09-29","error":{"code":"usage","exit":2,"#,
+            r#""message":"--owner and --human cannot be used together","#,
+            "\"hint\":\"usage: lsty add TEXT\u{2026}\"}}\n",
+        ),
+    ),
+    (
+        &["--file", "a.txt", "--file", "b.txt", "add", "x"],
+        2,
+        "lsty: option --file given twice\n\
+         hint: usage: lsty add TEXT\u{2026}\n",
+    ),
+    (
+        &["--file", "a.txt", "--sort", "due"],
+        2,
+        "lsty: tui does not take --sort\nhint: usage: lsty tui [FILE]\n",
     ),
 ];
 
 #[test]
-fn an_agent_names_tasks_by_id() {
-    for (args, err) in AGENT_NUMBERS {
-        let fake = fake().var("LSTY_OWNER", "agent1");
-        let mut line = vec!["--no-config"];
-        line.extend_from_slice(args);
-        let ran = fake.run(&line);
-        assert_eq!((ran.code, ran.err.as_str()), (2, *err), "{args:?}");
+fn a_refusal_hints_a_call_that_runs() {
+    for (args, code, err) in REFUSED {
+        // the owner comes from the line when the line names one
+        let owner = (!args.contains(&"--owner")).then_some("agent1");
+        let fake = owner.map_or_else(fake, |o| fake().var("LSTY_OWNER", o));
+        let ran = fake.run(args);
+        let said = ran.err + &ran.out;
+        assert_eq!((ran.code, said.as_str()), (*code, *err), "{args:?}");
         assert_eq!(fake.todo(), LIST, "{args:?}");
+        // a command the hint gives runs as printed, on the same list
+        let hint = err.split_once("hint: ").map_or("", |(_, h)| h);
+        let hint = Some(hint).filter(|h| !h.starts_with("usage: "));
+        let Some((_, call)) = hint.and_then(|h| h.split_once("lsty ")) else {
+            continue;
+        };
+        let words = shell_words(call.trim_end());
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let ran = fake.run(&words);
+        assert_eq!(ran.code, 0, "{args:?}: {words:?}: {}", ran.err);
     }
+}
+
+/// The words a shell reads from `line`: quotes and backslashes only.
+fn shell_words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quoted) = (vec![], String::new(), false);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => quoted = !quoted,
+            '\\' if !quoted => word.extend(chars.next()),
+            ' ' if !quoted => words.push(std::mem::take(&mut word)),
+            c => word.push(c),
+        }
+    }
+    words.push(word);
+    words
 }
 
 #[test]

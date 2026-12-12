@@ -2,7 +2,7 @@ use std::path::Path;
 
 use lsty_core::{
     config::Warning,
-    errs::{self, Code, Error},
+    errs::{self, Code, Error, Lsty},
     theme::{self, Profile, Slot, Theme},
 };
 
@@ -147,7 +147,7 @@ fn errors_and_warnings_have_their_first_words_painted() {
     let err =
         Error::new(Code::Usage, errs::Fail::of(&std::io::Error::other("bad")))
             .with_hint(errs::Words::Dd);
-    let lines = p.error_lines(&err);
+    let lines = p.error_lines(&err, &Lsty::CLI);
     assert_eq!(text(lines[0].clone()), "\x1b[1;91mlsty:\x1b[m bad");
     assert_eq!(text(lines[1].clone()), "hint: use dd to delete");
     let warning = Warning::config(errs::Invalid::Wrap);

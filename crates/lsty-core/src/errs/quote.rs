@@ -24,6 +24,16 @@ pub fn quote(text: impl AsRef<[u8]>) -> String {
     out
 }
 
+/// `word` as a shell reads it back: bare when it holds nothing a shell
+/// reads apart, else in single quotes.
+pub fn shell_word(word: &str) -> String {
+    let safe = |c: char| c.is_ascii_alphanumeric() || "_./:@+-,%".contains(c);
+    if !word.is_empty() && word.chars().all(safe) {
+        return word.to_owned();
+    }
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
 /// A config key as a message prints it: escaped like a quoted string,
 /// without the quotes.
 pub fn shown(key: &str) -> String {

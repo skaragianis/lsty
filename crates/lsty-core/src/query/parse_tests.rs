@@ -2,7 +2,7 @@ use super::{
     Names, Query,
     test_util::{hits, parse},
 };
-use crate::errs::{Code, Field};
+use crate::errs::{Code, Field, Lsty};
 
 /// Arguments, line, expected.
 type ArgRow<'a> = (&'a [&'a str], &'a str, bool);
@@ -122,10 +122,10 @@ fn a_bar_at_the_edge_of_a_term_hints_at_the_spaces() {
         let err = Query::parse(input).expect_err(input);
         let message = format!("filter: {term:?} has an empty alternative");
         assert_eq!(err.message(), message, "{input}");
-        assert_eq!(err.hint().as_deref(), want, "{input}");
+        assert_eq!(err.hint(&Lsty::CLI).as_deref(), want, "{input}");
     }
     let err = Query::parse_args(&["a", "|", "b"]).expect_err("bar");
-    assert_eq!(err.hint().as_deref(), hint);
+    assert_eq!(err.hint(&Lsty::CLI).as_deref(), hint);
 }
 
 #[test]

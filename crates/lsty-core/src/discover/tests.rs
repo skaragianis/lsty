@@ -11,7 +11,7 @@ use super::{
     walk::{git_root, is_regular},
 };
 use crate::{
-    errs::{Code, Error, Field, Result, lossy_path},
+    errs::{Code, Error, Field, Lsty, Result, lossy_path},
     fsio::{
         self,
         test_util::{Locked, dir, is_root},
@@ -1051,7 +1051,7 @@ fn a_missing_todo_file_is_an_error_that_names_the_step() {
             err.message(),
             format!("no todo file at /w/todo.txt (chosen by {found_by})")
         );
-        assert_eq!(err.hint(), None, "{found_by}");
+        assert_eq!(err.hint(&Lsty::CLI), None, "{found_by}");
         assert_eq!(err.text("found_by"), Some(found_by.as_str()));
     }
 }

@@ -11,4 +11,4 @@ Add CLI ls +spec02 id:k3f9
 Write docs
 -- stderr.want --
 lsty: missing argument
-hint: usage: lsty id REFS [ID]
+hint: usage: lsty --no-config --human id REFS [ID]

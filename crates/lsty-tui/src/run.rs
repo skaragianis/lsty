@@ -13,7 +13,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{Code, EXIT_IO, Error, Fail},
+    errs::{Code, EXIT_IO, Error, Fail, Lsty},
     keys::Stroke,
     lock::Cancel,
     visible::visible_bytes,
@@ -174,7 +174,7 @@ pub fn report(err: &Error, stderr: &mut dyn Write) -> u8 {
     let mut text = b"lsty: ".to_vec();
     text.extend_from_slice(&visible_bytes(err.message().as_bytes()));
     text.push(b'\n');
-    if let Some(hint) = err.hint() {
+    if let Some(hint) = err.hint(&Lsty::CLI) {
         text.extend_from_slice(b"hint: ");
         text.extend_from_slice(&visible_bytes(hint.as_bytes()));
         text.push(b'\n');

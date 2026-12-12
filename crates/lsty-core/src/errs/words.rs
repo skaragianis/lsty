@@ -7,12 +7,13 @@ use std::fmt;
 use super::{
     Name, Source,
     clause::{
-        Added, After, Back, Blocker, Clause, Count, Did, Fail, Failed, File,
-        First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase, Screen, Shown,
-        Skip, Status, Tasks, Verb, Waits, Way, Words,
+        Added, After, Back, Blocker, ById, Clause, Count, Did, Fail, Failed,
+        File, First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase, Screen,
+        Shown, Skip, Status, Tasks, Verb, Waits, Way, Words,
     },
     quote,
     said::Part,
+    shell_word,
 };
 
 /// What sets `next` apart from the clause `prev` before it: a colon after
@@ -89,6 +90,7 @@ impl W {
         self
     }
 
+    /// A command the caller runs, as the call ran: its list and its actor.
     fn lsty(mut self) -> Self {
         self.0.push(Part::Lsty);
         self
@@ -580,10 +582,7 @@ fn hinted(w: W, hint: &Hint) -> W {
             .t("id ")
             .n(at)
             .t(format!(" {expect} to give it a new id")),
-        Hint::UseId(verb, handle, expect) => w
-            .t("use id: \u{2014} ")
-            .lsty()
-            .t(format!("{verb} {handle} {expect}")),
+        Hint::ById(by) => by_id(w, by),
         Hint::PriorityFirst(p) => {
             w.t(format!("give the priority first, as ({p})"))
         }
@@ -596,18 +595,42 @@ fn hinted(w: W, hint: &Hint) -> W {
     }
 }
 
+/// A hint that names tasks by id in place of their numbers.
+fn by_id(w: W, by: &ById) -> W {
+    match by {
+        ById::Use(verb, handle, expect) => w
+            .t("use id: \u{2014} ")
+            .lsty()
+            .t(format!("{verb} {handle} {expect}")),
+        ById::Call(id, command, rest) => {
+            let words = rest.iter().map(|word| shell_word(word));
+            let line = [command.clone(), format!("id:{id}")].into_iter();
+            let line: Vec<String> = line.chain(words).collect();
+            w.t(format!("use id:{id} \u{2014} "))
+                .lsty()
+                .t(line.join(" "))
+        }
+        ById::Each(each) => {
+            let each = each.iter().map(|(id, h)| format!("id:{id} for {h}"));
+            w.t(format!("use {}", each.collect::<Vec<_>>().join(", ")))
+        }
+    }
+}
+
 fn hint_words(words: Words) -> W {
     let w = W::default();
     let run = |verb| W::default().t("use ").lsty().t(verb);
     match words {
         Words::Help => w.t("run \"").lsty().t("help\""),
-        Words::HelpCommands => w.t("run \"lsty help\" for the commands"),
+        Words::HelpCommands => {
+            w.t("run \"").lsty().t("help\" for the commands")
+        }
         Words::Ended => w.t("ended: is written by lsty do"),
         Words::Unstarted => w.t("write it without started:"),
-        Words::Claimed => w.t(
-            "pick another task with lsty next; pass --takeover only when \
-             told to",
-        ),
+        Words::Claimed => w
+            .t("pick another task with ")
+            .lsty()
+            .t("next; pass --takeover only when told to"),
         Words::Takeover => w.t("use --takeover"),
         Words::Start => run("start"),
         Words::Stop => run("stop"),
@@ -1090,8 +1113,12 @@ mod tests {
                 "start it first: lsty start 1",
             ),
             (
-                Hint::UseId("do".into(), "k3".into(), "--expect 't'".into())
-                    .into(),
+                Hint::ById(ById::Use(
+                    "do".into(),
+                    "k3".into(),
+                    "--expect 't'".into(),
+                ))
+                .into(),
                 "use id: — lsty do k3 --expect 't'",
             ),
             (Words::Help.into(), "run \"lsty help\""),
@@ -1298,7 +1325,14 @@ mod tests {
         let said = of("1", Of::Fixed(Fixed::Deleted));
         let msgs = [said, call, alone];
         let row = |_: &Name| "9".to_owned();
-        let shown = |sel| String::from_utf8(render_all(&msgs, row, ":", sel));
+        let shown = |sel| {
+            String::from_utf8(render_all(
+                &msgs,
+                row,
+                &crate::errs::Lsty::TUI,
+                sel,
+            ))
+        };
         assert_eq!(shown(false).unwrap(), "9 deleted; use :do 9; use :del 9");
         assert_eq!(shown(true).unwrap(), "9 deleted; use :do");
         let status = [

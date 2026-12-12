@@ -321,7 +321,7 @@ impl Then {
             | Hint::StartFirst(_)
             | Hint::NewId(..)
             | Hint::RenewId(..)
-            | Hint::UseId(..)
+            | Hint::ById(_)
             | Hint::PriorityFirst(_)
             | Hint::Usage(_)
             | Hint::Words(_)
