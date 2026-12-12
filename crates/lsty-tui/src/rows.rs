@@ -178,26 +178,17 @@ impl Shows {
             member && !flag && !asked.contains(&cat)
         };
         let doing = task.state() == State::Doing;
-        [
-            (
-                Hidden::Archive,
-                !self.lists(task, asked.contains(&Category::Archived)),
-            ),
-            (
-                Hidden::Done,
-                off(self.done, Category::Done, done_in_todo(task)),
-            ),
-            (
-                Hidden::Later,
-                off(self.later, Category::Later, !doing && task.later()),
-            ),
-            (
-                Hidden::Blocked,
-                off(self.blocked, Category::Blocked, !doing && task.blocked()),
-            ),
-        ]
-        .into_iter()
-        .find_map(|(what, hides)| hides.then_some(what))
+        // Each switch is asked only when the one before lets the task in.
+        if !self.lists(task, asked.contains(&Category::Archived)) {
+            Some(Hidden::Archive)
+        } else if off(self.done, Category::Done, done_in_todo(task)) {
+            Some(Hidden::Done)
+        } else if off(self.later, Category::Later, !doing && task.later()) {
+            Some(Hidden::Later)
+        } else {
+            off(self.blocked, Category::Blocked, !doing && task.blocked())
+                .then_some(Hidden::Blocked)
+        }
     }
 
     /// Switches `what` the other way.
