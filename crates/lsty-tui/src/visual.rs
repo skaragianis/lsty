@@ -18,6 +18,13 @@ use crate::{
     track::{Moves, Place, Went, landed_at, text},
 };
 
+#[cfg(any(test, feature = "fuzzing"))]
+thread_local! {
+    /// How many selections have ended into the last one, which tells the
+    /// fuzz which one `gv` takes.
+    pub(crate) static ENDED: Cell<usize> = const { Cell::new(0) };
+}
+
 /// What `gv` would select: the rows of the anchor and the cursor, or why
 /// not.
 type Reselect = Result<(usize, usize), Refusal>;
@@ -273,6 +280,8 @@ impl Model {
                 seen: Cell::default(),
                 rows: Cell::new((anchor, cursor)),
             });
+            #[cfg(any(test, feature = "fuzzing"))]
+            ENDED.with(|n| n.set(n.get() + 1));
         }
         if self.visual.take().is_some() {
             self.lost = Lost::None;

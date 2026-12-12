@@ -949,7 +949,7 @@ fn rewritten(
 }
 
 /// The lines of `text`, without the empty one after a last newline.
-fn lines(text: &[u8]) -> Vec<&[u8]> {
+pub(super) fn lines(text: &[u8]) -> Vec<&[u8]> {
     let mut lines: Vec<_> = text.split(|b| *b == b'\n').collect();
     if lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();

@@ -1,7 +1,7 @@
 //! The outside edits of the `hints` fuzz: another writer changes the file
 //! between a count and the key pressed after it.
 
-use std::{cmp::Ordering, fs, path::Path};
+use std::{cmp::Ordering, fs};
 
 use lsty_core::{
     errs::{Nr, Source},
@@ -21,8 +21,8 @@ use super::{
 /// has it, an edited line in its place, which is how the list itself
 /// follows a sticky row, not a rule of its own; what became of each task,
 /// as the edit made it; and the lines before the edit and after it.
-fn rewrite(dir: &Path, op: u8, arg: usize) -> Rewrite {
-    outside(dir, |lines| {
+fn rewrite(side: &mut Side, op: u8, arg: usize) -> Rewrite {
+    outside(side, |lines| {
         let n = lines.len();
         let at = arg % n.max(1);
         let matches = op >= REWRITE && op & 8 != 0;
@@ -44,15 +44,19 @@ fn rewrite(dir: &Path, op: u8, arg: usize) -> Rewrite {
     })
 }
 
-/// Writes the lines of the todo file in `dir` as `change` leaves them, as
+/// Writes the lines of the todo file of `side` as `change` leaves them, as
 /// another writer would; gives what `change` gives.
-fn outside<T>(dir: &Path, change: impl FnOnce(&mut Vec<String>) -> T) -> T {
-    let path = dir.join("todo.txt");
+fn outside<T>(
+    side: &mut Side,
+    change: impl FnOnce(&mut Vec<String>) -> T,
+) -> T {
+    let path = side.dir.path().join("todo.txt");
     let text = fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let out = change(&mut lines);
-    let text = lines.iter().fold(String::new(), |all, l| all + l + "\n");
-    fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    let new = lines.iter().fold(String::new(), |all, l| all + l + "\n");
+    fs::write(&path, &new).unwrap_or_else(|e| panic!("{e}"));
+    side.rewritten(text.into_bytes(), new.into_bytes());
     out
 }
 
@@ -244,7 +248,7 @@ fn behind(
         mut tasks,
         before: mut lines,
         after,
-    } = rewrite(side.dir.path(), op, arg);
+    } = rewrite(side, op, arg);
     let open_first = op & 4 == 0;
     if open_first {
         side.moved = Some(moved);
@@ -354,7 +358,7 @@ fn one_run(rows: &[usize]) -> bool {
 /// would, and reads it: a line no key of the list could write without a
 /// warning. A blank line stays blank: an owner alone there is no task.
 pub(super) fn second_owner(side: &mut Side, at: usize, trail: &[String]) {
-    outside(side.dir.path(), |lines| {
+    outside(side, |lines| {
         let mut tasks: Vec<_> =
             lines.iter_mut().filter(|l| !l.trim().is_empty()).collect();
         let n = tasks.len().max(1);
@@ -397,7 +401,7 @@ impl Amid {
     ) -> bool {
         let (op, arg) = self.edit;
         trail.push(format!("rewrite {op} {arg} amid"));
-        let edit = rewrite(side.dir.path(), op, arg);
+        let edit = rewrite(side, op, arg);
         side.reading(Some(&edit.held), |m| drop(reload(m)), trail);
         let Covered {
             places,
