@@ -92,6 +92,11 @@ impl Clock {
         self.today
     }
 
+    /// Whether `at` falls on [`Clock::today`] in the clock's zone.
+    pub fn is_today(&self, at: Timestamp) -> bool {
+        Date::local(at, &self.zone) == Some(self.today)
+    }
+
     /// [`Clock::today`] as a stamp.
     pub(crate) const fn today_stamp(&self) -> Stamp {
         self.today_stamp

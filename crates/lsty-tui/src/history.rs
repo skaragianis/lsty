@@ -294,8 +294,7 @@ impl Model {
 
     /// Opens the window of the `t` that just stopped tasks.
     pub(crate) fn remember_stop(&mut self) {
-        let now = self.clock_now().map(|c| c.now());
-        let until = now.ok().and_then(|t| t.checked_add(MESSAGE_LIFE).ok());
+        let until = (self.deps.now)().checked_add(MESSAGE_LIFE).ok();
         let at = self.hist.undo.last().map(|top| touched_by(&top.rec));
         self.hist.stopped =
             until.zip(at).map(|(until, at)| Stopped { until, at });
@@ -309,8 +308,7 @@ impl Model {
         let mut own = stopped.at.clone();
         asked.sort_unstable();
         own.sort_unstable();
-        (asked == own)
-            .then(|| self.clock_now().is_ok_and(|c| c.now() < stopped.until))
+        (asked == own).then(|| (self.deps.now)() < stopped.until)
     }
 
     /// Ends the window unless `outcome` keeps it: keys still to come, a

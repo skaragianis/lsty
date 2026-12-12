@@ -865,7 +865,10 @@ impl Model {
     /// The clock now, when the day has changed since the last minute tick
     /// was handled, as after the machine slept.
     pub(crate) fn day_behind(&self) -> Option<Clock> {
-        (self.clock_now().ok()).filter(|c| c.today() != self.clock.today())
+        if self.clock.is_today((self.deps.now)()) {
+            return None;
+        }
+        self.clock_now().ok()
     }
 
     /// Derives the list again when [`Model::day_behind`].
