@@ -18,6 +18,7 @@ mod behind;
 mod claims;
 mod colon;
 mod pressed;
+mod remembered;
 mod said;
 mod same;
 mod twins;
@@ -287,6 +288,8 @@ struct Side {
     clip: Clip,
     /// The counts of each step of the undo and redo stacks.
     steps: claims::Steps,
+    /// The last selection, while the fuzz knows which lines it held.
+    last: Option<remembered::Remembered>,
 }
 
 impl Side {
@@ -320,16 +323,16 @@ impl Side {
         let mut model = started(deps);
         let width = if setup & 4 == 0 { 60 } else { 120 };
         model.update(Msg::Resize(width, 24));
-        let (moved, opened) = (None, Vec::new());
         Self {
             dir,
             model,
-            moved,
-            opened,
+            moved: None,
+            opened: Vec::new(),
             clock,
             board,
             clip: Clip::default(),
             steps: claims::Steps::default(),
+            last: None,
         }
     }
 
@@ -383,15 +386,6 @@ impl Side {
         Some([snap.todo().to_bytes(), snap.done().to_bytes()])
     }
 
-    /// Whether the list holds the todo file as it is on disk.
-    fn read(&self) -> bool {
-        self.model.snap.todo().to_bytes() == self.files()[0]
-    }
-
-    fn files(&self) -> [Vec<u8>; 2] {
-        files(self.dir.path())
-    }
-
     /// Presses `key` and checks it against its hint: a dim key changes
     /// nothing but its message (see [`Side::dim_kept`]); a lit one that writes
     /// tasks either writes, or writes nothing and says why as an alert; and
@@ -430,6 +424,7 @@ impl Side {
         let at = last_stroke(key).unwrap_or(0);
         keys(&mut self.model, &key[..at]);
         let (rows, runs) = (self.rows(&key[at..]), self.runs(asked));
+        let made = self.made(&before.0[0]);
         let (was, listed) = (shown(&self.model), files_read(&self.model));
         let closed = claims::closed(&self.model, asked.map(|(a, _)| a));
         self.board.take(&keys(&mut self.model, &key[at..]));
@@ -480,6 +475,7 @@ impl Side {
             }
             _ => {}
         }
+        self.remember(made, &press, (asked, unread.is_none()));
         self.hold(&press, (&before.0, &wrote));
     }
 
@@ -1536,6 +1532,7 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
         }
         HIDE => (":", "set hidden_tasks=later,blocked"),
         GO => ("go", ""),
+        remembered::GV => ("gv", ""),
         DEP_ONLY => ("cc", "dep:b"),
         _ if STARTS.contains(&op) => [("a", START), ("gt", &START[1..])]
             [usize::from(op - STARTS.start())],
