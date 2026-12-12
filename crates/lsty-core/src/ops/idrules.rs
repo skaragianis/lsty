@@ -21,16 +21,17 @@ use crate::{
     todotxt::{Id, Line, Tags},
 };
 
-/// The rows that carry an id: the file and the index into its rows.
+/// The rows not as read that carry an id: the file and the index into
+/// its rows.
 type Held = HashMap<Vec<u8>, Vec<LineRef>>;
 
 impl Tx {
     /// Checks the ids of every line that moved or changed.
     pub(super) fn check_ids(&mut self) -> Result<()> {
         self.check_moved()?;
-        let mut held: Option<Held> = None;
+        let held = self.held_ids();
         for (at, row) in self.edited_rows() {
-            self.check_row_id(at, row, &mut held)?;
+            self.check_row_id(at, row, &held)?;
         }
         Ok(())
     }
@@ -56,12 +57,7 @@ impl Tx {
         rows.get(task.nr().index()).is_some_and(Row::is_gone)
     }
 
-    fn check_row_id(
-        &self,
-        at: LineRef,
-        row: &Row,
-        held: &mut Option<Held>,
-    ) -> Result<()> {
+    fn check_row_id(&self, at: LineRef, row: &Row, held: &Held) -> Result<()> {
         if Line::is_blank_text(&row.raw) {
             return Ok(());
         }
@@ -80,7 +76,6 @@ impl Tx {
         if !Id::is_valid(id) {
             return Err(invalid_id(&lossy(id)));
         }
-        let held = held.get_or_insert_with(|| self.held_ids());
         self.check_taken(at, id, old_id.as_deref(), held)
     }
 
@@ -136,18 +131,36 @@ impl Tx {
         (tags.id.map(<[u8]>::to_vec), tags.extra_ids.len())
     }
 
-    fn held_ids(&self) -> Held {
+    pub(super) fn held_ids(&self) -> Held {
         let mut held = Held::new();
-        for (at, id) in self.live_ids() {
-            held.entry(id).or_default().push(at);
+        for (at, row) in self.edited_rows() {
+            if let Some(id) = self.row_id(row) {
+                held.entry(id).or_default().push(at);
+            }
         }
         held
+    }
+
+    /// Every line that will be written with `id`, in the order of the
+    /// rows: those read with it that are as read, found in the snapshot's
+    /// id index, and those of `edited` that have it.
+    pub(super) fn holders(&self, id: &[u8], edited: &Held) -> Vec<LineRef> {
+        let as_read = |at: &LineRef| {
+            let row = self.file(at.source).rows().get(at.index);
+            row.is_some_and(|row| !row.changed())
+        };
+        let read = self.snap.tasks_with_id(id).map(Task::line_ref);
+        let edited = edited.get(id).into_iter().flatten().copied();
+        let mut all: Vec<LineRef> =
+            read.filter(as_read).chain(edited).collect();
+        all.sort_by_key(|at| (at.source, at.index));
+        all
     }
 
     /// The id a row carries. A row as read uses the id the snapshot
     /// found; only a changed row is parsed again.
     pub(super) fn row_id(&self, row: &Row) -> Option<Vec<u8>> {
-        if row.raw == row.orig
+        if row.as_read()
             && let Some(id) = row.task
         {
             return self.id_bytes(id);
@@ -164,12 +177,12 @@ impl Tx {
             return Vec::new();
         };
         let own = task.line_ref();
-        let twins = self.live_ids().filter(|(at, held)| {
+        let mut twins = self.holders(id, &self.held_ids());
+        twins.retain(|at| {
             *at != own
                 && (at.source == own.source || at.source == Source::Todo)
-                && held == id
         });
-        twins.map(|(at, _)| at).collect()
+        twins
     }
 
     /// Whether a `dep:` on the id of `task` would not name its line
@@ -177,21 +190,6 @@ impl Tx {
     /// line of an id, the line a `dep:` on it names keeps it.
     pub(super) fn twinned(&self, task: &Task) -> bool {
         !self.twins(task).is_empty()
-    }
-
-    /// The id of every line that will be written, with its place.
-    pub(super) fn live_ids(&self) -> impl Iterator<Item = (LineRef, Vec<u8>)> {
-        [Source::Todo, Source::Done]
-            .into_iter()
-            .flat_map(move |source| {
-                let rows = self.file(source).rows().iter().enumerate();
-                rows.filter(|(_, row)| !row.removed).filter_map(
-                    move |(index, row)| {
-                        let id = self.row_id(row)?;
-                        Some((LineRef { source, index }, id))
-                    },
-                )
-            })
     }
 
     /// Refuses `id` for the task `task` when another line carries it, as
@@ -210,7 +208,7 @@ impl Tx {
         old_id: Option<&[u8]>,
         held: &Held,
     ) -> Result<()> {
-        let others = held.get(id).map_or_default(Vec::as_slice);
+        let others = self.holders(id, held);
         let Some(&holder) = others.iter().find(|&&h| h != at) else {
             return Ok(());
         };
@@ -327,11 +325,7 @@ impl Tx {
     /// and one that several lines of the file a `dep:` on it names carry
     /// (todo.txt's, else done.txt's), as `ambiguous`.
     pub(super) fn check_dep_target(&self, id: &[u8]) -> Result<()> {
-        let held: Vec<LineRef> = self
-            .live_ids()
-            .filter(|(_, held)| *held == id)
-            .map(|(at, _)| at)
-            .collect();
+        let held = self.holders(id, &self.held_ids());
         let Some(first) = held.first() else {
             return Err(no_task(id));
         };
@@ -361,7 +355,7 @@ impl Tx {
 
     /// Whether a line of either file that will be written carries `id`.
     pub(super) fn holds_id(&self, id: &[u8]) -> bool {
-        self.live_ids().any(|(_, held)| held == id)
+        !self.holders(id, &self.held_ids()).is_empty()
     }
 
     /// The error for asking a row that has an id for another one.

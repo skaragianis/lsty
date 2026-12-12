@@ -47,9 +47,8 @@ impl Tx {
         let mut lost = self.gone_ids();
         lost.retain(|id| !self.renamed.contains_key(id));
         if !lost.is_empty() {
-            for (_, id) in self.live_ids() {
-                lost.remove(&id);
-            }
+            let held = self.held_ids();
+            lost.retain(|id| self.holders(id, &held).is_empty());
         }
         lost.extend(self.renamed.keys().cloned());
         lost

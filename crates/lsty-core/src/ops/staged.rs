@@ -135,7 +135,12 @@ impl Row {
 
     /// Whether the text of a kept line is not the one read.
     pub(super) fn edited(&self) -> bool {
-        !self.removed && self.raw != self.orig
+        !self.removed && !self.as_read()
+    }
+
+    /// Whether the text is the one read: the same bytes until it is set.
+    pub(super) fn as_read(&self) -> bool {
+        Arc::ptr_eq(&self.raw, &self.orig) || self.raw == self.orig
     }
 
     /// Whether the line was edited or removed.

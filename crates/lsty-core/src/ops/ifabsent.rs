@@ -81,7 +81,7 @@ impl Tx {
     ) -> Option<R> {
         let row = self.todo.rows().get(index)?;
         let task = row.task.and_then(|id| self.snap.task(id));
-        if let (true, Some(task)) = (row.raw == row.orig, task) {
+        if let (true, Some(task)) = (row.as_read(), task) {
             let id = self.snap.id_of(task);
             return Some(f(self.snap.line(task), id));
         }
