@@ -43,6 +43,8 @@ pub(crate) struct Moves<'a> {
     /// same task, file by file.
     paired: Option<[Vec<Went>; 2]>,
     pub(crate) old: &'a Snapshot,
+    /// What the write of this session that made the new reading did.
+    pub(crate) record: Option<&'a UndoRecord>,
 }
 
 impl<'a> Moves<'a> {
@@ -52,7 +54,7 @@ impl<'a> Moves<'a> {
     pub(crate) fn new(
         old: &'a Snapshot,
         new: &Snapshot,
-        record: Option<&UndoRecord>,
+        record: Option<&'a UndoRecord>,
         follow: &[Place],
     ) -> Self {
         let landing = record.is_none().then(|| Landing::of(old, new));
@@ -65,6 +67,7 @@ impl<'a> Moves<'a> {
             landing,
             paired,
             old,
+            record,
         }
     }
 
@@ -153,15 +156,6 @@ impl<'a> Moves<'a> {
             .map_or(Went::Unknown, |&went| went)
     }
 
-    /// Whether an outside edit left the task of the line at `at` with other
-    /// text than it had, in the list `new`.
-    pub(crate) fn rewritten(&self, at: Place, new: &Snapshot) -> bool {
-        self.outside()
-            && self
-                .follow(at)
-                .is_some_and(|now| text(self.old, at) != text(new, now))
-    }
-
     /// Whether an outside edit changed the line at `at`.
     pub(crate) fn changed_outside(&self, at: Place) -> bool {
         self.landing
@@ -182,7 +176,7 @@ fn lines_of(snap: &Snapshot) -> impl Iterator<Item = (Source, &[u8])> {
 }
 
 /// The text of the line at `at` in `snap`.
-fn text(snap: &Snapshot, at: Place) -> Option<&[u8]> {
+pub(crate) fn text(snap: &Snapshot, at: Place) -> Option<&[u8]> {
     let lines = &snap.file(at.source).lines;
     lines.get(at.nr.index()).map(Line::raw)
 }

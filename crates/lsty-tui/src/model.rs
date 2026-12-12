@@ -124,6 +124,9 @@ pub(crate) struct Model {
     pub(crate) shows: Shows,
     pub(crate) matchers: BTreeMap<Mode, Matcher>,
     pub(crate) rows: Vec<Row>,
+    /// Whether the rows stand in the order of their lines in the files,
+    /// as they were built: then a line is found among them by a search.
+    pub(crate) ordered: bool,
     /// The order of the rows; `File` is the manual order.
     pub(crate) sort: SortField,
     /// The tasks shown though the view does not match them.
@@ -132,8 +135,8 @@ pub(crate) struct Model {
     pub(crate) cursor: usize,
     /// The line the selection started on, in VISUAL mode.
     pub(crate) visual: Option<Place>,
-    /// The lines of the last selection; `gv` selects them again, followed
-    /// from one reading to the next, not by row.
+    /// The last selection, which `gv` selects again: its two ends followed
+    /// from one reading to the next, not by row, and what stood between.
     pub(crate) last_visual: Option<Last>,
     /// The line the cursor was on before each jump, oldest first,
     /// followed from one reading to the next, not by row; `<C-o>` goes
@@ -230,7 +233,6 @@ impl Model {
         let clock = live::clock_in(&deps.now, &deps.zone)?;
         let cancel = Cancel::new();
         let snap = live::fetch(&start.found, &deps.config, &clock, &cancel)?;
-        let styles = Styles::new(&deps.theme, deps.profile);
         let (catalog, more) = filters::catalog(&deps.config);
         let hints = hints::warnings(&deps.config.hints);
         let warnings = [start.warnings, hints, more].concat();
@@ -260,6 +262,7 @@ impl Model {
             matchers: matchers(&deps),
             session: Session::new(Store::new(start.state_dir)),
             path: title_path(&start.found.todo, deps.home.as_deref()),
+            styles: Styles::new(&deps.theme, deps.profile),
             deps,
             clock,
             live: Live::default(),
@@ -267,8 +270,8 @@ impl Model {
             pointer: Pointer::default(),
             cancel,
             clip: None,
-            styles,
             rows: Vec::new(),
+            ordered: false,
             sticky: Sticky::default(),
             natural: Natural::default(),
             cursor: 0,
@@ -771,7 +774,12 @@ impl Model {
         let dropped = self.drop_unnamed(true);
         self.cut = (0, 0);
         self.refilter.owed = false;
+        if let Some(last) = &mut self.last_visual {
+            last.settle(&self.rows, &self.snap, self.ordered);
+        }
         let ctx = self.context();
+        self.ordered =
+            self.sort == SortField::File && self.sticky.keeps_order();
         self.rows = rows::build(
             &self.snap,
             &self.scope(),

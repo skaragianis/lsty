@@ -297,7 +297,7 @@ impl Model {
             self.message.tone = messages::Tone::Alert;
             return None;
         }
-        let (a, c) = self.last_visual_rows()?;
+        let (a, c) = self.last_visual_rows().ok()?;
         Some((a.min(c), a.max(c)))
     }
 

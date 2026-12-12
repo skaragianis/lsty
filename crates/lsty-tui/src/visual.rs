@@ -1,47 +1,228 @@
 //! VISUAL mode: a selection of whole shown rows, from the anchor to the
 //! cursor, that an action takes as its tasks.
 
+use std::cell::Cell;
+
 use lsty_core::{
-    errs::Fixed,
+    errs::{Fixed, Notice, Nr},
     keys::{Action, Mode},
     list::{Snapshot, TaskId},
-    ops::Landing,
+    ops::{Change, Landing},
 };
 
 use crate::{
     counts::ids_of,
     model::{Lost, Model},
+    press::Refusal,
     rows::Row,
-    track::{Moves, Place, Went, landed_at},
+    track::{Moves, Place, Went, landed_at, text},
 };
 
-/// The last selection: its lines, from the anchor to the cursor, as the
-/// readings since have found them, and whether an outside edit rewrote
-/// one of them or left it not known to be the same task.
+/// What `gv` would select: the rows of the anchor and the cursor, or why
+/// not.
+type Reselect = Result<(usize, usize), Refusal>;
+
+/// The last selection, kept small whatever its size: the lines of its two
+/// ends, from the anchor to the cursor, as the readings since have found
+/// them; how many tasks it held and what they are known by, which tell
+/// when `gv` is asked whether the rows between the ends are those tasks.
 pub(crate) struct Last {
-    pub(crate) lines: Vec<Place>,
-    pub(crate) changed: bool,
+    ends: (Place, Place),
+    len: usize,
+    held: Held,
+    /// The answer for the rows shown, until they are built again.
+    seen: Cell<Option<Reselect>>,
+    /// The rows the ends were last found on, where they are looked for
+    /// first.
+    rows: Cell<(usize, usize)>,
+}
+
+/// What the tasks of the last selection are known by: the rows they stand
+/// on, until the rows are built again; from then on a digest of their
+/// text, the person's own rewrites since counted with their new text, of
+/// those that were then rows between the ends: a task rewritten while
+/// hidden or sorted outside the ends no longer counts as selected.
+#[derive(Clone, Copy)]
+enum Held {
+    Rows(usize, usize),
+    Sum(u64),
 }
 
 impl Last {
-    /// The selection after a reading `moves` made, `new`; none when one of
-    /// its tasks is gone.
-    fn follow(self, moves: &Moves<'_>, new: &Snapshot) -> Option<Self> {
-        let unknown = |at| moves.outside() && moves.went(at) == Went::Unknown;
-        let changed = self.changed
-            || (self.lines.iter())
-                .any(|&at| unknown(at) || moves.rewritten(at, new));
-        let lines = (self.lines.into_iter())
-            .map(|at| {
-                if unknown(at) {
-                    moves.held(at)
-                } else {
-                    moves.follow(at)
-                }
-            })
-            .collect::<Option<_>>()?;
-        Some(Self { lines, changed })
+    /// Takes the digest of the tasks while `rows`, built from `snap` (in
+    /// file order when `ordered`), are still the rows they stand on: once,
+    /// before the rows are built again. Drops the answer kept for them.
+    pub(crate) fn settle(
+        &mut self,
+        rows: &[Row],
+        snap: &Snapshot,
+        ordered: bool,
+    ) {
+        if let Held::Rows(lo, hi) = self.held {
+            let rows = rows.get(lo..=hi).unwrap_or_default();
+            self.held = Held::Sum(sum_rows(snap, rows, ordered));
+        }
+        self.seen.set(None);
     }
+
+    /// The selection after a reading `moves` made, its tasks known by
+    /// `held`; none when the task of an end is gone. An end that moved
+    /// without an id stays where the diff has its line go: the tasks
+    /// between the ends tell, when asked, whether they are still the ones
+    /// selected.
+    fn follow(self, moves: &Moves<'_>, held: Held) -> Option<Self> {
+        let end = |at| {
+            if moves.outside() && moves.went(at) == Went::Unknown {
+                moves.held(at)
+            } else {
+                moves.follow(at)
+            }
+        };
+        let (anchor, cursor) = self.ends;
+        let ends = (end(anchor)?, end(cursor)?);
+        Some(Self {
+            ends,
+            held,
+            seen: Cell::default(),
+            ..self
+        })
+    }
+
+    /// Whether `len` lines whose digests add up to `sum` are the tasks of
+    /// the selection as far as their bytes tell: as many, and with the
+    /// text they had or the person's own writes gave them.
+    fn holds(&self, len: usize, sum: impl FnOnce() -> u64) -> bool {
+        match self.held {
+            // The rows were not built again: they are the ones selected.
+            Held::Rows(..) => true,
+            Held::Sum(held) => len == self.len && sum() == held,
+        }
+    }
+}
+
+/// The sum of the digests of the text of the lines `lines` in `snap`.
+fn sum(snap: &Snapshot, lines: impl Iterator<Item = Place>) -> u64 {
+    let digests = lines.map(|at| text(snap, at).map_or(0, digest));
+    digests.fold(0, u64::wrapping_add)
+}
+
+/// The sum of the digests of the text of `rows` in `snap`. Rows in file
+/// order (`ordered`) from the first's line to the last's in one file are
+/// those lines, every one: they are read from the file in turn.
+fn sum_rows(snap: &Snapshot, rows: &[Row], ordered: bool) -> u64 {
+    let run = rows.first().zip(rows.last()).filter(|(first, last)| {
+        let span = last.nr.get().checked_sub(first.nr.get());
+        let span = span.map(|n| n as usize + 1);
+        ordered && first.source == last.source && span == Some(rows.len())
+    });
+    let lines = run.and_then(|(first, _)| {
+        let from = first.nr.index();
+        snap.file(first.source).lines.get(from..from + rows.len())
+    });
+    lines.map_or_else(
+        || sum(snap, rows.iter().map(Row::place)),
+        |lines| {
+            lines
+                .iter()
+                .map(|l| digest(l.raw()))
+                .fold(0, u64::wrapping_add)
+        },
+    )
+}
+
+/// The digests of the text of a task before and after a change that
+/// rewrote it.
+#[derive(Clone, Copy)]
+struct Rewrite {
+    was: u64,
+    now: u64,
+}
+
+impl Rewrite {
+    fn of(change: &Change) -> Option<Self> {
+        let task = |text: &[u8]| (!blank(text)).then(|| digest(text));
+        let (was, now) = task(&change.before).zip(task(&change.after))?;
+        (was != now).then_some(Self { was, now })
+    }
+
+    /// `sum` with the task counted with its new text.
+    const fn count(self, sum: u64) -> u64 {
+        sum.wrapping_sub(self.was).wrapping_add(self.now)
+    }
+}
+
+/// The lines the person's own write in `moves` rewrote, in their order,
+/// each at its place in the reading before.
+fn rewrites(moves: &Moves<'_>) -> Vec<(Place, Rewrite)> {
+    let files = moves.record.iter().flat_map(|r| &r.files);
+    let mut rewrites: Vec<_> = files
+        .flat_map(|f| f.changes.iter().map(move |c| (f.source, c)))
+        .filter_map(|(source, c)| {
+            let at = Place {
+                source,
+                nr: c.nr_before?,
+            };
+            Some((at, Rewrite::of(c)?))
+        })
+        .collect();
+    rewrites.sort_unstable_by_key(|&(at, _)| at);
+    rewrites
+}
+
+/// The digest of a line's text, which tells lines apart by their bytes:
+/// each sixteen bytes multiplied with what came before into 128 bits,
+/// whose halves are folded together.
+/// The last sixteen bytes are read over the ones before them, a line under
+/// sixteen bytes as its first eight and its last eight, under eight as
+/// its first four and its last four, under four byte by byte.
+#[inline]
+fn digest(text: &[u8]) -> u64 {
+    const K: u64 = 0x243F_6A88_85A3_08D3;
+    let len = text.len() as u64;
+    let mix = |h: u64, bytes: u128| {
+        let (lo, hi) = halves(bytes);
+        let (lo, hi) = halves(u128::from(lo ^ K) * u128::from(hi ^ h));
+        lo ^ hi
+    };
+    let block = |at: usize| {
+        let bytes = text.get(at..).and_then(<[u8]>::first_chunk);
+        bytes.map_or(0, |&bytes| u128::from_le_bytes(bytes))
+    };
+    if text.len() < 16 {
+        let (lo, hi) = match (text.first_chunk(), text.last_chunk()) {
+            (Some(&lo), Some(&hi)) => {
+                (u64::from_le_bytes(lo), u64::from_le_bytes(hi))
+            }
+            _ => match (text.first_chunk(), text.last_chunk()) {
+                (Some(&lo), Some(&hi)) => (
+                    u64::from(u32::from_le_bytes(lo)),
+                    u64::from(u32::from_le_bytes(hi)),
+                ),
+                _ => (text.iter().fold(0, |w, &b| w << 8 | u64::from(b)), 0),
+            },
+        };
+        return mix(len, u128::from(hi) << 64 | u128::from(lo));
+    }
+    let mut h = mix(len, block(0));
+    let mut at = 16;
+    while at + 16 < text.len() {
+        h = mix(h, block(at));
+        at += 16;
+    }
+    mix(h, block(text.len() - 16))
+}
+
+/// The low and the high half of `x`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "each half is taken on purpose"
+)]
+const fn halves(x: u128) -> (u64, u64) {
+    (x as u64, (x >> 64) as u64)
+}
+
+fn blank(text: &[u8]) -> bool {
+    text.trim_ascii().is_empty()
 }
 
 /// The lines of a selection, from the anchor to the cursor, each as the
@@ -77,13 +258,20 @@ impl Model {
         self.visual = Some(at);
     }
 
-    /// `exit_visual`: ends the selection, remembering its lines for `gv`,
-    /// and what a reading took from under it; the cursor stays.
+    /// `exit_visual`: ends the selection, remembering it for `gv`, and
+    /// what a reading took from under it; the cursor stays.
     pub(crate) fn exit_visual(&mut self) {
-        if let Some(lines) = self.selected_lines() {
+        let place = |row| self.rows.get(row).map(Row::place);
+        if let Some((anchor, cursor)) = self.selection_ends()
+            && let Some(ends) = place(anchor).zip(place(cursor))
+        {
+            let (lo, hi) = (anchor.min(cursor), anchor.max(cursor));
             self.last_visual = Some(Last {
-                lines,
-                changed: false,
+                ends,
+                len: hi - lo + 1,
+                held: Held::Rows(lo, hi),
+                seen: Cell::default(),
+                rows: Cell::new((anchor, cursor)),
             });
         }
         if self.visual.take().is_some() {
@@ -105,13 +293,13 @@ impl Model {
     }
 
     /// `gv`: selects again the tasks of the last selection, the cursor
-    /// back on the end it was on; dim (with a reason) when either task is
-    /// no longer shown or none was ever made.
+    /// back on the end it was on; dim, with the reason
+    /// [`Model::last_visual_rows`] gives, when it cannot.
     pub(crate) fn reselect_visual(&mut self) {
         if self.refused(Action::ReselectVisual, 1) {
             return;
         }
-        let Some((anchor, cursor)) = self.last_visual_rows() else {
+        let Ok((anchor, cursor)) = self.last_visual_rows() else {
             return;
         };
         self.visual = self.rows.get(anchor).map(Row::place);
@@ -120,30 +308,51 @@ impl Model {
         self.scroll();
     }
 
-    /// The lines of the selection, when it holds a task on every row.
-    fn selected_lines(&self) -> Option<Vec<Place>> {
-        let Selected(lines) = self.held()?;
-        lines.into_iter().collect()
+    /// The rows of the anchor and the cursor of the last selection, which
+    /// `gv` and a range over the marks take: when its tasks are all shown,
+    /// as one run from end to end with nothing else between. Else why not:
+    /// none was made; one of them is not shown (an end, or a task that
+    /// still stands between the ends in the file); or the list changed.
+    /// Worked out once for the rows shown, for it is asked every frame
+    /// while a range waits on the command line.
+    pub(crate) fn last_visual_rows(&self) -> Reselect {
+        let Some(last) = &self.last_visual else {
+            return Err(Refusal::Says(Notice::NoLastVisual));
+        };
+        let answer = last.seen.get().unwrap_or_else(|| self.reselect(last));
+        last.seen.set(Some(answer));
+        answer
     }
 
-    /// The rows of the lines of the last selection, when every one is still
-    /// shown.
-    pub(crate) fn last_visual_shown(&self) -> Option<Vec<usize>> {
-        let last = self.last_visual.as_ref()?;
-        let row_of = self.row_index();
-        last.lines.iter().map(|&at| row_of(at)).collect()
-    }
-
-    /// The rows of the ends of the last selection, when every one of its
-    /// lines is still shown and they stand as one run, as a selection
-    /// put back after a reading is.
-    pub(crate) fn last_visual_rows(&self) -> Option<(usize, usize)> {
-        run_ends(&self.last_visual_shown()?)
+    fn reselect(&self, last: &Last) -> Reselect {
+        let hidden = Err(Refusal::Says(Notice::VisualNotShown));
+        let (anchor, cursor) = last.ends;
+        let Some((a, c)) = self.end_rows(last) else {
+            return hidden;
+        };
+        let rows = self.rows_between(a.min(c), a.max(c));
+        if last.holds(rows.len(), || sum_rows(&self.snap, rows, self.ordered))
+        {
+            return Ok((a, c));
+        }
+        let (lo, hi) = (anchor.nr.min(cursor.nr), anchor.nr.max(cursor.nr));
+        let lines = (lo.index()..=hi.index())
+            .filter_map(Nr::from_index)
+            .map(|nr| Place { nr, ..anchor })
+            .filter(|&at| !text(&self.snap, at).is_none_or(blank));
+        let short = rows.len() < last.len && anchor.source == cursor.source;
+        if short
+            && last.holds(lines.clone().count(), || sum(&self.snap, lines))
+        {
+            hidden
+        } else {
+            Err(Refusal::Changed)
+        }
     }
 
     /// Follows the places remembered across a reading `moves` made: the
     /// history, the clipboard, the sticky lines, the peek, the pointer, the
-    /// last selection's ends (gone when either line is gone, not merely
+    /// last selection (dropped when the task of an end is gone, not merely
     /// unshown) and the jump list (`jumps.rs`).
     pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
         self.hist.follow(&moves.remap);
@@ -151,12 +360,61 @@ impl Model {
         self.sticky.remap(moves);
         self.remap_peek(moves);
         self.remap_pointer(moves);
-        let new = &self.snap;
-        self.last_visual = self
-            .last_visual
-            .take()
-            .and_then(|last| last.follow(moves, new));
+        if let Some(last) = &mut self.last_visual {
+            last.settle(&self.rows, moves.old, self.ordered);
+        }
+        self.last_visual = self.last_visual.take().and_then(|last| {
+            let held = self.own_rewrites(&last, moves);
+            last.follow(moves, held)
+        });
         self.remap_jumps(moves);
+    }
+
+    /// The rows of the ends of `last`, looked for from the rows they were
+    /// last found on: as quick as they are near.
+    fn end_rows(&self, last: &Last) -> Option<(usize, usize)> {
+        let (anchor, cursor) = last.ends;
+        let (a, c) = last.rows.get();
+        let rows = self.row_near(anchor, a).zip(self.row_near(cursor, c))?;
+        last.rows.set(rows);
+        Some(rows)
+    }
+
+    /// The digest of the last selection after the person's own write in
+    /// `moves`: each line it rewrote that was a row between the ends, the
+    /// rows still those of the reading before, counts with its new text.
+    /// Rows in file order are searched for each line written; one line
+    /// written on the cursor's row is counted there; else the rows are
+    /// walked from end to end.
+    fn own_rewrites(&self, last: &Last, moves: &Moves<'_>) -> Held {
+        let Held::Sum(sum) = last.held else {
+            return last.held;
+        };
+        let rewrites = rewrites(moves);
+        let ends = (!rewrites.is_empty()).then(|| self.end_rows(last));
+        let Some((a, c)) = ends.flatten() else {
+            return last.held;
+        };
+        let rows = self.rows_between(a.min(c), a.max(c));
+        let count = |sum, (_, r): &(Place, Rewrite)| r.count(sum);
+        let sum = if self.ordered {
+            let shown = |(at, _): &&_| {
+                rows.binary_search_by_key(at, Row::place).is_ok()
+            };
+            rewrites.iter().filter(shown).fold(sum, count)
+        } else if let [(at, r)] = &rewrites[..]
+            && self.rows.get(self.cursor).map(Row::place) == Some(*at)
+        {
+            let between = (a.min(c)..=a.max(c)).contains(&self.cursor);
+            if between { r.count(sum) } else { sum }
+        } else {
+            let found = rows.iter().filter_map(|row| {
+                let i = rewrites.binary_search_by_key(&row.place(), |r| r.0);
+                rewrites.get(i.ok()?)
+            });
+            found.fold(sum, count)
+        };
+        Held::Sum(sum)
     }
 
     /// Says that the list changed under what was under way, which ends a
@@ -336,7 +594,7 @@ impl Model {
 /// The anchor and cursor rows of a selection that holds the rows `shown`,
 /// the first and the last in order: none unless they stand as one run, so
 /// that a selection never takes in a row it never held.
-pub(crate) fn run_ends(shown: &[usize]) -> Option<(usize, usize)> {
+fn run_ends(shown: &[usize]) -> Option<(usize, usize)> {
     let (&lo, &hi) = shown.iter().min().zip(shown.iter().max())?;
     (hi - lo + 1 == shown.len()).then(|| {
         if shown.first() > shown.last() {
@@ -346,3 +604,6 @@ pub(crate) fn run_ends(shown: &[usize]) -> Option<(usize, usize)> {
         }
     })
 }
+
+#[cfg(test)]
+mod digest_tests;
