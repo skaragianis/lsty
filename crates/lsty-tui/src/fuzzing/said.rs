@@ -352,8 +352,6 @@ pub(super) enum Of {
     Dependents,
     /// `relinked N`, a note a redo says again.
     Relinked,
-    /// `N now waits for id:X`: a `dep:` followed a renewed id.
-    Followed,
 }
 
 /// What a clause is, past the task it starts with.
@@ -395,6 +393,9 @@ pub(super) enum Kind {
     Echo(Echo),
     /// The tasks a clause lists after the one it starts with.
     Names(Of, Vec<Name>),
+    /// `2, 3 now wait for id:k`: the dependents whose `dep:` followed a
+    /// renewed task to its new id.
+    Followed(Vec<Name>, String),
     /// `4 added: text`, with an id or without.
     Added,
     /// `finished an interrupted move of id:b`, `of 2`, `of done:1`: the
@@ -418,6 +419,8 @@ pub(super) enum Kind {
     /// the id an undo or redo would put back, and the lines its hint names
     /// that hold it.
     NowOn(String, Vec<Name>),
+    /// ` — :id 1 gives it a new id`: the task whose id lsty may not write.
+    Renew(Name),
     /// `sort takes no selected tasks`: a command refused a selection, which
     /// is still on.
     Unselectable,
@@ -463,6 +466,7 @@ impl Kind {
             Self::Told
             | Self::Unkept
             | Self::NowOn(..)
+            | Self::Renew(_)
             | Self::Unselectable
             | Self::Emptied
             | Self::Twins(_)
@@ -490,6 +494,7 @@ impl Kind {
             | Self::Deleted
             | Self::Echo(_)
             | Self::Names(..)
+            | Self::Followed(..)
             | Self::Added
             | Self::Finished(_)
             | Self::Count(..)
@@ -541,6 +546,7 @@ impl Kind {
     pub(super) fn key(&self, undo: bool) -> Self {
         let mut key = self.clone();
         if let Self::Names(_, names)
+        | Self::Followed(names, _)
         | Self::Waits(names, _)
         | Self::Loop(names) = &mut key
         {
@@ -675,6 +681,18 @@ impl Message {
     }
 
     /// The names of the tasks the clauses of a kind give.
+    /// Each dependent a clause says followed a renewed task, with the new
+    /// id.
+    pub(super) fn followed(&self) -> impl Iterator<Item = (&Name, String)> {
+        let followed = self.clauses.iter().filter_map(|c| {
+            let Kind::Followed(names, id) = &c.kind else {
+                return None;
+            };
+            Some((names, id))
+        });
+        followed.flat_map(|(names, id)| names.iter().map(|n| (n, id.clone())))
+    }
+
     pub(super) fn named(&self, of: Of) -> impl Iterator<Item = &Name> {
         self.clauses.iter().flat_map(move |c| match (&c.kind, of) {
             (Kind::Names(o, names), _) if *o == of => names.as_slice(),
@@ -755,8 +773,8 @@ fn read(c: &C, selected: bool, out: &mut Vec<Clause>) {
         | C::Fail(_)
         | C::Logged(_)
         | C::Command(_) => (None, Kind::Told),
-        C::Followed(names, _) => {
-            (None, Kind::Names(Of::Followed, Name::list(names)))
+        C::Followed(names, id) => {
+            (None, Kind::Followed(Name::list(names), id.clone()))
         }
     };
     out.push(Clause::new(name, kind));
@@ -798,7 +816,8 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
             twins.then(screen);
             return None;
         }
-        Screen::Sticky | Screen::RenewId(_) => return None,
+        Screen::RenewId(at) => Kind::Renew(Name::shown(at)),
+        Screen::Sticky => return None,
         Screen::Notice(_)
         | Screen::Busy(_)
         | Screen::Emptied(..)
@@ -857,9 +876,9 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         }
         O::Untagged(t) => tag(word(t), false, false),
         O::HasNo(t) => tag(word(t), false, true),
-        O::IsId(id, kept) => tag(Tagged::Id(id.clone()), true, *kept),
-        O::IsNowId(id, _) => tag(Tagged::Id(id.clone()), true, false),
-        O::AlreadyHasId(id) => tag(Tagged::Id(id.clone()), true, true),
+        O::IsId(id, kept) => tag(Tagged::Id(id.clone(), None), true, *kept),
+        O::IsNowId(id, was) => renewed(id, was),
+        O::AlreadyHasId(id) => tag(Tagged::Id(id.clone(), None), true, true),
         O::Reopened(at, back) => {
             note = back.as_ref().map(Kind::back);
             at.as_ref().map_or(Kind::Reopened, |at| {
@@ -900,6 +919,11 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
 /// it after the key, and had it `already`.
 pub(super) const fn tag(tag: Tagged, has: bool, already: bool) -> Kind {
     Kind::Echo(Echo::Tag { tag, has, already })
+}
+
+/// ` is now id:I (was id:W)`: the line holds `id:I`, which replaced `id:W`.
+fn renewed(id: &str, was: &str) -> Kind {
+    tag(Tagged::Id(id.into(), Some(was.into())), true, false)
 }
 
 /// The word `text` a message names as a tag.

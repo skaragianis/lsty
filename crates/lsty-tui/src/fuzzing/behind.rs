@@ -520,16 +520,35 @@ fn one_run(rows: &[usize]) -> bool {
     lo.zip(hi).is_some_and(|(lo, hi)| hi - lo + 1 == rows.len())
 }
 
-/// Gives the task line `at` picks a second `owner:`, as another writer
-/// would, and reads it: a line no key of the list could write without a
-/// warning. A blank line stays blank: an owner alone there is no task.
-pub(super) fn second_owner(side: &mut Side, at: usize, trail: &[String]) {
+/// The step bytes for an outside edit that gives the line the next byte
+/// picks a tag, each with its tag: a second `owner:`, which a stop names
+/// no more than the first; an `id:` lsty may not write, which a `:dep` on
+/// it refuses, its hint giving the task a new id. No other seed holds
+/// them, so the others keep their keys.
+const TAGS: [(u8, &str); 2] = [(0xBE, "owner:agent3"), (0xC1, "id:old/key")];
+
+/// The tag the step byte `op` puts on a line behind the list, if it is one
+/// of [`TAGS`].
+pub(super) fn tag_of(op: u8) -> Option<&'static str> {
+    TAGS.iter().find(|(b, _)| *b == op).map(|(_, tag)| *tag)
+}
+
+/// Gives the task line `at` picks the tag `tag` (a second `owner:`, an
+/// `id:` lsty may not write), as another writer would, and reads it: a
+/// line no key of the list could write without a warning. A blank line
+/// stays blank: a tag alone there is no task.
+pub(super) fn tag_behind(
+    side: &mut Side,
+    (at, tag): (usize, &str),
+    trail: &[String],
+) {
     outside(side, "todo.txt", |lines| {
         let mut tasks: Vec<_> =
             lines.iter_mut().filter(|l| !l.trim().is_empty()).collect();
         let n = tasks.len().max(1);
         if let Some(line) = tasks.get_mut(at % n) {
-            line.push_str(" owner:agent3");
+            line.push(' ');
+            line.push_str(tag);
         }
     });
     side.reading(None, |m| drop(reload(m)), trail);

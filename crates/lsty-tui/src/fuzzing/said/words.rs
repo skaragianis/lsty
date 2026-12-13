@@ -32,8 +32,9 @@ pub(in crate::fuzzing) fn left_by(c: Command) -> Option<Pass> {
 pub(in crate::fuzzing) enum Tagged {
     /// The due date of this day.
     Due(String),
-    /// The id.
-    Id(String),
+    /// The id, and the one it replaced when the message says so
+    /// (`(was id:X)`).
+    Id(String, Option<String>),
     /// Any other word, as the line holds it.
     Word(Vec<u8>),
 }
@@ -43,7 +44,7 @@ impl Tagged {
     pub(in crate::fuzzing) fn on(&self, line: &Line) -> bool {
         let [key, value] = match self {
             Self::Due(day) => [&b"due"[..], day.as_bytes()],
-            Self::Id(id) => [&b"id"[..], id.as_bytes()],
+            Self::Id(id, _) => [&b"id"[..], id.as_bytes()],
             Self::Word(w) => return line.tokens().any(|t| t.text == *w),
         };
         line.tokens().any(|t| t.is_tag(key) && t.value == value)

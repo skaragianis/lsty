@@ -1,6 +1,6 @@
 //! A refusal of a twin, read against the rows the list shows after the key.
 
-use lsty_core::{config::Hidden, dates::Date, todotxt::Line};
+use lsty_core::{config::Hidden, dates::Date, errs::Id, todotxt::Line};
 
 use super::{
     Files, Message, Press, Rows,
@@ -24,6 +24,12 @@ pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
                     && names.iter().all(|n| holds(n).as_ref() == Some(id)),
                 "{name}"
             );
+        }
+        if let Kind::Renew(n) = &c.kind {
+            // the line it names holds an id lsty may not write: a twin's
+            // hint is the twin's own
+            let id = id_at(files, line_named(n, rows, files, name));
+            assert!(id.is_some_and(|id| Id::new(id).is_none()), "{name}");
         }
         let Kind::Twins(twins) = &c.kind else {
             continue;

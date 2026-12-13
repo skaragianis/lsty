@@ -288,10 +288,11 @@ fn pastes_are_read() {
 
 /// A task given an id (`1 is id:b`) has its first `id:` replaced by it,
 /// or it appended; a line with no creation date may gain its done date,
-/// or else today's, in front. Nothing else of the line changes.
+/// or else today's, in front. Nothing else of the line changes. A
+/// dependent that followed it has the new id once.
 fn ids_are_given_as_put_id_gives_them() {
     let kind = |said| read([of(1, said)]).clauses.swap_remove(0).kind;
-    let (id, day) = (Tagged::Id("b".into()), "2026-10-01".to_owned());
+    let (id, day) = (Tagged::Id("b".into(), None), "2026-10-01".to_owned());
     assert_eq!(kind(O::IsId("b".into(), false)), tag(id, true, false));
     assert_eq!(
         kind(O::Due(day.parse().unwrap())),
@@ -314,8 +315,23 @@ fn ids_are_given_as_put_id_gives_them() {
         ("(B) A id:b", "(A) A", false),
     ];
     for (now, was, want) in given {
-        let same = Same::Id("b".into(), today);
+        let same = Same::Id("b".into(), None, today);
         assert_eq!(same.holds(now.as_bytes(), was.as_bytes()), want, "{now}");
+    }
+    // `1 is now id:b (was id:a)`: the id it replaced is `a`
+    for (was, want) in [("A id:a", true), ("A id:z", false), ("A", false)] {
+        let same = Same::Id("b".into(), Some("a".into()), today);
+        assert_eq!(same.holds(b"A id:b", was.as_bytes()), want, "{was}");
+    }
+    // `3 now waits for id:t001`: only its `dep:` tags differ, the new id
+    // once; a repeat the person typed stays
+    for (now, want) in [
+        ("F dep:x dep:x dep:t001", true),
+        ("F dep:t001 dep:t001", false),
+        ("F dep:t001 +r", false),
+    ] {
+        let same = Same::Followed("t001".into());
+        assert_eq!(same.holds(now.as_bytes(), b"F dep:t"), want, "{now}");
     }
 }
 

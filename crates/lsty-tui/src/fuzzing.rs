@@ -24,7 +24,7 @@ mod same;
 mod twins;
 mod waits;
 
-use behind::{followed, rewrites, rewriting, second_owner};
+use behind::{followed, rewrites, rewriting, tag_behind, tag_of};
 use claims::{
     Claim, Clip, Held, Reopen, back_to, clip_held, echoes_held, heads,
     said_held, said_of_lines, touched,
@@ -213,11 +213,6 @@ const HIDE: u8 = 0xB4;
 /// `started:`, into the field of `a`, then into the prompt of `gt`. No
 /// other seed holds them, so the others keep their keys.
 const STARTS: std::ops::RangeInclusive<u8> = 0xB5..=0xB6;
-
-/// The step byte for an outside edit that gives the line the next byte
-/// picks a second `owner:`, which a stop names no more than the first. No
-/// other seed holds it, so the others keep their keys.
-const OWNS: u8 = 0xBE;
 
 /// The step byte for the clock reaching a minute, whatever has the keys.
 /// It and `DAY` are none of the bytes the other seeds hold.
@@ -679,20 +674,21 @@ impl Side {
         let all = [Of::Dependents, Of::Relinked];
         let all = all.into_iter().flat_map(|of| said.named(of));
         let all = all.map(|n| (at(n), Same::But(b"dep")));
-        let all = all
-            .chain(said.named(Of::Followed).map(|n| (at(n), Same::Followed)));
+        let followed = said.followed();
+        let followed = followed.map(|(n, id)| (at(n), Same::Followed(id)));
+        let all = all.chain(followed);
         // A dependent stopped, named by its place now, loses its claim; a
         // task the key gave an id (`3 is id:t001`) gains it.
         let cut = said.clauses.iter().filter_map(|c| {
             let same = if let Kind::Waits(_, Link::Stopped(h)) = &c.kind {
                 Same::Cut(h.clone())
             } else if let Kind::Echo(Echo::Tag {
-                tag: Tagged::Id(id),
+                tag: Tagged::Id(id, was),
                 has: true,
                 ..
             }) = &c.kind
             {
-                Same::Id(id.clone(), press.today)
+                Same::Id(id.clone(), was.clone(), press.today)
             } else {
                 return None;
             };
@@ -1506,10 +1502,10 @@ fn step(
         trail.push(format!("clipboard {text:?}"));
         side.board.set(text);
         side.clip = Clip::default();
-    } else if op == OWNS {
+    } else if let Some(tag) = tag_of(op) {
         let at = usize::from(bytes.next().unwrap_or(0));
-        trail.push(format!("owner:agent3 behind {at}"));
-        second_owner(side, at, trail);
+        trail.push(format!("{tag} behind {at}"));
+        tag_behind(side, (at, tag), trail);
     } else if !side.list() {
         key_step(side, op, trail);
     } else if colon::is(op) {
