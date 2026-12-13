@@ -10,7 +10,7 @@ use super::{
 use crate::{
     discover::FileState,
     errs::{self, Code, Fixed, Lsty, Nr, Of, Source},
-    list::{self, Params, TaskId},
+    list::{self, FoundId, Params, TaskId},
     lock::{Cancel, Mode, tests::held_lock},
     todotxt::{Id, Priority},
 };
@@ -79,8 +79,8 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         let new = tx.insert(Source::Todo, 0, *b"new id:zz", Path::Action);
         let refused = tx.row_name(new);
         assert_eq!(
-            (refused.place, refused.id.as_ref().map(Id::as_str)),
-            (None, Some("zz"))
+            (refused.place, refused.staged, refused.id),
+            (None, true, None)
         );
         super::id::put_id(
             tx,
@@ -104,7 +104,7 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
             "{n:?}"
         );
         assert_eq!(
-            (n.source, n.id.as_ref().map(Id::as_str)),
+            (n.source, n.id.as_ref().map(FoundId::as_str)),
             (Source::Done, None)
         );
         Ok(())

@@ -84,7 +84,7 @@ pub(super) fn spawn_next(
     let copy = spawn(env, line);
     let next = advanced(&copy, rec, env.clock.today())
         .map_err(|e| e.with_task(origin))?;
-    let raw = drawn_id(tx, env, taken, &next)?;
+    let (raw, _) = drawn_id(tx, env, taken, &next)?;
     let next = Line::parse_shared(&raw);
     let at = match source {
         Source::Done => tx.append(Source::Todo, raw, Path::Action),

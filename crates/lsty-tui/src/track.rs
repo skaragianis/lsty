@@ -335,7 +335,7 @@ fn blank(line: &Line) -> bool {
 
 /// The `id:` of the line at 0-based `index` of the `source` file of `snap`.
 fn id_at(snap: &Snapshot, source: Source, index: usize) -> Option<&[u8]> {
-    snap.id_of(snap.at(source, Nr::from_index(index)?)?)
+    snap.id_text(snap.at(source, Nr::from_index(index)?)?)
 }
 
 /// A line a write was about.

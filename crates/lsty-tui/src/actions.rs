@@ -599,7 +599,7 @@ impl Model {
     pub(crate) fn hint_tail(&self, hint: Hint, places: &Places) -> Msg {
         let scope = self.scope();
         let task = |at: &errs::At| self.snap.at(at.source, at.nr);
-        let renames = |t| self.snap.found_id(t).is_none();
+        let renames = |t| self.snap.found_text(t).is_none();
         let hint = hint.renaming(|at| task(at).is_some_and(renames));
         let said = |msg: &Msg| {
             let mut named = self.placed(std::slice::from_ref(msg), places);

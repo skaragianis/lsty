@@ -522,17 +522,17 @@ fn refind(
         let Some(id) = name.id.as_ref() else {
             return true;
         };
-        let task = match snap.by_id(id.as_str()) {
+        let task = match snap.by_id(id.bytes()) {
             Ok(task) => task,
             Err(e) => {
                 if say {
-                    gone.extend(unfound(snap, id.as_str().as_bytes(), &e));
+                    gone.extend(unfound(snap, id.bytes(), &e));
                 }
                 return false;
             }
         };
         name.typed = task.handle();
-        name.id = snap.found_id(task).and_then(errs::Id::new);
+        name.id = snap.found_id(task);
         name.source = task.source();
         name.place = Some(place(Place {
             source: task.source(),

@@ -3,19 +3,16 @@
 
 use lsty_core::{
     errs::{self, Code, Notice},
-    list::TaskId,
+    list::{FoundId, TaskId},
     ops::{self, Grant},
-    todotxt::{Id, Line},
+    todotxt::Line,
 };
 
 use crate::{insert::Draft, messages, model::Model};
 
-/// The key whose value names a task the text waits for.
-pub(crate) const DEP: &str = "dep:";
-
 impl Draft {
     /// The ids the draft means to give.
-    fn held(&self) -> Vec<Id> {
+    fn held(&self) -> Vec<FoundId> {
         self.comp.grants.iter().map(|g| g.id().clone()).collect()
     }
 
@@ -26,7 +23,7 @@ impl Draft {
         self.comp
             .grants
             .iter()
-            .filter(|g| tags.deps.contains(&g.id().as_str().as_bytes()))
+            .filter(|g| tags.deps.contains(&g.id().bytes()))
             .cloned()
             .collect()
     }
@@ -55,33 +52,29 @@ impl Model {
             return Ok(false);
         };
         let id = ops::fresh_id(&self.snap, &held, self.deps.ids.as_ref())?;
-        draft
-            .field
-            .swap_token(&format!("{DEP}{taken}"), &format!("{DEP}{id}"));
+        let taken = grant.id().dep_word();
         grant.set_id(id);
+        draft.field.swap_token(&taken, &grant.id().dep_word());
         Ok(true)
     }
 
     /// Makes the draft refuse once `task`, which has `id`, is not the line it
     /// waits for. An archived task is not written on: it holds the id or not.
-    pub(crate) fn link_id(&mut self, task: TaskId, id: &str) {
-        let Some(id) = Id::new(id) else { return };
+    pub(crate) fn link_id(&mut self, task: TaskId, id: &FoundId) {
         let grant = Grant::new(&self.snap, task, id.clone())
-            .unwrap_or_else(|| Grant::held(id));
+            .unwrap_or_else(|| Grant::held(id.clone()));
         if let Some(draft) = &mut self.edit {
             draft.comp.grants.push(grant);
         }
     }
 
     /// Makes the draft refuse once no line holds `id`, picked from the popup.
-    pub(crate) fn hold_id(&mut self, id: &str) {
+    pub(crate) fn hold_id(&mut self, id: &FoundId) {
         let Some(draft) = &mut self.edit else { return };
-        draft
-            .comp
-            .grants
-            .retain(|g| g.has_line() || g.id().as_str() != id);
-        if let Some(id) = Id::new(id).filter(|i| !draft.held().contains(i)) {
-            draft.comp.grants.push(Grant::held(id));
+        let grants = &mut draft.comp.grants;
+        grants.retain(|g| g.has_line() || g.id() != id);
+        if !grants.iter().any(|g| g.id() == id) {
+            grants.push(Grant::held(id.clone()));
         }
     }
 
@@ -93,11 +86,11 @@ impl Model {
         };
         let id =
             ops::fresh_id(&self.snap, &draft.held(), self.deps.ids.as_ref())?;
-        let word = format!("{DEP}{id}");
         let grant = Grant::new(&self.snap, task, id).ok_or_else(|| {
             let gone = messages::notice(Notice::Gone);
             errs::Error::new(Code::NoTask, gone)
         })?;
+        let word = grant.id().dep_word();
         draft.comp.grants.push(grant);
         Ok(word)
     }

@@ -438,9 +438,9 @@ fn filter_like_cursor(m: &Model) -> Answer {
 /// A dependent of an archived task needs an id that finds it.
 fn insert_dependent(m: &Model) -> Answer {
     let no_id = m.cursor_task().filter(|task| {
-        task.source() == Source::Done && m.snap.found_id(task).is_none()
+        task.source() == Source::Done && m.snap.found_text(task).is_none()
     });
-    let has_id = no_id.is_some_and(|task| m.snap.id_of(task).is_some());
+    let has_id = no_id.is_some_and(|task| m.snap.id_text(task).is_some());
     lit_if(no_id.is_none(), Refusal::NoId(has_id))
 }
 

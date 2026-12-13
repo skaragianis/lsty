@@ -129,7 +129,7 @@ fn facts(
     let threshold = tags.threshold.map(|t| task.threshold_text(t));
     maybe("t", threshold.as_deref().map(str::as_bytes));
     maybe("rec", rec_text(line, &tags));
-    maybe("id", snap.found_id(task));
+    maybe("id", snap.found_text(task));
     facts.extend(claim_fact(call, task, tags.owner));
     facts.extend(relation_facts(snap, task, numbers));
     facts.extend(link_facts(call.home, task, snap));
@@ -198,7 +198,7 @@ fn blocker_text(
     let mut text = number(numbers, snap, blocker).into_bytes();
     text.push(b' ');
     text.extend_from_slice(&snap.line(blocker).text());
-    if let Some(id) = snap.found_id(blocker) {
+    if let Some(id) = snap.found_text(blocker) {
         text.extend_from_slice(b" (id:");
         text.extend_from_slice(id);
         text.push(b')');

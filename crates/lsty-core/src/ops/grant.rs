@@ -10,9 +10,8 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Field, Nr, Result, Source},
+    errs::{Field, FoundId, Nr, Result, Source},
     list::{Snapshot, TaskId},
-    todotxt::Id,
 };
 
 /// Where a refusal says which `dep:` of the text refused.
@@ -23,7 +22,9 @@ pub const DEAD_DEP: &str = "dep";
 /// line that holds it.
 #[derive(Clone, Debug)]
 pub struct Grant {
-    id: Id,
+    /// An id the popup showed for a task, or one drawn for a task that has
+    /// none: it is written only where no other line has it (`grant_id`).
+    id: FoundId,
     /// None once the line is not the one that was picked.
     nr: Option<Nr>,
     /// Any line that holds the id will do.
@@ -33,7 +34,7 @@ pub struct Grant {
 impl Grant {
     /// A grant of `id` to `task` of the todo file in `snap`. `None` when
     /// the task is not in the todo file.
-    pub fn new(snap: &Snapshot, task: TaskId, id: Id) -> Option<Self> {
+    pub fn new(snap: &Snapshot, task: TaskId, id: FoundId) -> Option<Self> {
         let task = snap.task(task).filter(|i| i.source() == Source::Todo)?;
         Some(Self {
             id,
@@ -43,7 +44,7 @@ impl Grant {
     }
 
     /// A grant that writes nothing and needs a line that holds `id`.
-    pub const fn held(id: Id) -> Self {
+    pub const fn held(id: FoundId) -> Self {
         Self {
             id,
             nr: None,
@@ -52,12 +53,12 @@ impl Grant {
     }
 
     /// The id the task is given.
-    pub const fn id(&self) -> &Id {
+    pub const fn id(&self) -> &FoundId {
         &self.id
     }
 
     /// Gives another id.
-    pub fn set_id(&mut self, id: Id) {
+    pub fn set_id(&mut self, id: FoundId) {
         self.id = id;
     }
 
@@ -106,9 +107,9 @@ fn grant_id(tx: &mut Tx, env: &Env<'_>, g: &Grant) -> Result<()> {
     }
     let nr = g.nr.ok_or_else(list_changed)?;
     let pre = tx.anchor(&Target::todo(i64::from(nr.get())))?;
-    let has = tx.task(pre).and_then(|t| tx.snapshot().id_of(t));
+    let has = tx.task(pre).and_then(|t| tx.snapshot().id_text(t));
     if has == Some(id.as_bytes()) {
         return Ok(());
     }
-    give_id(tx, env, pre, &NewId::Drawn(g.id.clone()))
+    give_id(tx, env, pre, &NewId::Drawn(g.id.id().clone()))
 }

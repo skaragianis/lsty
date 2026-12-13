@@ -1,7 +1,7 @@
 //! A message as data: its clauses and the tasks they name.
 
 use super::{
-    Id, Nr, Source,
+    FoundId, Nr, Source,
     clause::{Clause, Count, Fail, Fixed, Hint, Of, Shown, Words},
     words,
 };
@@ -39,9 +39,12 @@ pub struct Name {
     /// What the command line prints for it: the reference the caller
     /// wrote, or the line as the operation read it.
     pub typed: String,
-    /// The task's `id:`, if it has one that lsty may write: a command takes
-    /// it back.
-    pub id: Option<Id>,
+    /// The task's `id:`, if it has one that finds it: a command takes it
+    /// back.
+    pub id: Option<FoundId>,
+    /// Whether it names a staged row by the id the row is written with,
+    /// which the report makes `id` where it finds the row (`place_names`).
+    pub(crate) staged: bool,
     /// The file the line is in.
     pub source: Source,
     /// The line, if it has one.
@@ -70,22 +73,39 @@ impl Name {
             self.from.map(|(source, place)| (source, to(source, place)));
     }
 
-    /// A name that is not a row of a staged file.
+    /// A name that is not a row of a staged file, by no id: `by_found`
+    /// gives one that finds the task.
     pub(crate) fn new(
         typed: String,
-        id: Option<&[u8]>,
         source: Source,
         place: Option<Place>,
     ) -> Self {
         Self {
             typed,
-            id: id.and_then(Id::new),
+            id: None,
+            staged: false,
             source,
             place,
             row: None,
             from: None,
             role: Role::Plain,
             shown: None,
+        }
+    }
+
+    /// A name of a line a write stages, by the id it is written with,
+    /// which nothing has checked yet to find the line: the report names the
+    /// line by it where it finds the line in the list the write leaves, or
+    /// by the one it was read with in the list read (`place_names`), and a
+    /// refusal by the id it was read with.
+    pub(crate) fn staged(
+        typed: String,
+        source: Source,
+        place: Option<Place>,
+    ) -> Self {
+        Self {
+            staged: true,
+            ..Self::new(typed, source, place)
         }
     }
 

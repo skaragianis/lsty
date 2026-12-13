@@ -17,7 +17,6 @@ use crate::{
     complete::Completion,
     field::{Field, is_sep},
     focus::Keys,
-    grants::DEP,
     line::{Line, LineKind},
     messages::{self, notice},
     model::{Lost, Model},
@@ -241,12 +240,12 @@ impl Model {
             return self.open_new(true);
         };
         let task_id = task.task_id();
-        let id = self.snap.found_id(task).map(errs::lossy);
+        let id = self.snap.found_id(task);
         self.open_new(true);
         let word = match id {
             Some(id) => {
                 self.link_id(task_id, &id);
-                Ok(format!("{DEP}{id}"))
+                Ok(id.dep_word())
             }
             None => self.give_id(task_id),
         };

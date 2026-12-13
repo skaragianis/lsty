@@ -22,7 +22,7 @@ pub use clause::{
     Waits, Way, Why, Words,
 };
 pub(crate) use id::ID_ALPHABET;
-pub use id::Id;
+pub use id::{FoundId, Id};
 pub use quote::{quote, shell_word, shown};
 pub(crate) use said::LineRef;
 pub use said::{Lsty, Msg, Name, Place, render_all};

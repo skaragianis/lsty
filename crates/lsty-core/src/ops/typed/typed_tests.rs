@@ -406,7 +406,7 @@ fn soft(text: &str, old: &str) -> (String, Option<String>) {
 
 /// What `of` says after the name of its task.
 fn said(of: Of) -> String {
-    let name = Name::new(String::new(), None, Source::Todo, None);
+    let name = Name::new(String::new(), Source::Todo, None);
     String::from_utf8(name.of(of).cli()).unwrap()
 }
 

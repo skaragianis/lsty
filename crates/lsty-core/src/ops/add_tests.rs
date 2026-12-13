@@ -5,7 +5,7 @@ use super::{
 use crate::{
     discover::FileState,
     errs::{Code, Error, Field, Lsty, Source},
-    todotxt::Priority,
+    todotxt::{Id, Priority},
 };
 
 /// What a case changes in the setup.
@@ -58,7 +58,7 @@ fn before(nr: i64, texts_: &[&str]) -> AddParams {
 
 fn chosen(id: &str, t: &[&str]) -> AddParams {
     AddParams {
-        id: IdChoice::Chosen(id.to_owned()),
+        id: IdChoice::Chosen(Id::new(id).expect("an id")),
         ..texts(t)
     }
 }
@@ -635,7 +635,7 @@ const REFUSED: &[Refusal] = &[
     refusal!(
         "",
         NONE,
-        chosen("a,b", &["B"]),
+        texts(&["B id:a,b"]),
         Code::InvalidValue,
         "",
         "id"
@@ -667,7 +667,7 @@ const REFUSED: &[Refusal] = &[
     refusal!(
         "A\n",
         NONE,
-        after(Target::todo(9), &["N"]),
+        after(Target::todo(9), &["N id:Bad!"]),
         Code::NoTask,
         "",
         ""
@@ -699,19 +699,11 @@ const REFUSED: &[Refusal] = &[
     refusal!(
         "",
         NONE,
-        chosen("k", &["L1", "L2"]),
-        Code::Usage,
-        "write id:ID in each line",
-        ""
-    ),
-    refusal!(
-        "",
-        NONE,
-        texts(&["X id:a id:b"]),
+        texts(&["X id:Bad! id:b"]),
         Code::WrongState,
         "a task has one id",
         ""
-    ), // two ids
+    ), // two ids, before one that is not an id
     refusal!("", NONE, texts(&["B dep:nope"]), Code::NoTask, "", ""),
     refusal!("", NONE, texts(&["B pri:B"]), Code::WrongState, PRI_HINT_B, ""),
     refusal!("", NONE, texts(&["A id:k1", "B dep:nope"]), Code::NoTask, "", ""),

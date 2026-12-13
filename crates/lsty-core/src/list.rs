@@ -28,7 +28,7 @@ pub(crate) use ids::{
 pub use load::load;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};
 
-pub use crate::sortfield::SortField;
+pub use crate::{errs::FoundId, sortfield::SortField};
 
 #[cfg(test)]
 mod build_tests;

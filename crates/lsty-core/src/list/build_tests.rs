@@ -565,7 +565,7 @@ fn tags_and_line_of_an_task() {
     let task = snap.tasks().first().expect("task");
     let tags = snap.tags(task);
     assert_eq!(tags.due, Some("2026-10-01"));
-    assert_eq!(snap.id_of(task), Some(b"a".as_slice()));
+    assert_eq!(snap.id_text(task), Some(b"a".as_slice()));
 }
 
 #[test]

@@ -3,6 +3,12 @@ env LSTY_OWNER=agent1
 cp todo.txt before
 exit 2 lsty add 'x done' --json --no-config
 stdout '"code":"invalid_value"'
+exit 2 lsty add --id=a,b B --human --json --no-config
+stdout '"code":"invalid_value"'
+stdout 'id a,b is not a valid id'
+exit 2 sh -c 'lsty addm --id=Bad! "$(printf "X\nY")" --human --json --no-config'
+stdout '"code":"usage"'
+stdout 'several tasks can''t share an id'
 cmp todo.txt before
 
 -- todo.txt --

@@ -1,6 +1,6 @@
 env TODO_FILE=$WORK/todo.txt
 cp todo.txt before
-exit 3 lsty add --blocks 9 New --human --json --no-config
+exit 3 lsty add --blocks 9 'New id:Bad!' --human --json --no-config
 stdout '"code":"no_task"'
 exit 3 lsty add --blocks id:nope New --human --json --no-config
 stdout '"code":"no_task"'
@@ -8,7 +8,7 @@ exit 3 lsty add --blocks done:1 New --human --json --no-config
 stdout '"code":"wrong_state"'
 exit 2 lsty add --blocks 1,2 New --human --json --no-config
 stdout '"code":"usage"'
-exit 2 lsty add --blocks 1 New --if-absent --human --json --no-config
+exit 2 lsty add --blocks 1 New --if-absent --id=Bad! --human --json --no-config
 stdout '"code":"usage"'
 exit 2 lsty add --blocks 1 'New id:x1' --id=other --human --json --no-config
 stdout '"code":"usage"'
@@ -21,6 +21,8 @@ stdout '"code":"cycle"'
 stdout '3 → 1 → 3 would be a dependency cycle'
 exit 3 lsty add --blocks 1 'Clash id:aaaa' --human --json --no-config
 stdout '"code":"id_taken"'
+exit 2 lsty add --blocks 1 'Bad id:Bad!' --human --json --no-config
+stdout '"code":"invalid_value"'
 cmp todo.txt before
 
 -- todo.txt --

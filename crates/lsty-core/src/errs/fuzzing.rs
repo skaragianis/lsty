@@ -13,7 +13,7 @@ impl Name {
     pub fn on_screen(shown: Shown) -> Self {
         Self {
             shown: Some(shown),
-            ..Self::new(String::new(), None, Source::Todo, None)
+            ..Self::new(String::new(), Source::Todo, None)
         }
     }
 }

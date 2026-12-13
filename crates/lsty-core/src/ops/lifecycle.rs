@@ -135,7 +135,7 @@ pub(super) fn for_actor(
 /// the `human` or when no id finds it alone. A list of blockers makes one
 /// for each, so it is made in one piece.
 fn id_typed(snap: &Snapshot, task: &Task, human: bool) -> Option<String> {
-    let id = snap.found_id(task).filter(|_| !human)?;
+    let id = snap.found_text(task).filter(|_| !human)?;
     Some(["id:", str::from_utf8(id).ok()?].concat())
 }
 

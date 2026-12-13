@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     errs::{Code, Nr, Result},
-    todotxt::Id,
+    list::FoundId,
 };
 
 fn own(raw: &str) -> PasteLine {
@@ -436,7 +436,7 @@ fn a_dependency_cycle_in_pasted_text_is_warned_about() {
     let Some(name) = out.said()[1].first_name() else {
         panic!("{:?}", out.said());
     };
-    assert_eq!(name.id.as_ref().map(Id::as_str), Some("b"));
+    assert_eq!(name.id.as_ref().map(FoundId::as_str), Some("b"));
 }
 
 #[test]

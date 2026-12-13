@@ -235,7 +235,7 @@ impl<'a> Pasting<'a> {
     /// `raw` with a new id drawn for it.
     fn drawn(&mut self, tx: &Tx, raw: Vec<u8>) -> Result<Vec<u8>> {
         let line = Line::parse(raw);
-        Ok(drawn_id(tx, self.env, &mut self.taken, &line)?.to_vec())
+        Ok(drawn_id(tx, self.env, &mut self.taken, &line)?.0.to_vec())
     }
 
     /// The line of foreign text: joined into one line, with the priority

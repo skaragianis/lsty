@@ -116,7 +116,7 @@ impl Tx {
     /// Whether `cur` changes the id of `task`, which only a twin may.
     fn id_fixed(&self, task: &Task, cur: &Line) -> bool {
         self.snap
-            .id_of(task)
+            .id_text(task)
             .is_some_and(|id| cur.tags().id != Some(id))
             && !self.twinned(task)
     }

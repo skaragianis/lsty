@@ -15,13 +15,10 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Clause, Msg, Name, Of, Source, lossy},
-    list::{State, Task, TaskId},
-    todotxt::{Id, Line, Stamp, TokenView, anchored, is_gap},
+    errs::{Clause, Msg, Name, Of, Source},
+    list::{FoundId, State, Task, TaskId},
+    todotxt::{Line, Stamp, TokenView, anchored, is_gap},
 };
-
-/// What every line with a `dep:` tag contains.
-const DEP: &[u8] = b"dep:";
 
 impl Tx {
     /// Says a message about an id the operation may remove. When the
@@ -34,10 +31,17 @@ impl Tx {
     /// Says `message` about the id `now` put in place of `was` on the
     /// line a `dep:` on `was` found when read. Each such `dep:` follows
     /// that line to `now`, and the message tells which.
-    pub(super) fn say_renamed(&mut self, was: &[u8], now: &Id, message: Msg) {
+    ///
+    /// `was` is the id as the line carried it, whatever it finds: a `dep:`
+    /// on it is followed, not checked; `now` is the id it finds.
+    pub(super) fn say_renamed(
+        &mut self,
+        was: &[u8],
+        now: FoundId,
+        message: Msg,
+    ) {
         self.lost.push((self.messages.len(), was.to_vec()));
-        self.renamed
-            .insert(was.to_vec(), now.as_str().as_bytes().to_vec());
+        self.renamed.insert(was.to_vec(), now);
         self.say(message);
     }
 
@@ -61,7 +65,7 @@ impl Tx {
             .into_iter()
             .flat_map(|source| self.file(source).rows().iter())
             .filter(|row| row.changed())
-            .filter_map(|row| self.id_bytes(row.was()?))
+            .filter_map(|row| self.id_text(row.was()?))
             .collect()
     }
 
@@ -132,7 +136,7 @@ impl Tx {
     fn touched(&self, id: &[u8], names: Vec<Name>) -> Vec<Clause> {
         match self.renamed.get(id) {
             None => vec![Clause::Unblocked(names)],
-            Some(now) => followed(names, &lossy(now)),
+            Some(now) => followed(names, now.as_str()),
         }
     }
 
@@ -300,14 +304,14 @@ impl Tx {
             let Some(now) = self.renamed.get(tok.value) else {
                 continue;
             };
-            let named = deps.iter().any(|(_, t)| t.value == now.as_slice());
+            let named = deps.iter().any(|(_, t)| t.value == now.bytes());
             let before = deps.get(..k).unwrap_or_default();
             let to = |(_, t): &(_, TokenView<'_>)| self.renamed.get(t.value);
             let twice = named || before.iter().any(|d| to(d) == Some(now));
             next = if twice && let Ok(dropped) = next.remove_token(*i) {
                 dropped
             } else {
-                next.replace_token(*i, &[DEP, now].concat())?
+                next.replace_token(*i, now.dep_word().as_bytes())?
             };
         }
         Some(next)

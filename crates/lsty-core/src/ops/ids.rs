@@ -5,7 +5,7 @@
 use std::{collections::HashSet, io};
 
 use crate::{
-    errs::{Code, Error, Refusal, Result, Sys},
+    errs::{Code, Error, FoundId, Refusal, Result, Sys},
     list::Snapshot,
     todotxt::{ID_ALPHABET, Id},
 };
@@ -138,11 +138,11 @@ fn unusable() -> Error {
 /// `io` when the source fails or gives an id lsty may not write.
 pub fn fresh_id(
     snap: &Snapshot,
-    held: &[Id],
+    held: &[FoundId],
     src: &dyn IdSource,
-) -> Result<Id> {
-    let taken = held.iter().map(|id| id.as_str().as_bytes().to_vec());
-    Taken::new(taken).draw(snap, src)
+) -> Result<FoundId> {
+    let taken = held.iter().map(|id| id.bytes().to_vec());
+    Taken::new(taken).draw(snap, src).map(FoundId::new)
 }
 
 #[cfg(test)]

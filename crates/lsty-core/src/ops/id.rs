@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     errs::{Code, Error, Msg, Name, Of, Refusal, Result, Source, lossy},
-    list::{Task, TaskId},
+    list::{FoundId, Task, TaskId},
     todotxt::{Id, Line, Stamp, anchored},
 };
 
@@ -79,7 +79,7 @@ fn give_id(
 ) -> Result<()> {
     // An archived task is closed: its id is checked, or a twin's changed,
     // but one it lacks would be written into it.
-    let Some(have) = tx.id_bytes(task) else {
+    let Some(have) = tx.id_text(task) else {
         let found = tx.task(task).ok_or_else(gone)?;
         if found.source() == Source::Done {
             return Err(tx.closed(found));
@@ -130,7 +130,7 @@ fn replace_id(
     }
     followers_first(tx, task)?;
     let said = renew_id(tx, task, have, id)?;
-    tx.say_renamed(have, id.id(), said);
+    tx.say_renamed(have, id.found(), said);
     Ok(())
 }
 
@@ -164,6 +164,7 @@ fn renew_id(tx: &mut Tx, task: TaskId, was: &[u8], id: &NewId) -> Result<Msg> {
     tx.set(task, new.raw(), Path::Action);
     let line = Name {
         id: None,
+        staged: false,
         ..tx.name(task)
     };
     Ok(line.of(Of::IsNowId(id.id().to_string(), lossy(was))))
@@ -181,6 +182,12 @@ impl NewId {
     pub(super) const fn id(&self) -> &Id {
         let (Self::Chosen(id) | Self::Drawn(id)) = self;
         id
+    }
+
+    /// The id as one that finds its line: it is chosen or drawn where no
+    /// line has it.
+    pub(super) fn found(&self) -> FoundId {
+        FoundId::new(self.id().clone())
     }
 }
 
@@ -220,8 +227,8 @@ pub(super) fn put_id(
     id: &NewId,
 ) -> Result<()> {
     let found = tx.task(task).ok_or_else(gone)?;
-    if tx.snapshot().found_id(found).is_none()
-        && let Some(have) = tx.id_bytes(task)
+    if tx.snapshot().found_text(found).is_none()
+        && let Some(have) = tx.id_text(task)
     {
         return replace_id(tx, task, &have, id);
     }

@@ -29,9 +29,9 @@ fn given_back<'a>(
     read: &'a Task,
     (source, c): (Source, &Change),
 ) -> Option<&'a [u8]> {
-    let id = read.shares_id().then(|| before.id_of(read)).flatten()?;
+    let id = read.shares_id().then(|| before.id_text(read)).flatten()?;
     let now = c.nr_after.and_then(|n| after.at(source, n));
-    (now.and_then(|t| after.id_of(t)) != Some(id)).then_some(id)
+    (now.and_then(|t| after.id_text(t)) != Some(id)).then_some(id)
 }
 
 /// One written file: all its lines before and after, the bytes written

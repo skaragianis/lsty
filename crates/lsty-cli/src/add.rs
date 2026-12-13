@@ -62,28 +62,29 @@ fn add_params(call: &Call<'_>, texts: Vec<String>) -> Result<AddParams> {
         place,
         pri: None,
         date: call.toggle(Opt::Date, Opt::NoDate),
-        id: id_choice(call),
+        id: IdChoice::Implied,
         if_absent: call.has(Opt::IfAbsent),
         grants: Vec::new(),
         blocks,
     };
     // `add`'s own refusals (no text, a bad id) come before a bad priority.
     params.check()?;
+    let id = id_choice(call, params.texts.len())?;
     let pri = call
         .option(Opt::Pri)
         .filter(|p| !p.is_empty())
         .map(ops::parse_letter)
         .transpose()?;
-    Ok(AddParams { pri, ..params })
+    Ok(AddParams { pri, id, ..params })
 }
 
-fn id_choice(call: &Call<'_>) -> IdChoice {
-    match call.option(Opt::Id) {
+fn id_choice(call: &Call<'_>, texts: usize) -> Result<IdChoice> {
+    Ok(match call.option(Opt::Id) {
         None if call.has(Opt::PrintId) => IdChoice::Random,
         None => IdChoice::Implied,
         Some("") => IdChoice::Random,
-        Some(id) => IdChoice::Chosen(id.to_owned()),
-    }
+        Some(id) => IdChoice::chosen(id, texts)?,
+    })
 }
 
 fn placement(call: &Call<'_>) -> Result<Place> {
