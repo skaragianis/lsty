@@ -10,13 +10,13 @@ pub(super) enum Same {
     /// Only its tags of this key differ: `dep` for a dependent unblocked or
     /// relinked.
     But(&'static [u8]),
-    /// Only its `dep:` tags differ, and none is there more often than once
-    /// or than before: a `dep:` followed to a new id that the line named
-    /// already is dropped (no line here starts with one that holds its text
-    /// off a stamp, which stays).
-    Followed,
-    /// It was given this id on this day (see `given_id`).
-    Id(String, Date),
+    /// Only its `dep:` tags differ, and the new id is there once: a `dep:`
+    /// followed to a new id that the line named already is dropped (no line
+    /// here starts with one that holds its text off a stamp, which stays).
+    Followed(String),
+    /// It was given this id, in place of the one it says if it does, on
+    /// this day (see `given_id`).
+    Id(String, Option<String>, Date),
     /// It is its line before without its claim tags, and its clause names
     /// the owner of that line (see `claim_cut`): a dependent stopped.
     Cut(Option<String>),
@@ -29,22 +29,31 @@ impl Same {
                 let but = |l| but_tags(l, |t| t.is_tag(key));
                 but(now) == but(was)
             }
-            Self::Followed => {
-                let count =
-                    |l, v| Line::parse(l).deps().filter(|d| *d == v).count();
-                Self::But(b"dep").holds(now, was)
-                    && Line::parse(now)
-                        .deps()
-                        .all(|v| count(now, v) <= count(was, v).max(1))
+            Self::Followed(id) => {
+                let line = Line::parse(now);
+                let new = line.deps().filter(|d| *d == id.as_bytes()).count();
+                Self::But(b"dep").holds(now, was) && new <= 1
             }
             Self::Cut(holder) => claim_cut(holder.as_deref(), now, was),
-            Self::Id(id, today) => given_id(now, was, id, *today),
+            Self::Id(id, old, today) => {
+                given_id(now, was, id, *today)
+                    && old
+                        .as_ref()
+                        .is_none_or(|old| first_id(was).as_ref() == Some(old))
+            }
         }
     }
 }
 
 /// A line a press says it wrote, with how it may differ.
 pub(super) type Written = ((usize, usize), Same);
+
+/// The value of the first `id:` tag of `line`, if it has one.
+fn first_id(line: &[u8]) -> Option<String> {
+    let line = Line::parse(line);
+    let id = line.tokens().find(|t| t.is_tag(b"id"))?;
+    Some(String::from_utf8_lossy(id.value).into_owned())
+}
 
 /// Whether `now` is `was` given the id `id` on `today`: its first `id:`
 /// tag replaced by one of `id`, or that appended when it has none. A line
