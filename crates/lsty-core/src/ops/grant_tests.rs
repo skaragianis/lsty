@@ -3,7 +3,7 @@ use super::{
     test_util::{Dir, folder, snapshot},
 };
 use crate::{
-    errs::{Code, Lsty, Nr, Source},
+    errs::{Code, FoundId, Lsty, Nr, Source},
     todotxt::Id,
 };
 
@@ -11,7 +11,8 @@ use crate::{
 fn grant(dir: &Dir, read: &str, nr: u32, id: &str) -> Grant {
     let snap = snapshot(dir, read.as_bytes(), b"");
     let task = snap.at(Source::Todo, Nr::new(nr).unwrap()).unwrap();
-    Grant::new(&snap, task.task_id(), Id::new(id).unwrap()).unwrap()
+    let id = FoundId::new(Id::new(id).unwrap());
+    Grant::new(&snap, task.task_id(), id).unwrap()
 }
 
 const READ: &str = "Call client\nWrite docs +spec01\n";

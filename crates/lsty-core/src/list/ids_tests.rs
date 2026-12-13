@@ -153,7 +153,7 @@ fn by_id_and_warnings() {
         }
         // The id lsty names a task by is one lsty may write that finds it.
         for task in snap.tasks() {
-            let finds = snap.id_of(task).is_some_and(|id| {
+            let finds = snap.id_text(task).is_some_and(|id| {
                 Id::is_valid(id)
                     && snap.by_id(id).ok().map(Task::task_id)
                         == Some(task.task_id())

@@ -10,12 +10,12 @@ use std::{
 
 use jiff::Timestamp;
 
-use super::ids::{self, Warned};
+use super::{FoundId, ids::Warned};
 use crate::{
     config::Config,
     dates::{Clock, format_elapsed},
     discover::Found,
-    errs::{LineRef, Name, Nr, Place, Ref, Source, lossy},
+    errs::{LineRef, Name, Nr, Place, Ref, Source},
     todotxt::{File, Line, Tags},
 };
 
@@ -469,19 +469,16 @@ impl Snapshot {
         Ref {
             nr: task.nr,
             source: task.source,
-            id: self.found_id(task).map(lossy),
+            id: self.found_id(task).map(FoundId::text),
         }
     }
 
     /// `task` as a message about the list read names it, for the command
     /// line as `typed`.
     pub fn name(&self, task: &Task, typed: String) -> Name {
-        let mut name = Name::new(
-            typed,
-            self.id_of(task),
-            task.source,
-            Some(Place::Read(task.nr)),
-        );
+        let place = Some(Place::Read(task.nr));
+        let mut name =
+            Name::new(typed, task.source, place).by_found(self.found_id(task));
         name.row = Some(task.line_ref());
         name
     }
@@ -489,21 +486,6 @@ impl Snapshot {
     /// The typed tags of `task`'s line.
     pub(crate) fn tags(&self, task: &Task) -> Tags<'_> {
         self.line(task).tags()
-    }
-
-    /// Whether `id:<id>` names the task on line `nr` of `source`, as
-    /// `by_id` finds it.
-    pub(crate) fn id_finds(&self, id: &[u8], source: Source, nr: Nr) -> bool {
-        self.at(source, nr)
-            .is_some_and(|task| task.found() && self.id_of(task) == Some(id))
-    }
-
-    /// The `id:` of `task`, if it has one.
-    pub fn id_of(&self, task: &Task) -> Option<&[u8]> {
-        self.check(task.key);
-        let id = task.id.clone()?;
-        ids::looked();
-        self.line(task).raw().get(id)
     }
 
     /// The `dep:` ids of `task` that are found in neither file.
@@ -516,7 +498,7 @@ impl Snapshot {
     }
 
     /// Catches an id that belongs to another snapshot.
-    fn check(&self, id: TaskId) {
+    pub(super) fn check(&self, id: TaskId) {
         debug_assert_eq!(id.serial, self.serial, "task of another snapshot");
     }
 
@@ -524,12 +506,5 @@ impl Snapshot {
     #[cfg(test)]
     pub(super) const fn id_for(&self, index: usize) -> TaskId {
         TaskId::new(index, self.serial)
-    }
-
-    pub(super) fn id_at(&self, index: usize) -> &[u8] {
-        self.tasks
-            .get(index)
-            .and_then(|task| self.id_of(task))
-            .unwrap_or_default()
     }
 }

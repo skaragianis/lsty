@@ -17,7 +17,7 @@ use crate::{
     errs::{
         Clause, Count, Fixed, Hint, Msg, Name, Of, Ref, Result, Skip, Source,
     },
-    list::{Snapshot, SortField, State, Task, TaskId},
+    list::{FoundId, Snapshot, SortField, State, Task, TaskId},
     query::{Context, Query},
 };
 
@@ -180,7 +180,7 @@ fn claim(
     let snap = tx.snapshot();
     let mut line = snap.line(task).clone();
     let text = line.text();
-    let fresh = if snap.id_of(task).is_some() {
+    let fresh = if snap.unchecked_id(task).is_some() {
         None
     } else {
         Some(Taken::new(tx.edited_ids()).draw(snap, env.ids)?)
@@ -192,7 +192,7 @@ fn claim(
     let notes = self_notes(snap, task, chosen, &name.clone().typed(&handle));
     if let Some(fresh) = fresh {
         line = with_drawn_id(&line, &fresh, env.clock.today_stamp());
-        let id = Some(fresh.clone());
+        let id = Some(FoundId::new(fresh.clone()));
         let given = Of::IsId(fresh.to_string(), false);
         tx.did(Name { id, ..name.clone() }.of(given));
     }

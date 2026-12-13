@@ -19,8 +19,8 @@ use crate::{
         Of, Place, Ref, Refusal, Result, Source, Words, lossy,
     },
     list::{
-        State, Task, TaskId, ambiguous, expect_arg, finds, looked, no_task,
-        twin_error, twin_of,
+        FoundId, State, Task, TaskId, ambiguous, expect_arg, finds, looked,
+        no_task, twin_error, twin_of,
     },
     todotxt::{Id, Line, Tags, own_id},
 };
@@ -47,7 +47,7 @@ impl Tx {
         let tasks = crowded.filter_map(|id| self.snap.task(id));
         for task in tasks.filter(|task| self.has_left(task)) {
             if let Some(id) =
-                self.snap.id_of(task).filter(|id| seen.insert(*id))
+                self.snap.id_text(task).filter(|id| seen.insert(*id))
             {
                 self.check_not_twinned(task, id)?;
             }
@@ -171,9 +171,15 @@ impl Tx {
         if row.as_read()
             && let Some(id) = row.task
         {
-            return self.id_bytes(id);
+            return self.id_text(id);
         }
         own_id(&row.raw).map(<[u8]>::to_vec)
+    }
+
+    /// The id a name of a row carries: the one the row is written with,
+    /// not checked to find the line (`Name::staged` says who does).
+    pub(super) fn row_written_id(&self, row: &Row) -> Option<Id> {
+        self.row_id(row).and_then(Id::new)
     }
 
     /// The other lines that will be written with the id of `task` that
@@ -181,7 +187,7 @@ impl Tx {
     /// an id. A line that changed its id earlier in the write counts with
     /// its new one.
     fn twins(&self, task: &Task) -> Vec<LineRef> {
-        let Some(id) = self.snap.id_of(task) else {
+        let Some(id) = self.snap.id_text(task) else {
             return Vec::new();
         };
         let mut twins = self.holders(id, &self.held_ids());
@@ -193,7 +199,7 @@ impl Tx {
     /// lsty may write that does not find `task`, so `lsty id` may give the
     /// line a new one.
     pub(super) fn twinned(&self, task: &Task) -> bool {
-        let id = self.snap.id_of(task).filter(|id| Id::is_valid(id));
+        let id = self.snap.id_text(task).filter(|id| Id::is_valid(id));
         id.is_some_and(|id| {
             let held = self.holders(id, &self.held_ids());
             !finds(task.line_ref(), &held, source)
@@ -269,7 +275,7 @@ impl Tx {
         Some(Ref {
             nr: self.row_nr(at)?,
             source: at.source,
-            id: read.and_then(|t| self.snap.found_id(t)).map(lossy),
+            id: read.and_then(|t| self.snap.found_id(t)).map(FoundId::text),
         })
     }
 
@@ -281,14 +287,9 @@ impl Tx {
         let typed = row
             .and_then(|r| r.handle.clone())
             .or_else(|| Some(at.source.numbered(self.row_nr(at)?)));
-        let id = row.and_then(|r| self.row_id(r));
         let place = row.and_then(|r| r.nr).map(Place::Read);
-        let mut name = Name::new(
-            typed.unwrap_or_default(),
-            id.as_deref(),
-            at.source,
-            place,
-        );
+        let mut name =
+            Name::staged(typed.unwrap_or_default(), at.source, place);
         name.row = Some(at);
         name
     }
@@ -300,15 +301,15 @@ impl Tx {
     pub(super) fn as_read(&self, name: &mut Name) {
         let row = name.row.and_then(|at| self.row_at(at));
         let read = row.and_then(Row::was).and_then(|t| self.snap.task(t));
-        if let (Some(task), Some(_)) = (read, &name.id) {
-            name.id = self.snap.found_id(task).and_then(Id::new);
+        if let (Some(task), true) = (read, name.id.is_some() || name.staged) {
+            name.id = self.snap.found_id(task);
         }
     }
 
     /// The line of `at` named without its id, for a message about the id.
     fn line_name(&self, at: LineRef) -> Name {
         Name {
-            id: None,
+            staged: false,
             ..self.row_name(at)
         }
     }
@@ -341,13 +342,13 @@ impl Tx {
     /// as `ambiguous` when `pre` is twinned, naming its twins, and as
     /// `invalid_value` when lsty may not write it; the hint gives `pre` a
     /// new id, which `lsty id` then allows.
-    pub(super) fn link_id(&self, pre: TaskId) -> Result<Option<Vec<u8>>> {
+    pub(super) fn link_id(&self, pre: TaskId) -> Result<Option<FoundId>> {
         let task = self.snap.task(pre).ok_or_else(gone)?;
         let Some(id) = self.named_id(pre)? else {
             return Ok(None);
         };
         if let Some(found) = self.snap.found_id(task) {
-            return Ok(Some(found.to_vec()));
+            return Ok(Some(found));
         }
         let name = self.snap.name(task, task.handle());
         let hint = Hint::RenewId(name, expect_arg(&self.snap, task));
@@ -362,7 +363,7 @@ impl Tx {
     /// `pre` is twinned: a `dep:` on it names another line.
     pub(super) fn named_id(&self, pre: TaskId) -> Result<Option<&[u8]>> {
         let task = self.snap.task(pre).ok_or_else(gone)?;
-        let Some(id) = self.snap.id_of(task) else {
+        let Some(id) = self.snap.id_text(task) else {
             return Ok(None);
         };
         let twins = self.twins(task);

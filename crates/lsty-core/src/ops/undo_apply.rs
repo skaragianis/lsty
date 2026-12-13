@@ -175,7 +175,7 @@ impl Tx {
             .edited_rows()
             .filter_map(|(_, row)| {
                 let had = row.task.and_then(|t| self.snap.task(t));
-                let had = had.and_then(|t| self.snap.id_of(t));
+                let had = had.and_then(|t| self.snap.id_text(t));
                 own_id(&row.raw).filter(|&id| had != Some(id))
             })
             .filter(|id| self.snap.tasks_with_id(id).next().is_some())

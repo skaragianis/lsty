@@ -6,11 +6,19 @@ use std::path::Path;
 use super::snapshot::{Snapshot, Task, Twins};
 use crate::{
     errs::{
-        Clause, Code, Error, Field, Hint, Id, Msg, Nr, Ref, Result, Shown,
-        Source, lossy, squash_bytes,
+        Clause, Code, Error, Field, FoundId, Hint, Id, Msg, Name, Nr, Ref,
+        Result, Shown, Source, lossy, squash_bytes,
     },
     fsio,
 };
+
+impl Name {
+    /// The name by `id`, one that finds its task.
+    pub(crate) fn by_found(mut self, id: Option<FoundId>) -> Self {
+        self.id = id;
+        self
+    }
+}
 
 /// An id several lines carry, which a warning is about: the first task
 /// that carries it, whose `id:` it is, and how many lines of each file do.
@@ -219,9 +227,39 @@ impl Snapshot {
 
     /// The `id:` of `task` when typing it finds that very task: lsty may
     /// write it, and no other line shares it (see `finds`).
-    pub fn found_id(&self, task: &Task) -> Option<&[u8]> {
+    pub fn found_id(&self, task: &Task) -> Option<FoundId> {
+        self.found_text(task).and_then(Id::new).map(FoundId::new)
+    }
+
+    /// The text of `found_id`, without making one: to show or test.
+    pub fn found_text(&self, task: &Task) -> Option<&[u8]> {
         self.id_of(task)
-            .filter(|id| task.found() && Id::is_valid(id))
+            .filter(|&id| task.found() && Id::is_valid(id))
+    }
+
+    /// The text of the `id:` on the line of `task`, to show or compare: not
+    /// a task's id, which `found_id` is.
+    pub fn id_text(&self, task: &Task) -> Option<&[u8]> {
+        self.id_of(task)
+    }
+
+    /// The id of `task`, not checked to find it, at a site that is yet to
+    /// give such a task a new one: a search for this lists them.
+    pub(crate) fn unchecked_id(&self, task: &Task) -> Option<&[u8]> {
+        self.id_of(task)
+    }
+
+    /// The `id:` of `task`, if it has one.
+    fn id_of(&self, task: &Task) -> Option<&[u8]> {
+        self.check(task.key);
+        let id = task.id.clone()?;
+        looked();
+        self.line(task).raw().get(id)
+    }
+
+    fn id_at(&self, index: usize) -> &[u8] {
+        let task = self.tasks.get(index);
+        task.and_then(|task| self.id_of(task)).unwrap_or_default()
     }
 
     /// The first task that carries `id`, the todo file's first.
@@ -230,12 +268,9 @@ impl Snapshot {
     }
 
     /// Whether typing `id` finds the line `at`: `None` when no line holds
-    /// `id`, `false` for an id lsty may not write.
-    fn finds(&self, id: &[u8], at: Option<(Source, Nr)>) -> Option<bool> {
-        if !Id::is_valid(id) {
-            return Some(false);
-        }
-        let first = self.first_with(id)?;
+    /// `id`.
+    fn finds(&self, id: &FoundId, at: Option<(Source, Nr)>) -> Option<bool> {
+        let first = self.first_with(id.bytes())?;
         Some(first.found() && Some((first.source(), first.nr())) == at)
     }
 
@@ -251,23 +286,30 @@ impl Snapshot {
         }
     }
 
-    /// How a message names the task at `nr` of `source` no row shows: by its
-    /// `id:`, one lsty may write, when `by_id` finds this very task, or none
-    /// (a removed task),
-    /// else by its line, `line 3` for a todo line and `done:3` for the done
-    /// file's; none without a line.
+    /// How a message names the task at `nr` of `source` no row shows: by the
+    /// id that found it, when `by_id` finds this very task here too, or none
+    /// (a removed task), else by its line, `line 3` for a todo line and
+    /// `done:3` for the done file's; none without a line.
     pub fn unplaced(
         &self,
         source: Source,
         nr: Option<Nr>,
-        id: Option<&Id>,
+        id: Option<&FoundId>,
     ) -> Option<Shown> {
         let at = nr.map(|n| (source, n));
-        let named = id.filter(|id| {
-            self.finds(id.as_str().as_bytes(), at) != Some(false)
-        });
+        let named = id.filter(|id| self.finds(id, at) != Some(false));
         let line = nr.map(|nr| Shown::unrowed(source, nr));
         named.map(|id| Shown::Id(id.to_string())).or(line)
+    }
+
+    /// How a message names `task` of this list, no row showing it: as
+    /// `unplaced` does, without asking again whether the id finds it, which
+    /// `found_id` has answered for this very list.
+    pub fn unrowed(&self, task: &Task) -> Shown {
+        self.found_id(task).map_or_else(
+            || Shown::unrowed(task.source(), task.nr()),
+            |id| Shown::Id(id.to_string()),
+        )
     }
 
     /// The `ambiguous` error for `id`, naming its lines in `source`.

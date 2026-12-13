@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     errs::{Of, Result, Source, Waits},
-    list::{Snapshot, Task, TaskId, Walk},
+    list::{FoundId, Snapshot, Task, TaskId, Walk},
     todotxt::{Id, Line, anchored},
 };
 
@@ -37,7 +37,7 @@ pub fn dep(
     run(env, "dep", false, |tx| {
         let pres = prerequisites(tx, prereqs)?;
         no_loop(tx, waiting, &pres, env.actor.is_human())?;
-        let mut ids: Option<Vec<Vec<u8>>> = None;
+        let mut ids = None;
         tx.each_edit(waiting, &env.actor, |tx, task| {
             if ids.is_none() {
                 ids = Some(prerequisite_ids(tx, env, &pres, chosen.as_ref())?);
@@ -274,7 +274,7 @@ fn prerequisite_ids(
     env: &Env<'_>,
     pres: &[TaskId],
     chosen: Option<&Id>,
-) -> Result<Vec<Vec<u8>>> {
+) -> Result<Vec<FoundId>> {
     let mut taken = Taken::new(tx.edited_ids());
     pres.iter()
         .map(|&pre| prerequisite_id(tx, env, pre, chosen, &mut taken))
@@ -288,18 +288,20 @@ fn prerequisite_id(
     pre: TaskId,
     chosen: Option<&Id>,
     taken: &mut Taken,
-) -> Result<Vec<u8>> {
+) -> Result<FoundId> {
     let task = tx.task(pre).ok_or_else(gone)?;
-    if let Some(have) = tx.id_bytes(pre) {
+    if let Some(have) = tx.id_text(pre) {
         keep_id(tx, pre, &have, chosen)?;
-        return Ok(tx.link_id(pre)?.unwrap_or_default());
+    }
+    if let Some(found) = tx.link_id(pre)? {
+        return Ok(found);
     }
     if task.source() == Source::Done {
         return Err(tx.closed(task));
     }
     let id = chosen_or_drawn(tx, env, chosen, taken)?;
     give_id(tx, env, pre, &id)?;
-    Ok(id.id().as_str().as_bytes().to_vec())
+    Ok(id.found())
 }
 
 /// Appends `id:` to a prerequisite, as a metadata edit on it.
@@ -322,7 +324,7 @@ fn add_deps(
     tx: &mut Tx,
     task: TaskId,
     pres: &[TaskId],
-    ids: &[Vec<u8>],
+    ids: &[FoundId],
 ) -> Result<()> {
     let mut line = tx.current(task).ok_or_else(gone)?;
     for (&pre, id) in pres.iter().zip(ids) {
@@ -344,14 +346,14 @@ pub(super) fn wait_for(
     tx: &mut Tx,
     env: &Env<'_>,
     task: TaskId,
-    id: &[u8],
+    id: &FoundId,
 ) -> Result<()> {
     tx.guarded(Guard::edit(&env.actor), task, |tx| {
         let line = tx.current(task).ok_or_else(gone)?;
-        if !line.tags().deps.contains(&id) {
+        if !line.tags().deps.contains(&id.bytes()) {
             // The person named no word of it: a text that then starts like
             // a stamp gets today's creation date in front.
-            let dep = [b"dep:", id].concat();
+            let dep = id.dep_word().into_bytes();
             let line = anchored(&line.parts(), env.clock.today_stamp(), |l| {
                 l.with_token(&dep)
             });
@@ -369,12 +371,13 @@ fn with_dep(
     tx: &mut Tx,
     task: TaskId,
     line: &Line,
-    id: &[u8],
+    id: &FoundId,
 ) -> Result<Option<Line>> {
-    if line.tags().deps.contains(&id) {
+    if line.tags().deps.contains(&id.bytes()) {
         return Ok(None);
     }
-    tx.append_tok(task, line, &[b"dep:", id].concat()).map(Some)
+    tx.append_tok(task, line, id.dep_word().as_bytes())
+        .map(Some)
 }
 
 /// Stops each waiting task waiting for each prerequisite.

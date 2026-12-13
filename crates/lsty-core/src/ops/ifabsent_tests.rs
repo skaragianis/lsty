@@ -52,7 +52,9 @@ fn params(texts: &[&str], id: Id) -> AddParams {
         id: match id {
             Id::Implied => IdChoice::Implied,
             Id::Random => IdChoice::Random,
-            Id::Chosen(c) => IdChoice::Chosen(c.to_owned()),
+            Id::Chosen(c) => {
+                IdChoice::Chosen(crate::todotxt::Id::new(c).expect("an id"))
+            }
         },
         ..AddParams::default()
     }

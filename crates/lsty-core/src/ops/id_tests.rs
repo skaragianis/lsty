@@ -31,7 +31,7 @@ fn id_with(
 fn task_ids(out: &Outcome) -> Vec<String> {
     out.tasks_after()
         .map(|i| {
-            let id = out.after().id_of(i).unwrap_or_default();
+            let id = out.after().id_text(i).unwrap_or_default();
             String::from_utf8_lossy(id).into_owned()
         })
         .collect()

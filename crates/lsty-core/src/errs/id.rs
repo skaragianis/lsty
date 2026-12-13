@@ -48,3 +48,52 @@ impl fmt::Display for Id {
         f.write_str(&self.0)
     }
 }
+
+/// An id that finds its task: lsty may write it and no other line has it
+/// (see `finds`). An id lsty links or names a task by is one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundId(Id);
+
+impl FoundId {
+    /// Only `Snapshot::found_id` makes one, of a line as read or as a
+    /// write leaves it, and a write of an id it stages on a new line or one
+    /// that has none: typed, chosen or drawn where no line has it
+    /// (`NewId::found`, `fresh_id`, `with_id`), which the id rules hold to
+    /// finding the line once written.
+    pub(crate) const fn new(id: Id) -> Self {
+        Self(id)
+    }
+
+    /// The id's bytes.
+    pub fn bytes(&self) -> &[u8] {
+        self.as_str().as_bytes()
+    }
+
+    /// The id as text.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
+    /// The id.
+    pub const fn id(&self) -> &Id {
+        &self.0
+    }
+
+    /// The `dep:` word that makes a line wait for the task this id finds:
+    /// the one place a `dep:` is spelled, so that only an id that finds a
+    /// task can be written as one.
+    pub fn dep_word(&self) -> String {
+        format!("dep:{}", self.0)
+    }
+
+    /// The id as owned text.
+    pub fn text(self) -> String {
+        self.0.to_string()
+    }
+}
+
+impl fmt::Display for FoundId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}

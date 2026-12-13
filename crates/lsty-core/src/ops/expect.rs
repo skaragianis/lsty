@@ -6,7 +6,7 @@ use crate::{
         ById, Clause, Code, Error, Field, Hint, Msg, Refusal, Result, Source,
         lossy, squash_bytes,
     },
-    list::{Snapshot, Task, expect_arg},
+    list::{FoundId, Snapshot, Task, expect_arg},
     query::contains,
 };
 
@@ -28,7 +28,8 @@ pub fn id_hint(
     let tasks: Vec<&Task> = tasks.collect::<Option<_>>()?;
     let found = |task: &Task| {
         let id = snap.found_id(task);
-        id.filter(|_| task.source() == Source::Todo).map(lossy)
+        id.filter(|_| task.source() == Source::Todo)
+            .map(FoundId::text)
     };
     let Some(ids) = tasks.iter().map(|t| found(t)).collect::<Option<Vec<_>>>()
     else {

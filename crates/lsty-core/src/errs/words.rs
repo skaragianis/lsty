@@ -856,7 +856,7 @@ mod tests {
 
     fn n(typed: &str) -> Name {
         let place = Some(Place::Read(Nr::new(4).unwrap()));
-        Name::new(typed.to_owned(), None, Source::Todo, place)
+        Name::new(typed.to_owned(), Source::Todo, place)
     }
 
     fn of(typed: &str, of: Of) -> Msg {
@@ -1272,12 +1272,7 @@ mod tests {
                 of("1", Of::IsNowId("vpa1".into(), "old/key".into()))
                     .with(Clause::Followed(vec![n("2")], "vpa1".into()))
                     .with(Clause::Followed(
-                        vec![Name::new(
-                            "done:1".into(),
-                            None,
-                            Source::Done,
-                            None,
-                        )],
+                        vec![Name::new("done:1".into(), Source::Done, None)],
                         "vpa1".into(),
                     )),
                 "1 is now id:vpa1 (was id:old/key); 2 now waits for id:vpa1; \

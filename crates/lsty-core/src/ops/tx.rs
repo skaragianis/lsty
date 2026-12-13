@@ -26,7 +26,7 @@ use crate::{
         Result, Source, Verb, Words,
     },
     fsio,
-    list::{Snapshot, State, Task, TaskId},
+    list::{FoundId, Snapshot, State, Task, TaskId},
     todotxt::{Line, share},
 };
 
@@ -96,7 +96,7 @@ pub(super) struct Tx {
     pub(super) lost: Vec<(usize, Vec<u8>)>,
     /// The new id of the line each replaced id found: a `dep:` on it
     /// follows.
-    pub(super) renamed: HashMap<Vec<u8>, Vec<u8>>,
+    pub(super) renamed: HashMap<Vec<u8>, FoundId>,
     /// Both lines of each pair: a task and the copy of it in the other
     /// file. Neither can be paired again.
     pub(super) paired: HashSet<TaskId>,
@@ -240,7 +240,7 @@ impl Tx {
     pub(super) fn name(&self, id: TaskId) -> Name {
         match self.line_ref(id) {
             Ok(at) => self.row_name(at),
-            Err(_) => Name::new(self.handle(id), None, Source::Todo, None),
+            Err(_) => Name::new(self.handle(id), Source::Todo, None),
         }
     }
 
@@ -311,7 +311,7 @@ impl Tx {
             let (source, nr) = target.line().unwrap_or((Source::Todo, 0));
             // The line is one of the reading, which `Read` names.
             let place = u32::try_from(nr).ok().and_then(Nr::new);
-            let name = Name::new(handle, None, source, place.map(Place::Read));
+            let name = Name::new(handle, source, place.map(Place::Read));
             return Ok(Picked::Gone(name.of(Of::Fixed(Fixed::AlreadyGone))));
         };
         if !target.accepts(task) {

@@ -264,7 +264,7 @@ impl Row {
         }
         let duration = claim_cell(task, ctx.now);
         let id_cell = snap
-            .id_of(task)
+            .id_text(task)
             .filter(|_| ctx.inline.ids)
             .map_or_default(|id| Cell {
                 text: lossy(id),

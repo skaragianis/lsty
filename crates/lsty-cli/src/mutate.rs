@@ -103,7 +103,7 @@ impl Call<'_> {
             output.notes = std::mem::take(&mut output.lines);
             output.lines = tasks
                 .filter_map(|i| snap.found_id(i))
-                .map(|id| visible_bytes(id).into_owned())
+                .map(|id| visible_bytes(id.bytes()).into_owned())
                 .collect();
         }
         output

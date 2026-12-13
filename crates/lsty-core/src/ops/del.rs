@@ -45,7 +45,7 @@ pub fn del(
             })
             .collect();
         tx.each_guarded(&targets, guard, |tx, id| {
-            let held = tx.id_bytes(id).unwrap_or_default();
+            let held = tx.id_text(id).unwrap_or_default();
             let name = tx.name(id);
             tx.blank(id);
             tx.say_lost(&held, name.of(Of::Fixed(Fixed::Deleted)));

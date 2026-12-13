@@ -10,8 +10,9 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Fixed, Hint, Id, Msg, Name, Nr, Pass, Place, Source},
-    list::{Snapshot, Task, TaskId, expect_arg},
+    errs::{Fixed, Hint, Msg, Name, Nr, Pass, Place, Source},
+    list::{FoundId, Snapshot, Task, TaskId, expect_arg},
+    todotxt::own_id,
 };
 
 /// A task an operation left as it was: which of its primary lines, why, and
@@ -285,27 +286,41 @@ impl Tx {
     /// Gives the names in `messages` the line their row has in the list
     /// the write leaves, from one lookup of the positions of each file; a
     /// row the write removed or blanked keeps the line it was read at. A
-    /// name loses an id that does not find its row there (another line of
-    /// the write carries it too), and is typed by its line if it was by it.
+    /// name has the id its row is written with only where it finds the row
+    /// there, or, for a row the write removed, where it found it in the
+    /// list read (another line of the write may carry it too); a name typed
+    /// as an id that does not is typed by its line.
     fn place_names(&self, messages: &mut [Msg], after: &Snapshot) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
         for name in messages.iter_mut().flat_map(Msg::names_mut) {
             let Some(at @ LineRef { source, index }) = name.row.take() else {
                 continue;
             };
+            let staged = std::mem::take(&mut name.staged);
             let row = self.row_at(at);
             // A name read at a row a move reused is of the task it was, no
             // longer the id the row has: it keeps its read line alone.
-            let reused = row.is_some_and(Row::replaced)
-                && matches!(name.place, Some(Place::Read(_)));
-            if reused {
+            if row.is_some_and(Row::replaced)
+                && matches!(name.place, Some(Place::Read(_)))
+            {
                 name.id = None;
+                continue;
             }
-            let gone = row.is_none_or(|r| r.is_gone() || reused);
             let at = source.pick(&todo, &done).get(index).copied().flatten();
-            if let (false, Some(nr)) = (gone, at.and_then(Nr::from_index)) {
-                name.place = Some(Place::Written(nr));
-                drop_lost_id(name, (source, nr), after);
+            let at = at.and_then(Nr::from_index);
+            match at.filter(|_| row.is_some_and(|r| !r.is_gone())) {
+                Some(nr) => {
+                    name.place = Some(Place::Written(nr));
+                    let written = row.filter(|_| staged);
+                    let written = written.and_then(|r| own_id(&r.raw));
+                    find_id(name, written, (source, nr), after);
+                }
+                None if staged => {
+                    let read = row.and_then(Row::was);
+                    let read = read.and_then(|t| self.snap.task(t));
+                    name.id = read.and_then(|t| self.snap.found_id(t));
+                }
+                None => {}
             }
         }
     }
@@ -411,10 +426,10 @@ fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
     let mut seen = HashSet::new();
     let mut hints = Vec::new();
     for task in sorted(tasks.to_vec()).iter().filter_map(|t| after.task(*t)) {
-        let Some(id) = after.id_of(task) else {
+        let Some(id) = after.id_text(task) else {
             continue;
         };
-        if after.found_id(task).is_some() || !seen.insert(id) {
+        if after.found_text(task).is_some() || !seen.insert(id) {
             continue;
         }
         hints.push(new_id_hint(after, task, id));
@@ -426,8 +441,7 @@ fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
 /// line has, or one that is not valid.
 fn new_id_hint(after: &Snapshot, task: &Task, id: &[u8]) -> Hint {
     let at = task.source().numbered(task.nr());
-    let name =
-        Name::new(at, None, task.source(), Some(Place::Written(task.nr())));
+    let name = Name::new(at, task.source(), Some(Place::Written(task.nr())));
     let expect = expect_arg(after, task);
     if after.with_id(id).len() > 1 {
         Hint::NewId(name, expect)
@@ -436,17 +450,30 @@ fn new_id_hint(after: &Snapshot, task: &Task, id: &[u8]) -> Hint {
     }
 }
 
-/// Takes from `name`, line `nr` of `source`, an id that does not find
-/// that line in the list the write leaves; a name typed as that id is then
-/// typed by its line.
-fn drop_lost_id(
+/// Gives `name`, line `nr` of `source`, the id it has, else the one its
+/// row is `written` with, where that finds the line in the list the write
+/// leaves, else none; a name typed as an id that does not is then typed by
+/// its line.
+fn find_id(
     name: &mut Name,
+    written: Option<&[u8]>,
     (source, nr): (Source, Nr),
     after: &Snapshot,
 ) {
-    let finds = |id: &Id| after.id_finds(id.as_str().as_bytes(), source, nr);
-    let lost = name.id.take_if(|id| !finds(id));
-    if lost.is_some_and(|id| name.typed == format!("id:{id}")) {
+    let task = after.at(source, nr);
+    let found = task.and_then(|t| after.found_text(t));
+    let Some(had) = name.id.as_ref().map(FoundId::bytes).or(written) else {
+        return;
+    };
+    if found == Some(had) {
+        if name.id.is_none() {
+            name.id = task.and_then(|t| after.found_id(t));
+        }
+        return;
+    }
+    let typed = name.typed.strip_prefix("id:");
+    if typed.is_some_and(|t| t.as_bytes() == had) {
         name.typed = name.source.numbered(nr);
     }
+    name.id = None;
 }

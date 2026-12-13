@@ -88,7 +88,7 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
 fn say_left(tx: &mut Tx, left: &[TaskId]) {
     let name = tx.file_of(Source::Todo);
     let ids: BTreeSet<_> =
-        left.iter().filter_map(|&id| tx.id_bytes(id)).collect();
+        left.iter().filter_map(|&id| tx.id_text(id)).collect();
     for id in ids {
         let twins = tx.snap.tasks_with_id(&id);
         let lines = twins.filter(|t| t.source() == Source::Todo).count();
@@ -168,7 +168,7 @@ impl Tx {
         id: TaskId,
         named: Option<&HashSet<TaskId>>,
     ) -> bool {
-        let Some(key) = self.id_bytes(id) else {
+        let Some(key) = self.id_text(id) else {
             return true;
         };
         let twins = self.snap.tasks_with_id(&key);

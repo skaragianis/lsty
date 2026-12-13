@@ -20,10 +20,10 @@ impl Tx {
         fsio::file(source, self.snap.found().path(source))
     }
 
-    /// The id of a task, if it has one.
-    pub(super) fn id_bytes(&self, id: TaskId) -> Option<Vec<u8>> {
+    /// The text of the `id:` on the line of a task (see `Snapshot::id_text`).
+    pub(super) fn id_text(&self, id: TaskId) -> Option<Vec<u8>> {
         let task = self.snap.task(id)?;
-        self.snap.id_of(task).map(<[u8]>::to_vec)
+        self.snap.id_text(task).map(<[u8]>::to_vec)
     }
 
     /// The first line of `source` that is a copy of the task `id` and that
@@ -38,7 +38,7 @@ impl Tx {
     ) -> Option<TaskId> {
         let task = self.snap.task(id)?;
         let mine = self.snap.line(task);
-        let sharing = self.snap.tasks_with_id(self.snap.id_of(task)?);
+        let sharing = self.snap.tasks_with_id(self.snap.id_text(task)?);
         let lines = sharing.len();
         let found = sharing
             .filter(|task| task.source() == source)
@@ -69,7 +69,8 @@ impl Tx {
     /// that task once the batch is written (see `place_names`).
     pub(super) fn say_interrupted(&mut self, line: LineRef) -> Result<()> {
         let mut at = self.written_name(line)?;
-        if let Some(id) = &at.id {
+        let row = self.row_at(line);
+        if let Some(id) = row.and_then(|r| self.row_written_id(r)) {
             at.typed = format!("id:{id}");
         }
         self.note(Clause::FinishedMove(at));
@@ -119,10 +120,8 @@ impl Tx {
     pub(super) fn written_name(&self, line: LineRef) -> Result<Name> {
         let at = self.file(line.source).position(line.index);
         let nr = at.and_then(Nr::from_index).ok_or_else(gone)?;
-        let row = self.row_at(line);
-        let id = row.and_then(|r| self.row_id(r));
         let typed = line.source.numbered(nr);
-        let name = Name::new(typed, id.as_deref(), line.source, None);
+        let name = Name::staged(typed, line.source, None);
         Ok(name.written(nr, line))
     }
 }

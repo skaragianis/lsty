@@ -153,7 +153,7 @@ impl Tx {
             let task = after.task(id)?;
             let read = self.read_as(task);
             let named = |p: TaskId| {
-                let p = after.task(p).and_then(|p| after.id_of(p));
+                let p = after.task(p).and_then(|p| after.id_text(p));
                 p.is_some_and(|n| added.iter().any(|a| a == n))
             };
             let new = |&p: &TaskId| {
@@ -224,7 +224,7 @@ impl Tx {
         if let Some(&index) = row {
             return self.row_name(LineRef { source, index });
         }
-        Name::new(typed, after.id_of(task), source, None)
+        Name::new(typed, source, None).by_found(after.found_id(task))
     }
 }
 

@@ -657,7 +657,15 @@ const DEP_ROWS: &[Case] = &[
         name: "dep on a row whose id is on another line",
         todo: "A id:x\nB id:x\nC\n",
         done: None,
-        steps: &[step(Call::Dep("3", "1", None), X2)],
+        steps: &[
+            step(Call::Dep("3", "1", None), X2),
+            // Before a chosen id that differs, after one that is not an id.
+            step(Call::Dep("3", "1", Some("other")), X2),
+            step(
+                Call::Dep("3", "1", Some("Bad!")),
+                refused(Code::InvalidValue),
+            ),
+        ],
     },
     Case {
         name: "a dep names the todo line, never its done copy",
@@ -1613,7 +1621,7 @@ fn check_read_ids(at: &str, err: &Error, read: &[&str]) {
     for n in msgs.flat_map(names) {
         if let (Source::Todo, Some(Place::Read(nr))) = (n.source, n.place) {
             let had = read_id(read[nr.index()]);
-            let id = n.id.as_ref().map(Id::as_str);
+            let id = n.id.as_ref().map(crate::list::FoundId::as_str);
             assert!(id.is_none() || id == had.as_deref(), "{at} {n:?}");
         }
     }
