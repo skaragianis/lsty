@@ -17,6 +17,7 @@ use tempfile::TempDir;
 mod behind;
 mod claims;
 mod colon;
+mod finished;
 mod pressed;
 mod remembered;
 mod said;
@@ -467,9 +468,10 @@ impl Side {
             moved: &claims::rows_moved(&self.model.hist, (&before.0, &wrote)),
         };
         let now = shown(&self.model);
-        self.name_finished(&mut press.said, &now, &name);
+        finished::name_finished(&mut press, &now);
         let written = self.named(&press, &before.0);
-        let seen = self.finished(&press, &before.0);
+        let had = finished::finished(&press, [&before.0, &wrote]);
+        let seen = [&seen, &had[..]].concat();
         self.told(&press, &now, [&before.0, &wrote]);
         archived_as(&now, &press, &seen);
         let moves = press.moves();
@@ -558,61 +560,6 @@ impl Side {
         }
         let rows = m.rows_of(claims::count(m, Some(action))).iter();
         rows.map(|r| line(r.place())).collect()
-    }
-
-    /// Names each task of a move `said` finished by its id: one named by
-    /// its place is the id of its line `now`.
-    fn name_finished(&self, said: &mut Message, now: &Rows, name: &str) {
-        let files = self.files();
-        for c in &mut said.clauses {
-            let Kind::Finished(n) = &mut c.kind else {
-                continue;
-            };
-            // An id is not followed: its twins are what is counted.
-            if matches!(n, Name::Id(_)) {
-                continue;
-            }
-            let at = line_named(n, now, &files, name);
-            let line = line_at(&files, at).map(Line::parse);
-            if let Some(id) = line.as_ref().and_then(|l| l.tags().id) {
-                *n = Name::Id(String::from_utf8_lossy(id).into_owned());
-            }
-        }
-    }
-
-    /// The lines of the done file that carry the `id:` of the tasks of a
-    /// move finished: the copy an interrupted move left there, which
-    /// finishing it writes over: the key wrote, and after, no more lines
-    /// carry each id than the lines the key acted on (`seen`) did, or than
-    /// carried it before. Gives the lines the key acted on (`seen`) and those.
-    fn finished(
-        &self,
-        press: &Press<'_>,
-        before: &Files,
-    ) -> Vec<(usize, usize)> {
-        let ids = press.said.finished();
-        let done = |files: &Files, id: &str| -> Vec<(usize, usize)> {
-            let lines = files[1].split(|b| *b == b'\n').enumerate();
-            lines
-                .filter(|(_, l)| has_id(l, id))
-                .map(|(at, _)| (1, at))
-                .collect()
-        };
-        let line =
-            |at: &(usize, usize)| line_at(before, *at).unwrap_or_default();
-        let (mut had, after) = (press.seen.to_vec(), self.files());
-        for id in ids {
-            let seen = press.seen;
-            let acted = seen.iter().filter(|at| has_id(line(at), id)).count();
-            let (twins, was) = (done(&after, id), done(before, id));
-            assert!(
-                *before != after && twins.len() <= acted.max(was.len()).max(1),
-                "wrote nothing or left a twin of {id}: {twins:?}: {}",
-                press.name
-            );
-            had.extend(was);
-        }
-        had
     }
 
     /// Where the line `at` (a file and a line) of the files the list shows
