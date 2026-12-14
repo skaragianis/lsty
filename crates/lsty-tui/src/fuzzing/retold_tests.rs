@@ -30,11 +30,12 @@ fn retold() -> Vec<Retold> {
         retold_others(),
         retold_pastes(),
         retold_unkept(),
+        retold_waits(),
     ]
     .concat()
 }
 
-/// [`retold`] of keys that said words a step drops ([`Kind::dropped`]),
+/// [`retold`] of keys that said words a step drops ([`Role::Note`]),
 /// which neither an undo nor a redo says again.
 fn retold_unkept() -> Vec<Retold> {
     let line = of(1, O::Line(b"A x:1 x:2".to_vec()));
@@ -240,10 +241,39 @@ fn retold_archives() -> Vec<Retold> {
     ]
 }
 
+/// [`retold`] of keys that gave or took a `dep:`.
+fn retold_waits() -> Vec<Retold> {
+    let waits = |how| of(2, O::Waits(how, vec![row(1)]));
+    vec![
+        (
+            vec![waits(Waits::NoLonger)],
+            &["B"],
+            again(Way::Redo, [waits(Waits::Now)]),
+            &["B"],
+            ([1, 0], false),
+        ),
+        // The `dep:` given back on an id no line holds: `no task` says it,
+        // which taking it off never does.
+        (
+            vec![waits(Waits::NoLonger)],
+            &["B", "id:x"],
+            undid(&[C::NoTask("id:x".into())]),
+            &[],
+            ([0, 1], true),
+        ),
+        (
+            vec![waits(Waits::Now)],
+            &["B", "id:x"],
+            undid(&[]),
+            &[],
+            ([0, 1], true),
+        ),
+    ]
+}
+
 /// [`retold`] of keys that named their tasks otherwise.
 fn retold_others() -> Vec<Retold> {
     let twins = C::Twins("b".into(), 2, vec![]);
-    let waits = |how| of(2, O::Waits(how, vec![row(1)]));
     vec![
         (
             vec![of(1, O::Prioritized(pri(b'A')))],
@@ -251,13 +281,6 @@ fn retold_others() -> Vec<Retold> {
             undid(&[of(1, O::Prioritized(pri(b'B')))]),
             &["A"],
             ([0, 1], false),
-        ),
-        (
-            vec![waits(Waits::NoLonger)],
-            &["B"],
-            again(Way::Redo, [waits(Waits::Now)]),
-            &["B"],
-            ([1, 0], false),
         ),
         (
             vec![done(1, "A"), archived_to(Some(1))],

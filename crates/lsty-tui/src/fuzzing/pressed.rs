@@ -2,7 +2,10 @@
 
 use lsty_core::{dates::Date, errs::Shown, keys::Action};
 
-use super::{Files, Message, Rows, Spot, claims::Moved};
+use super::{
+    Files, Message, Rows, Spot,
+    claims::{Moved, rows_kept},
+};
 use crate::{history::Way, press::Command};
 
 /// A press and what it said.
@@ -57,10 +60,19 @@ impl Press<'_> {
         }
     }
 
-    /// The line before the key that is `at` after it, followed as the todo
-    /// file moved.
+    /// The line before the key that is `at` after it, followed as its file
+    /// moved: the todo file as `moved` says, the done file as `rows_kept`
+    /// pairs its lines.
     pub(super) fn back(&self, (file, at): Spot) -> Option<Spot> {
-        let was = self.moved.iter().position(|&to| to == Some(at));
+        let kept;
+        let moved = if file == 0 {
+            self.moved
+        } else {
+            let [read, wrote] = self.files.map(|f| [f[file].clone(), vec![]]);
+            kept = rows_kept((&read, &wrote));
+            &kept
+        };
+        let was = moved.iter().position(|&to| to == Some(at));
         was.map(|was| (file, was))
     }
 
