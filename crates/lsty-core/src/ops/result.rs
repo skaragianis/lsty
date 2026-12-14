@@ -106,6 +106,11 @@ impl Outcome {
         &self.messages
     }
 
+    /// Takes what the operation said ([`Outcome::said`]) out of it.
+    pub fn take_said(&mut self) -> Vec<Msg> {
+        std::mem::take(&mut self.messages)
+    }
+
     /// Takes out the tasks the operation left as they were: their messages
     /// and their place in the tasks it read and the tasks it left. Gives
     /// why each was left, in the order the operation met them.

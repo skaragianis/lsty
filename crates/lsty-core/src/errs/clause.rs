@@ -112,6 +112,167 @@ pub enum Clause {
     Command(String),
 }
 
+/// What an undo or a redo does with a message of the step it takes, by the
+/// first clause of the message ([`Msg::role`]). The first message of each
+/// task the write ran on is that task's line, which both say again, of any
+/// role but [`Role::Renewed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// A change to a task: both say it again, as a line, or as a note on
+    /// the line before.
+    Line,
+    /// A note a step does not keep: neither says it again.
+    Note,
+    /// A note on the line before: a redo says it again, an undo does not.
+    Redone,
+    /// A note of what the files hold: each says it only as its own write
+    /// finds it, never again from the step.
+    Renewed,
+}
+
+impl Msg {
+    /// What an undo or a redo does with the message, by its first clause:
+    /// the rest tell more of it. A message with none is a line.
+    #[must_use]
+    pub fn role(&self) -> Role {
+        self.clauses().first().map_or(Role::Line, Clause::role)
+    }
+}
+
+impl Clause {
+    /// What an undo or a redo does with the clause of a step.
+    #[must_use]
+    pub const fn role(&self) -> Role {
+        match self {
+            Self::Of(_, of) => of.role(),
+            // Only `did` says a move: a report, which a step says again as a
+            // line, so no undo or redo holds a move as a note.
+            Self::Moved { .. }
+            | Self::Unblocked(_)
+            | Self::Followed(..)
+            | Self::Count(_) => Role::Line,
+            Self::Archived(..) | Self::FinishedMove(_) | Self::Relinked(_) => {
+                Role::Redone
+            }
+            Self::Looped(_) | Self::IdInBoth(..) | Self::IdOnLinesOf(..) => {
+                Role::Renewed
+            }
+            Self::Cycle(_)
+            | Self::Blocked(..)
+            | Self::Mismatch(..)
+            | Self::Twins(..)
+            | Self::IdTaken(..)
+            | Self::IdLeftIn(..)
+            // Only ever after the clause that says why, whose role is the
+            // message's: a seed holds that one.
+            | Self::Unrestored(_)
+            | Self::DependentChanged(_)
+            | Self::DependentGone(_)
+            | Self::NothingReady(_)
+            | Self::Said(_)
+            | Self::Hint(_)
+            | Self::Tail(_)
+            | Self::Way(..)
+            | Self::Screen(_)
+            | Self::TakesNoTasks(_)
+            | Self::NoTask(_)
+            | Self::Fail(_)
+            | Self::Logged(_)
+            | Self::Command(_) => Role::Note,
+        }
+    }
+}
+
+impl Of {
+    /// What an undo or a redo does with a clause of the task it starts
+    /// with ([`Clause::role`]).
+    const fn role(&self) -> Role {
+        match self {
+            Self::Fixed(fixed) => fixed.role(),
+            Self::Started(_)
+            | Self::StartedBy(..)
+            | Self::Resumed(_)
+            | Self::Done(..)
+            | Self::Due(_)
+            | Self::Waits(Waits::Now | Waits::NoLonger, _)
+            | Self::Line(_)
+            | Self::Untagged(_)
+            | Self::Tagged(_)
+            | Self::Reset(..)
+            | Self::IsId(_, false)
+            | Self::IsNowId(..)
+            | Self::Reopened(..)
+            | Self::Prioritized(_)
+            | Self::Reprioritized(..)
+            | Self::Added(Added::Added | Added::Named, ..) => Role::Line,
+            Self::Stopped(..) | Self::Claim(..) => Role::Redone,
+            Self::StartsOn(_)
+            | Self::Waits(Waits::Already | Waits::DoesNot, _)
+            | Self::WasBlockedBy(_)
+            | Self::BlockedBy(..)
+            | Self::HasNo(_)
+            | Self::HasNoTerm(_)
+            | Self::AlreadyHas(_)
+            | Self::NotDates(_)
+            | Self::NotValid(_)
+            | Self::FirstCounts(_)
+            | Self::IsId(_, true)
+            | Self::AlreadyHasId(_)
+            | Self::AlreadyIn(_)
+            | Self::Pass(..)
+            | Self::HasPriority(_)
+            | Self::Added(Added::Found, ..)
+            | Self::WouldCloseCycle(_)
+            | Self::NextAdded(..) => Role::Note,
+        }
+    }
+}
+
+impl Fixed {
+    /// What an undo or a redo does with these words of a task
+    /// ([`Clause::role`]).
+    const fn role(self) -> Role {
+        match self {
+            Self::Deleted
+            | Self::Stopped
+            | Self::DueCleared
+            | Self::Deprioritized => Role::Line,
+            Self::Unchanged
+            | Self::AlreadyOpen
+            | Self::NoDueDate
+            | Self::NotArchived
+            | Self::WouldBeEmpty
+            | Self::NotStarted
+            | Self::TargetAndAnchor
+            | Self::TwoPriorities
+            | Self::EditedMeanwhile
+            | Self::ClaimByText
+            | Self::StampByText
+            | Self::IdNeverChanged
+            | Self::PriorityByTag
+            | Self::AlreadyGone
+            | Self::IsDone
+            | Self::IsArchived
+            | Self::NoLongerMatches
+            | Self::BadRec
+            | Self::SeriesEnded
+            | Self::RecStays
+            | Self::AlreadyThere
+            | Self::AlreadyAtTop
+            | Self::AlreadyAtEnd
+            | Self::NoPriority
+            | Self::ChangedSince
+            | Self::NothingChanged
+            | Self::NothingToArchive
+            | Self::NoDuplicates
+            | Self::NewTaskWaits
+            | Self::ListChanged
+            | Self::EmptyTask
+            | Self::NoSuchTask => Role::Note,
+        }
+    }
+}
+
 /// A task that blocks another: its name and its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Blocker(pub Name, pub Vec<u8>);
