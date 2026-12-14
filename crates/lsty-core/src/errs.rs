@@ -17,9 +17,9 @@ mod words;
 pub use clause::{
     Accepted, Access, Added, After, Back, Blocker, ById, Clause, Count, Did,
     Fail, Failed, File, Filter, First, Fixed, FoundBy, Hidden, Hint, Invalid,
-    Notice, Of, Op, Operator, Pass, Phrase, Piece, Refusal, Screen, Section,
-    SetIn, Shell, Shown, Skip, Status, Sys, Tasks, Token, Tui, Usage, Verb,
-    Waits, Way, Why, Words,
+    Notice, Of, Op, Operator, Pass, Phrase, Piece, Refusal, Role, Screen,
+    Section, SetIn, Shell, Shown, Skip, Status, Sys, Tasks, Token, Tui, Usage,
+    Verb, Waits, Way, Why, Words,
 };
 pub(crate) use id::ID_ALPHABET;
 pub use id::{FoundId, Id};
