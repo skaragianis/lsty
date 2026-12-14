@@ -7,8 +7,8 @@ use lsty_cli::Places;
 use lsty_core::{
     dates::Clock,
     errs::{
-        self, Clause, Code, Count, Did, Fixed, Msg, Notice, Nr, Of, Screen,
-        Shown, Source, Tasks,
+        self, Clause, Code, Count, Did, Fixed, Msg, Notice, Nr, Of, Role,
+        Screen, Shown, Source, Tasks,
     },
     keys::Action,
     list::{Claim, Snapshot, TaskId},
@@ -270,7 +270,6 @@ impl Model {
     ) -> Vec<Msg> {
         let was = self.accept_read(outcome.read(), &clock);
         let msgs = outcome.said().to_vec();
-        let heads = said_again(&outcome);
         if outcome.no_op() {
             then(self);
             let said = self.put_said(&msgs, &was);
@@ -279,6 +278,7 @@ impl Model {
         }
         let touched = touched(&outcome);
         let record = outcome.take_undo();
+        let kept = record.as_ref().map(|_| said_again(&outcome));
         let snap = outcome.into_after();
         let wrote = record.as_ref().map(|record| Wrote {
             record,
@@ -298,10 +298,9 @@ impl Model {
         self.keep_sticky(&touched);
         // Any write empties redo, one with nothing to undo too.
         self.hist.redo.clear();
-        if let Some(record) = record {
+        if let Some((record, kept)) = record.zip(kept) {
             let pairs = pairs_of(&record, &touched);
-            let said = heard(&msgs, &heads);
-            self.hist.record(record, said, pairs);
+            self.hist.record(record, kept, pairs);
         }
         said
     }
@@ -662,116 +661,32 @@ struct Moved<'a> {
     to: &'a errs::Name,
 }
 
-/// Where each line a step says again begins in what `outcome` said: the
-/// messages of each task the write ran on (the first message, when it did
-/// not run on them one by one), and each change it reported that is no
-/// note, a second change of one task too.
-fn said_again(outcome: &Outcome) -> Vec<usize> {
-    let msgs = outcome.said();
-    let lines = (outcome.reports().iter())
-        .filter(|&&at| msgs.get(at).is_some_and(|m| !is_note(m)));
-    let heads = outcome.heads();
-    let first = if heads.is_empty() { &[0][..] } else { heads };
-    let mut heads: Vec<usize> = first.iter().chain(lines).copied().collect();
-    heads.sort_unstable();
-    heads.dedup();
-    heads
-}
-
-/// What a step says again: each line (`heads`, see [`said_again`]), and
-/// after it where the task went, the ids it gave and the notes that are
-/// its own.
-fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
-    let ends = heads.iter().skip(1).copied().chain([msgs.len()]);
+/// What a step says again of what `outcome` said, by the role of each
+/// message ([`Msg::role`]): each change, and each note on one, which a
+/// redo alone says again unless it is a head (the first message of a task
+/// the write ran on, the first of all when it did not run on them one by
+/// one). No other note: not one of a task the write passed over.
+fn said_again(outcome: &Outcome) -> Vec<Heard> {
+    let heads = outcome
+        .heads()
+        .first()
+        .map_or(&[0][..], |_| outcome.heads());
     let mut said = Vec::new();
-    for (&start, end) in heads.iter().zip(ends) {
-        let [line, notes @ ..] = msgs.get(start..end).unwrap_or_default()
-        else {
-            continue;
+    for (at, msg) in outcome.said().iter().enumerate() {
+        let head = heads.binary_search(&at).is_ok();
+        let (kept, redo_only) = match msg.role() {
+            Role::Line => (true, false),
+            Role::Redone => (true, !head),
+            Role::Note | Role::Renewed => (false, false),
         };
-        said.push(Heard {
-            msg: line.clone(),
-            redo_only: false,
-        });
-        let task = subject(line);
-        // The spawn of the task comes before its claim note.
-        let notes = notes.iter().filter(|m| !next_added(m));
-        let told = |(i, m): &(usize, &Msg)| {
-            (*i == 0 && moved(m).is_some())
-                || repeats(m, task.as_ref())
-                || given_id(m)
-        };
-        said.extend(notes.enumerate().take_while(told).map(|(_, m)| Heard {
-            msg: m.clone(),
-            redo_only: !given_id(m),
-        }));
+        if kept {
+            said.push(Heard {
+                msg: msg.clone(),
+                redo_only,
+            });
+        }
     }
     said
-}
-
-/// The task a message is about, by its row after the write: where a move
-/// went, else the first task it names; none for a message that names no
-/// task (a count, `pasted 1 task`).
-fn subject(line: &Msg) -> Option<errs::Name> {
-    match line.clause() {
-        Some(Clause::Moved {
-            second: Some(second),
-            ..
-        }) => Some(second.clone()),
-        _ => line.first_name(),
-    }
-}
-
-/// Whether a message is a note a reader acts on rather than a change it
-/// reports: where a task went, a finished move, dependents linked again, a
-/// loop, a spawn, a claim, an id given, a stop, a reopen back to a claim.
-fn is_note(msg: &Msg) -> bool {
-    matches!(
-        msg.clause(),
-        Some(
-            Clause::Moved { .. }
-                | Clause::Archived(..)
-                | Clause::FinishedMove(_)
-                | Clause::Relinked(_)
-                | Clause::Looped(_)
-                | Clause::Of(
-                    _,
-                    Of::NextAdded(..)
-                        | Of::Claim(..)
-                        | Of::IsId(_, false)
-                        | Of::Stopped(..)
-                        | Of::Reopened(_, Some(_))
-                )
-        )
-    )
-}
-
-/// Whether a message is a note that a redo says again: a retry finished an
-/// interrupted move, dependents were linked again, a task was stopped, or
-/// the claim of the task `task` of the first message was touched; with no
-/// such task (a count), the claim of any task of the step.
-fn repeats(msg: &Msg, task: Option<&errs::Name>) -> bool {
-    match msg.clause() {
-        Some(
-            Clause::FinishedMove(_)
-            | Clause::Relinked(_)
-            | Clause::Of(_, Of::Stopped(..)),
-        ) => true,
-        Some(Clause::Of(name, Of::Claim(..))) => task
-            .is_none_or(|t| (t.source, t.place) == (name.source, name.place)),
-        _ => false,
-    }
-}
-
-/// Whether a message says the id the write gave a task: a change of that
-/// task, which an undo and a redo say again.
-fn given_id(msg: &Msg) -> bool {
-    matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(_, false))))
-}
-
-/// Whether a message says the next occurrence of a recurring task was added.
-fn next_added(msg: &Msg) -> bool {
-    matches!(msg.clause(), Some(Clause::Of(_, Of::NextAdded(..))))
 }
 
 /// Whether `msg` only says the id of a task no row shows (`in_view`).

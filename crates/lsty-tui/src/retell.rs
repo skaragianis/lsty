@@ -2,6 +2,7 @@
 //! names, where it is in the files after, and each change as they hold it.
 
 use std::{
+    cell::OnceCell,
     collections::{HashMap, VecDeque},
     sync::Arc,
 };
@@ -10,8 +11,8 @@ use lsty_core::{
     errs::{self, Clause, Code, Msg, Nr, Source},
     lineid,
     list::Snapshot,
-    ops::{self, FileRecord, UndoRecord},
-    todotxt::File,
+    ops::{self, Change, FileRecord, UndoRecord},
+    todotxt::{File, Line},
 };
 
 use crate::{
@@ -83,29 +84,92 @@ pub(crate) fn turn(
     });
 }
 
-/// `msg`, with each task a clause of what a task waits for names as the
-/// `dep:` on its id finds it now (see [`Snapshot::by_id`]), in the list
-/// that holds the `dep:`: `left` when the write `undone` gives it back,
-/// else `read`, tracked to its line in `left` as [`turn`] does. Another
-/// writer may have put the id on another line since. A task its id finds
-/// no single task for is left out, and a clause left naming none is said
-/// no more. When the write gives the `dep:` back, what an edit says of
-/// such an id is said in its place (`no task id:b`, or the lines that
-/// share it); when it takes the `dep:` off, the waiting line as it leaves
-/// it, as the undo of an edit says its line (`undid: 3 C`).
+/// The changes of `record` by the line each left, worked out once.
+type Changes<'a> = OnceCell<HashMap<(Source, Nr), &'a Change>>;
+
+/// `msg`, a clause of the step said again by the write `record` (its names
+/// turned to the lists it read and left), with a note of a claim said only
+/// when the write changed what its task's line says of that claim, as the
+/// line after says it ([`ops::claim_after`]).
+pub(crate) fn claim_now<'a>(
+    msg: Msg,
+    (record, changes): (&'a UndoRecord, &Changes<'a>),
+    (read, left): (&Snapshot, &Snapshot),
+) -> Option<Msg> {
+    let Some((name, place)) = msg.claimed() else {
+        return Some(msg);
+    };
+    let [read, left] = [read, left].map(|s| &s.file(name.source).lines);
+    let parsed;
+    let lines = match place {
+        errs::Place::Written(nr) => {
+            let after = left.get(nr.index());
+            let changes = changes.get_or_init(|| {
+                let files = record.files.iter();
+                let each = files
+                    .flat_map(|f| f.changes.iter().map(|c| (f.source, c)));
+                each.filter_map(|(s, c)| Some(((s, c.nr_after?), c)))
+                    .collect()
+            });
+            let before = match changes.get(&(name.source, nr)) {
+                None => after,
+                Some(c) if c.nr_before.is_none() => None,
+                Some(c) => {
+                    parsed = Line::parse(&c.before);
+                    Some(&parsed)
+                }
+            };
+            [before, after]
+        }
+        errs::Place::Read(nr) => [read.get(nr.index()), None],
+    };
+    ops::claim_after(&msg, lines)
+}
+
+/// `msg`, with each task it names by an id that another writer may have
+/// put on another line since (see [`Snapshot::by_id`]) named as that id
+/// finds it now. A move finished names its task in `left` by the id its line
+/// has as read, one lsty may not write too, and is said no more when that
+/// id finds no single task there. A clause of what a task
+/// waits for names each task in the list that holds the `dep:`: `left` when
+/// the write `undone` gives it back, else `read`, tracked to its line in
+/// `left` as [`turn`] does. A task its id finds no single task for is left
+/// out, and a clause left naming none is said no more. When the write gives
+/// the `dep:` back, what an edit says of such an id is said in its place
+/// (`no task id:b`, or the lines that share it); when it takes the `dep:`
+/// off, the waiting line as it leaves it, as the undo of an edit says its
+/// line (`undid: 3 C`).
 pub(crate) fn refound(
     mut msg: Msg,
     (way, undone): (Way, &UndoRecord),
     (read, left): (&Snapshot, &Snapshot),
 ) -> Vec<Msg> {
-    let [Clause::Of(waiter, of)] = msg.clauses_mut().as_mut_slice() else {
-        return vec![msg];
+    let (kept, gone) = match msg.clauses_mut().as_mut_slice() {
+        [Clause::FinishedMove(task, id)] => {
+            let at = |at: Place| errs::Place::Written(at.nr);
+            (refind(task, id, left, at).is_ok(), Vec::new())
+        }
+        [Clause::Of(waiter, of @ errs::Of::Waits(..))] => {
+            relinked((waiter, of), (way, undone), (read, left))
+        }
+        _ => (true, Vec::new()),
     };
+    kept.then_some(msg).into_iter().chain(gone).collect()
+}
+
+/// Whether the clause `of` of what `waiter` waits for is still said (see
+/// [`refound`]), and what is said in place of each id it names that finds
+/// no single task.
+fn relinked(
+    (waiter, of): (&errs::Name, &mut errs::Of),
+    (way, undone): (Way, &UndoRecord),
+    (read, left): (&Snapshot, &Snapshot),
+) -> (bool, Vec<Msg>) {
     let errs::Of::Waits(waits, names) = of else {
-        return vec![msg];
+        return (true, Vec::new());
     };
     let Some(taken) = takes(way, *waits) else {
-        return vec![msg];
+        return (true, Vec::new());
     };
     let snap = if taken { read } else { left };
     let remap = Remap::new(read, left, Some(undone), &[]);
@@ -115,22 +179,20 @@ pub(crate) fn refound(
             errs::Place::Written(now.nr)
         })
     };
-    let gone = refind(names, snap, place, !taken);
+    let gone = refind_all(names, snap, place, !taken);
     if names.is_empty() {
         let Some(line) = line_in(left, waiter).filter(|_| taken) else {
-            return gone;
+            return (false, gone);
         };
         *of = errs::Of::Line(line);
     }
-    let mut told = vec![msg];
-    told.extend(gone);
-    told
+    (true, gone)
 }
 
-/// Names each of `names` as its id finds it in `snap`, at the place
-/// `place` gives, and leaves out one its id finds no single task for, with
-/// what an edit says of that id when `say`.
-fn refind(
+/// Keeps each of `names` that its id finds as one task in `snap`, named as
+/// [`refind`] names it; for each other, what an edit says of its id, when
+/// `say`.
+fn refind_all(
     names: &mut Vec<errs::Name>,
     snap: &Snapshot,
     place: impl Fn(Place) -> errs::Place,
@@ -138,29 +200,38 @@ fn refind(
 ) -> Vec<Msg> {
     let mut gone = Vec::new();
     names.retain_mut(|name| {
-        let Some(id) = name.id.as_ref() else {
+        let Some(id) = name.id.clone() else {
             return true;
         };
-        let task = match snap.by_id(id.bytes()) {
-            Ok(task) => task,
-            Err(e) => {
-                if say {
-                    gone.extend(unfound(snap, id.bytes(), &e));
-                }
-                return false;
-            }
+        let Err(e) = refind(name, id.bytes(), snap, &place) else {
+            return true;
         };
-        name.typed = task.handle();
-        name.id = snap.found_id(task);
-        name.source = task.source();
-        name.place = Some(place(Place {
-            source: task.source(),
-            nr: task.nr(),
-        }));
-        name.shown = None;
-        true
+        if say {
+            gone.extend(unfound(snap, id.bytes(), &e));
+        }
+        false
     });
     gone
+}
+
+/// Names `name` as `id` finds it in `snap`, at the place `place` gives;
+/// why, when `id` finds no single task.
+fn refind(
+    name: &mut errs::Name,
+    id: &[u8],
+    snap: &Snapshot,
+    place: impl Fn(Place) -> errs::Place,
+) -> Result<(), errs::Error> {
+    let task = snap.by_id(id)?;
+    name.typed = task.handle();
+    name.id = snap.found_id(task);
+    name.source = task.source();
+    name.place = Some(place(Place {
+        source: task.source(),
+        nr: task.nr(),
+    }));
+    name.shown = None;
+    Ok(())
 }
 
 /// Whether the write `way` takes off the `dep:` a clause that it `waits`
@@ -212,7 +283,7 @@ fn through(
     for (c, nr) in added.filter_map(|c| Some((c, c.nr_after?))) {
         back.entry(&c.after).or_default().push_back(nr.index());
     }
-    let taken = |c: &&ops::Change| {
+    let taken = |c: &&Change| {
         matches!(c.kind, ops::ChangeKind::Removed | ops::ChangeKind::Blanked)
     };
     let mut out = rec.changes.iter().filter(taken).collect::<Vec<_>>();

@@ -77,8 +77,8 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
     if blanks > 0 {
         tx.did(Count::Blanks(blanks));
     }
-    for at in finished {
-        tx.say_interrupted(at)?;
+    for (at, key) in finished {
+        tx.say_interrupted(at, &key)?;
     }
     Ok(())
 }
@@ -117,8 +117,9 @@ fn say_ignored(tx: &mut Tx, named: &HashSet<TaskId>, moved: usize) {
 pub(super) struct Moved {
     /// How many lines moved.
     pub(super) count: usize,
-    /// The lines of those that went over a copy.
-    finished: Vec<LineRef>,
+    /// The lines of those that went over a copy, with the id that paired
+    /// them.
+    finished: Vec<(LineRef, Vec<u8>)>,
     /// The done lines left in the todo file because another line that
     /// stays has their id: moving one would be refused.
     left: Vec<TaskId>,
@@ -150,8 +151,8 @@ impl Tx {
             let (line, over) =
                 self.stage_in(Source::Done, id, Arc::clone(raw))?;
             self.push_primary(line);
-            if over {
-                finished.push(line);
+            if let Some(key) = over {
+                finished.push((line, key));
             }
         }
         Ok(Moved {

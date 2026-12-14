@@ -304,14 +304,14 @@ impl Msg {
     }
 
     /// The task a note of a claim, or of whose claim a reopened task is
-    /// back to, is about.
-    pub fn claimed(&self) -> Option<&Name> {
+    /// back to, is about, and its place: a note names its task by its line.
+    pub fn claimed(&self) -> Option<(&Name, Place)> {
         let (Clause::Of(name, Of::Claim(..) | Of::Reopened(None, Some(_)))
         | Clause::Of(_, Of::Reopened(Some(name), Some(_)))) = self.clause()?
         else {
             return None;
         };
-        Some(name)
+        Some((name, name.place?))
     }
 
     /// Says what a move says the other way, as when it is undone or done
@@ -486,7 +486,7 @@ impl Clause {
             Self::Archived(_, name) => name.iter_mut().collect(),
             Self::IdTaken(_, name)
             | Self::Mismatch(name, ..)
-            | Self::FinishedMove(name) => vec![name],
+            | Self::FinishedMove(name, _) => vec![name],
             Self::Relinked(names)
             | Self::Unblocked(names)
             | Self::Followed(names, _)

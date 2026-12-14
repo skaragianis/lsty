@@ -12,7 +12,12 @@ use crate::{
     errs::{Clause, File, Name, Nr, Result, Source},
     fsio,
     list::{Task, TaskId},
+    todotxt::Id,
 };
+
+/// The id that paired a staged line with the copy it went over, if it
+/// went over one.
+pub(super) type Over = Option<Vec<u8>>;
 
 impl Tx {
     /// The file of `source`, named without its folder.
@@ -27,18 +32,18 @@ impl Tx {
     }
 
     /// The first line of `source` that is a copy of the task `id` and that
-    /// no other line has taken, now taken. A line without an id has no
-    /// copy, and nor has a line that only shares the id. When yet
-    /// another line has the id, `check_ids` looks for it in the file the
-    /// move leaves.
+    /// no other line has taken, now taken, and the id that paired them. A
+    /// line without an id has no copy, and nor has a line that only shares
+    /// the id. When yet another line has the id, `check_ids` looks for it in
+    /// the file the move leaves.
     pub(super) fn copy_in(
         &mut self,
         source: Source,
         id: TaskId,
-    ) -> Option<TaskId> {
-        let task = self.snap.task(id)?;
-        let mine = self.snap.line(task);
-        let sharing = self.snap.tasks_with_id(self.snap.id_text(task)?);
+    ) -> Option<(TaskId, Vec<u8>)> {
+        let key = self.id_text(id)?;
+        let mine = self.snap.line(self.snap.task(id)?);
+        let sharing = self.snap.tasks_with_id(&key);
         let lines = sharing.len();
         let found = sharing
             .filter(|task| task.source() == source)
@@ -52,7 +57,7 @@ impl Tx {
             self.crowded.push(id);
             self.crowded.extend(found);
         }
-        found
+        Some((found?, key))
     }
 
     /// Makes `now` the line the operation is about in place of `old`.
@@ -64,30 +69,34 @@ impl Tx {
     }
 
     /// Says that a retry has finished what a crash left half done to the
-    /// task now at `line`: by its `id:` when lsty may write it, else by the
-    /// line the move wrote, which is what it says when the id does not find
-    /// that task once the batch is written (see `place_names`).
-    pub(super) fn say_interrupted(&mut self, line: LineRef) -> Result<()> {
+    /// task now at `line`, with the `id:` that paired its copies: by that
+    /// id when lsty may write it, else by the line the move wrote, which is
+    /// what it says when the id does not find that task once the batch is
+    /// written (see `place_names`).
+    pub(super) fn say_interrupted(
+        &mut self,
+        line: LineRef,
+        id: &[u8],
+    ) -> Result<()> {
         let mut at = self.written_name(line)?;
-        let row = self.row_at(line);
-        if let Some(id) = row.and_then(|r| self.row_written_id(r)) {
+        if let Some(id) = Id::new(id) {
             at.typed = format!("id:{id}");
         }
-        self.note(Clause::FinishedMove(at));
+        self.note(Clause::FinishedMove(at, id.to_vec()));
         self.did_last();
         Ok(())
     }
 
     /// Stages `raw` as the line of the task `id` in `dest`: over the copy
     /// an interrupted move left, or else at the end of the file. The
-    /// source line is blanked. Gives the new line and whether it went
-    /// over a copy.
+    /// source line is blanked. Gives the new line and, when it went over a
+    /// copy, the id that paired them.
     pub(super) fn send_to(
         &mut self,
         dest: Source,
         id: TaskId,
         raw: impl Into<Arc<[u8]>>,
-    ) -> Result<(LineRef, bool)> {
+    ) -> Result<(LineRef, Over)> {
         let old = self.line_ref(id)?;
         let (line, over) = self.stage_in(dest, id, raw)?;
         self.retarget(old, line);
@@ -100,19 +109,18 @@ impl Tx {
         dest: Source,
         id: TaskId,
         raw: impl Into<Arc<[u8]>>,
-    ) -> Result<(LineRef, bool)> {
+    ) -> Result<(LineRef, Over)> {
         let raw = raw.into();
-        let over = self.copy_in(dest, id);
-        let line = match over {
-            Some(copy) => {
+        let (line, over) = match self.copy_in(dest, id) {
+            Some((copy, key)) => {
                 self.set(copy, &raw, Path::Action);
-                self.line_ref(copy)?
+                (self.line_ref(copy)?, Some(key))
             }
-            None => self.append(dest, raw, Path::Action),
+            None => (self.append(dest, raw, Path::Action), None),
         };
         self.file_mut(line.source).rows_mut()[line.index].origin = Some(id);
         self.blank(id);
-        Ok((line, over.is_some()))
+        Ok((line, over))
     }
 
     /// A staged line as a message names it: by the line it has in the

@@ -176,12 +176,6 @@ impl Tx {
         own_id(&row.raw).map(<[u8]>::to_vec)
     }
 
-    /// The id a name of a row carries: the one the row is written with,
-    /// not checked to find the line (`Name::staged` says who does).
-    pub(super) fn row_written_id(&self, row: &Row) -> Option<Id> {
-        self.row_id(row).and_then(Id::new)
-    }
-
     /// The other lines that will be written with the id of `task` that
     /// keep it from finding the task (see `finds`); none for a task without
     /// an id. A line that changed its id earlier in the write counts with

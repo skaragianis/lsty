@@ -647,7 +647,7 @@ fn finished_moves_leave_one_copy_of_each_id() {
     for (todo, was, seen, now, aim, holds) in rows {
         let mut press = press(&shown, seen);
         press.aim = aim;
-        press.said = read([C::FinishedMove(id("o"))]);
+        press.said = read([C::FinishedMove(id("o"), b"o".to_vec())]);
         let before = [todo.to_vec(), copies(was)];
         let after = [b"A".to_vec(), copies(now)];
         let finish = || finished(&press, [&before, &after]);
@@ -660,7 +660,8 @@ fn finished_moves_leave_one_copy_of_each_id() {
     let files = [b"Blocker id:b\nBlocker id:b\n".to_vec(), copies(1)];
     let named = |n, rows: &Rows| {
         let mut press = press(rows, &[]);
-        (press.said, press.files) = (read([C::FinishedMove(n)]), [&files; 2]);
+        (press.said, press.files) =
+            (read([C::FinishedMove(n, Vec::new())]), [&files; 2]);
         name_finished(&mut press, rows);
         press.said.clauses.swap_remove(0).kind
     };
@@ -672,7 +673,7 @@ fn finished_moves_leave_one_copy_of_each_id() {
     // no finish said, is not.
     let done = |text: &[u8]| [Vec::new(), text.to_vec()];
     let (copy, other) = (done(&copies(1)), done(b"x 2026-09-01 K id:p"));
-    let finish = read([C::FinishedMove(id("o"))]);
+    let finish = read([C::FinishedMove(id("o"), b"o".to_vec())]);
     let all = |_: &Line| true;
     assert_eq!(archived([&copy, &copy], &finish, all), 1);
     assert_eq!(archived([&other, &other], &finish, all), 0);
