@@ -49,10 +49,10 @@ fn reopen_task(
     // A reopen that stopped half way left a copy in each file: the todo
     // copy is the task, and the done-file one goes.
     let copy = tx.copy_in(source.pick(Source::Done, Source::Todo), id);
-    let id = match (source, copy) {
-        (_, Some(copy)) => {
-            let (todo, done) = source.pick((id, copy), (copy, id));
-            finish_restore(tx, done, todo)?;
+    let id = match (source, &copy) {
+        (_, Some((copy, key))) => {
+            let (todo, done) = source.pick((id, *copy), (*copy, id));
+            finish_restore(tx, done, todo, key)?;
             todo
         }
         (Source::Done, None) => {

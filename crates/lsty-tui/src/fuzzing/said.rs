@@ -742,7 +742,7 @@ fn read(c: &C, selected: bool, out: &mut Vec<Clause>) {
             let at = at.iter().map(Name::of).collect();
             (None, Kind::Names(Of::ArchivedTo, at))
         }
-        C::FinishedMove(at) => (None, Kind::Finished(Name::of(at))),
+        C::FinishedMove(at, _) => (None, Kind::Finished(Name::of(at))),
         C::Relinked(names) => {
             (None, Kind::Names(Of::Relinked, Name::list(names)))
         }

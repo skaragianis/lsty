@@ -48,8 +48,9 @@ pub enum Clause {
     /// stands there, none when it is shown on the row it had.
     Archived(File, Option<Name>),
     /// A retry finished the interrupted move of the task, named by the
-    /// reference its target used.
-    FinishedMove(Name),
+    /// reference its target used, and the `id:` its line has as read,
+    /// one lsty may not write too.
+    FinishedMove(Name, Vec<u8>),
     /// The dependents of moved lines were linked again.
     Relinked(Vec<Name>),
     /// The dependents a removal unblocked.
@@ -114,8 +115,8 @@ pub enum Clause {
 
 /// What an undo or a redo does with a message of the step it takes, by the
 /// first clause of the message ([`Msg::role`]). The first message of each
-/// task the write ran on is that task's line, which both say again, of any
-/// role but [`Role::Renewed`].
+/// task the write ran on is that task's line, which both say again when it
+/// says a change ([`Role::Line`], [`Role::Redone`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     /// A change to a task: both say it again, as a line, or as a note on
@@ -145,19 +146,18 @@ impl Clause {
     pub const fn role(&self) -> Role {
         match self {
             Self::Of(_, of) => of.role(),
-            // Only `did` says a move: a report, which a step says again as a
-            // line, so no undo or redo holds a move as a note.
-            Self::Moved { .. }
-            | Self::Unblocked(_)
-            | Self::Followed(..)
-            | Self::Count(_) => Role::Line,
-            Self::Archived(..) | Self::FinishedMove(_) | Self::Relinked(_) => {
-                Role::Redone
-            }
+            Self::Archived(..)
+            | Self::FinishedMove(..)
+            | Self::Relinked(_) => Role::Redone,
             Self::Looped(_) | Self::IdInBoth(..) | Self::IdOnLinesOf(..) => {
                 Role::Renewed
             }
-            Self::Cycle(_)
+            // a count of the tasks a step passed over
+            Self::Count(Count::Tasks(
+                _,
+                Tasks::Passed(_) | Tasks::NotDone | Tasks::AlreadyArchived,
+            ))
+            | Self::Cycle(_)
             | Self::Blocked(..)
             | Self::Mismatch(..)
             | Self::Twins(..)
@@ -179,6 +179,12 @@ impl Clause {
             | Self::Fail(_)
             | Self::Logged(_)
             | Self::Command(_) => Role::Note,
+            // Only `did` says a move: a report, which a step says again as a
+            // line, so no undo or redo holds a move as a note.
+            Self::Moved { .. }
+            | Self::Unblocked(_)
+            | Self::Followed(..)
+            | Self::Count(_) => Role::Line,
         }
     }
 }

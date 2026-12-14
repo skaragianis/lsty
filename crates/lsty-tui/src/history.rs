@@ -2,7 +2,7 @@
 //! `<C-r>` can put it back, and `.` can do the last change again.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     collections::{HashMap, VecDeque},
     sync::Arc,
 };
@@ -21,7 +21,7 @@ use crate::{
     model::{MESSAGE_LIFE, Model},
     msg::Cmd,
     prompt::Kind as PromptKind,
-    retell::{refound, turn},
+    retell::{claim_now, refound, turn},
     rows::Row,
     track::{Place, Remap, Touched, Wrote},
 };
@@ -225,10 +225,7 @@ impl Model {
         });
         match result {
             Ok((outcome, clock)) => {
-                let Some(step) = self.hist.stack(way).pop() else {
-                    return false;
-                };
-                self.rewound(outcome, clock, way, step);
+                self.rewound(outcome, clock, way);
                 false
             }
             Err(e) => {
@@ -251,11 +248,13 @@ impl Model {
         mut outcome: ops::Outcome,
         clock: lsty_core::dates::Clock,
         way: Way,
-        step: Step,
     ) {
-        let Some(record) = outcome.take_undo() else {
+        let step = self.hist.stack(way).pop();
+        let (Some(record), Some(step)) = (outcome.take_undo(), step) else {
             return;
         };
+        // what it says only as its own write finds it
+        let own = outcome.take_said();
         let was = self.accept_read(outcome.read(), &clock);
         let touched = moves_of(&record, &step.pairs);
         let files = (outcome.read(), outcome.after());
@@ -263,34 +262,14 @@ impl Model {
         for heard in &mut said {
             turn(&mut heard.msg, &step.rec, &record, files);
         }
-        // A loop, and an id several lines carry that a line put back holds
-        // or waits on, are said as this write finds them, not as the step
-        // did.
-        let looped = outcome.said().iter().filter(|m| {
-            matches!(
-                m.clause(),
-                Some(
-                    Clause::Looped(_)
-                        | Clause::IdInBoth(..)
-                        | Clause::IdOnLinesOf(..)
-                )
-            )
-        });
-        let looped: Vec<Msg> = looped.cloned().collect();
+        let changes = OnceCell::new();
         let told: Vec<Msg> = (said.iter())
             .filter(|h| way == Way::Redo || !h.redo_only)
             .flat_map(|h| refound(h.msg.clone(), (way, &record), files))
+            .filter_map(|msg| claim_now(msg, (&record, &changes), files))
+            .chain(own)
             .collect();
         let snap = outcome.into_after();
-        // An undo says a claim as the lines it put back hold it; a redo says
-        // again what the write said: its lines are the same.
-        let told: Vec<Msg> = (told.into_iter())
-            .map(|msg| match way {
-                Way::Undo => ops::claim_after(&msg, &snap),
-                Way::Redo => msg,
-            })
-            .chain(looped)
-            .collect();
         let wrote = Wrote {
             record: &record,
             touched: &touched,

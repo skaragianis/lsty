@@ -10,8 +10,8 @@ use super::{
 };
 use crate::{
     errs::{
-        Clause, Code, Error, Field, Msg, Name, Of, Phrase, Place, Result,
-        Words, lossy,
+        Clause, Code, Error, Field, Msg, Name, Of, Phrase, Result, Words,
+        lossy,
     },
     list::{Snapshot, Task, TaskId},
     todotxt::Line,
@@ -175,7 +175,7 @@ impl Tx {
     ) {
         for at in 0..self.messages.len() {
             let said = &self.messages[at];
-            let Some(name) = said.claimed() else {
+            let Some((name, _)) = said.claimed() else {
                 continue;
             };
             let keep = matches!(said.clause(),
@@ -236,12 +236,14 @@ pub(super) fn other_holder<'l>(
 }
 
 /// What a line says of the claim of `owner`.
+#[derive(PartialEq, Eq)]
 enum Held {
     /// It still holds it.
     Still,
     /// It does not: the task is not underway, or another owner is first.
     Gone,
-    /// The owner is gone and `started:` stays: the human's now.
+    /// The owner is gone and `started:` stays on an open task: the
+    /// human's now.
     Yours,
 }
 
@@ -249,6 +251,7 @@ fn held(left: &Line, owner: &[u8]) -> Held {
     let tags = left.tags();
     match tags.owner {
         _ if !tags.underway => Held::Gone,
+        None | Some([]) if left.is_done() => Held::Gone,
         None | Some([]) => Held::Yours,
         Some(now) if now == owner => Held::Still,
         Some(_) => Held::Gone,
@@ -271,18 +274,25 @@ fn phrased(
     }
 }
 
-/// What a note of a claim says of the lines `after` a write, by the line
-/// its task has there: the same holder, `is` while the line holds the
-/// claim, `was` once it does not; a reopen says whose claim it is back to
-/// only while the line is open and underway. Another message is as it was.
-pub fn claim_after(said: &Msg, after: &Snapshot) -> Msg {
-    let line = said.claimed().and_then(|name| match name.place {
-        Some(Place::Written(nr)) => {
-            after.file(name.source).lines.get(nr.index())
+/// What a note of a claim says again after a write that took its task's
+/// line from `before` to `after` (none for no line): nothing when the write
+/// left what the line says of that claim as it was; else the same holder,
+/// `is` while the line after holds the claim, `was` once it does not. A
+/// reopen says whose claim it is back to only while the line after is open
+/// and underway. Another message is as it was.
+#[must_use]
+pub fn claim_after(
+    said: &Msg,
+    [before, after]: [Option<&Line>; 2],
+) -> Option<Msg> {
+    if let Some(Clause::Of(_, Of::Claim(_, holder, ..))) = said.clause() {
+        let hold =
+            |line: Option<&Line>| line.map_or(Held::Gone, |l| held(l, holder));
+        if hold(before) == hold(after) {
+            return None;
         }
-        _ => None,
-    });
-    said_after(said, line)
+    }
+    Some(said_after(said, after))
 }
 
 /// [`claim_after`] by `line`, the line the task has after the write, none

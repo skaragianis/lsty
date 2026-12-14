@@ -171,7 +171,7 @@ fn said(clause: &Clause) -> W {
         Clause::Archived(file, at) => w
             .t(format!("archived to {}", file.name))
             .opt(at.as_ref(), |w, at| w.t(" as ").n(at)),
-        Clause::FinishedMove(at) => {
+        Clause::FinishedMove(at, _) => {
             w.t("finished an interrupted move of ").n(at)
         }
         Clause::Relinked(names) => w.t("relinked ").list(names),

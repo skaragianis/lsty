@@ -233,8 +233,8 @@ fn archive_done(tx: &mut Tx, id: TaskId, done: Arc<[u8]>) -> Result<()> {
     let file = tx.file_of(Source::Done);
     let at = tx.written_name(line)?.moved_from(&tx.name(id));
     tx.did(Clause::Archived(file, Some(at)));
-    if over {
-        tx.say_interrupted(line)?;
+    if let Some(key) = over {
+        tx.say_interrupted(line, &key)?;
     }
     Ok(())
 }

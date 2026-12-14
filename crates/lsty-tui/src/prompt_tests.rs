@@ -707,7 +707,39 @@ const COUNTED: &[Counted] = &[
         "2<C-a>u<C-r>",
         "redid: 1 re-prioritized from (B) to (A); 2 prioritized (D)",
     ),
-    // A task a count passed over is not in the step.
+    // A task a command or a count passed over is not in the step.
+    (
+        "A\nB\n|x 2026-09-01 Z\n",
+        ":do done:1,1<CR>u",
+        "undid: 1 done: A",
+    ),
+    (
+        "A\nB\n|x 2026-09-01 Z\n",
+        ":do done:1,1<CR>u<C-r>",
+        "redid: 1 done: A",
+    ),
+    (
+        "x 2026-09-01 A\nB\n",
+        ":archive 1,2<CR>u",
+        "undid: archived 1 task to done.txt",
+    ),
+    (
+        "x 2026-09-01 A\nB\n",
+        ":archive 1,2<CR>u<C-r>",
+        "redid: archived 1 task to done.txt; hides at the next key or in 2 \
+         seconds",
+    ),
+    (
+        "x 2026-09-01 A\nB\n|x 2026-09-01 Z\n",
+        ":archive 1,3<CR>u",
+        "undid: archived 1 task to done.txt",
+    ),
+    (
+        "A\nA\nB\n",
+        ":deduplicate<CR>u",
+        "undid: removed 1 duplicate task",
+    ),
+    ("A\nB\nC\n", "jVj:up<CR>u", "undid: 2 tasks moved"),
     (
         "A\nx 2026-09-29 B\nC\n",
         "3xu",
