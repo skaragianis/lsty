@@ -58,6 +58,7 @@ mod popup;
 mod press;
 mod prompt;
 mod reldate;
+mod retell;
 mod rows;
 mod run;
 mod said;
