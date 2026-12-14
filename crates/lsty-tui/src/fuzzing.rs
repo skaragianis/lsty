@@ -2,7 +2,15 @@
 //! the files sometimes changed behind its back, against what the hint of
 //! each key said the key would do.
 
-use std::{cell::Cell, collections::HashMap, fs, mem::take, rc::Rc};
+use std::{
+    any::Any,
+    cell::Cell,
+    collections::HashMap,
+    fs,
+    mem::take,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+};
 
 use jiff::{SignedDuration, Timestamp};
 use lsty_cli::inline_command;
@@ -17,6 +25,7 @@ use tempfile::TempDir;
 mod behind;
 mod claims;
 mod colon;
+mod failed;
 mod finished;
 mod pressed;
 mod remembered;
@@ -304,6 +313,9 @@ struct Side {
     steps: claims::Steps,
     /// The last selection, while the fuzz knows which lines it held.
     last: Option<remembered::Remembered>,
+    /// The files before the last key, in a list that keeps them: only the
+    /// replay of a failed run, which says them ([`hints_property`]).
+    before_key: Option<Files>,
 }
 
 impl Side {
@@ -347,6 +359,7 @@ impl Side {
             clip: Clip::default(),
             steps: claims::Steps::default(),
             last: None,
+            before_key: None,
         }
     }
 
@@ -431,6 +444,7 @@ impl Side {
         let (colon, ranged) = (self.on_colon(), self.ranged().is_some());
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let (before, day) = (self.kept(), self.model.day_behind().is_some());
+        self.keep_before(&before.0);
         self.clip.behind(&before.0);
         // The strokes before the last wait for it, and, like any key, let go
         // of the sticky tasks: a message names the rows left after them. A
@@ -1404,10 +1418,20 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 ///
 /// # Panics
 ///
-/// When a key does not do what its hint said.
+/// When a key does not do what its hint said. After its message the panic
+/// says, from a quiet replay that keeps the files before each key, the
+/// list as the check left it; a passing run keeps none.
 pub fn hints_property(data: &[u8]) {
+    failed::said(data);
+}
+
+/// A run of [`hints_property`], its list keeping the files before each key
+/// when it `keeps`: the panic when a check fails, after which a list that
+/// keeps says its dump.
+#[expect(clippy::print_stderr, reason = "a failed check says the list")]
+fn hints_run(data: &[u8], keeps: bool) -> Result<(), Box<dyn Any + Send>> {
     let [setup, lines, rest @ ..] = data else {
-        return;
+        return Ok(());
     };
     let lines = usize::from(*lines % 7).min(rest.len());
     let (picked, steps) = rest.split_at(lines);
@@ -1421,11 +1445,19 @@ pub fn hints_property(data: &[u8]) {
         all + pool[usize::from(*b) % pool.len()] + "\n"
     });
     let mut side = Side::new(todo.as_bytes(), *setup);
+    side.before_key = keeps.then(|| side.files());
     let mut trail = vec![format!("{todo:?} {setup}")];
-    let mut bytes = steps.iter().copied();
-    while let Some(op) = bytes.next() {
-        step(&mut side, op, &mut bytes, &mut trail);
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut bytes = steps.iter().copied();
+        while let Some(op) = bytes.next() {
+            step(&mut side, op, &mut bytes, &mut trail);
+        }
+    }))
+    .inspect_err(|_| {
+        if let Some(before) = &side.before_key {
+            eprintln!("{}", side.dump(&trail, before));
+        }
+    })
 }
 
 /// One step: the byte `op` picks what it is, and the bytes it takes follow
