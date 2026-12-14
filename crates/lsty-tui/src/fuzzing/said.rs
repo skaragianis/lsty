@@ -541,8 +541,9 @@ impl Kind {
     /// What the clause says past the tasks it names, as an undo (`undo`)
     /// or a redo of its key says it again: each part as the key said it,
     /// but on an undo a move the other way (`moved to` and `moved back
-    /// from`), and a task done with no word of where it was archived to,
-    /// which only the note after says.
+    /// from`), a task done with no word of where it was archived to, which
+    /// only the note after says, and a move finished with no name of its
+    /// task, which `heads` keeps by its words.
     pub(super) fn key(&self, undo: bool) -> Self {
         let mut key = self.clone();
         if let Self::Names(_, names)
@@ -551,6 +552,8 @@ impl Kind {
         | Self::Loop(names) = &mut key
         {
             names.clear();
+        } else if let Self::Finished(n) = &mut key {
+            *n = Name::Row(0);
         } else if let Self::Moved(m) = &mut key {
             (m.from, m.to) = (Name::Row(0), Name::Row(0));
             m.via = m.via.turned(undo);
@@ -558,6 +561,15 @@ impl Kind {
             *archived = false;
         }
         key
+    }
+
+    /// The task of a move the clause says it finished.
+    pub(super) const fn finished(&self) -> Option<&Name> {
+        if let Self::Finished(n) = self {
+            Some(n)
+        } else {
+            None
+        }
     }
 
     /// The state the clause says the key left its task in, as the reason
@@ -668,16 +680,19 @@ impl Message {
     }
 
     /// The ids of the interrupted moves the message says it finished, once
-    /// each is named by its id (`Side::name_finished`).
-    pub(super) fn finished(&self) -> impl Iterator<Item = &str> {
+    /// each is named by its line (`name_finished`): the `id:` of
+    /// that line of `files`.
+    pub(super) fn finished(&self, files: &super::Files) -> Vec<String> {
         let kinds = self.clauses.iter().map(|c| &c.kind);
-        kinds.filter_map(|k| {
-            if let Kind::Finished(Name::Id(id)) = k {
-                Some(id.as_str())
+        let named = |k: &Kind| {
+            let n = k.finished()?;
+            if let Name::Id(id) = n {
+                Some(id.clone())
             } else {
-                None
+                super::id_at(files, n.line()?)
             }
-        })
+        };
+        kinds.filter_map(named).collect()
     }
 
     /// The names of the tasks the clauses of a kind give.

@@ -545,7 +545,8 @@ fn lines_named(said: &Message) -> usize {
 /// (`claims_held` and `history_named` read the task, `waits_on` the one a
 /// stop waits for). The row a task moved or was reopened to names none:
 /// the task itself; nor does a task it left as it was, which a step does
-/// not keep (`heard` in actions.rs).
+/// not keep (`heard` in actions.rs). A move finished names its task by its
+/// words, which another writer's lines above it do not change.
 pub(super) fn heads(
     press: &Press<'_>,
     now: &Rows,
@@ -561,7 +562,13 @@ pub(super) fn heads(
             (At::Before, None) => (&no_rows, before),
             (At::After | At::Placed, _) => (now, after),
         };
-        let at = line_named(n, rows, files, press.name);
+        // a finished move names its line now (`name_finished`), a row's
+        // too; an id it names stays, on no line or on several
+        let at = match (of.and_then(|c| c.kind.finished()), n) {
+            (Some(_), Name::Id(id)) => return id.clone().into_bytes(),
+            (Some(_), _) => n.line().unwrap_or_default(),
+            (None, _) => line_named(n, rows, files, press.name),
+        };
         // an edit's task by its line as the edit found it, which an undo
         // puts back: the edit keeps its place
         let edited = of.is_some_and(|c| matches!(c.kind, Kind::Edited(_)));
@@ -646,6 +653,34 @@ fn leads<'a>(c: &'a Clause, lead: &mut Option<&'a Clause>) -> bool {
     on || !matches!(c.kind, Kind::Claim { .. })
 }
 
+/// Whether a step keeps a clause of this kind as a head. `loops_said`
+/// checks a loop as the files hold it; a word no step keeps stays, so that
+/// an undo or a redo that says it again does not hold.
+fn kept_kind(k: &Kind) -> bool {
+    (k.said() != Said::Already || k.dropped())
+        && !matches!(k, Kind::Count(..) | Kind::Loop(_))
+}
+
+/// Whether `c` is a move finished of another id than the task of `lead`,
+/// the line before it (by `words`): the only clause of a task a key
+/// finished the move of, which a step says again as its line.
+fn apart(
+    c: &Clause,
+    lead: Option<&Clause>,
+    mut words: impl FnMut(&Name, Option<&Clause>, bool) -> Vec<u8>,
+) -> bool {
+    let mut id = |n: &Name, of: &Clause| {
+        let w = words(n, Some(of), true);
+        w.strip_prefix(b"id:").map(<[u8]>::to_vec).unwrap_or(w)
+    };
+    let Some((finished, lead)) = c.kind.finished().zip(lead) else {
+        return false;
+    };
+    let name = lead.name.as_ref().filter(|_| kept_kind(&lead.kind));
+    let task = lead.kind.finished().or(name);
+    task.is_some_and(|n| id(finished, c) != id(n, lead))
+}
+
 /// The clauses of `said`, an undo's (`undo`) or not, as [`heads`] keeps
 /// them, the words of each task from `words`, given the clause whose first
 /// task it is, if it is one.
@@ -655,21 +690,21 @@ pub(super) fn heads_of(
     mut words: impl FnMut(&Name, Option<&Clause>, bool) -> Vec<u8>,
 ) -> [Vec<Head>; 2] {
     let mut heads = [Vec::new(), Vec::new()];
-    // `loops_said` checks a loop as the files hold it; a word no step keeps
-    // stays, so that an undo or a redo that says it again does not hold
-    let kept = |k: &Kind| {
-        (k.said() != Said::Already || k.dropped())
-            && !matches!(k, Kind::Count(..) | Kind::Loop(_))
-    };
     let mut lead = None;
     for c in &said.clauses {
+        if apart(c, lead, &mut words) {
+            lead = None;
+        }
         let note = leads(c, &mut lead);
-        if !kept(&c.kind) {
+        if !kept_kind(&c.kind) {
             continue;
         }
-        // a note names a task its step names already, maybe gone since
+        // a note names a task its step names already, maybe gone since; a
+        // move finished names its own, which an undo or a redo names where
+        // it is then
         let name = c.name.as_ref().filter(|_| !note);
-        let task = name.map(|n| words(n, Some(c), false));
+        let task =
+            c.kind.finished().or(name).map(|n| words(n, Some(c), false));
         let by_id = matches!(c.kind, Kind::Waits(_, Link::Waits { .. }));
         let linked = c.kind.linked().iter();
         let linked = linked.map(|n| words(n, None, by_id)).collect();
@@ -1383,15 +1418,16 @@ fn archived(
     said: &Message,
     held: impl Fn(&Line) -> bool,
 ) -> usize {
+    let [then, now] = files;
+    let ids = said.finished(now);
     let finished = |l: &Line| {
         let id = l.tags().id.map(lossy);
-        said.finished().any(|f| Some(f) == id.as_deref())
+        ids.iter().any(|f| Some(f) == id.as_ref())
     };
     let count = |f: &Files, over: bool| {
         let lines = done_lines(&f[1..]);
         lines.filter(|l| held(l) && finished(l) == over).count()
     };
-    let [then, now] = files;
     count(now, false).saturating_sub(count(then, false)) + count(now, true)
 }
 

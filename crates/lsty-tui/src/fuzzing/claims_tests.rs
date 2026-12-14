@@ -17,7 +17,9 @@ use lsty_core::{
 use super::*;
 use crate::{
     fuzzing::{
-        At, Link, Said, Same, Side, Tagged, line_named, named_places,
+        At, Link, Said, Same, Side, Tagged,
+        finished::{finished, name_finished},
+        line_named, named_places,
         said::{
             Blocked, Count as Counted, Then, tag,
             typed::{
@@ -480,8 +482,16 @@ fn deleted(n: usize) -> C {
 type Seen = (Vec<C>, &'static [u8], &'static [(usize, usize)], bool);
 
 /// The todo file before a finish, the copies the done file held before and
-/// holds after, the lines acted on, and whether the finish holds.
-type Finish = (&'static [u8], usize, &'static [(usize, usize)], usize, bool);
+/// holds after, the lines acted on, the undo or redo it is, and whether the
+/// finish holds.
+type Finish = (
+    &'static [u8],
+    usize,
+    &'static [(usize, usize)],
+    usize,
+    Option<Action>,
+    bool,
+);
 
 /// A clause names its own row, and says whether it changed it, found it
 /// already so, or left it (`changed since`), besides the rows it moves to.
@@ -618,29 +628,46 @@ fn lost_rows_are_read_against_the_list() {
 
 /// A key that finishes an interrupted move writes, and leaves no more done
 /// lines with its id than it acted on, or than the done file held before,
-/// or one: the todo file before the key, the copies the done file held
-/// before and holds after, the lines acted on.
+/// or one; an undo or a redo gives the files back whatever ids they share,
+/// and writes too: the todo file before the key, the copies the done file
+/// held before and holds after, the lines acted on, the undo or redo.
 fn finished_moves_leave_one_copy_of_each_id() {
-    let side = Side::new(b"A", 9);
     let copies = |n: usize| b"x 2026-09-01 Kept id:o\n".repeat(n);
-    let rows: [Finish; 6] = [
-        (b"B", 2, &[], 2, true),
-        (b"A", 1, &[], 1, false),
-        (b"A", 0, &[], 2, false),
-        (b"A id:o\nB id:o", 0, &[(0, 0), (0, 1)], 2, true),
-        (b"A id:o\nB", 0, &[(0, 0), (0, 1)], 2, false),
-        (b"A", 0, &[], 1, true),
+    let rows: [Finish; 8] = [
+        (b"B", 2, &[], 2, None, true),
+        (b"A", 1, &[], 1, None, false),
+        (b"A", 1, &[], 1, Some(Action::Redo), false),
+        (b"A", 0, &[], 2, None, false),
+        (b"A", 0, &[], 2, Some(Action::Undo), true),
+        (b"A id:o\nB id:o", 0, &[(0, 0), (0, 1)], 2, None, true),
+        (b"A id:o\nB", 0, &[(0, 0), (0, 1)], 2, None, false),
+        (b"A", 0, &[], 1, None, true),
     ];
     let shown = HashMap::new();
-    for (todo, was, seen, now, holds) in rows {
+    for (todo, was, seen, now, aim, holds) in rows {
         let mut press = press(&shown, seen);
+        press.aim = aim;
         press.said = read([C::FinishedMove(id("o"))]);
-        std::fs::write(side.dir.path().join("done.txt"), copies(now)).unwrap();
         let before = [todo.to_vec(), copies(was)];
-        let finish = || side.finished(&press, &before);
+        let after = [b"A".to_vec(), copies(now)];
+        let finish = || finished(&press, [&before, &after]);
         let held = catch_unwind(AssertUnwindSafe(finish)).is_ok();
-        assert_eq!(held, holds, "{todo:?} {was} {seen:?} {now}");
+        assert_eq!(held, holds, "{todo:?} {was} {seen:?} {now} {aim:?}");
     }
+    // A finished move is named by the line it names: the row of a step and
+    // the line its undo retells are one; an id names the one line that
+    // holds it, or none.
+    let files = [b"Blocker id:b\nBlocker id:b\n".to_vec(), copies(1)];
+    let named = |n, rows: &Rows| {
+        let mut press = press(rows, &[]);
+        (press.said, press.files) = (read([C::FinishedMove(n)]), [&files; 2]);
+        name_finished(&mut press, rows);
+        press.said.clauses.swap_remove(0).kind
+    };
+    let step = named(row(1), &HashMap::from([(1, (0, 0))]));
+    assert_eq!(named(id("b"), &shown), Kind::Finished(Name::Id("b".into())));
+    assert_eq!(named(line(1, false), &shown), step);
+    assert_eq!(named(id("o"), &shown), Kind::Finished(Name::Done(1)));
     // The copy a finish wrote over is archived; one of another id, or with
     // no finish said, is not.
     let done = |text: &[u8]| [Vec::new(), text.to_vec()];
