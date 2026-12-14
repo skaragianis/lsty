@@ -7,9 +7,10 @@ use lsty_core::{
     config::Hidden,
     errs::{
         self, Added, After, Back as Whose, Clause as C, Fixed, Hint, Of as O,
-        Phrase, Screen, Shown, Source, Verb, Waits, Words, lossy,
+        Phrase, Role, Screen, Shown, Source, Verb, Waits, Words, lossy,
     },
     ops::Pass,
+    todotxt::Line,
 };
 
 use crate::press::Command::{Due, Start, Stop};
@@ -410,11 +411,23 @@ pub(super) enum Kind {
     Closed(Shown),
     /// Words that say nothing of the lines.
     Told,
+    /// `no task id:b`: what was typed, which finds no task.
+    NoTask(String),
+    /// Why a key that changed a recurring task made no next occurrence of
+    /// it (`1 has rec:; the series ended`, `has a bad rec: value`), or that
+    /// a reopen left the one it made (`its next occurrence stays`): what
+    /// the task's line holds after the key ([`Fixed::SeriesEnded`],
+    /// [`Fixed::BadRec`] or [`Fixed::RecStays`]); and whether the key
+    /// archived the task, named then by its row before the key.
+    Series(Fixed, bool),
     /// A note no step keeps, nothing of the line: `1 has due:soon, which
     /// is not a date` (or `rec:often, which is not valid`), what the person
-    /// typed and the write kept; `1 next: t (due 2026-01-02)`, the next
-    /// occurrence of a recurring task.
+    /// typed and the write kept.
     Unkept,
+    /// `1 next: t (due 2026-01-02)`: the next occurrence of a recurring
+    /// task, by its words: an open line where its name finds it after the
+    /// key.
+    NextAdded(Vec<u8>),
     /// `can't undo: the list changed — look again — id:b is now on 1, 2`:
     /// the id an undo or redo would put back, and the lines its hint names
     /// that hold it.
@@ -458,12 +471,32 @@ impl Kind {
         }
     }
 
+    /// Whether `line`, the line after the key of the task a note on a
+    /// recurring task names, holds what it says: an open next occurrence
+    /// with its words; a valid `rec:` on a task now won't do, or open
+    /// again; else one that is not valid.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "only the notes of a recurring task hold of its line"
+    )]
+    pub(super) fn recurs(&self, line: &Line) -> bool {
+        let rec = line.tags().rec.is_some();
+        match self {
+            Self::NextAdded(t) => !line.is_done() && line.text() == *t,
+            Self::Series(Fixed::BadRec, _) => !rec,
+            Self::Series(Fixed::SeriesEnded, _) => rec && line.has_wontdo(),
+            Self::Series(..) => rec && !line.is_done(),
+            _ => false,
+        }
+    }
+
     /// What the clause says of the task it names: words that only tell and
     /// echoes of a line already so leave it as it was.
     pub(super) fn said(&self) -> Said {
         match self {
             Self::Left => Said::Left,
             Self::Told
+            | Self::NoTask(_)
             | Self::Unkept
             | Self::NowOn(..)
             | Self::Renew(_)
@@ -496,46 +529,15 @@ impl Kind {
             | Self::Names(..)
             | Self::Followed(..)
             | Self::Added
+            | Self::NextAdded(_)
             | Self::Finished(_)
             | Self::Count(..)
             | Self::Closed(_)
             | Self::Unrestored(_)
             | Self::Loop(_)
+            | Self::Series(..)
             | Self::Edited(_) => Said::Changed,
         }
-    }
-
-    /// Whether the clause may be a note on a task its step names already,
-    /// which a redo says again and an undo drops (`repeats` and `moved` in
-    /// actions.rs, `undone` in history.rs; a claim only as `leads` says): a
-    /// claim, a stop, a relink, a move finished, where a task was archived
-    /// to, whose claim a reopened task is back to.
-    pub(super) const fn redone_only(&self) -> bool {
-        matches!(
-            self,
-            Self::Claim { .. }
-                | Self::Yours
-                | Self::Back(_)
-                | Self::Finished(_)
-                | Self::Names(Of::ArchivedTo | Of::Relinked, _)
-                | Self::Waits(_, Link::Stopped(_))
-        )
-    }
-
-    /// Whether the clause is a word a step does not keep (`heard` in
-    /// actions.rs keeps the notes `repeats` names), which neither an undo
-    /// nor a redo says again: a paste's on a dependent it did not put back,
-    /// a warning about the text the key was given, or another note
-    /// ([`Self::Unkept`]).
-    pub(super) const fn dropped(&self) -> bool {
-        matches!(
-            self,
-            Self::Left
-                | Self::Unrestored(_)
-                | Self::Closes(_)
-                | Self::Unkept
-                | Self::Echo(Echo::First(_))
-        )
     }
 
     /// What the clause says past the tasks it names, as an undo (`undo`)
@@ -607,7 +609,9 @@ impl Kind {
     pub(super) fn turned(&self) -> bool {
         matches!(
             self,
-            Self::Deleted | Self::Echo(Echo::Done { archived: true, .. })
+            Self::Deleted
+                | Self::Echo(Echo::Done { archived: true, .. })
+                | Self::Series(_, true)
         ) || matches!(self, Self::Moved(m) if m.via != Via::Back)
     }
 }
@@ -618,17 +622,22 @@ pub(super) struct Clause {
     /// The task it starts with: not a count, `N tasks`.
     pub(super) name: Option<Name>,
     pub(super) kind: Kind,
+    /// What an undo or a redo does with it: that of the clause of the
+    /// message it was read from, a redo's for a note of whose claim it is.
+    pub(super) role: Role,
     /// Of a `changed since`, the id the clause after it says a dependent of
     /// was not restored (`X changed since; dep:ID not restored`).
     pub(super) of: Option<String>,
 }
 
 impl Clause {
-    /// A clause of the kind `kind` that starts with `name`.
-    const fn new(name: Option<Name>, kind: Kind) -> Self {
+    /// A clause of the kind `kind` and the role `role` that starts with
+    /// `name`.
+    const fn new(name: Option<Name>, kind: Kind, role: Role) -> Self {
         Self {
             name,
             kind,
+            role,
             of: None,
         }
     }
@@ -654,15 +663,15 @@ impl Message {
     pub(super) fn of(said: &[errs::Msg], selected: bool) -> Self {
         let says = said.iter().filter(|m| m.says(selected));
         let all: Vec<_> = says
-            .flat_map(errs::Msg::clauses)
-            .take_while(|c| **c != C::Screen(Screen::Sticky))
+            .flat_map(|m| m.clauses().iter().map(|c| (c, m.role())))
+            .take_while(|(c, _)| **c != C::Screen(Screen::Sticky))
             .collect();
         let mut clauses = Vec::new();
-        for c in &all {
-            read(c, selected, &mut clauses);
+        for &(c, role) in &all {
+            read((c, role), selected, &mut clauses);
         }
         Self {
-            undone: all.iter().any(|c| matches!(c, C::Way(_, true))),
+            undone: all.iter().any(|(c, _)| matches!(c, C::Way(_, true))),
             clauses,
         }
     }
@@ -720,15 +729,16 @@ impl Message {
     }
 }
 
-/// Reads the clause `c` into `out`, where tasks are `selected` or not: a
+/// Reads the clause `c`, of a message of the role `role`, into `out`, where
+/// tasks are `selected` or not: a
 /// clause that tells more of the one before it (a hint, the screen words of
 /// a twin, where it was archived to, what was not restored) is read into
 /// that one too.
 #[expect(clippy::too_many_lines, reason = "every clause is listed")]
-fn read(c: &C, selected: bool, out: &mut Vec<Clause>) {
+fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
     let id = |id: &str| Some(Name::Id(id.to_owned()));
     let (name, kind) = match c {
-        C::Of(name, of) => return of_task(Name::of(name), of, out),
+        C::Of(name, of) => return of_task(Name::of(name), (of, role), out),
         C::Moved {
             first,
             second,
@@ -778,21 +788,21 @@ fn read(c: &C, selected: bool, out: &mut Vec<Clause>) {
             Some(kind) => (None, kind),
             None => return,
         },
-        C::Tail(hint) => return tail(hint, out, selected),
+        C::Tail(hint) => return tail((hint, role), out, selected),
         C::Way(_, true) | C::Hint(_) => return,
         C::DependentChanged(_)
         | C::NothingReady(_)
         | C::Said(_)
         | C::Way(_, false)
-        | C::NoTask(_)
         | C::Fail(_)
         | C::Logged(_)
         | C::Command(_) => (None, Kind::Told),
+        C::NoTask(typed) => (None, Kind::NoTask(typed.clone())),
         C::Followed(names, id) => {
             (None, Kind::Followed(Name::list(names), id.clone()))
         }
     };
-    out.push(Clause::new(name, kind));
+    out.push(Clause::new(name, kind, role));
 }
 
 /// What the clause before says, read into by one that tells more of it.
@@ -850,11 +860,11 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
 
 /// Reads the hint `hint` that ends a refusal into the last clause of
 /// `out`, where tasks are `selected` or not; that of an undo or a redo
-/// into a clause of its own.
-fn tail(hint: &Hint, out: &mut Vec<Clause>, selected: bool) {
+/// into a clause of its own, of the role `role` of its message.
+fn tail((hint, role): (&Hint, Role), out: &mut Vec<Clause>, selected: bool) {
     if let Hint::NowOn(i, names) = hint {
         let kind = Kind::NowOn(i.clone(), Name::list(names));
-        return out.push(Clause::new(None, kind));
+        return out.push(Clause::new(None, kind, role));
     }
     match last(out) {
         Some(Kind::Blocked(b)) => b.then = Some(Then::of(hint, selected)),
@@ -865,12 +875,12 @@ fn tail(hint: &Hint, out: &mut Vec<Clause>, selected: bool) {
     }
 }
 
-/// Reads what the clause `of` says of the task `name` into `out`, with
-/// the note after it of whose claim it is.
-fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
+/// Reads what the clause `of`, of the role `role`, says of the task `name`
+/// into `out`, with the note after it of whose claim it is.
+fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
     let mut note = None;
     let kind = match of {
-        O::Fixed(fixed) => fixed_kind(*fixed),
+        O::Fixed(fixed) => fixed_of(*fixed, &name, out),
         O::Started(_) | O::StartedBy(..) | O::Resumed(_) => {
             Kind::Echo(Echo::Underway(true))
         }
@@ -887,12 +897,12 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         O::AlreadyHas(t) => tag(word(&t.text), true, true),
         O::FirstCounts(f) => Kind::Echo(Echo::First(f.clone())),
         O::NotDates(_) | O::NotValid(_) => {
-            return out.push(Clause::new(None, Kind::Unkept));
+            return out.push(Clause::new(None, Kind::Unkept, role));
         }
         O::Untagged(t) => tag(word(t), false, false),
         O::HasNo(t) => tag(word(t), false, true),
         O::IsId(id, kept) => tag(Tagged::Id(id.clone(), None), true, *kept),
-        O::IsNowId(id, was) => renewed(id, was),
+        O::IsNowId(id, was) => new_id(id, was),
         O::AlreadyHasId(id) => tag(Tagged::Id(id.clone(), None), true, true),
         O::Reopened(at, back) => {
             note = back.as_ref().map(Kind::back);
@@ -918,7 +928,7 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
         | O::WasBlockedBy(_)
         | O::HasNoTerm(_)
         | O::AlreadyIn(_) => Kind::Told,
-        O::NextAdded(..) => Kind::Unkept,
+        O::NextAdded(text, _) => Kind::NextAdded(text.clone()),
         O::WouldCloseCycle(id) => Kind::Closes(id.clone()),
         O::Claim(how, holder, yours, since) => {
             assert!(since.is_none(), "a claim since {since:?} on a key");
@@ -926,8 +936,8 @@ fn of_task(name: Name, of: &O, out: &mut Vec<Clause>) {
             Kind::claim(*how, holder)
         }
     };
-    out.push(Clause::new(Some(name), kind));
-    out.extend(note.map(|kind| Clause::new(None, kind)));
+    out.push(Clause::new(Some(name), kind, role));
+    out.extend(note.map(|kind| Clause::new(None, kind, Role::Redone)));
 }
 
 /// What a message says of the tag `tag` of a task: whether the line `has`
@@ -937,7 +947,7 @@ pub(super) const fn tag(tag: Tagged, has: bool, already: bool) -> Kind {
 }
 
 /// ` is now id:I (was id:W)`: the line holds `id:I`, which replaced `id:W`.
-fn renewed(id: &str, was: &str) -> Kind {
+fn new_id(id: &str, was: &str) -> Kind {
     tag(Tagged::Id(id.into(), Some(was.into())), true, false)
 }
 
@@ -960,6 +970,21 @@ fn done(wontdo: bool, text: &[u8]) -> Kind {
     })
 }
 
+/// What the fixed words `fixed` say of the task `name`, after the clauses
+/// `out`: a note on a recurring task the key archived names it by its row
+/// before the key, as the done before it does.
+fn fixed_of(fixed: Fixed, name: &Name, out: &[Clause]) -> Kind {
+    let kind = fixed_kind(fixed);
+    let Kind::Series(fixed, _) = kind else {
+        return kind;
+    };
+    let head = out.iter().rev().find(|c| c.name.as_ref() == Some(name));
+    let archived = head.is_some_and(|c| {
+        matches!(c.kind, Kind::Echo(Echo::Done { archived: true, .. }))
+    });
+    Kind::Series(fixed, archived)
+}
+
 /// What the fixed words `fixed` say of a task.
 const fn fixed_kind(fixed: Fixed) -> Kind {
     match fixed {
@@ -973,6 +998,9 @@ const fn fixed_kind(fixed: Fixed) -> Kind {
         Fixed::NoPriority => Kind::Echo(Echo::Deprioritized { already: true }),
         Fixed::DueCleared => Kind::Echo(Echo::NoDue { already: false }),
         Fixed::NoDueDate => Kind::Echo(Echo::NoDue { already: true }),
+        Fixed::BadRec | Fixed::SeriesEnded | Fixed::RecStays => {
+            Kind::Series(fixed, false)
+        }
         Fixed::Unchanged
         | Fixed::AlreadyOpen
         | Fixed::NotArchived
@@ -988,9 +1016,6 @@ const fn fixed_kind(fixed: Fixed) -> Kind {
         | Fixed::IsDone
         | Fixed::IsArchived
         | Fixed::NoLongerMatches
-        | Fixed::BadRec
-        | Fixed::SeriesEnded
-        | Fixed::RecStays
         | Fixed::AlreadyThere
         | Fixed::AlreadyAtTop
         | Fixed::AlreadyAtEnd

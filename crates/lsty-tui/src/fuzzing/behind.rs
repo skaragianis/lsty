@@ -523,9 +523,14 @@ fn one_run(rows: &[usize]) -> bool {
 /// The step bytes for an outside edit that gives the line the next byte
 /// picks a tag, each with its tag: a second `owner:`, which a stop names
 /// no more than the first; an `id:` lsty may not write, which a `:dep` on
-/// it refuses, its hint giving the task a new id. No other seed holds
-/// them, so the others keep their keys.
-const TAGS: [(u8, &str); 2] = [(0xBE, "owner:agent3"), (0xC1, "id:old/key")];
+/// it refuses, its hint giving the task a new id; a `rec:` that is not
+/// valid, of which `x` makes no next task. No other seed holds them, so
+/// the others keep their keys.
+const TAGS: [(u8, &str); 3] = [
+    (0xBE, "owner:agent3"),
+    (0xC1, "id:old/key"),
+    (0xCF, "rec:often"),
+];
 
 /// The tag the step byte `op` puts on a line behind the list, if it is one
 /// of [`TAGS`].
@@ -533,10 +538,10 @@ pub(super) fn tag_of(op: u8) -> Option<&'static str> {
     TAGS.iter().find(|(b, _)| *b == op).map(|(_, tag)| *tag)
 }
 
-/// Gives the task line `at` picks the tag `tag` (a second `owner:`, an
-/// `id:` lsty may not write), as another writer would, and reads it: a
-/// line no key of the list could write without a warning. A blank line
-/// stays blank: a tag alone there is no task.
+/// Gives the task line `at` picks the tag `tag` (one of [`TAGS`]), as
+/// another writer would, and reads it: a line no key of the list could
+/// write without a warning. A blank line stays blank: a tag alone there is
+/// no task.
 pub(super) fn tag_behind(
     side: &mut Side,
     (at, tag): (usize, &str),

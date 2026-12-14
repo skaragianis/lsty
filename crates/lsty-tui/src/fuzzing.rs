@@ -88,10 +88,9 @@ const LINES: [&str; 12] = [
 ];
 
 /// The lines a list may hold besides `LINES` when the top three bits of the
-/// first byte are `DEPENDENTS_TOP` (no seed has that top, so the others
-/// keep their lists): a done prerequisite, a task that waits for it
-/// and is claimed by an agent, or by the person, and a done task an agent
-/// had started. A byte picks one by its remainder of the length, as for
+/// first byte are `DEPENDENTS_TOP`: a done prerequisite, a task that waits
+/// for it and is claimed by an agent, or by the person, and a done task an
+/// agent had started. A byte picks one by its remainder of the length, as for
 /// `LINES`: the saved seeds depend on it, so an entry is never added or
 /// moved here.
 const DEPENDENTS: [&str; 4] = [
@@ -103,6 +102,15 @@ const DEPENDENTS: [&str; 4] = [
 
 /// The top three bits of the first byte that add `DEPENDENTS` to the lines.
 const DEPENDENTS_TOP: u8 = 0b101;
+
+/// A recurring task, which `x` makes the next of: a line a list may hold
+/// besides `LINES` when the top three bits of the first byte are
+/// `RECURRING_TOP` and the archived tasks are shown.
+const RECURRING: &str = "R rec:1d due:2026-09-30";
+
+/// The top three bits of the first byte that, with the archived tasks
+/// shown, add `RECURRING` to the lines.
+const RECURRING_TOP: u8 = 0b110;
 
 /// The done file, shown when the config shows archived tasks.
 const DONE: &str = "x 2026-09-01 Old\nx 2026-09-01 Kept id:o\n";
@@ -799,13 +807,18 @@ impl Side {
             let held = said_held(said, moved, outside);
             assert!(held, "{n} said {said:?}: {}", press.name);
             // A key that wrote nothing names its rows by the list shown
-            // now; any other, by the list the key read. A list read since
-            // the key is one of the lines on disk.
-            let list = if idle { &now } else { press.was };
+            // now; any other, by its row as above, taken back over the key
+            // to the line it read. A list read since the key is one of the
+            // lines on disk.
             let on = if idle && read { press.seen } else { press.rows };
             let acted = |at: &Spot| acted_on(&c.kind, before, *at, on);
+            let acted = if idle {
+                now.get(&n).is_some_and(acted)
+            } else {
+                spots.iter().any(acted)
+            };
             assert!(
-                said != Said::Already || list.get(&n).is_some_and(acted),
+                said != Said::Already || acted,
                 "{n} not acted on: {}",
                 press.name
             );
@@ -901,9 +914,12 @@ impl Side {
     ) -> bool {
         let was = claim.row.and_then(|n| press.was.get(&n));
         let to = was.map_or_else(Vec::new, |&at| self.follow(at));
+        // A line the write took out of the file left it too: a redo onto a
+        // file whose blank line another writer filled takes the line away.
         let blank = |&(file, at): &(usize, usize)| {
             let line = after[file].split(|b| *b == b'\n').nth(at);
-            line.is_some_and(<[u8]>::is_empty)
+            let out = file == 0 && press.moved.get(at) == Some(&None);
+            out || line.is_some_and(<[u8]>::is_empty)
         };
         let named = press.aim != Some(Action::Undo) || claim.left;
         named && !to.is_empty() && to.iter().all(blank)
@@ -917,18 +933,20 @@ impl Side {
         claim: &Claim<'_>,
     ) -> bool {
         let held = |l| Held::at(before, l);
+        let retold = press.history();
         if claim.gone {
             let was = claim.row.and_then(|n| press.was.get(&n));
             let then = |&at| Held::at(press.listed, at);
-            return was
-                .is_some_and(|at| claim.true_of(&then(at), &Held::default()));
+            return was.is_some_and(|at| {
+                claim.true_of([&then(at), &Held::default()], retold)
+            });
         }
         let later = claim
             .after
             .map_or_else(Held::default, |at| Held::at(after, at));
         claim
             .before
-            .is_some_and(|at| claim.true_of(&held(at), &later))
+            .is_some_and(|at| claim.true_of([&held(at), &later], retold))
     }
 
     /// Whether the task of `claim` is one the key acted on: a task the key
@@ -1397,8 +1415,9 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// The first byte picks the config, one bit each: the sidebar (1), the
 /// archived tasks (2), the width (4), the detail panel (8) and the automatic
 /// archive (16); its top three bits, when `AGAIN_TOP` with the archived
-/// tasks, add `AGAIN`, and when `DEPENDENTS_TOP`, add `DEPENDENTS` to the
-/// lines a byte may pick. The second, modulo 7 and capped at the
+/// tasks, add `AGAIN`, when `DEPENDENTS_TOP`, add `DEPENDENTS` to the
+/// lines a byte may pick, and when `RECURRING_TOP` with the archived tasks,
+/// `RECURRING`. The second, modulo 7 and capped at the
 /// bytes left, is how many bytes follow it, each picking a line of the file.
 /// Each byte after those is a key; one at `0xF0` and above is, while the
 /// list is shown, a rewrite instead, its low bits picking which (see
@@ -1408,7 +1427,8 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// `DONE_SHIFT` or `REIDS` too. One
 /// in `COLON` is, while the list is shown, a `:` command instead (see
 /// `colon`): the next byte picks its row. One in `DEP` is `:dep` or
-/// `:undep` between two rows the next two bytes pick. `OPENER` is a count,
+/// `:undep` between two rows the next two bytes pick, `PAIR` `:do` of
+/// both. `OPENER` is a count,
 /// an outside edit and a prompt on the count's tasks; `AMID` an edit while
 /// a field or prompt is open. `MINUTE` and `DAY` are the clock moving
 /// instead; `CLIP` another program's text on the clipboard, the next byte
@@ -1435,10 +1455,10 @@ fn hints_run(data: &[u8], keeps: bool) -> Result<(), Box<dyn Any + Send>> {
     };
     let lines = usize::from(*lines % 7).min(rest.len());
     let (picked, steps) = rest.split_at(lines);
-    let more: &[&str] = if setup >> 5 == DEPENDENTS_TOP {
-        &DEPENDENTS
-    } else {
-        &[]
+    let more: &[&str] = match setup >> 5 {
+        DEPENDENTS_TOP => &DEPENDENTS,
+        RECURRING_TOP if setup & 2 != 0 => &[RECURRING],
+        _ => &[],
     };
     let pool: Vec<&str> = LINES.iter().chain(more).copied().collect();
     let todo = picked.iter().fold(String::new(), |all, b| {

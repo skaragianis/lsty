@@ -18,9 +18,24 @@ const COLON: std::ops::RangeInclusive<u8> = 0xD1..=0xD6;
 /// hold.
 const DEP: std::ops::RangeInclusive<u8> = 0xDE..=0xDF;
 
+/// The step byte that runs `:do` on two rows the next two bytes pick, as
+/// `DEP` picks them (see `link`). No seed held it before it.
+const PAIR: u8 = 0xCB;
+
+/// A `:` command on two tasks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Two {
+    /// `:dep` of the first on the second.
+    Dep,
+    /// `:undep` of the first on the second.
+    Undep,
+    /// `:do` of both.
+    Do,
+}
+
 /// Whether the step byte `op` is a `:` command.
 pub(super) fn is(op: u8) -> bool {
-    COLON.contains(&op) || DEP.contains(&op)
+    COLON.contains(&op) || DEP.contains(&op) || op == PAIR
 }
 
 /// The `:` command the step byte `op` picks, with the bytes it takes.
@@ -31,11 +46,16 @@ pub(super) fn run(
     trail: &mut Vec<String>,
 ) {
     let mut next = || bytes.next().unwrap_or(0);
-    if DEP.contains(&op) {
-        link(side, op, [next(), next()], trail);
-    } else {
-        colon(side, op, next(), trail);
+    if COLON.contains(&op) {
+        let how = usize::from(op - COLON.start());
+        return colon(side, how, next(), trail);
     }
+    let two = match op {
+        PAIR => Two::Do,
+        _ if op & 1 == 0 => Two::Dep,
+        _ => Two::Undep,
+    };
+    link(side, two, [next(), next()], trail);
 }
 
 /// A `:` command on one task, the byte after `op` picking the row: `do` or
@@ -45,8 +65,7 @@ pub(super) fn run(
 /// when no row shows it); past the last row it is no
 /// task and writes nothing. In VISUAL the line holds the selection's range,
 /// and the command is typed after it, to write on the selected rows only.
-fn colon(side: &mut Side, op: u8, arg: u8, trail: &mut Vec<String>) {
-    let how = usize::from(op - COLON.start());
+fn colon(side: &mut Side, how: usize, arg: u8, trail: &mut Vec<String>) {
     let Some(ranged) = colon_open(side, trail) else {
         return;
     };
@@ -136,18 +155,21 @@ fn colon_open(side: &mut Side, trail: &mut Vec<String>) -> Option<bool> {
     }
 }
 
-/// `:dep` or, with the low bit of `op`, `:undep`, between the rows two
-/// bytes pick (a task and itself too): the lines of both rows may change, and
-/// the clauses it says are read against them.
-fn link(side: &mut Side, op: u8, at: [u8; 2], trail: &mut Vec<String>) {
+/// `:dep` or `:undep` between the rows two bytes pick (a task and itself
+/// too), or `:do` of both: the lines of both rows may change,
+/// and the clauses it says are read against them.
+fn link(side: &mut Side, two: Two, at: [u8; 2], trail: &mut Vec<String>) {
     if colon_open(side, trail) != Some(false) {
         return;
     }
     let rows = shown(&side.model);
     let place = |b: u8| 1 + usize::from(b) % rows.len().max(1);
     let [waits, on] = at.map(place);
-    let text =
-        format!("{} {waits} on {on}", ["dep", "undep"][usize::from(op & 1)]);
+    let text = match two {
+        Two::Dep => format!("dep {waits} on {on}"),
+        Two::Undep => format!("undep {waits} on {on}"),
+        Two::Do => format!("do {waits},{on}"),
+    };
     trail.push(format!("{text}<CR>"));
     keys(&mut side.model, &text);
     // `on` last: `waits_on` reads the task typed after `on` there.
@@ -163,7 +185,7 @@ fn link(side: &mut Side, op: u8, at: [u8; 2], trail: &mut Vec<String>) {
         }
     });
     side.checked("<CR>", trail);
-    if waits == on {
+    if two == Two::Do || waits == on {
         return;
     }
     let (files, now) = (side.files(), shown(&side.model));
