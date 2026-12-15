@@ -46,7 +46,6 @@ fn retold_unkept() -> Vec<Retold> {
         first(b"x:1", None),
         of(1, O::NotDates(vec![b"due:soon".to_vec()])),
         of(1, O::NotValid(vec![b"rec:zz".to_vec()])),
-        of(1, O::WouldCloseCycle("b".into())),
         of(1, O::NextAdded(b"t".to_vec(), "due 2026-01-02".into())),
     ] {
         let key = vec![word, line.clone()];
@@ -127,7 +126,6 @@ fn retold_pastes() -> Vec<Retold> {
     let moved = C::Count(Count::Pasted(1, 1, 0));
     let changed = fixed(1, Fixed::ChangedSince);
     let unrestored = C::Unrestored("b".into());
-    let closes = of(2, O::WouldCloseCycle("b".into()));
     vec![
         (
             vec![moved.clone(), changed.clone(), unrestored.clone()],
@@ -135,13 +133,6 @@ fn retold_pastes() -> Vec<Retold> {
             undid(std::slice::from_ref(&moved)),
             &[],
             ([0, 1], true),
-        ),
-        (
-            vec![moved.clone(), closes],
-            &["H"],
-            redid(std::slice::from_ref(&moved)),
-            &[],
-            ([1, 0], true),
         ),
         (
             vec![moved.clone(), changed.clone(), unrestored],

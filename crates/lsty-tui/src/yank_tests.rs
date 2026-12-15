@@ -292,10 +292,10 @@ fn the_kept_links_are_used_by_one_paste() {
             "\nB dep:t001\nC\n2026-09-29 A id:a\n2026-09-29 A id:t001\n",
             "pasted 1 task; relinked 1",
         ),
-        // undone, the copy's links go back to the cut line
+        // undone, the copy's links go back to the cut line, each time
         (
-            "Go2026-09-29 A id:a<CR><Esc>pup",
-            "\nB dep:t002\nC\n2026-09-29 A id:a\n2026-09-29 A id:t002\n",
+            "Go2026-09-29 A id:a<CR><Esc>pupup",
+            "\nB dep:t003\nC\n2026-09-29 A id:a\n2026-09-29 A id:t003\n",
             "pasted 1 task; relinked 1",
         ),
         // redone, they are its copy's again

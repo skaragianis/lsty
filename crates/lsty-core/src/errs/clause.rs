@@ -227,7 +227,6 @@ impl Of {
             | Self::Pass(..)
             | Self::HasPriority(_)
             | Self::Added(Added::Found, ..)
-            | Self::WouldCloseCycle(_)
             | Self::NextAdded(..) => Role::Note,
         }
     }
@@ -369,8 +368,6 @@ pub enum Of {
     HasPriority(Priority),
     /// It was added, or found: how, its id, its text.
     Added(Added, Option<String>, Vec<u8>),
-    /// A `dep:` on this id would close a cycle, so it was not restored.
-    WouldCloseCycle(String),
     /// The next occurrence of it was added: its text, why it is due.
     NextAdded(Vec<u8>, String),
     /// Its claim: how it was touched, who has it, whether it is the

@@ -1,6 +1,6 @@
 //! The checks of the clauses that say a task waits for others or not, or
-//! that a `dep:` would close a cycle. Each names tasks by the list shown
-//! after the key (its rows `now`), as every message does.
+//! that a `dep:` would close or closed a loop. Each names tasks by the list
+//! shown after the key (its rows `now`), as every message does.
 
 use lsty_core::{errs::lossy, keys::Action, todotxt::Line};
 
@@ -115,28 +115,6 @@ fn distance(
 /// `from` is it.
 fn reaches(files: &Files, from: Spot, to: Spot, links: Links) -> bool {
     distance(files, from, to, links).is_some()
-}
-
-/// A dependent a paste did not give back its `dep:` on `id` because it
-/// would close a cycle: its line `at` after the paste has no such `dep:`,
-/// and a path of `dep:` links between the `id:` tags of todo.txt (open or
-/// done) leads from `id` to the dependent's own.
-pub(super) fn closes(files: &Files, at: Spot, id: &str, key: &str) {
-    assert!(!waits_for(files, at, Some(id)), "dep:{id} restored: {key}");
-    let own = id_at(files, at).unwrap_or_default().into_bytes();
-    let lines: Vec<_> =
-        files[0].split(|c| *c == b'\n').map(Line::parse).collect();
-    let (mut seen, mut next) = (Vec::new(), vec![id.as_bytes().to_vec()]);
-    while let Some(b) = next.pop() {
-        if b == own {
-            return;
-        }
-        let new = !seen.contains(&b);
-        let of_b = lines.iter().filter(|l| new && l.tags().id == Some(&b));
-        next.extend(of_b.flat_map(|l| l.tags().deps).map(<[u8]>::to_vec));
-        seen.push(b);
-    }
-    panic!("dep:{id} closes no cycle at {at:?}: {key}");
 }
 
 /// The open prerequisites of the line `at`, in the order of its `dep:`

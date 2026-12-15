@@ -568,7 +568,6 @@ impl Of {
             | Self::Reprioritized(..)
             | Self::HasPriority(_)
             | Self::Added(..)
-            | Self::WouldCloseCycle(_)
             | Self::NextAdded(..)
             | Self::Claim(..) => Vec::new(),
         }

@@ -522,7 +522,7 @@ fn in_a_panel_no_key_that_works_is_dim() {
 
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
-const SEEDED: [(ClauseKind, &str); 39] = [
+const SEEDED: [(ClauseKind, &str); 38] = [
     ((K::Added, None), "write undo redo"),
     ((K::Back, None), "write redo"),
     ((K::Blocked, None), "refused"),
@@ -531,7 +531,6 @@ const SEEDED: [(ClauseKind, &str); 39] = [
     // refused: `gt k:v` again on a task an agent claims
     ((K::Claim, None), "write undo redo"),
     ((K::Closed, None), "refused"),
-    ((K::Closes, None), "write"),
     ((K::Count, None), "write refused undo redo"),
     ((K::Cycle, None), "refused"),
     ((K::Deleted, None), "write undo redo"),

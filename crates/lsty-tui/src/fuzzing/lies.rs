@@ -116,7 +116,6 @@ pub(crate) enum Lie {
     AddedId,
     NextAddedText,
     NextAddedDue,
-    WouldCloseCycleId,
     ClaimIsAsWas,
     ClaimWasAsTakenOver,
     ClaimHolder,
@@ -898,7 +897,6 @@ fn of_sibling(of: &O) -> Option<(Lie, O)> {
         | O::Pass(..)
         | O::HasPriority(_)
         | O::Added(..)
-        | O::WouldCloseCycle(_)
         | O::NextAdded(..)
         | O::Claim(..) => return None,
     })

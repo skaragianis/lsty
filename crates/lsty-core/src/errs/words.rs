@@ -259,7 +259,6 @@ fn followed(w: W, names: &[Name], now: &str) -> W {
     w.list(names).t(format!(" now {verb} id:{now}"))
 }
 
-#[expect(clippy::too_many_lines, reason = "every note is listed")]
 fn of_task(w: W, of: &Of) -> W {
     match of {
         Of::Fixed(fixed) => w.t(fixed_words(*fixed)),
@@ -312,9 +311,6 @@ fn of_task(w: W, of: &Of) -> W {
             .t(id.as_deref().unwrap_or_default())
             .t(": ")
             .t(text),
-        Of::WouldCloseCycle(id) => {
-            w.t(format!(": dep:{id} would close a cycle; not restored"))
-        }
         Of::NextAdded(next, why) => {
             w.t(" next: ").t(next).t(format!(" ({why})"))
         }
