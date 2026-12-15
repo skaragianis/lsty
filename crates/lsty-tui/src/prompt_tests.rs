@@ -624,7 +624,7 @@ const COUNTED: &[Counted] = &[
     (
         "A dep:c\nB\nC id:c\n",
         "Vj:do --ignore-blocked<CR>",
-        "2 tasks changed; 1 was blocked by 3",
+        "2 tasks changed",
     ),
     (
         "A due:2026-09-30\nB\n",

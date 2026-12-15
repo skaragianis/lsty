@@ -46,7 +46,7 @@ pub(crate) fn clause_kinds() -> impl Iterator<Item = ClauseKind> {
 /// The kinds no seed makes that no pass checks ([`Kind::checked`]).
 #[cfg(test)]
 pub(crate) fn unchecked() -> impl Iterator<Item = KindName> {
-    let kinds = [Kind::Unmade, Kind::WasBlocked].into_iter();
+    let kinds = [Kind::Unmade].into_iter();
     kinds.filter(|k| !k.checked()).map(|k| KindName::from(&k))
 }
 
@@ -467,8 +467,6 @@ pub(super) enum Kind {
     /// `nothing to undo`, `nothing to redo`, `put back as it was`: a note
     /// of the undo and redo stacks.
     Stack,
-    /// `(was blocked by 1)`: that the task waited before the key.
-    WasBlocked,
     /// Words of a command no fuzz step runs (`next`, `archive`, `dedupe`,
     /// `restore`, `:reopen`, text `rm`, `--expect`), of a typed id, an added
     /// line already there or a held lock, which no fuzz step types or holds,
@@ -606,9 +604,6 @@ impl Kind {
                 By::Nothing("unchecked: the reading the key was aimed from")
             }
             Self::Stack => By::Nothing("unchecked: the undo and redo stacks"),
-            Self::WasBlocked => {
-                By::Nothing("unchecked: what the task waited for before")
-            }
         }
     }
 
@@ -650,7 +645,6 @@ impl Kind {
             | Self::Over(_)
             | Self::Stale
             | Self::Stack
-            | Self::WasBlocked
             | Self::Unmade
             | Self::InBoth
             | Self::NoTask(_)
@@ -717,7 +711,6 @@ impl Kind {
             | Self::Over(_)
             | Self::Stale
             | Self::Stack
-            | Self::WasBlocked
             | Self::Unmade
             | Self::Is(_)
             | Self::InBoth
@@ -1131,7 +1124,6 @@ fn tail((hint, role): (&Hint, Role), out: &mut Vec<Clause>, selected: bool) {
 
 /// Reads what the clause `of`, of the role `role`, says of the task `name`
 /// into `out`, with the note after it of whose claim it is.
-#[expect(clippy::too_many_lines, reason = "every clause is listed")]
 fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
     let mut note = None;
     let kind = match of {
@@ -1179,7 +1171,6 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
             Kind::Echo(Echo::Prioritized(Some(*from), *to))
         }
         O::Added(Added::Added | Added::Named, ..) => Kind::Added,
-        O::WasBlockedBy(_) => Kind::WasBlocked,
         O::Added(Added::Found, ..)
         | O::StartsOn(_)
         | O::HasNoTerm(_)

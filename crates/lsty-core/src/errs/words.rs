@@ -278,7 +278,6 @@ fn of_task(w: W, of: &Of) -> W {
             .t(" stopped: waits for ")
             .list(names)
             .opt(holder.as_ref(), |w, h| w.t(" (was claimed by ").t(h).t(")")),
-        Of::WasBlockedBy(names) => w.t(" was blocked by ").list(names),
         Of::BlockedBy(blockers, cycle) => w.blocked(blockers, *cycle),
         Of::Line(raw) => w.t(" ").t(raw),
         Of::HasNo(tag) => w.t(" has no ").t(tag),
@@ -923,10 +922,6 @@ mod tests {
             (
                 of("1", Of::Stopped(vec![n("2")], Some(b"a1".to_vec()))),
                 "1 stopped: waits for 2 (was claimed by a1)",
-            ),
-            (
-                of("1", Of::WasBlockedBy(vec![n("2")])),
-                "1 was blocked by 2",
             ),
             (
                 of("1", Of::BlockedBy(blocker(), true))

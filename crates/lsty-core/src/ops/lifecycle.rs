@@ -189,13 +189,3 @@ pub(super) fn refuse_unstarted(
         Hint::StartFirst(tx.name(id).typed(tx.given(id))),
     ))
 }
-
-/// Says which tasks `id` was blocked by, if it is blocked.
-pub(super) fn say_was_blocked(tx: &mut Tx, id: TaskId, human: bool) {
-    let Some(task) = tx.task(id).filter(|i| i.blocked()) else {
-        return;
-    };
-    let snap = tx.snapshot();
-    let nrs = snap.blockers_of(task).map(by_actor(snap, human));
-    tx.note(tx.name(id).of(Of::WasBlockedBy(nrs.collect())));
-}

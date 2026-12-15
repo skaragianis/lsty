@@ -7,9 +7,7 @@ use super::{
     claim::{ClaimMode, Guard, check_task_claim},
     env::{Actor, Env, Unmarked},
     ids::Taken,
-    lifecycle::{
-        ClaimOpts, DoOpts, refuse_blocked, refuse_unstarted, say_was_blocked,
-    },
+    lifecycle::{ClaimOpts, DoOpts, refuse_blocked, refuse_unstarted},
     refs::Target,
     result::Outcome,
     run::run,
@@ -141,9 +139,6 @@ fn finish_task(
     }
     fin.pending
         .extend(spawn_next(tx, env, id, &done, &mut fin.taken)?);
-    if opts.ignore_blocked {
-        say_was_blocked(tx, id, env.actor.is_human());
-    }
     Ok(())
 }
 

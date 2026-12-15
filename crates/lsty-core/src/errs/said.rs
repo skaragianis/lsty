@@ -535,9 +535,9 @@ impl Clause {
 impl Of {
     fn names_mut(&mut self) -> Vec<&mut Name> {
         match self {
-            Self::Waits(_, names)
-            | Self::Stopped(names, _)
-            | Self::WasBlockedBy(names) => names.iter_mut().collect(),
+            Self::Waits(_, names) | Self::Stopped(names, _) => {
+                names.iter_mut().collect()
+            }
             Self::BlockedBy(blockers, _) => {
                 blockers.iter_mut().map(|b| &mut b.0).collect()
             }
