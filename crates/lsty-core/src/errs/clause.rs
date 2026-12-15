@@ -214,7 +214,6 @@ impl Of {
             Self::Stopped(..) | Self::Claim(..) => Role::Redone,
             Self::StartsOn(_)
             | Self::Waits(Waits::Already | Waits::DoesNot, _)
-            | Self::WasBlockedBy(_)
             | Self::BlockedBy(..)
             | Self::HasNo(_)
             | Self::HasNoTerm(_)
@@ -324,8 +323,6 @@ pub enum Of {
     /// It lost its claim for waiting on the tasks named; whose the claim
     /// was, when not the actor's.
     Stopped(Vec<Name>, Option<Vec<u8>>),
-    /// It was blocked by the tasks named.
-    WasBlockedBy(Vec<Name>),
     /// It is the actor's own and blocked by these blockers; `true` on a
     /// cycle.
     BlockedBy(Vec<Blocker>, bool),

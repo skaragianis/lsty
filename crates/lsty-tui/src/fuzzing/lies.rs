@@ -882,7 +882,6 @@ fn of_sibling(of: &O) -> Option<(Lie, O)> {
         | O::Due(_)
         | O::Waits(..)
         | O::Stopped(..)
-        | O::WasBlockedBy(_)
         | O::BlockedBy(..)
         | O::Line(_)
         | O::HasNoTerm(_)

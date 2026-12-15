@@ -274,7 +274,7 @@ const CASES_B: &[Case] = &[
         refs: "2",
         ops: &[Op::DoIgnoring],
         want: "A id:a\nx 2026-09-29 B dep:a\n",
-        msgs: &["2 done: B", "2 was blocked by 1"],
+        msgs: &["2 done: B"],
         state: Some(State::Done),
         ..BASE
     },
@@ -729,14 +729,6 @@ fn blocked_error_names_the_blockers() {
         let id = name.strip_prefix("id:");
         assert_eq!(blockers[0].id.as_deref(), id, "{todo}");
     }
-    // Its note when it goes ahead names them the same way.
-    let dir = folder(format!("A id:a\nB id:w dep:a {mine}\n"), None);
-    let mut env = dir.env();
-    env.actor = Actor::named("agent1").expect("actor");
-    let out = apply(&env, Op::DoIgnoring, "id:w").expect("ignoring");
-    let notes = out.messages().into_iter().map(String::from_utf8);
-    let notes: Vec<_> = notes.map(Result::unwrap).collect();
-    assert!(notes.contains(&"w was blocked by id:a".into()), "{notes:?}");
 }
 
 #[test]

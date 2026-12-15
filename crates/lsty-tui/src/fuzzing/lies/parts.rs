@@ -214,7 +214,6 @@ fn of_task(of: &mut O) -> Result<Vec<Part<'_>>, Unchecked> {
             claimed(how, holder, yours, since)
         }
         O::StartsOn(day) => return unchecked(day),
-        O::WasBlockedBy(names) => return unchecked(names),
         O::HasNoTerm(term) => return unchecked(term),
         O::AlreadyIn(file) => return unchecked(file),
         O::Added(Added::Found, id, text) => return unchecked((id, text)),

@@ -571,13 +571,8 @@ const SEEDED: [(ClauseKind, &str); 39] = [
 
 /// The kinds of clause no seed makes, each with why: only those no pass
 /// checks.
-const NEVER: [(KindName, &str); 2] = [
-    (K::Unmade, "said of no key or text the fuzz types"),
-    (
-        K::WasBlocked,
-        "said by `do --ignore-blocked`, which no key runs",
-    ),
-];
+const NEVER: [(KindName, &str); 1] =
+    [(K::Unmade, "said of no key or text the fuzz types")];
 
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
