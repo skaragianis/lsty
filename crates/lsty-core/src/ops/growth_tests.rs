@@ -1,7 +1,9 @@
 //! What a write or a read costs, held as the lines grow.
 
 use super::{
-    Actor, ClaimOpts, Env, del, dep,
+    Actor, ClaimOpts, Env,
+    claim::ByRow,
+    del, dep,
     staged::LineRef,
     start,
     test_util::{Counted, counted, folder, grows_linearly, snapshot},
@@ -215,10 +217,11 @@ fn lines_no_message_says(n: usize) -> usize {
     let other = Of::Line(b"T0 dep:r".to_vec());
     tx.say(tx.row_name(at(0)).of(other));
     tx.messages.push(Msg::default());
+    let said = ByRow::of(&tx.messages);
     let line = |text: String| Line::parse(text.as_bytes());
     let calls = (1..=n).map(|i| {
         let (line, now) = (line(format!("T{i} dep:r")), line(format!("T{i}")));
-        counted(|| tx.restate(at(i), &line, &now)).calls
+        counted(|| tx.restate((&said, at(i)), &line, &now)).calls
     });
     usize::try_from(calls.sum::<u64>()).expect("count")
 }

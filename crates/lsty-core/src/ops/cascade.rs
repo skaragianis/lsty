@@ -4,10 +4,13 @@
 //! both files; and a task the write leaves started and blocked loses its
 //! claim, as a blocked task is never underway.
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    cell::OnceCell,
+    collections::{BTreeSet, HashMap},
+};
 
 use super::{
-    claim::other_holder,
+    claim::{ByRow, other_holder},
     env::{Actor, Env},
     lifecycle::for_actor,
     staged::{LineRef, Path, Row},
@@ -83,8 +86,9 @@ impl Tx {
         let (todo, done) = self.dep_lines();
         let at = |source| move |index| LineRef { source, index };
         let todo = todo.into_iter().map(at(Source::Todo));
+        let said = ByRow::of(&self.messages);
         for at in todo.chain(done.into_iter().map(at(Source::Done))) {
-            let Some(cut) = self.unlink(at, &lost, today) else {
+            let Some(cut) = self.unlink((&said, at), &lost, today) else {
                 continue;
             };
             for id in cut {
@@ -172,6 +176,7 @@ impl Tx {
         let after = self.snapshot_after(env);
         let today = env.clock.today_stamp();
         let order = self.todo.order().to_vec();
+        let said = OnceCell::<ByRow>::new();
         let mut stops = Vec::new();
         for task in after.in_source(Source::Todo) {
             if task.state() != State::Doing || !task.blocked() {
@@ -184,7 +189,8 @@ impl Tx {
                 continue;
             };
             let at = self.todo.line_ref(index);
-            self.restate(at, &line, &stopped);
+            let said = said.get_or_init(|| ByRow::of(&self.messages));
+            self.restate((said, at), &line, &stopped);
             let human = env.actor.is_human();
             let named =
                 |t| for_actor(&after, t, self.name_written(&after, t), human);
@@ -232,31 +238,34 @@ impl Tx {
 
     /// A text edit says the line it wrote: says `now`, the line a claim
     /// stopped or a `dep:` followed or cut leaves of `line`, for the row
-    /// `at`, in its place. The row is named only once a message says `line`:
-    /// a delete asks for each task it frees.
-    pub(super) fn restate(&mut self, at: LineRef, line: &Line, now: &Line) {
-        let says = |m: &Msg| match m.clause() {
-            Some(Clause::Of(_, Of::Line(said))) => said == line.raw(),
-            _ => false,
-        };
-        if !self.messages.iter().any(says) {
-            return;
-        }
-        let name = self.row_name(at);
-        let echo = name.clone().of(Of::Line(line.raw().to_vec()));
-        let fixed = name.of(Of::Line(now.raw().to_vec()));
-        for m in self.messages.iter_mut().filter(|m| **m == echo) {
-            *m = fixed.clone();
+    /// `at`, in its place, as `said` finds it. The row is named only once a
+    /// message about it says `line`: a delete asks for each task it frees.
+    pub(super) fn restate(
+        &mut self,
+        (said, at): (&ByRow, LineRef),
+        line: &Line,
+        now: &Line,
+    ) {
+        for &i in said.each(Some(at)) {
+            if let Some(Clause::Of(name, Of::Line(text))) =
+                self.messages.get(i).and_then(Msg::clause)
+                && text == line.raw()
+                && *name == self.row_name(at)
+            {
+                let fixed = name.clone().of(Of::Line(now.raw().to_vec()));
+                self.messages[i] = fixed;
+            }
         }
     }
 
     /// Points each `dep:` token of an id `lsty id` replaced at its new id,
     /// in the line `at` of either file, and takes those of the other
-    /// `lost` ids out of a todo line. Gives the ids it touched; nothing
-    /// when the row had none.
+    /// `lost` ids out of a todo line, saying the line it leaves where the
+    /// write said the line (`said` finds it). Gives the ids it touched;
+    /// nothing when the row had none.
     fn unlink(
         &mut self,
-        at: LineRef,
+        (said, at): (&ByRow, LineRef),
         lost: &BTreeSet<Vec<u8>>,
         today: Stamp,
     ) -> Option<BTreeSet<Vec<u8>>> {
@@ -284,7 +293,7 @@ impl Tx {
             }
             next = cut;
         }
-        self.restate(at, &line, &next);
+        self.restate((said, at), &line, &next);
         let row = self.file_mut(at.source).rows_mut().get_mut(at.index)?;
         row.raw = next.shared();
         row.path = row.path.max(Path::Action);

@@ -1719,3 +1719,70 @@ fn the_cascade_keeps_line_endings_and_bytes_it_does_not_touch() {
     assert_eq!(got, b"\r\nB caf\xe9\r\nC dep:z\xff\r\n");
     assert_eq!(out.messages(), said(&["1 deleted; unblocked 2"]));
 }
+
+/// The rows `n` tasks waiting for `A id:a` are on, from 2.
+fn waiting(n: usize) -> String {
+    let rows: Vec<String> = (2..n + 2).map(|nr| nr.to_string()).collect();
+    rows.join(",")
+}
+
+/// A todo file of `first` and `n` rows, `row` with its count for `#`; a
+/// write over them; and how the last thing it says starts.
+type Sought = (&'static str, &'static str, Over, fn(usize) -> String);
+
+/// A write over `n` rows.
+type Over = fn(&Env<'_>, usize) -> Result<Outcome, Error>;
+
+/// Writes whose every row says a clause that a later step finds again by
+/// its row: a reopen that stops each task waiting for it (`say_stop`), an
+/// append that writes and stops each (`restate` of `stop_blocked`), and new
+/// ids that each `dep:` follows (`restate` of `unlink`).
+const SOUGHT_ROWS: &[Sought] = &[
+    (
+        "x 2026-09-01 A id:a\n",
+        "T# dep:a started:2026-09-29T0800Z owner:agent2",
+        |env, _| super::reopen(env, &parse_refs("1")?, PLAIN),
+        |n| format!("{} stopped: waits for 1 (was claimed by agent2)", n + 1),
+    ),
+    (
+        "A id:a\n",
+        "T# dep:a started:2026-09-29T0800Z owner:agent2",
+        |env, n| {
+            let tags = ["owner:agent2".to_owned()];
+            super::untag(env, &parse_refs(&waiting(n))?, &tags)
+        },
+        |n| format!("{} stopped: waits for 1 (was claimed by agent2)", n + 1),
+    ),
+    (
+        "A id:old/key\n",
+        "T# dep:old/key",
+        |env, n| id(env, &parse_refs(&format!("1,{}", waiting(n)))?, None),
+        |n| format!("{} is id:", n + 1),
+    ),
+];
+
+/// How many messages the write of `row` over `n` rows indexes or looks at
+/// to find one again by its row, having checked what it says last.
+fn sought((first, row, write, says): Sought, n: usize) -> usize {
+    let each = |i: usize| row.replace('#', &i.to_string()) + "\n";
+    let rows: Vec<String> = (0..n).map(each).collect();
+    let dir = folder(format!("{first}{}", rows.concat()), None);
+    super::claim::SOUGHT.set(0);
+    let out = write(&dir.env(), n).expect("write");
+    let last = out.messages().last().cloned().unwrap_or_default();
+    let last = String::from_utf8_lossy(&last).into_owned();
+    assert!(last.starts_with(&says(n)), "over {n}: {last}");
+    super::claim::SOUGHT.get()
+}
+
+/// A write finds each message it says again by the row of its task, at a
+/// cost that does not grow with the others: four times the rows look at
+/// about four times the messages, not sixteen.
+#[test]
+fn a_message_is_found_again_by_its_row() {
+    for &row in SOUGHT_ROWS {
+        let (small, large) = (sought(row, 25), sought(row, 100));
+        let (_, kind, ..) = row;
+        assert!(large < 5 * small, "{kind}: {small} sought, then {large}");
+    }
+}
