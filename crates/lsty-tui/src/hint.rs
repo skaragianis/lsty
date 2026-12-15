@@ -60,9 +60,11 @@ impl Hint {
         }
     }
 
-    /// What follows the message, a hint placed by `said`. `:id` takes a
-    /// twin by its row in `places`, else by its line of the done file. A
-    /// twin of todo.txt no row shows is first brought into view: by the
+    /// What follows the message, a hint placed by `said`. `:id` takes the
+    /// twin the hint names first (the line acted on) by its row in
+    /// `places`, else by its line of the done file; else another twin by
+    /// its row, then by its line of the done file. A twin of todo.txt no
+    /// row shows is first brought into view: by the
     /// switch `hiding` names for it, else by clearing the filter. A renewal
     /// names its line by its row, else by its line.
     pub(crate) fn tail(
@@ -89,13 +91,15 @@ impl Hint {
                 return Clause::Screen(Screen::RenewId(shown)).into();
             }
         };
-        let row = lines.iter().find_map(|at| places.get(at));
-        let done = || {
-            let at =
-                lines.iter().find(|at| at.source == errs::Source::Done)?;
-            Some(Shown::Done(at.nr))
+        let row = |at: &errs::At| places.get(at).map(|&row| Shown::Row(row));
+        let done = |at: &errs::At| {
+            (at.source == errs::Source::Done).then_some(Shown::Done(at.nr))
         };
-        if let Some(at) = row.map(|&row| Shown::Row(row)).or_else(done) {
+        let first = lines.first().and_then(|at| row(at).or_else(|| done(at)));
+        let any = || lines.iter().find_map(row);
+        if let Some(at) =
+            first.or_else(any).or_else(|| lines.iter().find_map(done))
+        {
             return Clause::Screen(Screen::NewId(at)).into();
         }
         Clause::Screen(Screen::Hidden(lines.first().and_then(hiding))).into()
