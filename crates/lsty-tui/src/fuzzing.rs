@@ -64,6 +64,7 @@ use waits::{
 pub use crate::field::fuzz::field_property;
 use crate::{
     cmdline::{full_name, split_line},
+    field::is_sep,
     focus::Keys,
     hints::dim,
     history::Again,
@@ -1642,12 +1643,16 @@ fn fill(
     if !then.is_empty() && side.typing() {
         trail.push(format!("{then}<CR>"));
         keys(&mut side.model, then);
-        // A field that adds a task writes none of `opened`.
-        let kind = side.model.prompt().map(|p| p.kind);
+        // A field that adds a task writes none of `opened`. The prompt
+        // writes the whole of its text, keys typed into it before `then`
+        // too.
+        let typed = side.model.line.as_ref().map(|l| l.field.text());
+        let typed = typed.map(|t| t.trim_matches(is_sep).to_owned());
+        let kind = side.model.prompt().map(|p| p.kind).zip(typed);
         let (before, opened) = commit(side, (refuses, between), trail);
-        if let Some(kind) = kind.filter(|_| !side.typing()) {
+        if let Some((kind, word)) = kind.filter(|_| !side.typing()) {
             let files = [&before, &side.files()];
-            wrote_each((kind, then), &opened, files, trail);
+            wrote_each((kind, &word), &opened, files, trail);
         }
     }
     if !side.typing() {
