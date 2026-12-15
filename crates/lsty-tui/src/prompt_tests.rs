@@ -325,6 +325,12 @@ const COUNTED: &[Counted] = &[
         "jx:id 2<CR>x",
         "2 reopened as 2",
     ),
+    // one no row shows by its line, never the twin a row shows
+    (
+        "C|x 2026-12-01 A id:k\nx 2026-12-01 B id:k\n",
+        "/A<CR>:reopen done:2<CR>",
+        "id:k is on 2 lines, also on 1 \u{2014} :id done:2 gives one a new id",
+    ),
     // twins no row shows: the hint names what brings them into view
     (
         "x 2026-12-01 A id:k t:2099-01-01\nx 2026-12-01 B id:k\nC\n",
