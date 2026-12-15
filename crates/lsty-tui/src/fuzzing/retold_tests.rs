@@ -342,7 +342,7 @@ pub(super) fn undos_count_what_their_key_did() {
         let mut steps = Steps::default();
         let mut press = press(&rows, &[]);
         press.said = read(key.clone());
-        steps.follow(&press, ([1, 0], [&NONE; 2]), || heads(&press, named));
+        steps.push(&press, ([1, 0], [&NONE; 2]), || heads(&press, named));
         // A redo takes the step an undo put on its stack.
         let redo = said[0] == C::Way(Way::Redo, true);
         press.said = read(said.clone());
@@ -352,8 +352,7 @@ pub(super) fn undos_count_what_their_key_did() {
         let way = if redo { Action::Redo } else { Action::Undo };
         press.aim = press.said.undone.then_some(way);
         let follow = || {
-            steps
-                .follow(&press, (stacks, [&NONE; 2]), || heads(&press, words));
+            steps.held(&press, (stacks, [&NONE; 2]), || heads(&press, words));
         };
         let held = catch_unwind(AssertUnwindSafe(follow)).is_ok();
         assert_eq!(held, holds, "{key:?} {said:?} {stacks:?}");

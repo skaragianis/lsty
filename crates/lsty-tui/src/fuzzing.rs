@@ -24,9 +24,12 @@ use tempfile::TempDir;
 
 mod behind;
 mod claims;
+mod clip;
 mod colon;
 mod failed;
 mod finished;
+#[cfg(test)]
+mod lies;
 mod pressed;
 mod remembered;
 mod said;
@@ -36,11 +39,22 @@ mod waits;
 
 use behind::{followed, rewrites, rewriting, tag_behind, tag_of};
 use claims::{
-    Claim, Clip, Held, Reopen, back_to, clip_held, echoes_held, heads,
-    said_held, said_of_lines, touched,
+    Claim, Held, Reopen, back_to, echoes_held, heads, said_held,
+    said_of_lines, touched,
 };
+use clip::{Clip, clip_held};
+#[cfg(test)]
+pub(crate) use lies::{GATE, Gate, Lie, Told};
 use pressed::Press;
-use said::{Clause, Echo, Kind, Link, Message, Name, Of, Said, Tagged, Via};
+#[cfg(test)]
+pub(crate) use pressed::{Kinds, SEEN};
+use said::{
+    By, Clause, Echo, Kind, Link, Message, Name, Of, Said, Tagged, Via,
+};
+#[cfg(test)]
+pub(crate) use said::{
+    ClauseKind, Is, KindName, Sub, clause_kinds, unchecked,
+};
 use same::{Same, Written};
 use waits::{
     blocked, closes, cycle_in, found_by, loop_in, loops_said, waits_on,
@@ -462,7 +476,7 @@ impl Side {
         let (rows, runs) = (self.rows(&key[at..]), self.runs(asked));
         let made = self.made(&before.0[0]);
         let (was, listed) = (shown(&self.model), files_read(&self.model));
-        let closed = claims::closed(&self.model, asked.map(|(a, _)| a));
+        let (closed, over) = claims::over(&self.model, asked.map(|(a, _)| a));
         self.board.take(&keys(&mut self.model, &key[at..]));
         screen(&self.model, self.model.width, self.model.height);
         self.open(&rows);
@@ -472,11 +486,13 @@ impl Side {
             (Message::shown(&self.model.message), self.files());
         let unread = self.unread([&before.0, &wrote], &name);
         let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
+        let shift = claims::rows_moved(&self.model.hist, (&before.0, &wrote));
         let mut press = Press {
             said,
             was: &was,
             listed: &listed,
             closed,
+            over: &over,
             rows: &rows,
             seen: &seen,
             aim,
@@ -487,18 +503,16 @@ impl Side {
             today: self.model.today().date,
             name: &name,
             files: unread.as_ref().map_or([&before.0, &wrote], |l| [l, l]),
-            moved: &claims::rows_moved(&self.model.hist, (&before.0, &wrote)),
+            moved: shift.each_ref().map(Vec::as_slice),
         };
         let now = shown(&self.model);
         finished::name_finished(&mut press, &now);
-        let written = self.named(&press, &before.0);
-        let had = finished::finished(&press, [&before.0, &wrote]);
-        let seen = [&seen, &had[..]].concat();
-        self.told(&press, &now, [&before.0, &wrote]);
-        archived_as(&now, &press, &seen);
-        let moves = press.moves();
-        let kept = || kept_lines(&before.0, &wrote, &seen, &written, !moves);
-        assert!(press.history() || kept(), "wrote on lines not seen: {name}");
+        let files = [&before.0, &wrote];
+        #[cfg(test)]
+        press.seen();
+        self.judge(&press, &now, files);
+        #[cfg(test)]
+        lies::gate(self, &press, (&now, files), key);
         match asked {
             Some((_, answer)) if dim(answer) => {
                 let kept = self.dim_kept(&before, sticky, day);
@@ -513,30 +527,47 @@ impl Side {
             _ => {}
         }
         self.remember(made, &press, (asked, unread.is_none()));
-        self.hold(&press, (&before.0, &wrote));
+        self.hold(&press, &now, [&before.0, &wrote]);
     }
 
-    /// Keeps on the clipboard what the press left there, with the dependents
-    /// its lines hold, from the files it read and wrote.
-    fn hold(&mut self, press: &Press<'_>, files: (&Files, &Files)) {
+    /// Follows the undo and redo stacks through the press, and keeps on the
+    /// clipboard what it left there, with the dependents its lines hold, from
+    /// the files it read and wrote (`files`); `now` the rows shown after it.
+    fn hold(&mut self, press: &Press<'_>, now: &Rows, files: [&Files; 2]) {
         let hist = &self.model.hist;
-        let board = (&self.board, [hist.undo.len(), hist.redo.len()]);
-        self.clip = clip_held(take(&mut self.clip), press, files, board);
+        let stacks = [hist.undo.len(), hist.redo.len()];
+        let heads = || heads(press, now, press.files);
+        self.steps.push(press, (stacks, files), heads);
+        let board = (&self.board, stacks);
+        let [before, wrote] = files;
+        self.clip =
+            clip_held(take(&mut self.clip), press, (before, wrote), board);
     }
 
-    /// The message of `press` holds of its files before and after it and
-    /// of the rows shown `now`, and its step follows the undo and redo
-    /// stacks.
-    fn told(&mut self, press: &Press<'_>, now: &Rows, files: [&Files; 2]) {
+    /// Checks what `press` said: of its files before and after it (`files`),
+    /// of the rows shown `now`, the undo and redo stacks and the clipboard,
+    /// and that it wrote only on the lines it saw. It changes nothing, so
+    /// the lie gate runs it again on each lie of the message.
+    fn judge(&self, press: &Press<'_>, now: &Rows, files: [&Files; 2]) {
+        let name = press.name;
+        let written = self.named(press, now, files);
+        let had = finished::finished(press, files);
+        let seen = [press.seen, &had[..]].concat();
         echoes_held(press, now);
         // a twin's switch is read off the switches alone: no filter asks
-        assert!(self.model.scope().asked.is_empty(), "asked: {}", press.name);
+        assert!(self.model.scope().asked.is_empty(), "asked: {name}");
         twins::held(press, now, self.model.shows);
         claims::counts_held(press, &self.board);
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
         self.steps
-            .follow(press, (stacks, files), || heads(press, now, press.files));
+            .held(press, (stacks, files), || heads(press, now, press.files));
+        clip::unrestored_held(&self.clip, press, files);
+        archived_as(now, press, &seen);
+        let [before, wrote] = files;
+        let moves = press.moves();
+        let kept = || kept_lines(before, wrote, &seen, &written, !moves);
+        assert!(press.history() || kept(), "wrote on lines not seen: {name}");
     }
 
     /// The command a key the hint `asked` of runs; for `.`, what it repeats;
@@ -602,29 +633,34 @@ impl Side {
     /// was before the key, one the key acted on, when no one changed the file
     /// behind the list. Every task it names by its place is checked by
     /// `history_named`, an undo or redo by what it repeats.
-    fn named(&self, press: &Press<'_>, before: &Files) -> Vec<Written> {
+    fn named(
+        &self,
+        press: &Press<'_>,
+        now: &Rows,
+        [before, wrote]: [&Files; 2],
+    ) -> Vec<Written> {
         let (said, name) = (&press.said, press.name);
-        self.history_named(press, before, said);
-        let now = shown(&self.model);
+        self.history_named(press, (now, [before, wrote]), said);
         // A moved task is the same line at the row it moved to.
-        let wrote = self.files();
-        self.moved(press, (before, &wrote), &now);
+        self.moved(press, (before, wrote), now);
         let mut paths = Vec::new();
         for c in &said.clauses {
             match (&c.name, &c.kind) {
                 (Some(t), Kind::Waits(n, l)) => {
-                    waits_on(press, &now, (t, n, l));
+                    waits_on(press, now, (t, n, l));
                 }
-                (Some(t), Kind::Blocked(by)) => blocked(press, &now, t, by),
-                (_, Kind::Cycle(path)) => cycle_in(press, &now, path),
+                (Some(t), Kind::Blocked(by)) => blocked(press, now, t, by),
+                (_, Kind::Cycle(path)) => cycle_in(press, now, path),
                 (_, Kind::Loop(path)) => {
-                    paths.push(loop_in(press, &now, path));
+                    paths.push(loop_in(press, now, path));
                 }
                 (Some(t), Kind::Closes(id)) => {
-                    let at = line_named(t, &now, &wrote, name);
-                    closes(&wrote, at, id, name);
+                    let at = line_named(t, now, wrote, name);
+                    closes(wrote, at, id, name);
                 }
-                _ => {}
+                (_, kind) => {
+                    assert!(kind.by() != By::Waits, "{kind:?}: {name}");
+                }
             }
         }
         loops_said(press, &paths);
@@ -639,7 +675,7 @@ impl Side {
             earlier.iter().all(|n| self.acted_on(press, before, n)),
             "named a row the key did not act on: {name}"
         );
-        let at = |n| line_named(n, &now, press.files[1], name);
+        let at = |n| line_named(n, now, press.files[1], name);
         let all = [Of::Dependents, Of::Relinked];
         let all = all.into_iter().flat_map(|of| said.named(of));
         let all = all.map(|n| (at(n), Same::But(b"dep")));
@@ -759,17 +795,16 @@ impl Side {
     fn history_named(
         &self,
         press: &Press<'_>,
-        before: &Files,
+        (now, [before, after]): (&Rows, [&Files; 2]),
         body: &Message,
     ) {
-        let (now, after) = (shown(&self.model), self.files());
-        let idle = !press.history() && *before == after;
+        let idle = !press.history() && before == after;
         assert!(
-            *before != after || body.moves().next().is_none(),
+            before != after || body.moves().next().is_none(),
             "moved, but wrote nothing: {}",
             press.name
         );
-        self.claims_held(press, &now, body);
+        self.claims_held(press, now, body);
         // The dependents stand where the list last read them: the rows of
         // the list now, taken back over the key.
         let back = |(&n, &at)| Some((n, press.back(at)?));
@@ -778,13 +813,13 @@ impl Side {
         let undo = press.aim == Some(Action::Undo);
         for (n, c, at) in named_places(body, undo) {
             let said = c.kind.said();
-            let lists = at.lists(&now, press.was);
+            let lists = at.lists(now, press.was);
             let rows: Vec<_> =
                 lists.iter().filter_map(|r| r.get(&n)).collect();
             assert!(!rows.is_empty(), "no row {n}: {}", press.name);
             let changed = |&row| match at {
-                At::Before => self.wrote_row(press, (before, &after), row),
-                At::After | At::Placed => touched(before, &after, row),
+                At::Before => self.wrote_row(press, (before, after), row),
+                At::After | At::Placed => touched(before, after, row),
             };
             let moved = rows.iter().any(|r| changed(*r));
             // `named` checks the line of a task that moved from a row to
@@ -823,7 +858,7 @@ impl Side {
                 press.name
             );
         }
-        said_of_lines(press, (before, &after), &self.clip, body);
+        said_of_lines(press, (before, after), &self.clip, body);
     }
 
     /// Whether the key changed the line on disk of the row at `row` of the
@@ -868,6 +903,7 @@ impl Side {
             let (Some(task), Kind::Claim { how, holder }) =
                 (&clause.name, kind)
             else {
+                assert!(kind.by() != By::Claim, "{kind:?}: {name}");
                 continue;
             };
             let mut claim =
@@ -918,7 +954,7 @@ impl Side {
         // file whose blank line another writer filled takes the line away.
         let blank = |&(file, at): &(usize, usize)| {
             let line = after[file].split(|b| *b == b'\n').nth(at);
-            let out = file == 0 && press.moved.get(at) == Some(&None);
+            let out = file == 0 && press.moved[0].get(at) == Some(&None);
             out || line.is_some_and(<[u8]>::is_empty)
         };
         let named = press.aim != Some(Action::Undo) || claim.left;
