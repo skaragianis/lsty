@@ -15,6 +15,27 @@ use lsty_core::{
     todotxt::{File, Line},
 };
 
+#[cfg(test)]
+thread_local! {
+    /// How many lines were walked to follow lines from one reading to the
+    /// next, so that a test can hold an undo or a redo to one walk of the
+    /// files however much its step says.
+    pub(crate) static WALKED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Counts `lines` walked to follow lines (`WALKED`).
+pub(crate) fn walked(
+    #[cfg_attr(
+        not(test),
+        expect(unused_variables, reason = "counted in tests")
+    )]
+    lines: usize,
+) {
+    #[cfg(test)]
+    WALKED.with(|n| n.set(n.get() + lines));
+}
+
 /// Where a task's line stands in its file.
 pub(crate) fn place_of(task: &Task) -> Place {
     Place {
@@ -462,6 +483,7 @@ impl Remap {
         Self {
             files: [Source::Todo, Source::Done].map(|source| {
                 let (before, after) = (old.file(source), new.file(source));
+                walked(before.lines.len());
                 match record
                     .and_then(|r| r.files.iter().find(|f| f.source == source))
                 {

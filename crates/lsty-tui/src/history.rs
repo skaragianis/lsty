@@ -2,7 +2,7 @@
 //! `<C-r>` can put it back, and `.` can do the last change again.
 
 use std::{
-    cell::{Cell, OnceCell},
+    cell::Cell,
     collections::{HashMap, VecDeque},
     sync::Arc,
 };
@@ -21,7 +21,7 @@ use crate::{
     model::{MESSAGE_LIFE, Model},
     msg::Cmd,
     prompt::Kind as PromptKind,
-    retell::{claim_now, refound, turn},
+    retell::Retelling,
     rows::Row,
     track::{Place, Remap, Touched, Wrote},
 };
@@ -258,15 +258,15 @@ impl Model {
         let was = self.accept_read(outcome.read(), &clock);
         let touched = moves_of(&record, &step.pairs);
         let files = (outcome.read(), outcome.after());
+        let retelling = Retelling::new(way, &step.rec, &record, files);
         let mut said = step.said;
         for heard in &mut said {
-            turn(&mut heard.msg, &step.rec, &record, files);
+            retelling.turn(&mut heard.msg);
         }
-        let changes = OnceCell::new();
         let told: Vec<Msg> = (said.iter())
             .filter(|h| way == Way::Redo || !h.redo_only)
-            .flat_map(|h| refound(h.msg.clone(), (way, &record), files))
-            .filter_map(|msg| claim_now(msg, (&record, &changes), files))
+            .flat_map(|h| retelling.refound(h.msg.clone()))
+            .filter_map(|msg| retelling.claim_now(msg))
             .chain(own)
             .collect();
         let snap = outcome.into_after();

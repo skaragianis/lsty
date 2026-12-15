@@ -927,3 +927,63 @@ fn the_id_of_a_twin_is_changed_in_the_field_and_undone() {
     keys(&mut model, "<C-r>");
     assert_eq!(todo_of(dir.path()), "Buy id:km\nCall id:k\n");
 }
+
+/// What follows `T` and the number of each of `n` rows, the keys pressed
+/// over them, then the undo or redo key, and how what it says ends.
+type Walk = (
+    &'static str,
+    fn(usize) -> String,
+    &'static str,
+    fn(usize) -> String,
+);
+
+/// Steps that say one clause per row, each told again: a claim of each row
+/// a redo takes, from rows it takes out or keeps (`claim_now`), and what
+/// each row now waits for an undo gives back (`relinked`).
+const WALKS: &[Walk] = &[
+    (
+        " started:2026-12-01T1000Z owner:agent2",
+        |_| "VGdu".to_owned(),
+        "<C-r>",
+        |n| format!("; {n} was claimed by agent2"),
+    ),
+    (
+        "",
+        |n| {
+            let rows: Vec<String> = (2..=n).map(|i| i.to_string()).collect();
+            format!(":dep {} on 1<CR>", rows.join(","))
+        },
+        "u",
+        |n| format!("; {n} now waits for 1"),
+    ),
+    (
+        " started:2026-12-01T1000Z owner:agent2",
+        |_| "VGtu".to_owned(),
+        "<C-r>",
+        |n| format!("; {n} was claimed by agent2"),
+    ),
+];
+
+/// How many lines the undo or redo of `walk` walks over `n` rows, having
+/// checked what it says.
+fn walked_by((row, first, key, ends): Walk, n: usize) -> usize {
+    let rows: Vec<String> = (1..=n).map(|i| format!("T{i}{row}\n")).collect();
+    let (_dir, mut model) = workdir_model(&rows.concat(), alone());
+    keys(&mut model, &first(n));
+    crate::track::WALKED.set(0);
+    keys(&mut model, key);
+    let said = model.message.text().unwrap_or_default();
+    assert!(said.ends_with(&ends(n)), "{key} over {n}: {said}");
+    crate::track::WALKED.get()
+}
+
+/// An undo or a redo follows the lines of the files once, however many
+/// clauses of its step it tells again: four times the rows walk about four
+/// times the lines, not sixteen.
+#[test]
+fn a_retold_step_walks_the_files_once() {
+    for &walk in WALKS {
+        let (small, large) = (walked_by(walk, 25), walked_by(walk, 100));
+        assert!(large < 5 * small, "{}: {small} lines, then {large}", walk.2);
+    }
+}
