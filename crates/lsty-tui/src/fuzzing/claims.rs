@@ -19,7 +19,7 @@ use lsty_core::{
 use super::{
     At, Files, Press, Rows, Spot, but_tags,
     clip::Clip,
-    done_at, line_at, line_named, line_of, own,
+    done_of, line_at, line_named, line_of, own,
     said::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
         Of, PASSES, Said, Via, left_by,
@@ -59,7 +59,7 @@ impl Held {
 
     /// The line `(file, at)` of `files`.
     pub(super) fn at(files: &Files, at: Spot) -> Self {
-        let done = done_at(files, at);
+        let done = done_of(files, at) == Some(true);
         let held = Self::of(line_at(files, at).unwrap_or_default());
         Self { done, ..held }
     }
