@@ -17,7 +17,7 @@ use lsty_cli::inline_command;
 use lsty_core::{
     config::{Config, Hidden},
     errs::{Notice, Source},
-    keys::{Action, Matcher, Mode, Outcome, parse_keys},
+    keys::{Action, Matcher, Mode, Outcome, Stroke, parse_keys},
     todotxt::{Line, TokenView},
 };
 use tempfile::TempDir;
@@ -1113,20 +1113,19 @@ type Kept = (
 /// refused takes the keys that leave it as a cancel, whatever they are
 /// bound to.
 fn asked(model: &Model, key: &str) -> Hint {
-    let Some(Outcome::Matched { action, .. }) = fed(model, key) else {
+    let strokes = parse_keys(key, None).ok()?;
+    let Some(Outcome::Matched { action, .. }) = fed(model, &strokes) else {
         return None;
     };
-    let strokes = parse_keys(key, None).ok()?;
     let leaves = strokes.last().is_some_and(|&s| model.escapes_refused(s));
     let action = if leaves { Action::Cancel } else { action };
     Some((action, model.answers()(action)))
 }
 
-/// What the list's own matcher makes of `key` at its last stroke.
-fn fed(model: &Model, key: &str) -> Option<Outcome> {
+/// What the list's own matcher makes of `strokes` at the last.
+fn fed(model: &Model, strokes: &[Stroke]) -> Option<Outcome> {
     let mut matcher = model.matchers.get(&model.key_mode())?.clone();
-    let strokes = parse_keys(key, None).ok()?;
-    strokes.into_iter().map(|s| matcher.feed(s).outcome).last()
+    strokes.iter().map(|&s| matcher.feed(s).outcome).last()
 }
 
 /// The length of the first of the keys `key` is, when the matcher of the
@@ -1136,8 +1135,10 @@ fn first_key(model: &Model, key: &str) -> Option<usize> {
     let all = parse_keys(key, None).ok()?;
     (1..key.len()).find(|&at| {
         let head = key.get(..at).and_then(|h| parse_keys(h, None).ok());
-        head.is_some_and(|h| all.starts_with(&h))
-            && fed(model, &key[..at]).is_some_and(|o| o != Outcome::Pending)
+        head.is_some_and(|h| {
+            all.starts_with(&h)
+                && fed(model, &h).is_some_and(|o| o != Outcome::Pending)
+        })
     })
 }
 
@@ -1282,10 +1283,10 @@ fn line_at(files: &Files, (file, at): (usize, usize)) -> Option<&[u8]> {
     files.get(file)?.split(|b| *b == b'\n').nth(at)
 }
 
-/// Whether the line `at` of `files` is a done task: marked `x`, or any
-/// line of done.txt.
-fn done_at(files: &Files, at: Spot) -> bool {
-    line_at(files, at).is_some_and(|l| at.0 == 1 || Line::parse(l).is_done())
+/// Whether the line `at` of `files`, if there is one, is a done task:
+/// marked `x`, or any line of done.txt.
+fn done_of(files: &Files, at: Spot) -> Option<bool> {
+    line_at(files, at).map(|l| at.0 == 1 || Line::parse(l).is_done())
 }
 
 /// Whether the lines `then` and `now` are the same task: the same bytes, or
@@ -1301,7 +1302,7 @@ fn held_as(
         return line(then) == line(now);
     }
     let text = |l| line(l).map(|l| Line::parse(l).text());
-    let done = |(files, at)| done_at(files, at);
+    let done = |(files, at)| done_of(files, at) == Some(true);
     text(then) == text(now) && done(then) != back && done(now) == back
 }
 
