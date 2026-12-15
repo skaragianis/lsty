@@ -174,7 +174,8 @@ pub(super) enum Said {
 /// Which note of a claim a clause is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Note {
-    /// `N is claimed by X`: the line after the write holds X's claim.
+    /// `N is claimed by X`: the line after the write holds X's claim and the
+    /// line before did not.
     Is,
     /// `N was claimed by X`: the line before held X's claim, the line after
     /// does not.
@@ -482,10 +483,9 @@ pub(super) enum Kind {
     /// `no task id:b`, `no task 9`: what was typed, which finds no task.
     NoTask(String),
     /// Why a key that changed a recurring task made no next occurrence of
-    /// it (`1 has rec:; the series ended`, `has a bad rec: value`), or that
-    /// a reopen left the one it made (`its next occurrence stays`): what
-    /// the task's line holds after the key ([`Fixed::SeriesEnded`],
-    /// [`Fixed::BadRec`] or [`Fixed::RecStays`]); and, when the key
+    /// it (`1 has rec:; the series ended`, `has a bad rec: value`): what
+    /// the task's line holds after the key ([`Fixed::SeriesEnded`] or
+    /// [`Fixed::BadRec`]); and, when the key
     /// archived the task, named then by its row before the key, the words
     /// of its done line.
     Series(Fixed, Option<String>),
@@ -691,8 +691,8 @@ impl Kind {
 
     /// Whether `line`, the line after the key of the task a note on a
     /// recurring task names, holds what it says: an open next occurrence
-    /// with its words; a valid `rec:` on a task now won't do, or open
-    /// again; else one that is not valid.
+    /// with its words; a valid `rec:` on a task now won't do; else one that is
+    /// not valid.
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "only the notes of a recurring task hold of its line"
@@ -703,7 +703,6 @@ impl Kind {
             Self::NextAdded(t) => !line.is_done() && line.text() == *t,
             Self::Series(Fixed::BadRec, _) => !rec,
             Self::Series(Fixed::SeriesEnded, _) => rec && line.has_wontdo(),
-            Self::Series(..) => rec && !line.is_done(),
             _ => false,
         }
     }
@@ -1263,9 +1262,7 @@ const fn fixed_kind(fixed: Fixed) -> Kind {
         Fixed::NoPriority => Kind::Echo(Echo::Deprioritized { already: true }),
         Fixed::DueCleared => Kind::Echo(Echo::NoDue { already: false }),
         Fixed::NoDueDate => Kind::Echo(Echo::NoDue { already: true }),
-        Fixed::BadRec | Fixed::SeriesEnded | Fixed::RecStays => {
-            Kind::Series(fixed, None)
-        }
+        Fixed::BadRec | Fixed::SeriesEnded => Kind::Series(fixed, None),
         Fixed::IsDone => Kind::Is(Is::Done),
         Fixed::IsArchived => Kind::Is(Is::Archived),
         Fixed::Unchanged

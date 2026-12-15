@@ -93,7 +93,7 @@ stdout '^1 two'
 ! stdout 'started by'
 exec lsty --human id 1
 stdout ' is id:'
-stdout ' is claimed by rev$'
+! stdout 'claimed'
 exec lsty next
 stdout '^1 two'
 stdout ' resumed: two$'

@@ -2,7 +2,7 @@
 
 use super::{
     Pass,
-    claim::{ClaimMode, check_task_claim, claim_phrase, held_by_other},
+    claim::{check_task_claim, claim_phrase, held_by_other},
     env::Env,
     lifecycle::{ClaimOpts, refuse_blocked, start_hint, with_claim},
     refs::Target,
@@ -81,7 +81,7 @@ fn restart_task(
     refuse_blocked(tx, (id, task), start_hint(tx, id, human), human)?;
     let claimed = with_claim(line, env);
     tx.set(id, claimed.raw(), Path::Action);
-    let phrase = claim_phrase(env.actor.is_human(), ClaimMode::Ends);
+    let phrase = claim_phrase(&env.actor);
     let yours = env.actor.is_human();
     tx.note(name.of(Of::Claim(phrase, holder, yours, None)));
     tx.did_last();

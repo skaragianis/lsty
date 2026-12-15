@@ -262,7 +262,6 @@ impl Fixed {
             | Self::NoLongerMatches
             | Self::BadRec
             | Self::SeriesEnded
-            | Self::RecStays
             | Self::AlreadyThere
             | Self::AlreadyAtTop
             | Self::AlreadyAtEnd
@@ -409,7 +408,6 @@ pub enum Fixed {
     NoLongerMatches,
     BadRec,
     SeriesEnded,
-    RecStays,
     AlreadyThere,
     AlreadyAtTop,
     AlreadyAtEnd,

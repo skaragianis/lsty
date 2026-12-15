@@ -131,19 +131,14 @@ impl<'a> Claim<'a> {
 
     /// Whether the note is true of a line, as it stood before the write and
     /// as it stands after (a deleted task holds none): `is` when the line
-    /// after holds the claim (and, said by an undo or a redo, `retold`, the
-    /// line before did not), `was` when the line before did and the line
-    /// after does not. `now yours` follows a
+    /// after holds the claim and the line before did not, `was` when the
+    /// line before did and the line after does not. `now yours` follows a
     /// `was` exactly when the line after is the person's own start.
-    pub(super) fn true_of(
-        &self,
-        [before, after]: [&Held; 2],
-        retold: bool,
-    ) -> bool {
+    pub(super) fn true_of(&self, [before, after]: [&Held; 2]) -> bool {
         let (was, now) =
             (before.held_by(self.holder), after.held_by(self.holder));
         let said = match self.note {
-            Note::Is => now && !(retold && was),
+            Note::Is => now && !was,
             Note::Was => was && !now,
         };
         let yours = matches!(self.note, Note::Was) && after.yours();

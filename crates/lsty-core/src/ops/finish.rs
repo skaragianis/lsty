@@ -84,7 +84,7 @@ pub fn finish(
             && !spawns_from_done(tx, &targets, env.unmarked, opts.wontdo);
         let guard = Guard {
             actor: &env.actor,
-            mode: ClaimMode::Ends,
+            mode: ClaimMode::Guarded,
             opts: opts.claim,
         };
         let mut fin = Finishing {

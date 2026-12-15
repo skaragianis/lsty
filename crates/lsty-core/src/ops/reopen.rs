@@ -62,10 +62,6 @@ fn reopen_task(
     };
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
-    let rec = {
-        let line = tx.snapshot().line(task);
-        line.tags().rec.is_some() && !line.has_wontdo()
-    };
     if task.state() != State::Done {
         if copy.is_none() {
             tx.say(name.of(Of::Fixed(Fixed::AlreadyOpen)));
@@ -74,10 +70,7 @@ fn reopen_task(
     }
     let (open, back) = unfinished(tx, env, id, opts)?;
     tx.set(id, open.raw(), Path::Action);
-    tx.did(name.clone().of(Of::Reopened(None, back)));
-    if rec {
-        tx.note(name.of(Of::Fixed(Fixed::RecStays)));
-    }
+    tx.did(name.of(Of::Reopened(None, back)));
     Ok(())
 }
 

@@ -598,12 +598,9 @@ const COUNTED: &[Counted] = &[
         HIDDEN,
     ),
     ("A|P\nQ\n", "/is:archived<CR>Vj:restore<CR>", HIDDEN),
-    // What a count cannot say stays after it.
-    (
-        CLAIMED,
-        "Vj:append z<CR>",
-        "2 tasks changed; 2 is claimed by agent1",
-    ),
+    // What a count cannot say stays after it; a claim the write left is
+    // not said.
+    (CLAIMED, "Vj:append z<CR>", "2 tasks changed"),
     (
         CLAIMED,
         "Vj:do<CR>",
@@ -628,11 +625,6 @@ const COUNTED: &[Counted] = &[
         "A dep:c\nB\nC id:c\n",
         "Vj:do --ignore-blocked<CR>",
         "2 tasks changed; 1 was blocked by 3",
-    ),
-    (
-        "x 2026-09-29 A rec:1d\nx 2026-09-29 B\n",
-        "Vj:reopen<CR>",
-        "2 tasks changed; 1 has rec:; its next occurrence stays in the list",
     ),
     (
         "A due:2026-09-30\nB\n",

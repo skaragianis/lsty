@@ -529,7 +529,7 @@ const SEEDED: [(ClauseKind, &str); 39] = [
     // `a dependent of b changed since`: a paste over an outside rewrite
     ((K::ChangedSince, None), "write"),
     // refused: `gt k:v` again on a task an agent claims
-    ((K::Claim, None), "write refused undo redo"),
+    ((K::Claim, None), "write undo redo"),
     ((K::Closed, None), "refused"),
     ((K::Closes, None), "write"),
     ((K::Count, None), "write refused undo redo"),

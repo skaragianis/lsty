@@ -104,17 +104,25 @@ const WAS: Phrase = Phrase::Was;
 /// them.
 type Row = (Phrase, bool, &'static str, &'static str, bool);
 
-/// A note of a claim is true of the lines the write left: kept only
-/// when `started:` and the first `owner:` are, ended only when the line
-/// before held the claim and the line after does not.
-const ROWS: [Row; 20] = [
-    // is: still the claim
+/// A note of a claim is true of the lines the write left: given back only
+/// when the line before did not hold the claim and `started:` and the first
+/// `owner:` after do, ended only when the line before held the claim and the
+/// line after does not; a claim the write left is not said.
+const ROWS: [Row; 21] = [
+    // is: given back
+    (
+        IS,
+        false,
+        "H",
+        "H started:2026-09-29T0700Z owner:agent2",
+        true,
+    ),
     (
         IS,
         false,
         CLAIM,
         "H started:2026-09-29T0700Z owner:agent2",
-        true,
+        false,
     ),
     (IS, false, CLAIM, "H owner:agent2", false),
     (
