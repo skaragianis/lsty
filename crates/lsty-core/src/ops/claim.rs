@@ -1,7 +1,7 @@
 //! The claim guard: who may act on a task that is underway, and what a
 //! note says when the action takes the claim of another.
 
-use std::{cell::OnceCell, collections::HashMap};
+use std::{borrow::Cow, cell::OnceCell, collections::HashMap};
 
 use super::{
     env::Actor,
@@ -309,7 +309,6 @@ pub(super) fn other_holder<'l>(
 }
 
 /// What a line says of the claim of `owner`.
-#[derive(PartialEq, Eq)]
 enum Held {
     /// It still holds it.
     Still,
@@ -341,25 +340,14 @@ fn phrased(line: Option<&Line>, owner: &[u8], gone: Phrase) -> (Phrase, bool) {
     }
 }
 
-/// What a note of a claim says again after a write that took its task's
-/// line from `before` to `after` (none for no line): nothing when the write
-/// left what the line says of that claim as it was; else the same holder,
-/// `is` while the line after holds the claim, `was` once it does not. A
-/// reopen says whose claim it is back to only while the line after is open
-/// and underway. Another message is as it was.
+/// What a note of a claim says again by the line its task is left with
+/// after a write (none for no line): the same holder, `is` while the line
+/// holds the claim, `was` once it does not. A reopen says whose claim it is
+/// back to only while the line after is open and underway. Another message,
+/// or a note said as it was, is `said` itself, not a copy.
 #[must_use]
-pub fn claim_after(
-    said: &Msg,
-    [before, after]: [Option<&Line>; 2],
-) -> Option<Msg> {
-    if let Some(Clause::Of(_, Of::Claim(_, holder, ..))) = said.clause() {
-        let hold =
-            |line: Option<&Line>| line.map_or(Held::Gone, |l| held(l, holder));
-        if hold(before) == hold(after) {
-            return None;
-        }
-    }
-    Some(said_after(said, after).unwrap_or_else(|| said.clone()))
+pub fn claim_after<'a>(said: &'a Msg, after: Option<&Line>) -> Cow<'a, Msg> {
+    said_after(said, after).map_or(Cow::Borrowed(said), Cow::Owned)
 }
 
 /// [`claim_after`] by `line`, the line the task has after the write, none
