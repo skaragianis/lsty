@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{
     cascade::follow,
-    staged::{Path, Row},
+    staged::{Path, Row, StagedFile},
     tx::Tx,
 };
 use crate::{
@@ -42,10 +42,25 @@ pub(super) struct Moved<'a> {
 }
 
 /// What the restores of one paste share: for each id that went in only as
-/// a copy, the copy's id, and the links a move reads, once built.
+/// a copy, the copy's id; and, once built, the links a move reads and
+/// where each row of the todo file is written (a restore moves none).
 struct Shared {
     copies: HashMap<Vec<u8>, FoundId>,
     graph: Option<Graph>,
+    named: bool,
+    positions: Option<Vec<Option<usize>>>,
+}
+
+impl Shared {
+    /// Where row `index` of `todo` is written: the first by a scan, the
+    /// next from the positions of every row, built once.
+    fn position(&mut self, todo: &StagedFile, index: usize) -> Option<usize> {
+        if !std::mem::replace(&mut self.named, true) {
+            return todo.position(index);
+        }
+        let positions = self.positions.get_or_insert_with(|| todo.positions());
+        positions.get(index).copied().flatten()
+    }
 }
 
 /// Restores the dependents of the pasted lines and says so.
@@ -53,6 +68,8 @@ pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
     let mut shared = Shared {
         copies: copies_of(moved),
         graph: None,
+        named: false,
+        positions: None,
     };
     let mut nrs = Vec::new();
     let mut warns = Vec::new();
@@ -130,7 +147,8 @@ impl Tx {
         let gone = || Msg::from(Clause::DependentGone(text.clone()));
         let index = self.dependent_of(relink, &text)?.ok_or_else(gone)?;
         let at = self.todo.line_ref(index);
-        let name = self.written_name(at).map_err(|_| gone())?;
+        let position = shared.position(&self.todo, index);
+        let name = Self::named_at(at, position).map_err(|_| gone())?;
         let row = &self.todo.rows()[index];
         let waits = || {
             let orig = Line::parse_shared(&row.orig);

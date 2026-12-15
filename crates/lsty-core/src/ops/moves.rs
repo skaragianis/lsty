@@ -127,6 +127,12 @@ impl Tx {
     /// file as it will be written.
     pub(super) fn written_name(&self, line: LineRef) -> Result<Name> {
         let at = self.file(line.source).position(line.index);
+        Self::named_at(line, at)
+    }
+
+    /// The line `line` named as [`Tx::written_name`] does, from its
+    /// position `at` in the file as it will be written.
+    pub(super) fn named_at(line: LineRef, at: Option<usize>) -> Result<Name> {
         let nr = at.and_then(Nr::from_index).ok_or_else(gone)?;
         let typed = line.source.numbered(nr);
         let name = Name::staged(typed, line.source, None);
