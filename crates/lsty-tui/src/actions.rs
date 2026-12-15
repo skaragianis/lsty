@@ -401,9 +401,9 @@ impl Model {
 
     /// `msgs` with each task named by its place in the list shown, or in
     /// `was` when the write removed it; a task with no row by its `id:`,
-    /// else its line. The clause that says where a task went (archived or
-    /// moved) is left out when it shows at the row it had, and a message
-    /// that only says a task no row shows is the id it was named by goes.
+    /// else its line, and by its line in a clause that says its id. The
+    /// clause that says where a task went (archived or moved) is left out
+    /// when it shows at the row it had.
     pub(crate) fn placed(&self, msgs: &[Msg], was: &Places) -> Vec<Msg> {
         let now = self.lines();
         let row = |source, place| match place? {
@@ -411,29 +411,30 @@ impl Model {
             errs::Place::Read(nr) => was.get(&Place { source, nr }),
         };
         // A task the write only adds is the field open for it.
-        let shown = |name: &errs::Name| match name.place {
+        let shown = |name: &errs::Name, by_id| match name.place {
             None if self.new_field() => Shown::Row(self.field_at() + 1),
             place => row(name.source, place).map_or_else(
-                || unshown(&self.snap, name),
+                || unshown(&self.snap, name, by_id),
                 |&at| Shown::Row(at),
             ),
         };
-        let in_view = |n: &errs::Name| row(n.source, n.place).is_some();
         // a task that shows at the row it had did not go anywhere
         let stays = |m: Moved<'_>| {
             let from = row(m.from.0, Some(m.from.1));
             from.is_some() && from == row(m.to.source, m.to.place)
         };
         msgs.iter()
-            .filter(|msg| !unseen_id(msg, in_view))
             .map(|msg| {
                 let mut msg = if moved(msg).is_some_and(stays) {
                     msg.unmoved()
                 } else {
                     msg.clone()
                 };
+                // `id:t001 is id:t001` would not say which task it is
+                let by_id =
+                    !matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(..))));
                 for name in msg.names_mut() {
-                    name.shown = Some(shown(name));
+                    name.shown = Some(shown(name, by_id));
                 }
                 msg
             })
@@ -689,14 +690,6 @@ fn said_again(outcome: &Outcome) -> Vec<Heard> {
     said
 }
 
-/// Whether `msg` only says the id of a task no row shows (`in_view`).
-fn unseen_id(msg: &Msg, in_view: impl Fn(&errs::Name) -> bool) -> bool {
-    let Some(Clause::Of(n, Of::IsId(_, false))) = msg.clause() else {
-        return false;
-    };
-    !in_view(n)
-}
-
 /// What a message that says where a task went names: an archived task, or a
 /// move, an undone or redone one too.
 fn moved(msg: &Msg) -> Option<Moved<'_>> {
@@ -746,13 +739,13 @@ pub(crate) fn places(snap: &Snapshot, ids: &[TaskId]) -> Vec<Place> {
         .collect()
 }
 
-/// How a message names a task no row shows (see `Snapshot::unplaced`), or as
-/// the command line does when it has no line.
-fn unshown(snap: &Snapshot, name: &errs::Name) -> Shown {
+/// How a message names a task no row shows (see `Snapshot::unplaced`), by
+/// its id only `by_id`, or as the command line does when it has no line.
+fn unshown(snap: &Snapshot, name: &errs::Name, by_id: bool) -> Shown {
     let nr = name.place.map(|place| match place {
         errs::Place::Written(nr) | errs::Place::Read(nr) => nr,
     });
-    snap.unplaced(name.source, nr, name.id.as_ref())
+    snap.unplaced(name.source, nr, name.id.as_ref().filter(|_| by_id))
         .unwrap_or_else(|| Shown::Typed(name.cli()))
 }
 
