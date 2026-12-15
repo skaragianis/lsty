@@ -29,7 +29,7 @@ use crate::{
             },
         },
         shown,
-        waits::{blocked_at, closes, loops_said},
+        waits::{blocked_at, loops_said},
     },
     history::Again,
     msg::Cmd,
@@ -1050,14 +1050,6 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
     let (changed, left) = ((Said::Changed, None), Said::Left);
     let (b, p) = ((left, Some("b")), (left, Some("p")));
     says(both, &[changed, b, changed, p, changed]);
-    // A cycle that kept a `dep:` out is one clause, its `;` and all.
-    let kept = vec![
-        C::Count(Count::Pasted(2, 2, 0)),
-        of(1, O::WouldCloseCycle("b".into())),
-        since(2),
-        C::Unrestored("p".into()),
-    ];
-    says(kept, &[changed, (Said::Already, None), p, changed]);
     // `already` holds of a line left as it was, `left` of one changed since.
     let held = |s, at| said_held(s, at, at) && !said_held(s, true, false);
     assert!(held(Said::Already, false) && held(Said::Left, true));
@@ -1281,10 +1273,8 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     assert_eq!(missing(&[], b" "), 1);
     assert_eq!(missing(&[C::DependentGone("b".into())], b" "), 0);
     assert_eq!(missing(&[], b"H +r dep:b"), 0);
-    let cycle = C::Of(id("h"), O::WouldCloseCycle("b".into()));
-    assert_eq!(missing(&[cycle], b"H +r"), 0);
     pastes_relink(cut, files);
-    kept_cycles_are_read(files);
+    loops_said_are_read(files);
 }
 
 /// A paste puts each dependent it found as the cut left it back on an id it
@@ -1330,21 +1320,12 @@ fn pastes_relink(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     assert_eq!(short, Vec::<Vec<u8>>::new());
 }
 
-/// A dependent a paste kept out as a cycle holds when a path of `dep:`
-/// leads from the id back to the dependent, done lines too, and the
-/// dependent has no `dep:` on it. A loop said holds when the key brought
+/// A loop said holds when the key brought
 /// in a link of it: a `dep:` gained, a line reopened, or a link of an id
 /// that had a twin before.
-fn kept_cycles_are_read(files: &impl Fn(&[u8]) -> Files) {
+fn loops_said_are_read(files: &impl Fn(&[u8]) -> Files) {
     // before, after, the paths said, whether they are what the key says
     type Said<'a> = (&'a [u8], &'a [u8], Vec<Vec<(usize, usize)>>, bool);
-    let closes = |todo: &[u8]| {
-        let files = files(todo);
-        catch_unwind(|| closes(&files, (0, 0), "b", "")).is_ok()
-    };
-    assert!(closes(b"H id:h\nB id:b dep:c\nx C id:c dep:h"));
-    assert!(!closes(b"H id:h\nB id:b dep:c\nC id:c"));
-    assert!(!closes(b"H id:h dep:b\nB id:b dep:h"));
     // a prerequisite in done.txt blocks none, `x` or not
     let blocked =
         |done: &[u8]| blocked_at(&[b"H dep:o".into(), done.into()], (0, 0));

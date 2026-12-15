@@ -368,7 +368,7 @@ pub(super) fn unrestored<'c>(
         })
         .collect();
     for c in &said.clauses {
-        if let Kind::Unrestored(id) | Kind::Closes(id) = &c.kind {
+        if let Kind::Unrestored(id) = &c.kind {
             // one with nothing to put back may still be said, by its id
             let ours = clip.links.iter().any(|l| l.id == id.as_bytes());
             assert!(ours, "no dependent of {id} in the clipboard: {c:?}");
@@ -436,12 +436,9 @@ pub(super) fn unrelinked(
     let [had, holds] = [before, wrote].map(ids);
     let added = |dep: &Vec<u8>| holds.contains(dep) && !had.contains(dep);
     let told = |id: &[u8]| {
-        said.clauses.iter().any(|c| {
-            let (Kind::Unrestored(i) | Kind::Closes(i)) = &c.kind else {
-                return false;
-            };
-            i.as_bytes() == id
-        })
+        said.clauses.iter().any(
+            |c| matches!(&c.kind, Kind::Unrestored(i) if i.as_bytes() == id),
+        )
     };
     let waits = |l: &Links, s: &Since| {
         let row = s.at(l.stacks[0]).0.and_then(|r| at(moved, r));

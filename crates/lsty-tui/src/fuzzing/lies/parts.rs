@@ -205,7 +205,6 @@ fn of_task(of: &mut O) -> Result<Vec<Part<'_>>, Unchecked> {
         O::Added(how @ (Added::Added | Added::Named), id, text) => {
             added(how, id, text)
         }
-        O::WouldCloseCycle(id) => vec![Part::Id(Lie::WouldCloseCycleId, id)],
         O::NextAdded(next, why) => vec![
             Part::Text(Lie::NextAddedText, next),
             Part::Date(Lie::NextAddedDue, why),

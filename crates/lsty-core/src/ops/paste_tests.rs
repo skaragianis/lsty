@@ -1,7 +1,8 @@
 use super::{
     Outcome, PasteLine, Place, Relink, Target, del, parse_one, parse_refs,
-    paste,
+    paste, redo,
     test_util::{Dir, folder, parts, said},
+    undo,
 };
 use crate::{
     errs::{Code, Nr, Result},
@@ -389,38 +390,112 @@ fn a_dependent_that_is_gone_is_reported() {
     );
 }
 
+/// A line `raw` whose cut took the `dep:` tags from the line `nr`, which
+/// read `before`.
+fn unlinked_by(raw: &str, nr: u32, before: &str) -> PasteLine {
+    let after = before.split(" dep:").next().unwrap_or_default();
+    own_with(raw, vec![relink(nr, before, after)])
+}
+
+/// The list, the lines pasted and where, the list after and what the
+/// paste says.
+type Looped = (
+    &'static str,
+    Vec<PasteLine>,
+    Place,
+    &'static str,
+    &'static str,
+);
+
+// A link that closes a loop is written, as a copy's as a move's, and the
+// loop is said once, whatever the order of the lines cut; a redo says it
+// again.
 #[test]
-fn a_link_that_would_close_a_cycle_is_not_restored() {
-    let dir = folder("\nB id:b\nC id:c dep:b\n", None);
-    let line =
-        own_with("A id:a dep:c", vec![relink(2, "B id:b dep:a", "B id:b")]);
-    let out = paste_at(&dir, &[line], &Place::After(anchor("3"))).expect("p");
-    assert_eq!(dir.todo(), "\nB id:b\nC id:c dep:b\nA id:a dep:c\n");
-    assert_eq!(
-        messages(&out),
-        ["moved 1 task", "2: dep:a would close a cycle; not restored"]
-    );
-    // through a copy's dependent, which waits for the copy, before a move
-    // reads the links and after
-    let copy =
-        || own_with("A id:a dep:x", vec![relink(2, "B id:b dep:a", "B id:b")]);
-    let moved =
-        || own_with("M id:m dep:b", vec![relink(3, "X id:x dep:m", "X id:x")]);
-    let lead = own_with("Z id:z", vec![relink(4, "Y id:y dep:z", "Y id:y")]);
-    let loop_ = "3: dep:m would close a cycle; not restored";
-    for (lines, said) in [
+#[expect(clippy::too_many_lines, reason = "a table")]
+fn a_link_that_closes_a_loop_is_written_and_said() {
+    let a = |waits| own_with("A id:a dep:k", vec![relink(3, waits, "K id:k")]);
+    let b = |waits| own_with("B id:b", vec![relink(3, waits, "K id:k")]);
+    let copy = || unlinked_by("A id:a dep:x", 2, "B id:b dep:a");
+    let moved = || unlinked_by("M id:m dep:b", 3, "X id:x dep:m");
+    loops_pasted(vec![
         (
+            "\nB id:b\nC id:c dep:b\n",
+            vec![unlinked_by("A id:a dep:c", 2, "B id:b dep:a")],
+            Place::After(anchor("3")),
+            "\nB id:b dep:a\nC id:c dep:b\nA id:a dep:c\n",
+            "moved 1 task; relinked 2; 2 → 4 → 3 → 2 is now a dependency cycle",
+        ),
+        (
+            "A id:a\nB id:b\nX id:x\nY id:y\n",
             vec![copy(), moved()],
-            ["pasted 2 tasks (1 task moved)", "relinked 2", loop_],
+            Place::End,
+            "A id:a\nB id:b dep:aaaa\nX id:x dep:m\nY id:y\n2026-09-29 A dep:x id:aaaa\nM id:m dep:b\n",
+            "pasted 2 tasks (1 task moved); relinked 2, 3; 2 → 5 → 3 → 6 → 2 is now a dependency cycle",
         ),
         (
-            vec![lead, copy(), moved()],
-            ["pasted 3 tasks (2 tasks moved)", "relinked 4, 2", loop_],
+            "A id:a\nB id:b\nX id:x\nY id:y\n",
+            vec![unlinked_by("Z id:z", 4, "Y id:y dep:z"), copy(), moved()],
+            Place::End,
+            "A id:a\nB id:b dep:aaaa\nX id:x dep:m\nY id:y dep:z\nZ id:z\n2026-09-29 A dep:x id:aaaa\nM id:m dep:b\n",
+            "pasted 3 tasks (2 tasks moved); relinked 4, 2, 3; 2 → 6 → 3 → 7 → 2 is now a dependency cycle",
         ),
-    ] {
-        let dir = folder("A id:a\nB id:b\nX id:x\nY id:y\n", None);
-        let out = paste_at(&dir, &lines, &Place::End).expect("p");
-        assert_eq!(messages(&out), said);
+        (
+            "\n\nX id:x\nY id:y\n",
+            vec![
+                unlinked_by("A id:a dep:y", 3, "X id:x dep:a"),
+                unlinked_by("B id:b dep:x", 4, "Y id:y dep:b"),
+            ],
+            Place::After(anchor("4")),
+            "\n\nX id:x dep:a\nY id:y dep:b\nA id:a dep:y\nB id:b dep:x\n",
+            "moved 2 tasks; relinked 3, 4; 3 → 5 → 4 → 6 → 3 is now a dependency cycle",
+        ),
+        (
+            "\n\nK id:k\nD\nB id:b\n",
+            vec![a("K id:k dep:a dep:b"), b("K id:k dep:a dep:b")],
+            Place::End,
+            "\n\nK id:k dep:a dep:aaaa\nD\nB id:b\nA id:a dep:k\n2026-09-29 B id:aaaa\n",
+            "pasted 2 tasks (1 task moved); relinked 3; 3 → 6 → 3 is now a dependency cycle",
+        ),
+        (
+            "\n\nK id:k\nD\nB id:b\n",
+            vec![a("K id:k dep:b dep:a"), b("K id:k dep:b dep:a")],
+            Place::End,
+            "\n\nK id:k dep:aaaa dep:a\nD\nB id:b\nA id:a dep:k\n2026-09-29 B id:aaaa\n",
+            "pasted 2 tasks (1 task moved); relinked 3; 3 → 6 → 3 is now a dependency cycle",
+        ),
+        (
+            "\n\nK id:k\nD\n",
+            vec![a("K id:k dep:a dep:b"), b("K id:k dep:a dep:b")],
+            Place::End,
+            "\n\nK id:k dep:a dep:b\nD\nA id:a dep:k\nB id:b\n",
+            "moved 2 tasks; relinked 3; 3 → 5 → 3 is now a dependency cycle",
+        ),
+        (
+            "\n\nK id:k\nD\n",
+            vec![b("K id:k dep:a dep:b"), a("K id:k dep:a dep:b")],
+            Place::End,
+            "\n\nK id:k dep:a dep:b\nD\nB id:b\nA id:a dep:k\n",
+            "moved 2 tasks; relinked 3; 3 → 6 → 3 is now a dependency cycle",
+        ),
+    ]);
+}
+
+/// Pastes each row, then undoes it, which says nothing of the loop it
+/// takes out, and redoes it, which says the loop again.
+fn loops_pasted(rows: Vec<Looped>) {
+    for (list, lines, place, after, said) in rows {
+        let dir = folder(list, None);
+        let mut out = paste_at(&dir, &lines, &place).expect("paste");
+        assert_eq!(dir.todo(), after, "{list:?}");
+        assert_eq!(messages(&out).join("; "), said, "{list:?}");
+        let rec = out.take_undo().expect("record");
+        let mut undone = undo(&dir.env(), &rec).expect("undo");
+        assert_eq!(messages(&undone), [""; 0], "{list:?}");
+        let back = undone.take_undo().expect("record");
+        let redone = redo(&dir.env(), &back).expect("redo");
+        assert_eq!(dir.todo(), after, "{list:?}");
+        let looped = said.rsplit("; ").next().unwrap_or_default();
+        assert_eq!(messages(&redone), [looped], "{list:?}");
     }
 }
 
@@ -549,59 +624,6 @@ fn a_dependency_cycle_in_pasted_text_is_warned_about() {
         panic!("{:?}", out.said());
     };
     assert_eq!(name.id.as_ref().map(FoundId::as_str), Some("b"));
-}
-
-#[test]
-fn a_link_closes_a_cycle_when_the_id_already_waits_for_the_dependent() {
-    let edge = |from: &str, to: &[&str]| {
-        (
-            from.as_bytes().to_vec(),
-            to.iter().map(|t| t.as_bytes().to_vec()).collect::<Vec<_>>(),
-        )
-    };
-    let graph: super::relink::Graph =
-        [edge("a", &["b"]), edge("b", &["c", "a"]), edge("c", &[])]
-            .into_iter()
-            .collect();
-    let rows: [(&str, &str, bool); 7] = [
-        ("a", "a", true),
-        ("a", "b", true),
-        ("a", "c", true),
-        ("c", "a", false),
-        ("b", "c", true),
-        ("a", "z", false),
-        ("z", "a", false),
-    ];
-    for (id, dependent, want) in rows {
-        let got = super::relink::closes_cycle(
-            &graph,
-            id.as_bytes(),
-            dependent.as_bytes(),
-        );
-        assert_eq!(got, want, "{id} {dependent}");
-    }
-}
-
-#[test]
-fn a_restored_link_counts_when_the_next_one_is_checked() {
-    let dir = folder("\n\nX id:x\nY id:y\n", None);
-    let a =
-        own_with("A id:a dep:y", vec![relink(3, "X id:x dep:a", "X id:x")]);
-    let b =
-        own_with("B id:b dep:x", vec![relink(4, "Y id:y dep:b", "Y id:y")]);
-    let out = paste_at(&dir, &[a, b], &Place::After(anchor("4"))).expect("p");
-    assert_eq!(
-        dir.todo(),
-        "\n\nX id:x dep:a\nY id:y\nA id:a dep:y\nB id:b dep:x\n"
-    );
-    assert_eq!(
-        messages(&out),
-        [
-            "moved 2 tasks",
-            "relinked 3",
-            "4: dep:b would close a cycle; not restored"
-        ]
-    );
 }
 
 #[test]

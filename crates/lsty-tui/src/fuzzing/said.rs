@@ -418,9 +418,6 @@ pub(super) enum Kind {
     /// `2 → 1 → 2 is now a dependency cycle`: a loop the key brought in,
     /// the tasks of its path.
     Loop(Vec<Name>),
-    /// `1: dep:b would close a cycle; not restored`: a dependent a paste did
-    /// not put back, by the id it waited for.
-    Closes(String),
     /// `is blocked by` and what follows.
     Blocked(Blocked),
     /// `4 reopened`.
@@ -565,12 +562,10 @@ impl Kind {
             | Self::Yours
             | Self::Back(_)
             | Self::Reopened => By::Claim,
-            // `Closes`: `clip_held` also takes its id from those it owes.
             Self::Waits(..)
             | Self::Blocked(_)
             | Self::Cycle(_)
-            | Self::Loop(_)
-            | Self::Closes(_) => By::Waits,
+            | Self::Loop(_) => By::Waits,
             Self::Twins(_)
             | Self::NowOn(..)
             | Self::Renew(_)
@@ -628,7 +623,6 @@ impl Kind {
             | Self::Moved(_)
             | Self::Cycle(_)
             | Self::Loop(_)
-            | Self::Closes(_)
             | Self::Blocked(_)
             | Self::Reopened
             | Self::Deleted
@@ -722,7 +716,6 @@ impl Kind {
             | Self::Emptied
             | Self::Twins(_)
             | Self::Cycle(_)
-            | Self::Closes(_)
             | Self::Blocked(_)
             | Self::Echo(
                 Echo::Passed { .. }
@@ -1176,7 +1169,6 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
         | O::HasNoTerm(_)
         | O::AlreadyIn(_) => Kind::Unmade,
         O::NextAdded(text, _) => Kind::NextAdded(text.clone()),
-        O::WouldCloseCycle(id) => Kind::Closes(id.clone()),
         O::Claim(how, holder, yours, since) => {
             assert!(since.is_none(), "a claim since {since:?} on a key");
             note = yours.then_some(Kind::Yours);
