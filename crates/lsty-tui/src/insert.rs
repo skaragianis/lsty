@@ -501,7 +501,7 @@ impl Model {
                 let first = first_touched(&outcome);
                 // The field is as the person will see it when the message
                 // names rows and notes the sticky one.
-                self.adopt_then(outcome, clock, |m| {
+                self.adopt_then(outcome, clock, |m, _| {
                     m.end_edit();
                     again.then(|| m.open_new_at(first, true));
                 });

@@ -400,6 +400,28 @@ fn a_link_that_would_close_a_cycle_is_not_restored() {
         messages(&out),
         ["moved 1 task", "2: dep:a would close a cycle; not restored"]
     );
+    // through a copy's dependent, which waits for the copy, before a move
+    // reads the links and after
+    let copy =
+        || own_with("A id:a dep:x", vec![relink(2, "B id:b dep:a", "B id:b")]);
+    let moved =
+        || own_with("M id:m dep:b", vec![relink(3, "X id:x dep:m", "X id:x")]);
+    let lead = own_with("Z id:z", vec![relink(4, "Y id:y dep:z", "Y id:y")]);
+    let loop_ = "3: dep:m would close a cycle; not restored";
+    for (lines, said) in [
+        (
+            vec![copy(), moved()],
+            ["pasted 2 tasks (1 task moved)", "relinked 2", loop_],
+        ),
+        (
+            vec![lead, copy(), moved()],
+            ["pasted 3 tasks (2 tasks moved)", "relinked 4, 2", loop_],
+        ),
+    ] {
+        let dir = folder("A id:a\nB id:b\nX id:x\nY id:y\n", None);
+        let out = paste_at(&dir, &lines, &Place::End).expect("p");
+        assert_eq!(messages(&out), said);
+    }
 }
 
 #[test]
@@ -414,13 +436,103 @@ fn copies_and_foreign_text_get_an_id_and_moves_keep_theirs() {
     );
 }
 
+/// The list, the lines pasted, their dependent on line 2 before the cut
+/// took its `dep:` on them, the list after and what the paste says.
+type Copied = (
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+);
+
+const COPIED: &[Copied] = &[
+    (
+        "A id:a\nB dep:c\n",
+        &["A id:a"],
+        "B dep:a dep:c",
+        "A id:a\nB dep:aaaa dep:c\n2026-09-29 A id:aaaa\n",
+        &["pasted 1 task", "relinked 2"],
+    ),
+    // waiting for the line's id again, it gets no second link
+    (
+        "A id:a\nB dep:a\n",
+        &["A id:a"],
+        "B dep:a",
+        "A id:a\nB dep:a\n2026-09-29 A id:aaaa\n",
+        &["pasted 1 task"],
+    ),
+    // gone since the cut, as for a move
+    (
+        "A id:a\n\n",
+        &["A id:a"],
+        "B dep:a",
+        "A id:a\n\n2026-09-29 A id:aaaa\n",
+        &["pasted 1 task", "a dependent of a is gone"],
+    ),
+    (
+        "A id:a\nB +y\n",
+        &["A id:a"],
+        "B dep:a",
+        "A id:a\nB +y\n2026-09-29 A id:aaaa\n",
+        &["pasted 1 task", "2 changed since; dep:a not restored"],
+    ),
+    // a loop the link closes is written and said
+    (
+        "A id:a\nB id:b\n",
+        &["A id:a dep:b"],
+        "B id:b dep:a",
+        "A id:a\nB id:b dep:aaaa\n2026-09-29 A dep:b id:aaaa\n",
+        &[
+            "pasted 1 task",
+            "relinked 2",
+            "2 → 3 → 2 is now a dependency cycle",
+        ],
+    ),
+    // a dependent of a copy and a move waits for the copy and the line moved
+    (
+        "A id:a\nC\n",
+        &["A id:a", "B id:b"],
+        "C dep:a dep:b",
+        "A id:a\nC dep:aaaa dep:b\n2026-09-29 A id:aaaa\nB id:b\n",
+        &["pasted 2 tasks (1 task moved)", "relinked 2"],
+    ),
+    // of a line pasted twice, for the line moved
+    (
+        "X\nC\n",
+        &["A id:a", "A id:a"],
+        "C dep:a",
+        "X\nC dep:a\nA id:a\n2026-09-29 A id:aaaa\n",
+        &["pasted 2 tasks (1 task moved)", "relinked 2"],
+    ),
+    // and of two copies, for both copies
+    (
+        "A id:a\nC\nB id:b\n",
+        &["A id:a", "B id:b"],
+        "C dep:a dep:b",
+        "A id:a\nC dep:aaaa dep:bbbb\nB id:b\n2026-09-29 A id:aaaa\n2026-09-29 B id:bbbb\n",
+        &["pasted 2 tasks", "relinked 2"],
+    ),
+];
+
 #[test]
-fn a_copy_restores_nothing() {
-    let dir = folder("A id:a\nB\n", None);
-    let line = own_with("A id:a", vec![relink(2, "B dep:a", "B")]);
-    let out = paste_at(&dir, &[line], &Place::After(anchor("2"))).expect("p");
-    assert_eq!(dir.todo(), "A id:a\nB\n2026-09-29 A id:aaaa\n");
-    assert_eq!(messages(&out), ["pasted 1 task"]);
+fn a_copy_gives_its_dependents_a_link_to_it() {
+    for &(list, pasted, waited, after, said) in COPIED {
+        let dir = folder(list, None);
+        let ids = pasted
+            .iter()
+            .flat_map(|p| p.split(' '))
+            .filter_map(|w| w.strip_prefix("id:"));
+        let left = ids.fold(waited.to_owned(), |left, id| {
+            left.replace(&format!(" dep:{id}"), "")
+        });
+        let lines: Vec<_> = (pasted.iter())
+            .map(|p| own_with(p, vec![relink(2, waited, &left)]))
+            .collect();
+        let out = paste_at(&dir, &lines, &Place::End).expect("paste");
+        assert_eq!(dir.todo(), after, "{list:?}");
+        assert_eq!(messages(&out), said, "{list:?}");
+    }
 }
 
 #[test]

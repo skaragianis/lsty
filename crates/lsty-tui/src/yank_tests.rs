@@ -245,6 +245,7 @@ fn a_refused_delete_leaves_the_kept_dependents_to_follow_their_lines() {
 // What the cascade kept is used once; undoing its paste gives it back
 // and a redo takes it again.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a table")]
 fn the_kept_links_are_used_by_one_paste() {
     let linked = "\nB dep:a\nC\n2026-09-29 A id:a\n";
     let copied = "\nB dep:a\nC\n2026-09-29 A id:a\n2026-09-29 A id:t001\n";
@@ -257,8 +258,53 @@ fn the_kept_links_are_used_by_one_paste() {
         ),
         ("Gpup", linked, "moved 1 task; relinked 1"),
         ("Gpupup", linked, "moved 1 task; relinked 1"),
+        // one a paste left waiting is let go, also when a redo unlinks it
+        (
+            "Go2026-09-29 A id:a<CR><Esc>ggA dep:a<CR>p\
+             ggA<BS><BS><BS><BS><BS><BS><CR>u<C-r>p",
+            "\nB\n2026-09-29 A id:t002\n2026-09-29 A id:t001\nC\n\
+             2026-09-29 A id:a\n",
+            "pasted 1 task",
+        ),
+        // a second paste does not take what the first took
+        (
+            "Go2026-09-29 A id:a<CR><Esc>ppuup",
+            "\nB dep:t003\nC\n2026-09-29 A id:a\n2026-09-29 A id:t003\n",
+            "pasted 1 task; relinked 1",
+        ),
         ("Gpupu<C-r>", linked, "redid: moved 1 task; relinked 1"),
         ("Gpu<C-r>p", copied, "pasted 1 task"),
+        // nor what a redo of an edit changed
+        (
+            "GpggA<BS><BS><BS><BS><BS><BS> +x<CR>u<C-r>p",
+            "\nB +x\n2026-09-29 A id:t001\nC\n2026-09-29 A id:a\n",
+            "pasted 1 task",
+        ),
+        // what a paste took and an edit unlinked is not the clipboard's
+        (
+            "GpggA<BS><BS><BS><BS><BS><BS><CR>p",
+            "\nB\n2026-09-29 A id:t001\nC\n2026-09-29 A id:a\n",
+            "pasted 1 task",
+        ),
+        // a copy takes the links the cut left
+        (
+            "Go2026-09-29 A id:a<CR><Esc>p",
+            "\nB dep:t001\nC\n2026-09-29 A id:a\n2026-09-29 A id:t001\n",
+            "pasted 1 task; relinked 1",
+        ),
+        // undone, the copy's links go back to the cut line
+        (
+            "Go2026-09-29 A id:a<CR><Esc>pup",
+            "\nB dep:t002\nC\n2026-09-29 A id:a\n2026-09-29 A id:t002\n",
+            "pasted 1 task; relinked 1",
+        ),
+        // redone, they are its copy's again
+        (
+            "Go2026-09-29 A id:a<CR><Esc>pu<C-r>p",
+            "\nB dep:t001\nC\n2026-09-29 A id:a\n2026-09-29 A id:t001\n\
+             2026-09-29 A id:t002\n",
+            "pasted 1 task",
+        ),
         // an add of the cut's text is not its paste coming back
         (
             "Go2026-09-29 A id:a<CR><Esc>uGp",
@@ -273,6 +319,46 @@ fn the_kept_links_are_used_by_one_paste() {
         keys(&mut model, typed);
         assert_eq!(todo_of(dir.path()), file, "{typed}");
         assert_eq!(model.message.text(), Some(said), "{typed}");
+    }
+}
+
+// A dependent of two cut lines waits for each as pasted, copied or moved,
+// also after an undo, whatever the order of its links: typed back (`A` or
+// both), the keys, the dependent written and the lines below it.
+#[test]
+fn a_dependent_of_two_cut_lines_waits_for_both_as_pasted() {
+    let twice = "2026-09-29 A id:a\n2026-09-29 B id:b\n\
+                 2026-09-29 A id:t003\n2026-09-29 B id:t004\n";
+    let mixed = "2026-09-29 A id:a\n2026-09-29 A id:t003\nB id:b\n";
+    let moved = "A id:a\nB id:b\n";
+    let (a, ab) = ("GoA id:a<CR><Esc>", "GoA id:a<CR><Esc>GoB id:b<CR><Esc>");
+    for (waits, back, typed, dependent, rest, said) in [
+        ("a b", ab, "pup", "t003 t004", twice, "pasted 2 tasks"),
+        ("b a", ab, "pup", "t004 t003", twice, "pasted 2 tasks"),
+        ("a b", ab, "pu<C-r>up", "t003 t004", twice, "pasted 2 tasks"),
+        ("a b", ab, "puuup", "a b", moved, "moved 2 tasks"),
+        (
+            "a b",
+            ab,
+            "puuGp",
+            "t003 b",
+            mixed,
+            "pasted 2 tasks (1 task moved)",
+        ),
+        ("a b", a, "puuGp", "a b", moved, "moved 2 tasks"),
+        ("b a", a, "puuGp", "b a", moved, "moved 2 tasks"),
+    ] {
+        let deps = |ids: &str| ids.replace(' ', " dep:");
+        let start = format!("A id:a\nB id:b\nC dep:{}\nD\n", deps(waits));
+        let dir = workdir(&start);
+        let board = Board::default();
+        let mut model = model_with(dir.path(), &board);
+        board.take(&press(&mut model, "2dd"));
+        keys(&mut model, &format!("{back}{typed}"));
+        let file = format!("\n\nC dep:{}\nD\n{rest}", deps(dependent));
+        assert_eq!(todo_of(dir.path()), file, "{back} {typed}");
+        let said = format!("{said}; relinked 1");
+        assert_eq!(model.message.text(), Some(&said[..]), "{back} {typed}");
     }
 }
 

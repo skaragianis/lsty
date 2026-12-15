@@ -42,7 +42,7 @@ use claims::{
     Claim, Held, Reopen, back_to, echoes_held, heads, said_held,
     said_of_lines, touched,
 };
-use clip::{Clip, clip_held};
+use clip::{Clip, RETYPE, clip_held, retyped};
 #[cfg(test)]
 pub(crate) use lies::{GATE, Gate, Lie, Told};
 use pressed::Press;
@@ -1568,6 +1568,7 @@ fn step(
 fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
     // a step leaves the settings as it found them
     let creation = side.model.deps.config.include_creation;
+    let typed = (op == RETYPE).then(|| retyped(side)).flatten();
     let (key, then) = match op {
         DUE => ("gD", ""),
         UNOWN => UNOWNED,
@@ -1579,6 +1580,7 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
         GO => ("go", ""),
         remembered::GV => ("gv", ""),
         DEP_ONLY => ("cc", "dep:b"),
+        RETYPE if typed.is_some() => ("Go", typed.as_deref().unwrap_or("")),
         _ if STARTS.contains(&op) => [("a", START), ("gt", &START[1..])]
             [usize::from(op - STARTS.start())],
         _ => KEYS[usize::from(op) % KEYS.len()],

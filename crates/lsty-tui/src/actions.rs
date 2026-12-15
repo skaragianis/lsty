@@ -257,7 +257,7 @@ impl Model {
         outcome: Outcome,
         clock: Clock,
     ) -> Vec<Msg> {
-        self.adopt_then(outcome, clock, |_| ())
+        self.adopt_then(outcome, clock, |_, _| ())
     }
 
     /// `adopt`, running `then` once the list is installed and before the
@@ -266,12 +266,12 @@ impl Model {
         &mut self,
         mut outcome: Outcome,
         clock: Clock,
-        then: impl FnOnce(&mut Self),
+        then: impl FnOnce(&mut Self, Option<&ops::UndoRecord>),
     ) -> Vec<Msg> {
         let was = self.accept_read(outcome.read(), &clock);
         let msgs = outcome.said().to_vec();
         if outcome.no_op() {
-            then(self);
+            then(self, None);
             let said = self.put_said(&msgs, &was);
             self.live.no_op = Some((msgs, self.message.count()));
             return said;
@@ -288,9 +288,9 @@ impl Model {
         let from = self.cursor_place();
         let landed = self.install(snap, clock, wrote.as_ref());
         if let Some(record) = &record {
-            self.keep_links(record);
+            self.keep_links(record, false);
         }
-        then(self);
+        then(self, record.as_ref());
         let said = self.put_said(&msgs, &was);
         if !landed {
             self.stick_cursor(&touched, from);

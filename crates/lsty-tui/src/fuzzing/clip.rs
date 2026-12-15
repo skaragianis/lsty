@@ -6,12 +6,18 @@ use std::cmp::Ordering;
 use lsty_core::{clip::Pasteboard, keys::Action, todotxt::Line};
 
 use super::{
-    Files, Press, Spot, but_deps,
+    Files, Press, Side, Spot, but_deps,
     claims::{lines, rows_kept, twins},
     line_at,
     said::{By, Kind, Message},
 };
 use crate::{history::Way, test_util::Board};
+
+/// The step byte that types back, with `Go`, the first line of the
+/// clipboard whose `id:` no line of the todo file holds: the person putting
+/// back by hand what they cut. With none, it is the key of `KEYS` it picks.
+/// No seed held it.
+pub(super) const RETYPE: u8 = 0xE0;
 
 /// The dependents the lines of the clipboard hold, as the list keeps them:
 /// how many times the clipboard was written, and the lines that hold some.
@@ -73,6 +79,11 @@ pub(super) struct Since {
 }
 
 impl Links {
+    /// The line of `files` the dependent `s` stands on, if any.
+    fn line_in<'f>(&self, s: &Since, files: &'f Files) -> Option<&'f [u8]> {
+        s.at(self.stacks[0]).0.and_then(|r| line_at(files, (0, r)))
+    }
+
     /// Whether the line `at`, of the files the list last read, is a
     /// dependent not as the write that unlinked it left it: one the list's
     /// keys changed, or a write behind the list moved or changed.
@@ -201,6 +212,11 @@ impl Since {
     }
 }
 
+/// Whether a dependent's line is blank: a delete left nothing of it.
+fn blank(line: &[u8]) -> bool {
+    line.trim_ascii().is_empty()
+}
+
 /// The row `moved` puts the row `r` on, if any.
 fn at(moved: &Moved, r: usize) -> Option<usize> {
     moved.get(r).copied().flatten()
@@ -217,6 +233,18 @@ fn rewritten(
     let was = line_at(read, (0, row?));
     let now = line_at(wrote, (0, at(moved, row?)?));
     now.filter(|_| now != was).map(<[u8]>::to_vec)
+}
+
+/// The lines of todo.txt in `a` that `b` does not have as often.
+fn lines_not_in(a: &Files, b: &Files) -> Vec<Vec<u8>> {
+    let mut rest: Vec<&[u8]> = b[0].split(|b| *b == b'\n').collect();
+    let mut out = Vec::new();
+    for l in a[0].split(|b| *b == b'\n') {
+        if !take(&mut rest, l) {
+            out.push(l.to_vec());
+        }
+    }
+    out
 }
 
 /// Takes `line` out of `rest`, when it is there.
@@ -252,6 +280,18 @@ fn unlinked(
         ours.then(|| (row, now.to_vec()))
     };
     b.iter().enumerate().filter_map(left).collect()
+}
+
+/// The lines a write from `a` to `b` changed in their `dep:` tags alone,
+/// each as it was and as left.
+fn relinked(a: &Files, b: &Files) -> Vec<[Vec<u8>; 2]> {
+    let mut left = lines_not_in(b, a);
+    let mut pairs = Vec::new();
+    for was in lines_not_in(a, b) {
+        let at = left.iter().position(|l| but_deps(l) == but_deps(&was));
+        pairs.extend(at.map(|at| [was.clone(), left.swap_remove(at)]));
+    }
+    pairs
 }
 
 /// The dependents the lines of the clipboard (`board`, written `copies`
@@ -305,25 +345,23 @@ pub(super) fn clip_after(
 /// The ids of the dependents a paste over `before` did not put back and
 /// its message (`said`) does not say so of: each the lines of the clipboard
 /// hold (`clip`) whose row in `before` holds it other than as the write
-/// that unlinked it left it needs a clause on its id. No row holds it as it
-/// was while the clipboard keeps it: a write that puts its `dep:` back
-/// with the line lets go of it, and none puts the `dep:` back alone, as a
-/// `dep:` on an id no task has is refused. A line whose id the file holds
-/// again is pasted as a new task, which relinks nothing.
+/// that unlinked it left it needs a clause on its id, one that is gone
+/// too, but not one that waits for the id again.
+/// No row holds it as it was while the clipboard keeps it: a write that
+/// puts its `dep:` back with the line lets go of it, and none puts the
+/// `dep:` back alone, as a `dep:` on an id no task has is refused.
 pub(super) fn unrestored<'c>(
     clip: &'c Clip,
     said: &Message,
     before: &Files,
 ) -> Vec<&'c [u8]> {
     let kept = |l: &Links, s: &Since| {
-        let line = s.at(l.stacks[0]).0.and_then(|r| line_at(before, (0, r)));
-        line.is_some_and(|line| line == s.left)
+        l.line_in(s, before).is_some_and(|line| {
+            let waits = Line::parse(line).tags().deps.contains(&&l.id[..]);
+            line == s.left || waits
+        })
     };
     let mut missing: Vec<&[u8]> = (clip.links.iter())
-        .filter(|l| {
-            let is = |t: &[u8]| Line::parse(t).tags().id == Some(&l.id[..]);
-            twins(&before[0], is) == 0
-        })
         .flat_map(|l| {
             let lost = l.since.iter().filter(|s| !kept(l, s));
             lost.map(|_| l.id.as_slice())
@@ -331,6 +369,9 @@ pub(super) fn unrestored<'c>(
         .collect();
     for c in &said.clauses {
         if let Kind::Unrestored(id) | Kind::Closes(id) = &c.kind {
+            // one with nothing to put back may still be said, by its id
+            let ours = clip.links.iter().any(|l| l.id == id.as_bytes());
+            assert!(ours, "no dependent of {id} in the clipboard: {c:?}");
             take(&mut missing, id.as_bytes());
         } else if !matches!(c.kind, Kind::ChangedSince(_)) {
             assert!(c.kind.by() != By::Clip, "{c:?}");
@@ -345,10 +386,7 @@ pub(super) fn unrestored<'c>(
 fn changed_since(clip: &Clip, press: &Press<'_>, before: &Files) {
     let stale = press.listed != before;
     let changed = |l: &Links| {
-        let line = |s: &Since| {
-            s.at(l.stacks[0]).0.and_then(|r| line_at(before, (0, r)))
-        };
-        let blank = |s| line(s).is_some_and(|t| t.trim_ascii().is_empty());
+        let blank = |s| l.line_in(s, before).is_some_and(blank);
         l.since.iter().any(|s| s.lost && !blank(s))
     };
     for c in &press.said.clauses {
@@ -365,8 +403,72 @@ fn pasted(press: &Press<'_>, [before, wrote]: [&Files; 2]) -> bool {
     press.aim.is_some_and(|a| paste.contains(&a)) && wrote != before
 }
 
+/// The ids of the task lines of `files`.
+fn ids(files: &Files) -> Vec<Vec<u8>> {
+    let lines = files.iter().flat_map(|f| f.split(|b| *b == b'\n'));
+    lines
+        .filter_map(|l| Some(Line::parse(l).tags().id?.to_vec()))
+        .collect()
+}
+
+/// The ids the `dep:` tags of `line` name.
+fn deps(line: &[u8]) -> Vec<Vec<u8>> {
+    Line::parse(line)
+        .tags()
+        .deps
+        .into_iter()
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// What a paste from `before` to `wrote`, its lines put where `moved`
+/// says, left unlinked: the id of each line of the clipboard (`clip`) one
+/// of whose dependents it found as the cut left it, waiting on no id the
+/// paste added (the line's own, moved, or its copy's) after it, and the
+/// message (`said`) says nothing of; and each id no task holds that a
+/// `dep:` the paste gave a line names.
+pub(super) fn unrelinked(
+    clip: &Clip,
+    said: &Message,
+    (before, wrote): (&Files, &Files),
+    moved: &Moved,
+) -> Vec<Vec<u8>> {
+    let [had, holds] = [before, wrote].map(ids);
+    let added = |dep: &Vec<u8>| holds.contains(dep) && !had.contains(dep);
+    let told = |id: &[u8]| {
+        said.clauses.iter().any(|c| {
+            let (Kind::Unrestored(i) | Kind::Closes(i)) = &c.kind else {
+                return false;
+            };
+            i.as_bytes() == id
+        })
+    };
+    let waits = |l: &Links, s: &Since| {
+        let row = s.at(l.stacks[0]).0.and_then(|r| at(moved, r));
+        let line = row.and_then(|r| line_at(wrote, (0, r)));
+        line.is_some_and(|l| deps(l).iter().any(added))
+    };
+    let mut short: Vec<Vec<u8>> = (clip.links.iter())
+        .filter(|l| !told(&l.id))
+        .filter(|l| {
+            l.since.iter().any(|s| {
+                l.line_in(s, before) == Some(&s.left[..]) && !waits(l, s)
+            })
+        })
+        .map(|l| l.id.clone())
+        .collect();
+    for [was, now] in relinked(before, wrote) {
+        let [was, now] = [was, now].map(|l| deps(&l));
+        let dead = now.into_iter().filter(|d| !was.contains(d));
+        short.extend(dead.filter(|d| !holds.contains(d)));
+    }
+    short
+}
+
 /// Checks that a paste says each dependent the clipboard holds (`clip`)
-/// that it did not put back, and that each it says changed since did.
+/// that it did not put back, and that each it says changed since did;
+/// and that it put back each it found as the cut left it, on ids a task
+/// holds ([`unrelinked`]).
 pub(super) fn unrestored_held(
     clip: &Clip,
     press: &Press<'_>,
@@ -374,9 +476,17 @@ pub(super) fn unrestored_held(
 ) {
     let missing = unrestored(clip, &press.said, files[0]);
     changed_since(clip, press, files[0]);
+    let pasted = pasted(press, files);
     assert!(
-        !pasted(press, files) || missing.is_empty(),
+        !pasted || missing.is_empty(),
         "not restored: {}",
+        press.name
+    );
+    let moved = press.moved[0];
+    let short = || unrelinked(clip, &press.said, (files[0], files[1]), moved);
+    assert!(
+        !pasted || short().is_empty(),
+        "not relinked: {}",
         press.name
     );
 }
@@ -402,4 +512,15 @@ pub(super) fn clip_held(
         (before, wrote),
         board,
     )
+}
+
+/// What `RETYPE` types back of the clipboard of `side`, if anything.
+pub(super) fn retyped(side: &Side) -> Option<String> {
+    let text = side.board.read().unwrap_or_default();
+    let todo = side.files()[0].clone();
+    let id = |l: &[u8]| Line::parse(l).tags().id.map(<[u8]>::to_vec);
+    let held: Vec<_> = todo.split(|b| *b == b'\n').filter_map(id).collect();
+    let mut lines = text.split(|b| *b == b'\n');
+    let free = lines.find(|l| id(l).is_some_and(|i| !held.contains(&i)))?;
+    Some(String::from_utf8_lossy(free).into_owned())
 }

@@ -18,7 +18,7 @@ use super::*;
 use crate::{
     fuzzing::{
         At, Link, Said, Same, Side, Tagged,
-        clip::{Clip, clip_after, unrestored},
+        clip::{Clip, clip_after, unrelinked, unrestored},
         finished::{finished, name_finished},
         line_named, named_places,
         said::{
@@ -1228,6 +1228,13 @@ fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
     let (cut, none) = ((false, [1, 0], &[None, Some(0)][..]), [b""; 0]);
     let cut = clip_after(Clip::default(), cut, (&was, &gone), (b"B id:b", 0));
     assert_eq!(held(&cut), [b"H"]);
+    // Each line holds its own dependents.
+    let two = [files(b"A id:a\nB id:b\nK dep:a\nH dep:b"), files(b"K\nH")];
+    let moved = (false, [1, 0], &[None, None, Some(0), Some(1)][..]);
+    let board: &[u8] = b"A id:a\nB id:b";
+    let two =
+        clip_after(Clip::default(), moved, (&two[0], &two[1]), (board, 0));
+    assert_eq!(held(&two), [b"K", b"H"]);
     // Not an edit, a line the clipboard lacks or one that stays.
     let not = |to: &[u8], board| {
         let cut = step(Clip::default(), false, &was, &files(to), board);
@@ -1265,12 +1272,62 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let told = [fixed(1, Fixed::ChangedSince), C::Unrestored("b".into())];
     assert_eq!(missing(&[], b"H"), 0);
     assert_eq!(missing(&[], b"H +r"), 1);
-    assert_eq!(missing(&[C::Unrestored("p".into())], b"H +r"), 1);
+    // an id the clipboard holds no dependent of is a lie
+    let p = [C::Unrestored("p".into())];
+    assert!(catch_unwind(AssertUnwindSafe(|| missing(&p, b"H +r"))).is_err());
     assert_eq!(missing(&told, b"H +r"), 0);
     assert_eq!(missing(&[C::DependentGone("b".into())], b"A"), 0);
+    // gone, it is said; waiting for the id again, it is not
+    assert_eq!(missing(&[], b" "), 1);
+    assert_eq!(missing(&[C::DependentGone("b".into())], b" "), 0);
+    assert_eq!(missing(&[], b"H +r dep:b"), 0);
     let cycle = C::Of(id("h"), O::WouldCloseCycle("b".into()));
     assert_eq!(missing(&[cycle], b"H +r"), 0);
+    pastes_relink(cut, files);
     kept_cycles_are_read(files);
+}
+
+/// A paste puts each dependent it found as the cut left it back on an id it
+/// added, the line's own or its copy's, unless it says why not; every
+/// `dep:` it gives names an id a task holds.
+fn pastes_relink(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
+    // what the paste says, the todo file before and after it, the ids owed
+    type Owed<'a> = (&'a [C], [&'a [u8]; 2], &'a str);
+    let short = |said: &[C], [before, wrote]: [&[u8]; 2]| {
+        let [before, wrote] = [before, wrote].map(files);
+        // each row stays where it was; the paste ends the file
+        let moved: Vec<_> = (0..=before[0].len()).map(Some).collect();
+        let said = [&[C::Count(Count::Pasted(1, 1, 0))], said].concat();
+        let short = unrelinked(cut, &read(said), (&before, &wrote), &moved);
+        let short = short.iter().map(|id| String::from_utf8_lossy(id));
+        short.collect::<Vec<_>>().join(" ")
+    };
+    let copied: &[u8] = b"H\nB id:b";
+    let told = [C::Unrestored("b".into())];
+    let rows: [Owed<'_>; 9] = [
+        (&[], [b"H", b"H dep:b\nB id:b"], ""),
+        (&[], [copied, b"H dep:t1\nB id:b\nB id:t1"], ""),
+        // left on the copied id, or on one no task holds
+        (&[], [copied, b"H dep:b\nB id:b\nB id:t1"], "b"),
+        (&[], [copied, b"H dep:t9\nB id:b\nB id:t1"], "b t9"),
+        (&[], [b"H", b"H\nB id:b"], "b"),
+        (&told, [b"H", b"H\nB id:b"], ""),
+        // changed since: nothing is owed
+        (&[], [b"H +r", b"H +r\nB id:b"], ""),
+        (&[], [b"H\nK", b"H dep:b\nB id:b\nK dep:z"], "z"),
+        (&[], [b"H\nK dep:z", b"H dep:b\nB id:b\nK dep:z dep:b"], ""),
+    ];
+    for (said, files, want) in rows {
+        let wrote = String::from_utf8_lossy(files[1]);
+        assert_eq!(short(said, files), want, "{wrote}");
+    }
+    // an id of the done file is held
+    let done = |todo: &[u8]| [todo.to_vec(), b"x O id:o".to_vec()];
+    let files = [done(b"H\nK"), done(b"H dep:b\nB id:b\nK dep:o")];
+    let said = read(vec![C::Count(Count::Pasted(1, 1, 0))]);
+    let moved = [Some(0), Some(1)];
+    let short = unrelinked(cut, &said, (&files[0], &files[1]), &moved);
+    assert_eq!(short, Vec::<Vec<u8>>::new());
 }
 
 /// A dependent a paste kept out as a cycle holds when a path of `dep:`
