@@ -9,9 +9,9 @@ use lsty_core::{
 };
 
 use super::{
-    AFTER, AMID, AMIDST, DONE_SHIFT, LINES, Matcher, Model, NOWHERE, OPENER,
-    OPENERS, Place, REIDS, REWRITE, Row, SHIFT, STALE, Side, asked, dim, fill,
-    keys, line, reload,
+    AFTER, AMID, AMIDST, DONE_SHIFT, LINES, Lost, Matcher, Model, NOWHERE,
+    OPENER, OPENERS, Place, REIDS, REWRITE, Row, SHIFT, STALE, Side, asked,
+    dim, fill, keys, line, reload,
 };
 
 /// Changes the todo file in `dir` as another writer would: a line `arg`
@@ -404,6 +404,8 @@ fn behind(
 ) -> (super::Refuses, Covered) {
     normal(&mut side.model);
     keys(&mut side.model, count);
+    // A loss the keys before left stands: the first write is refused.
+    let seen = side.model.lost == Lost::Seen;
     let typed = side.model.typed_count();
     let places = |m: &Model| m.rows_of(typed).iter().map(Row::place).collect();
     let (mut covered, empty): (Vec<Place>, _) =
@@ -442,7 +444,7 @@ fn behind(
     assert!(!opener || !lit || !todo || none || typing, "{trail:?}");
     let refuses =
         typing.then(|| open(side, &covered, &tasks, (open_first, typed > 0)));
-    let refuses = refuses.map(|refuses| (refuses, open_first));
+    let refuses = refuses.map(|refuses| (refuses | seen, open_first));
     (
         refuses,
         Covered {
