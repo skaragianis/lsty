@@ -5,7 +5,7 @@
 use lsty_core::{errs::lossy, keys::Action, todotxt::Line};
 
 use super::{
-    Files, Link, Name, Press, Rows, Spot, id_at, line_at, line_named,
+    Files, Link, Name, Press, Rows, Spot, done_at, id_at, line_at, line_named,
     said::{Blocked, Then},
 };
 
@@ -67,7 +67,7 @@ fn prereqs(files: &Files, at: Spot) -> Vec<Spot> {
 
 /// Whether the line `at` of `files` is an open task.
 fn open(files: &Files, at: Spot) -> bool {
-    line_at(files, at).is_some_and(|l| !Line::parse(l).is_done())
+    line_at(files, at).is_some() && !done_at(files, at)
 }
 
 /// The prerequisites of the open line `at` that block it: those open; none

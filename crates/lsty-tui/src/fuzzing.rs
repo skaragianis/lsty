@@ -731,9 +731,8 @@ impl Side {
             );
             let (files, at) = self.stood(press, before, was);
             let here = line_named(here, now, wrote, name);
-            let line = line_at(wrote, here);
             assert!(
-                held_as(reopened, flip, line_at(files, at), line),
+                held_as(reopened, flip, [(files, at), (wrote, here)]),
                 "moved to a row of another line: {name}"
             );
             assert!(
@@ -1283,22 +1282,27 @@ fn line_at(files: &Files, (file, at): (usize, usize)) -> Option<&[u8]> {
     files.get(file)?.split(|b| *b == b'\n').nth(at)
 }
 
-/// Whether `then` and `now` are the same task: the same bytes, or for a
-/// reopening the same words, `then` done and `now` open (the other way for an
-/// undo, `back`).
+/// Whether the line `at` of `files` is a done task: marked `x`, or any
+/// line of done.txt.
+fn done_at(files: &Files, at: Spot) -> bool {
+    line_at(files, at).is_some_and(|l| at.0 == 1 || Line::parse(l).is_done())
+}
+
+/// Whether the lines `then` and `now` are the same task: the same bytes, or
+/// for a reopening the same words, `then` done and `now` open (the other way
+/// for an undo, `back`).
 fn held_as(
     reopened: bool,
     back: bool,
-    then: Option<&[u8]>,
-    now: Option<&[u8]>,
+    [then, now]: [(&Files, Spot); 2],
 ) -> bool {
+    let line = |(files, at)| line_at(files, at);
     if !reopened {
-        return then == now;
+        return line(then) == line(now);
     }
-    let [then, now] = [then, now].map(|l| l.map(Line::parse));
-    let done = |l: &Option<Line>| l.as_ref().is_some_and(Line::is_done);
-    let text = |l: &Option<Line>| l.as_ref().map(Line::text);
-    text(&then) == text(&now) && done(&then) != back && done(&now) == back
+    let text = |l| line(l).map(|l| Line::parse(l).text());
+    let done = |(files, at)| done_at(files, at);
+    text(then) == text(now) && done(then) != back && done(now) == back
 }
 
 /// The place of each row of a list: its file and its line.
