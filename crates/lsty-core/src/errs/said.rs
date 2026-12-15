@@ -189,7 +189,7 @@ impl Name {
 
 /// Names a line of the snapshot, or one staged, for the whole
 /// transaction, however lines are inserted, moved or removed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct LineRef {
     pub(crate) source: Source,
     pub(crate) index: usize,

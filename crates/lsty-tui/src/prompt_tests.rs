@@ -985,6 +985,14 @@ const COUNTED: &[Counted] = &[
         ":restore done:1<CR>u<C-r>",
         "redid: 3 reopened as 3; id:b is on 2 lines of todo.txt",
     ),
+    // The stop of a task says its claim in the place of the note of it.
+    (
+        "A id:a\nB dep:a started:2026-09-29T0800Z owner:agent2\n\
+         C dep:a started:2026-09-29T0800Z owner:agent2\n",
+        "jVjgTowner:agent2<CR>",
+        "2 tasks changed; 2 stopped: waits for 1 (was claimed by agent2); \
+         3 stopped: waits for 1 (was claimed by agent2)",
+    ),
 ];
 
 #[test]

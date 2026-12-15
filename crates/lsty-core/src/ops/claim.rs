@@ -1,6 +1,8 @@
 //! The claim guard: who may act on a task that is underway, and what a
 //! note says when the action takes the claim of another.
 
+use std::{cell::OnceCell, collections::HashMap};
+
 use super::{
     env::Actor,
     lifecycle::ClaimOpts,
@@ -165,30 +167,36 @@ impl Tx {
     /// stopped says the claim its line held in its stop, in the place of
     /// the note of it.
     pub(super) fn say_claims(&mut self, stops: Vec<(LineRef, Msg)>) {
+        let notes = OnceCell::new();
         for at in 0..self.messages.len() {
             let said = &self.messages[at];
             let Some((name, _)) = said.claimed() else {
                 continue;
             };
             if let Some(now) = said_after(said, self.written(name).as_ref()) {
-                self.restate_note(at, now);
+                self.restate_note(&notes, at, now);
             }
         }
-        for (at, said) in stops {
-            self.say_stop(at, said);
+        let said = OnceCell::<ByRow>::new();
+        for stop in stops {
+            let said = said.get_or_init(|| ByRow::of(&self.messages));
+            self.say_stop((said, &notes), stop);
         }
     }
 
-    /// Says the stop of the task at row `at`, `said`, in the place of the
-    /// note of its claim, when the write said one.
-    fn say_stop(&mut self, at: LineRef, said: Msg) {
-        let theirs = self.messages.iter().position(|m| {
-            matches!(m.clause(),
-                Some(Clause::Of(name, Of::Claim(..))) if name.row == Some(at))
-        });
-        match theirs {
-            Some(at) => self.restate_note(at, said),
-            None => self.note(said),
+    /// Says the stop of the task at row `at`, `msg`, in the place of the
+    /// note of its claim, when the write said one: `said` finds it among
+    /// the messages, `notes` among the notes.
+    fn say_stop(
+        &mut self,
+        (said, notes): (&ByRow, &OnceCell<ByRow>),
+        (at, msg): (LineRef, Msg),
+    ) {
+        let is_claim =
+            |m: &Msg| matches!(m.clause(), Some(Clause::Of(_, Of::Claim(..))));
+        match said.first(&self.messages, Some(at), is_claim) {
+            Some(at) => self.restate_note(notes, at, msg),
+            None => self.note(msg),
         }
     }
 
@@ -204,16 +212,88 @@ impl Tx {
             .then(|| Line::parse_shared(&row.raw))
     }
 
-    /// Says `now` in the place of message `at`, a note too when it was one.
-    fn restate_note(&mut self, at: usize, now: Msg) {
+    /// Says `now` in the place of message `at`, a note too when it was
+    /// one, as `notes` finds it, indexed the first time it is sought.
+    fn restate_note(&mut self, notes: &OnceCell<ByRow>, at: usize, now: Msg) {
+        let notes = notes.get_or_init(|| ByRow::of(&self.notes));
         let Some(was) = self.messages.get_mut(at) else {
             return;
         };
         let was = std::mem::replace(was, now.clone());
-        if let Some(note) = self.notes.iter_mut().find(|n| **n == was) {
-            *note = now;
+        let row = about(&was).and_then(|name| name.row);
+        if let Some(i) = notes.first(&self.notes, row, |n| *n == was) {
+            self.notes[i] = now;
         }
     }
+}
+
+/// Where the one-clause messages of a list are, by the row of the task
+/// each is about, so that a message is found again by its row. A message
+/// is only ever replaced by one about the same task, and one pushed after
+/// is never sought, so the index holds while the write says more.
+pub(super) struct ByRow(HashMap<Option<LineRef>, Vec<usize>>);
+
+impl ByRow {
+    /// The index of `said`.
+    pub(super) fn of(said: &[Msg]) -> Self {
+        sought(said.len());
+        let mut rows = HashMap::<_, Vec<usize>>::new();
+        for (at, msg) in said.iter().enumerate() {
+            if let Some(name) = about(msg) {
+                rows.entry(name.row).or_default().push(at);
+            }
+        }
+        Self(rows)
+    }
+
+    /// The first message of `said` about the task at `row` that `is`, as
+    /// it stands now.
+    pub(super) fn first(
+        &self,
+        said: &[Msg],
+        row: Option<LineRef>,
+        is: impl Fn(&Msg) -> bool,
+    ) -> Option<usize> {
+        let mut at = self.each(row).iter().copied();
+        at.find(|&at| said.get(at).is_some_and(&is))
+    }
+
+    /// Every message about the task at `row`, in the order said.
+    pub(super) fn each(&self, row: Option<LineRef>) -> &[usize] {
+        let at = self.0.get(&row).map_or(&[][..], Vec::as_slice);
+        sought(at.len());
+        at
+    }
+}
+
+/// The task a message of one clause is about; none for any other
+/// message, which is never sought by its row.
+fn about(msg: &Msg) -> Option<&Name> {
+    let Some(Clause::Of(name, _)) = msg.clause() else {
+        return None;
+    };
+    Some(name)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many messages were indexed or looked at to find one again by
+    /// its row, so that a test can hold a write to a cost that does not
+    /// grow with each message.
+    pub(super) static SOUGHT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Counts `messages` indexed or looked at (`SOUGHT`).
+fn sought(
+    #[cfg_attr(
+        not(test),
+        expect(unused_variables, reason = "counted in tests")
+    )]
+    messages: usize,
+) {
+    #[cfg(test)]
+    SOUGHT.with(|n| n.set(n.get() + messages));
 }
 
 /// Who holds the claim `line` carries, done or not, when it is not
