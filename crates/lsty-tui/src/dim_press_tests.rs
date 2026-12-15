@@ -3,6 +3,7 @@
 
 use std::{
     cell::Cell,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::Path,
     rc::Rc,
@@ -20,7 +21,10 @@ use tempfile::TempDir;
 use crate::{
     deps::Deps,
     focus::Focus,
-    fuzzing::hints_property,
+    fuzzing::{
+        ClauseKind, GATE, Gate, Is, KindName, KindName as K, Kinds, Lie, SEEN,
+        Sub, Told, clause_kinds, hints_property, unchecked,
+    },
     hints::dim,
     messages::Tone,
     model::Model,
@@ -516,9 +520,201 @@ fn in_a_panel_no_key_that_works_is_dim() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
+/// Each kind of clause the seeds make, and the classes of the keys that say
+/// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
+const SEEDED: [(ClauseKind, &str); 39] = [
+    ((K::Added, None), "write undo redo"),
+    ((K::Back, None), "write redo"),
+    ((K::Blocked, None), "refused"),
+    // `a dependent of b changed since`: a paste over an outside rewrite
+    ((K::ChangedSince, None), "write"),
+    // refused: `gt k:v` again on a task an agent claims
+    ((K::Claim, None), "write refused undo redo"),
+    ((K::Closed, None), "refused"),
+    ((K::Closes, None), "write"),
+    ((K::Count, None), "write refused undo redo"),
+    ((K::Cycle, None), "refused"),
+    ((K::Deleted, None), "write undo redo"),
+    ((K::Echo, None), "write refused undo redo"),
+    ((K::Edited, None), "write undo redo"),
+    // a stop on a line of only claim words
+    ((K::Emptied, None), "refused"),
+    ((K::Finished, None), "write undo redo"),
+    ((K::Followed, None), "write"),
+    ((K::InBoth, None), "write undo"),
+    ((K::Is, Some(Sub::Is(Is::Done))), "refused"),
+    ((K::Is, Some(Sub::Is(Is::Archived))), "refused"),
+    ((K::Left, None), "write"),
+    ((K::Loop, None), "write undo redo"),
+    ((K::Moved, None), "write undo redo"),
+    ((K::Names, None), "write undo redo"),
+    ((K::NextAdded, None), "write"),
+    ((K::NoTask, None), "refused undo"),
+    ((K::NowOn, None), "undo"),
+    // `some are done`, `all are done`, `already due today`, `no link`
+    ((K::Over, None), "refused"),
+    ((K::Renew, None), "refused"),
+    ((K::Reopened, None), "write undo redo"),
+    ((K::Series, None), "write"),
+    ((K::Stack, None), "write undo redo"),
+    ((K::Stale, None), "refused undo redo"),
+    ((K::Told, None), "refused undo redo"),
+    ((K::Twins, None), "write refused undo redo"),
+    ((K::Unkept, None), "write"),
+    ((K::Unrestored, None), "write"),
+    ((K::Unselectable, None), "refused"),
+    // `2 is already there`, the stamp a text edit can't change
+    ((K::Unwritten, None), "refused"),
+    ((K::Waits, None), "write refused undo redo"),
+    ((K::Yours, None), "write redo"),
+];
+
+/// The kinds of clause no seed makes, each with why: only those no pass
+/// checks.
+const NEVER: [(KindName, &str); 2] = [
+    (K::Unmade, "said of no key or text the fuzz types"),
+    (
+        K::WasBlocked,
+        "said by `do --ignore-blocked`, which no key runs",
+    ),
+];
+
+/// The lies the checks do not refuse yet, on some press of a seed, by the
+/// kind of clause they changed; each with the part of the work that holds
+/// it.
+const UNHELD: [(Lie, KindName); 52] = [
+    // A3 row 1
+    (Lie::AllDoneOverNone, K::Over),
+    (Lie::DueTodayOverNone, K::Over),
+    (Lie::NoLinkOverNone, K::Over),
+    // A3 row 3
+    (Lie::NotDatesAsNotValid, K::Unkept),
+    // A3 row 4
+    (Lie::IsDoneAsAlreadyThere, K::Is),
+    (Lie::IsDoneAsStampByText, K::Is),
+    (Lie::AlreadyThereAsAlreadyAtTop, K::Unwritten),
+    // A3 row 5
+    (Lie::IsDoneAsWouldBeEmpty, K::Is),
+    // A3 row 6
+    (Lie::ClosedAsArchived, K::Closed),
+    (Lie::ArchivedAsNoId, K::Closed),
+    (Lie::NoIdAsIdFindsNone, K::Closed),
+    // A3 row 7
+    (Lie::UnrestoredAsDependentGone, K::Unrestored),
+    // A3 row 8
+    (Lie::UnblockedAsRelinked, K::Names),
+    (Lie::RelinkedAsUnblocked, K::Names),
+    // A3 row 9
+    (Lie::ClaimWasAsTakenOver, K::Claim),
+    // A3 row 10
+    (Lie::StartedAsStartedBy, K::Echo),
+    // A3 row 11
+    (Lie::AddedHow, K::Added),
+    (Lie::AddedText, K::Added),
+    (Lie::AddedId, K::Added),
+    // A3 row 12
+    (Lie::NextAddedDue, K::NextAdded),
+    // A3 row 13
+    (Lie::FollowedId, K::Followed),
+    // A3 row 14
+    (Lie::MovedAsBack, K::Moved),
+    // A3 row 15
+    (Lie::PastedFirst, K::Count),
+    (Lie::PastedSecond, K::Count),
+    // A3 row 19
+    (Lie::PassDue, K::Echo),
+    // A3 row 20
+    (Lie::RunVerb, K::Echo),
+    (Lie::RunVerb, K::Emptied),
+    (Lie::RunVerb, K::Is),
+    (Lie::RunAfter, K::Echo),
+    (Lie::RunAfter, K::Emptied),
+    (Lie::RunAfter, K::Is),
+    (Lie::HintWords, K::Unwritten),
+    // A3, rows of their own: the id was, the holder, the command typed
+    (Lie::IsNowIdWas, K::Echo),
+    (Lie::StoppedHolder, K::Waits),
+    (Lie::TakesNoTasksCommand, K::Unselectable),
+    // A3, a write's echo: a stop said as a delete, and moved as changed
+    (Lie::StoppedAsDeleted, K::Echo),
+    (Lie::TasksMovedAsChanged, K::Count),
+    // B: the undo word said as the redo's, and back
+    (Lie::WayAs, K::Told),
+    // D
+    (Lie::NameId, K::Added),
+    (Lie::NameId, K::Echo),
+    (Lie::NameId, K::Emptied),
+    (Lie::NameId, K::Finished),
+    (Lie::NameId, K::Is),
+    (Lie::NameId, K::Left),
+    (Lie::NameId, K::Reopened),
+    (Lie::NameId, K::Unwritten),
+    (Lie::NameRow, K::Added),
+    (Lie::NameRow, K::Echo),
+    (Lie::NameRow, K::Emptied),
+    (Lie::NameRow, K::Finished),
+    (Lie::NameRow, K::Followed),
+    (Lie::NameRow, K::Is),
+];
+
+/// [`hints_property`] of the next seed.
+fn seeded(data: &[u8]) {
+    GATE.with_borrow_mut(|gate| gate.as_mut().map(|g| g.seed += 1));
+    hints_property(data);
+}
+
 /// A run of keys, the file sometimes changed behind the list, each key
-/// against its hint, over the seeds of the fuzz target.
+/// against its hint, over the seeds of the fuzz target; the kinds of clause
+/// they make, as `SEEDED` says, and every other kind in `NEVER`. Each lie
+/// of what a key said is refused, but those of `UNHELD`, and each is said;
+/// each clause a check holds has a lie ([`lies`]).
 #[test]
 fn every_key_of_a_seed_does_what_its_hint_says() -> io::Result<()> {
-    holds("hints", 56, hints_property)
+    SEEN.set(Some(Kinds::new()));
+    GATE.set(Some(Gate::default()));
+    holds("hints", 56, seeded)?;
+    let seen = SEEN.take().unwrap_or_default();
+    let gate = GATE.take().unwrap_or_default();
+    lies_refused(&gate);
+    let table: Kinds = (SEEDED.iter())
+        .flat_map(|(key, classes)| classes.split(' ').map(|c| (*key, c)))
+        .collect();
+    let new: Vec<_> = seen.difference(&table).collect();
+    let lost: Vec<_> = table.difference(&seen).collect();
+    assert!(
+        new.is_empty() && lost.is_empty(),
+        "new {new:?}, lost {lost:?}"
+    );
+    let made: BTreeSet<_> = seen.iter().map(|(key, _)| *key).collect();
+    for (key, why) in NEVER {
+        assert!(unchecked().any(|k| k == key), "{key:?} is checked");
+        assert!(made.iter().all(|m| m.0 != key), "{key:?} is seen: {why}");
+    }
+    let never = |key: &ClauseKind| NEVER.iter().any(|(k, _)| *k == key.0);
+    let unlisted: Vec<_> = clause_kinds()
+        .filter(|k| !made.contains(k) && !never(k))
+        .collect();
+    assert!(unlisted.is_empty(), "in no table: {unlisted:?}");
+    Ok(())
+}
+
+/// Each lie the `gate` saw was refused, by the checks or by the reader,
+/// but those of `UNHELD`, each of which survived; and each lie of each kind
+/// was judged on some press, not only made in the truth's words.
+fn lies_refused(gate: &Gate) {
+    let of = |(lie, kind, _): &Told| (*lie, kind.0);
+    let unheld = |told: &Told| UNHELD.contains(&of(told));
+    let new: Vec<_> = gate.survived.iter().filter(|s| !unheld(&s.0)).collect();
+    assert!(new.is_empty(), "survived: {new:?}");
+    let survived: BTreeSet<_> =
+        gate.survived.iter().map(|s| of(&s.0)).collect();
+    let stale: Vec<_> =
+        UNHELD.iter().filter(|u| !survived.contains(u)).collect();
+    assert!(stale.is_empty(), "refused: {stale:?}");
+    let mut judged = BTreeMap::<_, usize>::new();
+    for (told, [refused, unread, survived, _]) in &gate.said {
+        *judged.entry(of(told)).or_default() += refused + unread + survived;
+    }
+    let dead: Vec<_> = judged.iter().filter(|(_, n)| **n == 0).collect();
+    assert!(dead.is_empty(), "made, never judged: {dead:?}");
 }

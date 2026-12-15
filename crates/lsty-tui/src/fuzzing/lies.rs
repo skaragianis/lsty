@@ -1,0 +1,1015 @@
+//! The lie gate: each clause a press says, with one part changed so that
+//! its words are false on that press, fails the checks that hold what the
+//! press said ([`Side::judge`]). A lie that does not fail names a part of the
+//! words no check holds.
+
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    panic::{AssertUnwindSafe, catch_unwind, set_hook, take_hook},
+};
+
+use jiff::civil::Date;
+use lsty_core::{
+    errs::{
+        self, Added, After, Back, Clause as C, Count, Did, Fixed, Hidden,
+        Lsty, Notice, Of as O, Pass, Phrase, Screen, Shown, Source, Tasks,
+        Verb, Waits, Way, Words, render_all,
+    },
+    priority::Priority,
+    todotxt::Line,
+};
+
+use super::{
+    Files, Kind, Message, Press, Rows, Side,
+    finished::name_finished,
+    has_id, line_at,
+    said::{ClauseKind, KindName},
+};
+use crate::said::shown;
+
+mod parts;
+
+use parts::{Leaf, Part, Slot, Typed, Unchecked, parts};
+
+#[cfg(test)]
+#[path = "lies_tests.rs"]
+mod tests;
+
+/// A lie: what it changes of the clause it is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Lie {
+    AllDoneOverNone,
+    DueTodayOverNone,
+    NoLinkOverNone,
+    NothingChangedOnWrite,
+    /// A task the clause names, named by an id no file holds.
+    NameId,
+    /// A task the clause names, named by another row ([`other_row`]).
+    NameRow,
+    /// A file, named `zz9.txt`.
+    FileName,
+    /// A file, said as the other file of the list.
+    FileOther,
+    /// No lie: a part the words leave out, changed; the gate fails if the
+    /// words change with it.
+    NotInWords,
+    DeletedAsStopped,
+    StoppedAsDeleted,
+    StoppedAsStarted,
+    IsDoneAsIsArchived,
+    IsDoneAsAlreadyThere,
+    IsDoneAsStampByText,
+    IsDoneAsWouldBeEmpty,
+    IsArchivedAsIsDone,
+    AlreadyThereAsAlreadyAtTop,
+    StampByTextAsIsDone,
+    WouldBeEmptyAsIsDone,
+    ChangedSinceAsDeleted,
+    RecStaysAsSeriesEnded,
+    SeriesEndedAsRecStays,
+    BadRecAsSeriesEnded,
+    DeprioritizedAsNoPriority,
+    StartedAsStartedBy,
+    StartedAsStopped,
+    StartedByHolder,
+    StartedByText,
+    ResumedText,
+    DoneText,
+    DoneAsWontDo,
+    DueDate,
+    WaitsHow,
+    StoppedHolder,
+    LineText,
+    HasNoAsUntagged,
+    HasNoTag,
+    UntaggedTag,
+    TaggedTag,
+    AlreadyHasTag,
+    ResetWas,
+    ResetTag,
+    NotDatesToken,
+    NotDatesAsNotValid,
+    NotValidToken,
+    FirstCountsTag,
+    FirstWas,
+    IsIdId,
+    IsIdUnchanged,
+    IsNowIdId,
+    IsNowIdWas,
+    AlreadyHasIdId,
+    ReopenedAsIsDone,
+    BackHolder,
+    YoursAgainAsTo,
+    NoBackAsTo,
+    /// Yours again said now yours, and back.
+    YoursSwapped,
+    PassReason,
+    PassDue,
+    PrioritizedAsHas,
+    PrioritizedPriority,
+    ReprioritizedSwapped,
+    ReprioritizedFrom,
+    ReprioritizedTo,
+    HasPriorityPriority,
+    AddedHow,
+    AddedText,
+    AddedId,
+    NextAddedText,
+    NextAddedDue,
+    WouldCloseCycleId,
+    ClaimIsAsWas,
+    ClaimWasAsTakenOver,
+    ClaimHolder,
+    ClaimYours,
+    ClaimSince,
+    MovedAsBack,
+    MovedBackAsTo,
+    RelinkedAsUnblocked,
+    UnblockedAsRelinked,
+    FollowedId,
+    LoopedCut,
+    CycleCut,
+    BlockedCycle,
+    BlockerText,
+    TwinsCount,
+    TwinsId,
+    /// The id of `IdInBoth`; that of an id on lines of both files before
+    /// the key and not after, no seed says (`twins_tests.rs` holds it).
+    InBothId,
+    IdOnLinesOfCount,
+    IdOnLinesOfId,
+    UnrestoredId,
+    UnrestoredAsDependentGone,
+    DependentChangedId,
+    DependentGoneAsChanged,
+    DependentGoneId,
+    TasksCount,
+    TasksDidAs,
+    TasksPassedAs,
+    TasksChangedAs,
+    TasksMovedAsChanged,
+    PastedFirst,
+    PastedSecond,
+    PastedThird,
+    YankedCount,
+    NowOnId,
+    SomeDoneAsSomeArchived,
+    SomeArchivedAsSomeDone,
+    ClosedAsArchived,
+    ArchivedAsNoId,
+    NoIdAsIdFindsNone,
+    HiddenSwitch,
+    TakesNoTasksCommand,
+    NoTaskHeld,
+    RunVerb,
+    RunAfter,
+    RunPriority,
+    HintExpect,
+    HintWords,
+    ByIdId,
+    ByIdText,
+    PriorityFirstPriority,
+    KeptInPath,
+    WayAs,
+    WayCant,
+}
+
+/// What the gate saw over a run of seeds.
+#[derive(Default)]
+pub(crate) struct Gate {
+    /// The seed the presses are of, by its place among the seeds.
+    pub(crate) seed: usize,
+    /// How many presses refused each lie, how many read none of it, how
+    /// many it survived, and how many dropped it as said in the truth's
+    /// words.
+    pub(crate) said: BTreeMap<Told, [usize; 4]>,
+    /// Each lie a press did not refuse, with the seed and the key.
+    pub(crate) survived: Vec<(Told, usize, String)>,
+}
+
+/// A lie as told: the lie, the kind of clause it changed and the class of
+/// its key ([`Press::class`]).
+pub(crate) type Told = (Lie, ClauseKind, &'static str);
+
+thread_local! {
+    /// What the gate saw, while a test runs it ([`gate`]).
+    pub(crate) static GATE: RefCell<Option<Gate>> =
+        const { RefCell::new(None) };
+}
+
+/// Judges each lie of what `side` said at `press`, the key `key`, while
+/// [`GATE`] is on: one whose words are the truth's is dropped; one the
+/// reader panics on is unread; else [`Side::judge`] over the files
+/// (`files`) and rows (`now`) the truth held of refuses it, or [`GATE`]
+/// keeps it as survived.
+pub(super) fn gate(
+    side: &Side,
+    press: &Press<'_>,
+    (now, files): (&Rows, [&Files; 2]),
+    key: &str,
+) {
+    if GATE.with_borrow(Option::is_none) {
+        return;
+    }
+    let message = &side.model.message;
+    let (truth, selected) = (message.said(), message.selected());
+    let words =
+        |said: &[errs::Msg]| render_all(said, shown, &Lsty::TUI, selected);
+    let told = words(truth);
+    let each = lies(truth, press, now);
+    for (lie, _, said) in &each {
+        let same = words(said) == told;
+        assert!(same || *lie != Lie::NotInWords, "in the words: {said:?}");
+    }
+    let hook = take_hook();
+    set_hook(Box::new(|_| {}));
+    let judged: Vec<_> = (each.into_iter())
+        .filter_map(|(lie, kind, said)| {
+            let column = if words(&said) == told {
+                DROPPED
+            } else {
+                judge(side, press, &said, (now, files))
+            };
+            (lie != Lie::NotInWords).then_some((lie, kind, column))
+        })
+        .collect();
+    set_hook(hook);
+    let class = press.class();
+    GATE.with_borrow_mut(|gate| {
+        let Some(gate) = gate else { return };
+        for (lie, kind, column) in judged {
+            let told = (lie, kind, class);
+            gate.said.entry(told).or_default()[column] += 1;
+            if column == SURVIVED {
+                gate.survived.push((told, gate.seed, key.to_owned()));
+            }
+        }
+    });
+}
+
+/// The column of [`Gate::said`] the lie `said` at `press` is judged in:
+/// unread when the reader panics on it, else refused when [`Side::judge`]
+/// over the files (`files`) and rows (`now`) the truth held of panics.
+fn judge(
+    side: &Side,
+    press: &Press<'_>,
+    said: &[errs::Msg],
+    (now, files): (&Rows, [&Files; 2]),
+) -> usize {
+    let read = || {
+        let mut lied = Press {
+            said: Message::of(said, side.model.message.selected()),
+            closed: press.closed.clone(),
+            ..*press
+        };
+        // as `pressed` names the truth's: a finished move named by a row no
+        // file holds is refused by the reader, not a check
+        name_finished(&mut lied, now);
+        lied
+    };
+    let Ok(lied) = catch_unwind(AssertUnwindSafe(read)) else {
+        return UNREAD;
+    };
+    let judged = || side.judge(&lied, now, files);
+    let refused = catch_unwind(AssertUnwindSafe(judged)).is_err();
+    if refused { REFUSED } else { SURVIVED }
+}
+
+/// The columns of [`Gate::said`].
+const REFUSED: usize = 0;
+const UNREAD: usize = 1;
+const SURVIVED: usize = 2;
+const DROPPED: usize = 3;
+
+/// A lie, the kind of clause it changed and the message it is.
+type Lied = (Lie, ClauseKind, Vec<errs::Msg>);
+
+/// What a lie is made at: the press, the rows after it, and the lines the
+/// press speaks of ([`spoken_of`]).
+struct At<'p, 'a> {
+    press: &'p Press<'a>,
+    now: &'p Rows,
+    about: Vec<&'a [u8]>,
+}
+
+/// Each lie of the message `truth` at `press`, with the kind of clause it
+/// changed: each clause read with one part changed ([`told_of`]), and the
+/// notices said over no rows on a press over none.
+pub(super) fn lies(
+    truth: &[errs::Msg],
+    press: &Press<'_>,
+    now: &Rows,
+) -> Vec<Lied> {
+    let mut lies = whole(truth, press);
+    let at = At {
+        press,
+        now,
+        about: spoken_of(truth, press, now),
+    };
+    let mut starts = Vec::new();
+    let read = Message::read(truth, press.selected, |at, n| {
+        starts.push((at, n));
+    });
+    for (k, &((i, j), start)) in starts.iter().enumerate() {
+        let end = starts.get(k + 1).map_or(read.clauses.len(), |s| s.1);
+        let made = read.clauses[start..end].first().map(|c| &c.kind);
+        let c = &truth[i].clauses()[j];
+        // a hint is of the clause it is read into
+        let into = start.checked_sub(1).and_then(|p| read.clauses.get(p));
+        let kind = made.or_else(|| into.map(|c| &c.kind));
+        let sort = kind.map_or((KindName::Told, None), Kind::sort);
+        for (lie, clause) in told_of(c, kind, truth, &at) {
+            let mut said = truth.to_vec();
+            said[i].clauses_mut()[j] = clause;
+            lies.push((lie, sort, said));
+        }
+    }
+    lies
+}
+
+/// The lies of the whole message `truth` at `press`: the notices said over
+/// no rows on a press over none, and nothing changed on one that wrote.
+fn whole(truth: &[errs::Msg], press: &Press<'_>) -> Vec<Lied> {
+    let mut over = if press.over.is_empty() {
+        over_nothing()
+    } else {
+        Vec::new()
+    };
+    if press.files[0] != press.files[1] {
+        let mut said = truth.to_vec();
+        said.insert(0, C::Said(Fixed::NothingChanged).into());
+        over.push((Lie::NothingChangedOnWrite, said));
+    }
+    let kind = |said: &[errs::Msg]| {
+        let read = Message::of(said, press.selected);
+        let kind = read.clauses.first().map(|c| c.kind.sort());
+        kind.unwrap_or((KindName::Told, None))
+    };
+    over.into_iter()
+        .map(|(lie, said)| (lie, kind(&said), said))
+        .collect()
+}
+
+/// The lies of the clause `c` of `truth`, read as `kind` (none: into no
+/// clause at all), when a pass checks that kind: each part's ([`parts`])
+/// and each sibling's ([`siblings`]), but one the message says elsewhere.
+/// A form no pass checks is read as such a kind, and a part of a checked
+/// clause with no lie fails, but of [`Kind::Over`], whose lies are the
+/// message's ([`whole`]).
+fn told_of(
+    c: &C,
+    kind: Option<&Kind>,
+    truth: &[errs::Msg],
+    at: &At<'_, '_>,
+) -> Vec<(Lie, C)> {
+    let checked = kind.is_none_or(Kind::checked);
+    let name = at.press.name;
+    let n = match parts(&mut c.clone()) {
+        Ok(parts) if checked => parts.len(),
+        Ok(_) => return Vec::new(),
+        Err(Unchecked) => {
+            assert!(!checked || kind.is_none(), "{kind:?} of {c:?}: {name}");
+            return Vec::new();
+        }
+    };
+    let over = matches!(kind, Some(Kind::Over(_)));
+    let mut each = Vec::new();
+    for k in 0..n {
+        let lies = of_part(c, k, at);
+        assert!(over || !lies.is_empty(), "no lie for {k} of {c:?}: {name}");
+        each.extend(lies);
+    }
+    each.extend(siblings(c));
+    let clauses = truth.iter().flat_map(errs::Msg::clauses);
+    each.retain(|(_, lied)| !clauses.clone().any(|c| c == lied));
+    each
+}
+
+/// The lies of the `k`th part of the clause `c`, each of a clone.
+fn of_part(c: &C, k: usize, at: &At<'_, '_>) -> Vec<(Lie, C)> {
+    let lie = |j| {
+        let mut lied = c.clone();
+        let mut parts = parts(&mut lied).ok()?;
+        let lie = parts.swap_remove(k).lie(j, at)?;
+        Some((lie, lied))
+    };
+    (0..).map_while(lie).collect()
+}
+
+/// `AllDone`, `DueToday` and `NoLink`, each said alone, of no rows.
+fn over_nothing() -> Vec<(Lie, Vec<errs::Msg>)> {
+    let over = [
+        (Lie::AllDoneOverNone, Notice::AllDone),
+        (Lie::DueTodayOverNone, Notice::DueToday),
+        (Lie::NoLinkOverNone, Notice::NoLink),
+    ];
+    let said = |n| vec![C::Screen(Screen::Notice(n)).into()];
+    over.into_iter().map(|(lie, n)| (lie, said(n))).collect()
+}
+
+/// An id no file holds.
+const ID: &str = "zz9";
+/// A text no line holds.
+const TEXT: &str = "zzz";
+/// A holder of no claim.
+const HOLDER: &str = "agent9";
+/// A day no line is due on.
+const DAY: &str = "1999-01-01";
+
+/// A value a part's role writes in place ([`Part::lie`]).
+pub(super) trait Put {
+    fn put(&mut self, value: &str);
+}
+
+impl Put for String {
+    fn put(&mut self, value: &str) {
+        value.clone_into(self);
+    }
+}
+
+impl Put for Vec<u8> {
+    fn put(&mut self, value: &str) {
+        *self = value.into();
+    }
+}
+
+impl Put for Date {
+    fn put(&mut self, value: &str) {
+        *self = value.parse().expect("a day");
+    }
+}
+
+impl<T: Put + Default> Put for Option<T> {
+    fn put(&mut self, value: &str) {
+        self.get_or_insert_with(T::default).put(value);
+    }
+}
+
+/// The parts of a form whose clause no pass checks, `form`: it is whole.
+fn unchecked<'a, T>(_form: T) -> Result<Vec<Part<'a>>, Unchecked> {
+    Err(Unchecked)
+}
+
+/// Writes `value` in `v`, and gives the lie `lie`.
+fn put(v: &mut dyn Put, value: &str, lie: Lie) -> Lie {
+    v.put(value);
+    lie
+}
+
+impl Part<'_> {
+    /// Writes the `j`th lie of the part in place and gives its name; none
+    /// past the last.
+    fn lie(self, j: usize, at: &At<'_, '_>) -> Option<Lie> {
+        let first = j == 0;
+        match self {
+            Self::Name(slot) => {
+                let (lie, to) = named(j, slot.shown(), at)?;
+                slot.show(to);
+                Some(lie)
+            }
+            Self::Shown(shown) => {
+                let (lie, to) = named(j, Some(shown), at)?;
+                *shown = to;
+                Some(lie)
+            }
+            Self::File(file) => {
+                let source = file.source.pick(Source::Done, Source::Todo);
+                let name = source.pick("todo.txt", "done.txt").into();
+                let other = errs::File { source, name };
+                let zz9 = errs::File {
+                    name: "zz9.txt".into(),
+                    ..file.clone()
+                };
+                nth(file, [(Lie::FileName, zz9), (Lie::FileOther, other)], j)
+            }
+            Self::Sibling(leaf) => leaf.lie(j, at.press),
+            Self::Id(lie, v) => first.then(|| put(v, ID, lie)),
+            Self::Text(lie, v) => first.then(|| put(v, TEXT, lie)),
+            Self::Holder(lie, v) => first.then(|| put(v, HOLDER, lie)),
+            Self::Date(lie, v) => first.then(|| put(v, DAY, lie)),
+            Self::NotInWords(v) => first.then(|| put(v, ID, Lie::NotInWords)),
+            Self::Count(lie, n) => nth(n, [(lie, *n + 1)], j),
+            Self::Flag(lie, b) => nth(b, [(lie, !*b)], j),
+            Self::Priority(lie, p) => {
+                let other = if *p == Priority::A { b'B' } else { b'A' };
+                nth(p, Priority::new(other).map(|p| (lie, p)), j)
+            }
+            Self::Typed(lie, typed) => {
+                first.then(|| typed.lie(at)).flatten().map(|()| lie)
+            }
+        }
+    }
+
+    /// How the list shows the task the part names, if it names one.
+    fn shown(&self) -> Option<&Shown> {
+        match self {
+            Self::Name(slot) => slot.shown(),
+            Self::Shown(shown) => Some(shown),
+            Self::File(_)
+            | Self::Id(..)
+            | Self::Text(..)
+            | Self::Holder(..)
+            | Self::Date(..)
+            | Self::Count(..)
+            | Self::Flag(..)
+            | Self::Priority(..)
+            | Self::Typed(..)
+            | Self::Sibling(_)
+            | Self::NotInWords(_) => None,
+        }
+    }
+}
+
+impl Slot<'_> {
+    /// How the list shows the task, if the clause names one.
+    fn shown(&self) -> Option<&Shown> {
+        match self {
+            Self::One(name) => name.shown.as_ref(),
+            Self::Maybe(name) => name.as_ref()?.shown.as_ref(),
+        }
+    }
+
+    /// Names the task the list shows as `shown`.
+    fn show(self, shown: Shown) {
+        let name = match self {
+            Self::One(name) => name,
+            Self::Maybe(name) => name
+                .get_or_insert_with(|| errs::Name::on_screen(shown.clone())),
+        };
+        name.shown = Some(shown);
+    }
+}
+
+/// The `j`th lie of a task named as `was` names it: by an id no file holds,
+/// and by the row nearest it whose task the press does not speak of.
+fn named(
+    j: usize,
+    was: Option<&Shown>,
+    at: &At<'_, '_>,
+) -> Option<(Lie, Shown)> {
+    match j {
+        0 => Some((Lie::NameId, Shown::Id(ID.into()))),
+        1 => {
+            let near = if let Some(Shown::Row(row)) = was {
+                *row
+            } else {
+                0
+            };
+            let row = other_row(near, &at.about, at.press, at.now)?;
+            Some((Lie::NameRow, Shown::Row(row)))
+        }
+        _ => None,
+    }
+}
+
+impl Typed<'_> {
+    /// Writes in place what the files hold, if they hold any.
+    fn lie(self, at: &At<'_, '_>) -> Option<()> {
+        match self {
+            Self::Found(typed) => *typed = found(at.press, at.now)?,
+            Self::Tag(tag) => {
+                let line = Line::parse(at.about.first()?);
+                *tag = line.tokens().next()?.text.to_vec();
+            }
+        }
+        Some(())
+    }
+}
+
+impl Leaf<'_> {
+    /// Writes the `j`th other variant in place, one the product's own branch
+    /// for it excludes, and gives its name.
+    fn lie(self, j: usize, press: &Press<'_>) -> Option<Lie> {
+        match self {
+            Self::Fixed(fixed) => nth(fixed, other_fixed(*fixed).to_vec(), j),
+            Self::Back(back) => {
+                let others = other_back(back.as_ref());
+                nth(back, others.into_iter().map(|(l, b)| (l, Some(b))), j)
+            }
+            Self::Pass(lie, why) => nth(why, [(lie, other_pass(*why))], j),
+            Self::Phrase(how) => nth(how, other_phrase(*how), j),
+            Self::Notice(notice) => nth(notice, some(*notice, press), j),
+            Self::Waits(how) => {
+                nth(how, [(Lie::WaitsHow, other_waits(*how))], j)
+            }
+            Self::Added(how) => {
+                flip(how, Lie::AddedHow, [Added::Added, Added::Named], j)
+            }
+            Self::Did(did) => {
+                nth(did, [(Lie::TasksDidAs, other_did(*did))], j)
+            }
+            Self::Hidden(switch) => {
+                nth(switch, [(Lie::HiddenSwitch, other_hidden(*switch))], j)
+            }
+            Self::Verb(verb) => {
+                flip(verb, Lie::RunVerb, [Verb::Do, Verb::Reopen], j)
+            }
+            Self::After(after) => {
+                flip(after, Lie::RunAfter, [After::None, After::First], j)
+            }
+            Self::Words(words) => flip(
+                words,
+                Lie::HintWords,
+                [Words::Help, Words::HelpCommands],
+                j,
+            ),
+            Self::Way(way) => flip(way, Lie::WayAs, [Way::Undo, Way::Redo], j),
+        }
+    }
+}
+
+/// Writes the `j`th of `others` in `at`, and gives its lie; none past the
+/// last.
+fn nth<T>(
+    at: &mut T,
+    others: impl IntoIterator<Item = (Lie, T)>,
+    j: usize,
+) -> Option<Lie> {
+    let (lie, other) = others.into_iter().nth(j)?;
+    *at = other;
+    Some(lie)
+}
+
+/// Writes in `at` the other of the pair `a` and `b`, and gives the lie
+/// `lie`; none past the first.
+fn flip<T: Copy + PartialEq>(
+    at: &mut T,
+    lie: Lie,
+    [a, b]: [T; 2],
+    j: usize,
+) -> Option<Lie> {
+    let other = if *at == a { b } else { a };
+    nth(at, [(lie, other)], j)
+}
+
+/// The lies of the fixed words `fixed`, each said as other words the
+/// product's own branch for them excludes.
+const fn other_fixed(fixed: Fixed) -> &'static [(Lie, Fixed)] {
+    match fixed {
+        Fixed::Deleted => &[(Lie::DeletedAsStopped, Fixed::Stopped)],
+        // and as a start ([`of_sibling`])
+        Fixed::Stopped => &[(Lie::StoppedAsDeleted, Fixed::Deleted)],
+        Fixed::IsDone => &[
+            (Lie::IsDoneAsIsArchived, Fixed::IsArchived),
+            (Lie::IsDoneAsAlreadyThere, Fixed::AlreadyThere),
+            (Lie::IsDoneAsStampByText, Fixed::StampByText),
+            (Lie::IsDoneAsWouldBeEmpty, Fixed::WouldBeEmpty),
+        ],
+        Fixed::IsArchived => &[(Lie::IsArchivedAsIsDone, Fixed::IsDone)],
+        Fixed::AlreadyThere => {
+            &[(Lie::AlreadyThereAsAlreadyAtTop, Fixed::AlreadyAtTop)]
+        }
+        Fixed::StampByText => &[(Lie::StampByTextAsIsDone, Fixed::IsDone)],
+        Fixed::WouldBeEmpty => &[(Lie::WouldBeEmptyAsIsDone, Fixed::IsDone)],
+        Fixed::ChangedSince => &[(Lie::ChangedSinceAsDeleted, Fixed::Deleted)],
+        Fixed::RecStays => &[(Lie::RecStaysAsSeriesEnded, Fixed::SeriesEnded)],
+        Fixed::SeriesEnded => &[(Lie::SeriesEndedAsRecStays, Fixed::RecStays)],
+        Fixed::BadRec => &[(Lie::BadRecAsSeriesEnded, Fixed::SeriesEnded)],
+        Fixed::Deprioritized => {
+            &[(Lie::DeprioritizedAsNoPriority, Fixed::NoPriority)]
+        }
+        // said by no seed, or of no kind a pass checks
+        Fixed::NoPriority
+        | Fixed::DueCleared
+        | Fixed::NoDueDate
+        | Fixed::Unchanged
+        | Fixed::EditedMeanwhile
+        | Fixed::ClaimByText
+        | Fixed::IdNeverChanged
+        | Fixed::AlreadyAtTop
+        | Fixed::AlreadyAtEnd
+        | Fixed::NothingChanged
+        | Fixed::AlreadyOpen
+        | Fixed::NotArchived
+        | Fixed::NotStarted
+        | Fixed::AlreadyGone
+        | Fixed::NoLongerMatches
+        | Fixed::NothingToArchive
+        | Fixed::NoDuplicates
+        | Fixed::NoSuchTask
+        | Fixed::ListChanged
+        | Fixed::TargetAndAnchor
+        | Fixed::TwoPriorities
+        | Fixed::PriorityByTag
+        | Fixed::NewTaskWaits
+        | Fixed::EmptyTask => &[],
+    }
+}
+
+/// The lies of a task reopened and given back as `back` says (none: kept by
+/// no one), each to a holder of no claim, and yours again said now yours
+/// and back.
+fn other_back(back: Option<&Back>) -> Vec<(Lie, Back)> {
+    let to = || Back::To(HOLDER.into());
+    match back {
+        None => vec![(Lie::NoBackAsTo, to())],
+        Some(Back::YoursAgain) => vec![
+            (Lie::YoursAgainAsTo, to()),
+            (Lie::YoursSwapped, Back::NowYours),
+        ],
+        Some(Back::NowYours) => vec![
+            (Lie::YoursAgainAsTo, to()),
+            (Lie::YoursSwapped, Back::YoursAgain),
+        ],
+        // its holder is lied ([`Part::Holder`])
+        Some(Back::To(_)) => Vec::new(),
+    }
+}
+
+/// How a claim is said (`how`), said as another; one taken over no seed
+/// says (design row 9).
+const fn other_phrase(how: Phrase) -> Option<(Lie, Phrase)> {
+    match how {
+        Phrase::Is => Some((Lie::ClaimIsAsWas, Phrase::Was)),
+        Phrase::Was => Some((Lie::ClaimWasAsTakenOver, Phrase::TakenOver)),
+        Phrase::TakenOver => None,
+    }
+}
+
+/// How a task waits (`how`), said the other way: waits now and already,
+/// waits no longer and does not.
+const fn other_waits(how: Waits) -> Waits {
+    match how {
+        Waits::Now => Waits::Already,
+        Waits::Already => Waits::Now,
+        Waits::NoLonger => Waits::DoesNot,
+        Waits::DoesNot => Waits::NoLonger,
+    }
+}
+
+/// Why a key passes a task over, said as another reason that the product's
+/// own branch for it excludes (`ops/pass.rs`).
+const fn other_pass(why: Pass) -> Pass {
+    match why {
+        Pass::AlreadyDone => Pass::AlreadyWontdo,
+        Pass::AlreadyWontdo | Pass::Archived | Pass::AlreadyDue => {
+            Pass::AlreadyDone
+        }
+        Pass::Underway => Pass::NotUnderway,
+        Pass::NotUnderway => Pass::Underway,
+    }
+}
+
+/// What a key did to tasks, said as another thing a command does (the
+/// command's own did, `actions.rs` `shortened`).
+const fn other_did(did: Did) -> Did {
+    match did {
+        Did::Done => Did::WontDo,
+        Did::WontDo | Did::DueToday => Did::Done,
+        Did::Started => Did::Stopped,
+        Did::Stopped => Did::Started,
+    }
+}
+
+/// The switch said hidden other than `switch`: the first switch that hides
+/// the twin, else `gc` (`hint.rs`).
+const fn other_hidden(switch: Option<Hidden>) -> Option<Hidden> {
+    match switch {
+        None => Some(Hidden::Done),
+        Some(Hidden::Later) => Some(Hidden::Blocked),
+        Some(Hidden::Blocked) => Some(Hidden::Later),
+        Some(Hidden::Done) => Some(Hidden::Archive),
+        Some(Hidden::Archive) => None,
+    }
+}
+
+/// The notice `notice` that some line the key is over is done (`SomeDone`)
+/// or archived, said of the other: none where the key is over a line of the
+/// file the other names (it is true too).
+fn some(notice: Notice, press: &Press<'_>) -> Option<(Lie, Notice)> {
+    let archived = notice == Notice::SomeDone;
+    if press.over.iter().any(|at| (at.0 == 1) == archived) {
+        return None;
+    }
+    Some(if archived {
+        (Lie::SomeDoneAsSomeArchived, Notice::SomeArchived)
+    } else {
+        (Lie::SomeArchivedAsSomeDone, Notice::SomeDone)
+    })
+}
+
+/// The lie of the clause `c` said as another form, with its fields, that the
+/// product's own branch for it excludes.
+fn siblings(c: &C) -> Option<(Lie, C)> {
+    let screen = |lie, s| Some((lie, C::Screen(s)));
+    match c {
+        C::Of(name, of) => {
+            let (lie, of) = of_sibling(of)?;
+            Some((lie, C::Of(name.clone(), of)))
+        }
+        // relinked when the `dep:` names another id, else unblocked
+        // (`relink.rs`)
+        C::Relinked(n) => {
+            Some((Lie::RelinkedAsUnblocked, C::Unblocked(n.clone())))
+        }
+        C::Unblocked(n) => {
+            Some((Lie::UnblockedAsRelinked, C::Relinked(n.clone())))
+        }
+        C::Looped(path) => Some((Lie::LoopedCut, C::Looped(cut(path)))),
+        C::Cycle(path) => Some((Lie::CycleCut, C::Cycle(cut(path)))),
+        C::Unrestored(id) => Some((
+            Lie::UnrestoredAsDependentGone,
+            C::DependentGone(id.clone()),
+        )),
+        C::DependentGone(id) => Some((
+            Lie::DependentGoneAsChanged,
+            C::DependentChanged(id.clone()),
+        )),
+        // changed when a line is not as read, else moved (`prompt.rs`
+        // `counted`)
+        C::Count(Count::Tasks(n, Tasks::Moved)) => Some((
+            Lie::TasksMovedAsChanged,
+            C::Count(Count::Tasks(*n, Tasks::Changed(true))),
+        )),
+        // `actions.rs`: done when in todo.txt, archived in done.txt with an
+        // id, else no id
+        C::Screen(Screen::Closed(at)) => {
+            screen(Lie::ClosedAsArchived, Screen::Archived(at.clone()))
+        }
+        C::Screen(Screen::Archived(at)) => {
+            screen(Lie::ArchivedAsNoId, Screen::NoId(at.clone()))
+        }
+        C::Screen(Screen::NoId(at)) => {
+            screen(Lie::NoIdAsIdFindsNone, Screen::IdFindsNone(at.clone()))
+        }
+        C::Moved { .. }
+        | C::Archived(..)
+        | C::FinishedMove(..)
+        | C::Followed(..)
+        | C::Blocked(..)
+        | C::Mismatch(..)
+        | C::Twins(..)
+        | C::IdTaken(..)
+        | C::IdInBoth(..)
+        | C::IdOnLinesOf(..)
+        | C::IdLeftIn(..)
+        | C::DependentChanged(_)
+        | C::Count(..)
+        | C::NothingReady(_)
+        | C::Said(_)
+        | C::Hint(_)
+        | C::Tail(_)
+        | C::Way(..)
+        | C::Screen(..)
+        | C::TakesNoTasks(_)
+        | C::NoTask(_)
+        | C::Fail(_)
+        | C::Logged(_)
+        | C::Command(_) => None,
+    }
+}
+
+/// What a clause says of its task, `of`, said as another form with its
+/// fields.
+fn of_sibling(of: &O) -> Option<(Lie, O)> {
+    Some(match of {
+        O::Fixed(Fixed::Stopped) => (Lie::StoppedAsStarted, O::Started(None)),
+        O::Started(None) => (Lie::StartedAsStopped, O::Fixed(Fixed::Stopped)),
+        O::HasNo(t) => (Lie::HasNoAsUntagged, O::Untagged(t.clone())),
+        O::NotDates(bad) => {
+            (Lie::NotDatesAsNotValid, O::NotValid(bad.clone()))
+        }
+        O::Prioritized(p) => (Lie::PrioritizedAsHas, O::HasPriority(*p)),
+        O::Reprioritized(from, to) => {
+            (Lie::ReprioritizedSwapped, O::Reprioritized(*to, *from))
+        }
+        O::Reopened(..) => (Lie::ReopenedAsIsDone, O::Fixed(Fixed::IsDone)),
+        O::Fixed(_)
+        | O::Started(Some(_))
+        | O::StartedBy(..)
+        | O::Resumed(_)
+        | O::StartsOn(_)
+        | O::Done(..)
+        | O::Due(_)
+        | O::Waits(..)
+        | O::Stopped(..)
+        | O::WasBlockedBy(_)
+        | O::BlockedBy(..)
+        | O::Line(_)
+        | O::HasNoTerm(_)
+        | O::Untagged(_)
+        | O::Tagged(_)
+        | O::AlreadyHas(_)
+        | O::Reset(..)
+        | O::NotValid(_)
+        | O::FirstCounts(_)
+        | O::IsId(..)
+        | O::IsNowId(..)
+        | O::AlreadyHasId(_)
+        | O::AlreadyIn(_)
+        | O::Pass(..)
+        | O::HasPriority(_)
+        | O::Added(..)
+        | O::WouldCloseCycle(_)
+        | O::NextAdded(..)
+        | O::Claim(..) => return None,
+    })
+}
+
+/// The path `path`, which ends at its first task again, with its last step
+/// before it left out: no longer a loop.
+fn cut(path: &[errs::Name]) -> Vec<errs::Name> {
+    let mut path = path.to_vec();
+    path.remove(path.len() - 2);
+    path
+}
+
+/// Text that finds a task, said to find none: a held id, else a row of
+/// `now`.
+fn found(press: &Press<'_>, now: &Rows) -> Option<String> {
+    let id = held(press.files[1]).first().map(|id| format!("id:{id}"));
+    id.or_else(|| now.keys().min().map(ToString::to_string))
+}
+
+/// The ids the lines of `files` hold, in order.
+fn held(files: &Files) -> Vec<String> {
+    let lines = files.iter().flat_map(|f| f.split(|b| *b == b'\n'));
+    let ids = lines.filter_map(|l| {
+        let line = Line::parse(l);
+        line.tags().id.map(errs::lossy)
+    });
+    ids.collect()
+}
+
+/// The lines the message `truth` and `press` speak of: those of each task
+/// a clause names, before the key and after (a twin with the same words is
+/// the same task), and those the key acted on.
+fn spoken_of<'a>(
+    truth: &[errs::Msg],
+    press: &Press<'a>,
+    now: &Rows,
+) -> Vec<&'a [u8]> {
+    let mut lines = Vec::new();
+    for c in truth.iter().flat_map(errs::Msg::clauses) {
+        let mut c = c.clone();
+        let shown: Vec<Shown> = if let Ok(parts) = parts(&mut c) {
+            parts.iter().filter_map(Part::shown).cloned().collect()
+        } else {
+            let names = c.names_mut().into_iter();
+            names.filter_map(|n| n.shown.clone()).collect()
+        };
+        lines.extend(shown.iter().flat_map(|s| lines_of(s, press, now)));
+    }
+    let acted = press
+        .seen
+        .iter()
+        .filter_map(|&at| line_at(press.files[0], at));
+    lines.extend(acted);
+    lines
+}
+
+/// The lines of the task `shown` names, before the key and after.
+fn lines_of<'a>(
+    shown: &Shown,
+    press: &Press<'a>,
+    now: &Rows,
+) -> Vec<&'a [u8]> {
+    let in_files = |at| press.files.map(|f| line_at(f, at)).into_iter();
+    match shown {
+        Shown::Row(row) => row_lines(*row, press, now).collect(),
+        Shown::Line(nr) => in_files((0, nr.index())).flatten().collect(),
+        Shown::Done(nr) => in_files((1, nr.index())).flatten().collect(),
+        Shown::Id(id) => {
+            let files = press.files.into_iter().flatten();
+            let lines = files.flat_map(|f| f.split(|b| *b == b'\n'));
+            lines.filter(|l| has_id(l, id)).collect()
+        }
+        // names no task (`said.rs` `Name::shown`)
+        Shown::Words(_) | Shown::Typed(_) => Vec::new(),
+    }
+}
+
+/// The lines of the row `row` of the list before the key (`was`, of the
+/// files it read) and after it (`press.files`).
+fn row_lines<'a>(
+    row: usize,
+    press: &Press<'a>,
+    now: &Rows,
+) -> impl Iterator<Item = &'a [u8]> {
+    let before = press
+        .was
+        .get(&row)
+        .and_then(|&at| line_at(press.listed, at));
+    let after = now.get(&row).and_then(|&at| line_at(press.files[1], at));
+    [before, after].into_iter().flatten()
+}
+
+/// The row of the list after the key nearest `near` whose line, before the
+/// key or after, is none of the lines `about` and holds none of their ids.
+pub(super) fn other_row(
+    near: usize,
+    about: &[&[u8]],
+    press: &Press<'_>,
+    now: &Rows,
+) -> Option<usize> {
+    let id = |l: &[u8]| Line::parse(l).tags().id.map(<[u8]>::to_vec);
+    let ids: Vec<_> = about.iter().filter_map(|l| id(l)).collect();
+    let spoken = |l: &[u8]| {
+        about.contains(&l) || id(l).is_some_and(|i| ids.contains(&i))
+    };
+    let mut rows: Vec<_> = now.keys().copied().collect();
+    rows.sort_unstable_by_key(|&r| (r.abs_diff(near), r));
+    rows.into_iter()
+        .find(|&row| !row_lines(row, press, now).any(spoken))
+}

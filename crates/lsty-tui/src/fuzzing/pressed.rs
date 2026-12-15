@@ -1,11 +1,13 @@
 //! A press of a key over the list and what its hint said.
 
+#[cfg(test)]
+use std::{cell::RefCell, collections::BTreeSet};
+
 use lsty_core::{dates::Date, errs::Shown, keys::Action};
 
-use super::{
-    Files, Message, Rows, Spot,
-    claims::{Moved, rows_kept},
-};
+#[cfg(test)]
+use super::said::ClauseKind;
+use super::{Files, Message, Rows, Spot, clip::Moved};
 use crate::{history::Way, press::Command};
 
 /// A press and what it said.
@@ -18,6 +20,9 @@ pub(super) struct Press<'a> {
     /// How a message names the done task the key acts on, as the list
     /// showed it before the key.
     pub(super) closed: Option<Shown>,
+    /// The lines the rule of the key reads, of the list before it: those
+    /// of the rows of its count, the cursor's for a key that reads none.
+    pub(super) over: &'a [(usize, usize)],
     /// The lines the key acts on, of the list before it (`was`).
     pub(super) rows: &'a [(usize, usize)],
     /// The lines on disk the key acts on: `rows`, followed to where another
@@ -41,11 +46,49 @@ pub(super) struct Press<'a> {
     /// list shown, on both sides, when it has not read them (the key wrote
     /// nothing). `kept_lines`, `named` and `moved` read the files on disk.
     pub(super) files: [&'a Files; 2],
-    /// Where each line of the todo file before the key is after it.
-    pub(super) moved: &'a Moved,
+    /// Where each line of the todo file, and of the done file, before the
+    /// key is after it.
+    pub(super) moved: [&'a Moved; 2],
+}
+
+/// Each kind of clause a check read and the class of the key that said it.
+#[cfg(test)]
+pub(crate) type Kinds = BTreeSet<(ClauseKind, &'static str)>;
+
+#[cfg(test)]
+thread_local! {
+    /// The kinds the checks read, while a test collects them
+    /// ([`Press::seen`]).
+    pub(crate) static SEEN: RefCell<Option<Kinds>> =
+        const { RefCell::new(None) };
 }
 
 impl Press<'_> {
+    /// Adds each kind of clause the press said to [`SEEN`], with the class of
+    /// its key ([`Press::class`]).
+    #[cfg(test)]
+    pub(super) fn seen(&self) {
+        let class = self.class();
+        SEEN.with_borrow_mut(|seen| {
+            let Some(seen) = seen else { return };
+            for c in &self.said.clauses {
+                seen.insert((c.kind.sort(), class));
+            }
+        });
+    }
+
+    /// The class of the key: `undo`, `redo`, `write` when it changed the
+    /// files, else `refused`.
+    #[cfg(test)]
+    pub(super) fn class(&self) -> &'static str {
+        match self.way() {
+            Some(Way::Undo) => "undo",
+            Some(Way::Redo) => "redo",
+            None if self.files[0] != self.files[1] => "write",
+            None => "refused",
+        }
+    }
+
     /// Whether the key is an undo or a redo.
     pub(super) const fn history(&self) -> bool {
         self.way().is_some()
@@ -61,18 +104,9 @@ impl Press<'_> {
     }
 
     /// The line before the key that is `at` after it, followed as its file
-    /// moved: the todo file as `moved` says, the done file as `rows_kept`
-    /// pairs its lines.
+    /// moved.
     pub(super) fn back(&self, (file, at): Spot) -> Option<Spot> {
-        let kept;
-        let moved = if file == 0 {
-            self.moved
-        } else {
-            let [read, wrote] = self.files.map(|f| [f[file].clone(), vec![]]);
-            kept = rows_kept((&read, &wrote));
-            &kept
-        };
-        let was = moved.iter().position(|&to| to == Some(at));
+        let was = self.moved[file].iter().position(|&to| to == Some(at));
         was.map(|was| (file, was))
     }
 

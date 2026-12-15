@@ -197,7 +197,7 @@ impl Side {
         };
         if read {
             last.read(&disk);
-            last.follow(press.moved, &press.files[1][0]);
+            last.follow(press.moved[0], &press.files[1][0]);
         }
         let gv = |(a, answer)| a == Action::ReselectVisual && !dim(answer);
         let rows = self.model.selected_rows();

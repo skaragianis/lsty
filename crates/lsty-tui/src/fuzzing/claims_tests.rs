@@ -18,6 +18,7 @@ use super::*;
 use crate::{
     fuzzing::{
         At, Link, Said, Same, Side, Tagged,
+        clip::{Clip, clip_after, unrestored},
         finished::{finished, name_finished},
         line_named, named_places,
         said::{
@@ -52,6 +53,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         was: rows,
         listed: &NONE,
         closed: None,
+        over: &[],
         rows: seen,
         seen,
         aim: None,
@@ -62,7 +64,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         today: Date::parse("2026-09-30").unwrap(),
         name: "",
         files: [&NONE; 2],
-        moved: &[],
+        moved: [&[]; 2],
     }
 }
 
@@ -397,7 +399,7 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
 fn a_refusal_names_a_done_task_the_list_showed() {
     let rows = HashMap::new();
     let mut side = Side::new(b"x D\nx E", 0);
-    let shown = closed(&side.model, None);
+    let shown = over(&side.model, None).0;
     assert_eq!(shown, Some(Shown::Row(1)));
     // `.` of a move repeats over one row, whatever count is typed.
     let again = Again::Task {
@@ -411,10 +413,10 @@ fn a_refusal_names_a_done_task_the_list_showed() {
         count(&side.model, Some(Action::Repeat)),
     );
     assert_eq!((typed, repeat), (2, 1));
-    assert!(closed(&side.model, None).is_none());
+    assert!(over(&side.model, None).0.is_none());
     // A move acts on the cursor task alone, whatever count is typed.
-    assert_eq!(closed(&side.model, Some(Action::MoveTaskUp)), shown);
-    assert_eq!(closed(&side.model, Some(Action::Repeat)), shown);
+    assert_eq!(over(&side.model, Some(Action::MoveTaskUp)).0, shown);
+    assert_eq!(over(&side.model, Some(Action::Repeat)).0, shown);
     let closed = |name: Option<Shown>| {
         let mut press = press(&rows, &[]);
         press.closed = name;
@@ -433,6 +435,18 @@ fn a_refusal_names_a_done_task_the_list_showed() {
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     assert!(refused(true, false) && !refused(false, true));
+    // Each state a refusal says is read off the line and its file: the
+    // rows of the lines that hold it, of `x D`, `D started:…` and `D`, in
+    // todo.txt then done.txt.
+    let lines = ["x D", "D started:2026-09-29T0900Z", "D"];
+    for (is, holds) in [
+        (Is::Done, [true, false, false, false, false, false]),
+        (Is::Archived, [false, false, false, true, true, true]),
+    ] {
+        let read =
+            (0..6).map(|i| is_held(is, &Line::parse(lines[i % 3]), i > 2));
+        assert_eq!(read.collect::<Vec<_>>(), holds, "{is:?}");
+    }
 }
 
 /// A press says only what it did: of the rows it names, of the copies of a
@@ -589,10 +603,11 @@ fn places_hold_of_their_rows() {
         side.clip = clip.clone();
         side.clip.behind(&before);
         let mut press = press(&was, seen);
-        let moved = rows_kept((&before, &side.files()));
-        (press.said, press.listed, press.moved) =
+        let moved = rows_kept((&before[0], &side.files()[0]));
+        (press.said, press.listed, press.moved[0]) =
             (read(said.clone()), &before, &moved);
-        let named = || side.named(&press, &before);
+        let (now, after) = (shown(&side.model), side.files());
+        let named = || side.named(&press, &now, [&before, &after]);
         let held = catch_unwind(AssertUnwindSafe(named)).is_ok();
         assert_eq!(held, holds, "{said:?} on {seen:?}");
     }
@@ -623,7 +638,8 @@ fn lost_rows_are_read_against_the_list() {
         (press.said, press.rows) = (read(said), &[(0, 0)]);
         press.listed = &listed;
         let before = [before.to_vec(), listed[1].clone()];
-        let named = || side.named(&press, &before);
+        let (now, after) = (shown(&side.model), side.files());
+        let named = || side.named(&press, &now, [&before, &after]);
         let held = catch_unwind(AssertUnwindSafe(named)).is_ok();
         assert_eq!(held, holds, "{before:?} -> {after:?}");
     }
@@ -1018,7 +1034,7 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
     assert!(held(Said::Already, false) && held(Said::Left, true));
     let files = |todo: &[u8]| [todo.to_vec(), Vec::new()];
     let [was, gone] = [files(b"B id:b\nH dep:b\n"), files(b"\nH\n")];
-    let step = (false, [1, 0], &*rows_kept((&was, &gone)));
+    let step = (false, [1, 0], &*rows_kept((&was[0], &gone[0])));
     let cut = clip_after(Clip::default(), step, (&was, &gone), (b"B id:b", 0));
     // A paste names the dependent on its line, as a write behind the list
     // left it.
@@ -1100,7 +1116,7 @@ fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
                 b'R' => ([undo, redo - 1], Some(Way::Redo)),
                 _ => ([undo + 1, 0], None),
             };
-            let moved = rows_kept((&read, &wrote));
+            let moved = rows_kept((&read[0], &wrote[0]));
             for links in &mut cut.links {
                 links.follow(&moved, (&read, &wrote), (stacks, way));
             }
@@ -1151,7 +1167,7 @@ fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
 fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
     let [was, gone] = [files(b"B id:b\nH dep:b"), files(b"H")];
     let step = |cut, pasted, from: &Files, to: &Files, board: &[u8]| {
-        let moved = rows_kept((from, to));
+        let moved = rows_kept((&from[0], &to[0]));
         clip_after(cut, (pasted, [1, 0], &moved), (from, to), (board, 0))
     };
     let held = |cut: &Clip| -> Vec<Vec<u8>> {
@@ -1180,7 +1196,7 @@ fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
     assert!(held(&kept) == [b"H"] && held(&again) == [b"H"]);
     let back = step(cut.clone(), false, &gone, &was, b"B id:b");
     let pasted = step(cut.clone(), true, &gone, &gone, b"B id:b");
-    let same = (false, [1, 0], &*rows_kept((&gone, &gone)));
+    let same = (false, [1, 0], &*rows_kept((&gone[0], &gone[0])));
     let yanked = clip_after(cut.clone(), same, (&gone, &gone), (b"H", 1));
     for cut in [back, pasted, yanked] {
         assert_eq!(held(&cut), none);

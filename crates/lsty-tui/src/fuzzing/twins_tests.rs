@@ -10,7 +10,7 @@ use lsty_core::{
 
 use super::*;
 use crate::{
-    fuzzing::{Message, said::typed},
+    fuzzing::{Files, Message, said::typed},
     press::Command,
 };
 
@@ -223,29 +223,30 @@ const CASES: [Case; 64] = [
     (12, OFF, "m", 2, &[R(2)], NewId(2), false),
 ];
 
-/// Whether the check passes the refusal `twins` that a press on the lines
-/// `seen` of `files` said, `shown` the lines of the rows, `runs` the
-/// command of the key and the switches `off` off; for a `:dep`, `seen` is
-/// the waiting line and the prerequisite.
+/// Whether the check passes `said` by a press on the lines `seen`, `shown`
+/// the lines of the rows, `runs` the command of the key and the switches
+/// `off` off, over the files `before` the key and `files` after it; for a
+/// `:dep`, `seen` is the waiting line and the prerequisite.
 fn passes(
-    files: &Files,
+    said: Message,
     (seen, shown, runs): Shown,
     off: &[Hidden],
-    twins: Twins<'_>,
+    [before, files]: [&Files; 2],
     dep: bool,
 ) -> bool {
+    let name = format!("{said:?}");
     let rows: Rows = (1..).zip(shown.iter().copied()).collect();
     let config = Config {
         hidden_tasks: off.to_vec(),
         ..Config::default()
     };
-    let name = format!("{twins:?}");
     let run = || {
         let press = Press {
-            said: said(twins),
+            said,
             was: &rows,
-            listed: files,
+            listed: before,
             closed: None,
+            over: &[],
             rows: seen,
             seen,
             aim: None,
@@ -255,8 +256,8 @@ fn passes(
             selected: false,
             today: Date::parse("2026-09-30").unwrap(),
             name: &name,
-            files: [files; 2],
-            moved: &[],
+            files: [before, files],
+            moved: [&[]; 2],
         };
         held(&press, &rows, Shows::new(&config));
         if dep {
@@ -271,9 +272,20 @@ fn passes(
 fn a_twin_refusal_must_name_the_other_twins_by_the_rows_shown() {
     let files = [TWINS.to_vec(), DONE.to_vec()];
     for (shown, off, id, lines, also, after, want) in CASES {
-        let twins = (id, lines, also, after);
-        let ok = passes(&files, SHOWN[shown], off, twins, false);
+        let said = said((id, lines, also, after));
+        let ok = passes(said, SHOWN[shown], off, [&files; 2], false);
         assert_eq!(ok, want, "{id} {lines} {after:?}");
+    }
+    // `id:… is in todo.txt and done.txt`, true of the files after the key:
+    // `u` was in both before it, and is in done.txt alone after
+    let both = [b"U id:u\n".to_vec(), DONE.to_vec()];
+    for (id, before, want) in [("m", &files, true), ("u", &both, false)] {
+        let file = |source| typed::file(source);
+        let in_both =
+            C::IdInBoth(id.into(), file(Source::Todo), file(Source::Done));
+        let said = typed::read([in_both]);
+        let ok = passes(said, SHOWN[0], OFF, [before, &files], false);
+        assert_eq!(ok, want, "{id} in both");
     }
 }
 
@@ -311,8 +323,8 @@ fn a_twin_refusal_of_a_dep_gives_the_prerequisite_a_new_id() {
     let shown: Lines =
         &[(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6)];
     for (seen, id, lines, also, new, want) in LINKS {
-        let twins = (id, lines, also, NewId(new));
-        let ok = passes(&files, (seen, shown, None), OFF, twins, true);
+        let said = said((id, lines, also, NewId(new)));
+        let ok = passes(said, (seen, shown, None), OFF, [&files; 2], true);
         assert_eq!(ok, want, "{seen:?} {id} {lines} {new}");
     }
 }

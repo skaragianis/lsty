@@ -6,8 +6,9 @@ use std::mem::replace;
 use lsty_core::{
     config::Hidden,
     errs::{
-        self, Added, After, Back as Whose, Clause as C, Fixed, Hint, Of as O,
-        Phrase, Role, Screen, Shown, Source, Verb, Waits, Words, lossy,
+        self, Added, After, Back as Whose, Clause as C, Fixed, Hint, Notice,
+        Of as O, Phrase, Role, Screen, Shown, Source, Verb, Waits, Words,
+        lossy,
     },
     ops::Pass,
     todotxt::Line,
@@ -20,6 +21,34 @@ pub(super) mod typed;
 mod words;
 
 pub(super) use words::{Count, Echo, PASSES, Tagged, left_by};
+
+/// A kind of clause, as the seeds' table names it ([`Kind::sort`]).
+#[cfg(test)]
+pub(crate) type ClauseKind = (KindName, Option<Sub>);
+
+/// What a kind carries that its check matches on, so that the seeds' table
+/// names each case ([`Kind::sort`]).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Sub {
+    Is(Is),
+}
+
+/// Every [`Kind::sort`].
+#[cfg(test)]
+pub(crate) fn clause_kinds() -> impl Iterator<Item = ClauseKind> {
+    use strum::IntoEnumIterator as _;
+    let is = Is::iter().map(|is| (KindName::Is, Some(Sub::Is(is))));
+    let other = KindName::iter().filter(|k| *k != KindName::Is);
+    other.map(|k| (k, None)).chain(is)
+}
+
+/// The kinds no seed makes that no pass checks ([`Kind::checked`]).
+#[cfg(test)]
+pub(crate) fn unchecked() -> impl Iterator<Item = KindName> {
+    let kinds = [Kind::Unmade, Kind::WasBlocked].into_iter();
+    kinds.filter(|k| !k.checked()).map(|k| KindName::from(&k))
+}
 
 /// The task a message names.
 #[derive(Clone, Debug, PartialEq)]
@@ -205,10 +234,10 @@ pub(super) enum Left {
 
 impl Twins {
     /// A twin on `lines` lines, the others left in the file `file`.
-    fn left_in(lines: usize, file: &errs::File) -> Self {
+    fn left_in(lines: usize, file: Source) -> Self {
         Self {
             lines,
-            left: Left::Bare(Some(file.source.pick(0, 1))),
+            left: Left::Bare(Some(file.pick(0, 1))),
             step: None,
         }
     }
@@ -357,6 +386,15 @@ pub(super) enum Of {
 
 /// What a clause is, past the task it starts with.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    test,
+    derive(strum::EnumDiscriminants),
+    strum_discriminants(
+        name(KindName),
+        vis(pub(crate)),
+        derive(strum::EnumIter, PartialOrd, Ord)
+    )
+)]
 pub(super) enum Kind {
     /// A note of a claim: `1 is claimed by agent2`.
     Claim {
@@ -409,21 +447,52 @@ pub(super) enum Kind {
     /// on the one closed task named `X`: its row, or its words when
     /// archived.
     Closed(Shown),
-    /// Words that say nothing of the lines.
+    /// Words that claim nothing of the files: of what was typed, of the
+    /// view, of another program.
     Told,
-    /// `no task id:b`: what was typed, which finds no task.
+    /// `2 is already there`, `2 unchanged`, `nothing changed`, `: a text
+    /// edit can't change a stamp`: the key left the files as they were.
+    Unwritten,
+    /// A refusal of a key that says what the tasks it is over are: `some
+    /// are done — nothing changed` (one is done, of todo.txt), `some are
+    /// archived — nothing changed` (one is of done.txt), `all are done — x
+    /// reopens them` (each is done or of done.txt), `already due today or
+    /// done` (each is due today, done or of done.txt), `no link on this
+    /// task` (none links anywhere).
+    Over(Notice),
+    /// `the list changed — look again`, `the task is gone`: the files
+    /// changed under the key.
+    Stale,
+    /// `nothing to undo`, `nothing to redo`, `put back as it was`: a note
+    /// of the undo and redo stacks.
+    Stack,
+    /// `(was blocked by 1)`: that the task waited before the key.
+    WasBlocked,
+    /// Words of a command no fuzz step runs (`next`, `archive`, `dedupe`,
+    /// `restore`, `:reopen`, text `rm`, `--expect`), of a typed id, an added
+    /// line already there or a held lock, which no fuzz step types or holds,
+    /// or said to an agent only (`1 is not started`).
+    Unmade,
+    /// `1 is done`, `1 is archived`: the state the task's line was in,
+    /// which the key left as it was.
+    Is(Is),
+    /// `id:k is in todo.txt and done.txt; using the todo.txt copy`: the id
+    /// the clause names is on a line of each file the key read.
+    InBoth,
+    /// `no task id:b`, `no task 9`: what was typed, which finds no task.
     NoTask(String),
     /// Why a key that changed a recurring task made no next occurrence of
     /// it (`1 has rec:; the series ended`, `has a bad rec: value`), or that
     /// a reopen left the one it made (`its next occurrence stays`): what
     /// the task's line holds after the key ([`Fixed::SeriesEnded`],
-    /// [`Fixed::BadRec`] or [`Fixed::RecStays`]); and whether the key
-    /// archived the task, named then by its row before the key.
-    Series(Fixed, bool),
-    /// A note no step keeps, nothing of the line: `1 has due:soon, which
-    /// is not a date` (or `rec:often, which is not valid`), what the person
-    /// typed and the write kept.
-    Unkept,
+    /// [`Fixed::BadRec`] or [`Fixed::RecStays`]); and, when the key
+    /// archived the task, named then by its row before the key, the words
+    /// of its done line.
+    Series(Fixed, Option<String>),
+    /// A note no step keeps: `1 has due:soon, which is not a date` (or
+    /// `rec:often, which is not valid`): the task, and each value the person
+    /// typed that its line holds after the key.
+    Unkept(Name, Vec<Vec<u8>>),
     /// `1 next: t (due 2026-01-02)`: the next occurrence of a recurring
     /// task, by its words: an open line where its name finds it after the
     /// key.
@@ -444,12 +513,161 @@ pub(super) enum Kind {
     /// A dependent a paste did not put back (`dep:b not restored`, `a
     /// dependent of b is gone`), by the id it waited for.
     Unrestored(String),
+    /// `a dependent of b changed since`: a dependent the clipboard holds of
+    /// the id it waited for, whose line moved since the reading the paste
+    /// was aimed from; it comes with [`Kind::Unrestored`] on the id.
+    ChangedSince(String),
     /// What follows a task and no clause above says: an edit, the task's
     /// line as written, which the checks find on the row it names.
     Edited(Vec<u8>),
 }
 
+/// The state a task's line is in, as a refusal or a pass over it says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(strum::EnumIter, PartialOrd, Ord))]
+pub(crate) enum Is {
+    /// `is done`: marked done, of todo.txt.
+    Done,
+    /// `is archived`: of done.txt.
+    Archived,
+}
+
+/// The pass that holds a clause of a kind true of the files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    /// `claims::echoes_held`: what the line of its task holds.
+    Echo,
+    /// `Side::claims_held`: a note of a claim, by the lines before and after.
+    Claim,
+    /// `twins::held`: the lines an id is on.
+    Twins,
+    /// `claims::counts_held` and `tasks_held`.
+    Count,
+    /// The checks of `waits.rs`, which `Side::named` runs.
+    Waits,
+    /// `clip::clip_held`: the dependents the clipboard holds.
+    Clip,
+    /// `Side::named`, `moved` and `history_named`: each row it names
+    /// changed, or was left as it was, as [`Kind::said`] says; this pass
+    /// reads every clause, so it skips none. No pass asserts a kind under
+    /// this or [`By::Nothing`]: review holds that it belongs there.
+    Named,
+    /// Words that claim nothing of the files, and why.
+    Nothing(&'static str),
+}
+
 impl Kind {
+    /// The pass that holds the clause true of the files; a pass that skips
+    /// a clause asserts that it is not its own.
+    pub(super) const fn by(&self) -> By {
+        match self {
+            // `Reopened`: whose claim it is back to; `Named` holds that its
+            // row changed.
+            Self::Claim { .. }
+            | Self::Yours
+            | Self::Back(_)
+            | Self::Reopened => By::Claim,
+            // `Closes`: `clip_held` also takes its id from those it owes.
+            Self::Waits(..)
+            | Self::Blocked(_)
+            | Self::Cycle(_)
+            | Self::Loop(_)
+            | Self::Closes(_) => By::Waits,
+            Self::Twins(_)
+            | Self::NowOn(..)
+            | Self::Renew(_)
+            | Self::InBoth => By::Twins,
+            Self::Count(..) => By::Count,
+            Self::Unrestored(_) | Self::ChangedSince(_) => By::Clip,
+            Self::Echo(_)
+            | Self::Edited(_)
+            | Self::Series(..)
+            | Self::NextAdded(_)
+            | Self::Closed(_)
+            | Self::Is(_)
+            | Self::Unselectable
+            | Self::Unwritten
+            | Self::Over(_)
+            | Self::NoTask(_)
+            | Self::Unkept(..)
+            | Self::Unmade => By::Echo,
+            // `Finished`: `finished.rs` also holds that the key wrote over
+            // the copy.
+            Self::Moved(_)
+            | Self::Deleted
+            | Self::Left
+            | Self::Names(..)
+            | Self::Followed(..)
+            | Self::Finished(_)
+            | Self::Added
+            | Self::Emptied => By::Named,
+            Self::Told => By::Nothing("words that claim nothing of the files"),
+            Self::Stale => {
+                By::Nothing("unchecked: the reading the key was aimed from")
+            }
+            Self::Stack => By::Nothing("unchecked: the undo and redo stacks"),
+            Self::WasBlocked => {
+                By::Nothing("unchecked: what the task waited for before")
+            }
+        }
+    }
+
+    /// Whether a pass holds the clause true of the files: it is made, and
+    /// [`By::Nothing`] says no why of it.
+    #[cfg(test)]
+    pub(super) const fn checked(&self) -> bool {
+        !matches!(self, Self::Unmade) && !matches!(self.by(), By::Nothing(_))
+    }
+
+    /// The kind of the clause, and what it carries that its check matches
+    /// on ([`Sub`]).
+    #[cfg(test)]
+    pub(super) fn sort(&self) -> ClauseKind {
+        let sub = match self {
+            Self::Is(is) => Some(Sub::Is(*is)),
+            Self::Claim { .. }
+            | Self::Yours
+            | Self::Back(_)
+            | Self::Waits(..)
+            | Self::Twins(_)
+            | Self::Moved(_)
+            | Self::Cycle(_)
+            | Self::Loop(_)
+            | Self::Closes(_)
+            | Self::Blocked(_)
+            | Self::Reopened
+            | Self::Deleted
+            | Self::Left
+            | Self::Echo(_)
+            | Self::Names(..)
+            | Self::Followed(..)
+            | Self::Added
+            | Self::Finished(_)
+            | Self::Count(..)
+            | Self::Closed(_)
+            | Self::Told
+            | Self::Unwritten
+            | Self::Over(_)
+            | Self::Stale
+            | Self::Stack
+            | Self::WasBlocked
+            | Self::Unmade
+            | Self::InBoth
+            | Self::NoTask(_)
+            | Self::Series(..)
+            | Self::Unkept(..)
+            | Self::NextAdded(_)
+            | Self::NowOn(..)
+            | Self::Renew(_)
+            | Self::Unselectable
+            | Self::Emptied
+            | Self::Unrestored(_)
+            | Self::ChangedSince(_)
+            | Self::Edited(_) => None,
+        };
+        (self.into(), sub)
+    }
+
     /// The note that `holder` holds (`Is`) or held the claim on a task.
     fn claim(how: Phrase, holder: &[u8]) -> Self {
         let how = match how {
@@ -496,8 +714,16 @@ impl Kind {
         match self {
             Self::Left => Said::Left,
             Self::Told
+            | Self::Unwritten
+            | Self::Over(_)
+            | Self::Stale
+            | Self::Stack
+            | Self::WasBlocked
+            | Self::Unmade
+            | Self::Is(_)
+            | Self::InBoth
             | Self::NoTask(_)
-            | Self::Unkept
+            | Self::Unkept(..)
             | Self::NowOn(..)
             | Self::Renew(_)
             | Self::Unselectable
@@ -534,6 +760,7 @@ impl Kind {
             | Self::Count(..)
             | Self::Closed(_)
             | Self::Unrestored(_)
+            | Self::ChangedSince(_)
             | Self::Loop(_)
             | Self::Series(..)
             | Self::Edited(_) => Said::Changed,
@@ -611,13 +838,13 @@ impl Kind {
             self,
             Self::Deleted
                 | Self::Echo(Echo::Done { archived: true, .. })
-                | Self::Series(_, true)
+                | Self::Series(_, Some(_))
         ) || matches!(self, Self::Moved(m) if m.via != Via::Back)
     }
 }
 
 /// A clause of a message, read once.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Clause {
     /// The task it starts with: not a count, `N tasks`.
     pub(super) name: Option<Name>,
@@ -644,7 +871,7 @@ impl Clause {
 }
 
 /// A message, read once: its clauses before its sticky note.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Message {
     /// It is an undo's or a redo's: the clauses are those of the key it
     /// undid or redid.
@@ -661,17 +888,32 @@ impl Message {
     /// The message `said` says where tasks are `selected` or not, up to
     /// its sticky note.
     pub(super) fn of(said: &[errs::Msg], selected: bool) -> Self {
-        let says = said.iter().filter(|m| m.says(selected));
+        Self::read(said, selected, |_, _| {})
+    }
+
+    /// [`Message::of`], giving `each` the place of each clause it reads,
+    /// by its message and its place in it, and how many clauses it read
+    /// before it.
+    pub(super) fn read(
+        said: &[errs::Msg],
+        selected: bool,
+        mut each: impl FnMut((usize, usize), usize),
+    ) -> Self {
+        let says = said.iter().enumerate().filter(|(_, m)| m.says(selected));
         let all: Vec<_> = says
-            .flat_map(|m| m.clauses().iter().map(|c| (c, m.role())))
-            .take_while(|(c, _)| **c != C::Screen(Screen::Sticky))
+            .flat_map(|(i, m)| {
+                let clauses = m.clauses().iter().enumerate();
+                clauses.map(move |(j, c)| ((i, j), c, m.role()))
+            })
+            .take_while(|(_, c, _)| **c != C::Screen(Screen::Sticky))
             .collect();
         let mut clauses = Vec::new();
-        for &(c, role) in &all {
+        for &(at, c, role) in &all {
+            each(at, clauses.len());
             read((c, role), selected, &mut clauses);
         }
         Self {
-            undone: all.iter().any(|(c, _)| matches!(c, C::Way(_, true))),
+            undone: all.iter().any(|(_, c, _)| matches!(c, C::Way(_, true))),
             clauses,
         }
     }
@@ -744,8 +986,8 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
             second,
             back,
         } => moved(first, second.as_ref(), *back),
-        C::Archived(file, at) => {
-            assert_eq!(file.source, Source::Done, "archived to {file:?}");
+        C::Archived(to, at) => {
+            file(to, Source::Done);
             if let Some(Kind::Echo(Echo::Done { archived, .. })) = last(out) {
                 *archived = true;
             }
@@ -764,16 +1006,16 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         C::Blocked(name, by, cycle) => {
             (Some(Name::of(name)), Kind::Blocked(Blocked::of(by, *cycle)))
         }
-        C::Mismatch(name, ..) => (Some(Name::of(name)), Kind::Told),
+        C::Mismatch(name, ..) => (Some(Name::of(name)), Kind::Unmade),
         C::Twins(i, lines, also) => {
             (id(i), Kind::Twins(Twins::of(*lines, also)))
         }
-        C::IdOnLinesOf(i, lines, file) => {
-            (id(i), Kind::Twins(Twins::left_in(*lines, file)))
-        }
-        C::IdTaken(i, _) | C::IdInBoth(i, ..) | C::IdLeftIn(i, ..) => {
-            (id(i), Kind::Told)
-        }
+        C::IdOnLinesOf(i, lines, of) => (
+            id(i),
+            Kind::Twins(Twins::left_in(*lines, file(of, of.source))),
+        ),
+        C::IdInBoth(i, todo, done) => (id(i), in_both(todo, done)),
+        C::IdTaken(i, _) | C::IdLeftIn(i, ..) => (id(i), Kind::Unmade),
         C::Unrestored(i) | C::DependentGone(i) => {
             if let Some(last) = out.last_mut()
                 && last.kind == Kind::Left
@@ -790,19 +1032,33 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         },
         C::Tail(hint) => return tail((hint, role), out, selected),
         C::Way(_, true) | C::Hint(_) => return,
-        C::DependentChanged(_)
-        | C::NothingReady(_)
-        | C::Said(_)
-        | C::Way(_, false)
-        | C::Fail(_)
-        | C::Logged(_)
-        | C::Command(_) => (None, Kind::Told),
+        C::DependentChanged(i) => (None, Kind::ChangedSince(i.clone())),
+        C::NothingReady(_) => (None, Kind::Unmade),
+        C::Said(fixed) => (None, fixed_kind(*fixed)),
+        C::Way(_, false) | C::Fail(_) | C::Logged(_) | C::Command(_) => {
+            (None, Kind::Told)
+        }
         C::NoTask(typed) => (None, Kind::NoTask(typed.clone())),
         C::Followed(names, id) => {
             (None, Kind::Followed(Name::list(names), id.clone()))
         }
     };
     out.push(Clause::new(name, kind, role));
+}
+
+/// The file `f` names, which is the file `at` of the list, by the name it
+/// has.
+fn file(f: &errs::File, at: Source) -> Source {
+    assert_eq!(f.source, at, "{f:?}");
+    assert_eq!(f.name, at.pick("todo.txt", "done.txt"), "{f:?}");
+    at
+}
+
+/// An id in both files, each named by the name it has.
+fn in_both(todo: &errs::File, done: &errs::File) -> Kind {
+    file(todo, Source::Todo);
+    file(done, Source::Done);
+    Kind::InBoth
 }
 
 /// What the clause before says, read into by one that tells more of it.
@@ -843,10 +1099,9 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
         }
         Screen::RenewId(at) => Kind::Renew(Name::shown(at)),
         Screen::Sticky => return None,
-        Screen::Notice(_)
-        | Screen::Busy(_)
-        | Screen::Emptied(..)
-        | Screen::Sorted(_)
+        Screen::Notice(notice) => notice_kind(*notice),
+        Screen::Busy(_) | Screen::Emptied(..) => Kind::Unmade,
+        Screen::Sorted(_)
         | Screen::Opened(_)
         | Screen::Set(..)
         | Screen::Theme(..)
@@ -877,6 +1132,7 @@ fn tail((hint, role): (&Hint, Role), out: &mut Vec<Clause>, selected: bool) {
 
 /// Reads what the clause `of`, of the role `role`, says of the task `name`
 /// into `out`, with the note after it of whose claim it is.
+#[expect(clippy::too_many_lines, reason = "every clause is listed")]
 fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
     let mut note = None;
     let kind = match of {
@@ -896,8 +1152,9 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
         O::Tagged(t) | O::Reset(_, t) => tag(word(&t.text), true, false),
         O::AlreadyHas(t) => tag(word(&t.text), true, true),
         O::FirstCounts(f) => Kind::Echo(Echo::First(f.clone())),
-        O::NotDates(_) | O::NotValid(_) => {
-            return out.push(Clause::new(None, Kind::Unkept, role));
+        O::NotDates(bad) | O::NotValid(bad) => {
+            let kind = Kind::Unkept(name, bad.clone());
+            return out.push(Clause::new(None, kind, role));
         }
         O::Untagged(t) => tag(word(t), false, false),
         O::HasNo(t) => tag(word(t), false, true),
@@ -923,11 +1180,11 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
             Kind::Echo(Echo::Prioritized(Some(*from), *to))
         }
         O::Added(Added::Added | Added::Named, ..) => Kind::Added,
+        O::WasBlockedBy(_) => Kind::WasBlocked,
         O::Added(Added::Found, ..)
         | O::StartsOn(_)
-        | O::WasBlockedBy(_)
         | O::HasNoTerm(_)
-        | O::AlreadyIn(_) => Kind::Told,
+        | O::AlreadyIn(_) => Kind::Unmade,
         O::NextAdded(text, _) => Kind::NextAdded(text.clone()),
         O::WouldCloseCycle(id) => Kind::Closes(id.clone()),
         O::Claim(how, holder, yours, since) => {
@@ -979,8 +1236,16 @@ fn fixed_of(fixed: Fixed, name: &Name, out: &[Clause]) -> Kind {
         return kind;
     };
     let head = out.iter().rev().find(|c| c.name.as_ref() == Some(name));
-    let archived = head.is_some_and(|c| {
-        matches!(c.kind, Kind::Echo(Echo::Done { archived: true, .. }))
+    let archived = head.and_then(|c| {
+        let Kind::Echo(Echo::Done {
+            archived: true,
+            text,
+            ..
+        }) = &c.kind
+        else {
+            return None;
+        };
+        Some(text.clone())
     });
     Kind::Series(fixed, archived)
 }
@@ -999,32 +1264,60 @@ const fn fixed_kind(fixed: Fixed) -> Kind {
         Fixed::DueCleared => Kind::Echo(Echo::NoDue { already: false }),
         Fixed::NoDueDate => Kind::Echo(Echo::NoDue { already: true }),
         Fixed::BadRec | Fixed::SeriesEnded | Fixed::RecStays => {
-            Kind::Series(fixed, false)
+            Kind::Series(fixed, None)
         }
+        Fixed::IsDone => Kind::Is(Is::Done),
+        Fixed::IsArchived => Kind::Is(Is::Archived),
         Fixed::Unchanged
-        | Fixed::AlreadyOpen
-        | Fixed::NotArchived
-        | Fixed::NotStarted
-        | Fixed::TargetAndAnchor
-        | Fixed::TwoPriorities
         | Fixed::EditedMeanwhile
         | Fixed::ClaimByText
         | Fixed::StampByText
         | Fixed::IdNeverChanged
-        | Fixed::PriorityByTag
-        | Fixed::AlreadyGone
-        | Fixed::IsDone
-        | Fixed::IsArchived
-        | Fixed::NoLongerMatches
         | Fixed::AlreadyThere
         | Fixed::AlreadyAtTop
         | Fixed::AlreadyAtEnd
-        | Fixed::NothingChanged
+        | Fixed::NothingChanged => Kind::Unwritten,
+        Fixed::AlreadyGone
+        | Fixed::AlreadyOpen
+        | Fixed::NotArchived
+        | Fixed::NotStarted
+        | Fixed::NoLongerMatches
         | Fixed::NothingToArchive
         | Fixed::NoDuplicates
+        | Fixed::NoSuchTask => Kind::Unmade,
+        Fixed::ListChanged => Kind::Stale,
+        Fixed::TargetAndAnchor
+        | Fixed::TwoPriorities
+        | Fixed::PriorityByTag
         | Fixed::NewTaskWaits
-        | Fixed::ListChanged
-        | Fixed::EmptyTask
-        | Fixed::NoSuchTask => Kind::Told,
+        | Fixed::EmptyTask => Kind::Told,
+    }
+}
+
+/// What the notice `notice` says.
+const fn notice_kind(notice: Notice) -> Kind {
+    match notice {
+        Notice::SomeDone
+        | Notice::SomeArchived
+        | Notice::AllDone
+        | Notice::DueToday
+        | Notice::NoLink => Kind::Over(notice),
+        Notice::Refused | Notice::DepRefused | Notice::Gone => Kind::Stale,
+        Notice::NoUndo | Notice::NoRedo | Notice::PutBack => Kind::Stack,
+        Notice::NoLastVisual
+        | Notice::VisualNotShown
+        | Notice::NoJumpBack
+        | Notice::NoFilters
+        | Notice::FiltersCleared
+        | Notice::Unreadable
+        | Notice::Discarded
+        | Notice::Alike
+        | Notice::NoTags
+        | Notice::NoBox
+        | Notice::CopiedInstead
+        | Notice::Cycle
+        | Notice::NoPrerequisite
+        | Notice::NothingMatches
+        | Notice::TooSmall => Kind::Told,
     }
 }

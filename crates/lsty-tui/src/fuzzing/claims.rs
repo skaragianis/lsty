@@ -2,35 +2,37 @@
 //! touched.
 
 use std::{
-    cmp::Ordering,
     iter::{Peekable, repeat_n},
     sync::Arc,
 };
 
 use lsty_core::{
     clip::Pasteboard,
-    errs::{Role, Shown, Source, lossy},
+    errs::{Notice, Role, Shown, Source, lossy},
     keys::Action,
     lineid,
-    ops::Pass,
+    links::link_in,
+    ops::{FileRecord, Pass},
     todotxt::{Kind as Token, Line, TokenView, is_claim_key, one_line, trim},
 };
 
 use super::{
-    At, Files, Press, Rows, Spot, but_deps, but_tags, line_at, line_named,
-    line_of, own,
+    At, Files, Press, Rows, Spot, but_tags,
+    clip::Clip,
+    line_at, line_named, line_of, own,
     said::{
-        Back, Clause, Count, Echo, Kind, Link, Message, Name, Note, Of,
-        PASSES, Said, Via, left_by,
+        Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
+        Of, PASSES, Said, Via, left_by,
     },
     waits::holders,
     with_id,
 };
 use crate::{
-    history::{History, Way},
+    history::History,
     messages::name_of,
     model::Model,
     press::{Command, repeats_over},
+    rows::Row,
     test_util::Board,
 };
 
@@ -208,11 +210,10 @@ pub(super) fn count(model: &Model, action: Option<Action>) -> usize {
     }
 }
 
-/// How a message names the one done task `action` acts on, as the list
-/// shows it, over the rows of the [`count`] it runs with: by its place on a
-/// row of the todo file, else (archived) by its words.
-pub(super) fn closed(model: &Model, action: Option<Action>) -> Option<Shown> {
-    let [row] = model.rows_of(count(model, action)) else {
+/// How a message names the one done task of `rows`, as the list shows it:
+/// by its place on a row of the todo file, else (archived) by its words.
+fn closed(model: &Model, rows: &[Row]) -> Option<Shown> {
+    let [row] = rows else {
         return None;
     };
     let line = model.snap.line(model.snap.at(row.source, row.nr)?);
@@ -224,15 +225,27 @@ pub(super) fn closed(model: &Model, action: Option<Action>) -> Option<Shown> {
     Some(place.map_or_else(|| Shown::Words(name_of(line)), Shown::Row))
 }
 
+/// The rows `action` acts on, those of the [`count`] it runs with: how a
+/// message names the one done task among them ([`closed`]), and the lines
+/// the rule of the key reads.
+pub(super) fn over(
+    model: &Model,
+    action: Option<Action>,
+) -> (Option<Shown>, Vec<Spot>) {
+    let rows = model.rows_of(count(model, action));
+    let lines = rows.iter().map(|r| super::line(r.place())).collect();
+    (closed(model, rows), lines)
+}
+
 /// Each clause that echoes a line holds of it: an edit, the line as
 /// written; an echo, what [`echo_held`] reads; a next occurrence, an open
-/// line of its words. The line is the one its task has after the key, or
-/// for an undo, which put back the lines before the key it undoes, the one
-/// its row stands on after it. A line that left the
-/// list is found by its words among the done lines (a line another writer
-/// moved is not where the list showed it): one the key archived among
-/// those of done.txt after the key, one more than before, a closed task a
-/// key refused among those before.
+/// line of its words; a refusal, the lines it is over (`over`) as it
+/// says. The line is the one its task has after the key, or for an undo,
+/// which put back the lines before the key it undoes, the one its row
+/// stands on after it. A line that left the list is found by its words
+/// among the done lines (a line another writer moved is not where the list
+/// showed it): one the key archived among those of done.txt after the key,
+/// one more than before, a closed task a key refused among those before.
 pub(super) fn echoes_held(press: &Press<'_>, now: &Rows) {
     let (files, undo) = (press.files, press.aim == Some(Action::Undo));
     for c in &press.said.clauses {
@@ -263,17 +276,80 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows) {
                 let [line, was] = lines.map(Line::parse);
                 echo_held(echo, [&line, &was], undo, kept)
             }
-            (Some(_), Kind::Series(_, true)) => {
-                archived(files, &press.said, |l| c.kind.recurs(l)) > 0
+            (Some(_), Kind::Series(_, Some(text))) => {
+                let held =
+                    |l: &Line| lossy(&l.text()) == *text && c.kind.recurs(l);
+                archived(files, &press.said, held) > 0
             }
             (Some(task), Kind::NextAdded(_) | Kind::Series(..)) => {
                 c.kind.recurs(&Line::parse(lines(task, 1).0[0]))
             }
+            (Some(task), Kind::Is(fixed)) => {
+                let ([line, _], done_file) = lines(task, 1);
+                is_held(*fixed, &Line::parse(line), done_file)
+            }
             (None, Kind::Closed(name)) => press.closed.as_ref() == Some(name),
             (None, Kind::Unselectable) => press.ranged,
-            _ => continue,
+            (_, kind) => {
+                let Some(held) = left_held(c, press, now) else {
+                    assert!(kind.by() != By::Echo, "{c:?}: {}", press.name);
+                    continue;
+                };
+                held
+            }
         };
-        assert!(held, "unknown clause {c:?}: {}", press.name);
+        assert!(held, "not held: {c:?}: {}", press.name);
+    }
+}
+
+/// Whether a clause that says the key left the files as they were, why
+/// it refused the lines it is over (a dim key, which the press holds to
+/// the files as they were), or what of a typed text finds no task or stays
+/// on its line, holds of them: none for a clause of another kind.
+fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
+    let files = press.files;
+    Some(match (&c.name, &c.kind) {
+        (_, Kind::Unwritten) => files[0] == files[1],
+        (None, Kind::Over(notice)) => over_held(*notice, press),
+        (None, Kind::NoTask(typed)) => match typed.strip_prefix("id:") {
+            Some(id) => holders(files[1], id.as_bytes()).is_empty(),
+            None => typed.parse().is_ok_and(|n| !now.contains_key(&n)),
+        },
+        (None, Kind::Unkept(task, bad)) => {
+            let at = line_named(task, now, files[1], press.name);
+            let line = Line::parse(line_at(files[1], at).unwrap_or_default());
+            bad.iter()
+                .all(|b| line.tokens().any(|t| t.text == b.as_slice()))
+        }
+        (_, Kind::Unmade) => {
+            panic!("no check holds {c:?}: {}", press.name)
+        }
+        _ => return None,
+    })
+}
+
+/// Whether the lines the rule of a refused key read (`over`, of the files
+/// the list read) are as its notice `notice` says: one of them, or each.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "only the notices of a refusal say what its lines are"
+)]
+fn over_held(notice: Notice, press: &Press<'_>) -> bool {
+    let mut over = press.over.iter().map(|&at| {
+        let line = line_at(press.listed, at).unwrap_or_default();
+        (Line::parse(line), at.0 == 1)
+    });
+    let done = |(l, archived): &(Line, bool)| l.is_done() || *archived;
+    let today = press.today.to_string();
+    let due = |l: &Line| l.tags().due == Some(today.as_str());
+    let links = |l: &Line| l.tokens().any(|t| link_in(&t).is_some());
+    match notice {
+        Notice::SomeDone => over.any(|(l, archived)| l.is_done() && !archived),
+        Notice::SomeArchived => over.any(|(_, archived)| archived),
+        Notice::AllDone => over.all(|o| done(&o)),
+        Notice::DueToday => over.all(|o| due(&o.0) || done(&o)),
+        Notice::NoLink => !over.any(|(l, _)| links(&l)),
+        _ => panic!("{notice:?} says nothing of the lines it is over"),
     }
 }
 
@@ -776,24 +852,83 @@ pub(super) fn heads_of(
     heads
 }
 
+/// What a press did to the stacks.
+#[derive(Clone, Copy)]
+enum Went {
+    /// It put a step on the undo stack and emptied the redo stack.
+    Put,
+    /// An undo or a redo took the step on top of stack `from`, which went
+    /// on the other one, or (`dropped`) was refused and went.
+    Took { from: usize, dropped: bool },
+    /// It left them.
+    Left,
+}
+
 impl Steps {
-    /// Follows the stacks through `press`, which named `heads` (read only
-    /// for a press that writes a step or takes one), their lengths now
-    /// `stacks`: a key that put a step on the undo stack keeps what it
-    /// counted there and empties the redo stack; an undo or a redo
-    /// takes the step on top of its stack and says it again
-    /// ([`Counted::retells`]), or leaves it there when refused for an id
-    /// now on another line. Each step keeps the files `before` the key,
-    /// which its undo or redo writes back while no other writer changed
-    /// them since: while each key found them as the one before it left them.
-    pub(super) fn follow(
+    /// Checks the stacks through `press`, which named `heads` (read only
+    /// for an undo or a redo that takes a step), their lengths now
+    /// `stacks`: a key that put a step on the undo stack empties the redo
+    /// stack; an undo or a redo takes the step on top of its stack and says
+    /// it again ([`Counted::retells`]), or leaves it there when refused for
+    /// an id now on another line. Each step gives back the files `before`
+    /// its key while no other writer changed them since: while each key
+    /// found them as the one before it left them ([`Steps::push`]).
+    pub(super) fn held(
+        &self,
+        press: &Press<'_>,
+        (stacks, [before, wrote]): ([usize; 2], [&Files; 2]),
+        heads: impl FnOnce() -> [Vec<Head>; 2],
+    ) {
+        let lens = self.0.each_ref().map(Vec::len);
+        let from = usize::from(press.aim == Some(Action::Redo));
+        let stale = self.1.as_ref().is_some_and(|last| last != before);
+        let top = self.0[from].last().filter(|_| press.history());
+        let top = top.map(|(step, back, kept)| (step, back, *kept && !stale));
+        assert!(
+            top.is_none_or(|(_, back, kept)| !kept || back == wrote),
+            "not given back: {}",
+            press.name
+        );
+        let back = top.map(|(_, back, _)| back);
+        let refused = refused_for(press, back, stacks[from] == lens[from]);
+        assert!(refused, "refused for an id: {}", press.name);
+        let over = top.filter(|(_, _, kept)| !kept).and(back);
+        let unshared = |back| none_made_shared(back, before, wrote);
+        let kept = match self.went(press, stacks) {
+            Went::Put => [lens[0] + 1, 0],
+            Went::Took { from, dropped } => {
+                let said = Counted::of(&press.said, heads());
+                let step = top.filter(|_| !dropped).map(|(step, ..)| step);
+                let files = [before, wrote];
+                let held =
+                    step.is_none_or(|s| said.retells(s, from == 1, files));
+                assert!(held, "{said:?} not of {step:?}: {}", press.name);
+                let linked =
+                    over.filter(|_| step.is_some()).is_none_or(unshared);
+                assert!(linked, "an id made shared: {}", press.name);
+                let mut kept = lens;
+                kept[from] -= 1;
+                kept[1 - from] += usize::from(!dropped);
+                kept
+            }
+            Went::Left => lens,
+        };
+        assert_eq!(kept, stacks, "the stacks went otherwise: {}", press.name);
+    }
+
+    /// Follows the stacks through `press`, as [`Steps::held`] checks them:
+    /// a key that put a step on the undo stack keeps what it counted there
+    /// (`heads`, read only then) with the files `before` it; an undo or a
+    /// redo moves the step on top of its stack to the other one, which
+    /// gives back the files before it. A step no longer gives back its files
+    /// once a key found them otherwise than the one before it left them.
+    pub(super) fn push(
         &mut self,
         press: &Press<'_>,
         (stacks, [before, wrote]): ([usize; 2], [&Files; 2]),
         heads: impl FnOnce() -> [Vec<Head>; 2],
     ) {
-        let said = || Counted::of(&press.said, heads());
-        let from = usize::from(press.aim == Some(Action::Redo));
+        let went = self.went(press, stacks);
         if self
             .1
             .replace(wrote.clone())
@@ -804,51 +939,33 @@ impl Steps {
                 .flatten()
                 .for_each(|(_, _, kept)| *kept = false);
         }
-        let top = self.0[from].last().filter(|_| press.history());
-        assert!(
-            top.is_none_or(|(_, back, kept)| !kept || back == wrote),
-            "not given back: {}",
-            press.name
-        );
-        let back = top.map(|s| s.1.clone());
-        let stays = stacks[from] == self.0[from].len();
-        let refused = refused_for(press, back.as_ref(), stays);
-        assert!(refused, "refused for an id: {}", press.name);
-        let over = top.filter(|(_, _, kept)| !kept).and_then(|_| back.clone());
-        if !press.history() && stacks[0] > self.0[0].len() {
-            self.0[0].push((said().kept(), before.clone(), true));
-            self.0[1].clear();
-        } else if press.history() && stacks[from] < self.0[from].len() {
-            let said = said();
-            let step = self.take(from, stacks, before);
-            let files = [before, wrote];
-            let held = step.is_none_or(|s| said.retells(s, from == 1, files));
-            assert!(held, "{said:?} not of {step:?}: {}", press.name);
-            let linked = over
-                .filter(|_| step.is_some())
-                .is_none_or(|back| none_made_shared(&back, before, wrote));
-            assert!(linked, "an id made shared: {}", press.name);
+        match went {
+            Went::Put => {
+                let said = Counted::of(&press.said, heads());
+                self.0[0].push((said.kept(), before.clone(), true));
+                self.0[1].clear();
+            }
+            Went::Took { from, dropped } => {
+                let (step, ..) = self.0[from].pop().unwrap_or_default();
+                if !dropped {
+                    self.0[1 - from].push((step, before.clone(), true));
+                }
+            }
+            Went::Left => {}
         }
-        let kept = self.0.each_ref().map(Vec::len);
-        assert_eq!(kept, stacks, "the stacks went otherwise: {}", press.name);
     }
 
-    /// Takes the step on top of stack `from` and puts it on the other one,
-    /// which gives back the files `before` it; drops it when the stacks say
-    /// the undo or redo was refused as its lines changed.
-    fn take(
-        &mut self,
-        from: usize,
-        stacks: [usize; 2],
-        before: &Files,
-    ) -> Option<&Counted> {
-        let to = 1 - from;
-        let (step, ..) = self.0[from].pop().unwrap_or_default();
-        if stacks[to] == self.0[to].len() {
-            return None;
+    /// What `press` did to the stacks, their lengths now `stacks`.
+    fn went(&self, press: &Press<'_>, stacks: [usize; 2]) -> Went {
+        let from = usize::from(press.aim == Some(Action::Redo));
+        if !press.history() && stacks[0] > self.0[0].len() {
+            Went::Put
+        } else if press.history() && stacks[from] < self.0[from].len() {
+            let dropped = stacks[1 - from] == self.0[1 - from].len();
+            Went::Took { from, dropped }
+        } else {
+            Went::Left
         }
-        self.0[to].push((step, before.clone(), true));
-        self.0[to].last().map(|(step, ..)| step)
     }
 }
 
@@ -907,13 +1024,14 @@ pub(super) fn touched(
 }
 
 /// How many lines of `file` are `same`.
-fn twins(file: &[u8], same: impl Fn(&[u8]) -> bool) -> usize {
+pub(super) fn twins(file: &[u8], same: impl Fn(&[u8]) -> bool) -> usize {
     file.split(|b| *b == b'\n').filter(|l| same(l)).count()
 }
 
 /// Whether a clause of a message holds of the task it names: `already`
 /// leaves its line as it was (`moved` false), and `changed since` names a
-/// line another writer changed (`outside`, see [`Links::changed_since`]).
+/// line another writer changed (`outside`, see
+/// [`super::clip::Links::changed_since`]).
 pub(super) const fn said_held(said: Said, moved: bool, outside: bool) -> bool {
     match said {
         Said::Already => !moved,
@@ -944,244 +1062,42 @@ pub(super) fn said_of_lines(
     }
 }
 
-/// The dependents the lines of the clipboard hold, as the list keeps them:
-/// how many times the clipboard was written, and the lines that hold some.
-#[derive(Clone, Default)]
-pub(super) struct Clip {
-    copies: usize,
-    links: Vec<Links>,
-}
-
-impl Clip {
-    /// Follows the dependents over a write behind the list, to `read`
-    /// ([`Links::behind`]).
-    pub(super) fn behind(&mut self, read: &Files) {
-        for links in &mut self.links {
-            links.behind(read);
-        }
-    }
-
-    /// The lines of the clipboard whose id is `id`: the one whose
-    /// dependent a message says was not restored.
-    pub(super) fn of(&self, id: Option<&str>) -> impl Iterator<Item = &Links> {
-        let id = id.map(str::as_bytes);
-        self.links
-            .iter()
-            .filter(move |l| Some(l.id.as_slice()) == id)
-    }
-}
-
-/// A line of the clipboard, its id, each dependent the write that unlinked
-/// it left, since; the lengths of the undo and redo stacks and the files
-/// the last key left.
-#[derive(Clone)]
-pub(super) struct Links {
-    line: Vec<u8>,
-    id: Vec<u8>,
-    since: Vec<Since>,
-    stacks: [usize; 2],
-    seen: Files,
-}
-
-/// Where each line of a todo file is after a write, if it is anywhere.
-pub(super) type Moved = [Option<usize>];
-
-/// A dependent's row of the todo file, none once gone, and its line.
-type Stood = (Option<usize>, Vec<u8>);
-
-/// A dependent since the write that unlinked it: its line as that write
-/// left it; its row of the todo file (none once gone) and its line at each
-/// depth of the undo stack, as the list's own keys moved and changed it,
-/// which an undo or a redo gives back; and whether a write behind the list
-/// moved it, which the list never writes on again.
-#[derive(Clone)]
-struct Since {
-    left: Vec<u8>,
-    at: Vec<Stood>,
-    lost: bool,
-}
-
-impl Links {
-    /// Whether the line `at`, of the files the list last read, is a
-    /// dependent not as the write that unlinked it left it: one the list's
-    /// keys changed, or a write behind the list moved or changed.
-    pub(super) fn changed_since(&self, at: Spot) -> bool {
-        self.since.iter().any(|s| {
-            let (row, line) = s.at(self.stacks[0]);
-            row.map(|r| (0, r)) == Some(at) && (*line != s.left || s.lost)
-        })
-    }
-
-    /// Follows the dependents over a write behind the list, from the files
-    /// the last key left to `read`: one that puts a dependent's line on
-    /// another number of lines moves it, which the list never writes on
-    /// again, and its row at each depth as a line diff pairs them; one that
-    /// kept the number of lines changed those it changed in place.
-    fn behind(&mut self, read: &Files) {
-        let moved = rows_kept((&self.seen, read));
-        let depth = self.stacks[0];
-        for since in &mut self.since {
-            let like = |f: &Files| twins(&f[0], |t| t == since.line(depth));
-            since.lost |= like(&self.seen) != like(read);
-            since.moved(&moved, (&self.seen, read), depth);
-        }
-        self.seen.clone_from(read);
-    }
-
-    /// Follows the dependents over a key that wrote `wrote` over `read`,
-    /// putting its lines where `moved` says, and left the undo and redo
-    /// stacks `stacks` long: an undo or a redo (`way`) gives each its line
-    /// at that depth ([`Since::stepped`]). One the list refused as its
-    /// lines changed popped its step and wrote nothing, the stacks shorter
-    /// by it (one refused for an id left them as they were): the dependent's
-    /// line after the step goes, that of an undo at the depth now, that of
-    /// a redo one deeper.
-    fn follow(
-        &mut self,
-        moved: &Moved,
-        (read, wrote): (&Files, &Files),
-        (stacks, way): ([usize; 2], Option<Way>),
-    ) {
-        self.behind(read);
-        let refused =
-            way.is_some() && stacks[0] + stacks[1] < self.stacks.iter().sum();
-        let gone = stacks[0] + usize::from(way == Some(Way::Redo));
-        let step = [self.stacks[0], stacks[0]];
-        for since in &mut self.since {
-            if way.is_none() {
-                since.grow(moved, (read, wrote), step);
-            } else if !refused {
-                since.stepped(moved, wrote, step);
-            } else if gone < since.at.len() {
-                since.at.remove(gone);
-            }
-        }
-        self.stacks = stacks;
-        self.seen.clone_from(wrote);
-    }
-}
-
-impl Since {
-    /// Its row and line with the undo stack `depth` deep.
-    fn at(&self, depth: usize) -> &Stood {
-        &self.at[depth.min(self.at.len() - 1)]
-    }
-
-    /// Puts its row at each depth where `moved` says, and gives it, with
-    /// the undo stack `depth` deep, the line a write of the second of
-    /// `files` over the first changed there.
-    fn moved(&mut self, moved: &Moved, files: (&Files, &Files), depth: usize) {
-        let now = rewritten(moved, files, self.at(depth).0);
-        for (row, _) in &mut self.at {
-            *row = row.and_then(|r| at(moved, r));
-        }
-        let last = self.at.len() - 1;
-        if let Some(now) = now {
-            self.at[depth.min(last)].1 = now;
-        }
-    }
-
-    /// Follows the dependent over an undo or a redo that wrote `wrote`, the
-    /// undo stack `was` deep and then `now`: it keeps its line at that
-    /// depth. Where its row there no longer holds it, the row is where
-    /// `moved` puts the one it stood on.
-    fn stepped(
-        &mut self,
-        moved: &Moved,
-        wrote: &Files,
-        [was, now]: [usize; 2],
-    ) {
-        let to = self.at(was).0.and_then(|r| at(moved, r));
-        let last = self.at.len() - 1;
-        let (row, line) = &mut self.at[now.min(last)];
-        if row.and_then(|r| line_at(wrote, (0, r))) != Some(&line[..]) {
-            *row = to;
-        }
-    }
-
-    /// Its line with the undo stack `depth` deep.
-    fn line(&self, depth: usize) -> &[u8] {
-        &self.at(depth).1
-    }
-
-    /// Follows the dependent over a key that wrote the second of `files`
-    /// over the first, putting its lines where `moved` says, the undo stack
-    /// `was` deep and then `now`: its row goes where `moved` puts it, and
-    /// its line is what the key changed it to, whatever row it acted on. A
-    /// new step empties the redo stack.
-    fn grow(
-        &mut self,
-        moved: &Moved,
-        files: (&Files, &Files),
-        [was, now]: [usize; 2],
-    ) {
-        let (row, line) = self.at(was).clone();
-        let written = rewritten(moved, files, row);
-        let to = row.and_then(|r| at(moved, r));
-        let grown = (to, written.unwrap_or_else(|| line.clone()));
-        if now > was {
-            self.at.resize(now, (row, line));
-            self.at.push(grown);
-        } else if let Some(l) = self.at.get_mut(now) {
-            *l = grown;
-        }
-    }
-}
-
-/// Where each line of the todo file `read` is in `wrote`: as the record of
-/// the top step of either stack of `hist` pairs them (the step the key
-/// pushed, or the one an undo or a redo moved, which the stack keeps
-/// facing the way it went), so the line a key acted on keeps its place,
-/// never its twin's; or, for a write the list did not record, as
-/// [`rows_kept`] says.
+/// Where each line of the todo file and of the done file `read` is in
+/// `wrote`. The todo file's as the record of the top step of either stack
+/// of `hist` pairs them (the step the key pushed, or the one an undo or a
+/// redo moved, which the stack keeps facing the way it went), so the line a
+/// key acted on keeps its place, never its twin's; the done file's, and the
+/// todo file's for a write the list did not record, as [`rows_kept`] says:
+/// no check reads a done line that the two place apart.
 pub(super) fn rows_moved(
     hist: &History,
     (read, wrote): (&Files, &Files),
-) -> Vec<Option<usize>> {
-    let [r, w] = [read, wrote].map(|f| lines(&f[0]));
-    let is = |a: &[Arc<[u8]>], b: &[&[u8]]| {
-        a.iter().map(|l| &**l).eq(b.iter().copied())
-    };
+) -> [Vec<Option<usize>>; 2] {
+    let is = |a: &[Arc<[u8]>], b: &[u8]| a.iter().map(|l| &**l).eq(lines(b));
     let tops = hist.undo.last().into_iter().chain(hist.redo.last());
-    let recs = tops.flat_map(|step| &step.rec.files);
-    for rec in recs.filter(|r| r.source == Source::Todo) {
-        if is(rec.pre(), &r) && is(rec.post(), &w) {
-            return rec.pre_to_post();
-        }
-    }
-    rows_kept((read, wrote))
+    let mut recs = tops.flat_map(|step| &step.rec.files);
+    let rec = recs.find(|rec| {
+        rec.source == Source::Todo
+            && is(rec.pre(), &read[0])
+            && is(rec.post(), &wrote[0])
+    });
+    let kept = |f: usize| rows_kept((&read[f], &wrote[f]));
+    [
+        rec.map_or_else(|| kept(0), FileRecord::pre_to_post),
+        kept(1),
+    ]
 }
 
-/// Where each line of the todo file `read` is in `wrote`, for a write the
-/// list did not record: in place when the number of lines stays, as a line
-/// diff pairs them when not.
-pub(super) fn rows_kept(
-    (read, wrote): (&Files, &Files),
-) -> Vec<Option<usize>> {
-    let [read, wrote] = [read, wrote].map(|f| lines(&f[0]));
+/// Where each line of the text `read` of a file is in `wrote`, for a write
+/// the list did not record: in place when the number of lines stays, as a
+/// line diff pairs them when not.
+pub(super) fn rows_kept((read, wrote): (&[u8], &[u8])) -> Vec<Option<usize>> {
+    let [read, wrote] = [read, wrote].map(lines);
     if read.len() == wrote.len() {
         (0..read.len()).map(Some).collect()
     } else {
         lineid::remap(&read, &wrote)
     }
-}
-
-/// The row `moved` puts the row `r` on, if any.
-fn at(moved: &Moved, r: usize) -> Option<usize> {
-    moved.get(r).copied().flatten()
-}
-
-/// The line a write from `read` to `wrote` left of the one on `row`, where
-/// `moved` puts it, when the write changed it. One it left alone is not
-/// taken: an undo before it may have left it wrong.
-fn rewritten(
-    moved: &Moved,
-    (read, wrote): (&Files, &Files),
-    row: Option<usize>,
-) -> Option<Vec<u8>> {
-    let was = line_at(read, (0, row?));
-    let now = line_at(wrote, (0, at(moved, row?)?));
-    now.filter(|_| now != was).map(<[u8]>::to_vec)
 }
 
 /// The lines of `text`, without the empty one after a last newline.
@@ -1191,150 +1107,6 @@ pub(super) fn lines(text: &[u8]) -> Vec<&[u8]> {
         lines.pop();
     }
     lines
-}
-
-/// Takes `line` out of `rest`, when it is there.
-fn take(rest: &mut Vec<&[u8]>, line: &[u8]) -> bool {
-    let at = rest.iter().position(|l| *l == line);
-    at.map(|at| rest.swap_remove(at)).is_some()
-}
-
-/// How a write from `a` to `b` moved the line `line` with an id and the
-/// `dep:` tags on that id together: `Less` when it took out both, `Greater`
-/// when it put back both.
-fn linked(a: &Files, b: &Files, line: &[u8], id: &[u8]) -> Option<Ordering> {
-    let deps =
-        |f: &Files| twins(&f[0], |l| Line::parse(l).tags().deps.contains(&id));
-    let way = twins(&b[0], |l| l == line).cmp(&twins(&a[0], |l| l == line));
-    (way == deps(b).cmp(&deps(a))).then_some(way)
-}
-
-/// The dependents of `id` a write from `before` to `wrote` unlinked: each
-/// line that lost its `dep:` on `id` and nothing but `dep:` tags on the row
-/// `moved` puts its row on, that row and the line as left.
-fn unlinked(
-    moved: &Moved,
-    (before, wrote): (&Files, &Files),
-    id: &[u8],
-) -> Vec<(usize, Vec<u8>)> {
-    let [b, w] = [before, wrote].map(|f| lines(&f[0]));
-    let waits = |l: &[u8]| Line::parse(l).tags().deps.contains(&id);
-    let left = |(r, was): (usize, &&[u8])| {
-        let row = at(moved, r)?;
-        let now = w[row];
-        let ours = waits(was) && !waits(now) && but_deps(was) == but_deps(now);
-        ours.then(|| (row, now.to_vec()))
-    };
-    b.iter().enumerate().filter_map(left).collect()
-}
-
-/// The dependents the lines of the clipboard (`board`, written `copies`
-/// times) hold after a key that wrote `wrote` over `before`, as the list
-/// keeps them. A new clipboard, or a paste that wrote (`pasted`), holds
-/// none. A write that puts a line of it back with a `dep:` on its id lets
-/// go of that line's; one that takes a line out with a `dep:` on its id
-/// gives the dependents it unlinked to that line, when it holds none,
-/// the undo and redo stacks then `stacks` long, the lines where `moved`
-/// put them.
-fn clip_after(
-    clip: Clip,
-    (pasted, stacks, moved): (bool, [usize; 2], &Moved),
-    (before, wrote): (&Files, &Files),
-    (board, copies): (&[u8], usize),
-) -> Clip {
-    let mut links = if pasted || clip.copies != copies {
-        Vec::new()
-    } else {
-        clip.links
-    };
-    let back = |l: &Links| linked(before, wrote, &l.line, &l.id);
-    links.retain(|l| back(l) != Some(Ordering::Greater));
-    for line in board.split(|b| *b == b'\n') {
-        let Some(id) = Line::parse(line).tags().id.map(<[u8]>::to_vec) else {
-            continue;
-        };
-        let out = linked(before, wrote, line, &id) == Some(Ordering::Less);
-        let free = links.iter().all(|l| l.line != line);
-        let pairs =
-            (out && free).then(|| unlinked(moved, (before, wrote), &id));
-        if let Some(pairs) = pairs.filter(|p| !p.is_empty()) {
-            let since = |(row, left): (usize, Vec<u8>)| Since {
-                at: vec![(Some(row), left.clone()); stacks[0] + 1],
-                left,
-                lost: false,
-            };
-            links.push(Links {
-                line: line.to_vec(),
-                id,
-                since: pairs.into_iter().map(since).collect(),
-                stacks,
-                seen: wrote.clone(),
-            });
-        }
-    }
-    Clip { copies, links }
-}
-
-/// The ids of the dependents a paste over `before` did not put back and
-/// its message (`said`) does not say so of: each the lines of the clipboard
-/// hold (`clip`) whose row in `before` holds it other than as the write
-/// that unlinked it left it needs a clause on its id. No row holds it as it
-/// was while the clipboard keeps it: a write that puts its `dep:` back
-/// with the line lets go of it, and none puts the `dep:` back alone, as a
-/// `dep:` on an id no task has is refused. A line whose id the file holds
-/// again is pasted as a new task, which relinks nothing.
-fn unrestored<'c>(
-    clip: &'c Clip,
-    said: &Message,
-    before: &Files,
-) -> Vec<&'c [u8]> {
-    let kept = |l: &Links, s: &Since| {
-        let line = s.at(l.stacks[0]).0.and_then(|r| line_at(before, (0, r)));
-        line.is_some_and(|line| line == s.left)
-    };
-    let mut missing: Vec<&[u8]> = (clip.links.iter())
-        .filter(|l| {
-            let is = |t: &[u8]| Line::parse(t).tags().id == Some(&l.id[..]);
-            twins(&before[0], is) == 0
-        })
-        .flat_map(|l| {
-            let lost = l.since.iter().filter(|s| !kept(l, s));
-            lost.map(|_| l.id.as_slice())
-        })
-        .collect();
-    for c in &said.clauses {
-        if let Kind::Unrestored(id) | Kind::Closes(id) = &c.kind {
-            take(&mut missing, id.as_bytes());
-        }
-    }
-    missing
-}
-
-/// Checks that a paste says each dependent the clipboard holds that it did
-/// not put back, and follows what the clipboard holds over the key, which
-/// left the undo and redo stacks `stacks` long and its lines where
-/// `press.moved` says.
-pub(super) fn clip_held(
-    mut clip: Clip,
-    press: &Press<'_>,
-    (before, wrote): (&Files, &Files),
-    (board, stacks): (&Board, [usize; 2]),
-) -> Clip {
-    let paste = [Action::PasteBelow, Action::PasteAbove];
-    let pasted =
-        press.aim.is_some_and(|a| paste.contains(&a)) && wrote != before;
-    let missing = unrestored(&clip, &press.said, before);
-    assert!(
-        !pasted || missing.is_empty(),
-        "not restored: {}",
-        press.name
-    );
-    for links in &mut clip.links {
-        links.follow(press.moved, (before, wrote), (stacks, press.way()));
-    }
-    let text = board.read().unwrap_or_default();
-    let board = (&text[..], board.copies());
-    clip_after(clip, (pasted, stacks, press.moved), (before, wrote), board)
 }
 
 /// Whether the key wrote the lines of the todo file in another order, each
@@ -1376,6 +1148,7 @@ fn counts<'a>(
 ) -> impl Iterator<Item = (&'a Clause, usize, &'a Count)> {
     press.said.clauses.iter().filter_map(|c| {
         let Kind::Count(n, count) = &c.kind else {
+            assert!(c.kind.by() != By::Count, "{c:?}");
             return None;
         };
         Some((c, *n, count))
@@ -1427,6 +1200,15 @@ fn is_in(
         _ => is(line),
     };
     (was == line) == already && is(was) == already && left
+}
+
+/// Whether `line` (of done.txt when `done_file`) is in the state `is`, as
+/// the core reads it: done when marked or of done.txt.
+fn is_held(is: Is, line: &Line, done_file: bool) -> bool {
+    match is {
+        Is::Done => line.is_done() && !done_file,
+        Is::Archived => done_file,
+    }
 }
 
 /// Whether `line` is in the state `why` names, as the core reads it:

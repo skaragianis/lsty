@@ -706,6 +706,7 @@ dependencies = [
  "regex",
  "rustix",
  "signal-hook",
+ "strum",
  "tempfile",
  "toml",
  "unicode-segmentation",

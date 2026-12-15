@@ -6,7 +6,7 @@ use super::{
     Files, Message, Press, Rows,
     claims::passed_over,
     has_id, id_at, in_todo, line_at, line_named,
-    said::{Kind, Left, Name, Twins},
+    said::{By, Kind, Left, Name, Twins},
 };
 use crate::{rows::Shows, sidebar::TOGGLES};
 
@@ -15,35 +15,41 @@ use crate::{rows::Shows, sidebar::TOGGLES};
 pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
     let (files, name) = (press.files[1], press.name);
     for c in &press.said.clauses {
-        if let Kind::NowOn(id, names) = &c.kind {
-            // the undo wrote nothing; each line its hint names holds the id
-            assert!(press.files[0] == files, "wrote: {name}");
-            let holds = |n| id_at(files, line_named(n, rows, files, name));
-            assert!(
-                !names.is_empty()
-                    && names.iter().all(|n| holds(n).as_ref() == Some(id)),
-                "{name}"
-            );
+        match (&c.name, &c.kind) {
+            (_, Kind::NowOn(id, names)) => {
+                // the undo wrote nothing; each line its hint names holds
+                // the id
+                assert!(press.files[0] == files, "wrote: {name}");
+                let holds = |n| id_at(files, line_named(n, rows, files, name));
+                assert!(
+                    !names.is_empty()
+                        && names.iter().all(|n| holds(n).as_ref() == Some(id)),
+                    "{name}"
+                );
+            }
+            (_, Kind::Renew(n)) => {
+                // the line it names holds an id lsty may not write: a twin's
+                // hint is the twin's own
+                let id = id_at(files, line_named(n, rows, files, name));
+                assert!(id.is_some_and(|id| Id::new(id).is_none()), "{name}");
+            }
+            (Some(Name::Id(id)), Kind::InBoth) => {
+                let held = |f: &Vec<u8>| {
+                    f.split(|b| *b == b'\n').any(|l| has_id(l, id))
+                };
+                assert!(files.iter().all(held), "not in both: {id}: {name}");
+            }
+            (Some(Name::Id(id)), Kind::Twins(twins)) => {
+                Refusal {
+                    press,
+                    id,
+                    rows,
+                    shows,
+                }
+                .read(twins);
+            }
+            (_, kind) => assert!(kind.by() != By::Twins, "{kind:?}: {name}"),
         }
-        if let Kind::Renew(n) = &c.kind {
-            // the line it names holds an id lsty may not write: a twin's
-            // hint is the twin's own
-            let id = id_at(files, line_named(n, rows, files, name));
-            assert!(id.is_some_and(|id| Id::new(id).is_none()), "{name}");
-        }
-        let Kind::Twins(twins) = &c.kind else {
-            continue;
-        };
-        let Some(Name::Id(id)) = &c.name else {
-            panic!("a twin named by no id: {}", press.name);
-        };
-        Refusal {
-            press,
-            id,
-            rows,
-            shows,
-        }
-        .read(twins);
     }
 }
 
