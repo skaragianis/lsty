@@ -469,6 +469,25 @@ const COUNTED: &[Counted] = &[
         "/W<CR>a dep:Cat<Tab><CR>",
         "1 W dep:t001; line 1 is now id:t001 (was id:old/key)",
     ),
+    // the id a pick from the popup gives such a line; an undo and a redo
+    // of it show the line again
+    (
+        "Cat\nW\n",
+        "/W<CR>a dep:Cat<Tab><CR>",
+        "1 W dep:t001; line 1 is id:t001",
+    ),
+    (
+        "Cat\nW\n",
+        "/W<CR>a dep:Cat<Tab><CR>u",
+        "undid: 2 W dep:t001; 1 is id:t001; hides at the next key or in 2 \
+         seconds",
+    ),
+    (
+        "Cat\nW\n",
+        "/W<CR>a dep:Cat<Tab><CR>u<C-r>",
+        "redid: 2 W dep:t001; 1 is id:t001; hides at the next key or in 2 \
+         seconds",
+    ),
     (
         "A id:a\nB\n",
         "/B<CR>:tag id:a id:z<CR>",

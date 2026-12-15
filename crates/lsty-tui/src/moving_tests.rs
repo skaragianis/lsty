@@ -563,15 +563,17 @@ fn an_open_field_never_keeps_a_filtered_row() {
         let field = model.edit.as_ref().map(|d| d.field.text().to_owned());
         assert_eq!(field.as_deref(), Some(text), "{n}");
     }
-    // The row `go` left is named by its id, which the message does not give
-    // it again.
+    // The row `go` left is named by its line, as the clause gives its id.
     let hiding = Config {
         hidden_tasks: vec![Hidden::Done],
         ..alone()
     };
     let (_dir, mut model) = workdir_model("A\nB\nC\n", hiding);
     keys(&mut model, "GxgoN<CR>");
-    assert_eq!(model.message.text(), Some("3 added as id:t002: N"));
+    assert_eq!(
+        model.message.text(),
+        Some("line 3 is id:t001; 3 added as id:t002: N")
+    );
     // No key: the 2 seconds, with the field open.
     let dir = workdir("A one\nB two\n");
     let mut model = model_with(dir.path(), config);
