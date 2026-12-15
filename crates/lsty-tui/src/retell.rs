@@ -2,7 +2,7 @@
 //! names, where it is in the files after, and each change as they hold it.
 
 use std::{
-    cell::OnceCell,
+    borrow::Cow,
     collections::{HashMap, VecDeque},
     sync::Arc,
 };
@@ -12,7 +12,7 @@ use lsty_core::{
     lineid,
     list::Snapshot,
     ops::{self, Change, FileRecord, UndoRecord},
-    todotxt::{File, Line},
+    todotxt::File,
 };
 
 use crate::{
@@ -38,9 +38,6 @@ fn follow(kept: &[Arc<[u8]>], file: &File) -> Vec<Option<usize>> {
     lineid::remap(kept, &file.lines)
 }
 
-/// The changes of a record by the line each left.
-type Changes<'a> = HashMap<(Source, Nr), &'a Change>;
-
 /// What an undo or a redo needs to tell its step again, worked out once:
 /// where the lines the step's write `rec` read and wrote stand in the
 /// lists the write `undone` (the undo or redo itself) read and left,
@@ -48,19 +45,16 @@ type Changes<'a> = HashMap<(Source, Nr), &'a Change>;
 /// the other's.
 pub(crate) struct Retelling<'a> {
     way: Way,
-    undone: &'a UndoRecord,
     files: (&'a Snapshot, &'a Snapshot),
     remap: Remap,
     maps: [Lines; 2],
-    /// The changes of `undone` by the line each left, worked out once.
-    changes: OnceCell<Changes<'a>>,
 }
 
 impl<'a> Retelling<'a> {
     pub(crate) fn new(
         way: Way,
         rec: &UndoRecord,
-        undone: &'a UndoRecord,
+        undone: &UndoRecord,
         files: (&'a Snapshot, &'a Snapshot),
     ) -> Self {
         let (read, left) = files;
@@ -78,11 +72,9 @@ impl<'a> Retelling<'a> {
         });
         Self {
             way,
-            undone,
             files,
             remap,
             maps,
-            changes: OnceCell::new(),
         }
     }
 
@@ -126,40 +118,22 @@ impl<'a> Retelling<'a> {
     }
 
     /// `msg`, a clause of the step said again (its names turned), with a
-    /// note of a claim said only when the undo or redo changed what its
-    /// task's line says of that claim, as the line after says it
+    /// note of a claim said as its task's line in the list left says it
     /// ([`ops::claim_after`]).
-    pub(crate) fn claim_now(&self, msg: Msg) -> Option<Msg> {
+    pub(crate) fn claim_now<'m>(&self, msg: Cow<'m, Msg>) -> Cow<'m, Msg> {
         let Some((name, place)) = msg.claimed() else {
-            return Some(msg);
+            return msg;
         };
-        let (read, left) = self.files;
-        let [read, left] = [read, left].map(|s| &s.file(name.source).lines);
-        let parsed;
-        let lines = match place {
+        let line = match place {
             errs::Place::Written(nr) => {
-                let after = left.get(nr.index());
-                let changes = self.changes.get_or_init(|| {
-                    let files = self.undone.files.iter();
-                    let each = files
-                        .flat_map(|f| f.changes.iter().map(|c| (f.source, c)));
-                    each.inspect(|_| walked(1))
-                        .filter_map(|(s, c)| Some(((s, c.nr_after?), c)))
-                        .collect()
-                });
-                let before = match changes.get(&(name.source, nr)) {
-                    None => after,
-                    Some(c) if c.nr_before.is_none() => None,
-                    Some(c) => {
-                        parsed = Line::parse(&c.before);
-                        Some(&parsed)
-                    }
-                };
-                [before, after]
+                self.files.1.file(name.source).lines.get(nr.index())
             }
-            errs::Place::Read(nr) => [read.get(nr.index()), None],
+            errs::Place::Read(_) => None,
         };
-        ops::claim_after(&msg, lines)
+        match ops::claim_after(&msg, line) {
+            Cow::Borrowed(_) => msg,
+            Cow::Owned(now) => Cow::Owned(now),
+        }
     }
 
     /// `msg`, with each task it names by an id that another writer may
@@ -176,18 +150,26 @@ impl<'a> Retelling<'a> {
     /// (`no task id:b`, or the lines that share it); when it takes the
     /// `dep:` off, the waiting line as it leaves it, as the undo of an edit
     /// says its line (`undid: 3 C`).
-    pub(crate) fn refound(&self, mut msg: Msg) -> Vec<Msg> {
-        let (kept, gone) = match msg.clauses_mut().as_mut_slice() {
-            [Clause::FinishedMove(task, id)] => {
-                let at = |at: Place| errs::Place::Written(at.nr);
-                (refind(task, id, self.files.1, at).is_ok(), Vec::new())
+    /// Any other message is said as it is, not copied.
+    pub(crate) fn refound<'m>(
+        &self,
+        said: &'m Msg,
+    ) -> impl Iterator<Item = Cow<'m, Msg>> {
+        let (kept, gone) = match said.clause() {
+            Some(Clause::FinishedMove(task, id)) => {
+                let mut task = task.clone();
+                let found = refind(&mut task, id, self.files.1).is_ok();
+                let msg = Clause::FinishedMove(task, id.clone()).into();
+                (found.then_some(Cow::Owned(msg)), Vec::new())
             }
-            [Clause::Of(waiter, of @ errs::Of::Waits(..))] => {
-                self.relinked((waiter, of))
+            Some(Clause::Of(waiter, of @ errs::Of::Waits(..))) => {
+                let mut of = of.clone();
+                let (kept, gone) = self.relinked((waiter, &mut of));
+                (kept.then(|| Cow::Owned(waiter.clone().of(of))), gone)
             }
-            _ => (true, Vec::new()),
+            _ => (Some(Cow::Borrowed(said)), Vec::new()),
         };
-        kept.then_some(msg).into_iter().chain(gone).collect()
+        kept.into_iter().chain(gone.into_iter().map(Cow::Owned))
     }
 
     /// Whether the clause `of` of what `waiter` waits for is still said
@@ -204,18 +186,10 @@ impl<'a> Retelling<'a> {
         let Some(taken) = takes(self.way, *waits) else {
             return (true, Vec::new());
         };
+        // a `dep:` edit moves no line: a task in the list read is on the
+        // same line in the list left
         let snap = if taken { read } else { left };
-        let place = |at: Place| {
-            let now = if taken {
-                self.remap.track(at)
-            } else {
-                Some(at)
-            };
-            now.map_or(errs::Place::Read(at.nr), |now| {
-                errs::Place::Written(now.nr)
-            })
-        };
-        let gone = refind_all(names, snap, place, !taken);
+        let gone = refind_all(names, snap, !taken);
         if names.is_empty() {
             let Some(line) = line_in(left, waiter).filter(|_| taken) else {
                 return (false, gone);
@@ -232,7 +206,6 @@ impl<'a> Retelling<'a> {
 fn refind_all(
     names: &mut Vec<errs::Name>,
     snap: &Snapshot,
-    place: impl Fn(Place) -> errs::Place,
     say: bool,
 ) -> Vec<Msg> {
     let mut gone = Vec::new();
@@ -240,7 +213,7 @@ fn refind_all(
         let Some(id) = name.id.clone() else {
             return true;
         };
-        let Err(e) = refind(name, id.bytes(), snap, &place) else {
+        let Err(e) = refind(name, id.bytes(), snap) else {
             return true;
         };
         if say {
@@ -251,22 +224,18 @@ fn refind_all(
     gone
 }
 
-/// Names `name` as `id` finds it in `snap`, at the place `place` gives;
-/// why, when `id` finds no single task.
+/// Names `name` as `id` finds it in `snap`, where it is there; why,
+/// when `id` finds no single task.
 fn refind(
     name: &mut errs::Name,
     id: &[u8],
     snap: &Snapshot,
-    place: impl Fn(Place) -> errs::Place,
 ) -> Result<(), errs::Error> {
     let task = snap.by_id(id)?;
     name.typed = task.handle();
     name.id = snap.found_id(task);
     name.source = task.source();
-    name.place = Some(place(Place {
-        source: task.source(),
-        nr: task.nr(),
-    }));
+    name.place = Some(errs::Place::Written(task.nr()));
     name.shown = None;
     Ok(())
 }

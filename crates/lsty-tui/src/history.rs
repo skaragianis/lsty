@@ -2,6 +2,7 @@
 //! `<C-r>` can put it back, and `.` can do the last change again.
 
 use std::{
+    borrow::Cow,
     cell::Cell,
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -263,11 +264,11 @@ impl Model {
         for heard in &mut said {
             retelling.turn(&mut heard.msg);
         }
-        let told: Vec<Msg> = (said.iter())
+        let told: Vec<Cow<'_, Msg>> = (said.iter())
             .filter(|h| way == Way::Redo || !h.redo_only)
-            .flat_map(|h| retelling.refound(h.msg.clone()))
-            .filter_map(|msg| retelling.claim_now(msg))
-            .chain(own)
+            .flat_map(|h| retelling.refound(&h.msg))
+            .map(|msg| retelling.claim_now(msg))
+            .chain(own.into_iter().map(Cow::Owned))
             .collect();
         let snap = outcome.into_after();
         let wrote = Wrote {

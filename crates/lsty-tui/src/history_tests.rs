@@ -420,6 +420,14 @@ const RETOLD: &[Retold] = &[
         "<C-r>",
         "redid: 1 tagged k:v",
     ],
+    // what a task waits for again, by the id the redo gave its blocker
+    [
+        ABC,
+        ":dep 3 on 1<CR>u",
+        ABC,
+        "<C-r>",
+        "redid: 1 is id:t001; 3 now waits for 1",
+    ],
     // a task a finished move names is named where it is now, in a file
     // the undo left as it was
     [

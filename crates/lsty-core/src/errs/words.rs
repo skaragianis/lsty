@@ -1302,8 +1302,17 @@ mod tests {
             rows_7(),
         ]
         .concat();
-        for (msg, want) in table {
+        for (mut msg, want) in table {
             assert_eq!(String::from_utf8_lossy(&msg.cli()), want, "{msg:?}");
+            // each name it says is one a write that moves names reaches
+            let said = std::cell::Cell::new(0);
+            let lsty = &crate::errs::Lsty::TUI;
+            let count = |_: &Name| {
+                said.set(said.get() + 1);
+                String::new()
+            };
+            render_all(&[msg.clone()], count, lsty, false);
+            assert!(msg.names_mut().len() >= said.get(), "{want}");
         }
         // The TUI's names and `:` in place of `lsty `; a selection leaves
         // out a call's targets, and a message for one task alone.

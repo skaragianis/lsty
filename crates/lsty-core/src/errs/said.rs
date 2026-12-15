@@ -279,7 +279,14 @@ impl Msg {
 
     /// The names, to place them.
     pub fn names_mut(&mut self) -> Vec<&mut Name> {
-        self.0.iter_mut().flat_map(Clause::names_mut).collect()
+        let mut names = Vec::new();
+        self.each_name(&mut |name| names.push(name));
+        names
+    }
+
+    /// Gives each name to `each`, in the order the message says them.
+    pub fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
+        self.0.iter_mut().for_each(|clause| clause.each_name(each));
     }
 
     /// The first task the message names.
@@ -333,7 +340,7 @@ impl Msg {
                 each(second, *back);
             }
         } else {
-            self.names_mut().into_iter().for_each(|n| each(n, false));
+            self.each_name(&mut |n| each(n, false));
         }
     }
 
@@ -472,33 +479,37 @@ impl From<Count> for Msg {
 impl Clause {
     /// The names of the clause, in the order it says them.
     pub fn names_mut(&mut self) -> Vec<&mut Name> {
+        let mut names = Vec::new();
+        self.each_name(&mut |name| names.push(name));
+        names
+    }
+
+    /// Gives each name of the clause to `each`, in the order it says them.
+    fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
         match self {
             Self::Of(name, of) => {
-                let mut names = vec![name];
-                names.extend(of.names_mut());
-                names
+                each(name);
+                of.each_name(each);
             }
             Self::Moved { first, second, .. } => {
-                let mut names = vec![first];
-                names.extend(second.as_mut());
-                names
+                each(first);
+                second.iter_mut().for_each(each);
             }
-            Self::Archived(_, name) => name.iter_mut().collect(),
+            Self::Archived(_, name) => name.iter_mut().for_each(each),
             Self::IdTaken(_, name)
             | Self::Mismatch(name, ..)
-            | Self::FinishedMove(name, _) => vec![name],
+            | Self::FinishedMove(name, _) => each(name),
             Self::Relinked(names)
             | Self::Unblocked(names)
             | Self::Followed(names, _)
             | Self::Looped(names)
             | Self::Cycle(names)
-            | Self::Twins(_, _, names) => names.iter_mut().collect(),
+            | Self::Twins(_, _, names) => names.iter_mut().for_each(each),
             Self::Blocked(name, blockers, _) => {
-                let mut names = vec![name];
-                names.extend(blockers.iter_mut().map(|b| &mut b.0));
-                names
+                each(name);
+                blockers.iter_mut().map(|b| &mut b.0).for_each(each);
             }
-            Self::Hint(hint) | Self::Tail(hint) => hint.names_mut(),
+            Self::Hint(hint) | Self::Tail(hint) => hint.each_name(each),
             Self::IdInBoth(..)
             | Self::IdOnLinesOf(..)
             | Self::IdLeftIn(..)
@@ -514,7 +525,7 @@ impl Clause {
             | Self::TakesNoTasks(_)
             | Self::Fail(_)
             | Self::Logged(_)
-            | Self::Command(_) => Vec::new(),
+            | Self::Command(_) => {}
         }
     }
 
@@ -533,15 +544,15 @@ impl Clause {
 }
 
 impl Of {
-    fn names_mut(&mut self) -> Vec<&mut Name> {
+    fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
         match self {
             Self::Waits(_, names) | Self::Stopped(names, _) => {
-                names.iter_mut().collect()
+                names.iter_mut().for_each(each);
             }
             Self::BlockedBy(blockers, _) => {
-                blockers.iter_mut().map(|b| &mut b.0).collect()
+                blockers.iter_mut().map(|b| &mut b.0).for_each(each);
             }
-            Self::Reopened(at, _) => at.iter_mut().collect(),
+            Self::Reopened(at, _) => at.iter_mut().for_each(each),
             Self::Fixed(_)
             | Self::Started(_)
             | Self::StartedBy(..)
@@ -569,33 +580,34 @@ impl Of {
             | Self::HasPriority(_)
             | Self::Added(..)
             | Self::NextAdded(..)
-            | Self::Claim(..) => Vec::new(),
+            | Self::Claim(..) => {}
         }
     }
 }
 
 impl Hint {
-    fn names_mut(&mut self) -> Vec<&mut Name> {
+    fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
         match self {
             Self::Run(_, names, _) | Self::NowOn(_, names) => {
-                names.iter_mut().collect()
+                names.iter_mut().for_each(each);
             }
             Self::Undep(task, on) => {
-                let mut names = vec![task];
-                names.extend(on.iter_mut());
-                names
+                each(task);
+                on.iter_mut().for_each(each);
             }
             Self::Blocked(or) | Self::OwnBlocked(or) => {
-                or.as_deref_mut().map_or_else(Vec::new, Self::names_mut)
+                if let Some(or) = or.as_deref_mut() {
+                    or.each_name(each);
+                }
             }
             Self::StartFirst(name)
             | Self::NewId(name, _)
-            | Self::RenewId(name, _) => vec![name],
+            | Self::RenewId(name, _) => each(name),
             Self::ById(_)
             | Self::PriorityFirst(_)
             | Self::Usage(_)
             | Self::Words(_)
-            | Self::KeptIn(_) => Vec::new(),
+            | Self::KeptIn(_) => {}
         }
     }
 }

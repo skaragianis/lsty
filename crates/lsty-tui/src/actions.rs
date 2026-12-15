@@ -1,7 +1,7 @@
 //! The keys that write: each one runs the single command it resolves to,
 //! as the human.
 
-use std::cell::Cell;
+use std::{borrow::Borrow, cell::Cell};
 
 use lsty_cli::Places;
 use lsty_core::{
@@ -404,7 +404,11 @@ impl Model {
     /// else its line, and by its line in a clause that says its id. The
     /// clause that says where a task went (archived or moved) is left out
     /// when it shows at the row it had.
-    pub(crate) fn placed(&self, msgs: &[Msg], was: &Places) -> Vec<Msg> {
+    pub(crate) fn placed(
+        &self,
+        msgs: &[impl Borrow<Msg>],
+        was: &Places,
+    ) -> Vec<Msg> {
         let now = self.lines();
         let row = |source, place| match place? {
             errs::Place::Written(nr) => now.get(&Place { source, nr }),
@@ -425,6 +429,7 @@ impl Model {
         };
         msgs.iter()
             .map(|msg| {
+                let msg = msg.borrow();
                 let mut msg = if moved(msg).is_some_and(stays) {
                     msg.unmoved()
                 } else {
@@ -433,9 +438,9 @@ impl Model {
                 // `id:t001 is id:t001` would not say which task it is
                 let by_id =
                     !matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(..))));
-                for name in msg.names_mut() {
+                msg.each_name(&mut |name| {
                     name.shown = Some(shown(name, by_id));
-                }
+                });
                 msg
             })
             .collect()
