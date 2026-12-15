@@ -42,7 +42,8 @@ impl Clip {
 
 /// A line of the clipboard, its id, each dependent the write that unlinked
 /// it left, since; the lengths of the undo and redo stacks and the files
-/// the last key left.
+/// the last key left; and the depth of the undo stack that write left,
+/// below which no step holds where a dependent stood.
 #[derive(Clone)]
 pub(super) struct Links {
     line: Vec<u8>,
@@ -50,6 +51,7 @@ pub(super) struct Links {
     pub(super) since: Vec<Since>,
     stacks: [usize; 2],
     seen: Files,
+    made: usize,
 }
 
 /// Where each line of a todo file is after a write, if it is anywhere.
@@ -100,11 +102,12 @@ impl Links {
     /// Follows the dependents over a key that wrote `wrote` over `read`,
     /// putting its lines where `moved` says, and left the undo and redo
     /// stacks `stacks` long: an undo or a redo (`way`) gives each its line
-    /// at that depth ([`Since::stepped`]). One the list refused as its
-    /// lines changed popped its step and wrote nothing, the stacks shorter
-    /// by it (one refused for an id left them as they were): the dependent's
-    /// line after the step goes, that of an undo at the depth now, that of
-    /// a redo one deeper.
+    /// at that depth ([`Since::stepped`]), but an undo below the write that
+    /// unlinked them, which moves them as any key does. One the list
+    /// refused as its lines changed popped its step and wrote nothing, the
+    /// stacks shorter by it (one refused for an id left them as they were):
+    /// the dependent's line after the step goes, that of an undo at the
+    /// depth now, that of a redo one deeper.
     pub(super) fn follow(
         &mut self,
         moved: &Moved,
@@ -116,8 +119,9 @@ impl Links {
             way.is_some() && stacks[0] + stacks[1] < self.stacks.iter().sum();
         let gone = stacks[0] + usize::from(way == Some(Way::Redo));
         let step = [self.stacks[0], stacks[0]];
+        let keyed = way.is_none() || !refused && stacks[0] < self.made;
         for since in &mut self.since {
-            if way.is_none() {
+            if keyed {
                 since.grow(moved, (read, wrote), step);
             } else if !refused {
                 since.stepped(moved, wrote, step);
@@ -291,6 +295,7 @@ pub(super) fn clip_after(
                 since: pairs.into_iter().map(since).collect(),
                 stacks,
                 seen: wrote.clone(),
+                made: stacks[0],
             });
         }
     }

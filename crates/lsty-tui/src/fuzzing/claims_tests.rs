@@ -1120,38 +1120,43 @@ fn changes_are_said() {
     }
 }
 
+/// Each write: `+` a key, `u` an undo, `r` a redo, `U` and `R` the same
+/// refused, and the todo file read before it and written.
+type Write<'a> = (u8, [&'a [u8]; 2]);
+
+/// Whether the dependent of `cut` on the second line is changed since,
+/// after `writes`.
+fn changed_over(
+    cut: &Clip,
+    files: &impl Fn(&[u8]) -> Files,
+    writes: &[Write<'_>],
+) -> bool {
+    use crate::history::Way;
+    let (mut cut, mut stacks) = (cut.clone(), [1, 0]);
+    for (key, [read, wrote]) in writes.iter().map(|(w, f)| (w, f.map(files))) {
+        let [undo, redo] = stacks;
+        let way;
+        (stacks, way) = match key {
+            b'u' => ([undo - 1, redo + 1], Some(Way::Undo)),
+            b'r' => ([undo + 1, redo - 1], Some(Way::Redo)),
+            b'U' => ([undo - 1, redo], Some(Way::Undo)),
+            b'R' => ([undo, redo - 1], Some(Way::Redo)),
+            _ => ([undo + 1, 0], None),
+        };
+        let moved = rows_kept((&read[0], &wrote[0]));
+        for links in &mut cut.links {
+            links.follow(&moved, (&read, &wrote), (stacks, way));
+        }
+    }
+    cut.links.iter().any(|l| l.changed_since((0, 1)))
+}
+
 /// A dependent a write behind the list twinned stays changed since, even
 /// once the list's own keys gave it its words back; one only the list's
 /// keys changed and gave back does not, nor one whose old words a write
-/// behind the list twinned, nor one the list's own keys twinned. An undo
-/// or a redo gives the dependent its line at that step; one the list
-/// refused, which wrote nothing, drops the step it popped.
+/// behind the list twinned, nor one the list's own keys twinned.
 fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
-    use crate::history::Way;
-    // Each write: `+` a key, `u` an undo, `r` a redo, `U` and `R` the same
-    // refused, and the todo file read before it and written.
-    type Write<'a> = (u8, [&'a [u8]; 2]);
-    let changed = |writes: &[Write<'_>]| {
-        let (mut cut, mut stacks) = (cut.clone(), [1, 0]);
-        for (key, [read, wrote]) in
-            writes.iter().map(|(w, f)| (w, f.map(files)))
-        {
-            let [undo, redo] = stacks;
-            let way;
-            (stacks, way) = match key {
-                b'u' => ([undo - 1, redo + 1], Some(Way::Undo)),
-                b'r' => ([undo + 1, redo - 1], Some(Way::Redo)),
-                b'U' => ([undo - 1, redo], Some(Way::Undo)),
-                b'R' => ([undo, redo - 1], Some(Way::Redo)),
-                _ => ([undo + 1, 0], None),
-            };
-            let moved = rows_kept((&read[0], &wrote[0]));
-            for links in &mut cut.links {
-                links.follow(&moved, (&read, &wrote), (stacks, way));
-            }
-        }
-        cut.links.iter().any(|l| l.changed_since((0, 1)))
-    };
+    let changed = |writes: &[Write<'_>]| changed_over(cut, files, writes);
     let done: [&[u8]; 2] = [b"\nH\n", b"\nx H\n"];
     assert!(!changed(&[(b'+', done), (b'+', [b"\nx H\n", b"\nH\n"])]));
     let twinned: [&[u8]; 2] = [b"\nx H\nx H\n", b"\nH\nx H\n"];
@@ -1174,6 +1179,13 @@ fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let idle = (b'+', [bad[1], bad[1]]);
     let left = changed(&[(b'+', [below[0], bad[0]]), (b'u', bad), idle]);
     assert_eq!([ours, moved, left], [true, false, false]);
+    steps_are_kept(&changed);
+}
+
+/// An undo or a redo gives the dependent its line at that step; one the
+/// list refused, which wrote nothing, drops the step it popped. An undo
+/// below the cut moves and changes it as a key does.
+fn steps_are_kept(changed: &impl Fn(&[Write<'_>]) -> bool) {
     let [a, b]: [&[u8]; 2] = [b"\n(A) H\n", b"\n(B) H\n"];
     let raised = [(b'+', [&b"\nH\n"[..], a]), (b'+', [a, b])];
     assert!(changed(&[raised[0], raised[1], (b'u', [b, a])]));
@@ -1186,8 +1198,17 @@ fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let other = (b'+', [a, a]);
     let [raise_b, back_b] = [(b'+', [a, b]), (b'u', [b, a])];
     let undone = [(b'u', [a, a]), (b'R', [a, a]), (b'r', [a, b])];
-    let redone = [&[raised[0], other, raise_b, back_b][..], &undone].concat();
-    assert!(changed(&redone));
+    assert!(changed(
+        &[&[raised[0], other, raise_b, back_b][..], &undone].concat()
+    ));
+    // Below the cut, and refused there: the redo takes the raise.
+    assert!(changed(&[(b'u', [h, b"\nH +r\n"])]));
+    assert!(changed(&[
+        raised[0],
+        (b'u', [a, h]),
+        (b'U', [h, h]),
+        (b'r', [h, a])
+    ]));
 }
 
 /// A line of the clipboard holds the dependents a write that took it out
