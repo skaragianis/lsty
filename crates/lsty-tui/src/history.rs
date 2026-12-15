@@ -280,7 +280,7 @@ impl Model {
         shown.extend(self.placed(&told, &was));
         self.message.put(shown, self.visual.is_some());
         self.keep_sticky(&touched);
-        self.keep_links(&record);
+        self.keep_links(&record, true);
         let next = Step::new(record, said, step.pairs);
         self.hist.stack(way.back()).push(next);
     }

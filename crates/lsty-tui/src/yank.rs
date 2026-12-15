@@ -2,10 +2,10 @@
 //! its dependents, and the keys that put lines on the clipboard and
 //! take them from it.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use lsty_core::{
-    errs::{self, Clause, Count, Notice, Source},
+    errs::{self, Clause, Count, Notice, Nr, Source},
     keys::Action,
     list::{Snapshot, TaskId},
     ops::{self, Change, ChangeKind, PasteLine, Place, Relink, Seen},
@@ -28,7 +28,52 @@ use crate::{
 struct YankLine {
     raw: Vec<u8>,
     /// The dependents a delete unlinked, followed through later writes.
-    links: Vec<Relink>,
+    links: Vec<Kept>,
+}
+
+/// A dependent a delete unlinked, as the delete found and left it, and
+/// what linked it again: the undo of the delete, or the last paste that
+/// took it. A taken one is not pasted; an undo or a redo of what took it
+/// gives it back or takes it again, as the cut made it.
+#[derive(Clone, Debug)]
+struct Kept {
+    link: Relink,
+    /// The line as the last paste that took it wrote it.
+    written: Option<Vec<u8>>,
+    taken: bool,
+}
+
+impl Kept {
+    /// Whether `text` is the dependent linked again: by the undo of the
+    /// delete, or by the paste.
+    fn linked(&self, text: &[u8]) -> bool {
+        self.written.as_deref() == Some(text) || text == self.link.before
+    }
+
+    /// Takes it when `c`, an undo or a redo of its line, links it again,
+    /// and gives it back when `c` puts it back as the delete left it.
+    fn rewind(&mut self, c: Option<&Change>) {
+        let Some(c) = c else {
+            return;
+        };
+        let [linked, left] = if self.taken {
+            [&c.before, &c.after]
+        } else {
+            [&c.after, &c.before]
+        };
+        self.taken ^= self.linked(linked) && *left == self.link.after;
+    }
+
+    /// Whether it is still kept after `c`, a paste's write of its line,
+    /// if any: one taken is; one the paste linked again is taken as
+    /// written.
+    fn pasted(&mut self, c: Option<&Change>) -> bool {
+        if !self.taken {
+            self.written = c.map(|c| c.after.clone());
+            self.taken = self.written.is_some();
+        }
+        self.taken
+    }
 }
 
 /// The last yank: the text put on the clipboard and its lines.
@@ -57,61 +102,59 @@ impl Yank {
         }
     }
 
-    /// The lines as lines to paste.
+    /// The lines as lines to paste, with the dependents nothing took.
     fn to_paste(&self) -> Vec<PasteLine> {
         self.lines
             .iter()
             .map(|line| PasteLine::Own {
                 raw: line.raw.clone(),
-                relink: line.links.clone(),
+                relink: (line.links.iter())
+                    .filter(|k| !k.taken)
+                    .map(|k| k.link.clone())
+                    .collect(),
             })
             .collect()
     }
 
     /// Keeps with the blanked lines of `changes` that are in the yank
-    /// the dependents that the changes unlinked, and takes them from the
-    /// lines of the yank that the changes bring back onto an empty line,
-    /// with their dependents linked.
-    fn keep(&mut self, changes: &[Change]) {
-        let unlinked = unlinked_by_id(changes);
-        // With no link kept there is none to take.
-        let kept = self.lines.iter().any(|l| !l.links.is_empty());
-        let relinked = if kept {
-            relinked_ids(changes)
-        } else {
-            HashSet::new()
-        };
-        let back = |c: &&Change| {
-            trim(&c.before).is_empty()
-                && id_of(&c.after).is_some_and(|id| relinked.contains(&id))
-        };
-        for change in changes.iter().filter(back) {
-            for line in self.lines.iter_mut().filter(|l| l.raw == change.after)
-            {
-                line.links.clear();
-            }
+    /// and hold none the dependents that the changes unlinked. An undo or
+    /// a redo (`rewound`) that puts a dependent back as linked takes it,
+    /// and one that puts it back as the delete left it gives it back.
+    fn keep(&mut self, changes: &[Change], rewound: bool) {
+        let links = self.lines.iter_mut().flat_map(|l| &mut l.links);
+        for kept in links.filter(|_| rewound) {
+            kept.rewind(changed_at(changes, kept.link.nr));
         }
+        let unlinked = unlinked_by_id(changes);
         let mut queued = queued(changes, &unlinked);
         for line in self.lines.iter_mut().filter(|l| l.links.is_empty()) {
             let next = queued
                 .get_mut(line.raw.as_slice())
                 .and_then(VecDeque::pop_front);
-            if let Some(links) = next {
-                line.links.clone_from(links);
-            }
+            line.links = (next.into_iter().flatten())
+                .map(|link| Kept {
+                    written: None,
+                    link: link.clone(),
+                    taken: false,
+                })
+                .collect();
         }
     }
 
-    fn drop_links(&mut self) {
+    /// Takes the dependents that `changes`, a paste of the yank, linked
+    /// again, as it wrote them; it lets go of those it left.
+    fn took(&mut self, changes: &[Change]) {
         for line in &mut self.lines {
-            line.links.clear();
+            line.links
+                .retain_mut(|k| k.pasted(changed_at(changes, k.link.nr)));
         }
     }
 
     /// Follows the kept dependents to their lines in a new reading. What an
     /// outside edit moved or twinned is not written on any more.
     fn follow(&mut self, moves: &Moves<'_>) {
-        for link in self.lines.iter_mut().flat_map(|l| &mut l.links) {
+        let links = self.lines.iter_mut().flat_map(|l| &mut l.links);
+        for link in links.map(|k| &mut k.link) {
             let at = link.nr.map(|nr| crate::track::Place {
                 source: Source::Todo,
                 nr,
@@ -120,6 +163,18 @@ impl Yank {
             link.nr = at.and_then(|at| moves.remap.track(at)).map(|at| at.nr);
         }
     }
+}
+
+/// The changes `record` made to the todo file.
+fn todo_changes(record: &ops::UndoRecord) -> &[Change] {
+    let todo = record.files.iter().find(|f| f.source == Source::Todo);
+    todo.map_or(&[], |f| &f.changes)
+}
+
+/// The change of `changes` that ends on the line `nr`, or with none, one
+/// that took a line out: no dependent was that line.
+fn changed_at(changes: &[Change], nr: Option<Nr>) -> Option<&Change> {
+    changes.iter().find(|c| c.nr_after == nr)
 }
 
 /// The unlinked dependents of lines, by the text the lines had.
@@ -179,15 +234,6 @@ fn unlinked_by_id(changes: &[Change]) -> HashMap<Vec<u8>, Vec<Relink>> {
     by_id
 }
 
-/// The ids that the changes gave `dep:` of to a line.
-fn relinked_ids(changes: &[Change]) -> HashSet<Vec<u8>> {
-    changes
-        .iter()
-        .filter(|c| c.kind == ChangeKind::Changed)
-        .flat_map(|c| lost_deps(&c.after, &c.before))
-        .collect()
-}
-
 /// What a paste puts in.
 struct Pasting {
     lines: Vec<PasteLine>,
@@ -242,13 +288,15 @@ impl Model {
     }
 
     /// Keeps, with the lines of the last yank that a write blanked, the
-    /// dependents that it unlinked.
-    pub(crate) fn keep_links(&mut self, record: &ops::UndoRecord) {
-        let Some(yank) = &mut self.clip else {
-            return;
-        };
-        for file in record.files.iter().filter(|f| f.source == Source::Todo) {
-            yank.keep(&file.changes);
+    /// dependents that it unlinked; an undo or a redo (`rewound`) gives
+    /// back or takes those it unlinks or links again.
+    pub(crate) fn keep_links(
+        &mut self,
+        record: &ops::UndoRecord,
+        rewound: bool,
+    ) {
+        if let Some(yank) = &mut self.clip {
+            yank.keep(todo_changes(record), rewound);
         }
     }
 
@@ -274,13 +322,14 @@ impl Model {
             Err(e) => return self.fail(&e),
         };
         let first = first_touched(&outcome);
-        self.adopt(outcome, clock);
+        self.adopt_then(outcome, clock, |m, record| {
+            if let (true, Some(yank), Some(record)) =
+                (source.used, &mut m.clip, record)
+            {
+                yank.took(todo_changes(record));
+            }
+        });
         self.again = Some(Again::Task { action, count: 0 });
-        if source.used
-            && let Some(yank) = &mut self.clip
-        {
-            yank.drop_links();
-        }
         if source.fell {
             self.note(notice(Notice::Unreadable));
             self.message.tone = self.message.tone.max(Tone::Warning);

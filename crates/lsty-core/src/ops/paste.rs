@@ -18,7 +18,7 @@ use super::{
     typed::{Warning, soft_tags},
 };
 use crate::{
-    errs::{Code, Count, Error, Msg, Refusal, Result, Source},
+    errs::{Code, Count, Error, FoundId, Msg, Refusal, Result, Source},
     list::Snapshot,
     todotxt::{Line, one_line, trim},
 };
@@ -138,7 +138,7 @@ struct Pasting<'a> {
     taken: Taken,
     /// The `dep:` ids the own lines bring, to be found in the list.
     deps: Vec<Vec<u8>>,
-    /// The own lines that went in as moves.
+    /// The own lines that went in, as moves or as copies.
     moved: Vec<Moved<'a>>,
     /// The number of lines a foreign text was joined from, when several.
     joined: usize,
@@ -222,11 +222,17 @@ impl<'a> Pasting<'a> {
             let id = self.taken.draw(tx.snapshot(), self.env.ids)?;
             let today = self.env.clock.today_stamp();
             let line = with_drawn_id(&copied, &id, today);
+            self.moved.push(Moved {
+                id: parsed.tags().id.unwrap_or_default().to_vec(),
+                copy: Some(FoundId::new(id)),
+                relink,
+            });
             return Ok((line.raw().to_vec(), Path::Action));
         }
         self.held.take(&parsed);
         self.moved.push(Moved {
             id: parsed.tags().id.unwrap_or_default().to_vec(),
+            copy: None,
             relink,
         });
         Ok((raw.to_vec(), Path::Action))
@@ -265,7 +271,8 @@ impl<'a> Pasting<'a> {
     }
 
     fn summary(&self, n: usize) -> Count {
-        Count::Pasted(n, self.moved.len(), self.joined)
+        let moves = self.moved.iter().filter(|m| m.copy.is_none()).count();
+        Count::Pasted(n, moves, self.joined)
     }
 }
 
