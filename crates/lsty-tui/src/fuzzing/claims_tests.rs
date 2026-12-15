@@ -244,25 +244,31 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
         ("", None),
         ("H started:2026-09-29T0700Z owner:a:b", yours),
     ];
-    for (line, want) in backs {
-        let held = Held::of(line.as_bytes());
-        assert_eq!(back_to(&held), want, "{line}");
+    // a line of done.txt is done, `x` or not
+    let done = [(1, "H started:2026-09-29T0700Z", None)];
+    let backs = backs.map(|(line, want)| (0, line, want));
+    for (file, line, want) in backs.into_iter().chain(done) {
+        let mut files = Files::default();
+        files[file] = line.into();
+        assert_eq!(back_to(&Held::at(&files, (file, 0))), want, "{line}");
     }
 }
 
-/// A task said reopened is the same one, open; an undo puts it back done.
+/// A task said reopened is the same one, open in todo.txt; an undo puts it
+/// back done.
 #[test]
 fn a_task_back_from_the_done_file_is_open() {
     let (done, twice) = ("x 2026-09-01 H", "x 2026-09-01 x H");
     let went = [
-        (false, done, "H", true),
-        (false, twice, "2026-09-01 x H", true),
-        (false, twice, "2026-09-01 x J", false),
-        (false, twice, twice, false),
-        (false, "H", "H", false),
-        (true, "H", done, true),
-        (true, twice, twice, false),
-        (true, "H", "H", false),
+        (false, (1, done), (0, "H"), true),
+        (false, (1, "H"), (0, "H"), true),
+        (false, (1, twice), (0, "2026-09-01 x H"), true),
+        (false, (1, twice), (0, "2026-09-01 x J"), false),
+        (false, (1, twice), (0, twice), false),
+        (false, (0, "H"), (0, "H"), false),
+        (true, (0, "H"), (1, done), true),
+        (true, (0, twice), (1, twice), false),
+        (true, (0, "H"), (0, "H"), false),
     ];
     for (undo, was, now, want) in went {
         let note = of(3, O::Reopened(Some(row(1)), None));
@@ -275,9 +281,14 @@ fn a_task_back_from_the_done_file_is_open() {
         let (from, to) = (Name::Row(3), Name::Row(1));
         assert_eq!((&m.from, &m.to), (&from, &to));
         assert!(!m.shifts(&from));
-        let (was, now) = (Some(was.as_bytes()), Some(now.as_bytes()));
-        let held =
-            crate::fuzzing::held_as(m.via == Via::Reopened, undo, was, now);
+        let [then, left] = [was, now].map(|(file, line): (usize, &str)| {
+            let mut files = NONE.clone();
+            files[file] = line.into();
+            files
+        });
+        let ends = [(&then, (was.0, 0)), (&left, (now.0, 0))];
+        let reopened = m.via == Via::Reopened;
+        let held = crate::fuzzing::held_as(reopened, undo, ends);
         assert_eq!(held, want, "{undo}: {was:?} -> {now:?}");
     }
 }
@@ -443,9 +454,19 @@ fn a_refusal_names_a_done_task_the_list_showed() {
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     assert!(refused(true, false) && !refused(false, true));
-    // Each state a refusal says is read off the line and its file: the
-    // rows of the lines that hold it, of `x D`, `D started:…` and `D`, in
-    // todo.txt then done.txt.
+    done_is_read_off_the_file();
+}
+
+/// Each state a refusal says is read off the line and its file: a line of
+/// done.txt is a done task, `x` or not.
+fn done_is_read_off_the_file() {
+    let mut side = Side::new(b"D", 2);
+    std::fs::write(side.dir.path().join("done.txt"), " id:o").unwrap();
+    drop(crate::test_util::reload(&mut side.model));
+    keys(&mut side.model, "G");
+    assert!(over(&side.model, None).0.is_some());
+    // The rows of the lines that hold each state, of `x D`,
+    // `D started:…` and `D`, in todo.txt then done.txt.
     let lines = ["x D", "D started:2026-09-29T0900Z", "D"];
     for (is, holds) in [
         (Is::Done, [true, false, false, false, false, false]),
@@ -1246,6 +1267,11 @@ fn kept_cycles_are_read(files: &impl Fn(&[u8]) -> Files) {
     assert!(closes(b"H id:h\nB id:b dep:c\nx C id:c dep:h"));
     assert!(!closes(b"H id:h\nB id:b dep:c\nC id:c"));
     assert!(!closes(b"H id:h dep:b\nB id:b dep:h"));
+    // a prerequisite in done.txt blocks none, `x` or not
+    let blocked =
+        |done: &[u8]| blocked_at(&[b"H dep:o".into(), done.into()], (0, 0));
+    assert!(!blocked(b" id:o"));
+    assert!(blocked_at(&files(b"H dep:o\nO id:o"), (0, 0)));
     let rows = HashMap::new();
     let said = |before: &[u8], after: &[u8], paths: &[Vec<(usize, usize)>]| {
         let [before, after] = [before, after].map(files);

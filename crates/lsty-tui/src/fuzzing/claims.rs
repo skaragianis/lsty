@@ -19,7 +19,7 @@ use lsty_core::{
 use super::{
     At, Files, Press, Rows, Spot, but_tags,
     clip::Clip,
-    line_at, line_named, line_of, own,
+    done_at, line_at, line_named, line_of, own,
     said::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
         Of, PASSES, Said, Via, left_by,
@@ -58,9 +58,10 @@ impl Held {
     }
 
     /// The line `(file, at)` of `files`.
-    pub(super) fn at(files: &Files, (file, at): (usize, usize)) -> Self {
-        let line = files[file].split(|b| *b == b'\n').nth(at);
-        Self::of(line.unwrap_or_default())
+    pub(super) fn at(files: &Files, at: Spot) -> Self {
+        let done = done_at(files, at);
+        let held = Self::of(line_at(files, at).unwrap_or_default());
+        Self { done, ..held }
     }
 
     /// Whether the line holds the claim of `holder`: `started:` and the
@@ -212,7 +213,7 @@ fn closed(model: &Model, rows: &[Row]) -> Option<Shown> {
         return None;
     };
     let line = model.snap.line(model.snap.at(row.source, row.nr)?);
-    if !line.is_done() {
+    if !line.is_done() && row.source == Source::Todo {
         return None;
     }
     let lines = (row.source == Source::Todo).then(|| model.lines());
