@@ -1110,11 +1110,16 @@ type Kept = (
 );
 
 /// The action `key` runs now, as the list's own matcher reads it, and what
-/// its hint says; `None` when it runs no action.
+/// its hint says; `None` when it runs no action. A field whose commit was
+/// refused takes the keys that leave it as a cancel, whatever they are
+/// bound to.
 fn asked(model: &Model, key: &str) -> Hint {
     let Some(Outcome::Matched { action, .. }) = fed(model, key) else {
         return None;
     };
+    let strokes = parse_keys(key, None).ok()?;
+    let leaves = strokes.last().is_some_and(|&s| model.escapes_refused(s));
+    let action = if leaves { Action::Cancel } else { action };
     Some((action, model.answers()(action)))
 }
 
