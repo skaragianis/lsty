@@ -66,8 +66,7 @@ pub(crate) enum Lie {
     StampByTextAsIsDone,
     WouldBeEmptyAsIsDone,
     ChangedSinceAsDeleted,
-    RecStaysAsSeriesEnded,
-    SeriesEndedAsRecStays,
+    SeriesEndedAsBadRec,
     BadRecAsSeriesEnded,
     DeprioritizedAsNoPriority,
     StartedAsStartedBy,
@@ -663,8 +662,7 @@ const fn other_fixed(fixed: Fixed) -> &'static [(Lie, Fixed)] {
         Fixed::StampByText => &[(Lie::StampByTextAsIsDone, Fixed::IsDone)],
         Fixed::WouldBeEmpty => &[(Lie::WouldBeEmptyAsIsDone, Fixed::IsDone)],
         Fixed::ChangedSince => &[(Lie::ChangedSinceAsDeleted, Fixed::Deleted)],
-        Fixed::RecStays => &[(Lie::RecStaysAsSeriesEnded, Fixed::SeriesEnded)],
-        Fixed::SeriesEnded => &[(Lie::SeriesEndedAsRecStays, Fixed::RecStays)],
+        Fixed::SeriesEnded => &[(Lie::SeriesEndedAsBadRec, Fixed::BadRec)],
         Fixed::BadRec => &[(Lie::BadRecAsSeriesEnded, Fixed::SeriesEnded)],
         Fixed::Deprioritized => {
             &[(Lie::DeprioritizedAsNoPriority, Fixed::NoPriority)]

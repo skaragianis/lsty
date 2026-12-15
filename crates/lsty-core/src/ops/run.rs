@@ -150,7 +150,7 @@ where
         }
         tx.check_not_blocked(env, &started)?;
         let stops = tx.stop_blocked(env);
-        tx.say_claims(&env.actor, stops);
+        tx.say_claims(stops);
     }
     tx.say_cycles_back(env);
     Ok(())

@@ -1296,10 +1296,7 @@ const CLAIM_ROWS: &[Case] = &[
                 said_ok(
                     "A id:a\nB more owner:agent2 dep:a \
                      started:2026-09-29T0800Z\n",
-                    &[
-                        "2 B more owner:agent2 dep:a started:2026-09-29T0800Z",
-                        "2 is claimed by agent2",
-                    ],
+                    &["2 B more owner:agent2 dep:a started:2026-09-29T0800Z"],
                 ),
             ),
             // An end starts nothing.
@@ -1312,11 +1309,8 @@ const CLAIM_ROWS: &[Case] = &[
                 said_ok(
                     "A id:a\nB more owner:agent2 dep:a \
                      started:2026-09-29T0800Z ended:2026-09-29T0900Z\n",
-                    &[
-                        "2 B more owner:agent2 dep:a \
-                         started:2026-09-29T0800Z ended:2026-09-29T0900Z",
-                        "2 is claimed by agent2",
-                    ],
+                    &["2 B more owner:agent2 dep:a \
+                         started:2026-09-29T0800Z ended:2026-09-29T0900Z"],
                 ),
             ),
         ],

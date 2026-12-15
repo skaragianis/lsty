@@ -452,22 +452,11 @@ const DONE_FILE: &[Case] = &[
 
 const REOPENING: &[Case] = &[
     Case {
-        name: "reopen removes the tag and says nothing of a next occurrence",
+        name: "reopen removes the tag",
         op: Op::Reopen,
         todo: "x 2026-09-28 A rec:1w wontdo:true pri:A\n",
         want: "(A) A rec:1w\n",
         msgs: &["1 reopened"],
-        ..BASE
-    },
-    Case {
-        name: "reopen of a plain done task with rec: still says it stays",
-        op: Op::Reopen,
-        todo: "x 2026-09-28 A rec:1w\n",
-        want: "A rec:1w\n",
-        msgs: &[
-            "1 reopened",
-            "1 has rec:; its next occurrence stays in the list",
-        ],
         ..BASE
     },
     Case {

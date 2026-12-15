@@ -298,10 +298,7 @@ const SHAPE: &[Case] = &[
         ops: &[Op::Do, Op::Reopen],
         want: "(B) 2026-09-01 Pay rent due:2026-09-30 rec:1m\n\
                (B) 2026-09-29 Pay rent due:2026-10-29 rec:1m\n",
-        msgs: &[
-            "1 reopened",
-            "1 has rec:; its next occurrence stays in the list",
-        ],
+        msgs: &["1 reopened"],
         spawned: &[],
         ..BASE
     },

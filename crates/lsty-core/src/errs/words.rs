@@ -428,7 +428,6 @@ const fn fixed_words(fixed: Fixed) -> &'static str {
         Fixed::NoLongerMatches => " no longer matches the filter",
         Fixed::BadRec => " has a bad rec: value; no next occurrence",
         Fixed::SeriesEnded => " has rec:; the series ended",
-        Fixed::RecStays => " has rec:; its next occurrence stays in the list",
         Fixed::AlreadyThere => " is already there",
         Fixed::AlreadyAtTop => " is already at the top",
         Fixed::AlreadyAtEnd => " is already at the end",

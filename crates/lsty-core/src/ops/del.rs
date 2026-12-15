@@ -27,7 +27,7 @@ pub fn del(
     run(env, "del", true, |tx| {
         let guard = Guard {
             actor: &env.actor,
-            mode: ClaimMode::Ends,
+            mode: ClaimMode::Guarded,
             opts,
         };
         for target in targets {

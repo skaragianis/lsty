@@ -33,7 +33,7 @@ pub fn stop(
     run(env, "stop", false, |tx| {
         let guard = Guard {
             actor: &env.actor,
-            mode: ClaimMode::Ends,
+            mode: ClaimMode::Guarded,
             opts,
         };
         tx.each_guarded(targets, guard, |tx, id| stop_task(tx, env, id))

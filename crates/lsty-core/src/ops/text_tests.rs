@@ -496,10 +496,7 @@ const REPLACE: &[Case] = &[
             Op::Replace("Ring"),
             Want::Done(
                 "Ring started:2026-09-29T0800Z owner:agent1 id:k3f9\n",
-                &[
-                    "1 Ring started:2026-09-29T0800Z owner:agent1 id:k3f9",
-                    "1 is claimed by agent1",
-                ],
+                &["1 Ring started:2026-09-29T0800Z owner:agent1 id:k3f9"],
             ),
         )],
     ),
@@ -514,7 +511,6 @@ const REPLACE: &[Case] = &[
                 "Ring rec:2w dep:a started:2026-09-29T0800Z owner:agent1 id:k3f9\n",
                 &[
                     "1 Ring rec:2w dep:a started:2026-09-29T0800Z owner:agent1 id:k3f9",
-                    "1 is claimed by agent1",
                 ],
             ),
         )],
@@ -528,10 +524,7 @@ const REPLACE: &[Case] = &[
             Op::Replace("Ring id:k3f9 now"),
             Want::Done(
                 "Ring id:k3f9 now started:2026-09-29T0800Z owner:agent1\n",
-                &[
-                    "1 Ring id:k3f9 now started:2026-09-29T0800Z owner:agent1",
-                    "1 is claimed by agent1",
-                ],
+                &["1 Ring id:k3f9 now started:2026-09-29T0800Z owner:agent1"],
             ),
         )],
     ),
@@ -1172,7 +1165,7 @@ const CLAIMS: &[Case] = &[
                 Op::Untag(&["owner:a3"]),
                 Want::Done(
                     "A id:a\nB dep:a started:2026-09-29T0800Z owner:a1 owner:a2\n",
-                    &["2 untagged owner:a3", "2 is claimed by a1"],
+                    &["2 untagged owner:a3"],
                 ),
             ),
             (
@@ -1488,10 +1481,7 @@ const MORE: &[Case] = &[
             Op::Replace("Ring started:2026-09-30T0800Z"),
             Want::Done(
                 "Ring started:2026-09-30T0800Z owner:agent1\n",
-                &[
-                    "1 Ring started:2026-09-30T0800Z owner:agent1",
-                    "1 is claimed by agent1",
-                ],
+                &["1 Ring started:2026-09-30T0800Z owner:agent1"],
             ),
         )],
     ),

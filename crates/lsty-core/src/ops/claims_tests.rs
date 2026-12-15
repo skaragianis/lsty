@@ -343,7 +343,6 @@ const AGENT_ROWS: &[Case] = &[
 ];
 
 const HELD2: &str = "A started:2026-09-29T0800Z owner:agent2 id:a\n";
-const CLAIM2: &str = "a is claimed by agent2";
 const HELD2_AT: &str = "2026-09-29T08:00:00Z";
 
 const AGENT_GUARDS: &[Case] = &[
@@ -406,10 +405,7 @@ const AGENT_GUARDS: &[Case] = &[
             Op::Replace("B", TAKEOVER),
             Want::Done(
                 "B started:2026-09-29T0800Z owner:agent2 id:a\n",
-                &[
-                    "a B started:2026-09-29T0800Z owner:agent2 id:a",
-                    "a taken over from agent2",
-                ],
+                &["a B started:2026-09-29T0800Z owner:agent2 id:a"],
             ),
         )],
     },
@@ -433,7 +429,7 @@ const AGENT_GUARDS: &[Case] = &[
                 Op::Pri(Some(Priority::A)),
                 Want::Done(
                     "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
-                    &["a prioritized (A)", CLAIM2],
+                    &["a prioritized (A)"],
                 ),
             ),
             step(
@@ -443,7 +439,7 @@ const AGENT_GUARDS: &[Case] = &[
                 Want::Done(
                     "(A) A started:2026-09-29T0800Z owner:agent2 \
                      due:2026-10-02 id:a\n",
-                    &["a due 2026-10-02", CLAIM2],
+                    &["a due 2026-10-02"],
                 ),
             ),
             step(
@@ -453,7 +449,7 @@ const AGENT_GUARDS: &[Case] = &[
                 Want::Done(
                     "(A) A started:2026-09-29T0800Z owner:agent2 \
                      due:2026-10-02 +x id:a\n",
-                    &["a tagged +x", CLAIM2],
+                    &["a tagged +x"],
                 ),
             ),
             step(
@@ -463,11 +459,8 @@ const AGENT_GUARDS: &[Case] = &[
                 Want::Done(
                     "(A) A started:2026-09-29T0800Z owner:agent2 \
                      due:2026-10-02 +x y id:a\n",
-                    &[
-                        "a (A) A started:2026-09-29T0800Z \
-                         owner:agent2 due:2026-10-02 +x y id:a",
-                        CLAIM2,
-                    ],
+                    &["a (A) A started:2026-09-29T0800Z \
+                         owner:agent2 due:2026-10-02 +x y id:a"],
                 ),
             ),
         ],
@@ -482,7 +475,7 @@ const AGENT_GUARDS: &[Case] = &[
                 Op::Id(None),
                 Want::NoOp(
                     "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
-                    &["a is id:a (unchanged)", CLAIM2],
+                    &["a is id:a (unchanged)"],
                 ),
             ),
             step(
@@ -491,7 +484,7 @@ const AGENT_GUARDS: &[Case] = &[
                 Op::Depri,
                 Want::Done(
                     "A started:2026-09-29T0800Z owner:agent2 id:a\n",
-                    &["a deprioritized", CLAIM2],
+                    &["a deprioritized"],
                 ),
             ),
             step(
@@ -500,7 +493,7 @@ const AGENT_GUARDS: &[Case] = &[
                 Op::DelTerm("A "),
                 Want::Done(
                     "started:2026-09-29T0800Z owner:agent2 id:a\n",
-                    &["a started:2026-09-29T0800Z owner:agent2 id:a", CLAIM2],
+                    &["a started:2026-09-29T0800Z owner:agent2 id:a"],
                 ),
             ),
         ],
@@ -514,7 +507,7 @@ const AGENT_GUARDS: &[Case] = &[
             Op::Tag("+x"),
             Want::Done(
                 "A started:2026-09-29T0800Z +x id:a\n",
-                &["a tagged +x", "a is claimed by the human"],
+                &["a tagged +x"],
             ),
         )],
     },
@@ -653,10 +646,7 @@ const HUMAN_ROWS: &[Case] = &[
             Op::Replace("B", PLAIN),
             Want::Done(
                 "B started:2026-09-29T0800Z owner:agent1\n",
-                &[
-                    "1 B started:2026-09-29T0800Z owner:agent1",
-                    "1 is claimed by agent1",
-                ],
+                &["1 B started:2026-09-29T0800Z owner:agent1"],
             ),
         )],
     },
@@ -670,7 +660,7 @@ const HUMAN_ROWS: &[Case] = &[
                 Op::Tag("+x"),
                 Want::Done(
                     "A started:2026-09-29T0800Z owner:agent1 +x\n",
-                    &["1 tagged +x", "1 is claimed by agent1"],
+                    &["1 tagged +x"],
                 ),
             ),
             step(
@@ -682,7 +672,6 @@ const HUMAN_ROWS: &[Case] = &[
                     &[
                         "1 tagged owner:bob",
                         "1 already has owner:agent1; the first one counts",
-                        "1 is claimed by agent1",
                     ],
                 ),
             ),
@@ -713,7 +702,7 @@ const HUMAN_ROWS: &[Case] = &[
             Op::Tag("+x"),
             Want::NoOp(
                 "A started:2026-09-29T0800Z owner:agent1 +x\n",
-                &["1 already has +x", "1 is claimed by agent1"],
+                &["1 already has +x"],
             ),
         )],
     },

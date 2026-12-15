@@ -969,12 +969,11 @@ impl Side {
         claim: &Claim<'_>,
     ) -> bool {
         let held = |l| Held::at(before, l);
-        let retold = press.history();
         if claim.gone {
             let was = claim.row.and_then(|n| press.was.get(&n));
             let then = |&at| Held::at(press.listed, at);
             return was.is_some_and(|at| {
-                claim.true_of([&then(at), &Held::default()], retold)
+                claim.true_of([&then(at), &Held::default()])
             });
         }
         let later = claim
@@ -982,7 +981,7 @@ impl Side {
             .map_or_else(Held::default, |at| Held::at(after, at));
         claim
             .before
-            .is_some_and(|at| claim.true_of([&held(at), &later], retold))
+            .is_some_and(|at| claim.true_of([&held(at), &later]))
     }
 
     /// Whether the task of `claim` is one the key acted on: a task the key
