@@ -302,7 +302,7 @@ impl Model {
         };
         self.install(snap, clock, Some(&wrote));
         let mut shown = vec![Clause::Way(way.said(), true).into()];
-        shown.extend(self.placed(&told, &was));
+        shown.extend(self.placed(told.into_iter().map(Cow::into_owned), &was));
         self.message.put(shown, self.visual.is_some());
         self.keep_sticky(&touched);
         self.keep_links(&record, Stepped::Rewound(step.id, way));
@@ -367,7 +367,7 @@ impl Model {
             self.say_changed();
             return false;
         }
-        if self.settle(result).is_none() {
+        if self.settle(result, false).is_none() {
             return false;
         }
         self.message.say(notice(Notice::PutBack));

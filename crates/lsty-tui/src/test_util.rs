@@ -343,7 +343,7 @@ pub(crate) fn files(dir: &Path) -> [Vec<u8>; 2] {
 /// hint, and the tasks of both named by the places the list shows.
 pub(crate) fn assert_says(model: &Model, e: &errs::Error, name: &str) {
     let places = model.lines();
-    let mut said = model.placed(&[e.said().clone()], &places);
+    let mut said = model.placed([e.said().clone()], &places);
     said.extend(Hint::of(e).map(|h| model.hint_tail(h, &places)));
     let want =
         errs::render_all(&said, shown, &Lsty::TUI, model.visual.is_some());

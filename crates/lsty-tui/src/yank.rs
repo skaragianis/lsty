@@ -672,7 +672,7 @@ impl Model {
             Err(e) => return self.fail(&e),
         };
         let first = first_touched(&outcome);
-        self.adopt_then(outcome, clock, |m, wrote| {
+        self.adopt_then((outcome, clock), false, |m, wrote| {
             if let (true, Some(yank), Some((record, step))) =
                 (source.used, &mut m.clip, wrote)
             {

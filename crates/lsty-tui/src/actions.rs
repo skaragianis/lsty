@@ -1,7 +1,7 @@
 //! The keys that write: each one runs the single command it resolves to,
 //! as the human.
 
-use std::{borrow::Borrow, cell::Cell};
+use std::cell::Cell;
 
 use lsty_cli::Places;
 use lsty_core::{
@@ -124,12 +124,14 @@ impl Model {
         let moves = result.as_ref().map_or(0, |(outcome, _)| {
             outcome.said().iter().filter(|m| moved(m).is_some()).count()
         });
-        let Some(said) = self.settle(result).filter(|_| passes) else {
+        let reworded = !left.why.is_empty();
+        let Some(said) = self.settle(result, reworded).filter(|_| passes)
+        else {
             self.message.tone = Tone::Alert;
             self.cursor = cursor;
             return false;
         };
-        if let Some(did) = command.did().filter(|_| !left.why.is_empty()) {
+        if let Some(did) = command.did().filter(|_| reworded) {
             // A selection keeps the whole message.
             let head = (!selected)
                 .then(|| shortened(said.len() - moves, &left, did))
@@ -159,13 +161,14 @@ impl Model {
     }
 
     /// Takes what an operation did, or shows why it did not run. Gives
-    /// the messages shown when the operation ran.
+    /// the messages shown, when `keep`, once the operation ran.
     pub(crate) fn settle(
         &mut self,
         result: errs::Result<(Outcome, Clock)>,
+        keep: bool,
     ) -> Option<Vec<Msg>> {
         match result {
-            Ok((outcome, clock)) => Some(self.adopt(outcome, clock)),
+            Ok((outcome, clock)) => Some(self.adopt(outcome, clock, keep)),
             Err(e) => {
                 self.fail(&e);
                 None
@@ -251,34 +254,36 @@ impl Model {
     }
 
     /// Takes the files an operation wrote as the state shown, keeps its
-    /// undo record and shows its messages, which it gives back.
+    /// undo record and shows its messages, which it gives back when `keep`.
     pub(crate) fn adopt(
         &mut self,
         outcome: Outcome,
         clock: Clock,
+        keep: bool,
     ) -> Vec<Msg> {
-        self.adopt_then(outcome, clock, |_, _| ())
+        self.adopt_then((outcome, clock), keep, |_, _| ())
     }
 
     /// `adopt`, running `then` once the list is installed and before the
     /// messages name its rows.
     pub(crate) fn adopt_then(
         &mut self,
-        mut outcome: Outcome,
-        clock: Clock,
+        (mut outcome, clock): (Outcome, Clock),
+        keep: bool,
         then: impl FnOnce(&mut Self, Option<(&ops::UndoRecord, StepId)>),
     ) -> Vec<Msg> {
         let was = self.accept_read(outcome.read(), &clock);
-        let msgs = outcome.said().to_vec();
         if outcome.no_op() {
+            let msgs = outcome.take_said();
             then(self, None);
-            let said = self.put_said(&msgs, &was);
+            let said = self.put_said(msgs.clone(), &was, keep);
             self.live.no_op = Some((msgs, self.message.count()));
             return said;
         }
         let touched = touched(&outcome);
         let record = outcome.take_undo();
         let kept = record.as_ref().map(|_| said_again(&outcome));
+        let msgs = outcome.take_said();
         let snap = outcome.into_after();
         let step = self.hist.new_step();
         let wrote = record.as_ref().map(|record| Wrote {
@@ -292,7 +297,7 @@ impl Model {
             self.keep_links(record, Stepped::New(step));
         }
         then(self, record.as_ref().map(|record| (record, step)));
-        let said = self.put_said(&msgs, &was);
+        let said = self.put_said(msgs, &was, keep);
         if !landed {
             self.stick_cursor(&touched, from);
         }
@@ -308,9 +313,15 @@ impl Model {
 
     /// Puts up `msgs` as `placed` says them, a warning about the text a
     /// write was given first and in the warning tone: the status line then
-    /// gives it the whole width, before the line it echoes.
-    fn put_said(&mut self, msgs: &[Msg], was: &Places) -> Vec<Msg> {
-        let warns = |m: &&Msg| {
+    /// gives it the whole width, before the line it echoes. Gives them back
+    /// as put up when `keep`, else none.
+    fn put_said(
+        &mut self,
+        mut msgs: Vec<Msg>,
+        was: &Places,
+        keep: bool,
+    ) -> Vec<Msg> {
+        let warns = |m: &Msg| {
             m.clauses().iter().any(|c| {
                 matches!(
                     c,
@@ -321,14 +332,14 @@ impl Model {
                 )
             })
         };
-        let mut msgs: Vec<&Msg> = msgs.iter().collect();
         msgs.sort_by_key(|m| !warns(m));
         if msgs.first().is_some_and(warns) {
             self.message.tone = self.message.tone.max(Tone::Warning);
         }
-        let said = self.placed(&msgs, was);
-        self.message.put(said.clone(), self.visual.is_some());
-        said
+        let said = self.placed(msgs, was);
+        let kept = if keep { said.clone() } else { Vec::new() };
+        self.message.put(said, self.visual.is_some());
+        kept
     }
 
     /// Shows `read`, the list an operation read under the lock, when it is
@@ -374,7 +385,7 @@ impl Model {
         let places = self.lines();
         let mut said = said.map_or_else(
             || self.message.said().to_vec(),
-            |said| self.placed(&[said], &places),
+            |said| self.placed([said], &places),
         );
         said.extend(hint.map(|hint| self.hint_tail(hint, &places)));
         // A `:` line typed without the range does not run over the tasks
@@ -390,7 +401,7 @@ impl Model {
             return;
         };
         if self.message.count() == count && self.message.text().is_some() {
-            let said = self.placed(&msgs, &self.lines());
+            let said = self.placed(msgs, &self.lines());
             self.message.put(said, self.visual.is_some());
         }
     }
@@ -409,7 +420,7 @@ impl Model {
     /// when it shows at the row it had.
     pub(crate) fn placed(
         &self,
-        msgs: &[impl Borrow<Msg>],
+        msgs: impl IntoIterator<Item = Msg>,
         was: &Places,
     ) -> Vec<Msg> {
         let now = self.lines();
@@ -430,14 +441,11 @@ impl Model {
             let from = row(m.from.0, Some(m.from.1));
             from.is_some() && from == row(m.to.source, m.to.place)
         };
-        msgs.iter()
-            .map(|msg| {
-                let msg = msg.borrow();
-                let mut msg = if moved(msg).is_some_and(stays) {
-                    msg.unmoved()
-                } else {
-                    msg.clone()
-                };
+        msgs.into_iter()
+            .map(|mut msg| {
+                if moved(&msg).is_some_and(stays) {
+                    msg.unmove();
+                }
                 // `id:t001 is id:t001` would not say which task it is
                 let by_id =
                     !matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(..))));
@@ -610,7 +618,7 @@ impl Model {
         let renames = |t| self.snap.found_text(t).is_none();
         let hint = hint.renaming(|at| task(at).is_some_and(renames));
         let said = |msg: &Msg| {
-            let mut named = self.placed(std::slice::from_ref(msg), places);
+            let mut named = self.placed([msg.clone()], places);
             named.pop().unwrap_or_default()
         };
         hint.tail(places, |at| task(at).and_then(|t| scope.hiding(t)), said)
