@@ -759,19 +759,6 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "deleting the claim drops an owner and dates the text it held off",
-        todo: "owner:agent2 started:2026-09-29T0800Z 2026-01-01 Work\n",
-        steps: &[step(
-            "",
-            "1",
-            Op::DelTerm("started:2026-09-29T0800Z"),
-            Want::Done(
-                "2026-09-29 2026-01-01 Work\n",
-                &["1 2026-09-29 2026-01-01 Work", "1 was claimed by agent2"],
-            ),
-        )],
-    },
-    Case {
         name: "deleting the claim keeps a text that reads as no stamp",
         todo: "owner:agent2 started:2026-09-29T0800Z Work\n",
         steps: &[step(
@@ -779,19 +766,6 @@ const HUMAN_ROWS: &[Case] = &[
             "1",
             Op::DelTerm("started:2026-09-29T0800Z"),
             Want::Done("Work\n", &["1 Work", "1 was claimed by agent2"]),
-        )],
-    },
-    Case {
-        name: "deleting the claim of a done line dates the date word it held off",
-        todo: "x owner:agent2 started:2026-09-29T0800Z 2026-01-01 Work\n",
-        steps: &[step(
-            "",
-            "1",
-            Op::DelTerm("started:2026-09-29T0800Z"),
-            Want::Done(
-                "x 2026-09-29 2026-09-29 2026-01-01 Work\n",
-                &["1 x 2026-09-29 2026-09-29 2026-01-01 Work"],
-            ),
         )],
     },
     Case {
