@@ -33,6 +33,7 @@ pub(crate) type ClauseKind = (KindName, Option<Sub>);
 pub(crate) enum Sub {
     Is(Is),
     Over(Over),
+    Shut(Shut),
     Unkept(Unkept),
     Unwritten(Unwritten),
 }
@@ -44,6 +45,7 @@ impl Sub {
         match self {
             Self::Is(_) => KindName::Is,
             Self::Over(_) => KindName::Over,
+            Self::Shut(_) => KindName::Closed,
             Self::Unkept(_) => KindName::Unkept,
             Self::Unwritten(_) => KindName::Unwritten,
         }
@@ -56,6 +58,7 @@ pub(crate) fn clause_kinds() -> impl Iterator<Item = ClauseKind> {
     use strum::IntoEnumIterator as _;
     let subs = (Is::iter().map(Sub::Is))
         .chain(Over::iter().map(Sub::Over))
+        .chain(Shut::iter().map(Sub::Shut))
         .chain(Unkept::iter().map(Sub::Unkept))
         .chain(Unwritten::iter().map(Sub::Unwritten));
     let subs: Vec<_> = subs.map(|s| (s.kind(), Some(s))).collect();
@@ -471,8 +474,8 @@ pub(super) enum Kind {
     Count(usize, Count),
     /// `X is done — x reopens it`, and `is archived`: the refusal of a key
     /// on the one closed task named `X`: its row, or its words when
-    /// archived.
-    Closed(Shown),
+    /// archived; and what the words say of its line.
+    Closed(Shown, Shut),
     /// Words that claim nothing of the files: of what was typed, of the
     /// view, of another program.
     Told,
@@ -490,7 +493,8 @@ pub(super) enum Kind {
     /// Words of a command no fuzz step runs (`next`, `archive`, `dedupe`,
     /// `restore`, `:reopen`, text `rm`, `--expect`), of a typed id, an added
     /// line already there or a held lock, which no fuzz step types or holds,
-    /// or said to an agent only (`1 is not started`).
+    /// of an archived task whose id finds no single task, which no seed or
+    /// corpus input makes, or said to an agent only (`1 is not started`).
     Unmade,
     /// `1 is done`, `1 is archived`: the state the task's line was in,
     /// which the key left as it was.
@@ -570,6 +574,18 @@ pub(crate) enum Over {
     NoLink,
 }
 
+/// What the refusal of a key on one closed task says of its line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(strum::EnumIter, PartialOrd, Ord))]
+pub(crate) enum Shut {
+    /// `is done`: a done line of todo.txt.
+    Done,
+    /// `is archived`: a line of done.txt.
+    Archived,
+    /// `is archived and has no id`: one with no `id:`.
+    NoId,
+}
+
 /// Why a key left the files as they were.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(strum::EnumIter, PartialOrd, Ord))]
@@ -642,7 +658,7 @@ impl Kind {
             | Self::Edited(_)
             | Self::Series(..)
             | Self::NextAdded(_)
-            | Self::Closed(_)
+            | Self::Closed(..)
             | Self::Is(_)
             | Self::Unselectable
             | Self::Unwritten(_)
@@ -670,7 +686,13 @@ impl Kind {
 
     /// Whether the clause says the key was refused, which writes nothing.
     pub(super) const fn refuses(&self) -> bool {
-        matches!(self, Self::Unwritten(_) | Self::Over(_) | Self::Emptied)
+        matches!(
+            self,
+            Self::Unwritten(_)
+                | Self::Over(_)
+                | Self::Emptied
+                | Self::Closed(..)
+        )
     }
 
     /// Whether a pass holds the clause true of the files: it is made, and
@@ -689,6 +711,7 @@ impl Kind {
             Self::Over(over) => Some(Sub::Over(*over)),
             Self::Unkept(.., why) => Some(Sub::Unkept(*why)),
             Self::Unwritten(why) => Some(Sub::Unwritten(*why)),
+            Self::Closed(_, shut) => Some(Sub::Shut(*shut)),
             Self::Claim { .. }
             | Self::Yours
             | Self::Back(_)
@@ -707,7 +730,6 @@ impl Kind {
             | Self::Added
             | Self::Finished(_)
             | Self::Count(..)
-            | Self::Closed(_)
             | Self::Told
             | Self::Stale
             | Self::Stack
@@ -815,7 +837,7 @@ impl Kind {
             | Self::NextAdded(_)
             | Self::Finished(_)
             | Self::Count(..)
-            | Self::Closed(_)
+            | Self::Closed(..)
             | Self::Unrestored(_)
             | Self::Gone(_)
             | Self::ChangedSince(_)
@@ -1145,10 +1167,9 @@ fn moved(
 /// into the twin of the last clause of `out` instead.
 fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
     Some(match screen {
-        Screen::Archived(at)
-        | Screen::Closed(at)
-        | Screen::NoId(at)
-        | Screen::IdFindsNone(at) => Kind::Closed(at.clone()),
+        Screen::Closed(at) => Kind::Closed(at.clone(), Shut::Done),
+        Screen::Archived(at) => Kind::Closed(at.clone(), Shut::Archived),
+        Screen::NoId(at) => Kind::Closed(at.clone(), Shut::NoId),
         Screen::NewId(_) | Screen::Hidden(_) => {
             let Some(Kind::Twins(twins)) = last(out) else {
                 panic!("{screen:?} after {:?}", out.last());
@@ -1159,7 +1180,9 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
         Screen::RenewId(at) => Kind::Renew(Name::shown(at)),
         Screen::Sticky => return None,
         Screen::Notice(notice) => notice_kind(*notice),
-        Screen::Busy(_) | Screen::Emptied(..) => Kind::Unmade,
+        Screen::Busy(_) | Screen::Emptied(..) | Screen::IdFindsNone(_) => {
+            Kind::Unmade
+        }
         Screen::Sorted(_)
         | Screen::Opened(_)
         | Screen::Set(..)

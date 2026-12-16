@@ -24,7 +24,7 @@ use crate::{
     focus::Focus,
     fuzzing::{
         ClauseKind, GATE, Gate, Is, KindName, KindName as K, Kinds, Lie, Over,
-        Pair, SEEN, Sub, Told, Unkept, Unwritten, clause_kinds,
+        Pair, SEEN, Shut, Sub, Told, Unkept, Unwritten, clause_kinds,
         hints_property, unchecked,
     },
     hints::dim,
@@ -524,7 +524,7 @@ fn in_a_panel_no_key_that_works_is_dim() {
 
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
-const SEEDED: [(ClauseKind, &str); 45] = [
+const SEEDED: [(ClauseKind, &str); 47] = [
     ((K::Added, None), "write undo redo"),
     ((K::Back, None), "write redo"),
     ((K::Blocked, None), "refused"),
@@ -532,7 +532,9 @@ const SEEDED: [(ClauseKind, &str); 45] = [
     ((K::ChangedSince, None), "write"),
     // refused: `gt k:v` again on a task an agent claims
     ((K::Claim, None), "write undo redo"),
-    ((K::Closed, None), "refused"),
+    ((K::Closed, Some(Sub::Shut(Shut::Done))), "refused"),
+    ((K::Closed, Some(Sub::Shut(Shut::Archived))), "refused"),
+    ((K::Closed, Some(Sub::Shut(Shut::NoId))), "refused"),
     ((K::Count, None), "write refused undo redo"),
     ((K::Cycle, None), "refused"),
     ((K::Deleted, None), "write undo redo"),
@@ -591,11 +593,7 @@ const NEVER: [(KindName, &str); 1] =
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
 /// it.
-const UNHELD: [(Lie, KindName); 45] = [
-    // A3 row 6
-    (Lie::ClosedAsArchived, K::Closed),
-    (Lie::ArchivedAsNoId, K::Closed),
-    (Lie::NoIdAsIdFindsNone, K::Closed),
+const UNHELD: [(Lie, KindName); 42] = [
     // A3 row 8
     (Lie::UnblockedAsRelinked, K::Names),
     (Lie::RelinkedAsUnblocked, K::Names),

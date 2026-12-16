@@ -403,7 +403,7 @@ fn told_of(
         assert!(over || !lies.is_empty(), "no lie for {k} of {c:?}: {name}");
         each.extend(lies);
     }
-    each.extend(siblings(c));
+    each.extend(siblings(c, at.press));
     let clauses = truth.iter().flat_map(errs::Msg::clauses);
     each.retain(|(_, lied)| !clauses.clone().any(|c| c == lied));
     each
@@ -824,10 +824,10 @@ fn some(notice: Notice, press: &Press<'_>) -> Option<(Lie, Notice)> {
     })
 }
 
-/// The lie of the clause `c` said as another form, with its fields, that the
-/// product's own branch for it excludes.
+/// The lie of the clause `c` said at `press` as another form, with its
+/// fields, that the product's own branch for it excludes.
 #[expect(clippy::too_many_lines, reason = "one arm per kind of clause")]
-fn siblings(c: &C) -> Option<(Lie, C)> {
+fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
     let screen = |lie, s| Some((lie, C::Screen(s)));
     match c {
         C::Of(name, of) => {
@@ -861,12 +861,13 @@ fn siblings(c: &C) -> Option<(Lie, C)> {
             Lie::TasksMovedAsChanged,
             C::Count(Count::Tasks(*n, Tasks::Changed(true))),
         )),
-        // `actions.rs`: done when in todo.txt, archived in done.txt with an
-        // id, else no id
+        // `actions.rs` `refuse`: done of a line of todo.txt, archived of one
+        // of done.txt, and of a dependent's, whether it has an id; said of
+        // a line it is false of
         C::Screen(Screen::Closed(at)) => {
             screen(Lie::ClosedAsArchived, Screen::Archived(at.clone()))
         }
-        C::Screen(Screen::Archived(at)) => {
+        C::Screen(Screen::Archived(at)) if holds_id(press) => {
             screen(Lie::ArchivedAsNoId, Screen::NoId(at.clone()))
         }
         C::Screen(Screen::NoId(at)) => {
@@ -944,6 +945,17 @@ fn of_sibling(of: &O) -> Option<(Lie, O)> {
         | O::NextAdded(..)
         | O::Claim(..) => return None,
     })
+}
+
+/// Whether a line the rule of the key at `press` read holds an `id:`.
+fn holds_id(press: &Press<'_>) -> bool {
+    let lines = press
+        .over
+        .iter()
+        .filter_map(|&at| line_at(press.listed, at));
+    lines
+        .into_iter()
+        .any(|l| Line::parse(l).tags().id.is_some())
 }
 
 /// The path `path`, which ends at its first task again, with its last step
