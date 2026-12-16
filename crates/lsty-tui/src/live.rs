@@ -356,12 +356,8 @@ impl Model {
         let ends = self.selection_ends();
         let typed = self.typed_lines();
         let old = std::mem::replace(&mut self.snap, snap);
-        let moves = Moves::new(
-            &old,
-            &self.snap,
-            wrote.map(|w| (w.record, w.step)),
-            place.as_slice(),
-        );
+        let moves =
+            Moves::new(&old, &self.snap, wrote.map(|w| (w.record, w.step)));
         self.note_reading(&old, clock, wrote.is_some());
         self.remap_places(&moves);
         self.land_prompt(&moves);
