@@ -4,7 +4,7 @@
 pub use crate::errs::LIST_CHANGED;
 use crate::{
     errs::{Code, Error, Source},
-    lineid,
+    lineid::{self, Kept},
     list::Snapshot,
     todotxt::Line,
 };
@@ -19,7 +19,7 @@ pub(super) fn list_changed() -> Error {
 pub(super) fn kept_in<A: AsRef<[u8]>>(
     old: &[A],
     new: &[Line],
-) -> Option<Vec<Option<usize>>> {
+) -> Option<Kept> {
     let same = old.iter().map(AsRef::as_ref).eq(new.iter().map(Line::raw));
     (!same).then(|| lineid::kept(old, new))
 }
@@ -28,8 +28,8 @@ pub(super) fn kept_in<A: AsRef<[u8]>>(
 /// An unchanged file costs a comparison, and maps nothing.
 #[derive(Debug)]
 pub struct Landing {
-    todo: Option<Vec<Option<usize>>>,
-    done: Option<Vec<Option<usize>>>,
+    todo: Option<Kept>,
+    done: Option<Kept>,
 }
 
 impl Landing {
@@ -50,6 +50,29 @@ impl Landing {
         source
             .pick(&self.todo, &self.done)
             .as_ref()
-            .map_or(Some(index), |map| map.get(index).copied().flatten())
+            .map_or(Some(index), |k| k.lines.get(index).copied().flatten())
     }
+
+    /// What became of the todo line at `index` (`None`: one already
+    /// gone): where it stands, gone when the change behind the action only
+    /// took lines out (see [`Kept::took_only`]), else lost.
+    pub fn stand(&self, index: Option<usize>) -> Stand {
+        let took = |k: &Option<Kept>| k.as_ref().is_none_or(|k| k.took_only);
+        match index.map(|i| self.line(Source::Todo, i)) {
+            Some(Some(at)) => Stand::At(at),
+            _ if took(&self.todo) && took(&self.done) => Stand::Gone,
+            _ => Stand::Lost,
+        }
+    }
+}
+
+/// What became of a line after an edit behind an action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    /// It stands on this 0-based line, as it was.
+    At(usize),
+    /// It was taken out.
+    Gone,
+    /// Changed, moved, twinned or put back: nothing about it is sure.
+    Lost,
 }

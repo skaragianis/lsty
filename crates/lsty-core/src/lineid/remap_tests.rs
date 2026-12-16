@@ -7,7 +7,7 @@ use lsty_scripttest::holds;
 use super::{
     follow,
     fuzzing::{Lcg, lines as bytes, remap_bytes, remap_property},
-    remap,
+    kept, remap,
 };
 use crate::todotxt::File;
 
@@ -116,6 +116,36 @@ fn follow_table() {
     ];
     for (name, old, new, i, want) in rows {
         assert_eq!(follow(&lines(old), &lines(new), i), want, "{name}");
+    }
+}
+
+// Where each line is kept, and whether the change only took lines out: it
+// added no task line, left no twin of one that went and reordered nothing.
+// The rows of the yank's outside edits hold the rest.
+#[test]
+fn kept_table() {
+    const Y: Option<usize> = Some(0);
+    const Z: Option<usize> = Some(1);
+    const W: Option<usize> = Some(2);
+    let rows: [(_, _, _, &[_]); 9] = [
+        ("_ b c", "_", true, &[Y, N, N]),
+        // its twin stands
+        ("_ b b c", "_ b c", false, &[Y, N, N, W]),
+        ("_ b b c", "_ b c z", false, &[Y, N, N, W]),
+        ("_ b c", "_ c z", false, &[Y, N, Z]),
+        // a blank line that came leaves no blank one to tell
+        ("_ b c", "_ _ c", true, &[N, N, W]),
+        // a blank line is no task, so its twin does not count
+        ("_ _ b", "_ b", true, &[N, N, Z]),
+        ("_ b c", "_ # c", false, &[Y, N, W]),
+        // reordered
+        ("a b", "b a", false, &[N, N]),
+        ("b c", "b c b", false, &[N, Z]),
+    ];
+    for (old, new, took, places) in rows {
+        let got = kept(&lines(old), &lines(new));
+        assert_eq!(got.took_only, took, "{old} to {new}");
+        assert_eq!(got.lines, places, "{old} to {new}");
     }
 }
 

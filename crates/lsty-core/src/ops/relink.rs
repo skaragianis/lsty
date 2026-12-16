@@ -4,11 +4,12 @@ use std::collections::HashMap;
 
 use super::{
     cascade::follow,
+    landing::Stand,
     staged::{Path, Row, StagedFile},
     tx::Tx,
 };
 use crate::{
-    errs::{Clause, Fixed, FoundId, Msg, Name, Nr, Of, Source, lossy},
+    errs::{Clause, Fixed, FoundId, Msg, Name, Nr, Of, lossy},
     todotxt::Line,
 };
 
@@ -129,7 +130,7 @@ impl Tx {
         if back.as_ref().is_some_and(|b| *row.raw == *b.raw()) {
             return Ok(Some(name));
         }
-        let unchanged = !relink.lost && *row.orig == *relink.after;
+        let unchanged = *row.orig == *relink.after;
         let Some(back) = back.filter(|_| unchanged) else {
             let said = name.of(Of::Fixed(Fixed::ChangedSince));
             return Err(said.with(Clause::Unrestored(text)));
@@ -142,23 +143,31 @@ impl Tx {
         Ok(Some(name))
     }
 
-    /// The row the dependent of `relink` stands on, none when it is gone,
-    /// or the warning that the list lost it.
+    /// The row the dependent of `relink` stands on, none when it is gone
+    /// (taken out, here or behind the action), or the warning that the
+    /// list lost it: moved, twinned or edited behind the action.
     fn dependent_of(
         &self,
         relink: &Relink,
         text: &str,
     ) -> Result<Option<usize>, Msg> {
-        let Some(nr) = relink.nr else {
-            return Ok(None);
-        };
-        let landed = self.landing.as_ref().map_or_else(
-            || Some(nr.index()),
-            |landing| landing.line(Source::Todo, nr.index()),
-        );
-        let Some(index) = landed else {
+        let lost = || {
             let said = Msg::from(Clause::DependentChanged(text.to_owned()));
-            return Err(said.with(Clause::Unrestored(text.to_owned())));
+            said.with(Clause::Unrestored(text.to_owned()))
+        };
+        if relink.lost {
+            return Err(lost());
+        }
+        let index = match &self.landing {
+            Some(landing) => match landing.stand(relink.nr.map(Nr::index)) {
+                Stand::At(index) => index,
+                Stand::Gone => return Ok(None),
+                Stand::Lost => return Err(lost()),
+            },
+            None => match relink.nr {
+                Some(nr) => nr.index(),
+                None => return Ok(None),
+            },
         };
         let blank = |row: &Row| Line::is_blank_text(&row.orig);
         if self.todo.rows().get(index).is_none_or(blank) {

@@ -5,6 +5,7 @@ use std::{
     cell::OnceCell,
     collections::{HashMap, HashSet},
     mem,
+    sync::Arc,
 };
 
 use super::{
@@ -285,6 +286,8 @@ impl Tx {
         let mut name =
             Name::staged(typed.unwrap_or_default(), at.source, place);
         name.row = Some(at);
+        name.added =
+            row.filter(|r| r.nr.is_none()).map(|r| Arc::clone(&r.raw));
         name
     }
 
