@@ -57,14 +57,14 @@ pub(super) struct Pending {
 /// Makes the next occurrence of the task `id`, which `do` is completing,
 /// and stages it: directly below the task, or at the end of the todo file
 /// for a task of the done file. A task without a valid `rec:` says why
-/// it makes none, and so does one that `done` shows finished as won't do,
+/// it makes none, and so does one finished as won't do (`wontdo`),
 /// which ends the series. The spawn it makes is returned, to be said once
 /// its line number is final.
 pub(super) fn spawn_next(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
-    done: &Line,
+    wontdo: bool,
     taken: &mut Taken,
 ) -> Result<Option<Pending>> {
     let task = tx.task(id).ok_or_else(gone)?;
@@ -75,7 +75,7 @@ pub(super) fn spawn_next(
         }
         return Ok(None);
     };
-    if done.has_wontdo() {
+    if wontdo {
         tx.note(tx.name(id).of(Of::Fixed(Fixed::SeriesEnded)));
         return Ok(None);
     }

@@ -201,7 +201,7 @@ fn claim(
         let by = Of::StartedBy(env.actor.name().to_owned(), text);
         tx.did(name.typed(handle).of(by));
     }
-    tx.set(id, line.raw(), Path::Action);
+    tx.set_line(id, line, Path::Action);
     for note in notes {
         tx.say(note);
     }

@@ -85,7 +85,7 @@ impl Tx {
             let id = self.snap.unchecked_id(task);
             return Some(f(self.snap.line(task), id));
         }
-        let line = Line::parse_shared(&row.raw);
+        let line = row.line();
         let id = line.tags().id;
         Some(f(&line, id))
     }
@@ -141,7 +141,7 @@ impl Tx {
 
     fn give_id(&mut self, index: usize, id: &[u8]) -> Result<()> {
         let row = self.todo.rows_mut().get_mut(index).ok_or_else(gone)?;
-        row.raw = append_id(&Line::parse_shared(&row.raw), id)?;
+        row.raw = append_id(&row.line(), id)?;
         row.path = row.path.max(Path::Action);
         Ok(())
     }

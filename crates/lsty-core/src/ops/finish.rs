@@ -132,13 +132,14 @@ fn finish_task(
     refuse_unready(tx, &env.actor, task, fin)?;
     let done = completion(env, &line, opts.wontdo);
     tx.did(name.of(Of::Done(opts.wontdo, line.text())));
+    let wontdo = done.has_wontdo();
     if fin.archive && source == Source::Todo {
         archive_done(tx, id, done.shared())?;
     } else {
-        tx.set(id, done.raw(), Path::Action);
+        tx.set_line(id, done, Path::Action);
     }
     fin.pending
-        .extend(spawn_next(tx, env, id, &done, &mut fin.taken)?);
+        .extend(spawn_next(tx, env, id, wontdo, &mut fin.taken)?);
     Ok(())
 }
 

@@ -161,7 +161,7 @@ fn renew_id(tx: &mut Tx, task: TaskId, was: &[u8], id: &NewId) -> Result<Msg> {
     let at = first_of_key(&line, b"id").ok_or_else(gone)?;
     let token = format!("id:{}", id.id());
     let new = line.replace_token(at, token.as_bytes()).ok_or_else(gone)?;
-    tx.set(task, new.raw(), Path::Action);
+    tx.set_line(task, new, Path::Action);
     let line = Name {
         id: None,
         staged: false,
@@ -239,7 +239,7 @@ pub(super) fn put_id(
         }
         NewId::Drawn(id) => with_drawn_id(&line, id, env.clock.today_stamp()),
     };
-    tx.set(task, line.raw(), Path::Action);
+    tx.set_line(task, line, Path::Action);
     tx.say(tx.name(task).of(Of::IsId(id.id().to_string(), false)));
     Ok(())
 }

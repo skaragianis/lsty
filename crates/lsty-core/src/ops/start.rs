@@ -54,7 +54,7 @@ fn start_task(
     let human = env.actor.is_human();
     refuse_blocked(tx, (id, task), start_hint(tx, id, human), human)?;
     let claimed = with_claim(&line, env);
-    tx.set(id, claimed.raw(), Path::Action);
+    tx.set_line(id, claimed, Path::Action);
     let by = Some(env.actor.name()).filter(|n| !n.is_empty());
     tx.did(name.of(Of::Started(by.map(str::to_owned))));
     Ok(())
@@ -80,7 +80,7 @@ fn restart_task(
     let human = env.actor.is_human();
     refuse_blocked(tx, (id, task), start_hint(tx, id, human), human)?;
     let claimed = with_claim(line, env);
-    tx.set(id, claimed.raw(), Path::Action);
+    tx.set_line(id, claimed, Path::Action);
     let phrase = claim_phrase(&env.actor);
     let yours = env.actor.is_human();
     tx.note(name.of(Of::Claim(phrase, holder, yours, None)));

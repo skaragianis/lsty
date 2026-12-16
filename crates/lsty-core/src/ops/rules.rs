@@ -256,8 +256,9 @@ impl Tx {
             path.min(Path::Typed)
         };
         check_typed_ids(&env.actor, old, &new)?;
-        self.set(id, new.raw(), path);
-        Ok(new)
+        let staged = new.clone();
+        self.set_line(id, new, path);
+        Ok(staged)
     }
 
     /// Checks the claim tokens of every edited line against the actor's

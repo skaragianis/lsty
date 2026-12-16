@@ -69,7 +69,7 @@ fn reopen_task(
         return Ok(());
     }
     let (open, back) = unfinished(tx, env, id, opts)?;
-    tx.set(id, open.raw(), Path::Action);
+    tx.set_line(id, open, Path::Action);
     tx.did(name.of(Of::Reopened(None, back)));
     Ok(())
 }

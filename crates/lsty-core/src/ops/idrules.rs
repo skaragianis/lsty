@@ -72,8 +72,9 @@ impl Tx {
         if Line::is_blank_text(&row.raw) {
             return Ok(());
         }
-        let cur = Line::parse_shared(&row.raw);
+        let cur = row.line();
         let tags = cur.tags();
+        let held = || held.get_or_init(|| self.held_ids());
         let (old_id, old_extra) = self.old_ids(row);
         if tags.extra_ids.len() > old_extra {
             return Err(self.second_id(at, row, &tags));
@@ -87,8 +88,7 @@ impl Tx {
         if !Id::is_valid(id) {
             return Err(invalid_id(&lossy(id)));
         }
-        let held = held.get_or_init(|| self.held_ids());
-        self.check_taken(at, id, held)
+        self.check_taken(at, id, held())
     }
 
     /// Refuses a move that leaves a line with the id of the moved task in
@@ -387,9 +387,7 @@ impl Tx {
     /// read; the others are found in the snapshot.
     pub(super) fn edited_ids(&self) -> Vec<Vec<u8>> {
         self.edited_rows()
-            .filter_map(|(_, r)| {
-                Line::parse_shared(&r.raw).tags().id.map(<[u8]>::to_vec)
-            })
+            .filter_map(|(_, r)| r.line().tags().id.map(<[u8]>::to_vec))
             .collect()
     }
 }
