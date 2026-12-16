@@ -255,6 +255,14 @@ const ROWS: &[Row] = &[
         Ok(&["1 was claimed by agent1"]),
     ),
     (
+        "started removed from a done line keeps the date word it held off",
+        "x owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
+        1,
+        "x owner:agent1 2026-01-01 A",
+        "x 2026-09-29 2026-09-29 2026-01-01 A\n",
+        Ok(&[]),
+    ),
+    (
         "nothing left after the owner strip",
         "A started:2026-09-29T0800Z owner:agent1\n",
         1,

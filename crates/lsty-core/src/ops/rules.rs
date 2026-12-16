@@ -239,8 +239,9 @@ impl Tx {
     }
 
     /// [`Tx::set_edited`] on the given path. When the owner it drops gives
-    /// the text a date in front, the stamps are checked here, on the text
-    /// as edited, and the dates of the row are then not.
+    /// the text a date in front, a [`Path::Text`] edit is refused; on
+    /// another path the stamps are checked here, on the text as edited,
+    /// and the dates of the row are then not.
     pub(super) fn set_edited_on(
         &mut self,
         env: &Env<'_>,
@@ -252,6 +253,8 @@ impl Tx {
         let new = without_claim(env, old, edited);
         let path = if new.created() == edited.created() {
             path
+        } else if path == Path::Text {
+            return Err(self.stamp_word_refusal(id));
         } else {
             self.stamp_error((id, &env.actor), edited, path)?;
             path.min(Path::Typed)

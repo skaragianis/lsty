@@ -97,6 +97,12 @@ const PRI_TAG: Want =
 const NO_LETTER: Want =
     Want::Refused(IV, "priority zz is not a letter from A to Z", "");
 const NO_DEP: Want = Want::Refused(Code::NoTask, "no task id:nope", "");
+const STAMP_HINT: &str =
+    "the text would start with a stamp-like word; reword it first";
+const STAMP_1: Want =
+    Want::Refused(WS, "1: a text edit can't change a stamp", STAMP_HINT);
+const STAMP_2: Want =
+    Want::Refused(WS, "2: a text edit can't change a stamp", STAMP_HINT);
 
 const APPEND: &[Case] = &[
     (
@@ -746,15 +752,7 @@ const DEL: &[Case] = &[
         "pay (B) ab\n(A) pay (B) cd\n",
         "",
         &[
-            (
-                "1",
-                Op::Del("pay"),
-                Want::Refused(
-                    WS,
-                    "1: a text edit can't change a stamp",
-                    "the text would start with a stamp-like word; reword it first",
-                ),
-            ),
+            ("1", Op::Del("pay"), STAMP_1),
             (
                 "2",
                 Op::Del("pay"),
@@ -776,29 +774,25 @@ const DEL: &[Case] = &[
         "words left over do not become a done mark",
         "pay x ab\n",
         "",
-        &[(
-            "1",
-            Op::Del("pay"),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a stamp",
-                "the text would start with a stamp-like word; reword it first",
-            ),
-        )],
+        &[("1", Op::Del("pay"), STAMP_1)],
     ),
     (
         "words left over do not become a date",
         "pay 2025-01-01 ab\n",
         "",
-        &[(
-            "1",
-            Op::Del("pay"),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a stamp",
-                "the text would start with a stamp-like word; reword it first",
-            ),
-        )],
+        &[("1", Op::Del("pay"), STAMP_1)],
+    ),
+    (
+        "words left over by a claim's end do not become a date",
+        "owner:a started:2026-09-29T0800Z 2026-01-01 Work\n\
+         x owner:a started:2026-09-29T0800Z 2026-01-01 Work\n",
+        "",
+        &[
+            ("1", Op::Del("started:2026-09-29T0800Z"), STAMP_1),
+            ("2", Op::Del("started:2026-09-29T0800Z"), STAMP_2),
+            ("1", Op::Untag(&["started:"]), STAMP_1),
+            ("2", Op::Untag(&["started:"]), STAMP_2),
+        ],
     ),
     (
         "a priority with only white space left is empty",
