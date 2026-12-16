@@ -22,7 +22,7 @@ use super::{
     done_of, line_at, line_named, line_of, own,
     said::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
-        Of, Over, PASSES, Said, Unkept, Via, left_by,
+        Of, Over, PASSES, Said, Unkept, Unwritten, Via, left_by,
     },
     waits::holders,
     with_id,
@@ -309,29 +309,42 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
     }
 }
 
-/// Whether a clause that says the key left the files as they were, why
-/// it refused the lines it is over (a dim key, which the press holds to
-/// the files as they were), or what of a typed text finds no task or stays
-/// on its line, holds of them: none for a clause of another kind.
+/// Whether a clause that says why the key left the files as they were (a
+/// move already there, a stamp it would change, a task it would empty), why
+/// it refused the lines it is over (a dim key), or what of a typed text
+/// finds no task or stays on its line, holds of them, a refusal only over
+/// files the key left as they were: none for a clause of another kind.
 fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
     let files = press.files;
-    Some(match (&c.name, &c.kind) {
-        (_, Kind::Unwritten) => files[0] == files[1],
+    let line = |task| {
+        let at = line_named(task, now, files[1], press.name);
+        Line::parse(line_at(files[1], at).unwrap_or_default())
+    };
+    let left = !c.kind.refuses() || files[0] == files[1];
+    let held = match (&c.name, &c.kind) {
+        (_, Kind::Unwritten(Unwritten::AlreadyThere)) => press.moves(),
+        // a change to the tokens before a word that would make it one
+        (Some(task), Kind::Unwritten(Unwritten::StampByText)) => {
+            line(task).tokens().any(|t| stamp_like(t.text))
+        }
+        // what the keys take off (claim, `dep:`, done tags) are tags
+        (Some(task), Kind::Emptied) => {
+            !line(task).tokens().any(|t| t.kind == Token::Word)
+        }
         (None, Kind::Over(over)) => over_held(*over, press),
         (None, Kind::NoTask(typed)) => match typed.strip_prefix("id:") {
             Some(id) => holders(files[1], id.as_bytes()).is_empty(),
             None => typed.parse().is_ok_and(|n| !now.contains_key(&n)),
         },
         (None, Kind::Unkept(task, bad, why)) => {
-            let at = line_named(task, now, files[1], press.name);
-            let line = Line::parse(line_at(files[1], at).unwrap_or_default());
-            unkept_held(&line, bad, *why)
+            unkept_held(&line(task), bad, *why)
         }
         (_, Kind::Unmade) => {
             panic!("no check holds {c:?}: {}", press.name)
         }
         _ => return None,
-    })
+    };
+    Some(held && left)
 }
 
 /// Whether `line` holds each value `bad` a note says was not kept, as `why`
@@ -359,9 +372,16 @@ fn unkept_held(line: &Line, bad: &[Vec<u8>], why: Unkept) -> bool {
     })
 }
 
+/// Whether the word `word` reads as a stamp at the head of a line: `x`, a
+/// date or a priority.
+fn stamp_like(word: &[u8]) -> bool {
+    let head = Line::parse([word, b" z"].concat());
+    head.tokens().next().map(|h| h.text) == Some(b"z")
+}
+
 /// Whether the lines the rule of a refused key read (`over`, of the files
 /// the list read), of which there is one or more, are as `said` says: one
-/// of them, or each; and the key left the files as they were.
+/// of them, or each.
 fn over_held(said: Over, press: &Press<'_>) -> bool {
     let mut over = press.over.iter().map(|&at| {
         let line = line_at(press.listed, at).unwrap_or_default();
@@ -378,7 +398,7 @@ fn over_held(said: Over, press: &Press<'_>) -> bool {
         Over::DueToday => over.all(|o| due(&o.0) || done(&o)),
         Over::NoLink => !over.any(|(l, _)| links(&l)),
     };
-    held && !press.over.is_empty() && press.files[0] == press.files[1]
+    held && !press.over.is_empty()
 }
 
 /// Whether `line`, the line of a task, holds what `echo` says of it, and

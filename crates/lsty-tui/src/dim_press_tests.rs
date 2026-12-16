@@ -24,8 +24,8 @@ use crate::{
     focus::Focus,
     fuzzing::{
         ClauseKind, GATE, Gate, Is, KindName, KindName as K, Kinds, Lie, Over,
-        Pair, SEEN, Sub, Told, Unkept, clause_kinds, hints_property,
-        unchecked,
+        Pair, SEEN, Sub, Told, Unkept, Unwritten, clause_kinds,
+        hints_property, unchecked,
     },
     hints::dim,
     messages::Tone,
@@ -524,7 +524,7 @@ fn in_a_panel_no_key_that_works_is_dim() {
 
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
-const SEEDED: [(ClauseKind, &str); 44] = [
+const SEEDED: [(ClauseKind, &str); 45] = [
     ((K::Added, None), "write undo redo"),
     ((K::Back, None), "write redo"),
     ((K::Blocked, None), "refused"),
@@ -571,7 +571,14 @@ const SEEDED: [(ClauseKind, &str); 44] = [
     ((K::Unrestored, None), "write"),
     ((K::Unselectable, None), "refused"),
     // `2 is already there`, the stamp a text edit can't change
-    ((K::Unwritten, None), "refused"),
+    (
+        (K::Unwritten, Some(Sub::Unwritten(Unwritten::AlreadyThere))),
+        "refused",
+    ),
+    (
+        (K::Unwritten, Some(Sub::Unwritten(Unwritten::StampByText))),
+        "refused",
+    ),
     ((K::Waits, None), "write refused undo redo"),
     ((K::Yours, None), "write redo"),
 ];
@@ -584,13 +591,7 @@ const NEVER: [(KindName, &str); 1] =
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
 /// it.
-const UNHELD: [(Lie, KindName); 49] = [
-    // A3 row 4
-    (Lie::IsDoneAsAlreadyThere, K::Is),
-    (Lie::IsDoneAsStampByText, K::Is),
-    (Lie::AlreadyThereAsAlreadyAtTop, K::Unwritten),
-    // A3 row 5
-    (Lie::IsDoneAsWouldBeEmpty, K::Is),
+const UNHELD: [(Lie, KindName); 45] = [
     // A3 row 6
     (Lie::ClosedAsArchived, K::Closed),
     (Lie::ArchivedAsNoId, K::Closed),
