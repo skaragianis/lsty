@@ -86,7 +86,7 @@ fn type_into(
     let new = tx.set_edited_on(
         env,
         id,
-        &Line::parse(build(&old, typed)),
+        Line::parse(build(&old, typed)),
         Path::Typed,
     )?;
     tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
@@ -148,7 +148,7 @@ fn replace_task(
         tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
-    let new = tx.set_edited_on(env, id, &Line::parse(raw), Path::Typed)?;
+    let new = tx.set_edited_on(env, id, Line::parse(raw), Path::Typed)?;
     tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
     tx.say_repeats(&name, &old, &new);
     Ok(())
@@ -255,7 +255,7 @@ fn delete_term(
     if !line.same_stamps(&edited) {
         return Err(tx.stamp_word_refusal(id));
     }
-    let new = tx.set_edited(env, id, &edited)?;
+    let new = tx.set_edited(env, id, edited)?;
     tx.did(name.of(Of::Line(new.raw().to_vec())));
     Ok(())
 }

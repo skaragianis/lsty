@@ -178,7 +178,7 @@ fn edit_task(
         tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
-    let new = tx.set_edited_on(env, id, &Line::parse(raw), Path::Typed)?;
+    let new = tx.set_edited_on(env, id, Line::parse(raw), Path::Typed)?;
     tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
     tx.say_repeats(&name, &old, &new);
     Ok(())

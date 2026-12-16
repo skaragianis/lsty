@@ -103,6 +103,8 @@ const STAMP_1: Want =
     Want::Refused(WS, "1: a text edit can't change a stamp", STAMP_HINT);
 const STAMP_2: Want =
     Want::Refused(WS, "2: a text edit can't change a stamp", STAMP_HINT);
+const STOP_1: Want =
+    Want::Refused(WS, "1: a text edit can't change a claim", "use lsty stop");
 
 const APPEND: &[Case] = &[
     (
@@ -644,15 +646,7 @@ const REPLACE: &[Case] = &[
         "replace changing the owner refused",
         "Call started:2026-09-29T0800Z owner:agent1\n",
         "agent1",
-        &[(
-            "1",
-            Op::Replace("Ring owner:agent2"),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a claim",
-                "use lsty stop",
-            ),
-        )],
+        &[("1", Op::Replace("Ring owner:agent2"), STOP_1)],
     ),
 ];
 
@@ -793,6 +787,12 @@ const DEL: &[Case] = &[
             ("1", Op::Untag(&["started:"]), STAMP_1),
             ("2", Op::Untag(&["started:"]), STAMP_2),
         ],
+    ),
+    (
+        "an agent ending its own claim by a text edit is told to stop, stamp-like text or not",
+        "owner:a started:2026-09-29T0800Z 2026-01-01 Work\n",
+        "a",
+        &[("1", Op::Del("started:2026-09-29T0800Z"), STOP_1)],
     ),
     (
         "a priority with only white space left is empty",
@@ -1072,15 +1072,7 @@ const CLAIMS: &[Case] = &[
         "remove owner by tag refused",
         "Call started:2026-09-29T0800Z owner:agent2\n",
         "agent1",
-        &[(
-            "1",
-            Op::Untag(&["owner:agent2"]),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a claim",
-                "use lsty stop",
-            ),
-        )],
+        &[("1", Op::Untag(&["owner:agent2"]), STOP_1)],
     ),
     (
         "start and owner by tag",
