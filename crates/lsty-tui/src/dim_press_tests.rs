@@ -23,8 +23,8 @@ use crate::{
     deps::Deps,
     focus::Focus,
     fuzzing::{
-        ClauseKind, GATE, Gate, Is, KindName, KindName as K, Kinds, Lie, Pair,
-        SEEN, Sub, Told, clause_kinds, hints_property, unchecked,
+        ClauseKind, GATE, Gate, Is, KindName, KindName as K, Kinds, Lie, Over,
+        Pair, SEEN, Sub, Told, clause_kinds, hints_property, unchecked,
     },
     hints::dim,
     messages::Tone,
@@ -523,7 +523,7 @@ fn in_a_panel_no_key_that_works_is_dim() {
 
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
-const SEEDED: [(ClauseKind, &str); 39] = [
+const SEEDED: [(ClauseKind, &str); 43] = [
     ((K::Added, None), "write undo redo"),
     ((K::Back, None), "write redo"),
     ((K::Blocked, None), "refused"),
@@ -553,8 +553,11 @@ const SEEDED: [(ClauseKind, &str); 39] = [
     ((K::NextAdded, None), "write"),
     ((K::NoTask, None), "refused undo"),
     ((K::NowOn, None), "undo"),
-    // `some are done`, `all are done`, `already due today`, `no link`
-    ((K::Over, None), "refused"),
+    ((K::Over, Some(Sub::Over(Over::SomeDone))), "refused"),
+    ((K::Over, Some(Sub::Over(Over::SomeArchived))), "refused"),
+    ((K::Over, Some(Sub::Over(Over::AllDone))), "refused"),
+    ((K::Over, Some(Sub::Over(Over::DueToday))), "refused"),
+    ((K::Over, Some(Sub::Over(Over::NoLink))), "refused"),
     ((K::Renew, None), "refused"),
     ((K::Reopened, None), "write undo redo"),
     ((K::Series, None), "write"),
@@ -579,11 +582,7 @@ const NEVER: [(KindName, &str); 1] =
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
 /// it.
-const UNHELD: [(Lie, KindName); 53] = [
-    // A3 row 1
-    (Lie::AllDoneOverNone, K::Over),
-    (Lie::DueTodayOverNone, K::Over),
-    (Lie::NoLinkOverNone, K::Over),
+const UNHELD: [(Lie, KindName); 50] = [
     // A3 row 3
     (Lie::NotDatesAsNotValid, K::Unkept),
     // A3 row 4

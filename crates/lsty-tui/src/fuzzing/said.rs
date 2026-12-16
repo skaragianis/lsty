@@ -32,15 +32,31 @@ pub(crate) type ClauseKind = (KindName, Option<Sub>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Sub {
     Is(Is),
+    Over(Over),
+}
+
+#[cfg(test)]
+impl Sub {
+    /// The kind that carries it.
+    const fn kind(self) -> KindName {
+        match self {
+            Self::Is(_) => KindName::Is,
+            Self::Over(_) => KindName::Over,
+        }
+    }
 }
 
 /// Every [`Kind::sort`].
 #[cfg(test)]
 pub(crate) fn clause_kinds() -> impl Iterator<Item = ClauseKind> {
     use strum::IntoEnumIterator as _;
-    let is = Is::iter().map(|is| (KindName::Is, Some(Sub::Is(is))));
-    let other = KindName::iter().filter(|k| *k != KindName::Is);
-    other.map(|k| (k, None)).chain(is)
+    let subs = Is::iter().map(Sub::Is).chain(Over::iter().map(Sub::Over));
+    let subs: Vec<_> = subs.map(|s| (s.kind(), Some(s))).collect();
+    let bare: Vec<_> = KindName::iter()
+        .filter(|k| subs.iter().all(|s| s.0 != *k))
+        .map(|k| (k, None))
+        .collect();
+    bare.into_iter().chain(subs)
 }
 
 /// The kinds no seed makes that no pass checks ([`Kind::checked`]).
@@ -456,13 +472,8 @@ pub(super) enum Kind {
     /// `2 is already there`, `2 unchanged`, `nothing changed`, `: a text
     /// edit can't change a stamp`: the key left the files as they were.
     Unwritten,
-    /// A refusal of a key that says what the tasks it is over are: `some
-    /// are done — nothing changed` (one is done, of todo.txt), `some are
-    /// archived — nothing changed` (one is of done.txt), `all are done — x
-    /// reopens them` (each is done or of done.txt), `already due today or
-    /// done` (each is due today, done or of done.txt), `no link on this
-    /// task` (none links anywhere).
-    Over(Notice),
+    /// A refusal of a key that says what the tasks it is over are.
+    Over(Over),
     /// `the list changed — look again`, `the task is gone`: the files
     /// changed under the key.
     Stale,
@@ -533,6 +544,23 @@ pub(crate) enum Is {
     Done,
     /// `is archived`: of done.txt.
     Archived,
+}
+
+/// What a refusal says of the lines it is over, of which there is one or
+/// more, and which it left as they were.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(strum::EnumIter, PartialOrd, Ord))]
+pub(crate) enum Over {
+    /// `some are done — nothing changed`: one is done, of todo.txt.
+    SomeDone,
+    /// `some are archived — nothing changed`: one is of done.txt.
+    SomeArchived,
+    /// `all are done — x reopens them`: each is done or of done.txt.
+    AllDone,
+    /// `already due today or done`: each is due today, done or of done.txt.
+    DueToday,
+    /// `no link on this task`: none links anywhere.
+    NoLink,
 }
 
 /// The pass that holds a clause of a kind true of the files.
@@ -625,6 +653,7 @@ impl Kind {
     pub(super) fn sort(&self) -> ClauseKind {
         let sub = match self {
             Self::Is(is) => Some(Sub::Is(*is)),
+            Self::Over(over) => Some(Sub::Over(*over)),
             Self::Claim { .. }
             | Self::Yours
             | Self::Back(_)
@@ -646,7 +675,6 @@ impl Kind {
             | Self::Closed(_)
             | Self::Told
             | Self::Unwritten
-            | Self::Over(_)
             | Self::Stale
             | Self::Stack
             | Self::Unmade
@@ -1290,11 +1318,11 @@ const fn fixed_kind(fixed: Fixed) -> Kind {
 /// What the notice `notice` says.
 const fn notice_kind(notice: Notice) -> Kind {
     match notice {
-        Notice::SomeDone
-        | Notice::SomeArchived
-        | Notice::AllDone
-        | Notice::DueToday
-        | Notice::NoLink => Kind::Over(notice),
+        Notice::SomeDone => Kind::Over(Over::SomeDone),
+        Notice::SomeArchived => Kind::Over(Over::SomeArchived),
+        Notice::AllDone => Kind::Over(Over::AllDone),
+        Notice::DueToday => Kind::Over(Over::DueToday),
+        Notice::NoLink => Kind::Over(Over::NoLink),
         Notice::Refused | Notice::DepRefused | Notice::Gone => Kind::Stale,
         Notice::NoUndo | Notice::NoRedo | Notice::PutBack => Kind::Stack,
         Notice::NoLastVisual
