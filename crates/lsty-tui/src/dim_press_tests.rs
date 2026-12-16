@@ -522,11 +522,11 @@ fn in_a_panel_no_key_that_works_is_dim() {
 
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
-const SEEDED: [(ClauseKind, &str); 38] = [
+const SEEDED: [(ClauseKind, &str); 39] = [
     ((K::Added, None), "write undo redo"),
     ((K::Back, None), "write redo"),
     ((K::Blocked, None), "refused"),
-    // `a dependent of b changed since`: a paste over an outside rewrite
+    // `a dependent of b changed since`: a paste over one edited behind
     ((K::ChangedSince, None), "write"),
     // refused: `gt k:v` again on a task an agent claims
     ((K::Claim, None), "write undo redo"),
@@ -539,6 +539,8 @@ const SEEDED: [(ClauseKind, &str); 38] = [
     // a stop on a line of only claim words
     ((K::Emptied, None), "refused"),
     ((K::Finished, None), "write undo redo"),
+    // `a dependent of b is gone`: a paste over one taken out behind
+    ((K::Gone, None), "write"),
     ((K::Followed, None), "write"),
     ((K::InBoth, None), "write undo"),
     ((K::Is, Some(Sub::Is(Is::Done))), "refused"),
@@ -576,7 +578,7 @@ const NEVER: [(KindName, &str); 1] =
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
 /// it.
-const UNHELD: [(Lie, KindName); 52] = [
+const UNHELD: [(Lie, KindName); 53] = [
     // A3 row 1
     (Lie::AllDoneOverNone, K::Over),
     (Lie::DueTodayOverNone, K::Over),
@@ -593,8 +595,6 @@ const UNHELD: [(Lie, KindName); 52] = [
     (Lie::ClosedAsArchived, K::Closed),
     (Lie::ArchivedAsNoId, K::Closed),
     (Lie::NoIdAsIdFindsNone, K::Closed),
-    // A3 row 7
-    (Lie::UnrestoredAsDependentGone, K::Unrestored),
     // A3 row 8
     (Lie::UnblockedAsRelinked, K::Names),
     (Lie::RelinkedAsUnblocked, K::Names),
@@ -625,6 +625,8 @@ const UNHELD: [(Lie, KindName); 52] = [
     (Lie::RunAfter, K::Emptied),
     (Lie::RunAfter, K::Is),
     (Lie::HintWords, K::Unwritten),
+    // the reason after a refused second id
+    (Lie::HintWords, K::Echo),
     // A3, rows of their own: the id was, the holder, the command typed
     (Lie::IsNowIdWas, K::Echo),
     (Lie::StoppedHolder, K::Waits),
@@ -649,6 +651,8 @@ const UNHELD: [(Lie, KindName); 52] = [
     (Lie::NameRow, K::Finished),
     (Lie::NameRow, K::Followed),
     (Lie::NameRow, K::Is),
+    // a dependent said changed since, for another that did
+    (Lie::NameRow, K::Left),
 ];
 
 /// [`hints_property`] of the next seed.

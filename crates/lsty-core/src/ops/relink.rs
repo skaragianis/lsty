@@ -97,8 +97,8 @@ fn copies_of(moved: &[Moved<'_>]) -> HashMap<Vec<u8>, FoundId> {
 }
 
 impl Tx {
-    /// Puts the dependent of `relink` back as it was, each `dep:` on an id
-    /// copied made one on the copy: its number, or the warning why
+    /// Puts the dependent of `relink` back as it was, each `dep:` it lost on
+    /// an id copied made one on the copy: its number, or the warning why
     /// not. A copy's dependent that waits for the line's id again is left
     /// as it is, unsaid; a loop a link closes is written, and the paste
     /// says it with every loop it makes. A dependent several lines
@@ -119,14 +119,15 @@ impl Tx {
         let position = shared.position(&self.todo, index);
         let name = Self::named_at(at, position).map_err(|_| gone())?;
         let row = &self.todo.rows()[index];
-        let waits = || {
-            let orig = Line::parse_shared(&row.orig);
-            orig.tags().deps.contains(&&line.id[..])
+        // whether it waits for `id` already: that link no cut took
+        let waits = |id: &[u8]| {
+            Line::parse_shared(&row.orig).deps().any(|dep| dep == id)
         };
-        if line.copy.is_some() && waits() {
+        if line.copy.is_some() && waits(&line.id) {
             return Ok(None);
         }
-        let back = follow(&shared.copies, &Line::parse(&relink.before));
+        let copy = |id: &[u8]| shared.copies.get(id).filter(|_| !waits(id));
+        let back = follow(copy, &Line::parse(&relink.before));
         if back.as_ref().is_some_and(|b| *row.raw == *b.raw()) {
             return Ok(Some(name));
         }

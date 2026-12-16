@@ -46,9 +46,9 @@ fn rewrite(side: &mut Side, op: u8, arg: usize) -> Rewrite {
             (2, _) if matches => 5,
             (op, _) => op,
         };
-        let twin = edit(lines, op, at, (arg, matches));
+        edit(lines, op, at, (arg, matches));
         Rewrite {
-            moved: went([&before, lines], op, at, twin.as_ref()),
+            moved: went([&before, lines], op, at),
             held: held(&before, lines, op),
             tasks: tasks([&before, lines], op, at),
             before,
@@ -92,18 +92,14 @@ fn outside<T>(
 }
 
 /// Where each line of `before` went at the edit `op` at the line `at`, to
-/// the lines `after`: none when it changed, went or got a twin, or a twin
-/// of it went.
-fn went(
-    [before, after]: [&[String]; 2],
-    op: u8,
-    at: usize,
-    twin: Option<&String>,
-) -> Wents {
+/// the lines `after`: none when it changed or went, or when the edit left
+/// its text on more or fewer lines, so that it cannot be told from a twin.
+/// An edit 6 is read before the key, which so follows no line of it.
+fn went([before, after]: [&[String]; 2], op: u8, at: usize) -> Wents {
     let went = |i: usize| match (op, i.cmp(&at)) {
-        _ if twin == Some(&before[i]) => Vec::new(),
-        (6, _) if !same(before, after, i) => Vec::new(),
-        (0 | 1, Ordering::Equal) => Vec::new(),
+        _ if count(before, &before[i]) != count(after, &before[i]) => {
+            Vec::new()
+        }
         (1, Ordering::Greater) => vec![i - 1],
         (2, Ordering::Greater) | (3, _) => vec![i + 1],
         (5, _) if i >= at => vec![i + 1],
@@ -139,38 +135,22 @@ fn held(before: &[String], after: &[String], op: u8) -> Wents {
 }
 
 /// Makes the edit `op` at the line `at` of `lines`; `arg` picks a line
-/// that comes in, and `matches` text the search `A` matches. Tells the
-/// text that came in or went, if a line did.
+/// that comes in, and `matches` text the search `A` matches.
 fn edit(
     lines: &mut Vec<String>,
     op: u8,
     at: usize,
     (arg, matches): (usize, bool),
-) -> Option<String> {
+) {
     match op {
         // With bit 3, the text added is one the search `A` matches.
-        0 => {
-            lines[at].push_str(if matches { " +A" } else { " +r" });
-            None
-        }
-        6 => None,
-        1 => Some(lines.remove(at)),
-        2 => {
-            lines.insert(at, lines[at].clone());
-            Some(lines[at].clone())
-        }
-        3 => {
-            lines.insert(0, LINES[arg % LINES.len()].into());
-            Some(lines[0].clone())
-        }
-        4 => {
-            lines.push(lines[at].clone());
-            Some(lines[at].clone())
-        }
-        _ => {
-            lines.insert(at, LINES[arg % LINES.len()].into());
-            Some(lines[at].clone())
-        }
+        0 => lines[at].push_str(if matches { " +A" } else { " +r" }),
+        6 => {}
+        1 => drop(lines.remove(at)),
+        2 => lines.insert(at, lines[at].clone()),
+        3 => lines.insert(0, LINES[arg % LINES.len()].into()),
+        4 => lines.push(lines[at].clone()),
+        _ => lines.insert(at, LINES[arg % LINES.len()].into()),
     }
 }
 
@@ -283,20 +263,14 @@ fn put(line: &mut String, id: Option<&str>) {
     *line = words.join(" ");
 }
 
-/// Whether the line `i` of `before` stands in `after` as it was, its text
-/// on as many lines.
-fn same(before: &[String], after: &[String], i: usize) -> bool {
-    let count =
-        |lines: &[String]| lines.iter().filter(|l| **l == before[i]).count();
-    after.get(i) == Some(&before[i]) && count(before) == count(after)
+/// How many of `lines` hold `text`.
+fn count(lines: &[String], text: &String) -> usize {
+    lines.iter().filter(|l| *l == text).count()
 }
 
 /// What became of each task of the file `before` in `after`, as the edit
 /// `op` at the line `at` made it.
 fn tasks([before, after]: [&[String]; 2], op: u8, at: usize) -> Vec<Task> {
-    let count = |lines: &[String], text: &String| {
-        lines.iter().filter(|l| *l == text).count()
-    };
     let task = |i: usize| {
         let now = count(after, &before[i]);
         match (op, i.cmp(&at)) {

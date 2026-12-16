@@ -140,6 +140,7 @@ pub(crate) enum Lie {
     UnrestoredId,
     UnrestoredAsDependentGone,
     DependentChangedId,
+    DependentChangedAsGone,
     DependentGoneAsChanged,
     DependentGoneId,
     TasksCount,
@@ -788,6 +789,7 @@ fn some(notice: Notice, press: &Press<'_>) -> Option<(Lie, Notice)> {
 
 /// The lie of the clause `c` said as another form, with its fields, that the
 /// product's own branch for it excludes.
+#[expect(clippy::too_many_lines, reason = "one arm per kind of clause")]
 fn siblings(c: &C) -> Option<(Lie, C)> {
     let screen = |lie, s| Some((lie, C::Screen(s)));
     match c {
@@ -813,6 +815,9 @@ fn siblings(c: &C) -> Option<(Lie, C)> {
             Lie::DependentGoneAsChanged,
             C::DependentChanged(id.clone()),
         )),
+        C::DependentChanged(id) => {
+            Some((Lie::DependentChangedAsGone, C::DependentGone(id.clone())))
+        }
         // changed when a line is not as read, else moved (`prompt.rs`
         // `counted`)
         C::Count(Count::Tasks(n, Tasks::Moved)) => Some((
@@ -841,7 +846,6 @@ fn siblings(c: &C) -> Option<(Lie, C)> {
         | C::IdInBoth(..)
         | C::IdOnLinesOf(..)
         | C::IdLeftIn(..)
-        | C::DependentChanged(_)
         | C::Count(..)
         | C::NothingReady(_)
         | C::Said(_)

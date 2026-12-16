@@ -359,11 +359,11 @@ impl Model {
         let moves = Moves::new(
             &old,
             &self.snap,
-            wrote.map(|w| w.record),
+            wrote.map(|w| (w.record, w.step)),
             place.as_slice(),
         );
         self.note_reading(&old, clock, wrote.is_some());
-        self.remap_places(&moves, wrote.map(|w| w.undone));
+        self.remap_places(&moves);
         self.land_prompt(&moves);
         self.remap_drafts(&moves);
         if let Some(w) = wrote {
@@ -570,7 +570,7 @@ impl Model {
     /// cursor's task by [`Self::removal_landing`].
     fn landing(&self, w: &AfterWrite<'_>) -> Option<Place> {
         let acts = Acts::of(w.wrote.record);
-        if w.wrote.undone {
+        if w.wrote.step.rewound() {
             self.undo_landing(w, &acts)
         } else {
             self.removal_landing(w, &acts)
@@ -655,7 +655,7 @@ impl AfterWrite<'_> {
         let left = |r: &Row| {
             remap.track(r.place()).is_some() && !acted.contains(&r.place())
         };
-        let up = wrote.undone || wrote.record.action == "del";
+        let up = wrote.step.rewound() || wrote.record.action == "del";
         let stay = wrote.touched.iter().find(|t| !up && t.was == self.cursor);
         let at =
             nearest(self.old, from, up, left).map(|r| remap.place(r.place()));

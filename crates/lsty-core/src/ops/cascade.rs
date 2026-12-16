@@ -283,7 +283,7 @@ impl Tx {
         if touched.is_empty() {
             return None;
         }
-        let mut next = follow(&self.renamed, &line)?;
+        let mut next = follow(|id| self.renamed.get(id), &line)?;
         if at.source == Source::Todo {
             let cut = anchored(&next.parts(), today, |l| l.cut(is_lost));
             // A done line with no completion date keeps a `dep:` that holds
@@ -302,24 +302,24 @@ impl Tx {
     }
 }
 
-/// `line` with each `dep:` of an id `renamed` takes made one on the new id,
+/// `line` with each `dep:` of an id `renamed` gives a new one made one on it,
 /// or dropped where the line names that id already, as `lsty dep` adds no
 /// `dep:` a line has (`with_dep`). One that holds the text off a stamp
 /// can't be dropped: it points at the new id too.
-pub(super) fn follow(
-    renamed: &HashMap<Vec<u8>, FoundId>,
+pub(super) fn follow<'a>(
+    renamed: impl Fn(&[u8]) -> Option<&'a FoundId>,
     line: &Line,
 ) -> Option<Line> {
     let tokens = line.tokens().enumerate();
     let deps: Vec<_> = tokens.filter(|(_, t)| t.is_tag(b"dep")).collect();
     let mut next = line.clone();
     for (k, (i, tok)) in deps.iter().enumerate().rev() {
-        let Some(now) = renamed.get(tok.value) else {
+        let Some(now) = renamed(tok.value) else {
             continue;
         };
         let named = deps.iter().any(|(_, t)| t.value == now.bytes());
         let before = deps.get(..k).unwrap_or_default();
-        let to = |(_, t): &(_, TokenView<'_>)| renamed.get(t.value);
+        let to = |(_, t): &(_, TokenView<'_>)| renamed(t.value);
         let twice = named || before.iter().any(|d| to(d) == Some(now));
         next = if twice && let Ok(dropped) = next.remove_token(*i) {
             dropped

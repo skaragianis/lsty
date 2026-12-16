@@ -3,7 +3,11 @@
 
 use std::cmp::Ordering;
 
-use lsty_core::{clip::Pasteboard, keys::Action, todotxt::Line};
+use lsty_core::{
+    clip::Pasteboard,
+    keys::Action,
+    todotxt::{Line, is_gap},
+};
 
 use super::{
     Files, Press, Side, Spot, but_deps,
@@ -20,14 +24,34 @@ use crate::{history::Way, test_util::Board};
 pub(super) const RETYPE: u8 = 0xE0;
 
 /// The dependents the lines of the clipboard hold, as the list keeps them:
-/// how many times the clipboard was written, and the lines that hold some.
+/// how many times the clipboard was written, and the lines that hold some;
+/// and what each paste that stands gave a line, whatever the clipboard is.
 #[derive(Clone, Default)]
 pub(super) struct Clip {
     copies: usize,
     pub(super) links: Vec<Links>,
+    gave: Vec<Gave>,
+    /// The undo and redo stacks after the last key.
+    stacks: [usize; 2],
+}
+
+/// Dependents a paste gave the line it put in with the id `id`: the paste
+/// and the cut it took them from, each by the depth of the undo stack it
+/// left, and the ids they were to wait for before.
+#[derive(Clone)]
+struct Gave {
+    id: Vec<u8>,
+    paste: usize,
+    cut: usize,
+    was: Vec<Vec<u8>>,
 }
 
 impl Clip {
+    /// The lines whose dependents a paste is given: not taken.
+    pub(super) fn usable(&self) -> impl Iterator<Item = &Links> {
+        self.links.iter().filter(|l| !l.taken())
+    }
+
     /// Follows the dependents over a write behind the list, to `read`
     /// ([`Links::behind`]).
     pub(super) fn behind(&mut self, read: &Files) {
@@ -36,32 +60,44 @@ impl Clip {
         }
     }
 
-    /// The lines of the clipboard whose id is `id`: the one whose
-    /// dependent a message says was not restored.
+    /// The lines of the clipboard a paste is given whose id is `id`: the
+    /// one whose dependent a message says was not restored.
     pub(super) fn of(&self, id: Option<&str>) -> impl Iterator<Item = &Links> {
         let id = id.map(str::as_bytes);
-        self.links
-            .iter()
-            .filter(move |l| Some(l.id.as_slice()) == id)
+        self.usable().filter(move |l| Some(l.id.as_slice()) == id)
     }
 }
 
 /// A line of the clipboard, its id, each dependent the write that unlinked
 /// it left, since; the lengths of the undo and redo stacks and the files
-/// the last key left; and the depth of the undo stack that write left,
-/// below which no step holds where a dependent stood.
+/// the last key left; and the steps that took the dependents, each by the
+/// depth of the undo stack it left ([`Links::taken`]).
 #[derive(Clone)]
 pub(super) struct Links {
     line: Vec<u8>,
     id: Vec<u8>,
+    /// The other ids the dependents have waited for: as the links of an
+    /// earlier line, of which this one is the copy a paste, since undone,
+    /// put in, and of the copies the pastes of this one put in.
+    was: Vec<Vec<u8>>,
     pub(super) since: Vec<Since>,
     stacks: [usize; 2],
     seen: Files,
-    made: usize,
+    /// The cut: of what the undo of a paste unlinked, the one that paste
+    /// took them from.
+    made: Option<usize>,
+    /// The last paste given them.
+    pasted: Option<usize>,
+    /// The lowest depth a step holds where a dependent stood at.
+    floor: usize,
 }
 
 /// Where each line of a todo file is after a write, if it is anywhere.
 pub(super) type Moved = [Option<usize>];
+
+/// The undo and redo stacks after a key, and whether it was an undo or a
+/// redo.
+type Stacks = ([usize; 2], Option<Way>);
 
 /// A dependent's row of the todo file, none once gone, and its line.
 type Stood = (Option<usize>, Vec<u8>);
@@ -69,19 +105,69 @@ type Stood = (Option<usize>, Vec<u8>);
 /// A dependent since the write that unlinked it: its line as that write
 /// left it; its row of the todo file (none once gone) and its line at each
 /// depth of the undo stack, as the list's own keys moved and changed it,
-/// which an undo or a redo gives back; and whether a write behind the list
-/// moved it, which the list never writes on again.
+/// which an undo or a redo gives back; what writes behind the list did to
+/// it while it stood on a task line, and while a key of the list had its
+/// line out, blank, which the undo or redo that gives it back forgets; and
+/// the text and rank among the lines with that text of the line that key
+/// took out.
 #[derive(Clone)]
 pub(super) struct Since {
     pub(super) left: Vec<u8>,
     at: Vec<Stood>,
+    kept: Flags,
+    out: Flags,
+    /// The steps that may have brought its line, out, back elsewhere, each
+    /// by the depth it left ([`Turned::through`]), 0 once it never turns
+    /// again.
+    brought: Vec<usize>,
+    rank: usize,
+    text: Vec<u8>,
+    /// The key after the cut that gave it its `dep:` back, by the depth it
+    /// left.
+    back: Option<usize>,
+}
+
+/// What writes behind the list did to a dependent: whether one moved or
+/// changed it, which the list never writes on again; whether one surely
+/// took it out ([`took_only`]); and whether one may not have kept it: a
+/// task off its row, its text on another number of lines, or the lines the
+/// write kept, blank ones too, in another order; a blank row, a write that
+/// did more than take lines out.
+#[derive(Clone, Copy, Default)]
+struct Flags {
     lost: bool,
+    gone: bool,
+    unsure: bool,
 }
 
 impl Links {
+    /// Whether no paste is given the dependents: the cut does not stand,
+    /// or a paste that took them does.
+    fn taken(&self) -> bool {
+        !self.on(self.made)
+            || self.on(self.pasted)
+            || self.since.iter().all(|s| self.on(s.back))
+    }
+
+    /// Whether the step that left the undo stack `step` deep stands.
+    fn on(&self, step: Option<usize>) -> bool {
+        step.is_some_and(|d| self.stacks[0] >= d)
+    }
+
+    /// The dependents a paste is given, when it is given any: those no key
+    /// gave the `dep:` back since the cut.
+    pub(super) fn free(&self) -> impl Iterator<Item = &Since> {
+        self.since.iter().filter(|s| !self.on(s.back))
+    }
+
     /// The line of `files` the dependent `s` stands on, if any.
     fn line_in<'f>(&self, s: &Since, files: &'f Files) -> Option<&'f [u8]> {
         s.at(self.stacks[0]).0.and_then(|r| line_at(files, (0, r)))
+    }
+
+    /// Whether the dependent `s` stands on a task line of `files`.
+    fn stands(&self, s: &Since, files: &Files) -> bool {
+        self.line_in(s, files).is_some_and(|t| !blank(t))
     }
 
     /// Whether the line `at`, of the files the list last read, is a
@@ -90,22 +176,42 @@ impl Links {
     pub(super) fn changed_since(&self, at: Spot) -> bool {
         self.since.iter().any(|s| {
             let (row, line) = s.at(self.stacks[0]);
-            row.map(|r| (0, r)) == Some(at) && (*line != s.left || s.lost)
+            let lost = s.did(|f| f.lost);
+            row.map(|r| (0, r)) == Some(at) && (*line != s.left || lost)
         })
     }
 
     /// Follows the dependents over a write behind the list, from the files
-    /// the last key left to `read`: one that puts a dependent's line on
-    /// another number of lines moves it, which the list never writes on
-    /// again, and its row at each depth as a line diff pairs them; one that
-    /// kept the number of lines changed those it changed in place.
+    /// the last key left to `read`: its row at each depth as a line diff
+    /// pairs them, or in place when the write kept the number of lines;
+    /// and what the write did to each ([`Flags::behind`]).
     fn behind(&mut self, read: &Files) {
+        if self.seen == *read {
+            return;
+        }
+        let todo: [&[u8]; 2] = [&self.seen[0], &read[0]];
+        // a task line that came, or one that moved past another
+        let came = (0..2).any(|f| came(&self.seen[f], &read[f]))
+            || !in_order(todo, |l| !blank(l));
+        let took = (0..2).all(|f| took_only(&self.seen[f], &read[f]));
+        let ordered = in_order(todo, |_| true);
         let moved = rows_kept((&self.seen[0], &read[0]));
         let depth = self.stacks[0];
         for since in &mut self.since {
-            let like = |f: &Files| twins(&f[0], |t| t == since.line(depth));
-            since.lost |= like(&self.seen) != like(read);
+            let t = since.line(depth).to_vec();
+            let task = !blank(&t);
             since.moved(&moved, (&self.seen, read), depth);
+            let counts = [&self.seen, read].map(|f| twins(&f[0], |l| l == t));
+            let row = since.at(depth).0;
+            let off =
+                row.is_some_and(|r| line_at(read, (0, r)) != Some(&t[..]));
+            let (kept, flags) = if task {
+                (ordered && counts[0] == counts[1] && !off, &mut since.kept)
+            } else {
+                (took, &mut since.out)
+            };
+            flags.unsure |= !kept;
+            flags.behind(task, (counts, off), [took, came]);
         }
         self.seen.clone_from(read);
     }
@@ -118,67 +224,291 @@ impl Links {
     /// refused as its lines changed popped its step and wrote nothing, the
     /// stacks shorter by it (one refused for an id left them as they were):
     /// the dependent's line after the step goes, that of an undo at the
-    /// depth now, that of a redo one deeper.
+    /// depth now, that of a redo one deeper. A key that takes a dependent's
+    /// line out starts what it keeps while out, and one that gives it back
+    /// forgets that.
     pub(super) fn follow(
         &mut self,
         moved: &Moved,
         (read, wrote): (&Files, &Files),
-        (stacks, way): ([usize; 2], Option<Way>),
+        (stacks, way): Stacks,
     ) {
         self.behind(read);
-        let refused =
-            way.is_some() && stacks[0] + stacks[1] < self.stacks.iter().sum();
+        let step = Turned::of(way, self.stacks, stacks);
+        let refused = matches!(step, Turned::Dropped(_));
         let gone = stacks[0] + usize::from(way == Some(Way::Redo));
-        let step = [self.stacks[0], stacks[0]];
-        let keyed = way.is_none() || !refused && stacks[0] < self.made;
+        let below = stacks[0] < self.floor;
+        let keyed = way.is_none() || !refused && below;
+        let depths = [self.stacks[0], stacks[0]];
         for since in &mut self.since {
+            let was = since.at(depths[0]).clone();
             if keyed {
-                since.grow(moved, (read, wrote), step);
+                since.grow(moved, (read, wrote), depths);
             } else if !refused {
-                since.stepped(moved, wrote, step);
+                since.stepped(moved, (read, wrote), depths);
             } else if gone < since.at.len() {
                 since.at.remove(gone);
             }
+            since.turned(&was, (read, wrote), (moved, step, depths));
+            since.back = step.through(since.back, stacks[0]);
         }
+        self.made = step.through(self.made, stacks[0]);
+        self.pasted = step.through(self.pasted, stacks[0]);
+        self.floor = self.floor.min(stacks[0]);
         self.stacks = stacks;
         self.seen.clone_from(wrote);
+        self.relinked((way, refused), moved, (read, wrote));
+    }
+
+    /// Follows what the key (an undo or a redo by `way`, that the list
+    /// `refused` or not) did to the `dep:` of the dependents, the lines and
+    /// steps followed.
+    fn relinked(
+        &mut self,
+        (way, refused): (Option<Way>, bool),
+        moved: &Moved,
+        files: (&Files, &Files),
+    ) {
+        let now = self.stacks[0];
+        let turned = match way {
+            Some(Way::Undo) => self.pasted == Some(now + 1),
+            Some(Way::Redo) => self.made == Some(now),
+            None => false,
+        };
+        if turned && !refused {
+            self.unlinked_again(moved, files);
+        }
+        if way != Some(Way::Undo) && !self.taken() {
+            self.given_back(moved, files);
+        }
+    }
+
+    /// Follows the dependents over the undo of the paste that took them or
+    /// the redo of the cut, which wrote `wrote` over `read`: it names their
+    /// lines anew, whatever writes behind the list did before. Each line it
+    /// took a `dep:` of theirs off is one dependent's: that of the one that
+    /// stands there, or else of the first with its text, one surely gone
+    /// last.
+    fn unlinked_again(&mut self, moved: &Moved, files: (&Files, &Files)) {
+        let [r, w] = [files.0, files.1].map(|f| lines(&f[0]));
+        let now = self.stacks[0];
+        let ours = |d: &Vec<u8>| *d == self.id || self.was.contains(d);
+        let off = |q: usize, to: usize| {
+            let left = deps(w[to]);
+            deps(r[q]).iter().any(|d| ours(d) && !left.contains(d))
+        };
+        let mut free: Vec<usize> = (0..r.len())
+            .filter_map(|q| at(moved, q).filter(|to| off(q, *to)))
+            .collect();
+        let stood = |s: &Since| {
+            let row = s.at(now).0.filter(|_| *s.line(now) == *s.left);
+            row.filter(|_| !s.did(|f| f.lost || f.gone))
+        };
+        let mut order: Vec<_> = self.since.iter_mut().collect();
+        order.sort_by_key(|s| (stood(s).is_none(), s.did(|f| f.gone)));
+        for since in order {
+            let row = stood(since);
+            let its = |to: &usize| {
+                w[*to] == since.left && row.is_none_or(|r| r == *to)
+            };
+            if let Some(n) = free.iter().position(its) {
+                let to = free.remove(n);
+                let last = since.at.len() - 1;
+                since.at[now.min(last)] = (Some(to), since.left.clone());
+                (since.kept, since.out) = Default::default();
+                since.brought.clear();
+            }
+        }
+    }
+
+    /// Notes the dependents a key that wrote `wrote` over `read` gave the
+    /// `dep:` back that the cut took off.
+    fn given_back(&mut self, moved: &Moved, (read, wrote): (&Files, &Files)) {
+        let now = self.stacks[0];
+        let [r, w] = [read, wrote].map(|f| lines(&f[0]));
+        let ours = |d: &Vec<u8>| *d == self.id || self.was.contains(d);
+        let came = |to: usize| {
+            let from = (0..r.len()).find(|q| at(moved, *q) == Some(to))?;
+            let had = deps(r[from]);
+            let has = deps(w.get(to)?);
+            Some(has.iter().any(|d| ours(d) && !had.contains(d)))
+        };
+        let free = |s: &&mut Since| {
+            s.back.is_none_or(|d| now < d) && !s.did(|f| f.unsure)
+        };
+        for since in self.since.iter_mut().filter(free) {
+            if since.at(now).0.and_then(came) == Some(true) {
+                since.back = Some(now);
+            }
+        }
+    }
+}
+
+/// What a key did to the steps of the undo stack, each read by the depth
+/// it left, which it stands at and above ([`Turned::through`]).
+#[derive(Clone, Copy)]
+enum Turned {
+    /// It undid or redid one, or none.
+    Kept,
+    /// It put a step on the stack this deep, so that none of those it was
+    /// as deep or deeper before stands again.
+    Pushed(usize),
+    /// The list refused an undo or a redo of the step that leaves the
+    /// stack as deep as now, and dropped it: one it refused to undo stands
+    /// for good, one it refused to redo never again; each above it is a
+    /// step lower.
+    Dropped(Option<Way>),
+}
+
+impl Turned {
+    /// What an undo or a redo (`way`), or a key, did to the undo and redo
+    /// stacks, `was` long and then `now`: one the list refused leaves them a
+    /// step shorter together.
+    fn of(way: Option<Way>, was: [usize; 2], now: [usize; 2]) -> Self {
+        match way {
+            Some(_) if now[0] + now[1] < was[0] + was[1] => Self::Dropped(way),
+            None if now[0] > was[0] => Self::Pushed(was[0]),
+            _ => Self::Kept,
+        }
+    }
+
+    /// The depth the step that left the undo stack `step` deep is read by
+    /// after it, the stack then `now` deep: 0 once it stands for good, none
+    /// once it never stands again.
+    fn through(self, step: Option<usize>, now: usize) -> Option<usize> {
+        let d = step?;
+        match self {
+            Self::Pushed(at) if d > at => None,
+            Self::Dropped(way) if d > 0 => match (d - 1).cmp(&now) {
+                Ordering::Less => Some(d),
+                Ordering::Equal => (way == Some(Way::Undo)).then_some(0),
+                Ordering::Greater => Some(d - 1),
+            },
+            Self::Kept | Self::Pushed(_) | Self::Dropped(_) => Some(d),
+        }
+    }
+}
+
+impl Flags {
+    /// Reads a write behind the list over its line, a `task` or blank, that
+    /// was on `was` lines of the todo file and is on `now`, its row holding
+    /// it no more when `off`; the write `took` only lines out
+    /// ([`took_only`]), or a task line `came` or moved past another. A task
+    /// text that went is gone when the write only took lines out, and lost
+    /// when a task line came; one gone is lost at a write where one came,
+    /// and no longer surely gone at one that did more than take lines out;
+    /// any other on another number of lines, or off its row, is lost. A
+    /// blank line, the list's own delete, of which the list keeps no row,
+    /// is lost at a write that did more than take lines out.
+    fn behind(
+        &mut self,
+        task: bool,
+        ([was, now], off): ([usize; 2], bool),
+        [took, came]: [bool; 2],
+    ) {
+        // on some line before, on none now
+        let went = task && !self.lost && now < was.min(1);
+        let moved = if task { was != now || off } else { !took };
+        if self.gone || went {
+            self.gone = took;
+            self.lost = came;
+        } else if moved {
+            self.lost = true;
+        }
     }
 }
 
 impl Since {
+    /// Forgets what writes behind the list did while its line was out, once
+    /// a key that read `read` and wrote `wrote` (the undo stack then `now`
+    /// deep, its lines where `moved` put them) took its line `was` out or
+    /// gave it back, and takes its text and rank there. A key other than an
+    /// undo that leaves it out and puts its text on more lines may have
+    /// brought it back elsewhere: it is then unsure, and not surely gone,
+    /// until an undo or a redo turns the step of each such key again
+    /// (`step`: what this key did to the stack).
+    fn turned(
+        &mut self,
+        was: &Stood,
+        (read, wrote): (&Files, &Files),
+        (moved, step, [from, now]): (&Moved, Turned, [usize; 2]),
+    ) {
+        let out = blank(self.line(now));
+        if blank(&was.1) != out {
+            self.out = Flags::default();
+            self.brought.clear();
+            // read only once its line is out
+            self.rank = rank(was, (read, wrote), moved);
+            self.text.clone_from(&was.1);
+        } else if out {
+            let [r, w] =
+                [read, wrote].map(|f| twins(&f[0], |l| l == self.text));
+            let by = |d| step.through(Some(d), now).unwrap_or(0);
+            self.brought.iter_mut().for_each(|d| *d = by(*d));
+            let turned = if from == now { 0 } else { from.max(now) };
+            let known = self.brought.iter().position(|d| *d == turned);
+            // what an undo gives back stood while the line was out, or is
+            // the line itself, which `stepped` follows
+            if let Some(at) = known.filter(|_| turned > 0) {
+                self.brought.remove(at);
+            } else if w > r && now >= from {
+                self.brought.push(turned);
+            }
+        }
+    }
+
+    /// Whether a write behind the list did `what` to it, while it stood on
+    /// a task line or while its line is out, or a key that may have brought
+    /// it back did.
+    fn did(&self, what: impl Fn(&Flags) -> bool) -> bool {
+        let brought = Flags {
+            lost: !self.brought.is_empty(),
+            gone: false,
+            unsure: !self.brought.is_empty(),
+        };
+        what(&self.kept) || what(&self.out) || what(&brought)
+    }
+
     /// Its row and line with the undo stack `depth` deep.
     fn at(&self, depth: usize) -> &Stood {
         &self.at[depth.min(self.at.len() - 1)]
     }
 
     /// Puts its row at each depth where `moved` says, and gives it, with
-    /// the undo stack `depth` deep, the line a write of the second of
-    /// `files` over the first changed there.
+    /// the undo stack `depth` deep, the line a write behind the list of the
+    /// second of `files` over the first changed there; a line out keeps no
+    /// words the write gave its row.
     fn moved(&mut self, moved: &Moved, files: (&Files, &Files), depth: usize) {
         let now = rewritten(moved, files, self.at(depth).0);
         for (row, _) in &mut self.at {
             *row = row.and_then(|r| at(moved, r));
         }
         let last = self.at.len() - 1;
-        if let Some(now) = now {
-            self.at[depth.min(last)].1 = now;
+        let line = &mut self.at[depth.min(last)].1;
+        if let Some(now) = now.filter(|_| !blank(line)) {
+            *line = now;
         }
     }
 
-    /// Follows the dependent over an undo or a redo that wrote `wrote`, the
-    /// undo stack `was` deep and then `now`: it keeps its line at that
-    /// depth. Where its row there no longer holds it, the row is where
-    /// `moved` puts the one it stood on.
+    /// Follows the dependent over an undo or a redo that wrote `wrote` over
+    /// `read`, the undo stack `was` deep and then `now`: it keeps its line
+    /// at that depth. One that gives back its line, out, puts it on the
+    /// line with its text the step wrote of its `rank` ([`back`]). Where
+    /// its row there no longer holds it, the row is where `moved` puts the
+    /// one it stood on.
     fn stepped(
         &mut self,
         moved: &Moved,
-        wrote: &Files,
+        (read, wrote): (&Files, &Files),
         [was, now]: [usize; 2],
     ) {
+        let out = blank(self.line(was));
         let to = self.at(was).0.and_then(|r| at(moved, r));
-        let last = self.at.len() - 1;
+        let (last, rank) = (self.at.len() - 1, self.rank);
         let (row, line) = &mut self.at[now.min(last)];
-        if row.and_then(|r| line_at(wrote, (0, r))) != Some(&line[..]) {
+        if out && !blank(line) {
+            *row = back(line, rank, (read, wrote), moved);
+        } else if row.and_then(|r| line_at(wrote, (0, r))) != Some(&line[..]) {
             *row = to;
         }
     }
@@ -212,9 +542,111 @@ impl Since {
     }
 }
 
-/// Whether a dependent's line is blank: a delete left nothing of it.
+/// The rank of the dependent `stood` among the lines with its text that a
+/// key took out, as it read them in `read`: blanked or taken out of what it
+/// wrote (`wrote`, its lines where `moved` puts them).
+fn rank(
+    (row, line): &Stood,
+    (read, wrote): (&Files, &Files),
+    moved: &Moved,
+) -> usize {
+    let [r, w] = [read, wrote].map(|f| lines(&f[0]));
+    let out = |q: usize| {
+        at(moved, q)
+            .and_then(|to| w.get(to))
+            .is_none_or(|l| blank(l))
+    };
+    (0..row.unwrap_or(0))
+        .filter(|&q| r.get(q) == Some(&&line[..]) && out(q))
+        .count()
+}
+
+/// The row an undo or a redo that wrote `wrote` over `read` gives back the
+/// line `line` of a dependent of the rank `rank` on: of the lines with its
+/// text that it wrote, those it filled from blank, which `moved` puts no
+/// task line of `read` on (one it changed back to that text is not), the
+/// `rank`-th.
+fn back(
+    line: &[u8],
+    rank: usize,
+    (read, wrote): (&Files, &Files),
+    moved: &Moved,
+) -> Option<usize> {
+    let [r, w] = [read, wrote].map(|f| lines(&f[0]));
+    let kept = |to: usize| {
+        (0..r.len()).any(|q| !blank(r[q]) && at(moved, q) == Some(to))
+    };
+    (0..w.len())
+        .filter(|&to| w[to] == line && !kept(to))
+        .nth(rank)
+}
+
+/// Whether a line is blank, no task: it holds only spaces and tabs.
 fn blank(line: &[u8]) -> bool {
-    line.trim_ascii().is_empty()
+    line.iter().copied().all(is_gap)
+}
+
+/// Whether a write from the file `from` to `to` only took lines out: no
+/// task line came or moved and no twin of one that went stands, so that a
+/// line without a place is surely gone. Either `to` is `from` less some
+/// lines, each text kept on as many lines; or it holds, in order, every
+/// line of `from` whose text it holds, and blank lines.
+pub(super) fn took_only(from: &[u8], to: &[u8]) -> bool {
+    let [from, to] = [from, to].map(lines);
+    let twins = to
+        .iter()
+        .all(|l| blank(l) || count(&from, l) == count(&to, l));
+    let kept: Vec<_> =
+        (from.iter().copied()).filter(|l| to.contains(l)).collect();
+    (twins && within(&to, &from, |_| true)) || within(&kept, &to, blank)
+}
+
+/// Whether a write from the file `from` to `to` kept in their order the
+/// texts both hold that `of` takes, each where it first stands: a twin
+/// that comes or goes moves none.
+fn in_order([from, to]: [&[u8]; 2], of: impl Fn(&[u8]) -> bool) -> bool {
+    fn firsts<'a>(
+        file: &[&'a [u8]],
+        other: &[&[u8]],
+        of: &impl Fn(&[u8]) -> bool,
+    ) -> Vec<&'a [u8]> {
+        let mut kept: Vec<&[u8]> = Vec::new();
+        for l in file.iter().filter(|l| of(l) && other.contains(l)) {
+            if !kept.contains(l) {
+                kept.push(l);
+            }
+        }
+        kept
+    }
+    let [from, to] = [from, to].map(lines);
+    firsts(&from, &to, &of) == firsts(&to, &from, &of)
+}
+
+/// Whether a write from the file `from` to `to` put a task line on more
+/// lines than it was.
+fn came(from: &[u8], to: &[u8]) -> bool {
+    let [from, to] = [from, to].map(lines);
+    to.iter()
+        .any(|l| !blank(l) && count(&to, l) > count(&from, l))
+}
+
+/// How many of `lines` are `line`.
+fn count(lines: &[&[u8]], line: &[u8]) -> usize {
+    lines.iter().filter(|l| **l == line).count()
+}
+
+/// Whether `whole` holds the lines of `part` in order, each other line one
+/// `other` allows.
+fn within(
+    part: &[&[u8]],
+    whole: &[&[u8]],
+    other: impl Fn(&[u8]) -> bool,
+) -> bool {
+    let mut part = part.iter().peekable();
+    let all = whole
+        .iter()
+        .all(|l| part.next_if(|p| *p == l).is_some() || other(l));
+    all && part.next().is_none()
 }
 
 /// The row `moved` puts the row `r` on, if any.
@@ -235,18 +667,6 @@ fn rewritten(
     now.filter(|_| now != was).map(<[u8]>::to_vec)
 }
 
-/// The lines of todo.txt in `a` that `b` does not have as often.
-fn lines_not_in(a: &Files, b: &Files) -> Vec<Vec<u8>> {
-    let mut rest: Vec<&[u8]> = b[0].split(|b| *b == b'\n').collect();
-    let mut out = Vec::new();
-    for l in a[0].split(|b| *b == b'\n') {
-        if !take(&mut rest, l) {
-            out.push(l.to_vec());
-        }
-    }
-    out
-}
-
 /// Takes `line` out of `rest`, when it is there.
 fn take(rest: &mut Vec<&[u8]>, line: &[u8]) -> bool {
     let at = rest.iter().position(|l| *l == line);
@@ -263,83 +683,172 @@ fn linked(a: &Files, b: &Files, line: &[u8], id: &[u8]) -> Option<Ordering> {
     (way == deps(b).cmp(&deps(a))).then_some(way)
 }
 
+/// A dependent a write unlinked: its row after, and its line as it was and
+/// as left.
+type Unlinked = (usize, [Vec<u8>; 2]);
+
 /// The dependents of `id` a write from `before` to `wrote` unlinked: each
 /// line that lost its `dep:` on `id` and nothing but `dep:` tags on the row
-/// `moved` puts its row on, that row and the line as left.
+/// `moved` puts its row on.
 fn unlinked(
     moved: &Moved,
     (before, wrote): (&Files, &Files),
     id: &[u8],
-) -> Vec<(usize, Vec<u8>)> {
+) -> Vec<Unlinked> {
     let [b, w] = [before, wrote].map(|f| lines(&f[0]));
     let waits = |l: &[u8]| Line::parse(l).tags().deps.contains(&id);
-    let left = |(r, was): (usize, &&[u8])| {
+    let pair = |(r, was): (usize, &&[u8])| {
         let row = at(moved, r)?;
         let now = w[row];
         let ours = waits(was) && !waits(now) && but_deps(was) == but_deps(now);
-        ours.then(|| (row, now.to_vec()))
+        ours.then(|| (row, [was.to_vec(), now.to_vec()]))
     };
-    b.iter().enumerate().filter_map(left).collect()
-}
-
-/// The lines a write from `a` to `b` changed in their `dep:` tags alone,
-/// each as it was and as left.
-fn relinked(a: &Files, b: &Files) -> Vec<[Vec<u8>; 2]> {
-    let mut left = lines_not_in(b, a);
-    let mut pairs = Vec::new();
-    for was in lines_not_in(a, b) {
-        let at = left.iter().position(|l| but_deps(l) == but_deps(&was));
-        pairs.extend(at.map(|at| [was.clone(), left.swap_remove(at)]));
-    }
-    pairs
+    b.iter().enumerate().filter_map(pair).collect()
 }
 
 /// The dependents the lines of the clipboard (`board`, written `copies`
 /// times) hold after a key that wrote `wrote` over `before`, as the list
-/// keeps them. A new clipboard, or a paste that wrote (`pasted`), holds
-/// none. A write that puts a line of it back with a `dep:` on its id lets
-/// go of that line's; one that takes a line out with a `dep:` on its id
-/// gives the dependents it unlinked to that line, when it holds none,
-/// the undo and redo stacks then `stacks` long, the lines where `moved`
-/// put them.
+/// keeps them. A new clipboard holds none. A paste that wrote (`pasted`)
+/// takes those it was given. A write that takes a line out with a `dep:` on
+/// its id gives the dependents it unlinked to that line, when it holds
+/// none that its step (an undo or a redo by `way`) cut or took, the undo
+/// and redo stacks then `stacks` long, the lines where `moved` put them.
 pub(super) fn clip_after(
     clip: Clip,
-    (pasted, stacks, moved): (bool, [usize; 2], &Moved),
+    (pasted, (stacks, way), moved): (bool, Stacks, &Moved),
     (before, wrote): (&Files, &Files),
     (board, copies): (&[u8], usize),
 ) -> Clip {
-    let mut links = if pasted || clip.copies != copies {
-        Vec::new()
-    } else {
+    let mut gave = clip.gave;
+    let mut links = if clip.copies == copies {
         clip.links
+    } else {
+        Vec::new()
     };
-    let back = |l: &Links| linked(before, wrote, &l.line, &l.id);
-    links.retain(|l| back(l) != Some(Ordering::Greater));
+    if pasted {
+        gave.extend(taken(&mut links, (board, wrote), (stacks[0], moved)));
+    }
+    // the depth the step leaves that an undo turns, or a redo or a key
+    let step = Some(stacks[0] + usize::from(way == Some(Way::Undo)));
     for line in board.split(|b| *b == b'\n') {
-        let Some(id) = Line::parse(line).tags().id.map(<[u8]>::to_vec) else {
-            continue;
-        };
-        let out = linked(before, wrote, line, &id) == Some(Ordering::Less);
-        let free = links.iter().all(|l| l.line != line);
-        let pairs =
-            (out && free).then(|| unlinked(moved, (before, wrote), &id));
-        if let Some(pairs) = pairs.filter(|p| !p.is_empty()) {
-            let since = |(row, left): (usize, Vec<u8>)| Since {
-                at: vec![(Some(row), left.clone()); stacks[0] + 1],
-                left,
-                lost: false,
-            };
-            links.push(Links {
-                line: line.to_vec(),
-                id,
-                since: pairs.into_iter().map(since).collect(),
-                stacks,
-                seen: wrote.clone(),
-                made: stacks[0],
-            });
+        let at =
+            |l: &Links| l.line == line && [l.made, l.pasted].contains(&step);
+        if !links.iter().any(at)
+            && let Some(made) =
+                unlinks(line, ((stacks, way), moved), (before, wrote), &gave)
+        {
+            links.push(made);
         }
     }
-    Clip { copies, links }
+    Clip {
+        copies,
+        links,
+        gave,
+        stacks,
+    }
+}
+
+/// What a paste [`given`] those of `links` takes: the paste is the last
+/// to take them, and they may wait for its copies.
+fn taken(
+    links: &mut [Links],
+    files: (&[u8], &Files),
+    (now, moved): (usize, &Moved),
+) -> Vec<Gave> {
+    let put = given(links, files, (now, moved));
+    let free = |l: &&mut Links| l.on(l.made) && !l.on(l.pasted);
+    for l in links.iter_mut().filter(free) {
+        l.pasted = Some(now);
+        let copies = put.iter().filter(|g| g.was.contains(&l.id));
+        l.was.extend(copies.map(|g| g.id.clone()));
+    }
+    put
+}
+
+/// What a paste of the clipboard `board` that wrote `wrote` and left the
+/// undo stack `now` deep gave each line it put in, of the dependents
+/// `links` holds: the lines of `wrote` that `moved` puts none of the lines
+/// before it on, in the order of the clipboard's.
+fn given(
+    links: &[Links],
+    (board, wrote): (&[u8], &Files),
+    (now, moved): (usize, &Moved),
+) -> Vec<Gave> {
+    let put = lines(&wrote[0]);
+    let put = (put.iter().enumerate())
+        .filter(|(row, _)| !moved.contains(&Some(*row)));
+    let gave = |(line, (_, put)): (&[u8], (_, _))| {
+        // this paste may have given the `dep:` back already
+        let took = |l: &&Links| {
+            let kept = |s: &Since| s.back.is_none_or(|d| d >= now);
+            let free = l.on(l.made) && !l.on(l.pasted);
+            l.line == line && free && l.since.iter().any(kept)
+        };
+        let ours: Vec<_> = links.iter().filter(took).collect();
+        let ids = ours.iter().flat_map(|l| l.was.iter().chain([&l.id]));
+        Some(Gave {
+            id: Line::parse(put).tags().id?.to_vec(),
+            paste: now,
+            cut: ours.iter().filter_map(|l| l.made).max()?,
+            was: ids.cloned().collect(),
+        })
+    };
+    board
+        .split(|b| *b == b'\n')
+        .zip(put)
+        .filter_map(gave)
+        .collect()
+}
+
+/// The links a write that took `line` out with a `dep:` on its id left on
+/// it, the undo and redo stacks then `stacks` long, the lines where `moved`
+/// put them; none when it did not take it out or unlinked nothing. An undo
+/// (`way`) undid a paste, which took them from the cut `gave` says.
+fn unlinks(
+    line: &[u8],
+    ((stacks, way), moved): (Stacks, &Moved),
+    (before, wrote): (&Files, &Files),
+    gave: &[Gave],
+) -> Option<Links> {
+    let id = Line::parse(line).tags().id?.to_vec();
+    if linked(before, wrote, line, &id) != Some(Ordering::Less) {
+        return None;
+    }
+    let pairs = Some(unlinked(moved, (before, wrote), &id))
+        .filter(|p| !p.is_empty())?;
+    let undone = way == Some(Way::Undo);
+    let ours = |g: &&Gave| g.paste == stacks[0] + 1 && g.id == id;
+    let gave = gave.iter().find(ours).filter(|_| undone);
+    if undone && gave.is_none() {
+        return None;
+    }
+    let since = |(row, [was, left]): Unlinked| {
+        let row = Some(row);
+        // as it was below the cut, as left at and above it
+        let mut at = vec![(row, was); stacks[0]];
+        at.push((row, left.clone()));
+        Since {
+            left,
+            at,
+            kept: Flags::default(),
+            out: Flags::default(),
+            brought: Vec::new(),
+            rank: 0,
+            text: Vec::new(),
+            back: None,
+        }
+    };
+    Some(Links {
+        line: line.to_vec(),
+        id,
+        since: pairs.into_iter().map(since).collect(),
+        stacks,
+        seen: wrote.clone(),
+        was: gave.map_or_else(Vec::new, |g| g.was.clone()),
+        made: Some(gave.map_or(stacks[0], |g| g.cut)),
+        pasted: gave.map(|g| g.paste),
+        floor: stacks[0].saturating_sub(usize::from(!undone)),
+    })
 }
 
 /// The ids of the dependents a paste over `before` did not put back and
@@ -361,16 +870,16 @@ pub(super) fn unrestored<'c>(
             line == s.left || waits
         })
     };
-    let mut missing: Vec<&[u8]> = (clip.links.iter())
+    let mut missing: Vec<&[u8]> = (clip.usable())
         .flat_map(|l| {
-            let lost = l.since.iter().filter(|s| !kept(l, s));
+            let lost = l.free().filter(|s| !kept(l, s));
             lost.map(|_| l.id.as_slice())
         })
         .collect();
     for c in &said.clauses {
-        if let Kind::Unrestored(id) = &c.kind {
+        if let Kind::Unrestored(id) | Kind::Gone(id) = &c.kind {
             // one with nothing to put back may still be said, by its id
-            let ours = clip.links.iter().any(|l| l.id == id.as_bytes());
+            let ours = clip.usable().any(|l| l.id == id.as_bytes());
             assert!(ours, "no dependent of {id} in the clipboard: {c:?}");
             take(&mut missing, id.as_bytes());
         } else if !matches!(c.kind, Kind::ChangedSince(_)) {
@@ -380,21 +889,63 @@ pub(super) fn unrestored<'c>(
     missing
 }
 
-/// Checks that each dependent a paste says changed since (`id`) is one a
-/// write behind the list moved or took out, which the key ran over unread:
-/// one the list read as gone, or that its keys left a blank line, is gone.
-fn changed_since(clip: &Clip, press: &Press<'_>, before: &Files) {
-    let stale = press.listed != before;
-    let changed = |l: &Links| {
-        let blank = |s| l.line_in(s, before).is_some_and(blank);
-        l.since.iter().any(|s| s.lost && !blank(s))
-    };
+/// Checks that each dependent a paste that wrote (`pasted`) says changed
+/// since (`id`) is one a write behind the list may not have kept since the
+/// cut ([`Since`]), whether the list read it or not; that each it says is
+/// gone is
+/// ([`gone`]); and that it says gone of each surely gone ([`gone_said`]).
+pub(super) fn changed_since(
+    clip: &Clip,
+    press: &Press<'_>,
+    (before, pasted): (&Files, bool),
+) {
     for c in &press.said.clauses {
-        if let Kind::ChangedSince(id) = &c.kind {
-            let held = stale && clip.of(Some(id)).any(changed);
-            assert!(held, "not changed since: {id}: {}", press.name);
-        }
+        let held = if let Kind::ChangedSince(id) = &c.kind {
+            clip.of(Some(id))
+                .any(|l| l.free().any(|s| s.did(|f| f.unsure)))
+        } else if let Kind::Gone(id) = &c.kind {
+            gone(clip, id, before)
+        } else {
+            true
+        };
+        assert!(held, "not {:?}: {}", c.kind, press.name);
     }
+    if pasted {
+        gone_said(clip, press, before);
+    }
+}
+
+/// Checks that a paste says gone of each dependent a write behind the list
+/// surely took out ([`took_only`]), or the list's own key blanked and no
+/// write behind it made unsure, where no task line stands.
+fn gone_said(clip: &Clip, press: &Press<'_>, before: &Files) {
+    let said = |id: &[u8]| {
+        let gone = |k: &Kind| matches!(k, Kind::Gone(i) if i.as_bytes() == id);
+        press.said.clauses.iter().any(|c| gone(&c.kind))
+    };
+    for l in clip.usable() {
+        let blanked =
+            |s: &Since| !s.did(|f| f.unsure) && blank(s.line(l.stacks[0]));
+        let sure = l.free().any(|s| {
+            (s.did(|f| f.gone) || blanked(s)) && !l.stands(s, before)
+        });
+        assert!(!sure || said(&l.id), "gone unsaid: {}", press.name);
+    }
+}
+
+/// Whether a dependent of `id` the clipboard holds is gone from the todo
+/// file of `before`: no write behind the list having moved or changed it,
+/// no task line stands where the list followed it and none holds its line;
+/// one a write behind the list surely took out ([`took_only`]) is so.
+pub(super) fn gone(clip: &Clip, id: &str, before: &Files) -> bool {
+    let tasks = lines(&before[0]);
+    let gone = |l: &Links, s: &Since| {
+        let line = s.line(l.stacks[0]);
+        !s.did(|f| f.lost)
+            && !l.stands(s, before)
+            && (s.did(|f| f.gone) || blank(line) || !tasks.contains(&line))
+    };
+    clip.of(Some(id)).any(|l| l.free().any(|s| gone(l, s)))
 }
 
 /// Whether `press` is a paste that wrote.
@@ -425,8 +976,9 @@ fn deps(line: &[u8]) -> Vec<Vec<u8>> {
 /// says, left unlinked: the id of each line of the clipboard (`clip`) one
 /// of whose dependents it found as the cut left it, waiting on no id the
 /// paste added (the line's own, moved, or its copy's) after it, and the
-/// message (`said`) says nothing of; and each id no task holds that a
-/// `dep:` the paste gave a line names.
+/// message (`said`) says nothing of; each id no task holds that a `dep:`
+/// the paste gave a line names; and each id a `dep:` it took off one named,
+/// as a paste adds links alone.
 pub(super) fn unrelinked(
     clip: &Clip,
     said: &Message,
@@ -445,35 +997,71 @@ pub(super) fn unrelinked(
         let line = row.and_then(|r| line_at(wrote, (0, r)));
         line.is_some_and(|l| deps(l).iter().any(added))
     };
-    let mut short: Vec<Vec<u8>> = (clip.links.iter())
-        .filter(|l| !told(&l.id))
+    // one a write behind the list may not have kept may be the one told
+    let excused = |l: &Links, s: &Since| told(&l.id) && s.did(|f| f.unsure);
+    let mut short: Vec<Vec<u8>> = (clip.usable())
         .filter(|l| {
-            l.since.iter().any(|s| {
-                l.line_in(s, before) == Some(&s.left[..]) && !waits(l, s)
+            l.free().any(|s| {
+                l.line_in(s, before) == Some(&s.left[..])
+                    && !waits(l, s)
+                    && !excused(l, s)
             })
         })
         .map(|l| l.id.clone())
         .collect();
-    for [was, now] in relinked(before, wrote) {
-        let [was, now] = [was, now].map(|l| deps(&l));
-        let dead = now.into_iter().filter(|d| !was.contains(d));
-        short.extend(dead.filter(|d| !holds.contains(d)));
+    let [r, w] = [before, wrote].map(|f| lines(&f[0]));
+    let rows = (0..r.len()).filter_map(|q| Some([r[q], w[at(moved, q)?]]));
+    for [was, now] in rows.map(|row| row.map(deps)) {
+        let dead = |d: &&Vec<u8>| !was.contains(d) && !holds.contains(d);
+        short.extend(now.iter().filter(dead).cloned());
+        short.extend(was.into_iter().filter(|d| !now.contains(d)));
     }
     short
 }
 
+/// The lines a paste that wrote `wrote` over `before` linked to a task it
+/// put in though no line of the clipboard (`clip`) holds them as its
+/// dependents: the person has the link, or took it off.
+pub(super) fn unowed(
+    clip: &Clip,
+    files: (&Files, &Files),
+    moved: &Moved,
+) -> Vec<usize> {
+    let [had, holds] = [files.0, files.1].map(ids);
+    let given = |was: &[u8], now: &[u8]| {
+        let was = deps(was);
+        let mut new = deps(now).into_iter().filter(|d| !was.contains(d));
+        new.any(|d| holds.contains(&d) && !had.contains(&d))
+    };
+    let owed: Vec<Option<usize>> = (clip.usable())
+        .flat_map(|l| l.free().map(|s| s.at(l.stacks[0]).0))
+        .collect();
+    let owed = |row: usize| {
+        let ours = owed.iter().flatten();
+        ours.filter_map(|r| at(moved, *r)).any(|r| r == row)
+    };
+    let unsure = (clip.usable())
+        .any(|l| l.free().any(|s| s.did(|f| f.unsure || f.gone)));
+    let [r, w] = [files.0, files.1].map(|f| lines(&f[0]));
+    let rows = (0..r.len()).filter_map(|q| Some((q, at(moved, q)?)));
+    let linked = rows.filter(|&(q, to)| given(r[q], w[to]));
+    let linked = linked.map(|(_, to)| to);
+    linked.filter(|r| !unsure && !owed(*r)).collect()
+}
+
 /// Checks that a paste says each dependent the clipboard holds (`clip`)
 /// that it did not put back, and that each it says changed since did;
-/// and that it put back each it found as the cut left it, on ids a task
-/// holds ([`unrelinked`]).
+/// that it put back each it found as the cut left it, on ids a task holds,
+/// and took no link off ([`unrelinked`]); and that it gave no other line a
+/// link ([`unowed`]).
 pub(super) fn unrestored_held(
     clip: &Clip,
     press: &Press<'_>,
     files: [&Files; 2],
 ) {
     let missing = unrestored(clip, &press.said, files[0]);
-    changed_since(clip, press, files[0]);
     let pasted = pasted(press, files);
+    changed_since(clip, press, (files[0], pasted));
     assert!(
         !pasted || missing.is_empty(),
         "not restored: {}",
@@ -484,6 +1072,12 @@ pub(super) fn unrestored_held(
     assert!(
         !pasted || short().is_empty(),
         "not relinked: {}",
+        press.name
+    );
+    let over = || unowed(clip, (files[0], files[1]), moved);
+    assert!(
+        !pasted || over().is_empty(),
+        "linked unasked: {}",
         press.name
     );
 }
@@ -497,15 +1091,22 @@ pub(super) fn clip_held(
     (board, stacks): (&Board, [usize; 2]),
 ) -> Clip {
     let pasted = pasted(press, [before, wrote]);
+    let step = Turned::of(press.way(), clip.stacks, stacks);
+    clip.gave.retain_mut(|g| {
+        let through = |d| step.through(Some(d), stacks[0]);
+        // a cut the history dropped stands for good
+        g.cut = through(g.cut).unwrap_or(0);
+        g.paste = through(g.paste).unwrap_or(0);
+        g.paste > 0
+    });
     for links in &mut clip.links {
-        let moved = press.moved[0];
-        links.follow(moved, (before, wrote), (stacks, press.way()));
+        links.follow(press.moved[0], (before, wrote), (stacks, press.way()));
     }
     let text = board.read().unwrap_or_default();
     let board = (&text[..], board.copies());
     clip_after(
         clip,
-        (pasted, stacks, press.moved[0]),
+        (pasted, (stacks, press.way()), press.moved[0]),
         (before, wrote),
         board,
     )
