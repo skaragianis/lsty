@@ -269,7 +269,7 @@ fn unfound(snap: &Snapshot, id: &[u8], e: &errs::Error) -> Vec<Msg> {
     if e.code() == Code::NoTask {
         return vec![e.said().clone()];
     }
-    snap.warnings_for(snap.tasks_with_id(id).next()).collect()
+    snap.warnings_for(snap.first_with(id)).collect()
 }
 
 /// Refines where each line the record `rec` read is in the list its undo

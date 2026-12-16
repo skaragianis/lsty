@@ -40,6 +40,16 @@ pub(super) fn sorted(ids: &[&[u8]]) -> Vec<usize> {
     order
 }
 
+/// The first task of `order` that carries `id`: the one a `dep:` and
+/// typing the id look at.
+pub(super) fn first<'k>(
+    order: &[usize],
+    id: &[u8],
+    key: impl Fn(usize) -> &'k [u8],
+) -> Option<usize> {
+    run(order, id, key).first().copied()
+}
+
 /// The run of `order` whose tasks carry `id`, in file order.
 pub(super) fn run<'o, 'k>(
     order: &'o [usize],
@@ -262,9 +272,11 @@ impl Snapshot {
         task.and_then(|task| self.id_of(task)).unwrap_or_default()
     }
 
-    /// The first task that carries `id`, the todo file's first.
-    fn first_with(&self, id: &[u8]) -> Option<&Task> {
-        self.with_id(id).first().and_then(|&i| self.tasks.get(i))
+    /// The first task that carries `id`, the todo file's first: the one a
+    /// `dep:` on `id` waits for.
+    pub fn first_with(&self, id: &[u8]) -> Option<&Task> {
+        let first = first(&self.by_id, id, |i| self.id_at(i));
+        self.tasks.get(first?)
     }
 
     /// Whether typing `id` finds the line `at`: `None` when no line holds

@@ -66,7 +66,7 @@ fn no_loop(
     // task first reached from one it holds is walked to again from those
     // it lacks.
     let mut held = Held::new(&tx.snap, pres);
-    let mut all = Walk::new(std::iter::empty(), Task::waits);
+    let mut all = Walk::new(std::iter::empty(), Snapshot::waits);
     let mut read = false;
     let mut first = None;
     for (at, target) in waiting.iter().enumerate() {
@@ -74,7 +74,7 @@ fn no_loop(
             continue;
         };
         let snap = &tx.snap;
-        let waits = snap.task(task).map_or(&[][..], Task::waits);
+        let waits = snap.task(task).map_or(&[][..], |t| snap.waits(t));
         if read {
             if !all.reaches(snap, task, |_| true) {
                 continue;

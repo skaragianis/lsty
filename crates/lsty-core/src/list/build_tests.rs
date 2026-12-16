@@ -146,11 +146,11 @@ const BLOCKING: &[BlockRow] = &[
     },
     BlockRow {
         name: "ids are case sensitive",
-        todo: &["B dep:PARSER", "A id:parser"],
+        todo: &["B dep:PARSER", "A id:parser", "C dep:parser"],
         done: &[],
-        blocked: &[false, false],
-        blockers: &[],
-        dangling: &[&["PARSER"], &[]],
+        blocked: &[false, false, true],
+        blockers: &[&[], &[], &[2]],
+        dangling: &[&["PARSER"], &[], &[]],
     },
     BlockRow {
         name: "mixed deps",
@@ -205,7 +205,7 @@ fn blocking() {
             let at = format!("{} task {}", row.name, i + 1);
             assert_eq!(Some(&task.blocked()), row.blocked.get(i), "{at}");
             let want = row.blockers.get(i).copied().unwrap_or_default();
-            assert_eq!(nrs(&snap, task.blockers()), want, "{at}");
+            assert_eq!(nrs(&snap, snap.blockers(task)), want, "{at}");
             let want = row.dangling.get(i).copied().unwrap_or_default();
             let want: Vec<&[u8]> = want.iter().map(|d| d.as_bytes()).collect();
             assert_eq!(snap.dangling(task).collect::<Vec<_>>(), want, "{at}");
@@ -299,7 +299,7 @@ fn cycles() {
     // for its nodes.
     let plain = snapshot(&["A", "B"], &[]);
     let asked = measure(|| {
-        assert_eq!(cycle::members(plain.tasks()).len(), 0);
+        assert_eq!(cycle::members(&plain).len(), 0);
     });
     assert_eq!(asked.count_total, 1);
 }
@@ -312,7 +312,7 @@ fn waiting_on_agrees_with_the_blocker_paths() {
             let waiting = snap.waiting_on(to.task_id());
             for from in snap.tasks() {
                 let (a, b) = (from.task_id(), to.task_id());
-                let path = snap.path_to(a, b, Task::blockers).is_some();
+                let path = snap.path_to(a, b, Snapshot::blockers).is_some();
                 let same = a == b;
                 let got = waiting.get(a.index()) == Some(&true);
                 assert!(same || got == path, "{}", row.name);
@@ -348,7 +348,7 @@ fn a_loop_through_a_link_is_found_within_its_class() {
     ];
     let snap = snapshot(&todo, &[]);
     let (a, c, d) = (snap.id_for(0), snap.id_for(2), snap.id_for(3));
-    let loops = snap.loops(Task::waits);
+    let loops = snap.loops(Snapshot::waits);
     ENTERED.set(0);
     let first = loops.through(a, [snap.id_for(1)].into_iter());
     assert_eq!(nrs(&snap, &first.expect("ring")), [1, 2, 3, 1]);
