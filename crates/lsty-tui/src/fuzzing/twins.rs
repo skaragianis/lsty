@@ -17,9 +17,7 @@ pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
     for c in &press.said.clauses {
         match (&c.name, &c.kind) {
             (_, Kind::NowOn(id, names)) => {
-                // the undo wrote nothing; each line its hint names holds
-                // the id
-                assert!(press.files[0] == files, "wrote: {name}");
+                // each line its hint names holds the id
                 let holds = |n| id_at(files, line_named(n, rows, files, name));
                 assert!(
                     !names.is_empty()

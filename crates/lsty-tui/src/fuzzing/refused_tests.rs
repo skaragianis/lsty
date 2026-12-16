@@ -3,22 +3,33 @@
 
 use super::*;
 
-/// A key refused writes nothing, whatever it says of the task it names.
+/// A key refused writes nothing, whatever it says of the task it names:
+/// an undo's `id:b is now on` too.
 pub(super) fn writes_nothing() {
-    let rows = HashMap::from([(1, (0, 0)), (2, (0, 1))]);
-    let files: Files = [b"dep:b\nA x".to_vec(), Vec::new()];
-    let wrote: Files = [b"dep:b\nA x\nB".to_vec(), Vec::new()];
-    let fixed = [Fixed::WouldBeEmpty, Fixed::StampByText, Fixed::AlreadyThere];
-    for (row, fixed) in [1, 2, 2].into_iter().zip(fixed) {
+    let rows: Rows = (1..=5).map(|n| (n, (0, n - 1))).collect();
+    let lines: &[u8] = b"dep:b\nA x\n(A) a (B)\n+p dep:b\nE id:b";
+    let files: Files = [lines.to_vec(), Vec::new()];
+    let wrote: Files = [[lines, b"\nB"].concat(), Vec::new()];
+    let now_on = C::Tail(Hint::NowOn("b".into(), vec![row(5)]));
+    // a stamp is changed by text only, and a word becomes one only right
+    // after the stamps of its line; a task is emptied of tags only
+    for (said, aim, held) in [
+        (fixed(1, Fixed::WouldBeEmpty), Action::ToggleComplete, true),
+        (fixed(4, Fixed::WouldBeEmpty), Action::ToggleComplete, false),
+        (fixed(2, Fixed::StampByText), Action::Commit, true),
+        (fixed(2, Fixed::StampByText), Action::MoveTaskUp, false),
+        (fixed(3, Fixed::StampByText), Action::Commit, false),
+        (fixed(2, Fixed::AlreadyThere), Action::MoveTaskUp, true),
+        (now_on, Action::Undo, true),
+    ] {
         let refused = |after| {
             let mut press = press(&rows, &[]);
-            (press.files, press.aim) =
-                ([&files, after], Some(Action::MoveTaskUp));
-            press.said = read([of(row, O::Fixed(fixed))]);
+            (press.files, press.aim) = ([&files, after], Some(aim));
+            press.said = read([said.clone()]);
             let held = || echoes_held(&press, &rows, &Board::default());
             catch_unwind(AssertUnwindSafe(held)).is_ok()
         };
-        assert!(refused(&files) && !refused(&wrote), "{fixed:?}");
+        assert!(refused(&files) == held && !refused(&wrote), "{said:?}");
     }
 }
 
