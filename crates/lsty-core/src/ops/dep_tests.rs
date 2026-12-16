@@ -1800,15 +1800,18 @@ fn a_message_is_found_again_by_its_row() {
 }
 
 /// A write over `n` rows by its name, the lines it looks at for an id per
-/// row, and the lines it builds from parts per row.
-type Parsed = (&'static str, Over, [usize; 2], usize);
+/// row, the lines it builds from parts per row, and the parses it keeps per
+/// row for a check that reads them again.
+type Parsed = (&'static str, Over, [usize; 2], usize, usize);
 
 /// The writes a person makes over every row of a list: `do`, `start`,
 /// `rm` and `append`, the lines each looks at for an id per row, on plain
 /// and on claimed rows (the ids of the edited rows are gathered only when a
 /// row has a new id or an origin, so a write that has none does not look
-/// at every row one more time), and the lines it builds per row (only the
-/// done line is built; a claim is made on the line as it stands).
+/// at every row one more time; `id` gathers them once for every row it
+/// gives an id), the lines it builds per row (only the done line is built;
+/// a claim is made on the line as it stands), and the parses it keeps (only
+/// `id`, whose id check reads the row again).
 const PARSED_ROWS: &[Parsed] = &[
     (
         "do",
@@ -1818,11 +1821,13 @@ const PARSED_ROWS: &[Parsed] = &[
         },
         [2, 4],
         1,
+        0,
     ),
     (
         "start",
         |env, n| super::start(env, &parse_refs(&rows(n))?, PLAIN),
         [2, 3],
+        0,
         0,
     ),
     (
@@ -1830,12 +1835,21 @@ const PARSED_ROWS: &[Parsed] = &[
         |env, n| del(env, &parse_refs(&rows(n))?, PLAIN),
         [3, 5],
         0,
+        0,
     ),
     (
         "append",
         |env, n| append(env, &parse_refs(&rows(n))?, "x"),
         [3, 3],
         0,
+        0,
+    ),
+    (
+        "id",
+        |env, n| id(env, &parse_refs(&rows(n))?, None),
+        [7, 7],
+        0,
+        1,
     ),
 ];
 
@@ -1914,8 +1928,8 @@ fn parsed(first: &str, row: &str, write: Over, n: usize) -> Work {
 
 /// A write parses the text of a staged row once, whatever checks read it:
 /// at most a parse per row, at each size, kept in the row only for a
-/// check that reads it again (none of these does) and never past the
-/// checks; and gathers no ids it
+/// check that reads it again (only `id`'s) and never past the checks; and
+/// gathers no ids it
 /// has no use for. It builds a task's new line from its parts at most
 /// once, formats the time once, builds no hint for a refusal it does not
 /// make, and asks no line of the todo file whether reopening would empty
@@ -1924,7 +1938,7 @@ fn parsed(first: &str, row: &str, write: Over, n: usize) -> Work {
 fn a_staged_row_is_parsed_once_per_write() {
     let kinds = ["T#", "T# started:2026-09-29T0800Z owner:agent2"];
     for (kind, row) in kinds.into_iter().enumerate() {
-        for &(name, write, looked, built) in PARSED_ROWS {
+        for &(name, write, looked, built, kept) in PARSED_ROWS {
             for n in [25, 100] {
                 let at = format!("{name} over {n} {row:?}");
                 let work = parsed("", row, write, n);
@@ -1934,8 +1948,10 @@ fn a_staged_row_is_parsed_once_per_write() {
                 let most = built * n;
                 assert!(work.built <= most, "{at}: {} built", work.built);
                 assert!(work.formatted <= 1, "{at}: {}", work.formatted);
-                let none = (work.kept, work.held, work.hinted, work.asked);
-                assert_eq!(none, (0, 0, 0, 0), "{at}");
+                let most = kept * n;
+                assert!(work.kept <= most, "{at}: {} kept", work.kept);
+                let none = (work.held, work.hinted, work.asked);
+                assert_eq!(none, (0, 0, 0), "{at}");
             }
         }
     }
