@@ -55,7 +55,7 @@ pub fn redo(env: &Env<'_>, rec: &UndoRecord) -> Result<Outcome> {
 pub fn lands(rec: &UndoRecord, snap: &Snapshot) -> bool {
     rec.files.iter().all(|f| {
         let now = &snap.file(f.source).lines;
-        !f.stale(now, kept_in(f.post(), now).as_deref())
+        !f.stale(now, kept_in(f.post(), now).map(|k| k.lines).as_deref())
     })
 }
 
@@ -291,7 +291,7 @@ struct Plan<'a> {
 impl<'a> Plan<'a> {
     fn new(tx: &Tx, rec: &'a FileRecord) -> Self {
         let now = &tx.snap.file(rec.source).lines;
-        let kept = kept_in(rec.post(), now);
+        let kept = kept_in(rec.post(), now).map(|k| k.lines);
         let at = if kept.is_some() {
             lineid::remap(rec.post(), now)
         } else {

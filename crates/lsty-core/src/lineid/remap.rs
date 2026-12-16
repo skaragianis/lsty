@@ -48,15 +48,25 @@ where
     remap(old, new).get(i).copied().flatten()
 }
 
+/// Where the lines of one reading stand in the next, for an action aimed
+/// at them from the first, which takes no line for another.
+#[derive(Debug)]
+pub struct Kept {
+    /// Entry `i` is the place of line `i` of `old`, `None` when it changed
+    /// or went, or when the count of its text differs between the two, so
+    /// that it cannot be told from a twin. Every entry is `None` when the
+    /// file was reordered: a line both hold could not be kept in order. A
+    /// blank line is no task, and moving one reorders nothing.
+    pub lines: Vec<Option<usize>>,
+    /// Whether the change only took lines out: it added no task line, no
+    /// twin of a line that went stands, and it reordered nothing. A line
+    /// without a place is then surely gone.
+    pub took_only: bool,
+}
+
 /// Maps each line of `old` to its place in `new` for an action aimed at it
-/// from `old`, which takes no line for another.
-///
-/// Entry `i` is `None` when line `i` changed or went, or when the count of
-/// its text differs between the two, so that it cannot be told from a
-/// twin. Every entry is `None` when the file was reordered: a line both
-/// hold could not be kept in order. A blank line is no task, and moving one
-/// reorders nothing.
-pub fn kept<A, B>(old: &[A], new: &[B]) -> Vec<Option<usize>>
+/// from `old`, and tells whether the change only took lines out ([`Kept`]).
+pub fn kept<A, B>(old: &[A], new: &[B]) -> Kept
 where
     A: AsRef<[u8]>,
     B: AsRef<[u8]>,
@@ -78,15 +88,45 @@ where
         .intersection(&came)
         .any(|line| !Line::is_blank_text(line))
     {
-        return vec![None; old.len()];
+        return Kept {
+            lines: vec![None; old.len()],
+            took_only: false,
+        };
     }
-    for (line, slot) in old.iter().zip(&mut mapping) {
-        let text = line.as_ref();
+    let task_came = came.iter().any(|line| !Line::is_blank_text(line));
+    let lines = old.iter().map(AsRef::as_ref).zip(&mut mapping);
+    // Two calls, so that an edit that added a task carries nothing through
+    // its loop.
+    let took_only = if task_came {
+        unpair(lines, &went, &came, |_, _| {});
+        false
+    } else {
+        // A task whose text went and had a partner here is a twin standing.
+        let mut stood = false;
+        unpair(lines, &went, &came, |text, had| {
+            stood |= had.is_some() && !Line::is_blank_text(text);
+        });
+        !stood
+    };
+    Kept {
+        lines: mapping,
+        took_only,
+    }
+}
+
+/// Takes the partner of each line whose text went from a line or came to
+/// one, as a twin cannot be told from it, and tells `taken` what it had.
+fn unpair<'a>(
+    lines: impl Iterator<Item = (&'a [u8], &'a mut Option<usize>)>,
+    went: &HashSet<&[u8]>,
+    came: &HashSet<&[u8]>,
+    mut taken: impl FnMut(&[u8], Option<usize>),
+) {
+    for (text, slot) in lines {
         if went.contains(text) || came.contains(text) {
-            *slot = None;
+            taken(text, slot.take());
         }
     }
-    mapping
 }
 
 /// Maps a line the diff left alone when its text is unmapped exactly

@@ -1,6 +1,6 @@
 //! A message as data: its clauses and the tasks they name.
 
-use std::{borrow::Borrow, ops::Deref};
+use std::{borrow::Borrow, ops::Deref, sync::Arc};
 
 use super::{
     FoundId, Nr, Source,
@@ -59,6 +59,8 @@ pub struct Name {
     pub(crate) role: Role,
     /// How the list on screen names it, once it has.
     pub shown: Option<Shown>,
+    /// Its line, when the write would add it: no file holds it yet.
+    pub added: Option<Arc<[u8]>>,
 }
 
 impl Name {
@@ -92,6 +94,7 @@ impl Name {
             from: None,
             role: Role::Plain,
             shown: None,
+            added: None,
         }
     }
 

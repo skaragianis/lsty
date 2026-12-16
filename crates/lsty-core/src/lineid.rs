@@ -15,7 +15,7 @@ mod diff;
 pub mod fuzzing;
 mod remap;
 
-pub use remap::{follow, kept, remap};
+pub use remap::{Kept, follow, kept, remap};
 
 #[cfg(test)]
 mod diff_tests;
