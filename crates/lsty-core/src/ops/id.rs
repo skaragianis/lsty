@@ -218,8 +218,8 @@ fn chosen_or(
 /// Appends `id:ID` to the task and says so; puts it in place of an id
 /// that does not find the task, as `lsty id` does. One that has an id
 /// that finds it is refused by the rules: a task has one id. A
-/// drawn id that leaves the text starting like a stamp puts today's
-/// creation date in front; a chosen one is refused there, as a tag is.
+/// drawn id that leaves the text starting like a stamp is put as
+/// `anchored_line` puts it; a chosen one is refused there, as a tag is.
 pub(super) fn put_id(
     tx: &mut Tx,
     env: &Env<'_>,
@@ -244,11 +244,9 @@ pub(super) fn put_id(
     Ok(())
 }
 
-/// `line` with the drawn `id` appended. A text that then starts like a
-/// stamp gets `today` as its creation date in front.
+/// `line` with the drawn `id` appended, as `anchored_line` settles it.
 pub(super) fn with_drawn_id(line: &Line, id: &Id, today: Stamp) -> Line {
-    let token = format!("id:{id}");
-    anchored_line(line, today, |l| l.with_token(token.as_bytes()))
+    anchored_line(line, today, |l| l.with_token(format!("id:{id}").as_bytes()))
 }
 
 /// Refuses `chosen` for a task that has the id `have`, unless it is

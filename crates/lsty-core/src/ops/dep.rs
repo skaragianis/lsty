@@ -351,8 +351,7 @@ pub(super) fn wait_for(
     tx.guarded(Guard::edit(&env.actor), task, |tx| {
         let line = tx.current(task).ok_or_else(gone)?;
         if !line.tags().deps.contains(&id.bytes()) {
-            // The person named no word of it: a text that then starts like
-            // a stamp gets today's creation date in front.
+            // The person named no word of it: see `anchored_line`.
             let dep = id.dep_word().into_bytes();
             let line = anchored_line(&line, env.clock.today_stamp(), |l| {
                 l.with_token(&dep)

@@ -20,7 +20,7 @@ use super::{
 use crate::{
     errs::{Clause, Msg, Name, Of, Source},
     list::{FoundId, State, Task, TaskId},
-    todotxt::{Line, Stamp, TokenView, anchored_line, is_gap},
+    todotxt::{Line, Stamp, TokenView, anchored_cut, is_gap},
 };
 
 impl Tx {
@@ -198,7 +198,7 @@ impl Tx {
             let holder = self.holder(index, &env.actor);
             let said = named(task).of(Of::Stopped(waits, holder));
             if let Some(row) = self.todo.rows_mut().get_mut(index) {
-                row.raw = stopped.shared();
+                row.set_line(stopped);
             }
             if !self.primary.iter().any(|p| p.line == at) {
                 self.side.push(at);
@@ -223,7 +223,7 @@ impl Tx {
     /// that).
     fn stopped(&self, index: usize, today: Stamp) -> Option<(Line, Line)> {
         let row = self.todo.rows().get(index)?;
-        let line = Line::clone(&row.line());
+        let line = row.owned_line();
         // The row's own task as read, not the line a move came from.
         let was = row.task.and_then(|id| self.snap.task(id));
         let held = was.filter(|t| t.state() == State::Doing && t.blocked());
@@ -232,7 +232,7 @@ impl Tx {
         if held.is_some_and(kept) {
             return None;
         }
-        let stopped = anchored_line(&line, today, |l| l.cut(is_claim_tag));
+        let stopped = anchored_cut(&line, today, is_claim_tag)?;
         Some((line, stopped))
     }
 
@@ -275,7 +275,7 @@ impl Tx {
         if !may_name(&row.raw, |id| lost.contains(id)) {
             return None;
         }
-        let line = Line::clone(&row.line());
+        let line = row.owned_line();
         let touched: BTreeSet<Vec<u8>> = (line.tokens())
             .filter(is_lost)
             .map(|t| t.value.to_vec())
@@ -283,19 +283,19 @@ impl Tx {
         if touched.is_empty() {
             return None;
         }
-        let mut next = follow(|id| self.renamed.get(id), &line)?;
+        let mut next = if self.renamed.is_empty() {
+            line.clone()
+        } else {
+            follow(|id| self.renamed.get(id), &line)?
+        };
         if at.source == Source::Todo {
-            let cut = anchored_line(&next, today, |l| l.cut(is_lost));
             // A done line with no completion date keeps a `dep:` that holds
-            // its text off a stamp (see `anchored`): nothing to write.
-            if cut.tokens().any(|t| is_lost(&t)) {
-                return None;
-            }
-            next = cut;
+            // its text off a stamp: nothing to write.
+            next = anchored_cut(&next, today, is_lost)?;
         }
         self.restate((said, at), &line, &next);
         let row = self.file_mut(at.source).rows_mut().get_mut(at.index)?;
-        row.raw = next.shared();
+        row.set_line(next);
         row.path = row.path.max(Path::Action);
         self.side.push(at);
         Some(touched)

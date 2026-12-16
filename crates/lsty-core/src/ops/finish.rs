@@ -249,9 +249,8 @@ fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
         completed: Some(today),
         ..line.parts()
     };
-    anchored(&parts, today, |done| {
-        let owned = done.clone();
-        let mut done = finished_by(&env.actor, line, done);
+    let settled = anchored(&parts, today, |before| {
+        let mut done = finished_by(&env.actor, line, before.clone());
         if wontdo && !done.has_wontdo() {
             let first = first_of_key(&done, b"wontdo");
             let set = first.and_then(|at| done.replace_token(at, WONTDO));
@@ -263,14 +262,18 @@ fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
                 .cut(|t| t.is_tag(b"ended"))
                 .with_token(ended.as_bytes());
         }
-        let done = match line.priority().filter(|_| env.config.keep_priority) {
+        match line.priority().filter(|_| env.config.keep_priority) {
             Some(priority) => done
                 .cut(|t| t.is_tag(b"pri"))
                 .with_token(format!("pri:{priority}").as_bytes()),
             None => done,
-        };
-        Some(done).filter(Line::has_text).unwrap_or(owned)
-    })
+        }
+    });
+    // Asked of the settled line: the creation date it may have got makes
+    // a date word text again.
+    Some(settled)
+        .filter(Line::has_text)
+        .unwrap_or_else(|| anchored(&parts, today, Line::clone))
 }
 
 /// `done` with the `owner:` of whoever finished the task: kept when it is

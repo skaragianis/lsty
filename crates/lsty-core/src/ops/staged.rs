@@ -177,7 +177,7 @@ impl Row {
 
     /// [`Row::line`] as a line of its own, for a reader that keeps it: the
     /// kept parse when there is one, else a parse that is not kept.
-    fn owned_line(&self) -> Line {
+    pub(super) fn owned_line(&self) -> Line {
         self.fresh()
             .map_or_else(|| parse(&self.raw), |kept| Line::clone(kept))
     }

@@ -520,6 +520,16 @@ const REOPENING: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "restore gives a lone x no date",
+        op: Op::Restore,
+        done: "x 2026-09-28 x wontdo:true\n",
+        refs: "done:1",
+        want: "x\n",
+        want_done: "\n",
+        msgs: &["done:1 reopened as 1"],
+        ..BASE
+    },
+    Case {
         name: "restore anchors a text that would start with a stamp",
         op: Op::Restore,
         done: "x 2026-09-28 wontdo:true 2026-01-01 A\n",
