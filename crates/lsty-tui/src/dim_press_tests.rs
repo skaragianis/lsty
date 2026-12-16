@@ -593,9 +593,7 @@ const NEVER: [(KindName, &str); 1] =
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
 /// it.
-const UNHELD: [(Lie, KindName); 39] = [
-    // A3 row 10
-    (Lie::StartedAsStartedBy, K::Echo),
+const UNHELD: [(Lie, KindName); 38] = [
     // A3 row 11
     (Lie::AddedHow, K::Added),
     (Lie::AddedText, K::Added),

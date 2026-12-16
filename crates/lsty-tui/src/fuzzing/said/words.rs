@@ -54,9 +54,10 @@ impl Tagged {
 /// What a clause says the line of its task holds once the key wrote it.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::fuzzing) enum Echo {
-    /// ` started`, or (`false`) ` stopped`: whether it is underway (started,
-    /// not done), and was not before the key.
-    Underway(bool),
+    /// ` started` (` by X`), or (`false`) ` stopped`: whether it is
+    /// underway (started, not done), and was not before the key; and the
+    /// `owner:` it then holds, X or none.
+    Underway(bool, Option<String>),
     /// ` is <why>`, as [`errs::pass_words`] says it: the line is in that
     /// state, and was before the key; ` is already due D` is due `D`.
     Passed { why: Pass, due: Option<String> },

@@ -888,7 +888,7 @@ impl Kind {
     /// a key passes over a task already so: what a count of the command
     /// that leaves it there says of each task ([`left_by`]).
     pub(super) fn left(&self) -> Option<Pass> {
-        if let Self::Echo(Echo::Underway(on)) = self {
+        if let Self::Echo(Echo::Underway(on, _)) = self {
             left_by(if *on { Start } else { Stop })
         } else if let Self::Echo(Echo::Done { state, .. }) = self {
             Some(*state)
@@ -1221,9 +1221,7 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
     let mut note = None;
     let kind = match of {
         O::Fixed(fixed) => fixed_of(*fixed, &name, out),
-        O::Started(_) | O::StartedBy(..) | O::Resumed(_) => {
-            Kind::Echo(Echo::Underway(true))
-        }
+        O::Started(by) => Kind::Echo(Echo::Underway(true, by.clone())),
         O::Done(wontdo, text) => done(*wontdo, text),
         O::Due(day) => tag(Tagged::Due(day.to_string()), true, false),
         O::Waits(how, names) => Kind::Waits(Name::list(names), Link::of(*how)),
@@ -1264,6 +1262,8 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
         }
         O::Added(Added::Added | Added::Named, ..) => Kind::Added,
         O::Added(Added::Found, ..)
+        | O::StartedBy(..)
+        | O::Resumed(_)
         | O::StartsOn(_)
         | O::HasNoTerm(_)
         | O::AlreadyIn(_) => Kind::Unmade,
@@ -1342,7 +1342,7 @@ fn fixed_of(fixed: Fixed, name: &Name, out: &[Clause]) -> Kind {
 const fn fixed_kind(fixed: Fixed) -> Kind {
     match fixed {
         Fixed::Deleted => Kind::Deleted,
-        Fixed::Stopped => Kind::Echo(Echo::Underway(false)),
+        Fixed::Stopped => Kind::Echo(Echo::Underway(false, None)),
         Fixed::ChangedSince => Kind::Left,
         Fixed::WouldBeEmpty => Kind::Emptied,
         Fixed::Deprioritized => {

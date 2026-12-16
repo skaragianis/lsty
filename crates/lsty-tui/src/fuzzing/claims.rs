@@ -440,10 +440,13 @@ fn echo_held(
             lossy(&line.text()) == *text && (undo || held)
         }
         _ if undo => true,
-        Echo::Underway(on) => {
-            let underway =
-                |l: &Line| in_state(Pass::Underway, l, done_file, "");
-            kept(&|l| underway(l) == *on, false)
+        Echo::Underway(on, by) => {
+            let by = by.as_deref().map(str::as_bytes);
+            let underway = |l: &Line| {
+                (in_state(Pass::Underway, l, done_file, ""), l.tags().owner)
+                    == (*on, by)
+            };
+            kept(&underway, false)
         }
         Echo::Passed { why, due } => {
             let due = due.as_deref().unwrap_or_default();
