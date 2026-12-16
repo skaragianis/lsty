@@ -159,7 +159,7 @@ fn refuse_unready(
     refuse_unstarted(tx, actor, id, task)?;
     // A prerequisite of the call is done by the time its turn comes.
     if task.waits_outside(&fin.call) && !fin.opts.ignore_blocked {
-        let hint = do_blocked_hint(tx, actor, task);
+        let hint = || do_blocked_hint(tx, actor, task);
         refuse_blocked(tx, (id, task), hint, actor.is_human())?;
     }
     Ok(())

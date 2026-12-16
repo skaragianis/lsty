@@ -14,7 +14,7 @@ use super::{
 use crate::{
     errs::{Of, Result, Source, Waits},
     list::{FoundId, Snapshot, Task, TaskId, Walk},
-    todotxt::{Id, Line, anchored},
+    todotxt::{Id, Line, anchored_line},
 };
 
 /// Makes each waiting task wait for each prerequisite. A prerequisite
@@ -354,7 +354,7 @@ pub(super) fn wait_for(
             // The person named no word of it: a text that then starts like
             // a stamp gets today's creation date in front.
             let dep = id.dep_word().into_bytes();
-            let line = anchored(&line.parts(), env.clock.today_stamp(), |l| {
+            let line = anchored_line(&line, env.clock.today_stamp(), |l| {
                 l.with_token(&dep)
             });
             tx.set_line(task, line, Path::Action);

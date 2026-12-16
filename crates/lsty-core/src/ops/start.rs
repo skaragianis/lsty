@@ -52,7 +52,7 @@ fn start_task(
         State::Todo => {}
     }
     let human = env.actor.is_human();
-    refuse_blocked(tx, (id, task), start_hint(tx, id, human), human)?;
+    refuse_blocked(tx, (id, task), || start_hint(tx, id, human), human)?;
     let claimed = with_claim(&line, env);
     tx.set_line(id, claimed, Path::Action);
     let by = Some(env.actor.name()).filter(|n| !n.is_empty());
@@ -78,7 +78,7 @@ fn restart_task(
     let holder = holder.to_vec();
     check_task_claim(snap, &env.actor, task, &name.typed, opts)?;
     let human = env.actor.is_human();
-    refuse_blocked(tx, (id, task), start_hint(tx, id, human), human)?;
+    refuse_blocked(tx, (id, task), || start_hint(tx, id, human), human)?;
     let claimed = with_claim(line, env);
     tx.set_line(id, claimed, Path::Action);
     let phrase = claim_phrase(&env.actor);

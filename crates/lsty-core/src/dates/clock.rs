@@ -1,4 +1,4 @@
-use std::os::unix::ffi::OsStrExt as _;
+use std::{os::unix::ffi::OsStrExt as _, sync::OnceLock};
 
 use jiff::{
     Timestamp,
@@ -16,12 +16,22 @@ const ENV_NOW: &str = "LSTY_NOW";
 const ENV_TODAY: &str = "LSTY_TODAY";
 const NOON: i8 = 12;
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a clock's stamp was formatted, so that a test can
+    /// hold a write to one.
+    pub(crate) static FORMATTED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// The single reading of time for one action.
 #[derive(Clone, Debug)]
 pub struct Clock {
     now: Timestamp,
     today: Date,
     today_stamp: Stamp,
+    /// [`Clock::stamp`], formatted when first asked for.
+    stamp: OnceLock<String>,
     zone: TimeZone,
     fixed: bool,
 }
@@ -77,6 +87,7 @@ impl Clock {
             now,
             today,
             today_stamp,
+            stamp: OnceLock::new(),
             zone,
             fixed,
         })
@@ -102,9 +113,14 @@ impl Clock {
         self.today_stamp
     }
 
-    /// [`Clock::now`] as `YYYY-MM-DDTHHMMZ`, truncated to the minute.
-    pub(crate) fn stamp(&self) -> String {
-        self.now.strftime("%Y-%m-%dT%H%MZ").to_string()
+    /// [`Clock::now`] as `YYYY-MM-DDTHHMMZ`, truncated to the minute,
+    /// formatted once however many tasks it stamps.
+    pub(crate) fn stamp(&self) -> &str {
+        self.stamp.get_or_init(|| {
+            #[cfg(test)]
+            FORMATTED.with(|n| n.set(n.get() + 1));
+            self.now.strftime("%Y-%m-%dT%H%MZ").to_string()
+        })
     }
 
     /// [`Clock::now`] in the local zone as `YYYY-MM-DDTHH:MM:SS`.

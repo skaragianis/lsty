@@ -20,7 +20,7 @@ use super::{
 use crate::{
     errs::{Clause, Msg, Name, Of, Source},
     list::{FoundId, State, Task, TaskId},
-    todotxt::{Line, Stamp, TokenView, anchored, is_gap},
+    todotxt::{Line, Stamp, TokenView, anchored_line, is_gap},
 };
 
 impl Tx {
@@ -232,7 +232,7 @@ impl Tx {
         if held.is_some_and(kept) {
             return None;
         }
-        let stopped = anchored(&line.parts(), today, |l| l.cut(is_claim_tag));
+        let stopped = anchored_line(&line, today, |l| l.cut(is_claim_tag));
         Some((line, stopped))
     }
 
@@ -285,7 +285,7 @@ impl Tx {
         }
         let mut next = follow(|id| self.renamed.get(id), &line)?;
         if at.source == Source::Todo {
-            let cut = anchored(&next.parts(), today, |l| l.cut(is_lost));
+            let cut = anchored_line(&next, today, |l| l.cut(is_lost));
             // A done line with no completion date keeps a `dep:` that holds
             // its text off a stamp (see `anchored`): nothing to write.
             if cut.tokens().any(|t| is_lost(&t)) {

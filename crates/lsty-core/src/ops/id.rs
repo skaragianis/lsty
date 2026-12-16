@@ -14,7 +14,7 @@ use super::{
 use crate::{
     errs::{Code, Error, Msg, Name, Of, Refusal, Result, Source, lossy},
     list::{FoundId, Task, TaskId},
-    todotxt::{Id, Line, Stamp, anchored},
+    todotxt::{Id, Line, Stamp, anchored_line},
 };
 
 /// Gives each target an id: the one chosen, or else a random one. A
@@ -248,7 +248,7 @@ pub(super) fn put_id(
 /// stamp gets `today` as its creation date in front.
 pub(super) fn with_drawn_id(line: &Line, id: &Id, today: Stamp) -> Line {
     let token = format!("id:{id}");
-    anchored(&line.parts(), today, |l| l.with_token(token.as_bytes()))
+    anchored_line(line, today, |l| l.with_token(token.as_bytes()))
 }
 
 /// Refuses `chosen` for a task that has the id `have`, unless it is
