@@ -675,9 +675,9 @@ impl Side {
             "named a row the key did not act on: {name}"
         );
         let at = |n| line_named(n, now, press.files[1], name);
-        let all = [Of::Dependents, Of::Relinked];
-        let all = all.into_iter().flat_map(|of| said.named(of));
-        let all = all.map(|n| (at(n), Same::But(b"dep")));
+        let cut = said.named(Of::Dependents).map(|n| (at(n), Same::Unblocked));
+        let put = said.named(Of::Relinked).map(|n| (at(n), Same::Relinked));
+        let all = cut.chain(put);
         let followed = said.followed();
         let followed = followed.map(|(n, id)| (at(n), Same::Followed(id)));
         let all = all.chain(followed);
@@ -1190,7 +1190,8 @@ fn minute(model: &mut Model) {
 /// when it moves no line and keeps their number, each where it was. Lines
 /// it adds may go anywhere. A `written` line, a dependent the press says it
 /// unblocked or relinked (by its line after the write), may change in its
-/// `dep:` but nowhere else; one it says it stopped, in its claim tags.
+/// `dep:` but nowhere else; one it says it stopped, in its claim tags; one
+/// two clauses name, as each says.
 fn kept_lines(
     before: &[Vec<u8>; 2],
     after: &[Vec<u8>; 2],
@@ -1206,10 +1207,10 @@ fn kept_lines(
             .enumerate()
             .filter(|(i, _)| !seen.contains(&(file, *i)));
         let same = |line: &[u8], (j, now): (usize, &[u8])| {
+            let mut said = written.iter().filter(|(at, _)| *at == (file, j));
             now == line
-                || written.iter().any(|(at, same)| {
-                    *at == (file, j) && same.holds(now, line)
-                })
+                || said.clone().next().is_some()
+                    && said.all(|(_, same)| same.holds(now, line))
         };
         if in_place && was.len() == now.len() {
             others.all(|(i, line)| same(line, (i, now[i])))
