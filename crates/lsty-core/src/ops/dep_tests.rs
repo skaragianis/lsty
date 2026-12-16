@@ -1787,15 +1787,16 @@ fn a_message_is_found_again_by_its_row() {
     }
 }
 
-/// A write over `n` rows by its name, and the lines it looks at for an id
-/// per row.
-type Parsed = (&'static str, Over, [usize; 2]);
+/// A write over `n` rows by its name, the lines it looks at for an id per
+/// row, and the lines it builds from parts per row.
+type Parsed = (&'static str, Over, [usize; 2], usize);
 
 /// The writes a person makes over every row of a list: `do`, `start`,
-/// `rm` and `append`, and the lines each looks at for an id per row, on
-/// plain and on claimed rows (the ids of the edited rows are gathered only
-/// when a row has a new id or an origin, so a write that has none does not
-/// look at every row one more time).
+/// `rm` and `append`, the lines each looks at for an id per row, on plain
+/// and on claimed rows (the ids of the edited rows are gathered only when a
+/// row has a new id or an origin, so a write that has none does not look
+/// at every row one more time), and the lines it builds per row (only the
+/// done line is built; a claim is made on the line as it stands).
 const PARSED_ROWS: &[Parsed] = &[
     (
         "do",
@@ -1804,21 +1805,25 @@ const PARSED_ROWS: &[Parsed] = &[
             super::finish(env, &refs, super::DoOpts::default())
         },
         [2, 4],
+        1,
     ),
     (
         "start",
         |env, n| super::start(env, &parse_refs(&rows(n))?, PLAIN),
         [2, 3],
+        0,
     ),
     (
         "rm",
         |env, n| del(env, &parse_refs(&rows(n))?, PLAIN),
         [3, 5],
+        0,
     ),
     (
         "append",
         |env, n| append(env, &parse_refs(&rows(n))?, "x"),
         [3, 3],
+        0,
     ),
 ];
 
@@ -1828,36 +1833,71 @@ fn rows(n: usize) -> String {
     rows.join(",")
 }
 
-/// How many times a staged row's text is parsed, and how many lines are
-/// looked at for an id, by `write` over `n` rows that are `row`.
-fn parsed(row: &str, write: Over, n: usize) -> (usize, usize) {
+/// The work a write does, counted.
+struct Work {
+    /// Staged rows' texts parsed.
+    parses: usize,
+    /// Lines looked at for an id.
+    looked: usize,
+    /// Lines built from parts.
+    built: usize,
+    /// Times the clock's stamp was formatted.
+    formatted: usize,
+    /// Hints built.
+    hinted: usize,
+    /// Targets asked whether they name a done line reopening would empty.
+    asked: usize,
+}
+
+/// The work `write` does over `n` rows that are `row`.
+fn parsed(row: &str, write: Over, n: usize) -> Work {
     let each = |i: usize| row.replace('#', &i.to_string()) + "\n";
     let dir = folder((0..n).map(each).collect::<String>(), None);
-    super::staged::PARSED.set(0);
-    crate::list::LOOKED.set(0);
-    write(&dir.env(), n).expect("write");
-    (super::staged::PARSED.get(), crate::list::LOOKED.get())
+    let env = dir.env();
+    let counters = [
+        &super::staged::PARSED,
+        &crate::list::LOOKED,
+        &crate::todotxt::BUILT,
+        &crate::dates::FORMATTED,
+        &super::tx::HINTED,
+        &super::tx::EMPTIED_ASKED,
+    ];
+    for counter in counters {
+        counter.set(0);
+    }
+    write(&env, n).expect("write");
+    let [parses, looked, built, formatted, hinted, asked] =
+        counters.map(std::thread::LocalKey::get);
+    Work {
+        parses,
+        looked,
+        built,
+        formatted,
+        hinted,
+        asked,
+    }
 }
 
 /// A write parses the text of a staged row once, whatever checks read it:
 /// at most a parse per row, at each size; and gathers no ids it has no use
-/// for.
+/// for. It builds a task's new line from its parts at most once, formats
+/// the time once, builds no hint for a refusal it does not make, and asks
+/// no line of the todo file whether reopening would empty it.
 #[test]
 fn a_staged_row_is_parsed_once_per_write() {
     let kinds = ["T#", "T# started:2026-09-29T0800Z owner:agent2"];
     for (kind, row) in kinds.into_iter().enumerate() {
-        for &(name, write, looked) in PARSED_ROWS {
+        for &(name, write, looked, built) in PARSED_ROWS {
             for n in [25, 100] {
-                let (parses, seen) = parsed(row, write, n);
-                assert!(
-                    parses <= n,
-                    "{name} over {n} {row:?}: {parses} parses"
-                );
+                let at = format!("{name} over {n} {row:?}");
+                let work = parsed(row, write, n);
+                assert!(work.parses <= n, "{at}: {} parses", work.parses);
                 let most = looked[kind] * n;
-                assert!(
-                    seen <= most,
-                    "{name} over {n} {row:?}: {seen} looked"
-                );
+                assert!(work.looked <= most, "{at}: {} looked", work.looked);
+                let most = built * n;
+                assert!(work.built <= most, "{at}: {} built", work.built);
+                assert!(work.formatted <= 1, "{at}: {}", work.formatted);
+                assert_eq!((work.hinted, work.asked), (0, 0), "{at}");
             }
         }
     }

@@ -15,7 +15,7 @@ use super::{
 use crate::{
     errs::{Fixed, Of, Result},
     list::{State, TaskId},
-    todotxt::anchored,
+    todotxt::anchored_line,
 };
 
 /// Removes `started:`, `owner:` and `ended:` from each underway target.
@@ -48,9 +48,8 @@ fn stop_task(tx: &mut Tx, env: &Env<'_>, id: TaskId) -> Result<()> {
         tx.pass(id, (Pass::NotUnderway, None), None);
         return Ok(());
     }
-    let stopped = anchored(&line.parts(), env.clock.today_stamp(), |l| {
-        l.cut(is_claim_tag)
-    });
+    let stopped =
+        anchored_line(&line, env.clock.today_stamp(), |l| l.cut(is_claim_tag));
     tx.set_line(id, stopped, Path::Action);
     tx.did(name.of(Of::Fixed(Fixed::Stopped)));
     Ok(())

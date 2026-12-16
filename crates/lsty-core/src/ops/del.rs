@@ -1,5 +1,7 @@
 //! `del`: blank tasks, keeping every line number.
 
+use std::borrow::Cow;
+
 use super::{
     claim::{ClaimMode, Guard},
     env::Env,
@@ -33,17 +35,12 @@ pub fn del(
         for target in targets {
             tx.clear_spaces(target);
         }
-        let targets: Vec<Target> = targets
-            .iter()
-            .map(|t| {
-                let t = t.clone();
-                if tx.names_emptied(&t) {
-                    t.archived()
-                } else {
-                    t
-                }
-            })
-            .collect();
+        let mut targets = Cow::Borrowed(targets);
+        for at in 0..targets.len() {
+            if tx.names_emptied(&targets[at]) {
+                targets.to_mut()[at].archived = true;
+            }
+        }
         tx.each_guarded(&targets, guard, |tx, id| {
             let held = tx.id_text(id).unwrap_or_default();
             let name = tx.name(id);

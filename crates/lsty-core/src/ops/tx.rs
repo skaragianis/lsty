@@ -295,6 +295,12 @@ impl Tx {
     /// Whether `target` names a line of the done file that reopening
     /// would leave empty.
     pub(super) fn names_emptied(&self, target: &Target) -> bool {
+        // A line of the todo file lands in the todo file.
+        if matches!(target.line(), Some((Source::Todo, _))) {
+            return false;
+        }
+        #[cfg(test)]
+        EMPTIED_ASKED.with(|n| n.set(n.get() + 1));
         self.found(target).is_some_and(|task| {
             task.source() == Source::Done
                 && reopens_empty(self.snap.line(task))
@@ -600,6 +606,23 @@ pub(super) fn wrong_state(
         .with_field("state", Field::Str(state.as_str().to_owned()))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many hints were built, and how many targets were looked up for
+    /// a line of the done file that reopening would empty, so that a test
+    /// can hold a write that refuses nothing to none of either.
+    pub(super) static HINTED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(super) static EMPTIED_ASKED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Counts one hint built (`HINTED`).
+pub(super) fn hinted() {
+    #[cfg(test)]
+    HINTED.with(|n| n.set(n.get() + 1));
+}
+
 /// A hint to run `verb` on `names`, then `after`: `use lsty reopen 3
 /// first`, where the TUI writes the command its own way and the tasks by
 /// their rows; each name's role says what a selection makes of it.
@@ -677,6 +700,7 @@ impl Tx {
         (refused, name): (TaskId, Name),
         after: After,
     ) -> Hint {
+        hinted();
         let tasks: Vec<_> = self.called_tasks().collect();
         let inside = tasks.iter().flatten().any(|f| f.task_id() == refused);
         let each = tasks.iter().flatten().all(|f| takes(f));

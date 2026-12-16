@@ -10,6 +10,14 @@ fn reads_a_number_and_a_done_number() {
     );
     let done = parse_one("open", "done:3").unwrap();
     assert_eq!(done.line(), Some((Source::Done, 3)));
+    // A reference its key writes the same way keeps no copy of its text.
+    for written in ["12", "done:3", "0", "id:k3f9"] {
+        let target = parse_one("open", written).unwrap();
+        assert_eq!(
+            (target.given(), target.reference()),
+            (None, written.into())
+        );
+    }
 }
 
 /// The argument and the code and message it fails with.

@@ -5,7 +5,7 @@ use super::{
     env::{Actor, Env, Toggle},
     rules::blocked_error,
     tokens::is_claim_tag,
-    tx::{Tx, gone, wrong_state},
+    tx::{Tx, gone, hinted, wrong_state},
 };
 use crate::{
     errs::{
@@ -13,7 +13,7 @@ use crate::{
         Verb,
     },
     list::{Claim, Snapshot, Task, TaskId},
-    todotxt::{Line, anchored},
+    todotxt::{Line, anchored_line},
 };
 
 /// The flags that decide what happens to a claim.
@@ -56,12 +56,12 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
     )
 }
 
-/// Refuses a task that waits for another open task, with `hint`, its
-/// blockers named `by_actor`.
-pub(super) fn refuse_blocked(
+/// Refuses a task that waits for another open task, with the `hint` it
+/// then builds, its blockers named `by_actor`.
+pub(super) fn refuse_blocked<H: Into<Msg>>(
     tx: &Tx,
     (id, task): (TaskId, &Task),
-    hint: impl Into<Msg>,
+    hint: impl FnOnce() -> H,
     human: bool,
 ) -> Result<()> {
     if !task.blocked() {
@@ -70,12 +70,13 @@ pub(super) fn refuse_blocked(
     let snap = tx.snapshot();
     let said = blocked_said(snap, task, tx.name(id), &by_actor(snap, human));
     let err = blocked_error(snap, task, said, &|b| snap.ref_of(b));
-    Err(err.with_hint(hint))
+    Err(err.with_hint(hint()))
 }
 
 /// What a refusal to start the blocked task `id` tells to do: on a
 /// cycle, its `undep_hint`.
 pub(super) fn start_hint(tx: &Tx, id: TaskId, human: bool) -> Msg {
+    hinted();
     let undep = undep_hint(tx.snapshot(), id, tx.typed(id), human);
     undep.unwrap_or(Hint::Blocked(None)).into()
 }
@@ -154,7 +155,7 @@ pub(super) fn blockers(
 /// `line` with a new claim for the actor in place of its old one, and a
 /// text that then starts like a stamp given today's creation date.
 pub(super) fn with_claim(line: &Line, env: &Env<'_>) -> Line {
-    anchored(&line.parts(), env.clock.today_stamp(), |line| {
+    anchored_line(line, env.clock.today_stamp(), |line| {
         claimed(&line.cut(is_claim_tag), env)
     })
 }

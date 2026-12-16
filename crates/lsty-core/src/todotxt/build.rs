@@ -13,10 +13,20 @@ pub(crate) struct Parts<'a> {
     pub description: &'a [u8],
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many lines were built from parts, so that a test can hold a
+    /// write to one per task.
+    pub(crate) static BUILT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// Writes the line for `parts` in grammar order, `x`, priority,
 /// completion date, creation date, description, with one space after each
 /// part that is set.
 pub(crate) fn build(parts: &Parts<'_>) -> Vec<u8> {
+    #[cfg(test)]
+    BUILT.with(|n| n.set(n.get() + 1));
     let mut out = Vec::new();
     if parts.done {
         out.extend_from_slice(b"x ");
@@ -45,11 +55,33 @@ pub(crate) fn anchored(
     anchor: Stamp,
     edit: impl Fn(Line) -> Line,
 ) -> Line {
+    dated(parts, Line::parse(build(parts)), anchor, edit)
+}
+
+/// [`anchored`] for the parts of `line`, which it is already.
+pub(crate) fn anchored_line(
+    line: &Line,
+    anchor: Stamp,
+    edit: impl Fn(Line) -> Line,
+) -> Line {
+    dated(&line.parts(), line.clone(), anchor, edit)
+}
+
+/// `edit` made to `line`, the line `parts` build. Only a line that then
+/// reads back with a head `parts` did not give is edited again, with a
+/// creation date in front, or in front of its text on a done line with no
+/// completion date.
+fn dated(
+    parts: &Parts<'_>,
+    line: Line,
+    anchor: Stamp,
+    edit: impl Fn(Line) -> Line,
+) -> Line {
+    let edited = edit(line);
+    if same_head(&edited.parts(), parts) {
+        return edited;
+    }
     if parts.done && parts.completed.is_none() {
-        let edited = edit(Line::parse(build(parts)));
-        if same_head(&edited.parts(), parts) {
-            return edited;
-        }
         let front = edit(Line::parse(build(&Parts {
             description: b"",
             ..*parts
@@ -66,17 +98,7 @@ pub(crate) fn anchored(
     }
     // With a creation date no word can read as a stamp: edit the line there.
     let created = parts.created.or(parts.completed).or(Some(anchor));
-    let held = edit(Line::parse(build(&Parts { created, ..*parts })));
-    let description = held.description();
-    let bare = Line::parse(build(&Parts {
-        description,
-        ..*parts
-    }));
-    if bare.description() == description {
-        bare
-    } else {
-        held
-    }
+    edit(Line::parse(build(&Parts { created, ..*parts })))
 }
 
 /// Whether `a` and `b` have the same done mark, priority and dates.

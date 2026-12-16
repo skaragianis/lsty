@@ -21,7 +21,9 @@ mod tokens;
 mod trim;
 mod url;
 
-pub(crate) use build::{Parts, anchored, build};
+#[cfg(test)]
+pub(crate) use build::BUILT;
+pub(crate) use build::{Parts, anchored, anchored_line, build};
 pub use file::File;
 pub use filelink::FileLink;
 pub(crate) use filelink::clean;

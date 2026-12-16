@@ -19,7 +19,8 @@ use crate::{
     },
     list::{Snapshot, Task, TaskId},
     todotxt::{
-        ByKey, Kind, Line, Rec, TokenView, anchored, is_single_valued, trim,
+        ByKey, Kind, Line, Rec, TokenView, anchored_line, is_single_valued,
+        trim,
     },
 };
 
@@ -352,7 +353,7 @@ pub(super) fn without_claim(env: &Env<'_>, old: &Line, edited: &Line) -> Line {
     if !ended || !env.actor.is_human() {
         return edited.clone();
     }
-    anchored(&edited.parts(), env.clock.today_stamp(), |l| {
+    anchored_line(edited, env.clock.today_stamp(), |l| {
         l.cut(|t| t.is_tag(b"owner"))
     })
 }
