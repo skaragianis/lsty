@@ -127,4 +127,19 @@ impl Press<'_> {
     pub(super) const fn moves(&self) -> bool {
         matches!(self.aim, Some(Action::MoveTaskDown | Action::MoveTaskUp))
     }
+
+    /// Whether the key edits the words of a line, the one way a stamp can
+    /// change by text (core `Tx::stamp_word_refusal`): a field or a prompt
+    /// it commits, a `:` line, `gD`.
+    pub(super) const fn edits_words(&self) -> bool {
+        matches!(
+            self.aim,
+            Some(
+                Action::Commit
+                    | Action::Accept
+                    | Action::Execute
+                    | Action::DueToday
+            )
+        )
+    }
 }

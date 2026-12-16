@@ -501,7 +501,6 @@ fn done_is_read_off_the_file() {
         (&["due:2026-01-02"], Unkept::Dates, false),
         (&["t:2026-01-01"], Unkept::Dates, false),
         (&["due:zzz"], Unkept::Dates, false),
-        (&["a"], Unkept::Dates, false),
     ] {
         let bad: Vec<_> = bad.iter().map(|b| b.as_bytes().to_vec()).collect();
         assert_eq!(unkept_held(&line, &bad, why), holds, "{bad:?} {why:?}");

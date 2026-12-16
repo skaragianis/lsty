@@ -17,7 +17,7 @@ use lsty_core::{
         Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
-    todotxt::Line,
+    todotxt::{Line, Tags, TokenView},
 };
 
 use super::{
@@ -94,6 +94,12 @@ pub(crate) enum Lie {
     NotValidAsNotDates,
     /// A tag a note says was not kept, said as a word the line holds.
     ValueHeld,
+    /// A tag a note says was not kept, said as a `due:` or `t:` with a date
+    /// that a line holds.
+    ValueDate,
+    /// A tag a note says was not kept, said as a `rec:` with a recurrence
+    /// that a line holds.
+    ValueRec,
     FirstCountsTag,
     FirstWas,
     IsIdId,
@@ -524,11 +530,20 @@ impl Part<'_> {
             Self::Value(lie, tag) => {
                 let key =
                     Line::parse(tag.as_slice()).tokens().next()?.key.to_vec();
+                let date = |t: &TokenView<'_>, tags: &Tags<'_>| {
+                    t.is_tag(b"due") && tags.due.is_some()
+                        || t.is_tag(b"t") && tags.threshold.is_some()
+                };
+                let rec = |t: &TokenView<'_>, tags: &Tags<'_>| {
+                    t.is_tag(b"rec") && tags.rec.is_some()
+                };
                 let lies = [
-                    (lie, [key, b":".into(), TEXT.into()].concat()),
-                    (Lie::ValueHeld, held_token(at)?),
+                    Some((lie, [key, b":".into(), TEXT.into()].concat())),
+                    held_token(at).map(|t| (Lie::ValueHeld, t)),
+                    held_tag(at, date).map(|t| (Lie::ValueDate, t)),
+                    held_tag(at, rec).map(|t| (Lie::ValueRec, t)),
                 ];
-                nth(tag, lies, j)
+                nth(tag, lies.into_iter().flatten(), j)
             }
         }
     }
@@ -611,6 +626,22 @@ impl Typed<'_> {
 fn held_token(at: &At<'_, '_>) -> Option<Vec<u8>> {
     let line = Line::parse(at.about.first()?);
     Some(line.tokens().next()?.text.to_vec())
+}
+
+/// The first tag of the lines the press speaks of that `kept` reads as
+/// kept, by the tags core reads of it alone.
+fn held_tag(
+    at: &At<'_, '_>,
+    kept: impl Fn(&TokenView<'_>, &Tags<'_>) -> bool,
+) -> Option<Vec<u8>> {
+    let lines = at.about.iter().map(Line::parse);
+    lines.into_iter().find_map(|line| {
+        let tag = line.tokens().find(|t| {
+            let alone = Line::parse(t.text);
+            kept(t, &alone.tags())
+        })?;
+        Some(tag.text.to_vec())
+    })
 }
 
 impl Leaf<'_> {

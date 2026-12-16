@@ -235,6 +235,13 @@ pub(super) fn over(
     (closed(model, rows), lines)
 }
 
+/// A key that says a refusal writes nothing.
+fn left_alone(press: &Press<'_>) {
+    let refusal = press.said.clauses.iter().find(|c| c.kind.refuses());
+    let left = refusal.is_none() || press.files[0] == press.files[1];
+    assert!(left, "a refusal wrote: {refusal:?}: {}", press.name);
+}
+
 /// Each clause that echoes a line holds of it: an edit, the line as
 /// written; an echo, what [`echo_held`] reads; a next occurrence, an open
 /// line of its words; a refusal, the lines it is over (`over`) as it
@@ -249,6 +256,7 @@ pub(super) fn over(
 pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
     let board = board.read().unwrap_or_default();
     let (files, undo) = (press.files, press.aim == Some(Action::Undo));
+    left_alone(press);
     for c in &press.said.clauses {
         // The line of the task and the line at its place on the other side
         // of the key, and whether it is a line of done.txt.
@@ -319,16 +327,18 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
         let at = line_named(task, now, files[1], press.name);
         Line::parse(line_at(files[1], at).unwrap_or_default())
     };
-    let left = !c.kind.refuses() || files[0] == files[1];
-    let held = match (&c.name, &c.kind) {
+    Some(match (&c.name, &c.kind) {
         (_, Kind::Unwritten(Unwritten::AlreadyThere)) => press.moves(),
-        // a change to the tokens before a word that would make it one
+        // a key that edits the words, and a change to the tokens before a
+        // word that would make it one
         (Some(task), Kind::Unwritten(Unwritten::StampByText)) => {
-            line(task).tokens().any(|t| stamp_like(t.text))
+            let line = line(task);
+            press.edits_words()
+                && line.tokens().any(|t| stamp_like(line.head(), t.text))
         }
         // what the keys take off (claim, `dep:`, done tags) are tags
         (Some(task), Kind::Emptied) => {
-            !line(task).tokens().any(|t| t.kind == Token::Word)
+            line(task).tokens().all(|t| t.kind == Token::Tag)
         }
         (None, Kind::Over(over)) => over_held(*over, press),
         (None, Kind::Closed(name, shut)) => {
@@ -345,8 +355,7 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
             panic!("no check holds {c:?}: {}", press.name)
         }
         _ => return None,
-    };
-    Some(held && left)
+    })
 }
 
 /// Whether the one line the rule of a refused key read (of the files the
@@ -390,10 +399,10 @@ fn unkept_held(line: &Line, bad: &[Vec<u8>], why: Unkept) -> bool {
     })
 }
 
-/// Whether the word `word` reads as a stamp at the head of a line: `x`, a
-/// date or a priority.
-fn stamp_like(word: &[u8]) -> bool {
-    let head = Line::parse([word, b" z"].concat());
+/// Whether the word `word` reads as a stamp right after `head`, the stamps
+/// of its line: `x`, a date or a priority.
+fn stamp_like(head: &[u8], word: &[u8]) -> bool {
+    let head = Line::parse([head, word, b" z"].concat());
     head.tokens().next().map(|h| h.text) == Some(b"z")
 }
 

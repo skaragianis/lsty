@@ -685,7 +685,8 @@ impl Kind {
         }
     }
 
-    /// Whether the clause says the key was refused, which writes nothing.
+    /// Whether the clause says the key was refused, which writes nothing:
+    /// `NowOn`, an undo's or a redo's.
     pub(super) const fn refuses(&self) -> bool {
         matches!(
             self,
@@ -693,6 +694,7 @@ impl Kind {
                 | Self::Over(_)
                 | Self::Emptied
                 | Self::Closed(..)
+                | Self::NowOn(..)
         )
     }
 
