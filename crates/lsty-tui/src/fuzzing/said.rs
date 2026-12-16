@@ -493,8 +493,7 @@ pub(super) enum Kind {
     /// Words of a command no fuzz step runs (`next`, `archive`, `dedupe`,
     /// `restore`, `:reopen`, text `rm`, `--expect`), of a typed id, an added
     /// line already there or a held lock, which no fuzz step types or holds,
-    /// of an archived task whose id finds no single task, which no seed or
-    /// corpus input makes, or said to an agent only (`1 is not started`, a
+    /// or said to an agent only (`1 is not started`, a
     /// claim taken over).
     Unmade,
     /// `1 is done`, `1 is archived`: the state the task's line was in,
@@ -585,6 +584,9 @@ pub(crate) enum Shut {
     Archived,
     /// `is archived and has no id`: one with no `id:`.
     NoId,
+    /// `is archived and its id finds no single task`: one with an `id:`
+    /// lsty may not write.
+    IdFindsNone,
 }
 
 /// Why a key left the files as they were.
@@ -1175,6 +1177,7 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
         Screen::Closed(at) => Kind::Closed(at.clone(), Shut::Done),
         Screen::Archived(at) => Kind::Closed(at.clone(), Shut::Archived),
         Screen::NoId(at) => Kind::Closed(at.clone(), Shut::NoId),
+        Screen::IdFindsNone(at) => Kind::Closed(at.clone(), Shut::IdFindsNone),
         Screen::NewId(_) | Screen::Hidden(_) => {
             let Some(Kind::Twins(twins)) = last(out) else {
                 panic!("{screen:?} after {:?}", out.last());
@@ -1185,9 +1188,7 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
         Screen::RenewId(at) => Kind::Renew(Name::shown(at)),
         Screen::Sticky => return None,
         Screen::Notice(notice) => notice_kind(*notice),
-        Screen::Busy(_) | Screen::Emptied(..) | Screen::IdFindsNone(_) => {
-            Kind::Unmade
-        }
+        Screen::Busy(_) | Screen::Emptied(..) => Kind::Unmade,
         Screen::Sorted(_)
         | Screen::Opened(_)
         | Screen::Set(..)
