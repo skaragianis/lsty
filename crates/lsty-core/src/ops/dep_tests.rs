@@ -1786,3 +1786,79 @@ fn a_message_is_found_again_by_its_row() {
         assert!(large < 5 * small, "{kind}: {small} sought, then {large}");
     }
 }
+
+/// A write over `n` rows by its name, and the lines it looks at for an id
+/// per row.
+type Parsed = (&'static str, Over, [usize; 2]);
+
+/// The writes a person makes over every row of a list: `do`, `start`,
+/// `rm` and `append`, and the lines each looks at for an id per row, on
+/// plain and on claimed rows (the ids of the edited rows are gathered only
+/// when a row has a new id or an origin, so a write that has none does not
+/// look at every row one more time).
+const PARSED_ROWS: &[Parsed] = &[
+    (
+        "do",
+        |env, n| {
+            let refs = parse_refs(&rows(n))?;
+            super::finish(env, &refs, super::DoOpts::default())
+        },
+        [2, 4],
+    ),
+    (
+        "start",
+        |env, n| super::start(env, &parse_refs(&rows(n))?, PLAIN),
+        [2, 3],
+    ),
+    (
+        "rm",
+        |env, n| del(env, &parse_refs(&rows(n))?, PLAIN),
+        [3, 5],
+    ),
+    (
+        "append",
+        |env, n| append(env, &parse_refs(&rows(n))?, "x"),
+        [3, 3],
+    ),
+];
+
+/// The refs `1,2,..n`.
+fn rows(n: usize) -> String {
+    let rows: Vec<String> = (1..=n).map(|nr| nr.to_string()).collect();
+    rows.join(",")
+}
+
+/// How many times a staged row's text is parsed, and how many lines are
+/// looked at for an id, by `write` over `n` rows that are `row`.
+fn parsed(row: &str, write: Over, n: usize) -> (usize, usize) {
+    let each = |i: usize| row.replace('#', &i.to_string()) + "\n";
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    super::staged::PARSED.set(0);
+    crate::list::LOOKED.set(0);
+    write(&dir.env(), n).expect("write");
+    (super::staged::PARSED.get(), crate::list::LOOKED.get())
+}
+
+/// A write parses the text of a staged row once, whatever checks read it:
+/// at most a parse per row, at each size; and gathers no ids it has no use
+/// for.
+#[test]
+fn a_staged_row_is_parsed_once_per_write() {
+    let kinds = ["T#", "T# started:2026-09-29T0800Z owner:agent2"];
+    for (kind, row) in kinds.into_iter().enumerate() {
+        for &(name, write, looked) in PARSED_ROWS {
+            for n in [25, 100] {
+                let (parses, seen) = parsed(row, write, n);
+                assert!(
+                    parses <= n,
+                    "{name} over {n} {row:?}: {parses} parses"
+                );
+                let most = looked[kind] * n;
+                assert!(
+                    seen <= most,
+                    "{name} over {n} {row:?}: {seen} looked"
+                );
+            }
+        }
+    }
+}

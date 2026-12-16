@@ -153,6 +153,7 @@ where
         tx.say_claims(stops);
     }
     tx.say_cycles_back(env);
+    tx.forget_lines();
     Ok(())
 }
 

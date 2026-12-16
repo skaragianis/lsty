@@ -2,6 +2,7 @@
 //! file as read, the lines added, and the order they will be written in.
 
 use std::{
+    cell::OnceCell,
     collections::HashSet,
     sync::{
         Arc,
@@ -48,8 +49,10 @@ pub(super) struct Row {
     pub(super) raw: Arc<[u8]>,
     pub(super) eol: Eol,
     pub(super) path: Path,
-    /// For an added line, the line it was inserted after.
-    pub(super) anchor: Option<usize>,
+    /// For an added line, the line it was inserted after. A file read
+    /// holds at most `u32::MAX` bytes (`fsio` `read::MAX_LEN`), so its line
+    /// numbers fit.
+    pub(super) anchor: Option<u32>,
     pub(super) handle: Option<String>,
     /// The reference as the caller wrote it, when it was given.
     pub(super) given: Option<String>,
@@ -57,6 +60,23 @@ pub(super) struct Row {
     pub(super) blanked: bool,
     pub(super) moved: bool,
     pub(super) removed: bool,
+    /// The line `raw` parses to, once it is asked for; see [`Row::line`].
+    parsed: OnceCell<Arc<Line>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times the text of a staged row was parsed, so that a test
+    /// can hold a write to one parse per row.
+    pub(super) static PARSED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Parses the text of a staged row (counted in tests as `PARSED`).
+pub(super) fn parse(raw: &Arc<[u8]>) -> Line {
+    #[cfg(test)]
+    PARSED.with(|n| n.set(n.get() + 1));
+    Line::parse_shared(raw)
 }
 
 /// What an operation did to one line, as far as undo cares.
@@ -91,13 +111,14 @@ impl Row {
             blanked: false,
             moved: false,
             removed: false,
+            parsed: OnceCell::new(),
         }
     }
 
     pub(super) fn added(
         raw: Arc<[u8]>,
         path: Path,
-        anchor: Option<usize>,
+        anchor: Option<u32>,
     ) -> Self {
         Self {
             nr: None,
@@ -114,6 +135,7 @@ impl Row {
             blanked: false,
             moved: false,
             removed: false,
+            parsed: OnceCell::new(),
         }
     }
 
@@ -126,11 +148,30 @@ impl Row {
     /// The line a text edit made of the row, or `None` when the row is
     /// removed, blank or not on the text path (its text is as read until
     /// something sets it).
-    pub(super) fn edited_line(&self) -> Option<Line> {
+    pub(super) fn edited_line(&self) -> Option<Arc<Line>> {
         let unedited = self.path == Path::Action
             || self.removed
             || Line::is_blank_text(&self.raw);
-        (!unedited).then(|| Line::parse_shared(&self.raw))
+        (!unedited).then(|| self.line())
+    }
+
+    /// The line the text now parses to, parsed once however many checks
+    /// ask. A line that is not the parse of the text now (the text was set
+    /// by another way) is parsed again and not kept, so it can cost a
+    /// parse but never give a wrong answer.
+    pub(super) fn line(&self) -> Arc<Line> {
+        let kept = self.parsed.get_or_init(|| Arc::new(parse(&self.raw)));
+        if std::ptr::eq(kept.raw(), &raw const *self.raw) {
+            Arc::clone(kept)
+        } else {
+            Arc::new(parse(&self.raw))
+        }
+    }
+
+    /// Stages `line`, already parsed, as the text now.
+    pub(super) fn set_line(&mut self, line: Line) {
+        self.raw = line.shared();
+        self.parsed = OnceCell::from(Arc::new(line));
     }
 
     /// Whether the text of a kept line is not the one read.
@@ -298,6 +339,13 @@ impl StagedFile {
         &mut self.all
     }
 
+    /// Drops the parses the rows kept. The text and the state stay.
+    pub(super) fn forget_lines(&mut self) {
+        for row in &mut self.all {
+            row.parsed.take();
+        }
+    }
+
     /// Keeps a row apart from the order and says its index.
     pub(super) fn push_row(&mut self, row: Row) -> usize {
         self.state = new_state();
@@ -356,13 +404,15 @@ impl StagedFile {
         let mut at = self.run_start(after);
         while let Some(&next) = self.order.get(at) {
             let row = &self.all[next];
-            if !(row.added && row.anchor == Some(after)) {
+            if !(row.added && row.anchor.is_some_and(|a| a as usize == after))
+            {
                 break;
             }
             at += 1;
         }
         let index = self.all.len();
-        self.all.push(Row::added(raw, path, Some(after)));
+        self.all
+            .push(Row::added(raw, path, u32::try_from(after).ok()));
         self.order.insert(at, index);
         self.tail = Some(Tail { after, at });
         index
@@ -518,7 +568,7 @@ impl StagedFile {
             };
             let mut line = match known {
                 Some(line) if line.raw() == &*row.raw => line.clone(),
-                Some(_) | None => Line::parse_shared(&row.raw),
+                Some(_) | None => Line::clone(&row.line()),
             };
             line.eol = eol;
             lines.push(line);

@@ -1,7 +1,7 @@
 //! The claim guard: who may act on a task that is underway, and what a
 //! note says when the action takes the claim of another.
 
-use std::{borrow::Cow, cell::OnceCell};
+use std::{borrow::Cow, cell::OnceCell, sync::Arc};
 
 use super::{
     env::Actor,
@@ -173,7 +173,8 @@ impl Tx {
             let Some((name, _)) = said.claimed() else {
                 continue;
             };
-            if let Some(now) = said_after(said, self.written(name).as_ref()) {
+            if let Some(now) = said_after(said, self.written(name).as_deref())
+            {
                 self.restate_note(&notes, at, now);
             }
         }
@@ -203,13 +204,12 @@ impl Tx {
     /// The line the task `name` has as the write leaves it; none when it
     /// left it, when it is done or when it has no `started:`: it holds no
     /// claim then, and a line that says so is not parsed.
-    fn written(&self, name: &Name) -> Option<Line> {
+    fn written(&self, name: &Name) -> Option<Arc<Line>> {
         let row = self.row_at(name.row()?)?;
         let raw = &row.raw;
         let open = !raw.starts_with(b"x ");
         let started = || raw.windows(8).any(|w| w == b"started:");
-        (!row.removed && open && started())
-            .then(|| Line::parse_shared(&row.raw))
+        (!row.removed && open && started()).then(|| row.line())
     }
 
     /// Says `now` in the place of message `at`, a note too when it was

@@ -144,7 +144,7 @@ impl Tx {
     fn dep_loop(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
         let loops = after.loops(Task::waits);
         self.edited_rows().find_map(|(at, row)| {
-            let now = Line::parse_shared(&row.raw);
+            let now = row.line();
             let added = self.new_deps(row, &now);
             if added.is_empty() && !names_itself(&now) {
                 return None;

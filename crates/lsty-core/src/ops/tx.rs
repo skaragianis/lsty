@@ -272,7 +272,7 @@ impl Tx {
     pub(super) fn current(&self, id: TaskId) -> Option<Line> {
         let task = self.snap.task(id)?;
         let row = self.row(task)?;
-        Some(Line::parse_shared(&row.raw))
+        Some(Line::clone(&row.line()))
     }
 
     fn row(&self, task: &Task) -> Option<&Row> {
@@ -432,6 +432,27 @@ impl Tx {
                 row.raw = share(raw);
                 row.path = row.path.max(path);
             }
+        }
+    }
+
+    /// Drops the parses the rows kept, when every check is done.
+    pub(super) fn forget_lines(&mut self) {
+        self.todo.forget_lines();
+        self.done.forget_lines();
+    }
+
+    /// Stages `line` as the new text of a task, keeping the parse for the
+    /// checks. The same text as now stages nothing.
+    pub(super) fn set_line(&mut self, id: TaskId, line: Line, path: Path) {
+        let Some(task) = self.snap.task(id) else {
+            return;
+        };
+        let (source, index) = (task.source(), task.nr().index());
+        if let Some(row) = self.file_mut(source).rows_mut().get_mut(index)
+            && *row.raw != *line.raw()
+        {
+            row.set_line(line);
+            row.path = row.path.max(path);
         }
     }
 

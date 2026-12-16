@@ -51,7 +51,7 @@ fn stop_task(tx: &mut Tx, env: &Env<'_>, id: TaskId) -> Result<()> {
     let stopped = anchored(&line.parts(), env.clock.today_stamp(), |l| {
         l.cut(is_claim_tag)
     });
-    tx.set(id, stopped.raw(), Path::Action);
+    tx.set_line(id, stopped, Path::Action);
     tx.did(name.of(Of::Fixed(Fixed::Stopped)));
     Ok(())
 }

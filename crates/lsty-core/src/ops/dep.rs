@@ -336,7 +336,7 @@ fn add_deps(
             tx.say(name.of(Of::Waits(Waits::Already, vec![prereq])));
         }
     }
-    tx.set(task, line.raw(), Path::Action);
+    tx.set_line(task, line, Path::Action);
     Ok(())
 }
 
@@ -357,7 +357,7 @@ pub(super) fn wait_for(
             let line = anchored(&line.parts(), env.clock.today_stamp(), |l| {
                 l.with_token(&dep)
             });
-            tx.set(task, line.raw(), Path::Action);
+            tx.set_line(task, line, Path::Action);
             let line_ref = tx.line_ref(task)?;
             tx.side.push(line_ref);
         }
@@ -414,7 +414,7 @@ fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
             tx.did(name.of(Of::Waits(Waits::NoLonger, vec![prereq])));
         }
     }
-    tx.set(task, line.raw(), Path::Action);
+    tx.set_line(task, line, Path::Action);
     Ok(())
 }
 

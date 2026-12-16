@@ -223,7 +223,7 @@ impl Tx {
     /// that).
     fn stopped(&self, index: usize, today: Stamp) -> Option<(Line, Line)> {
         let row = self.todo.rows().get(index)?;
-        let line = Line::parse_shared(&row.raw);
+        let line = Line::clone(&row.line());
         // The row's own task as read, not the line a move came from.
         let was = row.task.and_then(|id| self.snap.task(id));
         let held = was.filter(|t| t.state() == State::Doing && t.blocked());
@@ -275,7 +275,7 @@ impl Tx {
         if !may_name(&row.raw, |id| lost.contains(id)) {
             return None;
         }
-        let line = Line::parse_shared(&row.raw);
+        let line = Line::clone(&row.line());
         let touched: BTreeSet<Vec<u8>> = (line.tokens())
             .filter(is_lost)
             .map(|t| t.value.to_vec())

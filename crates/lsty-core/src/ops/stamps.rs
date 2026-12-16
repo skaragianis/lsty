@@ -40,7 +40,7 @@ impl Tx {
             return Ok(());
         };
         let task = self.snap.task(id).ok_or_else(gone)?;
-        if hollowed(self.snap.line(task), &Line::parse_shared(&row.raw)) {
+        if hollowed(self.snap.line(task), &row.line()) {
             return Err(emptied(self, id));
         }
         Ok(())
@@ -138,7 +138,7 @@ impl Tx {
         for dep in self.new_deps(row, cur) {
             self.check_dep_target(&dep)?;
         }
-        let old = Line::parse_shared(&row.orig);
+        let old = super::staged::parse(&row.orig);
         match new_pri(&old, cur)? {
             Some(priority) => Err(self.pri_tag_error(row, priority)),
             None => Ok(()),
