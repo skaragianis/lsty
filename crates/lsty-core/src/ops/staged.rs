@@ -70,6 +70,12 @@ thread_local! {
     /// can hold a write to one parse per row.
     pub(super) static PARSED: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    /// How many of those parses a row kept for the next reader.
+    pub(super) static KEPT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// How many rows still held a parse when their file was sealed.
+    pub(super) static HELD: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// Parses the text of a staged row (counted in tests as `PARSED`).
@@ -160,12 +166,28 @@ impl Row {
     /// by another way) is parsed again and not kept, so it can cost a
     /// parse but never give a wrong answer.
     pub(super) fn line(&self) -> Arc<Line> {
-        let kept = self.parsed.get_or_init(|| Arc::new(parse(&self.raw)));
-        if std::ptr::eq(kept.raw(), &raw const *self.raw) {
-            Arc::clone(kept)
-        } else {
+        self.parsed.get_or_init(|| {
+            #[cfg(test)]
+            KEPT.with(|n| n.set(n.get() + 1));
             Arc::new(parse(&self.raw))
-        }
+        });
+        self.fresh()
+            .map_or_else(|| Arc::new(parse(&self.raw)), Arc::clone)
+    }
+
+    /// [`Row::line`] as a line of its own, for a reader that keeps it: the
+    /// kept parse when there is one, else a parse that is not kept.
+    fn owned_line(&self) -> Line {
+        self.fresh()
+            .map_or_else(|| parse(&self.raw), |kept| Line::clone(kept))
+    }
+
+    /// The kept parse, when it is the parse of the text now.
+    fn fresh(&self) -> Option<&Arc<Line>> {
+        let now = &raw const *self.raw;
+        self.parsed
+            .get()
+            .filter(|kept| std::ptr::eq(kept.raw(), now))
     }
 
     /// Stages `line`, already parsed, as the text now.
@@ -493,6 +515,11 @@ impl StagedFile {
 
     /// Fixes the bytes to write, once planning is over.
     pub(super) fn seal(&self) -> SealedFile {
+        #[cfg(test)]
+        HELD.with(|n| {
+            let held = self.all.iter().filter(|r| r.parsed.get().is_some());
+            n.set(n.get() + held.count());
+        });
         let bytes = self.build();
         let changed = !self.reads_as_read(&bytes);
         SealedFile {
@@ -568,7 +595,7 @@ impl StagedFile {
             };
             let mut line = match known {
                 Some(line) if line.raw() == &*row.raw => line.clone(),
-                Some(_) | None => Line::clone(&row.line()),
+                Some(_) | None => row.owned_line(),
             };
             line.eol = eol;
             lines.push(line);

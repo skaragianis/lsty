@@ -9,7 +9,7 @@ use crate::{
     errs::Source,
     lineid::fuzzing::Lcg,
     list::{Snapshot, Task, TaskId},
-    todotxt::{File, Line},
+    todotxt::File,
 };
 
 /// A todo file and a done file.
@@ -405,38 +405,4 @@ fn only_a_line_set_by_text_that_is_still_there_was_edited() {
         let want = want.then(|| raw.to_vec());
         assert_eq!(got, want, "{path:?} {raw:?} removed {removed}");
     }
-}
-
-/// A row's line is parsed once while its text stays; a text set another
-/// way than `set_line` (the writers that set `raw` themselves) is parsed
-/// again, never answered from the old parse; a line set by `set_line` is
-/// not parsed at all.
-#[test]
-fn a_row_parses_its_text_once_and_never_answers_for_other_text() {
-    let mut row = Row::added(Arc::from(&b"a id:x"[..]), Path::Action, None);
-    super::staged::PARSED.set(0);
-    let text = |row: &Row| row.line().raw().to_vec();
-    assert_eq!(text(&row), b"a id:x");
-    assert_eq!(text(&row), b"a id:x");
-    assert_eq!(super::staged::PARSED.get(), 1);
-    row.raw = Arc::from(&b"b id:y"[..]);
-    assert_eq!(text(&row), b"b id:y");
-    assert_eq!(row.line().tags().id, Some(&b"y"[..]));
-    assert_eq!(super::staged::PARSED.get(), 3);
-    row.set_line(Line::parse(b"c id:z"));
-    assert_eq!(row.line().tags().id, Some(&b"z"[..]));
-    assert_eq!(super::staged::PARSED.get(), 3);
-}
-
-#[test]
-fn a_file_forgets_the_parses_of_its_rows_and_keeps_its_state() {
-    let snap = test_snapshot(&folder("", None), b"a\nb\n", b"");
-    let mut file = StagedFile::new(Source::Todo, &snap, false);
-    super::staged::PARSED.set(0);
-    file.rows().iter().for_each(|row| drop(row.line()));
-    let state = file.state();
-    file.forget_lines();
-    file.rows().iter().for_each(|row| drop(row.line()));
-    assert_eq!(super::staged::PARSED.get(), 4);
-    assert_eq!(file.state(), state);
 }

@@ -1837,6 +1837,10 @@ fn rows(n: usize) -> String {
 struct Work {
     /// Staged rows' texts parsed.
     parses: usize,
+    /// Parses a row kept for the next check that reads it.
+    kept: usize,
+    /// Rows that still held a parse when their file was sealed.
+    held: usize,
     /// Lines looked at for an id.
     looked: usize,
     /// Lines built from parts.
@@ -1856,6 +1860,8 @@ fn parsed(row: &str, write: Over, n: usize) -> Work {
     let env = dir.env();
     let counters = [
         &super::staged::PARSED,
+        &super::staged::KEPT,
+        &super::staged::HELD,
         &crate::list::LOOKED,
         &crate::todotxt::BUILT,
         &crate::dates::FORMATTED,
@@ -1866,10 +1872,12 @@ fn parsed(row: &str, write: Over, n: usize) -> Work {
         counter.set(0);
     }
     write(&env, n).expect("write");
-    let [parses, looked, built, formatted, hinted, asked] =
+    let [parses, kept, held, looked, built, formatted, hinted, asked] =
         counters.map(std::thread::LocalKey::get);
     Work {
         parses,
+        kept,
+        held,
         looked,
         built,
         formatted,
@@ -1879,10 +1887,13 @@ fn parsed(row: &str, write: Over, n: usize) -> Work {
 }
 
 /// A write parses the text of a staged row once, whatever checks read it:
-/// at most a parse per row, at each size; and gathers no ids it has no use
-/// for. It builds a task's new line from its parts at most once, formats
-/// the time once, builds no hint for a refusal it does not make, and asks
-/// no line of the todo file whether reopening would empty it.
+/// at most a parse per row, at each size, kept in the row only for a
+/// check that reads it again (none of these does) and never past the
+/// checks; and gathers no ids it
+/// has no use for. It builds a task's new line from its parts at most
+/// once, formats the time once, builds no hint for a refusal it does not
+/// make, and asks no line of the todo file whether reopening would empty
+/// it.
 #[test]
 fn a_staged_row_is_parsed_once_per_write() {
     let kinds = ["T#", "T# started:2026-09-29T0800Z owner:agent2"];
@@ -1897,7 +1908,8 @@ fn a_staged_row_is_parsed_once_per_write() {
                 let most = built * n;
                 assert!(work.built <= most, "{at}: {} built", work.built);
                 assert!(work.formatted <= 1, "{at}: {}", work.formatted);
-                assert_eq!((work.hinted, work.asked), (0, 0), "{at}");
+                let none = (work.kept, work.held, work.hinted, work.asked);
+                assert_eq!(none, (0, 0, 0, 0), "{at}");
             }
         }
     }
