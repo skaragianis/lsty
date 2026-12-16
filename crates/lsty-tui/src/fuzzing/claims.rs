@@ -22,7 +22,7 @@ use super::{
     done_of, line_at, line_named, line_of, own,
     said::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
-        Of, Over, PASSES, Said, Unkept, Unwritten, Via, left_by,
+        Of, Over, PASSES, Said, Shut, Unkept, Unwritten, Via, left_by,
     },
     waits::holders,
     with_id,
@@ -295,7 +295,6 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
                 let ([line, _], done_file) = lines(task, 1);
                 is_held(*fixed, &Line::parse(line), done_file)
             }
-            (None, Kind::Closed(name)) => press.closed.as_ref() == Some(name),
             (None, Kind::Unselectable) => press.ranged,
             (_, kind) => {
                 let Some(held) = left_held(c, press, now) else {
@@ -332,6 +331,9 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
             !line(task).tokens().any(|t| t.kind == Token::Word)
         }
         (None, Kind::Over(over)) => over_held(*over, press),
+        (None, Kind::Closed(name, shut)) => {
+            press.closed.as_ref() == Some(name) && shut_held(*shut, press)
+        }
         (None, Kind::NoTask(typed)) => match typed.strip_prefix("id:") {
             Some(id) => holders(files[1], id.as_bytes()).is_empty(),
             None => typed.parse().is_ok_and(|n| !now.contains_key(&n)),
@@ -345,6 +347,22 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
         _ => return None,
     };
     Some(held && left)
+}
+
+/// Whether the one line the rule of a refused key read (of the files the
+/// list read) is as `said` says: done in todo.txt, or of done.txt, and then
+/// with no `id:`.
+fn shut_held(said: Shut, press: &Press<'_>) -> bool {
+    let &[at] = press.over else {
+        return false;
+    };
+    let line = Line::parse(line_at(press.listed, at).unwrap_or_default());
+    (at.0 == 1) == (said != Shut::Done)
+        && match said {
+            Shut::Done => line.is_done(),
+            Shut::Archived => true,
+            Shut::NoId => line.tags().id.is_none(),
+        }
 }
 
 /// Whether `line` holds each value `bad` a note says was not kept, as `why`
