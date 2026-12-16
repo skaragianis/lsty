@@ -58,7 +58,7 @@ impl<'a> Retelling<'a> {
         files: (&'a Snapshot, &'a Snapshot),
     ) -> Self {
         let (read, left) = files;
-        let remap = Remap::new(read, left, Some(undone), &[]);
+        let remap = Remap::new(read, left, Some(undone));
         let maps = [Source::Todo, Source::Done].map(|source| {
             let file = rec.files.iter().find(|f| f.source == source);
             file.map_or_else(Lines::default, |f| {

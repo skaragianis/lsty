@@ -344,7 +344,7 @@ impl Model {
         if read.serial() == self.snap.serial() {
             return self.lines();
         }
-        let moves = Moves::new(&self.snap, read, None, &[]);
+        let moves = Moves::new(&self.snap, read, None);
         let at =
             |(place, row): (Place, usize)| Some((moves.follow(place)?, row));
         let was = self.lines().into_iter().filter_map(at).collect();

@@ -74,12 +74,11 @@ pub(crate) struct Moves<'a> {
 impl<'a> Moves<'a> {
     /// The moves from `old` to `new`, which the write `wrote` made (its
     /// record and which step it was), or an outside edit when there is
-    /// none. `follow` are the lines to track exactly (see [`Remap::new`]).
+    /// none.
     pub(crate) fn new(
         old: &'a Snapshot,
         new: &Snapshot,
         wrote: Option<(&'a UndoRecord, Stepped)>,
-        follow: &[Place],
     ) -> Self {
         let record = wrote.map(|w| w.0);
         let landing = record.is_none().then(|| Landing::of(old, new));
@@ -88,7 +87,7 @@ impl<'a> Moves<'a> {
                 .map(|source| pair(landing, old, new, source))
         });
         Self {
-            remap: Remap::new(old, new, record, follow),
+            remap: Remap::new(old, new, record),
             landing,
             paired,
             old,
@@ -432,26 +431,12 @@ impl FileMap {
         map
     }
 
-    /// The map of a file that `file` wrote: `old` is the reading it
-    /// wrote over, `new` the file now. A line of `follow` whose text is
-    /// repeated is paired by the full diff, the others by the quick one.
-    fn written(
-        old: &File,
-        new: &File,
-        file: &FileRecord,
-        follow: &[Place],
-    ) -> Self {
+    /// The map of a file that `file` wrote, which is the file now. Every
+    /// line the write kept is followed exactly, twinned or not: the quick
+    /// diff pairs the task lines it did not stage.
+    fn written(file: &FileRecord) -> Self {
         let followed = exact(file);
-        let diffed = same(&new.lines, file.post());
-        let mut plain = if diffed
-            && twinned(old, file.source, follow, &followed.recorded)
-        {
-            lineid::remap(file.pre(), file.post())
-        } else if diffed {
-            file.diff_pre_to_post().to_vec()
-        } else {
-            map_file(old, new)
-        };
+        let mut plain = file.diff_pre_to_post().to_vec();
         let lines = followed.lines.iter().zip(&followed.recorded);
         for (at, (to, recorded)) in plain.iter_mut().zip(lines) {
             if *recorded {
@@ -501,12 +486,10 @@ impl Remap {
     /// the operation of `record`, if there was one. Places follow a
     /// diff, except that a line the operation moved or changed is followed
     /// to where it went, which a diff cannot tell when the line has a twin.
-    /// A line of `follow` that has a twin is paired as the full diff pairs it.
     pub(crate) fn new(
         old: &Snapshot,
         new: &Snapshot,
         record: Option<&UndoRecord>,
-        follow: &[Place],
     ) -> Self {
         Self {
             files: [Source::Todo, Source::Done].map(|source| {
@@ -515,9 +498,7 @@ impl Remap {
                 match record
                     .and_then(|r| r.files.iter().find(|f| f.source == source))
                 {
-                    Some(file) => {
-                        FileMap::written(before, after, file, follow)
-                    }
+                    Some(file) => FileMap::written(file),
                     None => FileMap::plain(map_file(before, after)),
                 }
             }),
@@ -554,24 +535,6 @@ impl Remap {
             nr: Nr::from_index(index).unwrap_or(nr),
         }
     }
-}
-
-/// Whether a line of `follow` in the `source` file of `old` has a twin.
-/// The lines in `recorded` are followed exactly, so their twins do not count.
-fn twinned(
-    old: &File,
-    source: Source,
-    follow: &[Place],
-    recorded: &[bool],
-) -> bool {
-    let texts: HashSet<&[u8]> = follow
-        .iter()
-        .filter(|p| {
-            p.source == source && recorded.get(p.nr.index()) != Some(&true)
-        })
-        .filter_map(|p| old.lines.get(p.nr.index()).map(Line::raw))
-        .collect();
-    old.lines.iter().filter(|l| texts.contains(l.raw())).count() > texts.len()
 }
 
 /// Files that did not change map every line to itself without a diff.

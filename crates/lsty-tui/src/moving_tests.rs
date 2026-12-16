@@ -874,12 +874,27 @@ fn an_archived_task_keeps_its_place_across_an_outside_write() {
     assert_eq!(rows_of(&model), ["x 2026-09-29 A2*", "B", "C"]);
 }
 
-// Duplicate lines: the cursor follows the line that was moved, by number.
+// Duplicate lines: the cursor follows its own line through a write, the
+// line moved, by number, or one whose twins on each side went, and so does
+// the selection `gv` takes back.
 #[test]
-fn the_cursor_follows_the_moved_line_among_twins() {
-    let dir = workdir("A\nB\nA\nC\n");
-    let mut model = model_of(dir.path());
-    press(&mut model, "2J");
-    assert_eq!(todo_of(dir.path()), "B\nA\nA\nC\n");
-    assert_eq!(model.cursor, 2);
+fn the_cursor_follows_its_own_line_among_twins() {
+    let rows = [
+        ("A\nB\nA\nC\n", "2J", "B\nA\nA\nC\n", 2, None),
+        (
+            "B\nB\nB\nC\n",
+            "jV<Esc>:del 1,3<CR>gv",
+            "\nB\n\nC\n",
+            0,
+            Some((0, 0)),
+        ),
+    ];
+    for (start, typed, file, cursor, selected) in rows {
+        let dir = workdir(start);
+        let mut model = model_of(dir.path());
+        keys(&mut model, typed);
+        assert_eq!(todo_of(dir.path()), file, "{typed}");
+        assert_eq!(model.cursor, cursor, "{typed}");
+        assert_eq!(model.selected_rows(), selected, "{typed}");
+    }
 }
