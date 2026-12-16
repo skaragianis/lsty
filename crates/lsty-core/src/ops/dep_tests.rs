@@ -1,6 +1,6 @@
 use super::{
     Actor, AddParams, ClaimOpts, Env, Outcome, add, append, del, dep, id,
-    parse_refs, prepend, replace, tag,
+    parse_refs, prepend, reopen, replace, tag,
     test_util::{Sequence, folder, parts, said},
     undep,
 };
@@ -1741,7 +1741,7 @@ const SOUGHT_ROWS: &[Sought] = &[
     (
         "x 2026-09-01 A id:a\n",
         "T# dep:a started:2026-09-29T0800Z owner:agent2",
-        |env, _| super::reopen(env, &parse_refs("1")?, PLAIN),
+        |env, _| reopen(env, &parse_refs("1")?, PLAIN),
         |n| format!("{} stopped: waits for 1 (was claimed by agent2)", n + 1),
     ),
     (
@@ -1847,16 +1847,19 @@ struct Work {
     built: usize,
     /// Times the clock's stamp was formatted.
     formatted: usize,
+    /// Lines cut.
+    cuts: usize,
     /// Hints built.
     hinted: usize,
     /// Targets asked whether they name a done line reopening would empty.
     asked: usize,
 }
 
-/// The work `write` does over `n` rows that are `row`.
-fn parsed(row: &str, write: Over, n: usize) -> Work {
+/// The work `write` does over `first` and `n` rows that are `row`.
+fn parsed(first: &str, row: &str, write: Over, n: usize) -> Work {
     let each = |i: usize| row.replace('#', &i.to_string()) + "\n";
-    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let rows = (0..n).map(each).collect::<String>();
+    let dir = folder(format!("{first}{rows}"), None);
     let env = dir.env();
     let counters = [
         &super::staged::PARSED,
@@ -1865,6 +1868,7 @@ fn parsed(row: &str, write: Over, n: usize) -> Work {
         &crate::list::LOOKED,
         &crate::todotxt::BUILT,
         &crate::dates::FORMATTED,
+        &crate::todotxt::CUT,
         &super::tx::HINTED,
         &super::tx::EMPTIED_ASKED,
     ];
@@ -1872,8 +1876,17 @@ fn parsed(row: &str, write: Over, n: usize) -> Work {
         counter.set(0);
     }
     write(&env, n).expect("write");
-    let [parses, kept, held, looked, built, formatted, hinted, asked] =
-        counters.map(std::thread::LocalKey::get);
+    let [
+        parses,
+        kept,
+        held,
+        looked,
+        built,
+        formatted,
+        cuts,
+        hinted,
+        asked,
+    ] = counters.map(std::thread::LocalKey::get);
     Work {
         parses,
         kept,
@@ -1881,6 +1894,7 @@ fn parsed(row: &str, write: Over, n: usize) -> Work {
         looked,
         built,
         formatted,
+        cuts,
         hinted,
         asked,
     }
@@ -1901,7 +1915,7 @@ fn a_staged_row_is_parsed_once_per_write() {
         for &(name, write, looked, built) in PARSED_ROWS {
             for n in [25, 100] {
                 let at = format!("{name} over {n} {row:?}");
-                let work = parsed(row, write, n);
+                let work = parsed("", row, write, n);
                 assert!(work.parses <= n, "{at}: {} parses", work.parses);
                 let most = looked[kind] * n;
                 assert!(work.looked <= most, "{at}: {} looked", work.looked);
@@ -1911,6 +1925,38 @@ fn a_staged_row_is_parsed_once_per_write() {
                 let none = (work.kept, work.held, work.hinted, work.asked);
                 assert_eq!(none, (0, 0, 0, 0), "{at}");
             }
+        }
+    }
+    a_cascade_reads_and_cuts_each_dependent_once();
+}
+
+/// Removing a task its n dependents wait for, or blocking n claimed
+/// tasks, reads each once, keeps no parse, cuts each line once, written
+/// or not, and builds a line from parts only for a line it dates (and
+/// the target's own). So does a reopen of texts that start like a mark.
+fn a_cascade_reads_and_cuts_each_dependent_once() {
+    let gone: Over = |env, _| del(env, &parse_refs("1")?, PLAIN);
+    let back: Over = |env, _| reopen(env, &parse_refs("1")?, PLAIN);
+    let all: Over = |env, n| reopen(env, &parse_refs(&rows(n))?, PLAIN);
+    let (open, done) = ("A id:k3\n", "x 2026-09-28 A id:k3\n");
+    let claimed = "dep:k3 T# started:2026-09-29T0800Z owner:agent2";
+    let cascades = [
+        (open, gone, "dep:k3 T#", 0),
+        (open, gone, "x 2026-09-28 dep:k3 2026-01-01 T#", 1),
+        (open, gone, "x dep:k3 T#", 0),
+        (open, gone, "x dep:k3 2026-01-01 T#", 0),
+        (done, back, claimed, 0),
+        ("", all, "x 2026-09-28 x T# wontdo:true", 2),
+    ];
+    for (first, write, row, built) in cascades {
+        for n in [25, 100] {
+            let work = parsed(first, row, write, n);
+            let at = format!("over {n} {row:?}");
+            assert!(work.parses <= n + 1, "{at}: {} parses", work.parses);
+            assert!(work.cuts <= n, "{at}: {} cuts", work.cuts);
+            let most = built * n + 1;
+            assert!(work.built <= most, "{at}: {} built", work.built);
+            assert_eq!((work.kept, work.held), (0, 0), "{at}");
         }
     }
 }

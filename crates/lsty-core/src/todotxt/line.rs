@@ -370,6 +370,10 @@ impl Line {
             .filter(|(_, t)| matches(t))
             .map(|(i, _)| i)
             .collect();
+        #[cfg(test)]
+        if !found.is_empty() {
+            super::build::CUT.with(|n| n.set(n.get() + 1));
+        }
         found
             .into_iter()
             .rev()

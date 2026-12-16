@@ -65,13 +65,13 @@ pub(crate) fn own_id(raw: &Arc<[u8]>) -> Option<&[u8]> {
 }
 
 /// The done mark, priority and dates at the start of a line.
-struct Head {
+pub(super) struct Head {
     blank: bool,
     done: bool,
     priority: Option<Priority>,
     completed: Option<Stamp>,
     created: Option<Stamp>,
-    desc_start: usize,
+    pub(super) desc_start: usize,
 }
 
 impl Head {
@@ -92,7 +92,7 @@ impl Head {
 
     /// The head of `raw`; a blank line has none, and its description
     /// starts at its end.
-    fn of(raw: &[u8]) -> Self {
+    pub(super) fn of(raw: &[u8]) -> Self {
         let blank = Line::is_blank_text(raw);
         let rest = |pos: usize| raw.get(pos..).unwrap_or_default();
         let done = raw.starts_with(b"x ");

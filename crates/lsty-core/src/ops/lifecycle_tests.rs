@@ -168,6 +168,57 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "a finish drops another's owner: before a date and a space",
+        todo: "owner:bob 2026-09-01 \n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 2026-09-29 2026-09-01 \n",
+        msgs: &["1 done: 2026-09-01"],
+        state: Some(State::Done),
+        ..BASE
+    },
+    Case {
+        name: "a start that dates a date word keeps the space after it",
+        todo: "owner:bob 2026-09-01 \n",
+        ops: &[Op::Start],
+        want: "2026-09-29 2026-09-01  started:2026-09-29T0900Z\n",
+        msgs: &["1 started"],
+        state: Some(State::Doing),
+        ..BASE
+    },
+    Case {
+        name: "a reopen gives a lone x no date",
+        todo: "x 2026-09-28 x wontdo:true\n",
+        ops: &[Op::Reopen],
+        want: "x\n",
+        msgs: &["1 reopened"],
+        ..BASE
+    },
+    Case {
+        name: "a reopen gives a lone (A) no date",
+        todo: "x 2026-09-28 (A) wontdo:true\n",
+        ops: &[Op::Reopen],
+        want: "(A)\n",
+        msgs: &["1 reopened"],
+        ..BASE
+    },
+    Case {
+        name: "a reopen of a task without text leaves no blank line",
+        todo: "x 2026-09-28  \n",
+        ops: &[Op::Reopen],
+        want: "2026-09-29  \n",
+        msgs: &["1 reopened"],
+        ..BASE
+    },
+    Case {
+        name: "a finish gives a date word that a tab follows no date",
+        todo: "(A) owner:me 2026-09-01 pri:B\t+p\n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 2026-09-01\t+p pri:A\n",
+        msgs: &["1 done: 2026-09-01"],
+        state: Some(State::Done),
+        ..BASE
+    },
+    Case {
         name: "stop a done",
         todo: "x 2026-09-28 A started:2026-09-29T0800Z\n",
         ops: &[Op::Stop],
