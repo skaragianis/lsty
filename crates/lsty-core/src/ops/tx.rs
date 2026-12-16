@@ -428,17 +428,28 @@ impl Tx {
         raw: impl AsRef<[u8]>,
         path: Path,
     ) {
-        let Some(task) = self.snap.task(id) else {
-            return;
-        };
-        let (source, index) = (task.source(), task.nr().index());
-        if let Some(row) = self.file_mut(source).rows_mut().get_mut(index) {
-            let raw = raw.as_ref();
-            if *row.raw != *raw {
-                row.raw = share(raw);
-                row.path = row.path.max(path);
-            }
+        let raw = raw.as_ref();
+        if let Some(row) = self.changed_row(id, raw, path) {
+            row.raw = share(raw);
         }
+    }
+
+    /// The row of task `id` when `raw` is not its text, its path raised
+    /// to `path`.
+    fn changed_row(
+        &mut self,
+        id: TaskId,
+        raw: &[u8],
+        path: Path,
+    ) -> Option<&mut Row> {
+        let task = self.snap.task(id)?;
+        let (source, index) = (task.source(), task.nr().index());
+        let row = self.file_mut(source).rows_mut().get_mut(index)?;
+        if *row.raw == *raw {
+            return None;
+        }
+        row.path = row.path.max(path);
+        Some(row)
     }
 
     /// Drops the parses the rows kept, when every check is done.
@@ -450,15 +461,8 @@ impl Tx {
     /// Stages `line` as the new text of a task, keeping the parse for the
     /// checks. The same text as now stages nothing.
     pub(super) fn set_line(&mut self, id: TaskId, line: Line, path: Path) {
-        let Some(task) = self.snap.task(id) else {
-            return;
-        };
-        let (source, index) = (task.source(), task.nr().index());
-        if let Some(row) = self.file_mut(source).rows_mut().get_mut(index)
-            && *row.raw != *line.raw()
-        {
+        if let Some(row) = self.changed_row(id, line.raw(), path) {
             row.set_line(line);
-            row.path = row.path.max(path);
         }
     }
 

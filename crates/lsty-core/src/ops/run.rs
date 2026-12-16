@@ -153,7 +153,6 @@ where
         tx.say_claims(stops);
     }
     tx.say_cycles_back(env);
-    tx.forget_lines();
     Ok(())
 }
 
@@ -207,8 +206,10 @@ pub(super) struct Sealed {
 }
 
 impl Tx {
-    /// Ends the plan and fixes the bytes of both files.
-    fn seal(self) -> Sealed {
+    /// Ends the plan and fixes the bytes of both files. The parses the
+    /// rows kept for the checks go first.
+    fn seal(mut self) -> Sealed {
+        self.forget_lines();
         Sealed {
             todo: self.todo.seal(),
             done: self.done.seal(),

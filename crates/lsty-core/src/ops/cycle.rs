@@ -143,7 +143,9 @@ impl Tx {
     /// same link.
     fn dep_loop(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
         let loops = after.loops(Task::waits);
-        self.edited_rows().find_map(|(at, row)| {
+        // A line emptied links nothing, and is not parsed to see so.
+        let mut linking = self.edited_rows().filter(|(_, row)| !row.is_gone());
+        linking.find_map(|(at, row)| {
             let now = row.line();
             let added = self.new_deps(row, &now);
             if added.is_empty() && !names_itself(&now) {
