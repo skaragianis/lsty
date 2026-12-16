@@ -8,7 +8,7 @@ use std::{
 
 use lsty_core::{
     clip::Pasteboard,
-    errs::{Role, Shown, Source, lossy},
+    errs::{Id, Role, Shown, Source, lossy},
     keys::Action,
     lineid,
     links::link_in,
@@ -360,8 +360,8 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
 
 /// Whether the one line the rule of a refused key read (of the files the
 /// list read) is as `said` says: done in todo.txt, or of done.txt, and then
-/// with no `id:`.
-fn shut_held(said: Shut, press: &Press<'_>) -> bool {
+/// with no `id:` or with one lsty may not write.
+pub(super) fn shut_held(said: Shut, press: &Press<'_>) -> bool {
     let &[at] = press.over else {
         return false;
     };
@@ -371,6 +371,9 @@ fn shut_held(said: Shut, press: &Press<'_>) -> bool {
             Shut::Done => line.is_done(),
             Shut::Archived => true,
             Shut::NoId => line.tags().id.is_none(),
+            Shut::IdFindsNone => {
+                line.tags().id.is_some_and(|id| Id::new(id).is_none())
+            }
         }
 }
 

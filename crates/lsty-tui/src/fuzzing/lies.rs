@@ -22,9 +22,10 @@ use lsty_core::{
 
 use super::{
     Files, Kind, Message, Press, Rows, Side,
+    claims::shut_held,
     finished::name_finished,
     has_id, line_at,
-    said::{ClauseKind, KindName},
+    said::{ClauseKind, KindName, Shut},
 };
 use crate::said::shown;
 
@@ -167,7 +168,9 @@ pub(crate) enum Lie {
     SomeArchivedAsSomeDone,
     ClosedAsArchived,
     ArchivedAsNoId,
+    ArchivedAsIdFindsNone,
     NoIdAsIdFindsNone,
+    IdFindsNoneAsNoId,
     HiddenSwitch,
     TakesNoTasksCommand,
     NoTaskHeld,
@@ -857,9 +860,7 @@ fn some(notice: Notice, press: &Press<'_>) -> Option<(Lie, Notice)> {
 
 /// The lie of the clause `c` said at `press` as another form, with its
 /// fields, that the product's own branch for it excludes.
-#[expect(clippy::too_many_lines, reason = "one arm per kind of clause")]
 fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
-    let screen = |lie, s| Some((lie, C::Screen(s)));
     match c {
         C::Of(name, of) => {
             let (lie, of) = of_sibling(of)?;
@@ -892,17 +893,9 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
             Lie::TasksMovedAsChanged,
             C::Count(Count::Tasks(*n, Tasks::Changed(true))),
         )),
-        // `actions.rs` `refuse`: done of a line of todo.txt, archived of one
-        // of done.txt, and of a dependent's, whether it has an id; said of
-        // a line it is false of
-        C::Screen(Screen::Closed(at)) => {
-            screen(Lie::ClosedAsArchived, Screen::Archived(at.clone()))
-        }
-        C::Screen(Screen::Archived(at)) if holds_id(press) => {
-            screen(Lie::ArchivedAsNoId, Screen::NoId(at.clone()))
-        }
-        C::Screen(Screen::NoId(at)) => {
-            screen(Lie::NoIdAsIdFindsNone, Screen::IdFindsNone(at.clone()))
+        C::Screen(s) => {
+            let (lie, s) = shut_sibling(s, press)?;
+            Some((lie, C::Screen(s)))
         }
         C::Moved { .. }
         | C::Archived(..)
@@ -921,13 +914,51 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
         | C::Hint(_)
         | C::Tail(_)
         | C::Way(..)
-        | C::Screen(..)
         | C::TakesNoTasks(_)
         | C::NoTask(_)
         | C::Fail(_)
         | C::Logged(_)
         | C::Command(_) => None,
     }
+}
+
+/// `actions.rs` `refuse` on one closed task, `screen`: done of a line of
+/// todo.txt, archived of one of done.txt, and of a dependent's, whether it
+/// has an id lsty may write; said of a line it is false of.
+fn shut_sibling(screen: &Screen, press: &Press<'_>) -> Option<(Lie, Screen)> {
+    Some(match screen {
+        Screen::Closed(at) => {
+            (Lie::ClosedAsArchived, Screen::Archived(at.clone()))
+        }
+        Screen::Archived(at) if shut_held(Shut::IdFindsNone, press) => {
+            (Lie::ArchivedAsNoId, Screen::NoId(at.clone()))
+        }
+        Screen::Archived(at) => {
+            (Lie::ArchivedAsIdFindsNone, Screen::IdFindsNone(at.clone()))
+        }
+        Screen::NoId(at) => {
+            (Lie::NoIdAsIdFindsNone, Screen::IdFindsNone(at.clone()))
+        }
+        Screen::IdFindsNone(at) => {
+            (Lie::IdFindsNoneAsNoId, Screen::NoId(at.clone()))
+        }
+        Screen::Notice(_)
+        | Screen::Busy(_)
+        | Screen::Emptied(..)
+        | Screen::Sorted(_)
+        | Screen::Opened(_)
+        | Screen::Set(..)
+        | Screen::Hidden(_)
+        | Screen::NewId(_)
+        | Screen::RenewId(_)
+        | Screen::Theme(..)
+        | Screen::Sticky
+        | Screen::Links(_)
+        | Screen::Failed(..)
+        | Screen::Warning(..)
+        | Screen::Filter(_)
+        | Screen::Value(_) => return None,
+    })
 }
 
 /// What a clause says of its task, `of`, said as another form with its
@@ -976,17 +1007,6 @@ fn of_sibling(of: &O) -> Option<(Lie, O)> {
         | O::NextAdded(..)
         | O::Claim(..) => return None,
     })
-}
-
-/// Whether a line the rule of the key at `press` read holds an `id:`.
-fn holds_id(press: &Press<'_>) -> bool {
-    let lines = press
-        .over
-        .iter()
-        .filter_map(|&at| line_at(press.listed, at));
-    lines
-        .into_iter()
-        .any(|l| Line::parse(l).tags().id.is_some())
 }
 
 /// The path `path`, which ends at its first task again, with its last step

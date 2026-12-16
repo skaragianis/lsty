@@ -524,7 +524,7 @@ fn in_a_panel_no_key_that_works_is_dim() {
 
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
-const SEEDED: [(ClauseKind, &str); 47] = [
+const SEEDED: [(ClauseKind, &str); 48] = [
     ((K::Added, None), "write undo redo"),
     ((K::Back, None), "write redo"),
     ((K::Blocked, None), "refused"),
@@ -535,6 +535,7 @@ const SEEDED: [(ClauseKind, &str); 47] = [
     ((K::Closed, Some(Sub::Shut(Shut::Done))), "refused"),
     ((K::Closed, Some(Sub::Shut(Shut::Archived))), "refused"),
     ((K::Closed, Some(Sub::Shut(Shut::NoId))), "refused"),
+    ((K::Closed, Some(Sub::Shut(Shut::IdFindsNone))), "refused"),
     ((K::Count, None), "write refused undo redo"),
     ((K::Cycle, None), "refused"),
     ((K::Deleted, None), "write undo redo"),
@@ -657,7 +658,7 @@ const UNSAID: [(Pair, &str); 1] = [(
 /// The seeds that, together, make each kind of `SEEDED`, judge each pair
 /// of `UNSAID` and let each of `UNHELD` survive: the rest are replayed in
 /// the shards, each once. Sorted.
-const WITNESSES: [&str; 46] = [
+const WITNESSES: [&str; 47] = [
     "a-blocker-in-both-files-is-its-open-todo-copy",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
     "a-field-dep-on-a-renewed-twin-says-the-line-its-old-dep-followed-to",
@@ -678,6 +679,7 @@ const WITNESSES: [&str; 46] = [
     "a-task-done-with-a-bad-rec-says-no-next-occurrence",
     "a-twin-refusal-names-the-row-shown-1",
     "a-visual-move-counts-the-tasks-moved-and-set-refuses-the-selection",
+    "an-archived-id-lsty-may-not-write-finds-no-single-task",
     "an-undo-of-a-cut-self-loop-beside-an-outside-twin-brings-back-its-loop",
     "an-undo-of-a-put-back-says-it-again",
     "an-undo-of-an-edit-keeps-the-cut",

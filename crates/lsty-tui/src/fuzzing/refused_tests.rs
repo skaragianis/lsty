@@ -33,28 +33,48 @@ pub(super) fn writes_nothing() {
     }
 }
 
-/// A refusal on one done task names it as the list showed it (`shown`),
-/// and is said of the done line of todo.txt the rule read, not of an open
-/// one or one in done.txt; it writes nothing.
+/// A refusal on one closed task names it as the list showed it (`shown`),
+/// and is said of the one line the rule read, as it says: a done line of
+/// todo.txt, not an open one or one in done.txt; a line of done.txt, with
+/// no id or with one lsty may not write. It writes nothing.
 pub(super) fn closed_lines(shown: Option<Shown>) {
     let rows = HashMap::new();
-    let listed: Files = [b"x D\nE".to_vec(), b"x D".to_vec()];
-    let closed = |name: Option<Shown>, at, after| {
-        let (mut press, over) = (press(&rows, &[]), [at]);
-        (press.closed, press.listed, press.over) = (name, &listed, &over);
-        press.files = [&NONE, after];
-        press.said = read([C::Screen(Screen::Closed(Shown::Row(1)))]);
-        let held = || echoes_held(&press, &rows, &Board::default());
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
-    };
-    let table = [
-        (shown.clone(), (0, 0), &NONE),
-        (shown.clone(), (0, 1), &NONE),
-        (shown.clone(), (1, 0), &NONE),
-        (shown, (0, 0), &listed),
-        (Some(Shown::Row(2)), (0, 0), &NONE),
-        (None, (0, 0), &NONE),
+    let listed: Files = [
+        b"x D\nE".to_vec(),
+        b"x D\nx F id:b\nx G id:old/key".to_vec(),
     ];
-    let held = table.map(|(name, at, after)| closed(name, at, after));
-    assert_eq!(held, [true, false, false, false, false, false]);
+    let closed =
+        |name: Option<Shown>, at, after, said: fn(Shown) -> Screen| {
+            let (mut press, over) = (press(&rows, &[]), [at]);
+            (press.closed, press.listed, press.over) = (name, &listed, &over);
+            press.files = [&NONE, after];
+            press.said = read([C::Screen(said(Shown::Row(1)))]);
+            let held = || echoes_held(&press, &rows, &Board::default());
+            catch_unwind(AssertUnwindSafe(held)).is_ok()
+        };
+    let table = [
+        (
+            shown.clone(),
+            (0, 0),
+            &NONE,
+            Screen::Closed as fn(_) -> _,
+            true,
+        ),
+        (shown.clone(), (0, 1), &NONE, Screen::Closed, false),
+        (shown.clone(), (1, 0), &NONE, Screen::Closed, false),
+        (shown.clone(), (0, 0), &listed, Screen::Closed, false),
+        (Some(Shown::Row(2)), (0, 0), &NONE, Screen::Closed, false),
+        (None, (0, 0), &NONE, Screen::Closed, false),
+        (shown.clone(), (1, 1), &NONE, Screen::Archived, true),
+        (shown.clone(), (0, 0), &NONE, Screen::Archived, false),
+        (shown.clone(), (1, 0), &NONE, Screen::NoId, true),
+        (shown.clone(), (1, 1), &NONE, Screen::NoId, false),
+        (shown.clone(), (1, 2), &NONE, Screen::IdFindsNone, true),
+        (shown.clone(), (1, 1), &NONE, Screen::IdFindsNone, false),
+        (shown, (1, 0), &NONE, Screen::IdFindsNone, false),
+    ];
+    for (name, at, after, said, held) in table {
+        let s = said(Shown::Row(1));
+        assert!(closed(name, at, after, said) == held, "{s:?} at {at:?}");
+    }
 }
