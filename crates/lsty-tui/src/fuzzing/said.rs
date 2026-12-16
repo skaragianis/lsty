@@ -34,6 +34,7 @@ pub(crate) enum Sub {
     Is(Is),
     Over(Over),
     Unkept(Unkept),
+    Unwritten(Unwritten),
 }
 
 #[cfg(test)]
@@ -44,6 +45,7 @@ impl Sub {
             Self::Is(_) => KindName::Is,
             Self::Over(_) => KindName::Over,
             Self::Unkept(_) => KindName::Unkept,
+            Self::Unwritten(_) => KindName::Unwritten,
         }
     }
 }
@@ -54,7 +56,8 @@ pub(crate) fn clause_kinds() -> impl Iterator<Item = ClauseKind> {
     use strum::IntoEnumIterator as _;
     let subs = (Is::iter().map(Sub::Is))
         .chain(Over::iter().map(Sub::Over))
-        .chain(Unkept::iter().map(Sub::Unkept));
+        .chain(Unkept::iter().map(Sub::Unkept))
+        .chain(Unwritten::iter().map(Sub::Unwritten));
     let subs: Vec<_> = subs.map(|s| (s.kind(), Some(s))).collect();
     let bare: Vec<_> = KindName::iter()
         .filter(|k| subs.iter().all(|s| s.0 != *k))
@@ -473,9 +476,9 @@ pub(super) enum Kind {
     /// Words that claim nothing of the files: of what was typed, of the
     /// view, of another program.
     Told,
-    /// `2 is already there`, `2 unchanged`, `nothing changed`, `: a text
-    /// edit can't change a stamp`: the key left the files as they were.
-    Unwritten,
+    /// `2 is already there`, `: a text edit can't change a stamp`: the key
+    /// left the files as they were.
+    Unwritten(Unwritten),
     /// A refusal of a key that says what the tasks it is over are.
     Over(Over),
     /// `the list changed — look again`, `the task is gone`: the files
@@ -567,6 +570,16 @@ pub(crate) enum Over {
     NoLink,
 }
 
+/// Why a key left the files as they were.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(strum::EnumIter, PartialOrd, Ord))]
+pub(crate) enum Unwritten {
+    /// `2 is already there`: a move whose tasks' lines stay as they were.
+    AlreadyThere,
+    /// `: a text edit can't change a stamp`: a text edit refused.
+    StampByText,
+}
+
 /// Why the values a note names were not kept as typed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(strum::EnumIter, PartialOrd, Ord))]
@@ -632,10 +645,11 @@ impl Kind {
             | Self::Closed(_)
             | Self::Is(_)
             | Self::Unselectable
-            | Self::Unwritten
+            | Self::Unwritten(_)
             | Self::Over(_)
             | Self::NoTask(_)
             | Self::Unkept(..)
+            | Self::Emptied
             | Self::Unmade => By::Echo,
             // `Finished`: `finished.rs` also holds that the key wrote over
             // the copy.
@@ -645,14 +659,18 @@ impl Kind {
             | Self::Names(..)
             | Self::Followed(..)
             | Self::Finished(_)
-            | Self::Added
-            | Self::Emptied => By::Named,
+            | Self::Added => By::Named,
             Self::Told => By::Nothing("words that claim nothing of the files"),
             Self::Stale => {
                 By::Nothing("unchecked: the reading the key was aimed from")
             }
             Self::Stack => By::Nothing("unchecked: the undo and redo stacks"),
         }
+    }
+
+    /// Whether the clause says the key was refused, which writes nothing.
+    pub(super) const fn refuses(&self) -> bool {
+        matches!(self, Self::Unwritten(_) | Self::Over(_) | Self::Emptied)
     }
 
     /// Whether a pass holds the clause true of the files: it is made, and
@@ -670,6 +688,7 @@ impl Kind {
             Self::Is(is) => Some(Sub::Is(*is)),
             Self::Over(over) => Some(Sub::Over(*over)),
             Self::Unkept(.., why) => Some(Sub::Unkept(*why)),
+            Self::Unwritten(why) => Some(Sub::Unwritten(*why)),
             Self::Claim { .. }
             | Self::Yours
             | Self::Back(_)
@@ -690,7 +709,6 @@ impl Kind {
             | Self::Count(..)
             | Self::Closed(_)
             | Self::Told
-            | Self::Unwritten
             | Self::Stale
             | Self::Stack
             | Self::Unmade
@@ -755,7 +773,7 @@ impl Kind {
         match self {
             Self::Left => Said::Left,
             Self::Told
-            | Self::Unwritten
+            | Self::Unwritten(_)
             | Self::Over(_)
             | Self::Stale
             | Self::Stack
@@ -1310,16 +1328,16 @@ const fn fixed_kind(fixed: Fixed) -> Kind {
         Fixed::BadRec | Fixed::SeriesEnded => Kind::Series(fixed, None),
         Fixed::IsDone => Kind::Is(Is::Done),
         Fixed::IsArchived => Kind::Is(Is::Archived),
+        Fixed::AlreadyThere => Kind::Unwritten(Unwritten::AlreadyThere),
+        Fixed::StampByText => Kind::Unwritten(Unwritten::StampByText),
         Fixed::Unchanged
         | Fixed::EditedMeanwhile
         | Fixed::ClaimByText
-        | Fixed::StampByText
         | Fixed::IdNeverChanged
-        | Fixed::AlreadyThere
         | Fixed::AlreadyAtTop
         | Fixed::AlreadyAtEnd
-        | Fixed::NothingChanged => Kind::Unwritten,
-        Fixed::AlreadyGone
+        | Fixed::NothingChanged
+        | Fixed::AlreadyGone
         | Fixed::AlreadyOpen
         | Fixed::NotArchived
         | Fixed::NotStarted

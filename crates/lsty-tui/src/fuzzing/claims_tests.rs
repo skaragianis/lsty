@@ -413,6 +413,25 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
     a_refusal_names_a_done_task_the_list_showed();
 }
 
+/// A key refused writes nothing, whatever it says of the task it names.
+fn a_refusal_writes_nothing() {
+    let rows = HashMap::from([(1, (0, 0)), (2, (0, 1))]);
+    let files: Files = [b"dep:b\nA x".to_vec(), Vec::new()];
+    let wrote: Files = [b"dep:b\nA x\nB".to_vec(), Vec::new()];
+    let fixed = [Fixed::WouldBeEmpty, Fixed::StampByText, Fixed::AlreadyThere];
+    for (row, fixed) in [1, 2, 2].into_iter().zip(fixed) {
+        let refused = |after| {
+            let mut press = press(&rows, &[]);
+            (press.files, press.aim) =
+                ([&files, after], Some(Action::MoveTaskUp));
+            press.said = read([of(row, O::Fixed(fixed))]);
+            let held = || echoes_held(&press, &rows, &Board::default());
+            catch_unwind(AssertUnwindSafe(held)).is_ok()
+        };
+        assert!(refused(&files) && !refused(&wrote), "{fixed:?}");
+    }
+}
+
 /// A refusal on a done task names the one the key acts on, as the list
 /// showed it before the key, even when another writer has since taken it
 /// from the files, and not another done row. A command refuses a selection
@@ -456,6 +475,7 @@ fn a_refusal_names_a_done_task_the_list_showed() {
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     assert!(refused(true, false) && !refused(false, true));
+    a_refusal_writes_nothing();
     // Its `<CR>` counts by `do` when the command it types runs `do`.
     for (typed, want) in [("do", true), ("Do", true), ("del ", false)] {
         let mut side = Side::new(b"A\nB", 0);
