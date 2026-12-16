@@ -61,6 +61,8 @@ pub(super) enum Name {
     Done(usize),
     /// A task by its `id:`: `id:a`.
     Id(String),
+    /// A line a refused paste would have added, by its words: `X`.
+    Words(String),
 }
 
 impl Name {
@@ -77,7 +79,8 @@ impl Name {
             Shown::Line(nr) => Self::Line(nr.index() + 1),
             Shown::Done(nr) => Self::Done(nr.index() + 1),
             Shown::Id(id) => Self::Id(id.clone()),
-            Shown::Words(_) | Shown::Typed(_) => {
+            Shown::Words(words) => Self::Words(words.clone()),
+            Shown::Typed(_) => {
                 panic!("{shown:?} names no task")
             }
         }
@@ -97,7 +100,9 @@ impl Name {
     pub(super) fn row(&self) -> Option<usize> {
         match self {
             Self::Row(row) => Some(*row),
-            Self::Line(_) | Self::Done(_) | Self::Id(_) => None,
+            Self::Line(_) | Self::Done(_) | Self::Id(_) | Self::Words(_) => {
+                None
+            }
         }
     }
 
@@ -106,7 +111,7 @@ impl Name {
         match self {
             Self::Line(n) => Some((0, n.saturating_sub(1))),
             Self::Done(n) => Some((1, n.saturating_sub(1))),
-            Self::Row(_) | Self::Id(_) => None,
+            Self::Row(_) | Self::Id(_) | Self::Words(_) => None,
         }
     }
 }
@@ -505,9 +510,12 @@ pub(super) enum Kind {
     /// would leave it with no words; a task the key acted on, or one that
     /// waits for it, whose `dep:` a delete would take.
     Emptied,
-    /// A dependent a paste did not put back (`dep:b not restored`, `a
-    /// dependent of b is gone`), by the id it waited for.
+    /// `dep:b not restored`: a dependent a paste did not put back, by the
+    /// id it waited for.
     Unrestored(String),
+    /// `a dependent of b is gone`: one it did not put back as another
+    /// program took it out.
+    Gone(String),
     /// `a dependent of b changed since`: a dependent the clipboard holds of
     /// the id it waited for, whose line moved since the reading the paste
     /// was aimed from; it comes with [`Kind::Unrestored`] on the id.
@@ -571,7 +579,9 @@ impl Kind {
             | Self::Renew(_)
             | Self::InBoth => By::Twins,
             Self::Count(..) => By::Count,
-            Self::Unrestored(_) | Self::ChangedSince(_) => By::Clip,
+            Self::Unrestored(_) | Self::Gone(_) | Self::ChangedSince(_) => {
+                By::Clip
+            }
             Self::Echo(_)
             | Self::Edited(_)
             | Self::Series(..)
@@ -650,6 +660,7 @@ impl Kind {
             | Self::Unselectable
             | Self::Emptied
             | Self::Unrestored(_)
+            | Self::Gone(_)
             | Self::ChangedSince(_)
             | Self::Edited(_) => None,
         };
@@ -745,6 +756,7 @@ impl Kind {
             | Self::Count(..)
             | Self::Closed(_)
             | Self::Unrestored(_)
+            | Self::Gone(_)
             | Self::ChangedSince(_)
             | Self::Loop(_)
             | Self::Series(..)
@@ -1001,7 +1013,7 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         ),
         C::IdInBoth(i, todo, done) => (id(i), in_both(todo, done)),
         C::IdTaken(i, _) | C::IdLeftIn(i, ..) => (id(i), Kind::Unmade),
-        C::Unrestored(i) | C::DependentGone(i) => {
+        C::Unrestored(i) => {
             if let Some(last) = out.last_mut()
                 && last.kind == Kind::Left
             {
@@ -1009,6 +1021,7 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
             }
             (None, Kind::Unrestored(i.clone()))
         }
+        C::DependentGone(i) => (None, Kind::Gone(i.clone())),
         C::Count(count) => (None, Count::of(count)),
         C::TakesNoTasks(_) => (None, Kind::Unselectable),
         C::Screen(screen) => match on_screen(screen, out) {

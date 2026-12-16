@@ -124,6 +124,9 @@ pub(crate) struct Model {
     pub(crate) shows: Shows,
     pub(crate) matchers: BTreeMap<Mode, Matcher>,
     pub(crate) rows: Vec<Row>,
+    /// Whether the rows stand in the order of their lines in the files,
+    /// as they were built: then a line is found among them by a search.
+    pub(crate) ordered: bool,
     /// The order of the rows; `File` is the manual order.
     pub(crate) sort: SortField,
     /// The tasks shown though the view does not match them.
@@ -268,6 +271,7 @@ impl Model {
             cancel,
             clip: None,
             rows: Vec::new(),
+            ordered: false,
             sticky: Sticky::default(),
             natural: Natural::default(),
             cursor: 0,
@@ -774,6 +778,8 @@ impl Model {
             last.settle(&self.rows, &self.snap);
         }
         let ctx = self.context();
+        self.ordered =
+            self.sort == SortField::File && self.sticky.keeps_order();
         self.rows = rows::build(
             &self.snap,
             &self.scope(),

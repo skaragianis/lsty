@@ -29,7 +29,7 @@ use super::{
 };
 use crate::{
     history::History,
-    messages::name_of,
+    messages::words_of,
     model::Model,
     press::{Command, repeats_over},
     rows::Row,
@@ -116,7 +116,9 @@ impl<'a> Claim<'a> {
         // A task named by its `id:` is where each file set holds it.
         let by_id = |files| match name {
             Name::Id(id) => with_id(files, id, press.name),
-            Name::Row(_) | Name::Line(_) | Name::Done(_) => line_of(name, now),
+            Name::Row(_) | Name::Line(_) | Name::Done(_) | Name::Words(_) => {
+                line_of(name, now)
+            }
         };
         Self {
             holder,
@@ -218,7 +220,7 @@ fn closed(model: &Model, rows: &[Row]) -> Option<Shown> {
     }
     let lines = (row.source == Source::Todo).then(|| model.lines());
     let place = lines.and_then(|l| l.get(&row.place()).copied());
-    Some(place.map_or_else(|| Shown::Words(name_of(line)), Shown::Row))
+    Some(place.map_or_else(|| Shown::Words(words_of(line)), Shown::Row))
 }
 
 /// The rows `action` acts on, those of the [`count`] it runs with: how a
@@ -242,7 +244,10 @@ pub(super) fn over(
 /// among the done lines (a line another writer moved is not where the list
 /// showed it): one the key archived among those of done.txt after the key,
 /// one more than before, a closed task a key refused among those before.
-pub(super) fn echoes_held(press: &Press<'_>, now: &Rows) {
+/// One named by its words is a line of the clipboard (`board`): only a
+/// refused paste names a line it would have added so.
+pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
+    let board = board.read().unwrap_or_default();
     let (files, undo) = (press.files, press.aim == Some(Action::Undo));
     for c in &press.said.clauses {
         // The line of the task and the line at its place on the other side
@@ -254,6 +259,12 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows) {
             (lines, at.0 == 1)
         };
         let held = match (&c.name, &c.kind) {
+            (Some(Name::Words(words)), Kind::Echo(echo)) => {
+                let would = |l: &Line| *words == words_of(l);
+                let lines = board.split(|b| *b == b'\n').map(Line::parse);
+                let held = |l: Line| echo_held(echo, [&l, &l], false, false);
+                lines.filter(would).any(held)
+            }
             // An undo or redo that takes a `dep:` off, on an id that finds no
             // single task, says the waiting line as it leaves it.
             (Some(task), Kind::Edited(line)) => {

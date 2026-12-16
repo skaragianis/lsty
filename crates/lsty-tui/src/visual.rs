@@ -12,6 +12,7 @@ use lsty_core::{
 
 use crate::{
     counts::ids_of,
+    history::StepId,
     model::{Lost, Model},
     press::Refusal,
     rows::Row,
@@ -72,10 +73,10 @@ struct Held {
 }
 
 /// The tasks of a selection one write took out, or put in the other file:
-/// its undo, or its redo when it was an undo, gives them back.
+/// its undo, or its redo when it was an undo, gives them back: the next
+/// rewind of that step.
 struct Took {
-    /// How many steps the undo stack held below that write.
-    depth: usize,
+    step: StepId,
     /// How many lines the files held before it.
     len: usize,
     /// Their lines before it, and those of the ends of the selection.
@@ -153,26 +154,17 @@ impl Held {
     }
 }
 
-/// The reading `new` that `moves` made of the one before: by an outside
-/// edit, or by a write of this session, told by whether it is an undo or a
-/// redo and by the steps of the undo stack.
-struct Reading<'a> {
-    moves: &'a Moves<'a>,
-    new: &'a Snapshot,
-    wrote: Option<(bool, usize)>,
-}
-
 impl Tasks {
-    /// The tasks after the reading `now` of the lines `rows` were built
-    /// from.
-    fn follow(self, rows: &[Row], now: &Reading<'_>) -> Self {
+    /// The tasks after the reading `new` that `moves` made of the lines
+    /// `rows` were built from: an outside edit or a write of this session.
+    fn follow(self, rows: &[Row], moves: &Moves<'_>, new: &Snapshot) -> Self {
         let held = match self {
             Self::Shown(anchor, cursor) => {
-                shown(rows, (anchor, cursor)).follow(now)
+                shown(rows, (anchor, cursor)).follow(moves, new)
             }
             Self::Held(Held { marks, out }) => {
                 let (ends, lines) = (marks.ends, marks.lines());
-                Was { lines, ends, out }.follow(now)
+                Was { lines, ends, out }.follow(moves, new)
             }
             Self::Changed => None,
         };
@@ -202,10 +194,10 @@ fn shown(
 }
 
 impl<I: Iterator<Item = Place>> Was<I> {
-    fn follow(self, now: &Reading<'_>) -> Option<Held> {
-        match now.wrote {
-            Some(wrote) => self.wrote(now, wrote),
-            None => self.edited(now),
+    fn follow(self, moves: &Moves<'_>, new: &Snapshot) -> Option<Held> {
+        match moves.wrote {
+            Some((_, by)) => self.wrote(moves, new, by.id()),
+            None => self.edited(moves, new),
         }
     }
 
@@ -231,8 +223,7 @@ impl<I: Iterator<Item = Place>> Was<I> {
 
     /// The tasks after an outside edit: none when it changed one of them,
     /// or came while one was out.
-    fn edited(self, now: &Reading<'_>) -> Option<Held> {
-        let Reading { moves, new, .. } = *now;
+    fn edited(self, moves: &Moves<'_>, new: &Snapshot) -> Option<Held> {
         // A line the edit kept has its text: only the rest are compared.
         let (marks, gone, out) = self.moved(new, |at| {
             moves.kept(at).or_else(|| {
@@ -248,21 +239,15 @@ impl<I: Iterator<Item = Place>> Was<I> {
     /// that did not give the files back as they were.
     fn wrote(
         self,
-        &Reading { moves, new, .. }: &Reading<'_>,
-        (undone, depth): (bool, usize),
+        moves: &Moves<'_>,
+        new: &Snapshot,
+        step: StepId,
     ) -> Option<Held> {
         let ends = self.ends;
         let (mut marks, lines, mut out) =
             self.moved(new, |at| moves.follow(at));
-        let back = if undone {
-            out.pop_if(|took| took.depth == depth)
-        } else {
-            // The redo that would give these back is gone: no step does.
-            let lost = out.iter_mut().filter(|took| took.depth >= depth);
-            lost.for_each(|took| took.depth = usize::MAX);
-            None
-        };
-        if let Some(back) = back {
+        // A new write is of a new step: it gives nothing back.
+        if let Some(back) = out.pop_if(|took| took.step == step) {
             // An undo that leaves out a line numbers the rest anew.
             if back.len != marks.on.len() {
                 return None;
@@ -273,7 +258,7 @@ impl<I: Iterator<Item = Place>> Was<I> {
         if !lines.is_empty() {
             let len = files(moves.old).iter().sum();
             out.push(Took {
-                depth,
+                step,
                 len,
                 lines,
                 ends,
@@ -405,25 +390,15 @@ impl Model {
 
     /// Follows the places remembered across a reading `moves` made: the
     /// history, the clipboard, the sticky lines, the peek, the pointer, the
-    /// last selection and the jump list (`jumps.rs`). `undone` tells of a
-    /// write of this session whether it is an undo or a redo.
-    pub(crate) fn remap_places(
-        &mut self,
-        moves: &Moves<'_>,
-        undone: Option<bool>,
-    ) {
+    /// last selection and the jump list (`jumps.rs`).
+    pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
         self.hist.follow(&moves.remap);
         self.remap_clip(moves);
         self.sticky.remap(moves);
         self.remap_peek(moves);
         self.remap_pointer(moves);
-        let now = Reading {
-            moves,
-            new: &self.snap,
-            wrote: undone.map(|undone| (undone, self.hist.undo.len())),
-        };
         self.last_visual = self.last_visual.take().map(|last| Last {
-            tasks: last.tasks.follow(&self.rows, &now),
+            tasks: last.tasks.follow(&self.rows, moves, &self.snap),
             seen: Cell::default(),
         });
         self.remap_jumps(moves);

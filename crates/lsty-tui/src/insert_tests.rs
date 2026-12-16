@@ -134,13 +134,36 @@ fn a_types_at_the_end_of_the_text_and_keep_adding_leaves_the_task_alone() {
     }
 }
 
+// The cursor goes to the new task wherever the order puts its row: next to
+// the task it was on, above or below it in a sorted list, or, pasted, under
+// a task just archived that still shows.
 #[test]
-fn a_new_task_ends_insert_mode_unless_keep_adding_is_on() {
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "oOne<CR>");
-    assert_eq!(todo_of(dir.path()), "Buy\n2026-09-29 One id:t001\nCall\n");
-    assert!(model.cursor_at().is_none());
+fn a_new_task_takes_the_cursor_and_ends_insert_mode() {
+    for (seq, want, cursor) in [
+        ("oOne<CR>", "Buy\n2026-09-29 One id:t001\nCall\nPay\n", 1),
+        (
+            ":sort alpha<CR>GoAsk<CR>",
+            "Buy\nCall\nPay\n2026-09-29 Ask id:t001\n",
+            0,
+        ),
+        (
+            ":sort alpha<CR>OZip<CR>",
+            "2026-09-29 Zip id:t001\nBuy\nCall\nPay\n",
+            3,
+        ),
+        ("yyGxp", "Buy\nCall\n\n2026-09-29 Buy id:t001\n", 3),
+    ] {
+        let config = Config {
+            auto_archive: true,
+            ..alone()
+        };
+        let list = format!("{LIST}Pay\n");
+        let (dir, mut model) = workdir_model(&list, config);
+        keys(&mut model, seq);
+        assert_eq!(todo_of(dir.path()), want, "{seq}");
+        assert!(model.cursor_at().is_none(), "{seq}");
+        assert_eq!(model.cursor, cursor, "{seq}");
+    }
 }
 
 // Nothing typed, nothing created.

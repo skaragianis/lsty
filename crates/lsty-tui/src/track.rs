@@ -15,6 +15,8 @@ use lsty_core::{
     todotxt::{File, Line},
 };
 
+use crate::history::{StepId, Way};
+
 #[cfg(test)]
 thread_local! {
     /// How many lines were walked to follow lines from one reading to the
@@ -64,18 +66,22 @@ pub(crate) struct Moves<'a> {
     /// same task, file by file.
     paired: Option<[Vec<Went>; 2]>,
     pub(crate) old: &'a Snapshot,
+    /// What the write of this session that made the new reading did, and
+    /// which write that was.
+    pub(crate) wrote: Option<(&'a UndoRecord, Stepped)>,
 }
 
 impl<'a> Moves<'a> {
-    /// The moves from `old` to `new`, which a write of `record` made, or
-    /// an outside edit when there is none. `follow` are the lines to track
-    /// exactly (see [`Remap::new`]).
+    /// The moves from `old` to `new`, which the write `wrote` made (its
+    /// record and which step it was), or an outside edit when there is
+    /// none. `follow` are the lines to track exactly (see [`Remap::new`]).
     pub(crate) fn new(
         old: &'a Snapshot,
         new: &Snapshot,
-        record: Option<&UndoRecord>,
+        wrote: Option<(&'a UndoRecord, Stepped)>,
         follow: &[Place],
     ) -> Self {
+        let record = wrote.map(|w| w.0);
         let landing = record.is_none().then(|| Landing::of(old, new));
         let paired = landing.as_ref().map(|landing| {
             [Source::Todo, Source::Done]
@@ -86,6 +92,7 @@ impl<'a> Moves<'a> {
             landing,
             paired,
             old,
+            wrote,
         }
     }
 
@@ -370,8 +377,29 @@ pub(crate) struct Wrote<'a> {
     pub(crate) record: &'a UndoRecord,
     /// The lines the write was about.
     pub(crate) touched: &'a [Touched],
-    /// Whether the write is an undo or a redo.
-    pub(crate) undone: bool,
+    /// Which write it is, and whether it is an undo or a redo.
+    pub(crate) step: Stepped,
+}
+
+/// A write of this session: a new step, or an undo or a redo of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stepped {
+    New(StepId),
+    Rewound(StepId, Way),
+}
+
+impl Stepped {
+    /// The step it wrote.
+    pub(crate) const fn id(self) -> StepId {
+        match self {
+            Self::New(id) | Self::Rewound(id, _) => id,
+        }
+    }
+
+    /// Whether it is an undo or a redo.
+    pub(crate) const fn rewound(self) -> bool {
+        matches!(self, Self::Rewound(..))
+    }
 }
 
 /// Where the lines of the old reading went in the new one.

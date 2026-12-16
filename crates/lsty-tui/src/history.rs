@@ -24,7 +24,8 @@ use crate::{
     prompt::Kind as PromptKind,
     retell::Retelling,
     rows::Row,
-    track::{Place, Remap, Touched, Wrote},
+    track::{Place, Remap, Stepped, Touched, Wrote},
+    yank::Given,
 };
 
 /// A todo line and the done line it moved to or came from.
@@ -34,9 +35,15 @@ pub(crate) struct Pair {
     done: Vec<u8>,
 }
 
+/// Which write a step is, the same through its undos and redos; a later
+/// one is greater.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct StepId(u32);
+
 /// One recorded action.
 #[derive(Debug)]
 pub(crate) struct Step {
+    id: StepId,
     pub(crate) rec: UndoRecord,
     /// What it said, as data: shown again, naming each task by its place.
     said: Vec<Heard>,
@@ -56,7 +63,14 @@ pub(crate) struct Heard {
 }
 
 impl Step {
-    fn new(rec: UndoRecord, said: Vec<Heard>, pairs: Vec<Pair>) -> Self {
+    /// The write `id` as `rec` holds it, with what it said and the tasks
+    /// it paired.
+    pub(crate) fn new(
+        id: StepId,
+        rec: UndoRecord,
+        said: Vec<Heard>,
+        pairs: Vec<Pair>,
+    ) -> Self {
         let said = if said.is_empty() {
             vec![Heard {
                 msg: Clause::Command(rec.action.clone()).into(),
@@ -66,6 +80,7 @@ impl Step {
             said
         };
         Self {
+            id,
             rec,
             said,
             pairs,
@@ -104,17 +119,26 @@ pub(crate) struct History {
     /// Any other key, or a mouse press, ends it; a message neither ends nor
     /// extends it.
     pub(crate) stopped: Option<Stopped>,
+    /// What the pastes that stand gave the lines they put in, whatever was
+    /// yanked since.
+    pub(crate) given: Vec<Given>,
+    /// The id of the next new step.
+    next: u32,
 }
 
 impl History {
-    /// Puts a new action on the undo stack.
-    pub(crate) fn record(
-        &mut self,
-        rec: UndoRecord,
-        said: Vec<Heard>,
-        pairs: Vec<Pair>,
-    ) {
-        self.undo.push(Step::new(rec, said, pairs));
+    /// The id of a new write.
+    pub(crate) const fn new_step(&mut self) -> StepId {
+        self.next += 1;
+        StepId(self.next)
+    }
+
+    /// Keeps what a paste, a new step, gave the lines it put in, and lets go
+    /// of what an undone one gave: a new step ends its redo.
+    pub(crate) fn gave(&mut self, given: Vec<Given>) {
+        let top = self.undo.last().map(|step| step.id);
+        self.given.retain(|g| Some(g.paste) <= top);
+        self.given.extend(given);
     }
 
     /// Follows the tasks of the window to the next reading.
@@ -274,15 +298,15 @@ impl Model {
         let wrote = Wrote {
             record: &record,
             touched: &touched,
-            undone: true,
+            step: Stepped::Rewound(step.id, way),
         };
         self.install(snap, clock, Some(&wrote));
         let mut shown = vec![Clause::Way(way.said(), true).into()];
         shown.extend(self.placed(&told, &was));
         self.message.put(shown, self.visual.is_some());
         self.keep_sticky(&touched);
-        self.keep_links(&record, true);
-        let next = Step::new(record, said, step.pairs);
+        self.keep_links(&record, Stepped::Rewound(step.id, way));
+        let next = Step::new(step.id, record, said, step.pairs);
         self.hist.stack(way.back()).push(next);
     }
 

@@ -30,6 +30,7 @@ mod failed;
 mod finished;
 #[cfg(test)]
 mod lies;
+mod lines;
 mod pressed;
 mod remembered;
 mod said;
@@ -45,6 +46,7 @@ use claims::{
 use clip::{Clip, RETYPE, clip_held, retyped};
 #[cfg(test)]
 pub(crate) use lies::{GATE, Gate, Lie, Told};
+use lines::{done_of, line_at, line_named, line_of, unshown, with_id};
 use pressed::Press;
 #[cfg(test)]
 pub(crate) use pressed::{Kinds, SEEN};
@@ -553,7 +555,7 @@ impl Side {
         let written = self.named(press, now, files);
         let had = finished::finished(press, files);
         let seen = [press.seen, &had[..]].concat();
-        echoes_held(press, now);
+        echoes_held(press, now, &self.board);
         // a twin's switch is read off the switches alone: no filter asks
         assert!(self.model.scope().asked.is_empty(), "asked: {name}");
         twins::held(press, now, self.model.shows);
@@ -693,7 +695,9 @@ impl Side {
             } else {
                 return None;
             };
-            Some((at(c.name.as_ref()?), same))
+            // one named by its words a refused paste never wrote
+            let n = c.name.as_ref().filter(|n| !matches!(n, Name::Words(_)));
+            Some((at(n?), same))
         });
         all.chain(cut).collect()
     }
@@ -1104,17 +1108,17 @@ type Kept = (
 );
 
 /// The action `key` runs now, as the list's own matcher reads it, and what
-/// its hint says; `None` when it runs no action. A field whose commit was
-/// refused takes the keys that leave it as a cancel, whatever they are
-/// bound to.
+/// its hint says over the count it carries (`29T`: the hint once `29` is
+/// typed); `None` when it runs no action. A field whose commit was refused
+/// takes the keys that leave it as a cancel, whatever they are bound to.
 fn asked(model: &Model, key: &str) -> Hint {
     let strokes = parse_keys(key, None).ok()?;
-    let Some(Outcome::Matched { action, .. }) = fed(model, &strokes) else {
+    let Some(Outcome::Matched { action, count }) = fed(model, &strokes) else {
         return None;
     };
     let leaves = strokes.last().is_some_and(|&s| model.escapes_refused(s));
     let action = if leaves { Action::Cancel } else { action };
-    Some((action, model.answers()(action)))
+    Some((action, model.answers_at(count)(action)))
 }
 
 /// What the list's own matcher makes of `strokes` at the last.
@@ -1217,71 +1221,6 @@ fn shown(model: &Model) -> Rows {
     let rows = model.rows.iter().enumerate();
     rows.map(|(i, r)| (model.place(i), line(r.place())))
         .collect()
-}
-
-/// The line a name in a message stands for: the line of the row it is the
-/// place of in `rows`, or the one a task no row shows is named by (`line N`,
-/// `done:N`); none for a place that is no row.
-fn line_of(name: &Name, rows: &Rows) -> Option<(usize, usize)> {
-    match name.row() {
-        Some(row) => rows.get(&row).copied(),
-        None => name.line(),
-    }
-}
-
-/// The line of `rows` that the name `n` in a message is the place of; a
-/// place that is no row fails. A task no row shows is named by its line
-/// (`unshown`).
-fn line_named(
-    n: &Name,
-    rows: &Rows,
-    files: &Files,
-    name: &str,
-) -> (usize, usize) {
-    if let Some(row) = n.row() {
-        let at = rows.get(&row);
-        return *at.unwrap_or_else(|| panic!("no row {row}: {name}"));
-    }
-    let shown: Vec<_> = rows.values().copied().collect();
-    unshown(n, &shown, files, name)
-}
-
-/// The line of a task no row of a list shows (`shown`, its lines): the line
-/// it is named by (`line N`, `done:N`), which no row may show, or the one of
-/// `files` that holds its `id:` (`with_id`). Any other name fails.
-fn unshown(
-    n: &Name,
-    shown: &[(usize, usize)],
-    files: &Files,
-    name: &str,
-) -> (usize, usize) {
-    if let Some(at) = n.line() {
-        assert!(!shown.contains(&at), "{n:?} is a row: {name}");
-        return at;
-    }
-    let Name::Id(id) = n else {
-        panic!("no line holds {n:?}: {name}");
-    };
-    let at = with_id(files, id, name);
-    at.unwrap_or_else(|| panic!("no line holds {n:?}: {name}"))
-}
-
-/// The line of `files` that holds the task `id`, as the list names it:
-/// `found_by`, where an id on two lines of the first file with it fails.
-fn with_id(files: &Files, id: &str, name: &str) -> Option<(usize, usize)> {
-    found_by(files, id)
-        .unwrap_or_else(|()| panic!("id:{id} is on two lines: {name}"))
-}
-
-/// The line `(file, at)` of `files`, when it has one.
-fn line_at(files: &Files, (file, at): (usize, usize)) -> Option<&[u8]> {
-    files.get(file)?.split(|b| *b == b'\n').nth(at)
-}
-
-/// Whether the line `at` of `files`, if there is one, is a done task:
-/// marked `x`, or any line of done.txt.
-fn done_of(files: &Files, at: Spot) -> Option<bool> {
-    line_at(files, at).map(|l| at.0 == 1 || Line::parse(l).is_done())
 }
 
 /// Whether the lines `then` and `now` are the same task: the same bytes, or

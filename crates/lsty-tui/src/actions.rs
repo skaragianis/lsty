@@ -15,17 +15,17 @@ use lsty_core::{
     ops::{
         self, ClaimOpts, DoOpts, Env, Outcome, Pass, PriPair, Target, Unmarked,
     },
-    todotxt::Priority,
+    todotxt::{Line, Priority},
 };
 
 use crate::{
     hint::Hint,
-    history::{Again, Heard, pairs_of},
+    history::{Again, Heard, Step, StepId, pairs_of},
     messages::{self, Tone},
     model::{Lost, Model},
     press::{self, Answer, Command, Refusal},
     prompt::summarize,
-    track::{Moves, Place, Touched, Wrote, place_of},
+    track::{Moves, Place, Stepped, Touched, Wrote, place_of},
 };
 
 /// A task an action is about, as the list showed it.
@@ -266,7 +266,7 @@ impl Model {
         &mut self,
         mut outcome: Outcome,
         clock: Clock,
-        then: impl FnOnce(&mut Self, Option<&ops::UndoRecord>),
+        then: impl FnOnce(&mut Self, Option<(&ops::UndoRecord, StepId)>),
     ) -> Vec<Msg> {
         let was = self.accept_read(outcome.read(), &clock);
         let msgs = outcome.said().to_vec();
@@ -280,17 +280,18 @@ impl Model {
         let record = outcome.take_undo();
         let kept = record.as_ref().map(|_| said_again(&outcome));
         let snap = outcome.into_after();
+        let step = self.hist.new_step();
         let wrote = record.as_ref().map(|record| Wrote {
             record,
             touched: &touched,
-            undone: false,
+            step: Stepped::New(step),
         });
         let from = self.cursor_place();
         let landed = self.install(snap, clock, wrote.as_ref());
         if let Some(record) = &record {
-            self.keep_links(record, false);
+            self.keep_links(record, Stepped::New(step));
         }
-        then(self, record.as_ref());
+        then(self, record.as_ref().map(|record| (record, step)));
         let said = self.put_said(&msgs, &was);
         if !landed {
             self.stick_cursor(&touched, from);
@@ -300,7 +301,7 @@ impl Model {
         self.hist.redo.clear();
         if let Some((record, kept)) = record.zip(kept) {
             let pairs = pairs_of(&record, &touched);
-            self.hist.record(record, kept, pairs);
+            self.hist.undo.push(Step::new(step, record, kept, pairs));
         }
         said
     }
@@ -550,7 +551,7 @@ impl Model {
         };
         let todo = task.source() == Source::Todo;
         let place = todo.then(|| self.lines().get(&place_of(task)).copied());
-        let words = || Shown::Words(messages::name_of(self.snap.line(task)));
+        let words = || Shown::Words(messages::words_of(self.snap.line(task)));
         one(place.flatten().map_or_else(words, Shown::Row))
     }
 
@@ -745,12 +746,16 @@ pub(crate) fn places(snap: &Snapshot, ids: &[TaskId]) -> Vec<Place> {
 }
 
 /// How a message names a task no row shows (see `Snapshot::unplaced`), by
-/// its id only `by_id`, or as the command line does when it has no line.
+/// its id only `by_id`; one a refused write would have added by its words,
+/// as no row or line of a file is the one it would have taken; else as the
+/// command line does when it has no line.
 fn unshown(snap: &Snapshot, name: &errs::Name, by_id: bool) -> Shown {
     let nr = name.place.map(|place| match place {
         errs::Place::Written(nr) | errs::Place::Read(nr) => nr,
     });
+    let added = name.added.as_deref().map(Line::parse);
     snap.unplaced(name.source, nr, name.id.as_ref().filter(|_| by_id))
+        .or_else(|| Some(Shown::Words(messages::words_of(&added?))))
         .unwrap_or_else(|| Shown::Typed(name.cli()))
 }
 

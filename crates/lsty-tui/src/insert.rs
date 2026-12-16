@@ -21,7 +21,6 @@ use crate::{
     messages::{self, notice},
     model::{Lost, Model},
     segments::{at_end, cleared, described, line_field},
-    text::head,
     track::{Moves, Place, landed_at},
 };
 
@@ -285,8 +284,8 @@ impl Model {
     pub(crate) fn blocking(&self) -> Option<String> {
         self.edit.as_ref().filter(|d| d.blocks())?;
         let task = self.anchor_task()?;
-        let name = messages::name_of(self.snap.line(task));
-        Some(Status::Blocks(head(&name, 24)).words())
+        let name = messages::words_of(self.snap.line(task));
+        Some(Status::Blocks(name).words())
     }
 
     fn open_new_at(&mut self, anchor: Option<Place>, below: bool) {
@@ -607,7 +606,7 @@ impl Model {
     /// nothing moves without a place.
     pub(crate) fn cursor_to(&mut self, at: Option<Place>) {
         let Some(at) = at else { return };
-        if let Some(i) = self.row_at(at) {
+        if let Some(i) = self.row_near(at, self.cursor) {
             self.cursor = i;
         }
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));

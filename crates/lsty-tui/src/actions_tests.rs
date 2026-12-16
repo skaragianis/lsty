@@ -386,10 +386,11 @@ const WRITTEN: &[Aimed] = &[
         "N\n\n|x 2026-09-01 Z\nOther rec:1w\n{D}A\n",
     ),
     (
-        "|x 2026-09-01 Old\n",
+        "|x 2026-09-01 Old task that goes on and on\n",
         "V:Wontdo<CR>",
-        "N id:n\n|x 2026-09-01 Old\n",
-        "N id:n\n|x 2026-09-01 Old\n says Old is archived",
+        "N id:n\n|x 2026-09-01 Old task that goes on and on\n",
+        "N id:n\n|x 2026-09-01 Old task that goes on and on\n \
+         says Old task that goes on a… is archived",
     ),
 ];
 
