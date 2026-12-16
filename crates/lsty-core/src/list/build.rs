@@ -231,13 +231,15 @@ fn tag_value(line: &Line, key: &[u8], value: &[u8]) -> Option<Range<usize>> {
 fn link(lines: &mut Lines<'_>, by_id: &[usize], serial: u32) {
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
     let open = |r: &Row<'_>| r.open;
-    let mut rest = Vec::new();
-    let mut blockers = Vec::new();
+    // Gathered first, so that a task's links and dangling ids each take
+    // one allocation, of their size: most tasks that wait have one or two.
+    let (mut blockers, mut rest, mut dangling) =
+        (Vec::new(), Vec::new(), Vec::new());
     let tasks = lines.tasks.iter_mut().zip(&lines.rows);
     for (task, row) in tasks.filter(|(_, row)| !row.deps.is_empty()) {
         for &dep in lines.deps.get(row.deps.clone()).unwrap_or_default() {
             let Some(&pre) = ids::run(by_id, dep, key).first() else {
-                task.dangling.extend(tag_value(row.line, b"dep", dep));
+                dangling.extend(tag_value(row.line, b"dep", dep));
                 continue;
             };
             if open(row) && lines.rows.get(pre).is_some_and(open) {
@@ -247,10 +249,11 @@ fn link(lines: &mut Lines<'_>, by_id: &[usize], serial: u32) {
             }
         }
         task.blockers = u32::try_from(blockers.len()).unwrap_or(u32::MAX);
-        let mut waits = Vec::with_capacity(blockers.len() + rest.len());
-        waits.append(&mut blockers);
-        waits.append(&mut rest);
-        task.links = waits.into_boxed_slice();
+        task.links = [blockers.as_slice(), &rest].concat().into_boxed_slice();
+        task.dangling = dangling.as_slice().to_vec();
+        blockers.clear();
+        rest.clear();
+        dangling.clear();
     }
 }
 
