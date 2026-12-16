@@ -40,13 +40,17 @@ impl Tx {
     pub(super) fn say_cycles_back(&mut self, env: &Env<'_>) {
         let after = self.snapshot_after(env);
         // Only a task that waits can lead a new link.
-        let tasks = after.tasks().iter().filter(|t| !t.waits().is_empty());
-        let kinds = [after.loops(Task::blockers), after.loops(Task::waits)];
+        let tasks = after.tasks().iter();
+        let tasks = tasks.filter(|t| !after.waits(t).is_empty());
+        let kinds = [
+            after.loops(Snapshot::blockers),
+            after.loops(Snapshot::waits),
+        ];
         let mut loops: Vec<_> = tasks
             .flat_map(|t| {
                 let read = self.read_as(t);
                 let back = |&p: &TaskId| self.new_loop(&kinds, (t, read), p);
-                t.waits().iter().filter_map(back).collect::<Vec<_>>()
+                after.waits(t).iter().filter_map(back).collect::<Vec<_>>()
             })
             .collect();
         // The task the write changed leads its loop.
@@ -90,9 +94,10 @@ impl Tx {
         let new = |links: Links| !self.was_link(after, (read, pre), links);
         let walk =
             |kind: &Loops<'_>| kind.through(task.task_id(), [pre].into_iter());
-        let blocker = task.blockers().contains(&pre) && new(Task::blockers);
+        let blocker =
+            after.blockers(task).contains(&pre) && new(Snapshot::blockers);
         let found = blocker.then(|| walk(open)).flatten();
-        found.or_else(|| new(Task::waits).then(|| walk(all))?)
+        found.or_else(|| new(Snapshot::waits).then(|| walk(all))?)
     }
 
     /// Whether `read`, the task as the write read it, had of its `links`
@@ -104,7 +109,8 @@ impl Tx {
         links: Links,
     ) -> bool {
         let pre = after.task(pre).and_then(|p| self.row_of(p)?.was());
-        read.zip(pre).is_some_and(|(t, p)| links(t).contains(&p))
+        read.zip(pre)
+            .is_some_and(|(t, p)| links(&self.snap, t).contains(&p))
     }
 
     /// The task `task` of the list the write leaves, as the write read it.
@@ -142,7 +148,7 @@ impl Tx {
     /// `dep:` names). A `dep:` that follows its task to a new id is the
     /// same link.
     fn dep_loop(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
-        let loops = after.loops(Task::waits);
+        let loops = after.loops(Snapshot::waits);
         // A line emptied links nothing, and is not parsed to see so.
         let mut linking = self.edited_rows().filter(|(_, row)| !row.is_gone());
         linking.find_map(|(at, row)| {
@@ -160,9 +166,9 @@ impl Tx {
             };
             let new = |&p: &TaskId| {
                 (p == id || named(p))
-                    && !self.was_link(after, (read, p), Task::waits)
+                    && !self.was_link(after, (read, p), Snapshot::waits)
             };
-            let pres = task.waits().iter().copied().filter(new);
+            let pres = after.waits(task).iter().copied().filter(new);
             loops.through(id, pres)
         })
     }

@@ -119,7 +119,7 @@ fn added_deps(
 ) -> impl Iterator<Item = Vec<u8>> {
     let id = line.tags().id;
     let have = id
-        .and_then(|id| snap.tasks_with_id(id).next())
+        .and_then(|id| snap.first_with(id))
         .map_or_else(Vec::new, |task| snap.line(task).tags().deps);
     let skip = copy && id.is_none();
     line.tags()

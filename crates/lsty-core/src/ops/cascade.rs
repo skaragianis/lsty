@@ -152,12 +152,12 @@ impl Tx {
         if self.renamed.is_empty() {
             return (self.todo.order().to_vec(), Vec::new());
         }
-        // A task waits for the first line of an id, the one that is renamed.
         let firsts: Vec<TaskId> = (self.renamed.keys())
-            .filter_map(|id| self.snap.tasks_with_id(id).next())
+            .filter_map(|id| self.snap.first_with(id))
             .map(Task::task_id)
             .collect();
-        let follows = |t: &&Task| t.waits().iter().any(|w| firsts.contains(w));
+        let waits = |t: &&Task| self.snap.waits(t);
+        let follows = |t: &&Task| waits(t).iter().any(|w| firsts.contains(w));
         let rows = |source| {
             let tasks = self.snap.in_source(source).iter().filter(follows);
             tasks.map(|t| t.line_ref().index).collect()

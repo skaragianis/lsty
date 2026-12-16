@@ -160,7 +160,7 @@ impl Summary {
         let chosen: HashSet<_> = rows.iter().map(|row| row.id).collect();
         for task in rows.iter().filter_map(|row| snap.task(row.id)) {
             s.total += 1;
-            s.waiting += usize::from(task.waits_outside(&chosen));
+            s.waiting += usize::from(snap.waits_outside(task, &chosen));
             let blocked = usize::from(task.blocked());
             s.undue += usize::from(changes_due(task, snap, today));
             let emptied = usize::from(emptied(snap, task));

@@ -43,7 +43,7 @@ fn do_blocked_hint(tx: &Tx, actor: &Actor, task: &Task) -> Hint {
 pub(super) fn do_hint(tx: &Tx, actor: &Actor, id: TaskId) -> Hint {
     let call = named_tasks(tx.called_tasks());
     let takes = takes(tx, actor);
-    let takes = |t: &Task| takes(t) && !t.waits_outside(&call);
+    let takes = |t: &Task| takes(t) && !tx.snapshot().waits_outside(t, &call);
     tx.call_hint((Verb::Do, &takes), (id, tx.typed(id)), After::None)
 }
 
@@ -158,7 +158,8 @@ fn refuse_unready(
     let id = task.task_id();
     refuse_unstarted(tx, actor, id, task)?;
     // A prerequisite of the call is done by the time its turn comes.
-    if task.waits_outside(&fin.call) && !fin.opts.ignore_blocked {
+    if tx.snapshot().waits_outside(task, &fin.call) && !fin.opts.ignore_blocked
+    {
         let hint = || do_blocked_hint(tx, actor, task);
         refuse_blocked(tx, (id, task), hint, actor.is_human())?;
     }

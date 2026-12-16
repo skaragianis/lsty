@@ -58,7 +58,7 @@ struct Case {
     said: &'static [&'static str],
 }
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 20] = [
     Case {
         name: "a copy goes below the task",
         todo: "A\nB\n",
@@ -205,6 +205,14 @@ const CASES: [Case; 19] = [
         lines: &[("A id:x dep:zz", true)],
         below: Some("1"),
         file: "A id:x dep:zz\n2026-09-29 A dep:zz\n",
+        said: &["pasted 1 task"],
+    },
+    Case {
+        name: "the dangling dep of the first of twins is kept",
+        todo: "A id:x dep:zz\nB id:x\n",
+        lines: &[("A id:x dep:zz", true)],
+        below: Some("1"),
+        file: "A id:x dep:zz\n2026-09-29 A dep:zz\nB id:x\n",
         said: &["pasted 1 task"],
     },
     Case {

@@ -108,10 +108,9 @@ fn give_id(
     replace_id(tx, task, &have, &id)
 }
 
-/// Whether `task` is the first line of the id `have`, the one a `dep:`
-/// finds.
+/// Whether a `dep:` on `have` waits for `task`.
 fn leads(tx: &Tx, task: TaskId, have: &[u8]) -> bool {
-    let first = tx.snapshot().tasks_with_id(have).next();
+    let first = tx.snapshot().first_with(have);
     first.is_some_and(|t| t.task_id() == task)
 }
 
@@ -142,7 +141,7 @@ fn followers_first(tx: &mut Tx, task: TaskId) -> Result<()> {
     let snap = tx.snapshot();
     let found = snap.task(task).ok_or_else(gone)?;
     let other = found.source().pick(Source::Done, Source::Todo);
-    let waits = |t: &Task| t.waits().contains(&task);
+    let waits = |t: &Task| snap.waits(t).contains(&task);
     if !snap.in_source(other).iter().any(waits) {
         return Ok(());
     }
