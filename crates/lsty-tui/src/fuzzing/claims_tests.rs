@@ -485,6 +485,24 @@ fn done_is_read_off_the_file() {
             (0..6).map(|i| is_held(is, &Line::parse(lines[i % 3]), i > 2));
         assert_eq!(read.collect::<Vec<_>>(), holds, "{is:?}");
     }
+    // A value a note says was not kept is a tag of the line that lsty does
+    // not read: no date, or (not valid) no recurrence, one at least.
+    let line =
+        Line::parse(b"a due:soon due:2026-01-02 t:2026-01-01 rec:1w rec:x");
+    for (bad, why, holds) in [
+        (&["due:soon"][..], Unkept::Dates, true),
+        (&["due:soon"], Unkept::Valid, false),
+        (&["rec:x", "due:soon"], Unkept::Valid, true),
+        (&["rec:x", "due:soon"], Unkept::Dates, false),
+        (&["rec:1w"], Unkept::Valid, false),
+        (&["due:2026-01-02"], Unkept::Dates, false),
+        (&["t:2026-01-01"], Unkept::Dates, false),
+        (&["due:zzz"], Unkept::Dates, false),
+        (&["a"], Unkept::Dates, false),
+    ] {
+        let bad: Vec<_> = bad.iter().map(|b| b.as_bytes().to_vec()).collect();
+        assert_eq!(unkept_held(&line, &bad, why), holds, "{bad:?} {why:?}");
+    }
 }
 
 /// A press says only what it did: of the rows it names, of the copies of a

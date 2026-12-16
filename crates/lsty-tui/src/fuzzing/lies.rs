@@ -88,9 +88,13 @@ pub(crate) enum Lie {
     AlreadyHasTag,
     ResetWas,
     ResetTag,
+    /// Each tag a note says was not kept, said with the value `zzz`.
     NotDatesToken,
     NotDatesAsNotValid,
     NotValidToken,
+    NotValidAsNotDates,
+    /// A tag a note says was not kept, said as a word the line holds.
+    ValueHeld,
     FirstCountsTag,
     FirstWas,
     IsIdId,
@@ -522,6 +526,15 @@ impl Part<'_> {
             Self::Typed(lie, typed) => {
                 first.then(|| typed.lie(at)).flatten().map(|()| lie)
             }
+            Self::Value(lie, tag) => {
+                let key =
+                    Line::parse(tag.as_slice()).tokens().next()?.key.to_vec();
+                let lies = [
+                    (lie, [key, b":".into(), TEXT.into()].concat()),
+                    (Lie::ValueHeld, held_token(at)?),
+                ];
+                nth(tag, lies, j)
+            }
         }
     }
 
@@ -539,6 +552,7 @@ impl Part<'_> {
             | Self::Flag(..)
             | Self::Priority(..)
             | Self::Typed(..)
+            | Self::Value(..)
             | Self::Sibling(_)
             | Self::NotInWords(_) => None,
         }
@@ -592,13 +606,16 @@ impl Typed<'_> {
     fn lie(self, at: &At<'_, '_>) -> Option<()> {
         match self {
             Self::Found(typed) => *typed = found(at.press, at.now)?,
-            Self::Tag(tag) => {
-                let line = Line::parse(at.about.first()?);
-                *tag = line.tokens().next()?.text.to_vec();
-            }
+            Self::Tag(tag) => *tag = held_token(at)?,
         }
         Some(())
     }
+}
+
+/// The first word of the first line the press speaks of.
+fn held_token(at: &At<'_, '_>) -> Option<Vec<u8>> {
+    let line = Line::parse(at.about.first()?);
+    Some(line.tokens().next()?.text.to_vec())
 }
 
 impl Leaf<'_> {
@@ -893,8 +910,12 @@ fn of_sibling(of: &O) -> Option<(Lie, O)> {
         O::Fixed(Fixed::Stopped) => (Lie::StoppedAsStarted, O::Started(None)),
         O::Started(None) => (Lie::StartedAsStopped, O::Fixed(Fixed::Stopped)),
         O::HasNo(t) => (Lie::HasNoAsUntagged, O::Untagged(t.clone())),
+        // not valid when one is a `rec:` (`typed.rs` `soft_tags`)
         O::NotDates(bad) => {
             (Lie::NotDatesAsNotValid, O::NotValid(bad.clone()))
+        }
+        O::NotValid(bad) => {
+            (Lie::NotValidAsNotDates, O::NotDates(bad.clone()))
         }
         O::Prioritized(p) => (Lie::PrioritizedAsHas, O::HasPriority(*p)),
         O::Reprioritized(from, to) => {
@@ -917,7 +938,6 @@ fn of_sibling(of: &O) -> Option<(Lie, O)> {
         | O::Tagged(_)
         | O::AlreadyHas(_)
         | O::Reset(..)
-        | O::NotValid(_)
         | O::FirstCounts(_)
         | O::IsId(..)
         | O::IsNowId(..)

@@ -24,7 +24,8 @@ use crate::{
     focus::Focus,
     fuzzing::{
         ClauseKind, GATE, Gate, Is, KindName, KindName as K, Kinds, Lie, Over,
-        Pair, SEEN, Sub, Told, clause_kinds, hints_property, unchecked,
+        Pair, SEEN, Sub, Told, Unkept, clause_kinds, hints_property,
+        unchecked,
     },
     hints::dim,
     messages::Tone,
@@ -523,7 +524,7 @@ fn in_a_panel_no_key_that_works_is_dim() {
 
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
-const SEEDED: [(ClauseKind, &str); 43] = [
+const SEEDED: [(ClauseKind, &str); 44] = [
     ((K::Added, None), "write undo redo"),
     ((K::Back, None), "write redo"),
     ((K::Blocked, None), "refused"),
@@ -565,7 +566,8 @@ const SEEDED: [(ClauseKind, &str); 43] = [
     ((K::Stale, None), "refused undo redo"),
     ((K::Told, None), "refused undo redo"),
     ((K::Twins, None), "write refused undo redo"),
-    ((K::Unkept, None), "write"),
+    ((K::Unkept, Some(Sub::Unkept(Unkept::Dates))), "write"),
+    ((K::Unkept, Some(Sub::Unkept(Unkept::Valid))), "write"),
     ((K::Unrestored, None), "write"),
     ((K::Unselectable, None), "refused"),
     // `2 is already there`, the stamp a text edit can't change
@@ -582,9 +584,7 @@ const NEVER: [(KindName, &str); 1] =
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
 /// it.
-const UNHELD: [(Lie, KindName); 50] = [
-    // A3 row 3
-    (Lie::NotDatesAsNotValid, K::Unkept),
+const UNHELD: [(Lie, KindName); 49] = [
     // A3 row 4
     (Lie::IsDoneAsAlreadyThere, K::Is),
     (Lie::IsDoneAsStampByText, K::Is),
@@ -665,7 +665,7 @@ const UNSAID: [(Pair, &str); 1] = [(
 /// The seeds that, together, make each kind of `SEEDED`, judge each pair
 /// of `UNSAID` and let each of `UNHELD` survive: the rest are replayed in
 /// the shards, each once. Sorted.
-const WITNESSES: [&str; 45] = [
+const WITNESSES: [&str; 46] = [
     "a-blocker-in-both-files-is-its-open-todo-copy",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
     "a-field-dep-on-a-renewed-twin-says-the-line-its-old-dep-followed-to",
@@ -677,6 +677,7 @@ const WITNESSES: [&str; 45] = [
     "a-paste-over-a-dependent-the-list-archived-behind-a-line-taken-out-says-it-gone",
     "a-paste-undone-and-pasted-again-relinks-a-dependent-of-two-copies-on-ids-held",
     "a-prompt-after-an-outside-edit-writes-only-its-own-tasks-and-a-dep-on-a-twin-names-the-id-it-gave",
+    "a-rec-typed-that-is-no-recurrence-is-said-not-valid",
     "a-redo-names-a-finished-move-where-its-task-is-now",
     "a-redo-says-no-claim-note-of-its-step-again",
     "a-redo-that-would-link-a-twin-refuses",
