@@ -33,6 +33,7 @@ pub(crate) type ClauseKind = (KindName, Option<Sub>);
 pub(crate) enum Sub {
     Is(Is),
     Over(Over),
+    Unkept(Unkept),
 }
 
 #[cfg(test)]
@@ -42,6 +43,7 @@ impl Sub {
         match self {
             Self::Is(_) => KindName::Is,
             Self::Over(_) => KindName::Over,
+            Self::Unkept(_) => KindName::Unkept,
         }
     }
 }
@@ -50,7 +52,9 @@ impl Sub {
 #[cfg(test)]
 pub(crate) fn clause_kinds() -> impl Iterator<Item = ClauseKind> {
     use strum::IntoEnumIterator as _;
-    let subs = Is::iter().map(Sub::Is).chain(Over::iter().map(Sub::Over));
+    let subs = (Is::iter().map(Sub::Is))
+        .chain(Over::iter().map(Sub::Over))
+        .chain(Unkept::iter().map(Sub::Unkept));
     let subs: Vec<_> = subs.map(|s| (s.kind(), Some(s))).collect();
     let bare: Vec<_> = KindName::iter()
         .filter(|k| subs.iter().all(|s| s.0 != *k))
@@ -501,9 +505,9 @@ pub(super) enum Kind {
     /// of its done line.
     Series(Fixed, Option<String>),
     /// A note no step keeps: `1 has due:soon, which is not a date` (or
-    /// `rec:often, which is not valid`): the task, and each value the person
-    /// typed that its line holds after the key.
-    Unkept(Name, Vec<Vec<u8>>),
+    /// `rec:often, which is not valid`): the task, each value the person
+    /// typed that its line holds after the key, and why it is not kept.
+    Unkept(Name, Vec<Vec<u8>>, Unkept),
     /// `1 next: t (due 2026-01-02)`: the next occurrence of a recurring
     /// task, by its words: an open line where its name finds it after the
     /// key.
@@ -561,6 +565,17 @@ pub(crate) enum Over {
     DueToday,
     /// `no link on this task`: none links anywhere.
     NoLink,
+}
+
+/// Why the values a note names were not kept as typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(strum::EnumIter, PartialOrd, Ord))]
+pub(crate) enum Unkept {
+    /// `which is not a date`: each is a `due:` or `t:` that is no date.
+    Dates,
+    /// `which is not valid`: each is that or a `rec:` that is no
+    /// recurrence, and one is a `rec:`.
+    Valid,
 }
 
 /// The pass that holds a clause of a kind true of the files.
@@ -654,6 +669,7 @@ impl Kind {
         let sub = match self {
             Self::Is(is) => Some(Sub::Is(*is)),
             Self::Over(over) => Some(Sub::Over(*over)),
+            Self::Unkept(.., why) => Some(Sub::Unkept(*why)),
             Self::Claim { .. }
             | Self::Yours
             | Self::Back(_)
@@ -681,7 +697,6 @@ impl Kind {
             | Self::InBoth
             | Self::NoTask(_)
             | Self::Series(..)
-            | Self::Unkept(..)
             | Self::NextAdded(_)
             | Self::NowOn(..)
             | Self::Renew(_)
@@ -1178,8 +1193,7 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
         O::AlreadyHas(t) => tag(word(&t.text), true, true),
         O::FirstCounts(f) => Kind::Echo(Echo::First(f.clone())),
         O::NotDates(bad) | O::NotValid(bad) => {
-            let kind = Kind::Unkept(name, bad.clone());
-            return out.push(Clause::new(None, kind, role));
+            return out.push(Clause::new(None, unkept(name, of, bad), role));
         }
         O::Untagged(t) => tag(word(t), false, false),
         O::HasNo(t) => tag(word(t), false, true),
@@ -1218,6 +1232,13 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
     };
     out.push(Clause::new(Some(name), kind, role));
     out.extend(note.map(|kind| Clause::new(None, kind, Role::Redone)));
+}
+
+/// The note `of` that the task `name` holds the values `bad` as typed.
+fn unkept(name: Name, of: &O, bad: &[Vec<u8>]) -> Kind {
+    let dates = matches!(of, O::NotDates(_));
+    let why = if dates { Unkept::Dates } else { Unkept::Valid };
+    Kind::Unkept(name, bad.to_vec(), why)
 }
 
 /// What a message says of the tag `tag` of a task: whether the line `has`

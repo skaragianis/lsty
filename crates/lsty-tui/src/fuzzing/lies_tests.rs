@@ -126,6 +126,15 @@ fn each_part_lies_by_its_role() {
         names(prioritized),
         [&to[..], &name, &[Lie::PrioritizedAsHas]].concat()
     );
+    // a tag not kept: said with no value of its own, and as a word held
+    let unkept = |bad: &[u8]| of(1, O::NotDates(vec![bad.to_vec()]));
+    assert_eq!(
+        lies(unkept(b"due:soon"))[..2],
+        [
+            (Lie::NotDatesToken, unkept(b"due:zzz")),
+            (Lie::ValueHeld, unkept(b"a"))
+        ]
+    );
     for back in [Back::YoursAgain, Back::NowYours] {
         let reopened = of(1, O::Reopened(None, Some(back)));
         let back = [Lie::YoursAgainAsTo, Lie::YoursSwapped];

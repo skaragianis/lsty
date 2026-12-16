@@ -22,7 +22,7 @@ use super::{
     done_of, line_at, line_named, line_of, own,
     said::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
-        Of, Over, PASSES, Said, Via, left_by,
+        Of, Over, PASSES, Said, Unkept, Via, left_by,
     },
     waits::holders,
     with_id,
@@ -322,16 +322,40 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
             Some(id) => holders(files[1], id.as_bytes()).is_empty(),
             None => typed.parse().is_ok_and(|n| !now.contains_key(&n)),
         },
-        (None, Kind::Unkept(task, bad)) => {
+        (None, Kind::Unkept(task, bad, why)) => {
             let at = line_named(task, now, files[1], press.name);
             let line = Line::parse(line_at(files[1], at).unwrap_or_default());
-            bad.iter()
-                .all(|b| line.tokens().any(|t| t.text == b.as_slice()))
+            unkept_held(&line, bad, *why)
         }
         (_, Kind::Unmade) => {
             panic!("no check holds {c:?}: {}", press.name)
         }
         _ => return None,
+    })
+}
+
+/// Whether `line` holds each value `bad` a note says was not kept, as `why`
+/// says: each a `due:` or `t:` with no date, or (`Valid`) that or a `rec:`
+/// with no recurrence, and then one at least. A day lsty reads is written
+/// as its date, so a value the line holds as typed is no date when it is no
+/// `YYYY-MM-DD`: the files cannot tell a day it would read from one it
+/// would not.
+fn unkept_held(line: &Line, bad: &[Vec<u8>], why: Unkept) -> bool {
+    let tokens: Option<Vec<_>> = (bad.iter())
+        .map(|b| line.tokens().find(|t| t.text == b.as_slice()))
+        .collect();
+    let rec = |t: &TokenView<'_>| {
+        t.is_tag(b"rec") && Line::parse(t.text).tags().rec.is_none()
+    };
+    let date = |t: &TokenView<'_>| {
+        let tags = Line::parse(t.text);
+        let tags = tags.tags();
+        let (due, at) = (t.is_tag(b"due"), t.is_tag(b"t"));
+        due && tags.due.is_none() || at && tags.threshold.is_none()
+    };
+    tokens.is_some_and(|tokens| {
+        tokens.iter().all(|t| rec(t) || date(t))
+            && tokens.iter().any(rec) == (why == Unkept::Valid)
     })
 }
 

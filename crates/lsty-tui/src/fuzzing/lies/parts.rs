@@ -38,6 +38,8 @@ pub(super) enum Part<'a> {
     Priority(Lie, &'a mut Priority),
     /// What the files are said not to hold.
     Typed(Lie, Typed<'a>),
+    /// A tag the line is said to hold as typed.
+    Value(Lie, &'a mut Vec<u8>),
     /// A variant with no field, said as another.
     Sibling(Leaf<'a>),
     /// A part the words leave out.
@@ -180,8 +182,8 @@ fn of_task(of: &mut O) -> Result<Vec<Part<'_>>, Unchecked> {
         O::Reset(was, tag) => {
             token(tag, Lie::ResetTag, [Part::Text(Lie::ResetWas, was)])
         }
-        O::NotDates(bad) => texts(bad, Lie::NotDatesToken),
-        O::NotValid(bad) => texts(bad, Lie::NotValidToken),
+        O::NotDates(bad) => values(bad, Lie::NotDatesToken),
+        O::NotValid(bad) => values(bad, Lie::NotValidToken),
         O::FirstCounts(firsts) => firsts.iter_mut().flat_map(first).collect(),
         O::IsId(id, kept) => vec![
             Part::Id(Lie::IsIdId, id),
@@ -383,9 +385,9 @@ fn named<'a>(
     names.chain(and).collect()
 }
 
-/// A part for each of the words `words`, each of the lie `lie`.
-fn texts(words: &mut [Vec<u8>], lie: Lie) -> Vec<Part<'_>> {
-    words.iter_mut().map(|w| Part::Text(lie, w)).collect()
+/// A part for each of the tags `tags`, each of the lie `lie`.
+fn values(tags: &mut [Vec<u8>], lie: Lie) -> Vec<Part<'_>> {
+    tags.iter_mut().map(|w| Part::Value(lie, w)).collect()
 }
 
 /// The parts of a move of `first`, and of `second` after it, before it if
