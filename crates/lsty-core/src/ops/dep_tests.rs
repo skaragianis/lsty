@@ -1016,13 +1016,25 @@ const UNDEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "undep",
-        todo: "A id:a\nB dep:a dep:c\n",
+        name: "undep, keeping a tab",
+        todo: "A id:a\nB dep:a dep:c\n(A)\tdep:a W\n",
         done: None,
-        steps: &[step(
-            Call::Undep("2", "1"),
-            said_ok("A id:a\nB dep:c\n", &["2 no longer waits for 1"]),
-        )],
+        steps: &[
+            step(
+                Call::Undep("2", "1"),
+                said_ok(
+                    "A id:a\nB dep:c\n(A)\tdep:a W\n",
+                    &["2 no longer waits for 1"],
+                ),
+            ),
+            step(
+                Call::Undep("3", "1"),
+                said_ok(
+                    "A id:a\nB dep:c\n(A)\tW\n",
+                    &["3 no longer waits for 1"],
+                ),
+            ),
+        ],
     },
     Case {
         name: "undep without an id",
@@ -1105,16 +1117,16 @@ const DEL_ROWS: &[Case] = &[
         steps: &[step(Call::Del("1", PLAIN), ok(""))],
     },
     Case {
-        name: "del cascades, and a retry by id finds nothing",
-        todo: "A id:a\nB dep:a\tb\nC dep:a dep:x\n",
+        name: "del cascades, keeping a tab, and a retry by id finds nothing",
+        todo: "A id:a\nB dep:a\tb\nC dep:a dep:x\n(A)\tdep:a W\n",
         done: None,
         steps: &[
             step(
                 Call::Del("1", PLAIN),
                 Want::Done(Done {
-                    file: "\nB\tb\nC dep:x\n",
-                    msgs: Some(&["1 deleted; unblocked 2, 3"]),
-                    changed: Some(&[2, 3]),
+                    file: "\nB\tb\nC dep:x\n(A)\tW\n",
+                    msgs: Some(&["1 deleted; unblocked 2, 3, 4"]),
+                    changed: Some(&[2, 3, 4]),
                     ..DONE
                 }),
             ),

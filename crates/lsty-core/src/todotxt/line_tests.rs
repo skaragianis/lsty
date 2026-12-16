@@ -107,12 +107,7 @@ fn remove_token() {
         ),
         remove("first token is a project", "+work Call", 0, "Call"),
         remove("only word", "Buy", 0, ""),
-        remove(
-            "only word after priority keeps priority",
-            "(A) Buy",
-            0,
-            "(A) ",
-        ),
+        remove("only word after priority", "(A) Buy", 0, "(A) "),
         remove("only word after leading space", "(A)  Buy", 0, "(A)  "),
         remove(
             "first word after leading space",
@@ -122,7 +117,8 @@ fn remove_token() {
         ),
         remove("run of spaces keeps the rest", "Add  CLI ls", 1, "Add  ls"),
         remove("last word after run of spaces", "Add  CLI", 1, "Add "),
-        remove("tab before", "a\tb c", 1, "a c"),
+        remove("tab before keeps the tab", "a\tb c", 1, "a\tc"),
+        remove("tab before the last word", "a\tb", 1, "a"),
         remove("tab after first word", "Call\tclient", 0, "client"),
         remove(
             "duplicate removes the one at index",

@@ -381,8 +381,10 @@ impl Line {
     }
 
     /// Drops the `i`-th token and one adjoining space (the one before it,
-    /// or the one after it for the first word), keeping other spacing. A
-    /// token that touches the next one takes no space with it.
+    /// or the one after it for the first word, or after a tab), keeping
+    /// other spacing: a tab before a token stays, so the words it parts
+    /// do not become a priority or a date. A token that touches the next
+    /// one takes no space with it.
     ///
     /// # Errors
     ///
@@ -398,10 +400,13 @@ impl Line {
         let tok = self.tokens.get(i).ok_or(EditError::NoToken)?;
         let (mut start, mut end) = (tok.start, tok.end);
         let gap = |at: usize| self.raw.get(at).copied().is_some_and(is_gap);
-        if i > 0 {
-            start -= usize::from(!self.touches(end) && gap(start - 1));
+        let after = gap(end);
+        // The first word, or one after a tab, takes the gap after it.
+        let first = i == 0 || after && self.raw.get(start - 1) == Some(&b'\t');
+        if first {
+            end += usize::from(after);
         } else {
-            end += usize::from(gap(end));
+            start -= usize::from(!self.touches(end) && gap(start - 1));
         }
         let mut raw = self.raw.get(..start).unwrap_or_default().to_vec();
         raw.extend_from_slice(self.raw.get(end..).unwrap_or_default());
