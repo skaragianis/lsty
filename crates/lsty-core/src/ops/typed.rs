@@ -13,7 +13,6 @@ use super::{
     newline::refuse_break,
     refs::Target,
     result::Outcome,
-    rules::without_claim,
     run::{Rules, run_with},
     staged::Path,
     tx::{Tx, gone, wrong_state},
@@ -72,7 +71,7 @@ fn stage_typed(
     }
     let typed = trim_end(draft);
     let (text, warning) = soft_tags(typed, &old, env.clock.today());
-    let new = without_claim(env, &old, &Line::parse(&text));
+    let new = tx.without_claim(env, id, Line::parse(text))?;
     if !new.has_text() {
         return Err(empty_task(tx.snapshot(), task));
     }
@@ -80,7 +79,7 @@ fn stage_typed(
         tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
-    tx.set(id, new.raw(), Path::Typed);
+    tx.set_line(id, new.clone(), Path::Typed);
     tx.say(name.clone().of(Of::Line(new.raw().to_vec())));
     tx.say_not_valid(&name, warning);
     tx.say_repeats(&name, &old, &new);

@@ -18,10 +18,7 @@ use crate::{
         Of, Piece, Ref, Refusal, Result, Token, Words, lossy,
     },
     list::{Snapshot, Task, TaskId},
-    todotxt::{
-        ByKey, Kind, Line, Rec, TokenView, anchored_line, is_single_valued,
-        trim,
-    },
+    todotxt::{ByKey, Kind, Line, Rec, TokenView, is_single_valued, trim},
 };
 
 /// The keys `tag` sets in place.
@@ -233,36 +230,43 @@ impl Tx {
         &mut self,
         env: &Env<'_>,
         id: TaskId,
-        edited: &Line,
+        edited: Line,
     ) -> Result<Line> {
         self.set_edited_on(env, id, edited, Path::Text)
     }
 
-    /// [`Tx::set_edited`] on the given path. When the owner it drops gives
-    /// the text a date in front, a [`Path::Text`] edit is refused; on
-    /// another path the stamps are checked here, on the text as edited,
-    /// and the dates of the row are then not.
+    /// [`Tx::set_edited`] on the given path.
     pub(super) fn set_edited_on(
         &mut self,
         env: &Env<'_>,
         id: TaskId,
-        edited: &Line,
+        edited: Line,
         path: Path,
     ) -> Result<Line> {
         let old = self.line_of(id)?;
-        let new = without_claim(env, old, edited);
-        let path = if new.created() == edited.created() {
-            path
-        } else if path == Path::Text {
-            return Err(self.stamp_word_refusal(id));
-        } else {
-            self.stamp_error((id, &env.actor), edited, path)?;
-            path.min(Path::Typed)
-        };
+        let new = self.without_claim(env, id, edited)?;
         check_typed_ids(&env.actor, old, &new)?;
         let staged = new.clone();
         self.set_line(id, new, path);
         Ok(staged)
+    }
+
+    /// `edited` without its owners when a human ends the work task `id`
+    /// held; a text that then starts like a stamp is refused.
+    pub(super) fn without_claim(
+        &self,
+        env: &Env<'_>,
+        id: TaskId,
+        edited: Line,
+    ) -> Result<Line> {
+        let ended =
+            self.line_of(id)?.tags().underway && !edited.tags().underway;
+        if !ended || !env.actor.is_human() {
+            return Ok(edited);
+        }
+        let (cut, _) =
+            self.remove_where(id, &edited, |t| t.is_tag(b"owner"))?;
+        Ok(cut)
     }
 
     /// Checks the claim tokens of every edited line against the actor's
@@ -347,16 +351,4 @@ impl Tx {
 /// `started:` or an owner it did not hold.
 fn starts(task: &Task, old: &Line, cur: &Line, new: bool) -> bool {
     cur.tags().underway && (!old.tags().underway || (task.blocked() && new))
-}
-
-/// `edited` without its owners when a human ends the work `old` held; a
-/// text that then starts like a stamp gets today's creation date in front.
-pub(super) fn without_claim(env: &Env<'_>, old: &Line, edited: &Line) -> Line {
-    let ended = old.tags().underway && !edited.tags().underway;
-    if !ended || !env.actor.is_human() {
-        return edited.clone();
-    }
-    anchored_line(edited, env.clock.today_stamp(), |l| {
-        l.cut(|t| t.is_tag(b"owner"))
-    })
 }

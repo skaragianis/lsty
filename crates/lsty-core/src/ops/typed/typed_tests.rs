@@ -255,12 +255,15 @@ const ROWS: &[Row] = &[
         Ok(&["1 was claimed by agent1"]),
     ),
     (
-        "started removed from a done line keeps the date word it held off",
+        "started removed from a done line, whose owner held off a date word",
         "x owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
         1,
         "x owner:agent1 2026-01-01 A",
-        "x 2026-09-29 2026-09-29 2026-01-01 A\n",
-        Ok(&[]),
+        "x owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
+        Err((
+            Code::WrongState,
+            "the text would start with a stamp-like word; reword it first",
+        )),
     ),
     (
         "nothing left after the owner strip",
