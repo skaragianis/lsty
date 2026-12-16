@@ -2,14 +2,17 @@
 
 use lsty_core::{dates::Date, todotxt::Line};
 
-use super::{but_tags, claims::claim_cut};
+use super::{but_deps, claims::claim_cut};
 
 /// Whether a written line, now and before, differs only as the press says.
 #[derive(Clone)]
 pub(super) enum Same {
-    /// Only its tags of this key differ: `dep` for a dependent unblocked or
-    /// relinked.
-    But(&'static [u8]),
+    /// Only its `dep:` tags differ: it lost one or more and gained none
+    /// (core `cascade.rs`, which cuts the `dep:` of a lost id).
+    Unblocked,
+    /// Only its `dep:` tags differ, and it has more of them: a paste put back
+    /// the ones a cut took (core `relink.rs`).
+    Relinked,
     /// Only its `dep:` tags differ, and the new id is there once: a `dep:`
     /// followed to a new id that the line named already is dropped (no line
     /// here starts with one that holds its text off a stamp, which stays).
@@ -25,14 +28,24 @@ pub(super) enum Same {
 impl Same {
     pub(super) fn holds(&self, now: &[u8], was: &[u8]) -> bool {
         match self {
-            Self::But(key) => {
-                let but = |l| but_tags(l, |t| t.is_tag(key));
-                but(now) == but(was)
+            Self::Unblocked | Self::Relinked | Self::Followed(_)
+                if but_deps(now) != but_deps(was) =>
+            {
+                false
+            }
+            Self::Unblocked => {
+                let (now, was) = (Line::parse(now), Line::parse(was));
+                let was: Vec<_> = was.deps().collect();
+                now.deps().count() < was.len()
+                    && now.deps().all(|d| was.contains(&d))
+            }
+            Self::Relinked => {
+                Line::parse(now).deps().count()
+                    > Line::parse(was).deps().count()
             }
             Self::Followed(id) => {
                 let line = Line::parse(now);
-                let new = line.deps().filter(|d| *d == id.as_bytes()).count();
-                Self::But(b"dep").holds(now, was) && new <= 1
+                line.deps().filter(|d| *d == id.as_bytes()).count() <= 1
             }
             Self::Cut(holder) => claim_cut(holder.as_deref(), now, was),
             Self::Id(id, old, today) => {

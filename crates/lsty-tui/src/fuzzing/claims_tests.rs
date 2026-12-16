@@ -354,14 +354,21 @@ fn ids_are_given_as_put_id_gives_them() {
         assert_eq!(same.holds(b"A id:b", was.as_bytes()), want, "{was}");
     }
     // `3 now waits for id:t001`: only its `dep:` tags differ, the new id
-    // once; a repeat the person typed stays
-    for (now, want) in [
-        ("F dep:x dep:x dep:t001", true),
-        ("F dep:t001 dep:t001", false),
-        ("F dep:t001 +r", false),
+    // once; a repeat the person typed stays. Unblocked, it lost some and
+    // gained none; relinked, it has more.
+    let followed = Same::Followed("t001".into());
+    for (same, now, want) in [
+        (&followed, "F dep:x dep:x dep:t001", true),
+        (&followed, "F dep:t001 dep:t001", false),
+        (&followed, "F dep:t001 +r", false),
+        (&Same::Unblocked, "F dep:u", true),
+        (&Same::Unblocked, "F dep:u dep:t", false),
+        (&Same::Unblocked, "F dep:v", false),
+        (&Same::Relinked, "F dep:t dep:u dep:t", true),
+        (&Same::Relinked, "F dep:u dep:t", false),
     ] {
-        let same = Same::Followed("t001".into());
-        assert_eq!(same.holds(now.as_bytes(), b"F dep:t"), want, "{now}");
+        let was = b"F dep:t dep:u";
+        assert_eq!(same.holds(now.as_bytes(), was), want, "{now}");
     }
 }
 
