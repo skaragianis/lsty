@@ -333,11 +333,16 @@ impl Msg {
         }
     }
 
-    /// What the message says when it is shown on the row the task is on
-    /// already: where it went is left out.
-    #[must_use]
-    pub fn unmoved(&self) -> Self {
-        Self(self.0.iter().map(Clause::unmoved).collect())
+    /// Leaves out where the task went, as the message says it when it is
+    /// shown on the row the task is on already.
+    pub fn unmove(&mut self) {
+        for clause in &mut self.0 {
+            if let Clause::Moved { second: at, .. } | Clause::Archived(_, at) =
+                clause
+            {
+                *at = None;
+            }
+        }
     }
 
     /// The task a note of a claim, or of whose claim a reopened task is
@@ -557,19 +562,6 @@ impl Clause {
             | Self::Logged(_)
             | Self::Command(_) => {}
         }
-    }
-
-    /// What the clause says when it is shown on the row the task is on
-    /// already: where it went is left out.
-    #[must_use]
-    pub fn unmoved(&self) -> Self {
-        let mut clause = self.clone();
-        if let Self::Moved { second: at, .. } | Self::Archived(_, at) =
-            &mut clause
-        {
-            *at = None;
-        }
-        clause
     }
 }
 

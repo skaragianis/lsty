@@ -99,7 +99,7 @@ impl Said {
 
     /// Adds `note` to the message, or shows it alone.
     pub(crate) fn add(&mut self, note: impl Into<Msg>) {
-        let mut said = self.msgs.clone();
+        let mut said = std::mem::take(&mut self.msgs);
         said.push(note.into());
         self.put(said, self.selected);
     }

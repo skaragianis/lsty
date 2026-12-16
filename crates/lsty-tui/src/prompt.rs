@@ -410,7 +410,7 @@ impl Model {
             return false;
         }
         let wrote = result.as_ref().is_ok_and(|(o, _)| !o.no_op());
-        if self.settle(result).is_some() && !wrote {
+        if self.settle(result, false).is_some() && !wrote {
             self.message.tone = messages::Tone::Alert;
         }
         wrote
