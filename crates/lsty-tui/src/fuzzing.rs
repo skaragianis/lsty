@@ -55,7 +55,7 @@ use said::{
 };
 #[cfg(test)]
 pub(crate) use said::{
-    ClauseKind, Is, KindName, Sub, clause_kinds, unchecked,
+    ClauseKind, Is, KindName, Over, Sub, clause_kinds, unchecked,
 };
 use same::{Same, Written};
 use waits::{

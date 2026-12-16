@@ -8,7 +8,7 @@ use std::{
 
 use lsty_core::{
     clip::Pasteboard,
-    errs::{Notice, Role, Shown, Source, lossy},
+    errs::{Role, Shown, Source, lossy},
     keys::Action,
     lineid,
     links::link_in,
@@ -22,7 +22,7 @@ use super::{
     done_of, line_at, line_named, line_of, own,
     said::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
-        Of, PASSES, Said, Via, left_by,
+        Of, Over, PASSES, Said, Via, left_by,
     },
     waits::holders,
     with_id,
@@ -317,7 +317,7 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
     let files = press.files;
     Some(match (&c.name, &c.kind) {
         (_, Kind::Unwritten) => files[0] == files[1],
-        (None, Kind::Over(notice)) => over_held(*notice, press),
+        (None, Kind::Over(over)) => over_held(*over, press),
         (None, Kind::NoTask(typed)) => match typed.strip_prefix("id:") {
             Some(id) => holders(files[1], id.as_bytes()).is_empty(),
             None => typed.parse().is_ok_and(|n| !now.contains_key(&n)),
@@ -336,12 +336,9 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
 }
 
 /// Whether the lines the rule of a refused key read (`over`, of the files
-/// the list read) are as its notice `notice` says: one of them, or each.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "only the notices of a refusal say what its lines are"
-)]
-fn over_held(notice: Notice, press: &Press<'_>) -> bool {
+/// the list read), of which there is one or more, are as `said` says: one
+/// of them, or each; and the key left the files as they were.
+fn over_held(said: Over, press: &Press<'_>) -> bool {
     let mut over = press.over.iter().map(|&at| {
         let line = line_at(press.listed, at).unwrap_or_default();
         (Line::parse(line), at.0 == 1)
@@ -350,14 +347,14 @@ fn over_held(notice: Notice, press: &Press<'_>) -> bool {
     let today = press.today.to_string();
     let due = |l: &Line| l.tags().due == Some(today.as_str());
     let links = |l: &Line| l.tokens().any(|t| link_in(&t).is_some());
-    match notice {
-        Notice::SomeDone => over.any(|(l, archived)| l.is_done() && !archived),
-        Notice::SomeArchived => over.any(|(_, archived)| archived),
-        Notice::AllDone => over.all(|o| done(&o)),
-        Notice::DueToday => over.all(|o| due(&o.0) || done(&o)),
-        Notice::NoLink => !over.any(|(l, _)| links(&l)),
-        _ => panic!("{notice:?} says nothing of the lines it is over"),
-    }
+    let held = match said {
+        Over::SomeDone => over.any(|(l, archived)| l.is_done() && !archived),
+        Over::SomeArchived => over.any(|(_, archived)| archived),
+        Over::AllDone => over.all(|o| done(&o)),
+        Over::DueToday => over.all(|o| due(&o.0) || done(&o)),
+        Over::NoLink => !over.any(|(l, _)| links(&l)),
+    };
+    held && !press.over.is_empty() && press.files[0] == press.files[1]
 }
 
 /// Whether `line`, the line of a task, holds what `echo` says of it, and

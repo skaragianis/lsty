@@ -42,6 +42,7 @@ pub(crate) enum Lie {
     AllDoneOverNone,
     DueTodayOverNone,
     NoLinkOverNone,
+    NoLinkOnWrite,
     NothingChangedOnWrite,
     /// A task the clause names, named by an id no file holds.
     NameId,
@@ -349,7 +350,8 @@ pub(super) fn lies(
 }
 
 /// The lies of the whole message `truth` at `press`: the notices said over
-/// no rows on a press over none, and nothing changed on one that wrote.
+/// no rows on a press over none, and on one that wrote, nothing changed and
+/// the refusal that no row links.
 fn whole(truth: &[errs::Msg], press: &Press<'_>) -> Vec<Lied> {
     let mut over = if press.over.is_empty() {
         over_nothing()
@@ -360,6 +362,8 @@ fn whole(truth: &[errs::Msg], press: &Press<'_>) -> Vec<Lied> {
         let mut said = truth.to_vec();
         said.insert(0, C::Said(Fixed::NothingChanged).into());
         over.push((Lie::NothingChangedOnWrite, said));
+        let no_link = C::Screen(Screen::Notice(Notice::NoLink));
+        over.push((Lie::NoLinkOnWrite, vec![no_link.into()]));
     }
     let kind = |said: &[errs::Msg]| {
         let read = Message::of(said, press.selected);
