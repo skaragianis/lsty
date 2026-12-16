@@ -87,7 +87,7 @@ fn dated(
             ..*parts
         })));
         let mut text = front.description().to_vec();
-        if !text.is_empty() {
+        if !text.is_empty() && !parts.description.is_empty() {
             text.push(b' ');
         }
         text.extend_from_slice(parts.description);
