@@ -752,8 +752,8 @@ fn other_back(back: Option<&Back>) -> Vec<(Lie, Back)> {
     }
 }
 
-/// How a claim is said (`how`), said as another; one taken over no seed
-/// says (design row 9).
+/// How a claim is said (`how`), said as another; one taken over no key
+/// says.
 const fn other_phrase(how: Phrase) -> Option<(Lie, Phrase)> {
     match how {
         Phrase::Is => Some((Lie::ClaimIsAsWas, Phrase::Was)),

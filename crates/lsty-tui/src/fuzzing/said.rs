@@ -494,7 +494,8 @@ pub(super) enum Kind {
     /// `restore`, `:reopen`, text `rm`, `--expect`), of a typed id, an added
     /// line already there or a held lock, which no fuzz step types or holds,
     /// of an archived task whose id finds no single task, which no seed or
-    /// corpus input makes, or said to an agent only (`1 is not started`).
+    /// corpus input makes, or said to an agent only (`1 is not started`, a
+    /// claim taken over).
     Unmade,
     /// `1 is done`, `1 is archived`: the state the task's line was in,
     /// which the key left as it was.
@@ -750,11 +751,13 @@ impl Kind {
         (self.into(), sub)
     }
 
-    /// The note that `holder` holds (`Is`) or held the claim on a task.
+    /// The note that `holder` holds (`Is`) or held the claim on a task; one
+    /// taken over is said to an agent only (core `claim_phrase`).
     fn claim(how: Phrase, holder: &[u8]) -> Self {
         let how = match how {
             Phrase::Is => Note::Is,
-            Phrase::Was | Phrase::TakenOver => Note::Was,
+            Phrase::Was => Note::Was,
+            Phrase::TakenOver => return Self::Unmade,
         };
         Self::Claim {
             how,
