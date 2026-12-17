@@ -92,10 +92,6 @@ fn give_id(
         tx.say(tx.name(task).of(Of::IsId(lossy(&have), true)));
         return Ok(());
     }
-    if chosen.is_some_and(|c| c.as_str().as_bytes() == have) {
-        // The same id as the line has stages nothing for the rules to see.
-        tx.refuse_taken(task, &have)?;
-    }
     let id = renewal(tx, env, task, Pick { chosen, taken })?;
     replace_id(tx, task, &have, &id)
 }
@@ -112,7 +108,14 @@ fn renewal(
     pick: Pick<'_>,
 ) -> Result<NewId> {
     let Pick { chosen, taken } = pick;
-    match tx.id_text(task) {
+    let have = tx.id_text(task);
+    if let (Some(have), Some(chosen)) = (&have, chosen)
+        && chosen.as_str().as_bytes() == have
+    {
+        // The same id as the line has stages nothing for the rules to see.
+        tx.refuse_taken(task, have)?;
+    }
+    match have {
         Some(have) if leads(tx, task, &have) => {
             chosen_or(env, chosen, || taken.draw_seeded(tx.snapshot(), &have))
         }
@@ -122,26 +125,26 @@ fn renewal(
 
 /// How a new id is picked: the one chosen, if any, else drawn among the
 /// ids not yet `taken`.
-struct Pick<'a> {
-    chosen: Option<&'a Id>,
-    taken: &'a mut Taken,
+pub(super) struct Pick<'a> {
+    pub(super) chosen: Option<&'a Id>,
+    pub(super) taken: &'a mut Taken,
 }
 
 /// Gives `task` an id unless one finds it: a line whose id does not find
 /// it is renewed as `lsty id` renews it, and one without gets a new one.
+/// `pick.taken` holds the ids other lines of the call carry or were given.
 /// The id given, if any.
 pub(super) fn own_id(
     tx: &mut Tx,
     env: &Env<'_>,
     task: TaskId,
-    chosen: Option<&Id>,
+    pick: Pick<'_>,
 ) -> Result<Option<Id>> {
     let found = tx.task(task).ok_or_else(gone)?;
     if tx.snapshot().found_text(found).is_some() {
         return Ok(None);
     }
-    let taken = &mut Taken::new([]);
-    let id = renewal(tx, env, task, Pick { chosen, taken })?;
+    let id = renewal(tx, env, task, pick)?;
     put_id(tx, env, task, &id)?;
     Ok(Some(id.id().clone()))
 }

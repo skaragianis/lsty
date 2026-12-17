@@ -253,12 +253,6 @@ impl Snapshot {
         self.id_of(task)
     }
 
-    /// The id of `task`, not checked to find it, at a site that is yet to
-    /// give such a task a new one: a search for this lists them.
-    pub(crate) fn unchecked_id(&self, task: &Task) -> Option<&[u8]> {
-        self.id_of(task)
-    }
-
     /// The `id:` of `task`, if it has one.
     fn id_of(&self, task: &Task) -> Option<&[u8]> {
         self.check(task.key);

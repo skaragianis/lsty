@@ -10,6 +10,10 @@ stderr '^3 added as id:[0-9a-z]{4}: Walk$'
 exec lsty add --print-id --if-absent Buy milk --no-config
 stdout '^[0-9a-z]{4}\n$'
 stderr '^1 already there, now id:[0-9a-z]{4}: Buy milk$'
+exec sh -c 'echo "Old key id:old/key" >>todo.txt'
+exec lsty add --print-id --if-absent Old key --no-config
+stdout '^[0-9a-z]{4}\n$'
+stderr 'is now id:[0-9a-z]{4} \(was id:old/key\)'
 exec lsty add --print-id --human Hand --no-config
 stdout '^[0-9a-z]{4}\n$'
 stderr ' added as id:'

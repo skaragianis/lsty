@@ -19,6 +19,8 @@ struct Case {
     messages: &'static [&'static str],
     tasks: &'static [u32],
     changed: &'static [u32],
+    /// The messages that report a change, when the case says.
+    reports: Option<&'static [usize]>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,6 +45,7 @@ const BASE: Case = Case {
     messages: &[],
     tasks: &[],
     changed: &[],
+    reports: None,
 };
 
 fn params(texts: &[&str], id: Id) -> AddParams {
@@ -98,6 +101,9 @@ fn check(c: &Case) {
     assert_eq!(file, c.want, "{}", c.label);
     assert_eq!(out.no_op(), c.no_op, "{}", c.label);
     assert_eq!(out.messages(), said(c.messages), "{}", c.label);
+    if let Some(reports) = c.reports {
+        assert_eq!(out.reports(), reports, "{}", c.label);
+    }
     assert_eq!(nrs(&out, out.tasks()), c.tasks, "{}", c.label);
     assert_eq!(nrs(&out, out.changed()), c.changed, "{}", c.label);
 }
@@ -312,10 +318,9 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
-        label: "an id that does not find the task is kept and not said",
+        label: "no id wanted keeps an id that finds no task, unsaid",
         todo: "Write parser id:x1\nB id:x1\nC id:old/key\n",
         calls: &[&["Write parser", "C"]],
-        id: Id::Random,
         want: "Write parser id:x1\nB id:x1\nC id:old/key\n",
         no_op: true,
         messages: &[
@@ -324,6 +329,95 @@ const CASES: &[Case] = &[
             "id:x1 is on 2 lines of todo.txt",
         ],
         tasks: &[1, 3],
+        ..BASE
+    },
+    Case {
+        label: "a random id renews an id that finds no task",
+        todo: "Write parser id:x1\nB id:x1\nC id:old/key\n",
+        calls: &[&["Write parser", "C"]],
+        id: Id::Random,
+        want: "Write parser id:exb0\nB id:x1\nC id:h8wz\n",
+        messages: &[
+            "1 is now id:exb0 (was id:x1)",
+            "3 is now id:h8wz (was id:old/key)",
+            "1 already there as id:exb0: Write parser",
+            "3 already there as id:h8wz: C",
+        ],
+        tasks: &[1, 3],
+        changed: &[1, 3],
+        reports: Some(&[0, 1]),
+        ..BASE
+    },
+    Case {
+        label: "a twin that does not lead draws and a dep: stays",
+        todo: "X id:x1\nA id:x1\nC dep:x1\n",
+        calls: &[&["A"]],
+        id: Id::Random,
+        want: "X id:x1\nA id:aaaa\nC dep:x1\n",
+        messages: &[
+            "2 is now id:aaaa (was id:x1)",
+            "2 already there as id:aaaa: A",
+        ],
+        tasks: &[2],
+        changed: &[2],
+        ..BASE
+    },
+    Case {
+        label: "an agent on a line with an id lsty may not write",
+        todo: "A id:old/key\n",
+        agent: "agent1",
+        calls: &[&["A"]],
+        want: "A id:h8wz\n",
+        messages: &[
+            "1 is now id:h8wz (was id:old/key)",
+            "1 already there as id:h8wz: A",
+        ],
+        tasks: &[1],
+        changed: &[1],
+        ..BASE
+    },
+    Case {
+        label: "a twin that leads renews and its dep: follows",
+        todo: "A id:x1\nB id:x1\nC dep:x1\n",
+        calls: &[&["A", "A"]],
+        id: Id::Random,
+        want: "A id:exb0\nB id:x1\nC dep:exb0\n",
+        messages: &[
+            "1 is now id:exb0 (was id:x1); 3 now waits for id:exb0",
+            "1 already there as id:exb0: A",
+            "1 already there as id:exb0: A",
+        ],
+        tasks: &[1, 1],
+        changed: &[1, 3],
+        ..BASE
+    },
+    Case {
+        label: "a typed id replaces an id that finds no task",
+        todo: "A id:old/key\n",
+        calls: &[&["A"]],
+        id: Id::Chosen("kk"),
+        want: "A id:kk\n",
+        messages: &[
+            "1 is now id:kk (was id:old/key)",
+            "1 already there as id:kk: A",
+        ],
+        tasks: &[1],
+        changed: &[1],
+        ..BASE
+    },
+    Case {
+        label: "a drawn id avoids an id typed on an earlier text",
+        todo: "X id:x1\nA id:x1\n",
+        calls: &[&["Other id:aaaa", "A"]],
+        id: Id::Random,
+        want: "X id:x1\nA id:bbbb\n2026-09-29 Other id:aaaa\n",
+        messages: &[
+            "2 is now id:bbbb (was id:x1)",
+            "3 added as id:aaaa: Other",
+            "2 already there as id:bbbb: A",
+        ],
+        tasks: &[3, 2],
+        changed: &[2],
         ..BASE
     },
     Case {
@@ -480,6 +574,16 @@ const REFUSALS: &[Refusal] = &[
         code: Code::WrongState,
         holder: "",
         task: "x1",
+    },
+    Refusal {
+        label: "the id typed again as the one two lines share",
+        todo: "A id:x1\nB id:x1\n",
+        done: None,
+        texts: &["A id:x1"],
+        id: Id::Implied,
+        code: Code::IdTaken,
+        holder: "todo",
+        task: "",
     },
     Refusal {
         label: "another id on a line staged earlier in the call",

@@ -4,12 +4,14 @@
 use super::{
     add::{NewLine, Wanted, append_id},
     env::Env,
+    id::{Pick, own_id},
     ids::Taken,
     staged::{LineRef, Path},
     tx::{Tx, gone},
 };
 use crate::{
     errs::Result,
+    list::TaskId,
     todotxt::{Kind, Line, TokenView, is_claim_key},
 };
 
@@ -82,7 +84,7 @@ impl Tx {
         let row = self.todo.rows().get(index)?;
         let task = row.task.and_then(|id| self.snap.task(id));
         if let (true, Some(task)) = (row.as_read(), task) {
-            let id = self.snap.unchecked_id(task);
+            let id = self.snap.id_text(task);
             return Some(f(self.snap.line(task), id));
         }
         let line = row.line();
@@ -116,6 +118,14 @@ impl Tx {
         let have = self
             .with_row(index, |_, id| id.map(<[u8]>::to_vec))
             .flatten();
+        // An id that finds no task is a line without one, where one is
+        // wanted.
+        let chosen = new.chosen_id();
+        if let Some(task) =
+            self.unfound(index).filter(|_| chosen.is_some() || random)
+        {
+            return self.renew(env, (task, line), Pick { chosen, taken });
+        }
         match (have, key) {
             (Some(have), Some(key)) if have != key => {
                 return Err(self.id_kept_error(line, &have));
@@ -137,6 +147,35 @@ impl Tx {
             line,
             how: How::Named,
         }))
+    }
+
+    /// Gives the task of an add an id in place of one that finds none, as
+    /// `lsty id` does; the add then finds it by the new id.
+    fn renew(
+        &mut self,
+        env: &Env<'_>,
+        (task, line): (TaskId, LineRef),
+        pick: Pick<'_>,
+    ) -> Result<Option<Placed>> {
+        if own_id(self, env, task, pick)?.is_some() {
+            self.did_last();
+        }
+        self.side.push(line);
+        Ok(Some(Placed {
+            line,
+            how: How::Found,
+        }))
+    }
+
+    /// The task of a todo row whose id, as read, does not find it, when it
+    /// has one.
+    fn unfound(&self, index: usize) -> Option<TaskId> {
+        let row = self.todo.rows().get(index)?;
+        let task = row.task.filter(|_| row.as_read())?;
+        let found = self.snap.task(task)?;
+        let bad = self.snap.id_text(found).is_some()
+            && self.snap.found_text(found).is_none();
+        bad.then_some(task)
     }
 
     fn give_id(&mut self, index: usize, id: &[u8]) -> Result<()> {
