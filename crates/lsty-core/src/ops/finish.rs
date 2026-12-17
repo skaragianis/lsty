@@ -68,7 +68,7 @@ pub fn finish(
             archive,
             call: named_tasks(tx, &targets),
             pending: Vec::new(),
-            taken: Taken::new(tx.edited_ids()),
+            taken: Taken::new([]),
         };
         let done = tx.each_guarded(&targets, guard, |tx, id| {
             finish_task(tx, env, id, &mut fin)
