@@ -13,11 +13,11 @@ use lsty_core::{
     lineid,
     links::link_in,
     ops::{FileRecord, Pass},
-    todotxt::{Kind as Token, Line, TokenView, is_claim_key, one_line, trim},
+    todotxt::{Kind as Token, Line, TokenView, one_line, trim},
 };
 
 use super::{
-    At, Files, Press, Rows, Spot, but_tags,
+    At, Files, Press, Rows, Spot,
     clip::Clip,
     done_of, line_at, line_named, line_of, own,
     said::{
@@ -149,14 +149,11 @@ impl<'a> Claim<'a> {
     }
 }
 
-/// A dependent stopped is its line before without its claim tags, and the
-/// clause names the owner of that line. Only a started line is stopped, so
-/// its owner is always the one who held it.
-pub(super) fn claim_cut(holder: Option<&str>, now: &[u8], was: &[u8]) -> bool {
-    let claim =
-        |t: &TokenView<'_>| t.kind == Token::Tag && is_claim_key(t.key);
-    now.split(|b| *b == b' ').collect::<Vec<_>>() == but_tags(was, claim)
-        && Held::of(was).owner.as_deref() == holder
+/// Whether a stop names the claim of `was`, the line it read: its first
+/// owner, none for the person's own (core `other_holder`). Only a started
+/// line is stopped, so its owner is always the one who held it.
+pub(super) fn claimed_by(holder: Option<&str>, was: &[u8]) -> bool {
+    Held::of(was).owner.as_deref() == holder
 }
 
 /// What a reopened task says of its claim, by the line after the write:

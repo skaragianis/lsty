@@ -40,7 +40,7 @@ mod waits;
 
 use behind::{followed, rewrites, rewriting, tag_behind, tag_of};
 use claims::{
-    Claim, Held, Reopen, back_to, echoes_held, heads, said_held,
+    Claim, Held, Reopen, back_to, claimed_by, echoes_held, heads, said_held,
     said_of_lines, touched,
 };
 use clip::{Clip, RETYPE, clip_held, retyped};
@@ -687,8 +687,12 @@ impl Side {
         // A dependent stopped, named by its place now, loses its claim; a
         // task the key gave an id (`3 is id:t001`) gains it.
         let cut = said.clauses.iter().filter_map(|c| {
+            // one named by its words a refused paste never wrote
+            let n =
+                c.name.as_ref().filter(|n| !matches!(n, Name::Words(_)))?;
             let same = if let Kind::Waits(_, Link::Stopped(h)) = &c.kind {
-                Same::Cut(h.clone())
+                self.stop_held(press, before, (n, at(n), h.as_deref()));
+                Same::Cut
             } else if let Kind::Echo(Echo::Tag {
                 tag: Tagged::Id(id, was),
                 has: true,
@@ -699,9 +703,7 @@ impl Side {
             } else {
                 return None;
             };
-            // one named by its words a refused paste never wrote
-            let n = c.name.as_ref().filter(|n| !matches!(n, Name::Words(_)));
-            Some((at(n?), same))
+            Some((at(n), same))
         });
         all.chain(cut).collect()
     }
@@ -773,6 +775,24 @@ impl Side {
         let read: Vec<_> =
             was.values().flat_map(|&at| self.follow(at)).collect();
         (before, unshown(n, &read, before, name))
+    }
+
+    /// A task `n` said stopped, now on the line `at`, names the claim
+    /// (`holder`) of the line the write read for it: the line before the key
+    /// that is `at` after it, or else the one a reopen (`5 reopened as 5`)
+    /// moved from another file.
+    fn stop_held(
+        &self,
+        press: &Press<'_>,
+        before: &Files,
+        (n, at, holder): (&Name, Spot, Option<&str>),
+    ) {
+        let back = press.back(at).map(|b| (before, b));
+        let mut moved = press.said.moves().filter(|m| m.to == *n);
+        let from = || moved.next().map(|m| self.stood(press, before, &m.from));
+        let was = back.or_else(from).and_then(|(f, b)| line_at(f, b));
+        let held = was.is_some_and(|l| claimed_by(holder, l));
+        assert!(held, "{n:?} was not claimed by {holder:?}: {}", press.name);
     }
 
     /// Whether the key acted on the task `n` (see `stood`): a row of its
