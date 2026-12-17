@@ -498,7 +498,14 @@ impl Remap {
                 match record
                     .and_then(|r| r.files.iter().find(|f| f.source == source))
                 {
-                    Some(file) => FileMap::written(file),
+                    Some(file) => {
+                        debug_assert!(
+                            same(&before.lines, file.pre())
+                                && same(&after.lines, file.post()),
+                            "the record wrote other readings than the ones mapped"
+                        );
+                        FileMap::written(file)
+                    }
                     None => FileMap::plain(map_file(before, after)),
                 }
             }),
