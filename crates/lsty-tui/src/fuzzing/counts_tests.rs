@@ -26,13 +26,14 @@ pub(super) fn moved_tasks_count_by_their_text() {
 }
 
 /// A paste moves the lines of what the list copied whose task no file
-/// holds, of twins the first: `a`'s id is on a done line.
+/// holds, of twins the first: `a`'s id is on a done line, and `b`, with no
+/// id, is read against the todo file only.
 pub(super) fn a_paste_counts_the_lines_it_moved() {
     let copied = Board::default();
     let yank = b"a id:1\nb\nb".to_vec();
     copied.write(&yank).unwrap_or_else(|e| panic!("{e}"));
     copied.take(&[Cmd::Copy(yank)]);
-    let before = [Vec::new(), b"x a id:1".to_vec()];
+    let before = [Vec::new(), b"x a id:1\nb".to_vec()];
     let after = [b"a id:2\nb\nb id:3".to_vec(), before[1].clone()];
     for (moved, holds) in [(1, true), (2, false), (0, false)] {
         let rows = HashMap::new();
