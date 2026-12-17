@@ -17,7 +17,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{After, Clause, Hint, Of, Result, Source, Verb},
+    errs::{After, Clause, Hint, Of, Result, Source, TaskWords, Verb},
     list::{Task, TaskId},
     todotxt::{Line, Parts, anchored},
 };
@@ -131,7 +131,7 @@ fn finish_task(
     }
     refuse_unready(tx, &env.actor, task, fin)?;
     let done = completion(env, &line, opts.wontdo);
-    tx.did(name.of(Of::Done(opts.wontdo, line.text())));
+    tx.did(name.of(Of::Done(opts.wontdo, TaskWords::of(&line))));
     let wontdo = done.has_wontdo();
     if fin.archive && source == Source::Todo {
         archive_done(tx, id, done.shared())?;

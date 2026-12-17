@@ -843,13 +843,109 @@ mod tests {
     use super::*;
     use crate::{
         errs::{
-            Fail, Invalid, Msg, Nr, Place, SetIn, Source, Token, render_all,
+            Fail, Invalid, Msg, Nr, Place, SetIn, Source, TaskWords, Token,
+            render_all,
         },
         priority::Priority,
+        todotxt::Line,
     };
 
     fn day() -> Date {
         Date::constant(2026, 1, 2)
+    }
+
+    /// (name, line, its plain words, the words a message names it by)
+    type Text = (&'static str, &'static str, &'static str, &'static str);
+
+    const TEXTS: [Text; 19] = [
+        (
+            "project, context and tag removed",
+            "(A) 2026-09-20 Call client +work @phone due:2026-09-29",
+            "Call client",
+            "Call client",
+        ),
+        (
+            "runs of spaces collapse",
+            "Add  CLI +spec02   ls id:k3f9",
+            "Add CLI ls",
+            "Add CLI ls",
+        ),
+        (
+            "token in the middle",
+            "Call +work client",
+            "Call client",
+            "Call client",
+        ),
+        (
+            "only tokens",
+            "+work @phone due:2026-09-29",
+            "",
+            "+work @phone due:2026-09-29",
+        ),
+        (
+            "done line drops marker and dates",
+            "x 2026-09-28 2026-09-20 Fix bug +work",
+            "Fix bug",
+            "Fix bug",
+        ),
+        ("words keep source order", "c b a", "c b a", "c b a"),
+        ("tabs become single spaces", "a\tb", "a b", "a b"),
+        ("blank line", "   ", "", ""),
+        ("leading space in description", "(A)  Buy", "Buy", "Buy"),
+        ("lone x", "x", "x", "x"),
+        ("tags only", "+proj id:k  ", "", "+proj id:k"),
+        (
+            "tags only, done, stamps set aside",
+            "x 2026-01-02 2026-01-01 +proj id:k",
+            "",
+            "+proj id:k",
+        ),
+        (
+            "tags only, claim tags set aside",
+            "+proj started:2026-09-29T0700Z owner:a1 id:k",
+            "",
+            "+proj id:k",
+        ),
+        (
+            "tags only, won't do tags set aside",
+            "x 2026-01-02 +proj wontdo:true ended:2026-01-02 id:k",
+            "",
+            "+proj id:k",
+        ),
+        (
+            "priority and a tag",
+            "(A) 2026-01-01 due:2026-02-03",
+            "",
+            "due:2026-02-03",
+        ),
+        (
+            "only a date",
+            "x 2026-01-02 2026-01-01",
+            "2026-01-01",
+            "2026-01-01",
+        ),
+        ("only a mark", "x ", "", "x"),
+        ("only a priority", "(A) ", "", "(A)"),
+        (
+            "only a mark and a date",
+            "x 2026-01-02  ",
+            "",
+            "x 2026-01-02",
+        ),
+    ];
+
+    #[test]
+    fn a_task_is_named_by_its_plain_words_else_its_tags_else_its_line() {
+        for (name, raw, plain, named) in TEXTS {
+            let line = Line::parse(raw);
+            let text = String::from_utf8_lossy(&line.text()).into_owned();
+            assert_eq!(text, plain, "{name}");
+            assert_eq!(TaskWords::of(&line).lossy(), named, "{name}");
+        }
+    }
+
+    fn tw(text: &[u8]) -> TaskWords {
+        TaskWords::of(&Line::parse(text))
     }
 
     fn n(typed: &str) -> Name {
@@ -873,7 +969,7 @@ mod tests {
     }
 
     fn blocker() -> Vec<Blocker> {
-        vec![Blocker(n("2"), b"write".to_vec())]
+        vec![Blocker(n("2"), tw(b"write"))]
     }
 
     fn run(after: After) -> Hint {
@@ -901,15 +997,19 @@ mod tests {
             (of("1", Of::Started(Some("a1".into()))), "1 started by a1"),
             (of("1", Of::Started(None)), "1 started"),
             (
-                of("1", Of::StartedBy("a1".into(), b"t".to_vec())),
+                of("1", Of::StartedBy("a1".into(), tw(b"t"))),
                 "1 started by a1: t",
             ),
-            (of("1", Of::Resumed(b"t".to_vec())), "1 resumed: t"),
+            (of("1", Of::Resumed(tw(b"t"))), "1 resumed: t"),
+            (
+                of("1", Of::Done(false, tw(b"+proj id:k"))),
+                "1 done: +proj id:k",
+            ),
             (
                 of("1", Of::StartsOn("2026-01-02".into())),
                 "1 starts on 2026-01-02",
             ),
-            (of("1", Of::Done(true, b"t".to_vec())), "1 won't do: t"),
+            (of("1", Of::Done(true, tw(b"t"))), "1 won't do: t"),
             (of("1", Of::Due(day())), "1 due 2026-01-02"),
             (
                 of("1", Of::Waits(Waits::NoLonger, vec![n("2"), n("3")])),
@@ -962,18 +1062,15 @@ mod tests {
                 "1 re-prioritized from (A) to (A)",
             ),
             (
-                of(
-                    "1",
-                    Of::Added(Added::Named, Some("k3".into()), b"t".to_vec()),
-                ),
+                of("1", Of::Added(Added::Named, Some("k3".into()), tw(b"t"))),
                 "1 already there, now id:k3: t",
             ),
             (
-                of("1", Of::Added(Added::Added, None, b"t".to_vec())),
+                of("1", Of::Added(Added::Added, None, tw(b"t"))),
                 "1 added: t",
             ),
             (
-                of("1", Of::NextAdded(b"t".to_vec(), "due 2026-01-02".into())),
+                of("1", Of::NextAdded(tw(b"t"), "due 2026-01-02".into())),
                 "1 next: t (due 2026-01-02)",
             ),
             (

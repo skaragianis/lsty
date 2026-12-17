@@ -8,7 +8,7 @@ use std::{
 
 use lsty_core::{
     clip::Pasteboard,
-    errs::{Id, Role, Shown, Source, lossy},
+    errs::{Id, Role, Shown, Source, TaskWords, lossy},
     keys::Action,
     lineid,
     links::link_in,
@@ -17,9 +17,9 @@ use lsty_core::{
 };
 
 use super::{
-    At, Files, Press, Rows, Spot,
+    At, Files, Press, Rows, Spot, archived_held,
     clip::Clip,
-    done_of,
+    done_held, done_of,
     hinted::hint_held,
     line_at, line_named, line_of, own,
     said::{
@@ -282,22 +282,19 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
             (Some(task), Kind::Edited(line)) => {
                 lines(task, usize::from(!undo)).0.contains(&line.as_slice())
             }
-            (Some(_), Kind::Echo(Echo::Done { state, text, .. }))
+            (Some(task), Kind::Echo(Echo::Done { state, text, .. }))
                 if c.kind.turned() && !undo =>
             {
-                let held = |l: &Line| {
-                    lossy(&l.text()) == *text && in_state(*state, l, false, "")
-                };
-                archived(files, &press.said, held) > 0
+                archived_held(press, task, (*state, text))
             }
             (Some(task), Kind::Echo(echo)) => {
                 let (lines, kept) = lines(task, 1);
                 let [line, was] = lines.map(Line::parse);
                 echo_held(echo, [&line, &was], undo, kept)
             }
-            (Some(_), Kind::Series(_, Some(text))) => {
-                let held =
-                    |l: &Line| lossy(&l.text()) == *text && c.kind.recurs(l);
+            // The archived line's words are held by the done clause before.
+            (Some(_), Kind::Series(_, Some(_))) => {
+                let held = |l: &Line| c.kind.recurs(l);
                 archived(files, &press.said, held) > 0
             }
             (Some(task), Kind::Added { id, text }) => {
@@ -332,7 +329,7 @@ fn added_held(
     press: &Press<'_>,
     now: &Rows,
     task: &Name,
-    (id, text): (Option<&str>, &[u8]),
+    (id, text): (Option<&str>, &TaskWords),
 ) -> bool {
     let undo = press.aim == Some(Action::Undo);
     let (rows, files) = if undo {
@@ -342,7 +339,7 @@ fn added_held(
     };
     let at = line_named(task, rows, files, press.name);
     let line = Line::parse(line_at(files, at).unwrap_or_default());
-    line.text() == text && line.tags().id == id.map(str::as_bytes)
+    TaskWords::of(&line) == *text && line.tags().id == id.map(str::as_bytes)
 }
 
 /// Whether a clause that says why the key left the files as they were (a
@@ -481,8 +478,7 @@ fn echo_held(
     };
     match echo {
         Echo::Done { state, text, .. } => {
-            let held = in_state(*state, line, false, "");
-            lossy(&line.text()) == *text && (undo || held)
+            done_held((*state, text), [line, was], undo)
         }
         _ if undo => true,
         Echo::Underway(on, by) => {
@@ -1269,8 +1265,10 @@ fn moved(files: [&Files; 2]) -> bool {
 }
 
 /// Drops the lines the key emptied beyond the done lines it wrote in the
-/// state its command (`runs`) leaves with their words: one pool over all
-/// the emptied lines, taken in seen order.
+/// state its command (`runs`) leaves with their plain words (`text`, which
+/// a task of only tags has none of, before the key and after): one pool over
+/// all the emptied lines, taken in seen order. The words a message names
+/// them by are held against the line before the key ([`done_held`]).
 fn drop_unarchived(
     lines: &mut Vec<Seen<'_>>,
     (files, said): ([&Files; 2], &Message),
@@ -1371,7 +1369,12 @@ fn passed_due(why: Pass, due: Option<&str>) -> Option<&str> {
 /// unmarked line of done.txt (`done_file`); underway when started, unmarked
 /// and not of done.txt, and already due when unmarked, not of done.txt and
 /// due on `due`.
-fn in_state(why: Pass, line: &Line, done_file: bool, due: &str) -> bool {
+pub(super) fn in_state(
+    why: Pass,
+    line: &Line,
+    done_file: bool,
+    due: &str,
+) -> bool {
     let done = line.is_done() || done_file;
     let tags = line.tags();
     match why {
@@ -1407,7 +1410,7 @@ fn done_lines(files: &[Vec<u8>]) -> impl Iterator<Item = Line> {
 /// How many done lines of done.txt that hold `held` the key archived: those
 /// more after it than before, and each copy an interrupted move left that
 /// finishing it (as `said` tells) wrote over.
-fn archived(
+pub(super) fn archived(
     files: [&Files; 2],
     said: &Message,
     held: impl Fn(&Line) -> bool,

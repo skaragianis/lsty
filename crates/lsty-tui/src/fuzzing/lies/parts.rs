@@ -6,7 +6,7 @@ use lsty_core::{
     errs::{
         Added, After, Back, Blocker, ById, Clause as C, Count, Did, File,
         First, Fixed, Hidden, Hint, Name, Notice, Of as O, Pass, Phrase,
-        Screen, Shown, Tasks, Token, Verb, Waits, Way, Words,
+        Screen, Shown, TaskWords, Tasks, Token, Verb, Waits, Way, Words,
     },
     priority::Priority,
 };
@@ -446,7 +446,7 @@ fn reopened<'a>(
 fn added<'a>(
     how: &'a mut Added,
     id: &'a mut Option<String>,
-    text: &'a mut Vec<u8>,
+    text: &'a mut TaskWords,
 ) -> Vec<Part<'a>> {
     vec![
         Part::Sibling(Leaf::Added(how)),

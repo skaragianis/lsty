@@ -1,7 +1,7 @@
 //! What a clause says the line of its task holds, and counts.
 
 use lsty_core::{
-    errs::{self, Tasks},
+    errs::{self, TaskWords, Tasks},
     ops::Pass,
     todotxt::{Line, Priority},
 };
@@ -93,7 +93,7 @@ pub(in crate::fuzzing) enum Echo {
     /// the clause after tells where it was archived to.
     Done {
         state: Pass,
-        text: String,
+        text: TaskWords,
         archived: bool,
     },
     /// ` tagged X`, ` due D` and ` is id:I` (a task given an id), or (`has`

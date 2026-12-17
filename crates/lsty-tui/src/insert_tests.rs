@@ -613,19 +613,19 @@ fn the_status_line_names_the_start_of_the_text_in_24_cells() {
 }
 
 #[test]
-fn an_archived_task_of_only_labels_is_named_by_its_line() {
+fn an_archived_task_of_only_labels_is_named_by_its_tags() {
     let (_dir, mut model) =
         with_archive("Open\n", "x 2026-09-01 +p id:o1d2\n", "j");
     keys(&mut model, "gO");
     assert_eq!(
         model.message.text(),
-        Some("x 2026-09-01 +p id:o1d2 is archived — x reopens it")
+        Some("+p id:o1d2 is archived — x reopens it")
     );
     let (_dir, mut model) = with_archive("Open\n", "x 2026-09-01 +p\n", "j");
     keys(&mut model, "go");
     assert_eq!(
         model.message.text(),
-        Some("x 2026-09-01 +p is archived and has no id — x reopens it first")
+        Some("+p is archived and has no id — x reopens it first")
     );
 }
 

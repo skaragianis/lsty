@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     discover::FileState,
-    errs::{self, Code, Fixed, Lsty, Nr, Of, Source},
+    errs::{self, Code, Fixed, Lsty, Nr, Of, Source, TaskWords},
     list::{self, FoundId, Params, TaskId},
     lock::{Cancel, Mode, tests::held_lock},
     todotxt::{Id, Priority},
@@ -379,7 +379,7 @@ fn a_message_can_carry_bytes_that_are_not_text() {
     let dir = folder(b"caf\xe9 x\n", None);
     let out = run(&dir.env(), "x", false, |tx| {
         let line = tx.line(id(tx, Source::Todo, 1)).expect("line");
-        let said = Of::Done(false, line.raw().to_vec());
+        let said = Of::Done(false, TaskWords::of(line));
         tx.say(tx.name(id(tx, Source::Todo, 1)).of(said));
         Ok(())
     })

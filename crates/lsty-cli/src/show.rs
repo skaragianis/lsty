@@ -3,7 +3,7 @@
 use std::{os::unix::ffi::OsStrExt as _, path::Path};
 
 use lsty_core::{
-    errs::{Notice, Result},
+    errs::{Notice, Result, TaskWords},
     links::{Link, LinkedFile, links},
     list::{Snapshot, State, Task, TaskId},
     ops::{Landing, Target, resolve},
@@ -197,7 +197,7 @@ fn blocker_text(
 ) -> Vec<u8> {
     let mut text = number(numbers, snap, blocker).into_bytes();
     text.push(b' ');
-    text.extend_from_slice(&snap.line(blocker).text());
+    text.extend_from_slice(TaskWords::of(snap.line(blocker)).as_ref());
     if let Some(id) = snap.found_text(blocker) {
         text.extend_from_slice(b" (id:");
         text.extend_from_slice(id);

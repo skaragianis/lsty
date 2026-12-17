@@ -313,6 +313,10 @@ type Counted = (&'static str, &'static str, &'static str);
 
 /// The list, the keys and the message they leave, in a narrow window.
 const COUNTED: &[Counted] = &[
+    // a task of only tags is named by them
+    ("+proj id:k\n", "x", "1 done: +proj id:k"),
+    ("+proj id:k\n", "xu", "undid: 1 done: +proj id:k"),
+    ("+proj id:k\n", "xu<C-r>", "redid: 1 done: +proj id:k"),
     // a twin's hint names the row the key acted on, and its step gives
     // that row a new id, after which the move goes through
     (

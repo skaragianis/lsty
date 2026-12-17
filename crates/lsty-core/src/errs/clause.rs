@@ -9,8 +9,11 @@ pub use fail::{
 };
 use jiff::civil::Date;
 
-use super::{Msg, Name, Nr, Source};
-use crate::priority::Priority;
+use super::{Msg, Name, Nr, Source, lossy};
+use crate::{
+    priority::Priority,
+    todotxt::{Kind, Line, is_claim_key},
+};
 
 /// Why an operation left a task as it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -276,9 +279,58 @@ impl Fixed {
     }
 }
 
-/// A task that blocks another: its name and its text.
+/// The words a message names a task by. Built from a line only, so no
+/// message names a task by nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Blocker(pub Name, pub Vec<u8>);
+pub struct TaskWords(Vec<u8>);
+
+impl TaskWords {
+    /// The words that name `line`: its plain words, else its description
+    /// with the tags it has (the claim tags and the stamps set aside, so
+    /// the name holds through a key), else the line as written. Never
+    /// empty for a line with a byte.
+    pub fn of(line: &Line) -> Self {
+        let mut words = line.text();
+        if words.is_empty() {
+            words = Self::of_tags(line);
+        }
+        Self(words)
+    }
+
+    /// The words of a line that has no plain ones.
+    #[cold]
+    fn of_tags(line: &Line) -> Vec<u8> {
+        let kept = line
+            .tokens()
+            .filter(|t| {
+                !(t.kind == Kind::Tag
+                    && (is_claim_key(t.key) || t.key == b"wontdo"))
+            })
+            .map(|t| t.text)
+            .collect::<Vec<_>>()
+            .join(&b' ');
+        if kept.is_empty() {
+            line.raw().trim_ascii().to_vec()
+        } else {
+            kept
+        }
+    }
+
+    /// The words as text.
+    pub fn lossy(&self) -> String {
+        lossy(&self.0)
+    }
+}
+
+impl AsRef<[u8]> for TaskWords {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// A task that blocks another: its name and its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blocker(pub Name, pub TaskWords);
 
 /// Undo or redo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,13 +360,13 @@ pub enum Of {
     /// It was started, by the agent named.
     Started(Option<String>),
     /// `next` started it for the actor named; its text.
-    StartedBy(String, Vec<u8>),
+    StartedBy(String, TaskWords),
     /// `next` resumed it; its text.
-    Resumed(Vec<u8>),
+    Resumed(TaskWords),
     /// It starts on this date.
     StartsOn(String),
     /// It was completed, as won't do when `true`; its text.
-    Done(bool, Vec<u8>),
+    Done(bool, TaskWords),
     /// It is due on this date.
     Due(Date),
     /// How it waits for the tasks named.
@@ -367,9 +419,9 @@ pub enum Of {
     /// It has this priority already.
     HasPriority(Priority),
     /// It was added, or found: how, its id, its text.
-    Added(Added, Option<String>, Vec<u8>),
+    Added(Added, Option<String>, TaskWords),
     /// The next occurrence of it was added: its text, why it is due.
-    NextAdded(Vec<u8>, String),
+    NextAdded(TaskWords, String),
     /// Its claim: how it was touched, who has it, whether it is the
     /// human's now, since when it is held.
     Claim(Phrase, Vec<u8>, bool, Option<String>),

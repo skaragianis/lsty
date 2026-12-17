@@ -47,7 +47,10 @@ use claims::{
 use clip::{Clip, RETYPE, clip_held, retyped};
 #[cfg(test)]
 pub(crate) use lies::{GATE, Gate, Lie, Pair};
-use lines::{done_of, line_at, line_named, line_of, unshown, with_id};
+use lines::{
+    archived_held, done_held, done_of, line_at, line_named, line_of, unshown,
+    with_id,
+};
 use pressed::Press;
 #[cfg(test)]
 pub(crate) use pressed::{Kinds, SEEN};

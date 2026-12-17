@@ -7,8 +7,8 @@ use lsty_core::{
     config::Hidden,
     errs::{
         self, Added, After, Back as Whose, Clause as C, Fixed, Hint, Notice,
-        Of as O, Phrase, Role, Screen, Shown, Source, Verb, Waits, Way, Words,
-        lossy,
+        Of as O, Phrase, Role, Screen, Shown, Source, TaskWords, Verb, Waits,
+        Way, Words, lossy,
     },
     ops::Pass,
     todotxt::Line,
@@ -330,7 +330,7 @@ impl Twins {
 /// text; whether it is on a cycle; and the hint after.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Blocked {
-    pub(super) by: Vec<(Name, String)>,
+    pub(super) by: Vec<(Name, TaskWords)>,
     pub(super) cycle: bool,
     /// The hint after it, once read.
     pub(super) then: Option<Then>,
@@ -356,7 +356,7 @@ impl Blocked {
     fn of(by: &[errs::Blocker], cycle: bool) -> Self {
         let by = by
             .iter()
-            .map(|errs::Blocker(n, text)| (Name::of(n), lossy(text)));
+            .map(|errs::Blocker(n, text)| (Name::of(n), text.clone()));
         Self {
             by: by.collect(),
             cycle,
@@ -474,7 +474,7 @@ pub(super) enum Kind {
     /// text and that `id:`, or none lsty finds it by.
     Added {
         id: Option<String>,
-        text: Vec<u8>,
+        text: TaskWords,
     },
     /// `finished an interrupted move of id:b`, `of 2`, `of done:1`: the
     /// task.
@@ -520,7 +520,7 @@ pub(super) enum Kind {
     /// [`Fixed::BadRec`]); and, when the key
     /// archived the task, named then by its row before the key, the words
     /// of its done line.
-    Series(Fixed, Option<String>),
+    Series(Fixed, Option<TaskWords>),
     /// A note no step keeps: `1 has due:soon, which is not a date` (or
     /// `rec:often, which is not valid`): the task, each value the person
     /// typed that its line holds after the key, and why it is not kept.
@@ -528,7 +528,7 @@ pub(super) enum Kind {
     /// `1 next: t (due 2026-01-02)`: the next occurrence of a recurring
     /// task, by its words and when it is due: an open line where its name
     /// finds it after the key.
-    NextAdded(Vec<u8>, String),
+    NextAdded(TaskWords, String),
     /// `can't undo: the list changed — look again — id:b is now on 1, 2`:
     /// the id an undo or redo would put back, and the lines its hint names
     /// that hold it.
@@ -804,7 +804,7 @@ impl Kind {
             Self::NextAdded(t, why) => {
                 let due = |due| *why == format!("due {due}");
                 let due = line.tags().due.is_some_and(due);
-                !line.is_done() && line.text() == *t && due
+                !line.is_done() && TaskWords::of(line) == *t && due
             }
             Self::Series(Fixed::BadRec, _) => !rec,
             Self::Series(Fixed::SeriesEnded, _) => rec && line.has_wontdo(),
@@ -1382,7 +1382,7 @@ fn word(text: &[u8]) -> Tagged {
 }
 
 /// A task done, or (`wontdo`) won't do, with its words `text`.
-fn done(wontdo: bool, text: &[u8]) -> Kind {
+fn done(wontdo: bool, text: &TaskWords) -> Kind {
     let state = if wontdo {
         Pass::AlreadyWontdo
     } else {
@@ -1390,7 +1390,7 @@ fn done(wontdo: bool, text: &[u8]) -> Kind {
     };
     Kind::Echo(Echo::Done {
         state,
-        text: lossy(text),
+        text: text.clone(),
         archived: false,
     })
 }

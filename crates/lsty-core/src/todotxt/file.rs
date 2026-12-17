@@ -1,8 +1,8 @@
 use super::{
+    Nr,
     line::Line,
     parse::{self, BOM},
 };
-use crate::errs::Nr;
 
 /// A parsed todo.txt file that keeps every byte of its input.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
