@@ -520,9 +520,9 @@ pub(super) enum Kind {
     /// typed that its line holds after the key, and why it is not kept.
     Unkept(Name, Vec<Vec<u8>>, Unkept),
     /// `1 next: t (due 2026-01-02)`: the next occurrence of a recurring
-    /// task, by its words: an open line where its name finds it after the
-    /// key.
-    NextAdded(Vec<u8>),
+    /// task, by its words and when it is due: an open line where its name
+    /// finds it after the key.
+    NextAdded(Vec<u8>, String),
     /// `can't undo: the list changed — look again — id:b is now on 1, 2`:
     /// the id an undo or redo would put back, and the lines its hint names
     /// that hold it.
@@ -664,7 +664,7 @@ impl Kind {
             Self::Echo(_)
             | Self::Edited(_)
             | Self::Series(..)
-            | Self::NextAdded(_)
+            | Self::NextAdded(..)
             | Self::Closed(..)
             | Self::Is(_)
             | Self::Unselectable
@@ -746,7 +746,7 @@ impl Kind {
             | Self::InBoth
             | Self::NoTask(_)
             | Self::Series(..)
-            | Self::NextAdded(_)
+            | Self::NextAdded(..)
             | Self::NowOn(..)
             | Self::Renew(_)
             | Self::Unselectable
@@ -793,7 +793,13 @@ impl Kind {
     pub(super) fn recurs(&self, line: &Line) -> bool {
         let rec = line.tags().rec.is_some();
         match self {
-            Self::NextAdded(t) => !line.is_done() && line.text() == *t,
+            // when it is due (core `spawn.rs` `say_nexts`): the fuzz has
+            // no valid `rec:` on a line with no `due:`, which says `from`
+            Self::NextAdded(t, why) => {
+                let due = |due| *why == format!("due {due}");
+                let due = line.tags().due.is_some_and(due);
+                !line.is_done() && line.text() == *t && due
+            }
             Self::Series(Fixed::BadRec, _) => !rec,
             Self::Series(Fixed::SeriesEnded, _) => rec && line.has_wontdo(),
             _ => false,
@@ -845,7 +851,7 @@ impl Kind {
             | Self::Names(..)
             | Self::Followed(..)
             | Self::Added { .. }
-            | Self::NextAdded(_)
+            | Self::NextAdded(..)
             | Self::Finished(_)
             | Self::Count(..)
             | Self::Closed(..)
@@ -1271,7 +1277,7 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
         | O::StartsOn(_)
         | O::HasNoTerm(_)
         | O::AlreadyIn(_) => Kind::Unmade,
-        O::NextAdded(text, _) => Kind::NextAdded(text.clone()),
+        O::NextAdded(text, why) => Kind::NextAdded(text.clone(), why.clone()),
         O::Claim(how, holder, yours, since) => {
             assert!(since.is_none(), "a claim since {since:?} on a key");
             note = yours.then_some(Kind::Yours);

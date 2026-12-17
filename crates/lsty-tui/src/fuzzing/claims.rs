@@ -299,7 +299,7 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
             (Some(task), Kind::Added { id, text }) => {
                 added_held(press, now, task, (id.as_deref(), text))
             }
-            (Some(task), Kind::NextAdded(_) | Kind::Series(..)) => {
+            (Some(task), Kind::NextAdded(..) | Kind::Series(..)) => {
                 c.kind.recurs(&Line::parse(lines(task, 1).0[0]))
             }
             (Some(task), Kind::Is(fixed)) => {
