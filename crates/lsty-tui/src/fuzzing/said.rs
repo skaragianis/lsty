@@ -464,8 +464,12 @@ pub(super) enum Kind {
     /// `2, 3 now wait for id:k`: the dependents whose `dep:` followed a
     /// renewed task to its new id.
     Followed(Vec<Name>, String),
-    /// `4 added: text`, with an id or without.
-    Added,
+    /// `4 added: text`, `added as id:k`: the new line, which holds that
+    /// text and that `id:`, or none lsty finds it by.
+    Added {
+        id: Option<String>,
+        text: Vec<u8>,
+    },
     /// `finished an interrupted move of id:b`, `of 2`, `of done:1`: the
     /// task.
     Finished(Name),
@@ -492,9 +496,9 @@ pub(super) enum Kind {
     Stack,
     /// Words of a command no fuzz step runs (`next`, `archive`, `dedupe`,
     /// `restore`, `:reopen`, text `rm`, `--expect`), of a typed id, an added
-    /// line already there or a held lock, which no fuzz step types or holds,
-    /// or said to an agent only (`1 is not started`, a
-    /// claim taken over).
+    /// line already there (and given an id: an add the list makes is never
+    /// one only if absent) or a held lock, which no fuzz step types or holds,
+    /// or said to an agent only (`1 is not started`, a claim taken over).
     Unmade,
     /// `1 is done`, `1 is archived`: the state the task's line was in,
     /// which the key left as it was.
@@ -678,7 +682,7 @@ impl Kind {
             | Self::Names(..)
             | Self::Followed(..)
             | Self::Finished(_)
-            | Self::Added => By::Named,
+            | Self::Added { .. } => By::Named,
             Self::Told => By::Nothing("words that claim nothing of the files"),
             Self::Stale => {
                 By::Nothing("unchecked: the reading the key was aimed from")
@@ -732,7 +736,7 @@ impl Kind {
             | Self::Echo(_)
             | Self::Names(..)
             | Self::Followed(..)
-            | Self::Added
+            | Self::Added { .. }
             | Self::Finished(_)
             | Self::Count(..)
             | Self::Told
@@ -840,7 +844,7 @@ impl Kind {
             | Self::Echo(_)
             | Self::Names(..)
             | Self::Followed(..)
-            | Self::Added
+            | Self::Added { .. }
             | Self::NextAdded(_)
             | Self::Finished(_)
             | Self::Count(..)
@@ -1247,13 +1251,7 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
         O::AlreadyHasId(id) => tag(Tagged::Id(id.clone(), None), true, true),
         O::Reopened(at, back) => {
             note = back.as_ref().map(Kind::back);
-            at.as_ref().map_or(Kind::Reopened, |at| {
-                Kind::Moved(Move {
-                    from: name.clone(),
-                    to: Name::of(at),
-                    via: Via::Reopened,
-                })
-            })
+            reopened(&name, at.as_ref())
         }
         O::Pass(why, due) => Kind::Echo(Echo::Passed {
             why: *why,
@@ -1263,8 +1261,11 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
         O::Reprioritized(from, to) | O::HasPriority(from @ to) => {
             Kind::Echo(Echo::Prioritized(Some(*from), *to))
         }
-        O::Added(Added::Added | Added::Named, ..) => Kind::Added,
-        O::Added(Added::Found, ..)
+        O::Added(Added::Added, id, text) => Kind::Added {
+            id: id.clone(),
+            text: text.clone(),
+        },
+        O::Added(Added::Found | Added::Named, ..)
         | O::StartedBy(..)
         | O::Resumed(_)
         | O::StartsOn(_)
@@ -1279,6 +1280,17 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
     };
     out.push(Clause::new(Some(name), kind, role));
     out.extend(note.map(|kind| Clause::new(None, kind, Role::Redone)));
+}
+
+/// A task `from` reopened: moved to the task `at` names, if it names one.
+fn reopened(from: &Name, at: Option<&errs::Name>) -> Kind {
+    at.map_or(Kind::Reopened, |at| {
+        Kind::Moved(Move {
+            from: from.clone(),
+            to: Name::of(at),
+            via: Via::Reopened,
+        })
+    })
 }
 
 /// The note `of` that the task `name` holds the values `bad` as typed.

@@ -296,6 +296,9 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
                     |l: &Line| lossy(&l.text()) == *text && c.kind.recurs(l);
                 archived(files, &press.said, held) > 0
             }
+            (Some(task), Kind::Added { id, text }) => {
+                added_held(press, now, task, (id.as_deref(), text))
+            }
             (Some(task), Kind::NextAdded(_) | Kind::Series(..)) => {
                 c.kind.recurs(&Line::parse(lines(task, 1).0[0]))
             }
@@ -314,6 +317,24 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
         };
         assert!(held, "not held: {c:?}: {}", press.name);
     }
+}
+
+/// Whether the line `task` names holds the text and the `id:` it was added
+/// with: a line the fuzz adds holds an id only of a line the clipboard holds
+/// that no line of todo.txt does (`retyped`), which then finds it. An undo
+/// says the add of the line it takes out, a row before it.
+fn added_held(
+    press: &Press<'_>,
+    now: &Rows,
+    task: &Name,
+    (id, text): (Option<&str>, &[u8]),
+) -> bool {
+    let undo = press.aim == Some(Action::Undo);
+    let (rows, f) = if undo { (press.was, 0) } else { (now, 1) };
+    let files = press.files[f];
+    let at = line_named(task, rows, files, press.name);
+    let line = Line::parse(line_at(files, at).unwrap_or_default());
+    line.text() == text && line.tags().id == id.map(str::as_bytes)
 }
 
 /// Whether a clause that says why the key left the files as they were (a
