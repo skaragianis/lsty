@@ -1172,22 +1172,30 @@ pub(super) const fn said_held(said: Said, moved: bool, outside: bool) -> bool {
 }
 
 /// A clause that names a task no row shows, by its line as it stands now
-/// (`line N`), says of it what [`said_held`] reads.
+/// (`line N`) or by the id that finds that line (`line_named`), says of it
+/// what [`said_held`] reads. Not by its id: the id a clause that says it
+/// left its task as it was speaks of (a twin's), which its own check reads.
 pub(super) fn said_of_lines(
     press: &Press<'_>,
-    (before, after): (&Files, &Files),
+    (now, before, after): (&Rows, &Files, &Files),
     clip: &Clip,
     body: &Message,
 ) {
     for c in &body.clauses {
-        let Some(at) = c.name.as_ref().and_then(Name::line) else {
-            continue;
+        let said = c.kind.said();
+        let id = |n: &Name| matches!(n, Name::Id(_)) && said != Said::Already;
+        let at = match &c.name {
+            Some(n) if id(n) => line_named(n, now, after, press.name),
+            Some(n) => match n.line() {
+                Some(at) => at,
+                None => continue,
+            },
+            None => continue,
         };
         let read = press.back(at);
         let outside = clip
             .of(c.of.as_deref())
             .any(|l| read.is_some_and(|at| l.changed_since(at)));
-        let said = c.kind.said();
         let wrote = press.rewrote((before, after), at);
         let held = said_held(said, wrote, outside);
         assert!(held, "{:?} said {said:?}: {}", c.name, press.name);

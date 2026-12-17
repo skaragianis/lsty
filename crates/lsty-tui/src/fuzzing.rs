@@ -884,7 +884,7 @@ impl Side {
                 press.name
             );
         }
-        said_of_lines(press, (before, after), &self.clip, body);
+        said_of_lines(press, (now, before, after), &self.clip, body);
     }
 
     /// Whether the key changed the line at `row` of the list `at` names, as
