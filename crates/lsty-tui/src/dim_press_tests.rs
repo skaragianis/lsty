@@ -594,7 +594,7 @@ const NEVER: [(KindName, &str); 1] =
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
 /// it.
-const UNHELD: [(Lie, KindName); 25] = [
+const UNHELD: [(Lie, KindName); 24] = [
     // A3 row 19
     (Lie::PassDue, K::Echo),
     // A3 row 20
@@ -607,8 +607,6 @@ const UNHELD: [(Lie, KindName); 25] = [
     (Lie::HintWords, K::Unwritten),
     // the reason after a refused second id
     (Lie::HintWords, K::Echo),
-    // A3, a row of its own: the command typed
-    (Lie::TakesNoTasksCommand, K::Unselectable),
     // A3, a write's echo: a stop said as a delete, and moved as changed
     (Lie::StoppedAsDeleted, K::Echo),
     (Lie::TasksMovedAsChanged, K::Count),

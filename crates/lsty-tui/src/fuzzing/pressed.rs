@@ -34,8 +34,9 @@ pub(super) struct Press<'a> {
     pub(super) runs: Option<Command>,
     /// Whether the key was typed into the `:` line.
     pub(super) colon: bool,
-    /// Whether the `:` line the key ran held the range of the selection.
-    pub(super) ranged: bool,
+    /// The command a `:` line the key ran over the range of the selection
+    /// names ([`super::Side::ranged`]).
+    pub(super) ranged: Option<&'a str>,
     /// Whether a selection is on as the message is said: its hint then
     /// names no task.
     pub(super) selected: bool,

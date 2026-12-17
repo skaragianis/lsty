@@ -466,7 +466,7 @@ impl Side {
         let asked = asked(&self.model, key);
         let writes = asked.is_some_and(|(a, _)| self.commits(a));
         let aim = asked.map(|(a, _)| self.model.aimed(a));
-        let (colon, ranged) = (self.on_colon(), self.ranged().is_some());
+        let (colon, ranged) = (self.on_colon(), self.ranged().and_then(names));
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let (before, day) = (self.kept(), self.model.day_behind().is_some());
         self.keep_before(&before.0);
@@ -501,7 +501,7 @@ impl Side {
             aim,
             runs,
             colon,
-            ranged,
+            ranged: ranged.as_deref(),
             selected: self.model.visual.is_some(),
             today: self.model.today().date,
             name: &name,

@@ -64,7 +64,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         aim: None,
         runs: None,
         colon: false,
-        ranged: false,
+        ranged: None,
         selected: false,
         today: Date::parse("2026-09-30").unwrap(),
         name: "",
@@ -451,16 +451,7 @@ fn a_refusal_names_a_done_task_the_list_showed() {
     assert_eq!(over(&side.model, Some(Action::MoveTaskUp)).0, shown);
     assert_eq!(over(&side.model, Some(Action::Repeat)).0, shown);
     refused::closed_lines(shown);
-    // The refusal is of the range the `:` line ran with, a recalled one
-    // with no selection on too.
-    let refused = |ranged, selected| {
-        let mut press = press(&rows, &[]);
-        press.said = read([C::TakesNoTasks("sort".into())]);
-        (press.ranged, press.selected) = (ranged, selected);
-        let held = || echoes_held(&press, &rows, &Board::default());
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
-    };
-    assert!(refused(true, false) && !refused(false, true));
+    refused::unselectable(&rows);
     refused::writes_nothing();
     // Its `<CR>` counts by `do` when the command it types runs `do`.
     for (typed, want) in [("do", true), ("Do", true), ("del ", false)] {

@@ -28,7 +28,7 @@ fn press<'a>(
         aim: None,
         runs: None,
         colon: false,
-        ranged: false,
+        ranged: None,
         selected: false,
         today: Date::parse("2026-09-30").unwrap(),
         name: "",

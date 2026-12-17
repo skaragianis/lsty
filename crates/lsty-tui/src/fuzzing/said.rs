@@ -529,9 +529,9 @@ pub(super) enum Kind {
     NowOn(String, Vec<Name>),
     /// ` — :id 1 gives it a new id`: the task whose id lsty may not write.
     Renew(Name),
-    /// `sort takes no selected tasks`: a command refused a selection, which
-    /// is still on.
-    Unselectable,
+    /// `sort takes no selected tasks`: the command the `:` line over the
+    /// selection names refused it, which is still on.
+    Unselectable(String),
     /// `2 would be empty`: the key left the task as it was, as the change
     /// would leave it with no words; a task the key acted on, or one that
     /// waits for it, whose `dep:` a delete would take.
@@ -667,7 +667,7 @@ impl Kind {
             | Self::NextAdded(..)
             | Self::Closed(..)
             | Self::Is(_)
-            | Self::Unselectable
+            | Self::Unselectable(_)
             | Self::Unwritten(_)
             | Self::Over(_)
             | Self::NoTask(_)
@@ -749,7 +749,7 @@ impl Kind {
             | Self::NextAdded(..)
             | Self::NowOn(..)
             | Self::Renew(_)
-            | Self::Unselectable
+            | Self::Unselectable(_)
             | Self::Emptied
             | Self::Unrestored(_)
             | Self::Gone(_)
@@ -823,7 +823,7 @@ impl Kind {
             | Self::Unkept(..)
             | Self::NowOn(..)
             | Self::Renew(_)
-            | Self::Unselectable
+            | Self::Unselectable(_)
             | Self::Emptied
             | Self::Twins(_)
             | Self::Cycle(_)
@@ -1123,7 +1123,7 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         }
         C::DependentGone(i) => (None, Kind::Gone(i.clone())),
         C::Count(count) => (None, Count::of(count)),
-        C::TakesNoTasks(_) => (None, Kind::Unselectable),
+        C::TakesNoTasks(cmd) => (None, Kind::Unselectable(cmd.clone())),
         C::Screen(screen) => match on_screen(screen, out) {
             Some(kind) => (None, kind),
             None => return,

@@ -3,6 +3,27 @@
 
 use super::*;
 
+/// A refusal of the selection is of the command the range the `:` line ran
+/// with names, a recalled one with no selection on too; a command of the
+/// list is named as typed, and no inline one has its name.
+pub(super) fn unselectable(rows: &Rows) {
+    let refused = |ranged: Option<&str>, selected| {
+        let mut press = press(rows, &[]);
+        press.said = read([C::TakesNoTasks("sort".into())]);
+        (press.ranged, press.selected) = (ranged, selected);
+        let held = || echoes_held(&press, rows, &Board::default());
+        catch_unwind(AssertUnwindSafe(held)).is_ok()
+    };
+    assert!(refused(Some("sort"), false) && !refused(Some("del"), false));
+    assert!(!refused(None, true));
+    let own = |n| lsty_cli::inline_command(n).is_none_or(|c| c == n);
+    assert!(crate::cmdline::own_names().all(own));
+    let named =
+        ["sort", "a x", "lista", "Q!", "zz"].map(crate::fuzzing::names);
+    let want = ["sort", "add", "lsa", "q!", "zz"].map(|n| Some(n.into()));
+    assert_eq!(named, want);
+}
+
 /// A key refused writes nothing, whatever it says of the task it names:
 /// an undo's `id:b is now on` too.
 pub(super) fn writes_nothing() {
