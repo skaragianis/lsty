@@ -933,7 +933,7 @@ fn shut_sibling(screen: &Screen, press: &Press<'_>) -> Option<(Lie, Screen)> {
         Screen::Archived(at) if shut_held(Shut::IdFindsNone, press) => {
             (Lie::ArchivedAsNoId, Screen::NoId(at.clone()))
         }
-        Screen::Archived(at) => {
+        Screen::Archived(at) if !shut_held(Shut::NoId, press) => {
             (Lie::ArchivedAsIdFindsNone, Screen::IdFindsNone(at.clone()))
         }
         Screen::NoId(at) => {
@@ -942,7 +942,8 @@ fn shut_sibling(screen: &Screen, press: &Press<'_>) -> Option<(Lie, Screen)> {
         Screen::IdFindsNone(at) => {
             (Lie::IdFindsNoneAsNoId, Screen::NoId(at.clone()))
         }
-        Screen::Notice(_)
+        Screen::Archived(_)
+        | Screen::Notice(_)
         | Screen::Busy(_)
         | Screen::Emptied(..)
         | Screen::Sorted(_)
