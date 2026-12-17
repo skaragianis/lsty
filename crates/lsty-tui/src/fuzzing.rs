@@ -42,7 +42,7 @@ mod waits;
 use behind::{followed, rewrites, rewriting, tag_behind, tag_of};
 use claims::{
     Claim, Held, Reopen, back_to, claimed_by, echoes_held, heads, said_held,
-    said_of_lines, touched, twins,
+    said_of_lines, touched,
 };
 use clip::{Clip, RETYPE, clip_held, retyped};
 #[cfg(test)]

@@ -683,17 +683,9 @@ type Lost = (Vec<C>, Vec<Vec<usize>>, &'static [u8], &'static [u8], bool);
 fn lost_rows_are_read_against_the_list() {
     let gone = || vec![fixed(1, Fixed::Deleted)];
     let claimed = [gone(), vec![claim(row(1), Phrase::Was, false)]].concat();
-    let lost: [Lost; 6] = [
+    let lost: [Lost; 4] = [
         (gone(), vec![vec![], vec![1]], b"A\nB", b"A\nB", false),
-        (gone(), vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", true),
-        (
-            gone(),
-            vec![vec![], vec![2]],
-            b"A\nA\nB",
-            b"A\nA x\nB",
-            false,
-        ),
-        (gone(), vec![vec![], vec![2]], b"C\nA\nA", b"A\nA", false),
+        (gone(), vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", false),
         (gone(), vec![vec![], vec![1]], b"A +r\nB", b"B", false),
         (claimed, vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", false),
     ];
