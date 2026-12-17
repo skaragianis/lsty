@@ -13,8 +13,8 @@ use jiff::civil::Date;
 use lsty_core::{
     errs::{
         self, Added, After, Back, Clause as C, Count, Did, Fixed, Hidden,
-        Lsty, Notice, Of as O, Pass, Phrase, Screen, Shown, Source, Tasks,
-        Verb, Waits, Way, Words, render_all,
+        Lsty, Notice, Of as O, Pass, Phrase, Screen, Shown, Source, TaskWords,
+        Tasks, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
     todotxt::{Line, Tags, TokenView},
@@ -459,6 +459,12 @@ impl Put for String {
 impl Put for Vec<u8> {
     fn put(&mut self, value: &str) {
         *self = value.into();
+    }
+}
+
+impl Put for TaskWords {
+    fn put(&mut self, value: &str) {
+        *self = Self::of(&Line::parse(value));
     }
 }
 

@@ -1,39 +1,5 @@
 use super::{Eol, Line, Priority, line::EditError};
 
-fn text(raw: &str) -> String {
-    String::from_utf8_lossy(&Line::parse(raw).text()).into_owned()
-}
-
-#[test]
-fn text_drops_projects_contexts_and_tags() {
-    let rows = [
-        (
-            "project, context and tag removed",
-            "(A) 2026-09-20 Call client +work @phone due:2026-09-29",
-            "Call client",
-        ),
-        (
-            "runs of spaces collapse",
-            "Add  CLI +spec02   ls id:k3f9",
-            "Add CLI ls",
-        ),
-        ("token in the middle", "Call +work client", "Call client"),
-        ("only tokens", "+work @phone due:2026-09-29", ""),
-        (
-            "done line drops marker and dates",
-            "x 2026-09-28 2026-09-20 Fix bug +work",
-            "Fix bug",
-        ),
-        ("words keep source order", "c b a", "c b a"),
-        ("tabs become single spaces", "a\tb", "a b"),
-        ("blank line", "   ", ""),
-        ("leading space in description", "(A)  Buy", "Buy"),
-    ];
-    for (name, raw, want) in rows {
-        assert_eq!(text(raw), want, "{name}");
-    }
-}
-
 struct Remove {
     name: &'static str,
     raw: &'static str,

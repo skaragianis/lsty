@@ -140,11 +140,20 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "a finish keeps another's owner: that is the only word",
+        name: "a claimed line of tags is named without its claim",
+        todo: "+proj started:2026-09-29T0800Z owner:a1 id:k\n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 +proj started:2026-09-29T0800Z ended:2026-09-29T0900Z id:k\n",
+        msgs: &["1 done: +proj id:k", "1 was claimed by a1"],
+        state: Some(State::Done),
+        ..BASE
+    },
+    Case {
+        name: "a finish keeps another's owner: a line of tags is named by them",
         todo: "owner:bob\n",
         ops: &[Op::Do],
         want: "x 2026-09-29 owner:bob\n",
-        msgs: &["1 done: "],
+        msgs: &["1 done: owner:bob"],
         state: Some(State::Done),
         ..BASE
     },
@@ -625,6 +634,16 @@ const ERRORS: &[ErrRow] = &[
         Op::Start,
         Code::Blocked,
         "task 2 is blocked by 1 (A)",
+        "finish what it waits for first",
+        "",
+    ),
+    (
+        "start blocked by a line of tags, named by them",
+        "+proj started:2026-09-29T0800Z id:k\nB dep:k\n",
+        "2",
+        Op::Start,
+        Code::Blocked,
+        "task 2 is blocked by 1 (+proj id:k)",
         "finish what it waits for first",
         "",
     ),

@@ -1,9 +1,8 @@
 use super::{
     Kind,
     Kind::{Context, Project, Tag, Word},
-    Line, own_id,
+    Line, Nr, own_id,
 };
-use crate::errs::Nr;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Fields {

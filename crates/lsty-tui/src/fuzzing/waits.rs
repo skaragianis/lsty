@@ -2,7 +2,7 @@
 //! that a `dep:` would close or closed a loop. Each names tasks by the list
 //! shown after the key (its rows `now`), as every message does.
 
-use lsty_core::{errs::lossy, keys::Action, todotxt::Line};
+use lsty_core::{errs::TaskWords, keys::Action, todotxt::Line};
 
 use super::{
     Files, Link, Name, Press, Rows, Spot, done_of, id_at, line_at, line_named,
@@ -216,10 +216,12 @@ pub(super) fn blocked(
     let (listed, key) = (press.files[1], press.name);
     let at = line_named(task, now, listed, key);
     let name = |b: Spot| called(now, listed, b);
-    let by = open_blockers(listed, at).into_iter().map(|b| {
-        let line = Line::parse(line_at(listed, b).unwrap_or_default());
-        (name(b), lossy(&line.text()))
-    });
+    let words = |b: Spot| {
+        TaskWords::of(&Line::parse(line_at(listed, b).unwrap_or_default()))
+    };
+    let by = open_blockers(listed, at)
+        .into_iter()
+        .map(|b| (name(b), words(b)));
     let back = links_back(listed, at);
     let targets = match press.aim {
         Some(Action::ToggleComplete) => Some(press.seen),

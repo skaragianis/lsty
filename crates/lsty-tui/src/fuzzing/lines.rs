@@ -1,8 +1,12 @@
 //! The line of the files a name in a message stands for.
 
-use lsty_core::todotxt::Line;
+use lsty_core::{errs::TaskWords, ops::Pass, todotxt::Line};
 
-use super::{Files, Name, Of, Press, Rows, Side, Spot, found_by};
+use super::{
+    Files, Name, Of, Press, Rows, Side, Spot,
+    claims::{archived, in_state},
+    found_by,
+};
 
 /// The line a name in a message stands for: the line of the row it is the
 /// place of in `rows`, or the one a task no row shows is named by (`line N`,
@@ -114,4 +118,30 @@ impl Side {
         };
         !on.is_empty() && on.iter().all(none)
     }
+}
+
+/// Whether the task of `line` is done as `(state, text)` says: named by
+/// `text` as core names it, by the line before the key (`was`; for an undo,
+/// which puts the line back, `line`), and (but for an undo) in `state`.
+pub(super) fn done_held(
+    (state, text): (Pass, &TaskWords),
+    [line, was]: [&Line; 2],
+    undo: bool,
+) -> bool {
+    let named = if undo { line } else { was };
+    TaskWords::of(named) == *text && (undo || in_state(state, line, false, ""))
+}
+
+/// Whether the key archived a done line in `state` for the task `task`,
+/// named by `text` as core names it, by the line before the key; the
+/// archived line is held to the state only.
+pub(super) fn archived_held(
+    press: &Press<'_>,
+    task: &Name,
+    (state, text): (Pass, &TaskWords),
+) -> bool {
+    let at = line_named(task, press.was, press.listed, press.name);
+    let was = Line::parse(line_at(press.listed, at).unwrap_or_default());
+    let held = |l: &Line| done_held((state, text), [l, &was], false);
+    archived(press.files, &press.said, held) > 0
 }

@@ -11,7 +11,9 @@ use super::{
 };
 use crate::{
     dates::Date,
-    errs::{Code, Error, Field, Fixed, Msg, Of, Refusal, Result, Source},
+    errs::{
+        Code, Error, Field, Fixed, Msg, Of, Refusal, Result, Source, TaskWords,
+    },
     list::TaskId,
     todotxt::{Line, Parts, Rec, RecUnit, anchored, is_wontdo},
 };
@@ -113,7 +115,7 @@ pub(super) fn say_nexts(tx: &mut Tx, pending: Vec<Pending>) -> Result<()> {
             }
         };
         if let Some(slot) = tx.messages.get_mut(at) {
-            *slot = name.of(Of::NextAdded(next.text(), note));
+            *slot = name.of(Of::NextAdded(TaskWords::of(&next), note));
         }
     }
     Ok(())

@@ -12,9 +12,11 @@ mod file;
 mod filelink;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
+mod id;
 mod keys;
 mod line;
 mod name;
+mod nr;
 mod parse;
 mod tags;
 mod tokens;
@@ -27,20 +29,20 @@ pub(crate) use build::{Parts, anchored, anchored_cut, anchored_line, build};
 pub use file::File;
 pub use filelink::FileLink;
 pub(crate) use filelink::clean;
+pub(crate) use id::ID_ALPHABET;
+pub use id::{FoundId, Id};
 pub(crate) use keys::ByKey;
 pub(crate) use line::{Eol, Stamp, is_wontdo};
 pub use line::{Kind, Line, Priority, TokenView, starts_key};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};
 pub(crate) use name::{holds_name, name_has_prefix, trim_name};
+pub use nr::Nr;
 pub(crate) use parse::{BOM, is_date, own_id};
 pub use parse::{inside_span, is_gap};
 pub use tags::{Rec, Tags, is_claim_key, is_structural};
 pub(crate) use tags::{RecUnit, is_single_valued, parse_stamp};
 pub use trim::{BREAKS, one_line, trim, trim_range, unbroken};
 pub(crate) use url::url_in;
-
-pub(crate) use crate::errs::ID_ALPHABET;
-pub use crate::errs::Id;
 
 /// A slice shared by an `Arc`. An empty slice shares one static
 /// allocation (`Arc::from(&[][..])` makes a new one each time).
@@ -58,6 +60,8 @@ mod build_tests;
 mod file_tests;
 #[cfg(test)]
 mod filelink_tests;
+#[cfg(test)]
+mod id_tests;
 #[cfg(test)]
 mod interop_tests;
 #[cfg(test)]

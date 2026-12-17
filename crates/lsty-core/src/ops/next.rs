@@ -16,6 +16,7 @@ use super::{
 use crate::{
     errs::{
         Clause, Count, Fixed, Hint, Msg, Name, Of, Ref, Result, Skip, Source,
+        TaskWords,
     },
     list::{FoundId, Snapshot, SortField, State, Task, TaskId},
     query::{Context, Query},
@@ -179,7 +180,7 @@ fn claim(
     let task = tx.task(id).ok_or_else(gone)?;
     let snap = tx.snapshot();
     let mut line = snap.line(task).clone();
-    let text = line.text();
+    let text = TaskWords::of(&line);
     let fresh = if snap.unchecked_id(task).is_some() {
         None
     } else {
@@ -226,7 +227,7 @@ fn self_notes(
         return Vec::new();
     }
     let said = |of| name.clone().of(of);
-    let mut notes = vec![said(Of::Resumed(snap.line(task).text()))];
+    let mut notes = vec![said(Of::Resumed(TaskWords::of(snap.line(task))))];
     if task.blocked() {
         notes.push(blocked_note(snap, task, name.clone()));
     }

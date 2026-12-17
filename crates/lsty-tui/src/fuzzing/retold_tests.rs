@@ -46,7 +46,7 @@ fn retold_unkept() -> Vec<Retold> {
         first(b"x:1", None),
         of(1, O::NotDates(vec![b"due:soon".to_vec()])),
         of(1, O::NotValid(vec![b"rec:zz".to_vec()])),
-        of(1, O::NextAdded(b"t".to_vec(), "due 2026-01-02".into())),
+        of(1, O::NextAdded(task_words("t"), "due 2026-01-02".into())),
     ] {
         let key = vec![word, line.clone()];
         for (way, stacks) in [(Way::Redo, [1, 0]), (Way::Undo, [0, 1])] {
@@ -85,7 +85,7 @@ fn retold_counts() -> Vec<Retold> {
         (
             counted(),
             &[],
-            undid(&[done(1, "A"), of(2, O::Done(true, b"B".to_vec()))]),
+            undid(&[done(1, "A"), of(2, O::Done(true, task_words("B")))]),
             &["A", "B"],
             ([0, 1], false),
         ),

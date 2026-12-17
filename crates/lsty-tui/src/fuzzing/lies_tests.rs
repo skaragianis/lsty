@@ -8,7 +8,7 @@ use lsty_core::{
 use super::{At, Lie, found, other_row, spoken_of, told_of};
 use crate::fuzzing::{
     Files, Press, Rows,
-    said::typed::{file, fixed, id, of, pri, read, row},
+    said::typed::{file, fixed, id, of, pri, read, row, task_words},
 };
 
 /// A press over the rows `rows` of `files`, that acted on the lines `seen`.
@@ -134,6 +134,9 @@ fn each_part_lies_by_its_role() {
             (Lie::ValueHeld, unkept(b"a"))
         ]
     );
+    // the words of a task: said as words no task has
+    let done = |text| of(1, O::Done(false, task_words(text)));
+    assert!(lies(done("A")).contains(&(Lie::DoneText, done("zzz"))));
     for back in [Back::YoursAgain, Back::NowYours] {
         let reopened = of(1, O::Reopened(None, Some(back)));
         let back = [Lie::YoursAgainAsTo, Lie::YoursSwapped];

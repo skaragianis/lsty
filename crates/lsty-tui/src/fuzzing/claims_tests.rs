@@ -25,7 +25,7 @@ use crate::{
             Blocked, Count as Counted, Then, tag,
             typed::{
                 archived_to, claim, done, file, first, fixed, id, line, of,
-                pri, read, row, tasks, token,
+                pri, read, row, task_words, tasks, token,
             },
         },
         same::claim_cut,
@@ -37,6 +37,8 @@ use crate::{
     test_util::{Board, keys},
 };
 
+#[path = "archived_tests.rs"]
+mod archived;
 #[path = "counts_tests.rs"]
 mod counts;
 #[path = "gone_tests.rs"]
@@ -787,11 +789,14 @@ fn waits_name_their_tasks() {
     let waits =
         |names, waits, had| Kind::Waits(names, Link::Waits { waits, had });
     let by = vec![
-        Blocker(row(1), b"A, b".to_vec()),
-        Blocker(row(3), b"C".to_vec()),
+        Blocker(row(1), task_words("A, b")),
+        Blocker(row(3), task_words("C")),
     ];
     let blocked = Blocked {
-        by: vec![(Name::Row(1), "A, b".into()), (Name::Row(3), "C".into())],
+        by: vec![
+            (Name::Row(1), task_words("A, b")),
+            (Name::Row(3), task_words("C")),
+        ],
         cycle: false,
         then: Some(Then::Finish(None)),
     };
@@ -885,6 +890,7 @@ fn edits_say_their_row(files: &Files) {
     let echo = |said: Vec<C>, files: [&Files; 2]| {
         let mut press = press(&rows, &[]);
         (press.said, press.files) = (read(said), files);
+        press.listed = files[0];
         let held = || echoes_held(&press, &rows, &Board::default());
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
@@ -893,14 +899,13 @@ fn edits_say_their_row(files: &Files) {
     let tag = |o: fn(Vec<u8>) -> O, t: &[u8]| of(1, o(t.to_vec()));
     let has = |o: fn(Token) -> O, t: &[u8]| of(1, o(token(t)));
     let pass = |name, why| C::Of(name, O::Pass(why, None));
-    let wontdo = |text: &[u8]| of(1, O::Done(true, text.to_vec()));
     // An echo says what the line of its task holds, and whether the key
     // made it so (`(A) A started:…` before, `A id:a` after; `x E id:e` on
     // both sides); a twin warning only tells; a key written twice is the
     // first of two on the line.
     let held = [
         line(b"A id:a"),
-        C::Of(id("e"), O::Done(false, b"E".to_vec())),
+        C::Of(id("e"), O::Done(false, task_words("E"))),
         pass(id("e"), Pass::AlreadyDone),
         fixed(1, Fixed::Stopped),
         has(O::Tagged, b"id:a"),
@@ -914,8 +919,8 @@ fn edits_say_their_row(files: &Files) {
         line(b"id:a"),
         line(b"B dep:a"),
         line(b"A"),
-        C::Of(id("e"), O::Done(false, b"zz".to_vec())),
-        C::Of(id("e"), O::Done(true, b"E".to_vec())),
+        C::Of(id("e"), O::Done(false, task_words("zz"))),
+        C::Of(id("e"), O::Done(true, task_words("E"))),
         of(1, O::Started(None)),
         pass(row(1), Pass::NotUnderway),
         tag(O::Untagged, b"id:a"),
@@ -932,13 +937,7 @@ fn edits_say_their_row(files: &Files) {
     ];
     assert!(held.into_iter().all(edit));
     assert!(!wrong.into_iter().any(edit));
-    // An archived echo says a done line the files did not have before.
-    let archived_wontdo = || vec![wontdo(b"E"), archived_to(None)];
-    let archived_done = || vec![done(1, "E"), archived_to(None)];
-    let fresh = [todo.to_vec(), b"x D id:a\nx F id:f".to_vec()];
-    let [was, now] = [[&fresh, files], [&before, files]];
-    assert!(!echo(archived_wontdo(), now));
-    assert!(echo(archived_done(), was) && !echo(archived_done(), now));
+    archived::echoes_say_the_line_before(echo);
     let twice = [b"A id:a id:b".to_vec(), files[1].clone()];
     let first = |t, was| echo(vec![first(t, was)], [&before, &twice]);
     assert!(first(b"id:a", None) && !first(b"id:b", None));

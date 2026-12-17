@@ -10,7 +10,7 @@ use super::{
 use crate::{
     errs::{
         After, Blocker, Clause, Error, Fixed, Hint, Msg, Name, Of, Result,
-        Verb,
+        TaskWords, Verb,
     },
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, anchored_line},
@@ -148,7 +148,7 @@ pub(super) fn blockers(
 ) -> Vec<Blocker> {
     let blockers = snap.blockers_of(task);
     blockers
-        .map(|b| Blocker(name(b), snap.line(b).text()))
+        .map(|b| Blocker(name(b), TaskWords::of(snap.line(b))))
         .collect()
 }
 

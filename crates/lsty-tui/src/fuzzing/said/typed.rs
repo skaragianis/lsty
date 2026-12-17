@@ -4,9 +4,9 @@
 use lsty_core::{
     errs::{
         self, Clause as C, Count, File, First, Fixed, Nr, Of as O, Phrase,
-        Shown, Source, Tasks, Token,
+        Shown, Source, TaskWords, Tasks, Token,
     },
-    todotxt::Priority,
+    todotxt::{Line, Priority},
 };
 
 use super::Message;
@@ -41,9 +41,14 @@ pub(in crate::fuzzing) fn fixed(n: usize, fixed: Fixed) -> C {
     of(n, O::Fixed(fixed))
 }
 
+/// The words a message names the task of the line `text` by.
+pub(in crate::fuzzing) fn task_words(text: impl AsRef<[u8]>) -> TaskWords {
+    TaskWords::of(&Line::parse(text))
+}
+
 /// `N done: text`.
 pub(in crate::fuzzing) fn done(n: usize, text: &str) -> C {
-    of(n, O::Done(false, text.into()))
+    of(n, O::Done(false, task_words(text)))
 }
 
 /// The file of `source`, by its usual name.

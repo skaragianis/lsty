@@ -22,7 +22,7 @@ use super::{
 use crate::{
     errs::{
         Added, Code, Error, Field, Fixed, Msg, Name, Of, Refusal, Result,
-        Source, Words, lossy,
+        Source, TaskWords, Words, lossy,
     },
     list::{FoundId, Snapshot, Task},
     todotxt::{Id, Line, Parts, Priority, build},
@@ -431,7 +431,8 @@ fn message(how: How, after: &Snapshot, task: &Task, name: &Name) -> Msg {
         How::Named => Added::Named,
     };
     let id = after.found_id(task).map(FoundId::text);
-    name.clone().of(Of::Added(how, id, after.line(task).text()))
+    name.clone()
+        .of(Of::Added(how, id, TaskWords::of(after.line(task))))
 }
 
 fn blocked_start(tx: &Tx, after: &Snapshot, task: &Task) -> Error {

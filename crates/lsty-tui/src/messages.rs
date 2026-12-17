@@ -34,17 +34,10 @@ pub(crate) fn hinted(e: &errs::Error) -> Msg {
     })
 }
 
-/// How a message names a task by its words: the start of its text, or of
-/// its line as written when it has no text, only tags, 24 cells at most,
-/// so what the message says after it still fits.
+/// How a message names a task by its words ([`errs::TaskWords`]), 24 cells
+/// at most, so what the message says after it still fits.
 pub(crate) fn words_of(line: &Line) -> String {
-    let text = errs::lossy(&line.text());
-    let name = if text.is_empty() {
-        errs::lossy(line.raw())
-    } else {
-        text
-    };
-    head(&name, 24)
+    head(&errs::TaskWords::of(line).lossy(), 24)
 }
 
 /// What the list on screen says in the words `notice`.
