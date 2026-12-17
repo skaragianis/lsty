@@ -10,7 +10,6 @@ use super::{
     Press, Rows, line_named,
     said::{Clause, Echo, Hinted, Kind, Tagged, Unwritten},
 };
-use crate::press::Command;
 
 /// Whether the hint after `c` is the one the rule of its kind gives, none
 /// for a kind with no hint: of a task it would empty, `del` of it alone
@@ -28,7 +27,7 @@ pub(super) fn hint_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
     let want = if let Kind::Is(_) = c.kind {
         return reopen_held(c, press, now);
     } else if let Kind::Echo(Echo::Passed { why, .. }) = c.kind {
-        reopens(why, press)
+        reopens(why)
             .then(|| alone(Verb::Reopen, After::First))
             .flatten()
     } else if c.kind == Kind::Emptied {
@@ -79,15 +78,10 @@ fn words(kind: &Kind) -> Option<Words> {
     }
 }
 
-/// Whether a pass for `why` hints at reopening its task: a done or archived
-/// one, unless the key's command repeats its state (`finish.rs`
-/// `already_done`).
-fn reopens(why: Pass, press: &Press<'_>) -> bool {
-    let repeats = if press.runs == Some(Command::Wontdo) {
-        Pass::AlreadyWontdo
-    } else {
-        Pass::AlreadyDone
-    };
-    let closed = [Pass::Archived, Pass::AlreadyDone, Pass::AlreadyWontdo];
-    closed.contains(&why) && why != repeats
+/// Whether a pass for `why` hints at reopening its task: an archived or a
+/// won't-do one. The passes the keys make are said by `gd` and `:do`, both
+/// with `wontdo` false (core `due.rs`, `finish.rs` `already_done`); a typed
+/// `:wontdo`, which would repeat a won't-do state, is not typed here.
+fn reopens(why: Pass) -> bool {
+    [Pass::Archived, Pass::AlreadyWontdo].contains(&why)
 }
