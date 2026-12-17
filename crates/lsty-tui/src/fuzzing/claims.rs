@@ -548,6 +548,24 @@ pub(super) fn counts_held(press: &Press<'_>, board: &Board) {
     }
 }
 
+/// How many seen tasks kept their text where the key moved their line to,
+/// or as a copy done.txt gained (`summarize`); a spot with no line is of no
+/// task, changed.
+fn unchanged(press: &Press<'_>, files: [&Files; 2]) -> usize {
+    let now = |&(f, l): &Spot| match press.moved.get(f).and_then(|m| m.get(l))
+    {
+        Some(to) => to.and_then(|to| line_at(files[1], (f, to))),
+        None => line_at(files[1], (f, l)),
+    };
+    let copies = |f: &Files, line| twins(&f[1], |l| Some(l) == line);
+    let done = |was| copies(files[1], was) > copies(files[0], was);
+    let kept = (press.seen.iter()).filter(|at| {
+        let was = line_at(files[0], **at);
+        was.is_some() && (was == now(at) || done(was))
+    });
+    kept.count()
+}
+
 /// A key counts the lines it acted on: each count of what it did is of a
 /// line it changed into the state its command (`press.runs`) leaves (or left
 /// empty, archived to done.txt in that state), from another; each count of
@@ -571,15 +589,7 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
             Some((was?, line?, at.0 == 1))
         })
         .collect();
-    // A task kept its text where the key moved its line to; none for one
-    // it took out.
-    let now = |&(f, l): &Spot| match press.moved.get(f).and_then(|m| m.get(l))
-    {
-        Some(to) => to.and_then(|to| line_at(files[1], (f, to))),
-        None => line_at(files[1], (f, l)),
-    };
-    let seen = press.seen.iter();
-    let kept = seen.filter(|at| line_at(files[0], **at) == now(at)).count();
+    let kept = unchanged(press, files);
     drop_unarchived(&mut lines, (files, &press.said), runs);
     let changed = [kept, press.seen.len() - kept];
     let mut tasks = 0;
