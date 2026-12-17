@@ -342,18 +342,22 @@ fn added_held(
 }
 
 /// Whether a clause that says why the key left the files as they were (a
-/// move already there, a stamp it would change, a task it would empty), why
-/// it refused the lines it is over (a dim key), or what of a typed text
-/// finds no task or stays on its line, holds of them, a refusal only over
-/// files the key left as they were: none for a clause of another kind.
+/// move already there, of a line it acts on, a stamp it would change, a
+/// task it would empty), why it refused the lines it is over (a dim key),
+/// or what of a typed text finds no task or stays on its line, holds of
+/// them, a refusal only over files the key left as they were: none for a
+/// clause of another kind.
 fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
     let files = press.files;
-    let line = |task| {
-        let at = line_named(task, now, files[1], press.name);
-        Line::parse(line_at(files[1], at).unwrap_or_default())
-    };
+    let at = |task| line_named(task, now, files[1], press.name);
+    let line =
+        |task| Line::parse(line_at(files[1], at(task)).unwrap_or_default());
     Some(match (&c.name, &c.kind) {
-        (_, Kind::Unwritten(Unwritten::AlreadyThere)) => press.moves(),
+        // each task of the block the move would have moved
+        (task, Kind::Unwritten(Unwritten::AlreadyThere)) => {
+            let seen = |task| press.seen.contains(&at(task));
+            press.moves() && task.as_ref().is_some_and(seen)
+        }
         // a key that edits the words, and a change to the tokens before a
         // word that would make it one
         (Some(task), Kind::Unwritten(Unwritten::StampByText)) => {

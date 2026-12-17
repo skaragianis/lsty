@@ -47,7 +47,8 @@ pub(super) fn writes_nothing() {
         vec![fixed(n, Fixed::WouldBeEmpty), C::Tail(del)]
     };
     // a stamp is changed by text only, and a word becomes one only right
-    // after the stamps of its line; a task is emptied of tags only
+    // after the stamps of its line; a task is emptied of tags only; a move
+    // is already there of a line it acts on
     for (said, aim, held) in [
         (emptied(1), Action::ToggleComplete, true),
         (emptied(4), Action::ToggleComplete, false),
@@ -55,11 +56,16 @@ pub(super) fn writes_nothing() {
         (stamp(2), Action::MoveTaskUp, false),
         (stamp(3), Action::Commit, false),
         (one(fixed(2, Fixed::AlreadyThere)), Action::MoveTaskUp, true),
+        (
+            one(fixed(3, Fixed::AlreadyThere)),
+            Action::MoveTaskUp,
+            false,
+        ),
         (there_hinted, Action::MoveTaskUp, false),
         (now_on, Action::Undo, true),
     ] {
         let refused = |after| {
-            let mut press = press(&rows, &[]);
+            let mut press = press(&rows, &[(0, 1)]);
             (press.files, press.aim) = ([&files, after], Some(aim));
             press.said = read(said.clone());
             let held = || echoes_held(&press, &rows, &Board::default());
