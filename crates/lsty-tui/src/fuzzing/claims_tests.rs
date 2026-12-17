@@ -517,6 +517,7 @@ fn a_press_says_only_what_it_did() {
     lost_rows_are_read_against_the_list();
     finished_moves_leave_one_copy_of_each_id();
     a_prompt_a_move_and_a_yank_count_what_they_did();
+    a_paste_counts_the_lines_it_moved();
 }
 
 /// Another program rewrites a selected task and puts it back, with a line
@@ -1446,6 +1447,26 @@ fn a_prompt_a_move_and_a_yank_count_what_they_did() {
     let pasted = [b"A\nB\nA B".to_vec(), Vec::new()];
     press.files = [&pasted, &before];
     counts_held(&press, &board);
+}
+
+/// A paste moves the lines of what the list copied whose task no file
+/// holds, of twins the first: `a`'s id is on a done line.
+fn a_paste_counts_the_lines_it_moved() {
+    let copied = Board::default();
+    let yank = b"a id:1\nb\nb".to_vec();
+    copied.write(&yank).unwrap_or_else(|e| panic!("{e}"));
+    copied.take(&[Cmd::Copy(yank)]);
+    let before = [Vec::new(), b"x a id:1".to_vec()];
+    let after = [b"a id:2\nb\nb id:3".to_vec(), before[1].clone()];
+    for (moved, holds) in [(1, true), (2, false), (0, false)] {
+        let rows = HashMap::new();
+        let mut press = press(&rows, &[]);
+        press.said = read(vec![C::Count(Count::Pasted(3, moved, 0))]);
+        press.files = [&before, &after];
+        let held = || counts_held(&press, &copied);
+        let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+        assert_eq!(held, holds, "{moved} moved");
+    }
 }
 
 /// The todo files a step gives back, its undo found and wrote; the same of

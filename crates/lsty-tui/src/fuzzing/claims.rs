@@ -505,12 +505,13 @@ fn echo_held(
 
 /// Each count a message says is the number it counts. A yank counts the
 /// lines it put on the clipboard (`board`); a paste the lines it added, one
-/// a task, but a task it moved adds one only when it was cut, and when the
-/// clipboard holds another program's text, not what the list last copied,
-/// the lines it joined into one task when more than one
-/// ([`joined_from`]), which an undo or a redo says again whatever the
-/// clipboard holds since. For a key that is no undo or redo (those say
-/// again what their key said), see [`tasks_held`].
+/// a task; of those the lines of what the list last copied whose task the
+/// files did not hold ([`moves`]); and when the clipboard holds another
+/// program's text, not what the list last copied, the lines it joined into
+/// one task when more than one ([`joined_from`]). An undo or a redo says
+/// again what its key moved and joined, whatever the clipboard holds since.
+/// For a key that is no undo or redo (those say again what their key said),
+/// see [`tasks_held`].
 pub(super) fn counts_held(press: &Press<'_>, board: &Board) {
     let files = press.files;
     let undo = press.aim == Some(Action::Undo);
@@ -524,8 +525,10 @@ pub(super) fn counts_held(press: &Press<'_>, board: &Board) {
         let held = match count {
             Count::Yanked => n == non_empty(&text),
             Count::Pasted { moved, joined } => {
-                (then + n - moved..=then + n).contains(&now)
-                    && (*joined == joins || press.history())
+                let own = (!foreign).then_some(text.as_slice());
+                now == then + n
+                    && (press.history()
+                        || (*joined, *moved) == (joins, moves(files[0], own)))
             }
             Count::Did(_)
             | Count::Changed(_)
@@ -1377,6 +1380,27 @@ fn archived(
 /// each line break of it trimmed ([`one_line`]).
 fn joined_from(text: &[u8]) -> usize {
     1 + one_line(&String::from_utf8_lossy(trim(text))).1
+}
+
+/// How many lines of what the list last copied (`own`) a paste moves into
+/// `files`: those whose task no line holds, by its `id:` in either file, or
+/// with none by the whole line in the todo file; of twins, the first.
+fn moves(files: &Files, own: Option<&[u8]>) -> usize {
+    let parsed = |f: &[u8]| lines(f).into_iter().map(Line::parse).collect();
+    let [todo, done]: [Vec<_>; 2] = files.each_ref().map(|f| parsed(f));
+    let mut taken = Vec::new();
+    for line in parsed(own.unwrap_or_default()) {
+        let id = line.tags().id;
+        let same = |l: &Line| match id {
+            Some(id) => l.tags().id == Some(id),
+            None => l.raw() == line.raw(),
+        };
+        let files = todo.iter().chain(id.map_or(&[][..], |_| &done[..]));
+        if !files.chain(&taken).any(same) {
+            taken.push(line);
+        }
+    }
+    taken.len()
 }
 
 /// The lines of `text` that are not empty.
