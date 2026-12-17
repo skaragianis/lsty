@@ -16,11 +16,14 @@ use crate::press::Command;
 /// for a kind with no hint: of a task it would empty, `del` of it alone
 /// (core `lifecycle.rs` `emptied`); of a closed one, as [`reopen_held`]
 /// says; of a pass, `reopen … first` of its task alone where [`reopens`];
+/// none of a task alone where the message is said over a selection (the
+/// list leaves the hint out);
 /// fixed [`words`]. Words that claim nothing of the files (`Told`) are not
 /// held.
 pub(super) fn hint_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
     let alone = |verb, after| {
-        Some(Hinted::Run(verb, c.name.iter().cloned().collect(), after))
+        let names = c.name.iter().cloned().collect();
+        (!press.said.selected).then_some(Hinted::Run(verb, names, after))
     };
     let want = if let Kind::Is(_) = c.kind {
         return reopen_held(c, press, now);
@@ -41,7 +44,8 @@ pub(super) fn hint_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
 /// Whether the hint after a closed task's refusal is `reopen … first` of
 /// each line the key acts on when it is one of them (`Tx::call_hint` of a
 /// command that calls each), or of it alone (`:dep`, an edit), or of
-/// none where a selection is on (the list leaves its names out).
+/// none where the message is said over a selection (the list leaves its
+/// names out).
 fn reopen_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
     let line = |n| line_named(n, now, press.files[1], press.name);
     let Some(Hinted::Run(Verb::Reopen, told, After::First)) = &c.hint else {
@@ -52,7 +56,7 @@ fn reopen_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
     let each = task.iter().all(|t| press.seen.contains(t));
     each && said == press.seen
         || said == task
-        || press.selected && said.is_empty()
+        || press.said.selected && said.is_empty()
 }
 
 /// The fixed words a refusal of `kind` hints with: on a stamp-like word of
