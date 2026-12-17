@@ -5,8 +5,7 @@
 use super::{
     claim::owner_of,
     env::{Actor, Env},
-    id::with_drawn_id,
-    ids::Taken,
+    id::own_id,
     lifecycle::{blockers, by_actor, undep_hint, with_claim},
     result::Outcome,
     run::run,
@@ -18,7 +17,7 @@ use crate::{
         Clause, Count, Fixed, Hint, Msg, Name, Of, Ref, Result, Skip, Source,
         TaskWords,
     },
-    list::{FoundId, Snapshot, SortField, State, Task, TaskId},
+    list::{Snapshot, SortField, State, Task, TaskId},
     query::{Context, Query},
 };
 
@@ -177,26 +176,19 @@ fn claim(
     chosen: &Chosen,
     id: TaskId,
 ) -> Result<()> {
+    let given = own_id(tx, env, id, None)?;
+    if given.is_some() {
+        tx.did_last();
+    }
+    let mut line = tx.current(id).ok_or_else(gone)?;
     let task = tx.task(id).ok_or_else(gone)?;
     let snap = tx.snapshot();
-    let mut line = snap.line(task).clone();
-    let text = TaskWords::of(&line);
-    let fresh = if snap.unchecked_id(task).is_some() {
-        None
-    } else {
-        Some(Taken::new(tx.edited_ids()).draw(snap, env.ids)?)
-    };
-    let handle = fresh
+    let text = TaskWords::of(snap.line(task));
+    let handle = given
         .as_ref()
         .map_or_else(|| handle_of(snap, task), ToString::to_string);
     let name = snap.name(task, task.nr().to_string());
     let notes = self_notes(snap, task, chosen, &name.clone().typed(&handle));
-    if let Some(fresh) = fresh {
-        line = with_drawn_id(&line, &fresh, env.clock.today_stamp());
-        let id = Some(FoundId::new(fresh.clone()));
-        let given = Of::IsId(fresh.to_string(), false);
-        tx.did(Name { id, ..name.clone() }.of(given));
-    }
     if !chosen.seen.resumed {
         line = with_claim(&line, env);
         let by = Of::StartedBy(env.actor.name().to_owned(), text);

@@ -1,7 +1,7 @@
 use super::{
     Kind,
     Kind::{Context, Project, Tag, Word},
-    Line, Nr, own_id,
+    Line, Nr, raw_id,
 };
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -504,7 +504,7 @@ fn blank_lines_of_a_file_share_one_allocation() {
 fn quoting(raw: impl AsRef<[u8]>) -> String {
     let line = Line::parse(raw.as_ref());
     // the own id read alone is the line's
-    assert_eq!(own_id(&line.shared()), line.tags().id, "{:?}", line.raw());
+    assert_eq!(raw_id(&line.shared()), line.tags().id, "{:?}", line.raw());
     let words: Vec<String> = line
         .tokens()
         .map(|t| {

@@ -23,7 +23,7 @@ use crate::{
         FoundId, State, Task, TaskId, ambiguous, expect_arg, finds, looked,
         no_task, twin_error, twin_of,
     },
-    todotxt::{Id, Line, Tags, own_id},
+    todotxt::{Id, Line, Tags, raw_id},
 };
 
 /// The rows not as read that carry an id: the file and the index into
@@ -174,7 +174,7 @@ impl Tx {
         {
             return self.id_text(id);
         }
-        own_id(&row.raw).map(<[u8]>::to_vec)
+        raw_id(&row.raw).map(<[u8]>::to_vec)
     }
 
     /// The other lines that will be written with the id of `task` that

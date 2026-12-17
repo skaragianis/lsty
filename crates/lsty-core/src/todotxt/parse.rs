@@ -56,7 +56,7 @@ pub(super) fn parse_line(raw: &Arc<[u8]>) -> Line {
 
 /// The own id of `raw`, its first `id:` tag, read as [`parse_line`] reads
 /// it, without keeping its tokens.
-pub(crate) fn own_id(raw: &Arc<[u8]>) -> Option<&[u8]> {
+pub(crate) fn raw_id(raw: &Arc<[u8]>) -> Option<&[u8]> {
     let mut words = quoting_words(raw, Head::of(raw).desc_start);
     let id = words.find(|t| {
         t.kind == Kind::Tag && raw.get(t.start..t.colon) == Some(b"id")

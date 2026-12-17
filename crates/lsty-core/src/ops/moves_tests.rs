@@ -1,14 +1,16 @@
 use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 
 use super::{
-    Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, archive_named,
-    del, finish, id, parse_refs, reopen, restore,
+    Actor, ClaimOpts, DoOpts, Env, NextParams, Outcome, Toggle, archive,
+    archive_named, del, finish, id, next_start, parse_refs, reopen, restore,
     test_util::{Dir, Order, folder, lines, parts, said},
 };
 use crate::{
     errs::{Code, Field, Lsty, Result, Source},
     fsio::{self, Hooks},
+    list::SortField,
     lock::{Mode, tests::held_lock},
+    query::Query,
 };
 
 const B: &str = "x 2026-09-28 B";
@@ -24,6 +26,7 @@ enum Op {
     Reopen,
     Del,
     Id(Option<&'static str>),
+    Next,
 }
 
 fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
@@ -44,6 +47,13 @@ fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
         Op::Reopen => reopen(env, &targets, ClaimOpts::default()),
         Op::Del => del(env, &targets, ClaimOpts::default()),
         Op::Id(chosen) => id(env, &targets, chosen),
+        Op::Next => {
+            let params = NextParams {
+                filter: Query::default(),
+                sort: SortField::File,
+            };
+            next_start(env, &params).map(|started| started.outcome)
+        }
     }
 }
 
@@ -1439,6 +1449,20 @@ const CRASH_BASE: CrashRow = CrashRow {
 };
 
 const CRASH_ROWS: &[CrashRow] = &[
+    CrashRow {
+        name: "next --start renews the id a done task waits on",
+        todo: "A id:t\nB id:t\n",
+        done: Some("x 2026-09-28 E dep:t\n"),
+        op: Op::Next,
+        agent: "agent1",
+        after: ("A id:t\nB id:t\n", Some("x 2026-09-28 E dep:33ey\n")),
+        retry: (
+            "A started:2026-09-29T0900Z owner:agent1 id:33ey\nB id:t\n",
+            Some("x 2026-09-28 E dep:33ey\n"),
+        ),
+        msgs: &["1 is now id:33ey (was id:t)", "33ey started by agent1: A"],
+        ..CRASH_BASE
+    },
     CrashRow {
         name: "id repair of a line a done task waits on, chosen",
         todo: "A id:old/key\n",
