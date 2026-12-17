@@ -28,6 +28,7 @@ use crate::{
                 pri, read, row, tasks, token,
             },
         },
+        same::claim_cut,
         shown,
         waits::{blocked_at, loops_said},
     },
@@ -378,7 +379,8 @@ fn ids_are_given_as_put_id_gives_them() {
 #[test]
 fn a_stopped_clause_names_the_claim_the_line_held() {
     for (was, holder, want) in CUTS {
-        let cut = claim_cut(holder, b"G", was.as_bytes());
+        let line = was.as_bytes();
+        let cut = claim_cut(b"G", line) && claimed_by(holder, line);
         assert_eq!(cut, want, "{holder:?}: {was}");
     }
     waits_name_their_tasks();

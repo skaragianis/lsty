@@ -1,8 +1,11 @@
 //! How a line a press wrote may differ from the line it was.
 
-use lsty_core::{dates::Date, todotxt::Line};
+use lsty_core::{
+    dates::Date,
+    todotxt::{Kind as Token, Line, TokenView, is_claim_key},
+};
 
-use super::{but_deps, claims::claim_cut};
+use super::{but_deps, but_tags};
 
 /// Whether a written line, now and before, differs only as the press says.
 #[derive(Clone)]
@@ -19,9 +22,9 @@ pub(super) enum Same {
     /// It was given this id, in place of the one it says if it does, on
     /// this day (see `given_id`).
     Id(String, Option<String>, Date),
-    /// It is its line before without its claim tags, and its clause names
-    /// the owner of that line (see `claim_cut`): a dependent stopped.
-    Cut(Option<String>),
+    /// It is its line before without its claim tags (see `claim_cut`): a
+    /// dependent stopped.
+    Cut,
 }
 
 impl Same {
@@ -43,7 +46,7 @@ impl Same {
                     > Line::parse(was).deps().count()
             }
             Self::Followed => true,
-            Self::Cut(holder) => claim_cut(holder.as_deref(), now, was),
+            Self::Cut => claim_cut(now, was),
             Self::Id(id, old, today) => {
                 given_id(now, was, id, *today)
                     && old
@@ -62,6 +65,14 @@ impl Same {
 pub(super) fn follows(now: &[u8], id: &str) -> bool {
     let line = Line::parse(now);
     line.deps().filter(|d| *d == id.as_bytes()).count() == 1
+}
+
+/// A dependent stopped that the key did not act on is its line before
+/// without its claim tags.
+pub(super) fn claim_cut(now: &[u8], was: &[u8]) -> bool {
+    let claim =
+        |t: &TokenView<'_>| t.kind == Token::Tag && is_claim_key(t.key);
+    now.split(|b| *b == b' ').collect::<Vec<_>>() == but_tags(was, claim)
 }
 
 /// A line a press says it wrote, with how it may differ.
