@@ -1,0 +1,46 @@
+//! The checks of the `hints` property: what a key counts of the lines it
+//! moved.
+
+use super::*;
+
+/// A key counts the tasks it moved by their text where it moved them: two it
+/// swapped kept their text, moved, not changed; one it took out changed.
+pub(super) fn moved_tasks_count_by_their_text() {
+    let (swap, out): (&[_], &[_]) = (&[Some(1), Some(0)], &[None, Some(0)]);
+    let changed = |n, c| tasks(n, Tasks::Changed(c));
+    let both = vec![changed(1, true), changed(1, false)];
+    let (before, shown) = ([b"A\nB".to_vec(), Vec::new()], HashMap::new());
+    let rows = [
+        (vec![tasks(2, Tasks::Moved)], "B\nA", swap, true),
+        (vec![changed(2, true)], "B\nA", swap, false),
+        (both, "B", out, true),
+    ];
+    for (said, after, moved, holds) in rows {
+        let after = [after.as_bytes().to_vec(), Vec::new()];
+        let mut press = press(&shown, &[(0, 0), (0, 1)]);
+        (press.said, press.files) = (read(said), [&before, &after]);
+        press.moved[0] = moved;
+        let held = || counts_held(&press, &Board::default());
+        assert_eq!(catch_unwind(AssertUnwindSafe(held)).is_ok(), holds);
+    }
+}
+
+/// A paste moves the lines of what the list copied whose task no file
+/// holds, of twins the first: `a`'s id is on a done line.
+pub(super) fn a_paste_counts_the_lines_it_moved() {
+    let copied = Board::default();
+    let yank = b"a id:1\nb\nb".to_vec();
+    copied.write(&yank).unwrap_or_else(|e| panic!("{e}"));
+    copied.take(&[Cmd::Copy(yank)]);
+    let before = [Vec::new(), b"x a id:1".to_vec()];
+    let after = [b"a id:2\nb\nb id:3".to_vec(), before[1].clone()];
+    for (moved, holds) in [(1, true), (2, false), (0, false)] {
+        let rows = HashMap::new();
+        let mut press = press(&rows, &[]);
+        press.said = read(vec![C::Count(Count::Pasted(3, moved, 0))]);
+        press.files = [&before, &after];
+        let held = || counts_held(&press, &copied);
+        let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+        assert_eq!(held, holds, "{moved} moved");
+    }
+}
