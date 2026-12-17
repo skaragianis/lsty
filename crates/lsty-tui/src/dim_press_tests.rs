@@ -594,9 +594,7 @@ const NEVER: [(KindName, &str); 1] =
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
 /// it.
-const UNHELD: [(Lie, KindName); 32] = [
-    // A3 row 13
-    (Lie::FollowedId, K::Followed),
+const UNHELD: [(Lie, KindName); 30] = [
     // A3 row 14
     (Lie::MovedAsBack, K::Moved),
     // A3 row 15
@@ -634,7 +632,6 @@ const UNHELD: [(Lie, KindName); 32] = [
     (Lie::NameRow, K::Echo),
     (Lie::NameRow, K::Emptied),
     (Lie::NameRow, K::Finished),
-    (Lie::NameRow, K::Followed),
     (Lie::NameRow, K::Is),
     // a dependent said changed since, for another that did
     (Lie::NameRow, K::Left),

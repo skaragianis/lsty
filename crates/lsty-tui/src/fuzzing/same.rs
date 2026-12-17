@@ -13,10 +13,9 @@ pub(super) enum Same {
     /// Only its `dep:` tags differ, and it has more of them: a paste put back
     /// the ones a cut took (core `relink.rs`).
     Relinked,
-    /// Only its `dep:` tags differ, and the new id is there once: a `dep:`
-    /// followed to a new id that the line named already is dropped (no line
-    /// here starts with one that holds its text off a stamp, which stays).
-    Followed(String),
+    /// Only its `dep:` tags differ: a `dep:` followed a renewed task to its
+    /// new id ([`follows`]).
+    Followed,
     /// It was given this id, in place of the one it says if it does, on
     /// this day (see `given_id`).
     Id(String, Option<String>, Date),
@@ -28,7 +27,7 @@ pub(super) enum Same {
 impl Same {
     pub(super) fn holds(&self, now: &[u8], was: &[u8]) -> bool {
         match self {
-            Self::Unblocked | Self::Relinked | Self::Followed(_)
+            Self::Unblocked | Self::Relinked | Self::Followed
                 if but_deps(now) != but_deps(was) =>
             {
                 false
@@ -43,10 +42,7 @@ impl Same {
                 Line::parse(now).deps().count()
                     > Line::parse(was).deps().count()
             }
-            Self::Followed(id) => {
-                let line = Line::parse(now);
-                line.deps().filter(|d| *d == id.as_bytes()).count() <= 1
-            }
+            Self::Followed => true,
             Self::Cut(holder) => claim_cut(holder.as_deref(), now, was),
             Self::Id(id, old, today) => {
                 given_id(now, was, id, *today)
@@ -56,6 +52,16 @@ impl Same {
             }
         }
     }
+}
+
+/// Whether the line `now` waits for the id `id` once, as a dependent that
+/// followed a renewed task to it does: a `dep:` followed to a new id that
+/// the line named already is dropped (no line here starts with one that
+/// holds its text off a stamp, which stays). It holds of a line the key
+/// wrote as well, whose words no [`Same`] reads.
+pub(super) fn follows(now: &[u8], id: &str) -> bool {
+    let line = Line::parse(now);
+    line.deps().filter(|d| *d == id.as_bytes()).count() == 1
 }
 
 /// A line a press says it wrote, with how it may differ.
