@@ -1112,7 +1112,7 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
             Kind::Twins(Twins::left_in(*lines, file(of, of.source))),
         ),
         C::IdInBoth(i, todo, done) => (id(i), in_both(todo, done)),
-        C::IdTaken(i, _) | C::IdLeftIn(i, ..) => (id(i), Kind::Unmade),
+        C::IdTaken(i, by) => taken(i, by),
         C::Unrestored(i) => {
             if let Some(last) = out.last_mut()
                 && last.kind == Kind::Left
@@ -1131,7 +1131,7 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         C::Tail(hint) => return tail((hint, role), out, selected),
         C::Way(_, true) | C::Hint(_) => return,
         C::DependentChanged(i) => (None, Kind::ChangedSince(i.clone())),
-        C::NothingReady(_) => (None, Kind::Unmade),
+        C::IdLeftIn(..) | C::NothingReady(_) => (None, Kind::Unmade),
         C::Said(fixed) => (None, fixed_kind(*fixed)),
         C::Way(_, false) | C::Fail(_) | C::Logged(_) | C::Command(_) => {
             (None, Kind::Told)
@@ -1310,6 +1310,15 @@ fn unkept(name: Name, of: &O, bad: &[Vec<u8>]) -> Kind {
 /// it after the key, and had it `already`.
 pub(super) const fn tag(tag: Tagged, has: bool, already: bool) -> Kind {
     Kind::Echo(Echo::Tag { tag, has, already })
+}
+
+/// `id:I is taken by N`: the line N names holds `id:I`, and did before the
+/// key (core `idrules.rs` `check_taken`).
+fn taken(id: &str, by: &errs::Name) -> (Option<Name>, Kind) {
+    (
+        Some(Name::of(by)),
+        tag(Tagged::Id(id.into(), None), true, true),
+    )
 }
 
 /// ` is now id:I (was id:W)`: the line holds `id:I`, which replaced `id:W`.
