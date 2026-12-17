@@ -812,13 +812,11 @@ pub(super) fn heads(
             (At::After | At::Placed, _) => (now, after),
         };
         // a finished move names its line now (`name_finished`), a row's
-        // too, by its id; an id it names stays, on no line or on several
-        let at = match (of.and_then(|c| c.kind.finished()), n) {
-            (Some(_), Name::Id(id)) => {
-                return [b"id:", id.as_bytes()].concat();
-            }
-            (Some(_), _) => n.line().unwrap_or_default(),
-            (None, _) => line_named(n, rows, files, press.name),
+        // too, by its id
+        let at = if of.and_then(|c| c.kind.finished()).is_some() {
+            n.line().unwrap_or_default()
+        } else {
+            line_named(n, rows, files, press.name)
         };
         // an edit's task by its line as the edit found it, which an undo
         // puts back: the edit keeps its place

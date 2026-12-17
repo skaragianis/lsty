@@ -1061,14 +1061,7 @@ impl Message {
     /// that line of `files`.
     pub(super) fn finished(&self, files: &super::Files) -> Vec<String> {
         let kinds = self.clauses.iter().map(|c| &c.kind);
-        let named = |k: &Kind| {
-            let n = k.finished()?;
-            if let Name::Id(id) = n {
-                Some(id.clone())
-            } else {
-                super::id_at(files, n.line()?)
-            }
-        };
+        let named = |k: &Kind| super::id_at(files, k.finished()?.line()?);
         kinds.filter_map(named).collect()
     }
 

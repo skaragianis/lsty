@@ -725,7 +725,7 @@ fn finished_moves_leave_one_copy_of_each_id() {
     for (todo, was, seen, now, aim, holds) in rows {
         let mut press = press(&shown, seen);
         press.aim = aim;
-        press.said = read([C::FinishedMove(id("o"), b"o".to_vec())]);
+        press.said = read([C::FinishedMove(line(1, true), b"o".to_vec())]);
         let before = [todo.to_vec(), copies(was)];
         let after = [b"A".to_vec(), copies(now)];
         let finish = || finished(&press, [&before, &after]);
@@ -736,11 +736,12 @@ fn finished_moves_leave_one_copy_of_each_id() {
     // The copy a finish wrote over is archived; one of another id, or with
     // no finish said, is not.
     let done = |text: &[u8]| [Vec::new(), text.to_vec()];
-    let (copy, other) = (done(&copies(1)), done(b"x 2026-09-01 K id:p"));
-    let finish = read([C::FinishedMove(id("o"), b"o".to_vec())]);
+    let other = [&copies(1)[..], b"x 2026-09-01 K id:p"].concat();
+    let (copy, both) = (done(&copies(1)), done(&other));
+    let finish = read([C::FinishedMove(line(1, true), b"o".to_vec())]);
     let all = |_: &Line| true;
     assert_eq!(archived([&copy, &copy], &finish, all), 1);
-    assert_eq!(archived([&other, &other], &finish, all), 0);
+    assert_eq!(archived([&both, &both], &finish, all), 1);
     assert_eq!(
         archived([&copy, &copy], &read([fixed(1, Fixed::Deleted)]), all),
         0
