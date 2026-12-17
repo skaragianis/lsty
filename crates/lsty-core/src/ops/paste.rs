@@ -1,7 +1,7 @@
 //! `paste`: put lines of the clipboard into the list as one block, as
 //! moves of lines lsty itself yanked or as copies, in one write.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{
     add::{Place, drawn_id, insert_point},
@@ -33,15 +33,21 @@ pub enum PasteLine {
         raw: Vec<u8>,
         /// The dependents that a delete of the line unlinked.
         relink: Vec<Relink>,
+        /// The todo lines that were exactly this line in the reading it was
+        /// yanked from, itself included; 0 for a line of the done file.
+        /// Read only for a line with no id: one with 0 is a copy, and of
+        /// the others of one text, the first as many as this exceeds the
+        /// todo lines now holding it are moves, the rest copies.
+        had: usize,
     },
     /// Foreign text: the whole of it becomes one task.
     Foreign(Vec<u8>),
 }
 
 /// Adds the lines as one block at `place`: an own line whose original is
-/// gone is a move, any other line a copy. The lines pass the rules of the
-/// text a person typed unless they are moves, and a dependency cycle
-/// is warned about, not refused.
+/// gone is a move (see [`PasteLine::Own`]), any other line a copy. The
+/// lines pass the rules of the text a person typed unless they are moves,
+/// and a dependency cycle is warned about, not refused.
 ///
 /// # Errors
 ///
@@ -59,53 +65,61 @@ pub fn paste(
     })
 }
 
-/// What the paste itself has taken, and the pasted own lines that the todo
-/// file already holds, to tell a copy from a move.
+/// What the paste itself has taken, and of each pasted own line with no
+/// id, how many of its lines may still move: those it had beyond those the
+/// todo file holds now.
 struct Holdings {
     ids: HashSet<Vec<u8>>,
-    raws: HashSet<Vec<u8>>,
+    left: HashMap<Vec<u8>, usize>,
 }
 
 impl Holdings {
     fn of(tx: &Tx, lines: &[PasteLine]) -> Self {
-        let wanted: HashSet<&[u8]> = lines
-            .iter()
+        let mut left: HashMap<Vec<u8>, usize> = (lines.iter())
             .filter_map(|line| match line {
-                PasteLine::Own { raw, .. } => Some(raw.as_slice()),
-                PasteLine::Foreign(_) => None,
+                PasteLine::Own { raw, had, .. } if *had > 0 => {
+                    Some((raw.clone(), *had))
+                }
+                PasteLine::Own { .. } | PasteLine::Foreign(_) => None,
             })
             .collect();
-        let raws = tx
-            .snapshot()
-            .todo()
-            .lines
-            .iter()
-            .filter(|line| !line.blank && wanted.contains(line.raw()))
-            .map(|line| line.raw().to_vec())
-            .collect();
+        for line in &tx.snapshot().todo().lines {
+            if let Some(n) = left.get_mut(line.raw()) {
+                *n = n.saturating_sub(1);
+            }
+        }
         Self {
             ids: HashSet::new(),
-            raws,
+            left,
         }
     }
 
-    /// Whether the line, or the task it names, is held.
-    fn has(&self, snap: &Snapshot, line: &Line) -> bool {
+    /// Whether the line, or the task it names, is held: a line with no id
+    /// that its yank counted in no todo line (`had`) always is.
+    fn has(&self, snap: &Snapshot, line: &Line, had: usize) -> bool {
         match line.tags().id {
             Some(id) => {
                 self.ids.contains(id)
                     || snap.tasks_with_id(id).next().is_some()
             }
-            None => self.raws.contains(line.raw()),
+            None => {
+                had == 0 || self.left.get(line.raw()).is_none_or(|n| *n == 0)
+            }
         }
     }
 
     /// Notes that the line is now held.
     fn take(&mut self, line: &Line) {
         match line.tags().id {
-            Some(id) => self.ids.insert(id.to_vec()),
-            None => self.raws.insert(line.raw().to_vec()),
-        };
+            Some(id) => {
+                self.ids.insert(id.to_vec());
+            }
+            None => {
+                if let Some(n) = self.left.get_mut(line.raw()) {
+                    *n -= 1;
+                }
+            }
+        }
     }
 }
 
@@ -169,8 +183,8 @@ fn stage(
                 let (raw, warning) = p.foreign(tx, text)?;
                 (raw, Path::Text, Some(warning))
             }
-            PasteLine::Own { raw, relink } => {
-                let (raw, path) = p.own(tx, raw, relink)?;
+            PasteLine::Own { raw, relink, had } => {
+                let (raw, path) = p.own(tx, (raw, *had), relink)?;
                 (raw, path, None)
             }
         };
@@ -204,16 +218,16 @@ fn own_ids(lines: &[PasteLine]) -> impl Iterator<Item = Vec<u8>> {
 }
 
 impl<'a> Pasting<'a> {
-    /// An own line goes in as a copy when the list holds it, and as a
-    /// move when it does not.
+    /// An own line, with the todo lines it was yanked from (`had`), goes
+    /// in as a copy when the list holds it, and as a move when it does not.
     fn own(
         &mut self,
         tx: &Tx,
-        raw: &'a [u8],
+        (raw, had): (&'a [u8], usize),
         relink: &'a [Relink],
     ) -> Result<(Vec<u8>, Path)> {
         let parsed = Line::parse(raw);
-        let copy = self.held.has(tx.snapshot(), &parsed);
+        let copy = self.held.has(tx.snapshot(), &parsed, had);
         self.deps.extend(added_deps(tx.snapshot(), &parsed, copy));
         if copy {
             // A copy is lsty's own line: a text that is one stamp-like word

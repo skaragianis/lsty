@@ -514,13 +514,14 @@ fn echo_held(
 /// Each count a message says is the number it counts. A yank counts the
 /// lines it put on the clipboard (`board`); a paste the lines it added, one
 /// a task; of those the lines of what the list last copied whose task the
-/// files did not hold ([`moves`]); and when the clipboard holds another
+/// files did not hold, against the todo file it was copied from (`clip`,
+/// [`moves`]); and when the clipboard holds another
 /// program's text, not what the list last copied, the lines it joined into
 /// one task when more than one ([`joined_from`]). An undo or a redo says
 /// again what its key moved and joined, whatever the clipboard holds since.
 /// For a key that is no undo or redo (those say again what their key said),
 /// see [`tasks_held`].
-pub(super) fn counts_held(press: &Press<'_>, board: &Board) {
+pub(super) fn counts_held(press: &Press<'_>, board: &Board, clip: &Clip) {
     let files = press.files;
     let undo = press.aim == Some(Action::Undo);
     let lines = |f: &Files| f.iter().map(|t| non_empty(t)).sum::<usize>();
@@ -536,7 +537,8 @@ pub(super) fn counts_held(press: &Press<'_>, board: &Board) {
                 let own = (!foreign).then_some(text.as_slice());
                 now == then + n
                     && (press.history()
-                        || (*joined, *moved) == (joins, moves(files[0], own)))
+                        || (*joined, *moved)
+                            == (joins, moves(files[0], own, &clip.had)))
             }
             Count::Did(_)
             | Count::Changed(_)
@@ -1431,20 +1433,25 @@ fn joined_from(text: &[u8]) -> usize {
 }
 
 /// How many lines of what the list last copied (`own`) a paste moves into
-/// `files`: those whose task no line holds, by its `id:` in either file, or
-/// with none by the whole line in the todo file; of twins, the first.
-fn moves(files: &Files, own: Option<&[u8]>) -> usize {
+/// `files`: those with an `id:` no line of either file holds, of twins the
+/// first; of those with none and one text, as many as the todo lines it
+/// was copied from (`had`, line by line) exceed those `files` hold, the
+/// first: none of a line of the done file, whose `had` is 0.
+fn moves(files: &Files, own: Option<&[u8]>, had: &[usize]) -> usize {
     let parsed = |f: &[u8]| lines(f).into_iter().map(Line::parse).collect();
     let [todo, done]: [Vec<_>; 2] = files.each_ref().map(|f| parsed(f));
-    let mut taken = Vec::new();
-    for line in parsed(own.unwrap_or_default()) {
-        let id = line.tags().id;
-        let same = |l: &Line| match id {
-            Some(id) => l.tags().id == Some(id),
-            None => l.raw() == line.raw(),
+    let mut taken: Vec<Line> = Vec::new();
+    let own: Vec<Line> = parsed(own.unwrap_or_default());
+    for (line, had) in own.into_iter().zip(had) {
+        let of =
+            |f: &[Line]| f.iter().filter(|l| l.raw() == line.raw()).count();
+        let held = if let Some(id) = line.tags().id {
+            (todo.iter().chain(&done).chain(&taken))
+                .any(|l| l.tags().id == Some(id))
+        } else {
+            of(&taken) >= had.saturating_sub(of(&todo))
         };
-        let files = todo.iter().chain(id.map_or(&[][..], |_| &done[..]));
-        if !files.chain(&taken).any(same) {
+        if !held {
             taken.push(line);
         }
     }

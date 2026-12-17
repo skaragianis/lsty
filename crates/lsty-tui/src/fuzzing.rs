@@ -581,7 +581,7 @@ impl Side {
         // a twin's switch is read off the switches alone: no filter asks
         assert!(self.model.scope().asked.is_empty(), "asked: {name}");
         twins::held(press, now, self.model.shows);
-        claims::counts_held(press, &self.board);
+        claims::counts_held(press, &self.board, &self.clip);
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
         self.steps

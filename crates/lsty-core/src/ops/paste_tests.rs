@@ -17,6 +17,7 @@ fn own_with(raw: &str, relink: Vec<Relink>) -> PasteLine {
     PasteLine::Own {
         raw: raw.as_bytes().to_vec(),
         relink,
+        had: 1,
     }
 }
 
@@ -52,17 +53,18 @@ fn messages(out: &Outcome) -> Vec<String> {
 struct Case {
     name: &'static str,
     todo: &'static str,
-    lines: &'static [(&'static str, bool)],
+    /// Each line, and `None` for foreign text, `Some(had)` for an own line.
+    lines: &'static [(&'static str, Option<usize>)],
     below: Option<&'static str>,
     file: &'static str,
     said: &'static [&'static str],
 }
 
-const CASES: [Case; 21] = [
+const CASES: [Case; 24] = [
     Case {
         name: "a copy goes below the task",
         todo: "A\nB\n",
-        lines: &[("A", true)],
+        lines: &[("A", Some(1))],
         below: Some("2"),
         file: "A\nB\n2026-09-29 A\n",
         said: &["pasted 1 task"],
@@ -70,7 +72,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "a copy has no id and no claim",
         todo: "A id:a started:2026-09-29T0800Z owner:agent1\nB\n",
-        lines: &[("A id:a started:2026-09-29T0800Z owner:agent1", true)],
+        lines: &[("A id:a started:2026-09-29T0800Z owner:agent1", Some(1))],
         below: Some("2"),
         file: "A id:a started:2026-09-29T0800Z owner:agent1\nB\n\
                2026-09-29 A\n",
@@ -79,7 +81,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "a copy of a done task is open again",
         todo: "x 2026-09-28 2026-09-20 Fix pri:B\n",
-        lines: &[("x 2026-09-28 2026-09-20 Fix pri:B", true)],
+        lines: &[("x 2026-09-28 2026-09-20 Fix pri:B", Some(1))],
         below: Some("1"),
         file: "x 2026-09-28 2026-09-20 Fix pri:B\n(B) 2026-09-29 Fix\n",
         said: &["pasted 1 task"],
@@ -87,7 +89,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "a move keeps its line exactly",
         todo: "\nB\n",
-        lines: &[("A due:2026-09-30 due:2026-10-01", true)],
+        lines: &[("A due:2026-09-30 due:2026-10-01", Some(1))],
         below: Some("2"),
         file: "\nB\nA due:2026-09-30 due:2026-10-01\n",
         said: &["moved 1 task"],
@@ -95,7 +97,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "a moved task that gives a dangling dep its id stops the claim",
         todo: "\nB dep:a started:2026-09-29T0800Z\n",
-        lines: &[("A id:a", true)],
+        lines: &[("A id:a", Some(1))],
         below: Some("2"),
         file: "\nB dep:a\nA id:a\n",
         said: &["moved 1 task", "2 stopped: waits for 3"],
@@ -103,15 +105,44 @@ const CASES: [Case; 21] = [
     Case {
         name: "an identical line in the file makes a copy",
         todo: "A\n\nB\n",
-        lines: &[("A", true)],
+        lines: &[("A", Some(1))],
         below: Some("3"),
         file: "A\n\nB\n2026-09-29 A\n",
         said: &["pasted 1 task"],
     },
     Case {
-        name: "the first of two twins moves, the second copies",
+        name: "a cut line whose twin is left moves",
+        todo: "x 2026-09-28 Fix\nB\n",
+        lines: &[("x 2026-09-28 Fix", Some(2))],
+        below: Some("2"),
+        file: "x 2026-09-28 Fix\nB\nx 2026-09-28 Fix\n",
+        said: &["moved 1 task"],
+    },
+    Case {
+        name: "an archived line is a copy, beside its twin that moves",
+        todo: "x 2026-09-01 Old\nB\n",
+        lines: &[
+            ("x 2026-09-01 Old", Some(0)),
+            ("x 2026-09-01 Old", Some(2)),
+            ("x 2026-09-01 Old", Some(0)),
+        ],
+        below: Some("2"),
+        file: "x 2026-09-01 Old\nB\n2026-09-29 Old\nx 2026-09-01 Old\n\
+               2026-09-29 Old\n",
+        said: &["pasted 3 tasks (1 task moved)"],
+    },
+    Case {
+        name: "two identical cut lines both move",
         todo: "\nB\n",
-        lines: &[("A", true), ("A", true)],
+        lines: &[("A", Some(2)), ("A", Some(2))],
+        below: Some("2"),
+        file: "\nB\nA\nA\n",
+        said: &["moved 2 tasks"],
+    },
+    Case {
+        name: "of two lines of a text cut once, only the first moves",
+        todo: "\nB\n",
+        lines: &[("A", Some(1)), ("A", Some(1))],
         below: Some("2"),
         file: "\nB\nA\n2026-09-29 A\n",
         said: &["pasted 2 tasks (1 task moved)"],
@@ -119,7 +150,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "the first of two own lines with one id moves",
         todo: "\nB\n",
-        lines: &[("A id:a", true), ("A id:a", true)],
+        lines: &[("A id:a", Some(1)), ("A id:a", Some(1))],
         below: Some("2"),
         file: "\nB\nA id:a\n2026-09-29 A\n",
         said: &["pasted 2 tasks (1 task moved)"],
@@ -127,7 +158,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "foreign text is a copy",
         todo: "A\n",
-        lines: &[("Buy milk", false)],
+        lines: &[("Buy milk", None)],
         below: None,
         file: "A\n2026-09-29 Buy milk\n",
         said: &["pasted 1 task"],
@@ -137,7 +168,7 @@ const CASES: [Case; 21] = [
         todo: "A\n",
         lines: &[(
             "one\ntwo\r\nthree\t four\u{2028}b\u{2029}c\u{85}d\u{b}e\u{c}f\n",
-            false,
+            None,
         )],
         below: None,
         file: "A\n2026-09-29 one two three  four b c d e f\n",
@@ -148,7 +179,7 @@ const CASES: [Case; 21] = [
         todo: "A\n",
         lines: &[(
             "x 2026-01-01 Old id:zz started:2026-09-29T0800Z owner:a",
-            false,
+            None,
         )],
         below: None,
         file: "A\n2026-09-29 Old\n",
@@ -157,7 +188,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "foreign stamps are read, then spawned",
         todo: "A\n",
-        lines: &[("x (b)  2026-01-02 Call", false)],
+        lines: &[("x (b)  2026-01-02 Call", None)],
         below: None,
         file: "A\n(B) 2026-09-29 Call\n",
         said: &["pasted 1 task"],
@@ -165,7 +196,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "foreign fuzzy dates are expanded",
         todo: "A\n",
-        lines: &[("(b) Call due:fri", false)],
+        lines: &[("(b) Call due:fri", None)],
         below: None,
         file: "A\n(B) 2026-09-29 Call due:2026-10-02\n",
         said: &["pasted 1 task"],
@@ -173,7 +204,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "bad dates are kept with one warning",
         todo: "A\n",
-        lines: &[("Call due:soon t:later due:fri class:a class:b", false)],
+        lines: &[("Call due:soon t:later due:fri class:a class:b", None)],
         below: None,
         file: "A\n2026-09-29 Call due:soon t:later due:2026-10-02 class:a \
                class:b\n",
@@ -186,7 +217,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "an empty file is filled",
         todo: "",
-        lines: &[("First", false)],
+        lines: &[("First", None)],
         below: None,
         file: "2026-09-29 First\n",
         said: &["pasted 1 task"],
@@ -194,7 +225,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "a foreign text that forges a stamp is a copy first",
         todo: "A\n",
-        lines: &[("2026-01-01 Old", false)],
+        lines: &[("2026-01-01 Old", None)],
         below: None,
         file: "A\n2026-09-29 Old\n",
         said: &["pasted 1 task"],
@@ -202,7 +233,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "a copy of a copy keeps the priority",
         todo: "(A) Call +work\n",
-        lines: &[("(A) Call +work", true)],
+        lines: &[("(A) Call +work", Some(1))],
         below: Some("1"),
         file: "(A) Call +work\n(A) 2026-09-29 Call +work\n",
         said: &["pasted 1 task"],
@@ -210,7 +241,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "a copy of a line with a dangling dep is kept",
         todo: "A id:x dep:zz\n",
-        lines: &[("A id:x dep:zz", true)],
+        lines: &[("A id:x dep:zz", Some(1))],
         below: Some("1"),
         file: "A id:x dep:zz\n2026-09-29 A dep:zz\n",
         said: &["pasted 1 task"],
@@ -218,7 +249,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "the dangling dep of the first of twins is kept",
         todo: "A id:x dep:zz\nB id:x\n",
-        lines: &[("A id:x dep:zz", true)],
+        lines: &[("A id:x dep:zz", Some(1))],
         below: Some("1"),
         file: "A id:x dep:zz\n2026-09-29 A dep:zz\nB id:x\n",
         said: &["pasted 1 task"],
@@ -226,7 +257,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "a copy of a line with a pri tag is kept",
         todo: "A pri:B\n",
-        lines: &[("A pri:B", true)],
+        lines: &[("A pri:B", Some(1))],
         below: Some("1"),
         file: "A pri:B\n2026-09-29 A pri:B\n",
         said: &["pasted 1 task"],
@@ -234,7 +265,7 @@ const CASES: [Case; 21] = [
     Case {
         name: "a block cut together keeps the dep it carries",
         todo: "C\n",
-        lines: &[("B id:b dep:a", true), ("A id:a", true)],
+        lines: &[("B id:b dep:a", Some(1)), ("A id:a", Some(1))],
         below: None,
         file: "C\nB id:b dep:a\nA id:a\n",
         said: &["moved 2 tasks"],
@@ -248,11 +279,14 @@ fn lines_are_pasted_as_moves_or_copies() {
         let lines: Vec<PasteLine> = c
             .lines
             .iter()
-            .map(
-                |&(raw, own_line)| {
-                    if own_line { own(raw) } else { foreign(raw) }
+            .map(|&(raw, had)| match had {
+                Some(had) => PasteLine::Own {
+                    raw: raw.as_bytes().to_vec(),
+                    relink: Vec::new(),
+                    had,
                 },
-            )
+                None => foreign(raw),
+            })
             .collect();
         let place = c.below.map_or(Place::End, |nr| Place::After(anchor(nr)));
         let out = paste_at(&dir, &lines, &place).expect(c.name);

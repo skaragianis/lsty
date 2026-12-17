@@ -7,22 +7,22 @@ file todo.txt a-file
 show_sidebar = false
 show_detail = false
 -- todo.txt --
-A
-A
+x 2026-09-28 Fix
+x 2026-09-28 Fix
 B
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
-│  1   A                                                                                           │
-│  2   A                                                                                      t001 │
+│  1 ✓ Fix                                                                                  1d ago │
+│  2 ✓ Fix                                                                                  1d ago │
 │  1   B                                                                                           │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  pasted 1 task  n new  x done  t start  T wont  gD today  dd delete     2|3  9.9.9
+ N  sort(manual)  moved 1 task  n new  x reopen  gD today  dd delete  u undo  / search   2|3  9.9.9
 -- a-file --
 
-A
-2026-09-29 A id:t001
+x 2026-09-28 Fix
+x 2026-09-28 Fix
 B

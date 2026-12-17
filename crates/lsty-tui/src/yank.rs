@@ -10,7 +10,7 @@ use std::{
 use lsty_core::{
     errs::{self, Clause, Count, Notice, Nr, Source},
     keys::Action,
-    list::{Snapshot, TaskId},
+    list::{Snapshot, Task, TaskId},
     ops::{
         self, Change, ChangeKind, Landing, PasteLine, Place, Relink, Seen,
         Stand,
@@ -33,6 +33,10 @@ use crate::{
 #[derive(Clone, Debug)]
 struct YankLine {
     raw: Vec<u8>,
+    /// The todo lines that were exactly this one in the reading it was
+    /// yanked from, itself included; 0 for a line of the done file
+    /// ([`PasteLine::Own`]).
+    had: usize,
     /// The dependents a delete unlinked, followed through later writes.
     links: Vec<Kept>,
 }
@@ -344,16 +348,31 @@ pub(crate) struct Yank {
 impl Yank {
     /// The yank of the tasks `ids`, in the order given.
     fn of(snap: &Snapshot, ids: &[TaskId]) -> Self {
-        let lines: Vec<YankLine> = ids
-            .iter()
-            .filter_map(|id| snap.task(*id))
-            .map(|task| YankLine {
-                raw: snap.line(task).raw().to_vec(),
+        let tasks: Vec<&Task> =
+            ids.iter().filter_map(|id| snap.task(*id)).collect();
+        let raws: Vec<&[u8]> =
+            tasks.iter().map(|task| snap.line(task).raw()).collect();
+        // The yanked todo lines, by their text, each a count of its twins:
+        // a line of the done file is not one of them.
+        let counted = |task: &Task| {
+            (task.source() == Source::Todo).then(|| snap.line(task).raw())
+        };
+        let mut had: HashMap<&[u8], usize> = (tasks.iter())
+            .filter_map(|task| counted(task))
+            .map(|raw| (raw, 0))
+            .collect();
+        for line in &snap.todo().lines {
+            if let Some(n) = had.get_mut(line.raw()) {
+                *n += 1;
+            }
+        }
+        let lines = (tasks.iter().zip(&raws))
+            .map(|(task, raw)| YankLine {
+                raw: raw.to_vec(),
+                had: counted(task).map_or(0, |raw| had[raw]),
                 links: Vec::new(),
             })
             .collect();
-        let raws: Vec<&[u8]> =
-            lines.iter().map(|l| l.raw.as_slice()).collect();
         Self {
             text: raws.join(&b'\n'),
             lines,
@@ -372,6 +391,7 @@ impl Yank {
                 PasteLine::Own {
                     raw: line.raw.clone(),
                     relink,
+                    had: line.had,
                 }
             })
             .collect()

@@ -32,28 +32,44 @@ pub(super) fn moved_tasks_count_by_their_text() {
         let mut press = press(&shown, &[(0, 0), (0, 1)]);
         (press.said, press.files) = (read(said), [&before, &after]);
         press.moved[0] = moved;
-        let held = || counts_held(&press, &Board::default());
+        let held = || counts_held(&press, &Board::default(), &Clip::default());
         assert_eq!(catch_unwind(AssertUnwindSafe(held)).is_ok(), holds);
     }
 }
 
 /// A paste moves the lines of what the list copied whose task no file
 /// holds, of twins the first: `a`'s id is on a done line, and `b`, with no
-/// id, is read against the todo file only.
+/// id, moves as many times as the todo file it was copied from had it
+/// beyond the todo file now: a twin left takes one, a cut of both moves
+/// both, and a `b` copied from the done file never moves (`clip::had`).
 pub(super) fn a_paste_counts_the_lines_it_moved() {
     let copied = Board::default();
     let yank = b"a id:1\nb\nb".to_vec();
     copied.write(&yank).unwrap_or_else(|e| panic!("{e}"));
-    copied.take(&[Cmd::Copy(yank)]);
-    let before = [Vec::new(), b"x a id:1\nb".to_vec()];
-    let after = [b"a id:2\nb\nb id:3".to_vec(), before[1].clone()];
-    for (moved, holds) in [(1, true), (2, false), (0, false)] {
-        let rows = HashMap::new();
-        let mut press = press(&rows, &[]);
-        press.said = read(vec![C::Count(Count::Pasted(3, moved, 0))]);
-        press.files = [&before, &after];
-        let held = || counts_held(&press, &copied);
-        let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
-        assert_eq!(held, holds, "{moved} moved");
+    copied.take(&[Cmd::Copy(yank.clone())]);
+    let done = b"x a id:1\nb".to_vec();
+    let listed = [yank.clone(), done.clone()];
+    let (all, archived) = ([(0, 0), (0, 1), (0, 2)], [(0, 0), (0, 1), (1, 1)]);
+    for (over, todo, moves) in [(all, "b", 1), (all, "", 2), (archived, "", 1)]
+    {
+        let before = [todo.as_bytes().to_vec(), done.clone()];
+        let after =
+            [format!("{todo}\na id:2\nb\nb").into_bytes(), done.clone()];
+        let mut clip = Clip::default();
+        clip.had = clip::had(&yank, &over, &listed);
+        for moved in [moves - 1, moves, moves + 1] {
+            let rows = HashMap::new();
+            let mut press = press(&rows, &[]);
+            press.said = read(vec![C::Count(Count::Pasted(3, moved, 0))]);
+            press.files = [&before, &after];
+            let held = || counts_held(&press, &copied, &clip);
+            let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+            assert_eq!(
+                held,
+                moved == moves,
+                "{moved} moved of {:?}",
+                clip.had
+            );
+        }
     }
 }
