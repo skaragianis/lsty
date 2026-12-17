@@ -668,12 +668,11 @@ impl Side {
             return Vec::new();
         }
         let mut earlier = self.deleted(press, [before, wrote]);
-        let places = named_places(said, false);
-        let from = places.iter().filter(|p| p.2 == At::Before);
-        earlier.extend(from.map(|p| Name::Row(p.0)));
+        let from = said.clauses.iter().filter(|c| own(c, false) == At::Before);
+        earlier.extend(from.filter_map(|c| c.name.clone()));
         assert!(
             earlier.iter().all(|n| self.acted_on(press, before, n)),
-            "named a row the key did not act on: {name}"
+            "named a task the key did not act on: {name}"
         );
         let at = |n| line_named(n, now, press.files[1], name);
         let cut = said.named(Of::Dependents).map(|n| (at(n), Same::Unblocked));
