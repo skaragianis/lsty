@@ -548,7 +548,9 @@ pub(super) fn counts_held(press: &Press<'_>, board: &Board) {
 /// empty, archived to done.txt in that state), from another; each count of
 /// tasks it passed over is of a reason its command gives ([`PASSES`]), and
 /// of a line it left as it was in that state; a prompt's counts of the
-/// lines it changed or left unchanged are exact; a move that wrote counts
+/// lines it changed or left unchanged are exact, each line read where the
+/// key moved it (`prompt.rs` `summarize`: a task that kept its text moved,
+/// and changed nothing); a move that wrote counts
 /// every line it acted on, twins alike, as the rows tell them and never
 /// the text. All its counts of tasks together are at most those lines, and
 /// with the tasks it names one by one cover them all (a name can also be a
@@ -564,7 +566,15 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
             Some((was?, line?, at.0 == 1))
         })
         .collect();
-    let kept = lines.iter().filter(|(was, line, _)| was == line).count();
+    // A task kept its text where the key moved its line to; none for one
+    // it took out.
+    let now = |&(f, l): &Spot| match press.moved.get(f).and_then(|m| m.get(l))
+    {
+        Some(to) => to.and_then(|to| line_at(files[1], (f, to))),
+        None => line_at(files[1], (f, l)),
+    };
+    let seen = press.seen.iter();
+    let kept = seen.filter(|at| line_at(files[0], **at) == now(at)).count();
     drop_unarchived(&mut lines, (files, &press.said), runs);
     let changed = [kept, press.seen.len() - kept];
     let mut tasks = 0;
