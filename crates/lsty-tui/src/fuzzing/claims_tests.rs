@@ -733,21 +733,7 @@ fn finished_moves_leave_one_copy_of_each_id() {
         let held = catch_unwind(AssertUnwindSafe(finish)).is_ok();
         assert_eq!(held, holds, "{todo:?} {was} {seen:?} {now} {aim:?}");
     }
-    // A finished move is named by the line it names: the row of a step and
-    // the line its undo retells are one; an id names the one line that
-    // holds it, or none.
-    let files = [b"Blocker id:b\nBlocker id:b\n".to_vec(), copies(1)];
-    let named = |n, rows: &Rows| {
-        let mut press = press(rows, &[]);
-        (press.said, press.files) =
-            (read([C::FinishedMove(n, Vec::new())]), [&files; 2]);
-        name_finished(&mut press, rows);
-        press.said.clauses.swap_remove(0).kind
-    };
-    let step = named(row(1), &HashMap::from([(1, (0, 0))]));
-    assert_eq!(named(id("b"), &shown), Kind::Finished(Name::Id("b".into())));
-    assert_eq!(named(line(1, false), &shown), step);
-    assert_eq!(named(id("o"), &shown), Kind::Finished(Name::Done(1)));
+    finished_moves_are_named(&copies(1));
     // The copy a finish wrote over is archived; one of another id, or with
     // no finish said, is not.
     let done = |text: &[u8]| [Vec::new(), text.to_vec()];
@@ -760,6 +746,35 @@ fn finished_moves_leave_one_copy_of_each_id() {
         archived([&copy, &copy], &read([fixed(1, Fixed::Deleted)]), all),
         0
     );
+}
+
+/// A finished move is named by the line it names: the row of a step and
+/// the line its undo retells are one; an id names the one line that
+/// holds it. That line holds an id a line the key acted on holds, or the
+/// key is an undo or a redo.
+fn finished_moves_are_named(copies: &[u8]) {
+    let shown = HashMap::new();
+    let files = [b"Blocker id:b\nC id:c\n".to_vec(), copies.to_vec()];
+    let named = |n, rows: &Rows, aim| {
+        let mut press = press(rows, &[(0, 0), (1, 0)]);
+        (press.said, press.files) =
+            (read([C::FinishedMove(n, Vec::new())]), [&files; 2]);
+        press.aim = aim;
+        let name = || name_finished(&mut press, rows);
+        catch_unwind(AssertUnwindSafe(name)).ok()?;
+        Some(press.said.clauses.swap_remove(0).kind)
+    };
+    let rows = HashMap::from([(1, (0, 0)), (2, (0, 1))]);
+    let step = named(row(1), &rows, None);
+    assert_eq!(step, Some(Kind::Finished(Name::Line(1))));
+    assert_eq!(named(id("b"), &shown, None), step);
+    assert_eq!(named(line(1, false), &shown, None), step);
+    let done = Some(Kind::Finished(Name::Done(1)));
+    assert_eq!(named(id("o"), &shown, None), done);
+    assert_eq!(named(row(2), &rows, None), None);
+    assert_eq!(named(id("c"), &shown, None), None);
+    let undone = Some(Kind::Finished(Name::Line(2)));
+    assert_eq!(named(id("c"), &shown, Some(Action::Undo)), undone);
 }
 
 /// Each way a message says a task waits for others or not, read once.
