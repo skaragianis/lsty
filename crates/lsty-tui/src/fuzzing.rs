@@ -503,7 +503,6 @@ impl Side {
             runs,
             colon,
             ranged: ranged.as_deref(),
-            selected: self.model.visual.is_some(),
             today: self.model.today().date,
             name: &name,
             files: unread.as_ref().map_or([&before.0, &wrote], |l| [l, l]),

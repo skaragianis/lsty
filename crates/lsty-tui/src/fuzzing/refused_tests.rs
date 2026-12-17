@@ -6,18 +6,18 @@ use lsty_core::errs::{After, Verb};
 use super::*;
 
 /// A refusal of the selection is of the command the range the `:` line ran
-/// with names, a recalled one with no selection on too; a command of the
-/// list is named as typed, and no inline one has its name.
+/// with names, none with no range; a command of the list is named as
+/// typed, and no inline one has its name.
 pub(super) fn unselectable(rows: &Rows) {
-    let refused = |ranged: Option<&str>, selected| {
+    let refused = |ranged: Option<&str>| {
         let mut press = press(rows, &[]);
         press.said = read([C::TakesNoTasks("sort".into())]);
-        (press.ranged, press.selected) = (ranged, selected);
+        press.ranged = ranged;
         let held = || echoes_held(&press, rows, &Board::default());
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
-    assert!(refused(Some("sort"), false) && !refused(Some("del"), false));
-    assert!(!refused(None, true));
+    assert!(refused(Some("sort")) && !refused(Some("del")));
+    assert!(!refused(None));
     let own = |n| lsty_cli::inline_command(n).is_none_or(|c| c == n);
     assert!(crate::cmdline::own_names().all(own));
     let named =

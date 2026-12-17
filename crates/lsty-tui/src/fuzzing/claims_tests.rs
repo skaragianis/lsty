@@ -67,7 +67,6 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         runs: None,
         colon: false,
         ranged: None,
-        selected: false,
         today: Date::parse("2026-09-30").unwrap(),
         name: "",
         files: [&NONE; 2],

@@ -342,7 +342,7 @@ pub(super) fn lies(
         about: spoken_of(truth, press, now),
     };
     let mut starts = Vec::new();
-    let read = Message::read(truth, press.selected, |at, n| {
+    let read = Message::read(truth, press.said.selected, |at, n| {
         starts.push((at, n));
     });
     for (k, &((i, j), start)) in starts.iter().enumerate() {
@@ -375,7 +375,7 @@ fn whole(press: &Press<'_>) -> Vec<Lied> {
         over.push((Lie::NoLinkOnWrite, vec![no_link.into()]));
     }
     let kind = |said: &[errs::Msg]| {
-        let read = Message::of(said, press.selected);
+        let read = Message::of(said, press.said.selected);
         let kind = read.clauses.first().map(|c| c.kind.sort());
         kind.unwrap_or((KindName::Told, None))
     };

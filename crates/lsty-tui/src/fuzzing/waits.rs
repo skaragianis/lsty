@@ -228,7 +228,11 @@ pub(super) fn blocked(
     };
     let then = match (targets, back.is_empty()) {
         (Some(targets), acyclic) => {
-            let targets = if press.selected { &[][..] } else { targets };
+            let targets = if press.said.selected {
+                &[][..]
+            } else {
+                targets
+            };
             let called = targets.iter().map(|&t| name(t)).collect();
             if acyclic {
                 Then::Finish(Some(called))

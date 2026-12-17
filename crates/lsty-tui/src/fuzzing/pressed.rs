@@ -37,9 +37,6 @@ pub(super) struct Press<'a> {
     /// The command a `:` line the key ran over the range of the selection
     /// names ([`super::Side::ranged`]).
     pub(super) ranged: Option<&'a str>,
-    /// Whether a selection is on as the message is said: its hint then
-    /// names no task.
-    pub(super) selected: bool,
     /// The day the key ran on.
     pub(super) today: Date,
     pub(super) name: &'a str,

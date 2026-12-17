@@ -994,6 +994,9 @@ pub(super) struct Message {
     /// It is an undo's or a redo's: the clauses are those of the key it
     /// undid or redid.
     pub(super) undone: bool,
+    /// It was said where tasks are selected, which leaves out the names
+    /// a selection gives and a hint of one task.
+    pub(super) selected: bool,
     pub(super) clauses: Vec<Clause>,
 }
 
@@ -1032,6 +1035,7 @@ impl Message {
         }
         Self {
             undone: all.iter().any(|(_, c, _)| matches!(c, C::Way(_, true))),
+            selected,
             clauses,
         }
     }
