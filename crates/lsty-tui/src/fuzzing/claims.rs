@@ -483,8 +483,10 @@ fn echo_held(
             kept(&underway, false)
         }
         Echo::Passed { why, due } => {
-            let due = due.as_deref().unwrap_or_default();
-            kept(&|l| in_state(*why, l, done_file, due), true)
+            let due = passed_due(*why, due.as_deref());
+            due.is_some_and(|d| {
+                kept(&|l| in_state(*why, l, done_file, d), true)
+            })
         }
         Echo::Tag { tag, has, already } => {
             tag.held(*has, *already, [line, was])
@@ -1326,6 +1328,13 @@ fn is_held(is: Is, line: &Line, done_file: bool) -> bool {
         Is::Done => line.is_done() && !done_file,
         Is::Archived => done_file,
     }
+}
+
+/// The due a pass `why` is in the state of: the one it says, only for
+/// `already due` (core `due.rs` `set_due`), and none said for any other
+/// (which no due tag holds, as `already due` needs one).
+fn passed_due(why: Pass, due: Option<&str>) -> Option<&str> {
+    due.map_or(Some(""), |d| (why == Pass::AlreadyDue).then_some(d))
 }
 
 /// Whether `line` is in the state `why` names, as the core reads it:
