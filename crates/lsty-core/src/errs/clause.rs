@@ -591,8 +591,8 @@ pub enum Did {
 /// What to do about what a message says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hint {
-    /// Run the command on the tasks named, then the words after.
-    Run(Verb, Vec<Name>, After),
+    /// Run the call.
+    Run(Call),
     /// Take the `dep:` of the first task off each of the others.
     Undep(Name, Vec<Name>),
     /// Finish what the task waits for first, or the hint after.
@@ -600,8 +600,8 @@ pub enum Hint {
     /// The actor's own task is blocked: the hint on a cycle, or work on the
     /// blocker; or stop the claim.
     OwnBlocked(Option<Box<Self>>),
-    /// Start the task first.
-    StartFirst(Name),
+    /// Start the task first: the call that starts it.
+    StartFirst(Call),
     /// Give the task, by its text, a new id: one of the lines it shares
     /// its id with.
     NewId(Name, String),
@@ -622,11 +622,81 @@ pub enum Hint {
     NowOn(String, Vec<Name>),
 }
 
+/// A command a hint gives: its verb, the tasks it names, an agent's guard
+/// of each number, and the words after. Only `ops::step::step_of` builds
+/// one, after asking `passing` (`tests/layering.rs` `KEPT`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    verb: Verb,
+    names: Vec<Name>,
+    guards: Vec<String>,
+    after: After,
+}
+
+impl Call {
+    /// The call `step_of` chose.
+    pub(crate) const fn chosen(
+        verb: Verb,
+        names: Vec<Name>,
+        guards: Vec<String>,
+        after: After,
+    ) -> Self {
+        Self {
+            verb,
+            names,
+            guards,
+            after,
+        }
+    }
+
+    /// The command.
+    pub const fn verb(&self) -> Verb {
+        self.verb
+    }
+
+    /// The tasks it names.
+    pub fn names(&self) -> &[Name] {
+        &self.names
+    }
+
+    /// The tasks it names, for the report to place.
+    pub(crate) fn names_mut(&mut self) -> &mut [Name] {
+        &mut self.names
+    }
+
+    /// The `--expect` of each number it names, after the names.
+    pub fn guards(&self) -> &[String] {
+        &self.guards
+    }
+
+    /// The words after the names and guards.
+    pub const fn after(&self) -> After {
+        self.after
+    }
+
+    /// A call with no guards, for the tests.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn test(verb: Verb, names: Vec<Name>, after: After) -> Self {
+        Self {
+            verb,
+            names,
+            guards: Vec::new(),
+            after,
+        }
+    }
+
+    /// The parts a lie changes.
+    #[cfg(feature = "fuzzing")]
+    pub fn parts_mut(&mut self) -> (&mut Verb, &mut Vec<Name>, &mut After) {
+        (&mut self.verb, &mut self.names, &mut self.after)
+    }
+}
+
 /// How a hint names tasks by id in place of their numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ById {
     /// Run the command by id, on the handle, with the text.
-    Use(String, String, String),
+    Use(Verb, String, String),
     /// Run the call again with the id in place of its number: the id, the
     /// command and the words after the number.
     Call(String, String, Vec<String>),
@@ -652,6 +722,24 @@ pub enum Verb {
     Reopen,
     Del,
     Pri,
+    Id,
+    Restore,
+    Start,
+}
+
+impl Verb {
+    /// The command's name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Do => "do",
+            Self::Reopen => "reopen",
+            Self::Del => "del",
+            Self::Pri => "pri",
+            Self::Id => "id",
+            Self::Restore => "restore",
+            Self::Start => "start",
+        }
+    }
 }
 
 /// A tag a message names: its key, empty for a project or a context, and

@@ -370,10 +370,10 @@ impl Then {
     /// where tasks are `selected` is none of those it names.
     fn of(tail: &Hint, selected: bool) -> Self {
         let ignore = |or: &Hint| {
-            let Hint::Run(Verb::Do, names, After::IgnoreBlocked) = or else {
-                return None;
-            };
-            Some(Name::called(names, selected))
+            let Hint::Run(call) = or else { return None };
+            let ignores = (call.verb(), call.after())
+                == (Verb::Do, After::IgnoreBlocked);
+            ignores.then(|| Name::called(call.names(), selected))
         };
         let then = match tail {
             Hint::Blocked(None) => Some(Self::Finish(None)),
@@ -1260,9 +1260,11 @@ fn tail((hint, role): (&Hint, Role), out: &mut Vec<Clause>, selected: bool) {
 fn hinted(hint: &Hint, out: &mut [Clause], selected: bool) {
     let Some(last) = out.last_mut() else { return };
     last.hint = Some(match hint {
-        Hint::Run(verb, names, after) => {
-            Hinted::Run(*verb, Name::called(names, selected), *after)
-        }
+        Hint::Run(call) => Hinted::Run(
+            call.verb(),
+            Name::called(call.names(), selected),
+            call.after(),
+        ),
         Hint::Words(words) => Hinted::Words(*words),
         Hint::Undep(..)
         | Hint::Blocked(_)

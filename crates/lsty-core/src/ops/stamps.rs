@@ -3,12 +3,10 @@
 //! `pri`, not by a `pri:` tag.
 
 use super::{
-    env::Actor,
-    finish::do_hint,
     lifecycle::{emptied, hollowed},
     pri::parse_letter,
     staged::{Path, Row},
-    tx::{Tx, gone, run_hint, stamped, wrong_state},
+    tx::{Tx, gone, stamped, wrong_state},
 };
 use crate::{
     errs::{
@@ -22,11 +20,11 @@ use crate::{
 impl Tx {
     /// Checks every line staged on the text path against the line it
     /// replaces, and refuses any write that leaves a task with no text.
-    pub(super) fn check_stamps(&self, actor: &Actor) -> Result<()> {
+    pub(super) fn check_stamps(&self) -> Result<()> {
         for source in [Source::Todo, Source::Done] {
             for row in self.file(source).rows() {
                 self.check_emptied(row)?;
-                self.check_row(row, actor)?;
+                self.check_row(row)?;
             }
         }
         Ok(())
@@ -46,32 +44,30 @@ impl Tx {
         Ok(())
     }
 
-    fn check_row(&self, row: &Row, actor: &Actor) -> Result<()> {
+    fn check_row(&self, row: &Row) -> Result<()> {
         let Some(cur) = row.edited_line() else {
             return Ok(());
         };
         if row.added {
             new_line_error(&cur)?;
         } else if let Some(id) = row.task {
-            self.stamp_error((id, actor), &cur, row.path)?;
+            self.stamp_error(id, &cur, row.path)?;
         }
         self.check_written_tags(row, &cur)
     }
 
     /// Refuses a change `cur` makes to the stamps of task `id` that a text
-    /// by `actor` on `path` may not make.
+    /// on `path` may not make.
     pub(super) fn stamp_error(
         &self,
-        (id, actor): (TaskId, &Actor),
+        id: TaskId,
         cur: &Line,
         path: Path,
     ) -> Result<()> {
         let handle = self.handle(id);
         let task = self.snap.task(id).ok_or_else(gone)?;
         let old = self.snap.line(task);
-        if let Some(hint) =
-            self.life_hint(cur, (id, actor), path == Path::Typed)
-        {
+        if let Some(hint) = self.life_hint(cur, id, path == Path::Typed) {
             return Err(stamped(&self.snap, id, &handle, hint));
         }
         if self.id_fixed(task, cur) {
@@ -90,18 +86,15 @@ impl Tx {
 impl Tx {
     /// The hint for a change of the done mark or, unless the dates are
     /// `typed` text, of a date, if there is one.
-    fn life_hint(
-        &self,
-        cur: &Line,
-        (id, actor): (TaskId, &Actor),
-        typed: bool,
-    ) -> Option<Hint> {
+    fn life_hint(&self, cur: &Line, id: TaskId, typed: bool) -> Option<Hint> {
         let old = self.line(id)?;
-        let named = || (id, self.typed(id));
+        let task = self.task(id)?;
+        let run =
+            |verb| self.call_step(verb, (task, self.typed(id)), After::None);
         if !old.is_done() && cur.is_done() {
-            Some(do_hint(self, actor, id))
+            Some(run(Verb::Do))
         } else if old.is_done() && !cur.is_done() {
-            Some(self.reopen_hint(named(), After::None))
+            Some(run(Verb::Reopen))
         } else if typed {
             None
         } else if old.completed() != cur.completed() {
@@ -156,10 +149,11 @@ impl Tx {
         let Some(task) = self.snap.task(id) else {
             return gone();
         };
-        // `pri` gives one priority to each task named: the refused one, or
-        // under a selection every task of it
-        let name = self.typed(id).called();
-        let hint = run_hint(Verb::Pri, [name], After::Priority(priority));
+        let hint = self.call_step(
+            Verb::Pri,
+            (task, self.typed(id)),
+            After::Priority(priority),
+        );
         let said = (Fixed::PriorityByTag, hint.into());
         self.refused(task, self.handle(id), said)
     }

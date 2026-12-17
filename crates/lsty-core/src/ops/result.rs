@@ -12,7 +12,6 @@ use super::{
 use crate::{
     errs::{Fixed, Hint, Msg, Name, Nr, Pass, Place, Source, Staged},
     list::{FoundId, Snapshot, Task, TaskId, expect_arg},
-    todotxt::raw_id,
 };
 
 /// A task an operation left as it was: which of its primary lines, why, and
@@ -319,9 +318,7 @@ impl Tx {
             match at.filter(|_| row.is_some_and(|r| !r.is_gone())) {
                 Some(nr) => {
                     name.place = Some(Place::Written(nr));
-                    let written = row.filter(|_| staged);
-                    let written = written.and_then(|r| raw_id(&r.raw));
-                    find_id(name, written, (source, nr), after);
+                    find_id(name, staged, nr, after);
                 }
                 None if staged => {
                     let read = row.and_then(Row::was);
@@ -462,25 +459,25 @@ fn new_id_hint(after: &Snapshot, task: &Task, id: &[u8]) -> Hint {
 /// row is `written` with, where that finds the line in the list the write
 /// leaves, else none; a name typed as an id that does not is then typed by
 /// its line.
-fn find_id(
-    name: &mut Name,
-    written: Option<&[u8]>,
-    (source, nr): (Source, Nr),
-    after: &Snapshot,
-) {
-    let task = after.at(source, nr);
-    let found = task.and_then(|t| after.found_text(t));
-    let Some(had) = name.id.as_ref().map(FoundId::bytes).or(written) else {
+fn find_id(name: &mut Name, written: bool, nr: Nr, after: &Snapshot) {
+    let had = name.id.as_ref().map(FoundId::bytes);
+    if had.is_none() && !written {
         return;
-    };
-    if found == Some(had) {
-        if name.id.is_none() {
+    }
+    let task = after.at(name.source, nr);
+    let found = task.and_then(|t| after.found_text(t));
+    if found.is_some() && had.is_none_or(|had| found == Some(had)) {
+        if had.is_none() {
             name.id = task.and_then(|t| after.found_id(t));
         }
         return;
     }
-    let typed = name.typed.strip_prefix("id:");
-    if typed.is_some_and(|t| t.as_bytes() == had) {
+    let typed = name.typed.strip_prefix("id:").map(str::as_bytes);
+    let had = |typed| match had {
+        Some(had) => typed == had,
+        None => task.and_then(|t| after.id_text(t)) == Some(typed),
+    };
+    if typed.is_some_and(had) {
         name.typed = name.source.numbered(nr);
     }
     name.id = None;

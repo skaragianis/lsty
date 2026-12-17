@@ -7,9 +7,9 @@ use std::fmt;
 use super::{
     Name, Source,
     clause::{
-        Added, After, Back, Blocker, ById, Clause, Count, Did, Fail, Failed,
-        File, First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase, Screen,
-        Shown, Skip, Status, Tasks, Verb, Waits, Way, Words,
+        Added, After, Back, Blocker, ById, Call, Clause, Count, Did, Fail,
+        Failed, File, First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase,
+        Screen, Shown, Skip, Status, Tasks, Waits, Way, Words,
     },
     quote,
     said::Part,
@@ -531,21 +531,7 @@ fn nothing_ready(skips: &[(usize, Skip)]) -> String {
 
 fn hinted(w: W, hint: &Hint) -> W {
     match hint {
-        Hint::Run(verb, names, after) => {
-            let w = w.t("use ").lsty().t(match verb {
-                Verb::Do => "do",
-                Verb::Reopen => "reopen",
-                Verb::Del => "del",
-                Verb::Pri => "pri",
-            });
-            let w = names.iter().fold(w, W::n);
-            match after {
-                After::None => w,
-                After::First => w.t(" first"),
-                After::IgnoreBlocked => w.t(" --ignore-blocked"),
-                After::Priority(p) => w.t(format!(" {p}")),
-            }
-        }
+        Hint::Run(call) => ran(w.t("use ").lsty(), call),
         Hint::Undep(task, on) => {
             let w = w.t("use ").lsty().t("undep ").n(task).t(" on");
             on.iter().fold(w, |w, b| w.t(" ").n(b)).t(" first")
@@ -561,9 +547,7 @@ fn hinted(w: W, hint: &Hint) -> W {
             hinted(w, undep).t(", or stop the claim")
         }
         Hint::OwnBlocked(None) => w.t("work on the blocker or stop the claim"),
-        Hint::StartFirst(name) => {
-            w.t("start it first: ").lsty().t("start ").n(name)
-        }
+        Hint::StartFirst(call) => ran(w.t("start it first: ").lsty(), call),
         Hint::NewId(at, expect) => w
             .t("use ")
             .lsty()
@@ -589,13 +573,26 @@ fn hinted(w: W, hint: &Hint) -> W {
     }
 }
 
+/// The words of `call`: its command, the tasks it names, their guards and
+/// the words after.
+fn ran(w: W, call: &Call) -> W {
+    let w = call.names().iter().fold(w.t(call.verb().name()), W::n);
+    let w = call.guards().iter().fold(w, |w, g| w.t(format!(" {g}")));
+    match call.after() {
+        After::None => w,
+        After::First => w.t(" first"),
+        After::IgnoreBlocked => w.t(" --ignore-blocked"),
+        After::Priority(p) => w.t(format!(" {p}")),
+    }
+}
+
 /// A hint that names tasks by id in place of their numbers.
 fn by_id(w: W, by: &ById) -> W {
     match by {
         ById::Use(verb, handle, expect) => w
             .t("use id: \u{2014} ")
             .lsty()
-            .t(format!("{verb} {handle} {expect}")),
+            .t(format!("{} {handle} {expect}", verb.name())),
         ById::Call(id, command, rest) => {
             let words = rest.iter().map(|word| shell_word(word));
             let line = [command.clone(), format!("id:{id}")].into_iter();
@@ -844,7 +841,7 @@ mod tests {
     use crate::{
         errs::{
             Fail, Invalid, Msg, Nr, Place, SetIn, Source, TaskWords, Token,
-            render_all,
+            Verb, render_all,
         },
         priority::Priority,
         todotxt::Line,
@@ -973,7 +970,15 @@ mod tests {
     }
 
     fn run(after: After) -> Hint {
-        Hint::Run(Verb::Do, vec![n("3").called()], after)
+        Hint::Run(call(Verb::Do, n("3").called(), after))
+    }
+
+    fn call(verb: Verb, name: Name, after: After) -> Call {
+        Call::test(verb, vec![name], after)
+    }
+
+    fn alone(verb: Verb, name: &str) -> Call {
+        call(verb, n(name).alone(), After::None)
     }
 
     fn due(text: &[u8]) -> Token {
@@ -1200,12 +1205,12 @@ mod tests {
                 "use lsty undep 1 on 2 3 first",
             ),
             (
-                Hint::StartFirst(n("1")).into(),
+                Hint::StartFirst(alone(Verb::Start, "1")).into(),
                 "start it first: lsty start 1",
             ),
             (
                 Hint::ById(ById::Use(
-                    "do".into(),
+                    Verb::Do,
                     "k3".into(),
                     "--expect 't'".into(),
                 ))
@@ -1413,12 +1418,10 @@ mod tests {
         }
         // The TUI's names and `:` in place of `lsty `; a selection leaves
         // out a call's targets, and a message for one task alone.
-        let call =
-            Msg::from(Hint::Run(Verb::Do, vec![n("2").called()], After::None));
-        let alone =
-            Msg::from(Hint::Run(Verb::Del, vec![n("2").alone()], After::None));
+        let called = call(Verb::Do, n("2").called(), After::None);
+        let alone = alone(Verb::Del, "2");
         let said = of("1", Of::Fixed(Fixed::Deleted));
-        let msgs = [said, call, alone];
+        let msgs = [said, Hint::Run(called).into(), Hint::Run(alone).into()];
         let row = |_: &Name| "9".to_owned();
         let shown = |sel| {
             String::from_utf8(render_all(

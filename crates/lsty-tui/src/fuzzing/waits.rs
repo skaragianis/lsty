@@ -229,35 +229,47 @@ pub(super) fn blocked(
         _ => None,
     };
     let then = match (targets, back.is_empty()) {
-        (Some(targets), acyclic) => {
-            let targets = if press.said.selected {
-                &[][..]
-            } else {
-                targets
-            };
-            let called = targets.iter().map(|&t| name(t)).collect();
+        (Some(targets), acyclic) => told(press, targets, &at).map(|told| {
+            let called = told.iter().map(|&t| name(t)).collect();
             if acyclic {
                 Then::Finish(Some(called))
             } else {
                 Then::Do(called)
             }
-        }
+        }),
         (None, false) if press.aim == Some(Action::ToggleStart) => {
             let on = back.iter().map(|&b| name(b));
-            Then::Undep(name(at), on.collect())
+            Some(Then::Undep(name(at), on.collect()))
         }
-        (None, false) => Then::Unstarted,
-        (None, true) => Then::Finish(None),
+        (None, false) => Some(Then::Unstarted),
+        (None, true) => Some(Then::Finish(None)),
     };
     let want = Blocked {
         by: by.collect(),
         cycle: !back.is_empty(),
-        then: Some(then),
+        then,
     };
     assert!(
         *said == want,
         "{at:?} is blocked by {said:?}, not {want:?}: {key}"
     );
+}
+
+/// The tasks the hint of a do over `targets`, refused as blocked at `at`,
+/// names: each, where none is archived; else `at` alone, as `passing`
+/// chooses; over a selection none, or no hint at all for a task alone.
+fn told<'a>(
+    press: &Press<'_>,
+    targets: &'a [Spot],
+    at: &'a Spot,
+) -> Option<&'a [Spot]> {
+    let finishes = |&(file, _): &Spot| file == 0;
+    match (press.said.selected, targets.iter().all(finishes)) {
+        (true, true) => Some(&[]),
+        (true, false) => None,
+        (false, true) => Some(targets),
+        (false, false) => Some(std::slice::from_ref(at)),
+    }
 }
 
 /// A refusal that a `dep:` would close a cycle names a path of tasks that

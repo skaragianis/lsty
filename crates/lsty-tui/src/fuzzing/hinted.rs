@@ -41,7 +41,7 @@ pub(super) fn hint_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
 }
 
 /// Whether the hint after a closed task's refusal is `reopen … first` of
-/// each line the key acts on when it is one of them (`Tx::call_hint` of a
+/// each line the key acts on when it is one of them (`Tx::call_step` of a
 /// command that calls each), or of it alone (`:dep`, an edit), or of
 /// none where the message is said over a selection (the list leaves its
 /// names out).

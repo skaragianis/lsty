@@ -5,7 +5,7 @@ use super::{
     env::{Actor, Env, Toggle},
     rules::blocked_error,
     tokens::is_claim_tag,
-    tx::{Tx, gone, hinted, wrong_state},
+    tx::{Tx, gone, wrong_state},
 };
 use crate::{
     errs::{
@@ -52,7 +52,7 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
         task,
         task.state(),
         tx.name(id).of(Of::Fixed(Fixed::WouldBeEmpty)),
-        tx.task_hint(Verb::Del, id, After::None),
+        tx.step(task, Verb::Del, After::None),
     )
 }
 
@@ -71,14 +71,6 @@ pub(super) fn refuse_blocked<H: Into<Msg>>(
     let said = blocked_said(snap, task, tx.name(id), &by_actor(snap, human));
     let err = blocked_error(snap, task, said, &|b| snap.ref_of(b));
     Err(err.with_hint(hint()))
-}
-
-/// What a refusal to start the blocked task `id` tells to do: on a
-/// cycle, its `undep_hint`.
-pub(super) fn start_hint(tx: &Tx, id: TaskId, human: bool) -> Msg {
-    hinted();
-    let undep = undep_hint(tx.snapshot(), id, tx.typed(id), human);
-    undep.unwrap_or(Hint::Blocked(None)).into()
 }
 
 /// For the task `id`, named `task`, on a cycle, where nothing it waits
@@ -172,21 +164,23 @@ pub(super) fn claimed(line: &Line, env: &Env<'_>) -> Line {
 }
 
 /// Refuses an agent that completes a task it has not started; `task` is
-/// not marked done.
+/// not marked done. A blocked task is refused as `start` refuses it, as
+/// starting it is the next step.
 pub(super) fn refuse_unstarted(
     tx: &Tx,
     actor: &Actor,
-    id: TaskId,
-    task: &Task,
+    (id, task): (TaskId, &Task),
 ) -> Result<()> {
     if actor.is_human() || task.claim() != Claim::None {
         return Ok(());
     }
+    let start = || tx.step(task, Verb::Start, After::None);
+    refuse_blocked(tx, (id, task), start, false)?;
     Err(wrong_state(
         tx.snapshot(),
         task,
         task.state(),
         tx.name(id).of(Of::Fixed(Fixed::NotStarted)),
-        Hint::StartFirst(tx.name(id).typed(tx.given(id))),
+        tx.step(task, Verb::Do, After::None),
     ))
 }

@@ -11,7 +11,8 @@ use super::{
     rules::edit_line,
     run::run,
     staged::Path,
-    tx::{Picked, Tx, closed, run_hint},
+    step::step_of,
+    tx::{Picked, Tx, closed},
 };
 use crate::{
     errs::{After, Code, Error, Fixed, Msg, Name, Of, Result, Source, Verb},
@@ -70,8 +71,9 @@ pub fn prepare_edit(
     let handle = target.handle();
     if task.source() == Source::Done {
         let name = snap.name(task, handle);
-        let typed = name.clone().typed(target.reference());
-        let hint = run_hint(Verb::Reopen, [typed.alone()], After::First);
+        let typed = target.naming(name.clone());
+        let want = (Verb::Reopen, After::First);
+        let hint = step_of((snap, actor), want, (typed, task), None);
         return Err(closed(snap, task, name, hint));
     }
     check_task_claim(snap, actor, task, &handle, opts)?;

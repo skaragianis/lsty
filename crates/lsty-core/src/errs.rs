@@ -13,11 +13,11 @@ mod said;
 mod words;
 
 pub use clause::{
-    Accepted, Access, Added, After, Back, Blocker, ById, Clause, Count, Did,
-    Fail, Failed, File, Filter, First, Fixed, FoundBy, Hidden, Hint, Invalid,
-    Notice, Of, Op, Operator, Pass, Phrase, Piece, Refusal, Role, Screen,
-    Section, SetIn, Shell, Shown, Skip, Status, Sys, TaskWords, Tasks, Token,
-    Tui, Usage, Verb, Waits, Way, Why, Words,
+    Accepted, Access, Added, After, Back, Blocker, ById, Call, Clause, Count,
+    Did, Fail, Failed, File, Filter, First, Fixed, FoundBy, Hidden, Hint,
+    Invalid, Notice, Of, Op, Operator, Pass, Phrase, Piece, Refusal, Role,
+    Screen, Section, SetIn, Shell, Shown, Skip, Status, Sys, TaskWords, Tasks,
+    Token, Tui, Usage, Verb, Waits, Way, Why, Words,
 };
 pub use quote::{quote, shell_word, shown};
 pub(crate) use said::{LineRef, Staged};

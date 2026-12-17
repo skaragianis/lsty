@@ -2,8 +2,9 @@
 //! each number.
 
 use lsty_core::{
-    errs::{At, Code, Error, Result, Source, Usage, Words},
-    ops::{Target, id_hint, parse_some},
+    errs::{After, At, Code, Error, Result, Source, Usage, Verb, Words},
+    list::Task,
+    ops::{Target, id_hint, parse_some, passing},
 };
 
 use crate::{
@@ -125,21 +126,32 @@ impl Call<'_> {
 
     fn check_by_id(&self, nrs: &[&mut Target], expects: usize) -> Result<()> {
         let name = self.command.name;
-        let guarded = expects == nrs.len();
         if self.ops.actor.is_human() || !self.command.writes {
-            return Ok(());
-        }
-        if guarded && by_number(name, nrs) {
             return Ok(());
         }
         if nrs.is_empty() {
             return Ok(());
         }
+        if expects == nrs.len() && by_number(name, nrs) {
+            return Ok(());
+        }
         let targets: Vec<&Target> = nrs.iter().map(|t| &**t).collect();
         let hint = self.ops.load().and_then(|snap| {
-            id_hint(&snap, &targets, self.plain_call(&targets), |t| {
-                step(name, t)
-            })
+            // A line of the todo file takes an id; one of the done file the
+            // call that passes for the command, which is the reopening's
+            // but for a restore and an id.
+            let verb = |t: &Target, task: &Task| {
+                let want = match (on_done(t), name) {
+                    (false, _) | (true, "id") => Verb::Id,
+                    (true, "restore") => Verb::Restore,
+                    (true, _) => Verb::Reopen,
+                };
+                let actor = &self.ops.actor;
+                passing(&snap, task, (want, After::None), actor)
+                    .unwrap_or(want)
+            };
+            let call = (name, self.plain_call(&targets));
+            id_hint(&snap, &targets, call, verb)
         });
         match hint {
             Err(e) if e.code() == Code::ExpectMismatch => Err(e),
@@ -150,11 +162,11 @@ impl Call<'_> {
         }
     }
 
-    /// The command and the arguments after its number, when the call
-    /// names one task by a plain line number as its first argument and
-    /// gives the command no option but `--expect`: the call a hint can
-    /// give again with an id in the number's place.
-    fn plain_call(&self, targets: &[&Target]) -> Option<(&str, &[String])> {
+    /// The arguments after its number, when the call names one task by a
+    /// plain line number as its first argument and gives the command no
+    /// option but `--expect`: the call a hint can give again with an id in
+    /// the number's place.
+    fn plain_call(&self, targets: &[&Target]) -> Option<&[String]> {
         let [target] = targets else { return None };
         let (first, rest) = self.parsed.args.split_first()?;
         let own = |o: Opt| matches!(o.scope(), Scope::Own) && o != Opt::Expect;
@@ -162,17 +174,7 @@ impl Call<'_> {
             && self.tasks.is_none()
             && !self.parsed.opts.given().any(own)
             && !rest.iter().any(|w| w.starts_with('-'));
-        plain.then_some((self.command.name, rest))
-    }
-}
-
-/// The command that takes an agent's `command` on `target` a step on,
-/// given its number and guard.
-fn step(command: &'static str, target: &Target) -> &'static str {
-    match (on_done(target), BY_NR_WITH_EXPECT.contains(&command)) {
-        (false, _) => "id",
-        (true, true) => command,
-        (true, false) => "reopen",
+        plain.then_some(rest)
     }
 }
 

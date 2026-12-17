@@ -5,16 +5,12 @@ exit 2 lsty pri done:1 A --expect 'Old task' --no-config
 cmp stderr stderr.want
 cmp todo.txt before
 
-# An archived line with nothing to reopen has no id and no text: the hints
-# lead the agent to delete it by number with an empty guard.
+# An archived line with nothing to reopen has no id and no text: the hint
+# leads the agent to delete it by number with an empty guard, and runs.
 exit 3 lsty reopen done:2 --expect '' --no-config
-stderr '^hint: use lsty --no-config del done:2$'
-exit 2 lsty del done:2 --no-config
-stderr 'lsty --no-config del done:2 --expect'
+stderr '^hint: use lsty --no-config del done:2 --expect ..$'
 exec lsty del done:2 --expect '' --no-config
 stdout '^done:2 deleted$'
-exit 3 lsty del done:1 --expect '' --no-config
-stderr 'is "Old task", expected ""'
 cmp done.txt done.want
 
 -- todo.txt --

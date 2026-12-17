@@ -53,7 +53,7 @@ fn need_archived(tx: &mut Tx, target: &Target) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
     let said = tx.name(id).of(Of::Fixed(Fixed::NotArchived));
     let hint = if task.state() == State::Done {
-        tx.task_hint(Verb::Reopen, id, After::None).into()
+        tx.step(task, Verb::Reopen, After::None).into()
     } else {
         Msg::default()
     };

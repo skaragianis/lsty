@@ -66,9 +66,16 @@ fn renumbered_after_an_insert() {
     }
 }
 
+/// Says a task is unchanged, named by the list read as `typed`.
+fn say_as_read(tx: &mut Tx, at: TaskId, typed: &str) {
+    let task = tx.task(at).expect("a task");
+    let name = tx.snapshot().name(task, typed.to_owned());
+    tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
+}
+
 #[test]
 fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
-    let dir = folder("a id:k1\nb\nc\n", Some("x d\n"));
+    let dir = folder("a id:k1\nb\nc\nd id:k2\n", Some("x d\n"));
     let out = run(&dir.env(), "do", true, |tx| {
         let (a, b, c) = (
             id(tx, Source::Todo, 1),
@@ -91,6 +98,11 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         tx.send_to(Source::Done, b, *b"x 2026-09-29 b")?;
         tx.say(kept.of(Of::Fixed(Fixed::Unchanged)));
         tx.say(gone.of(Of::Fixed(Fixed::IsArchived)));
+        // As read: by no id the write gives, by its line when it takes one.
+        let last = id(tx, Source::Todo, 4);
+        say_as_read(tx, c, "3");
+        say_as_read(tx, last, "id:k2");
+        tx.set(last, "d id:k3", Path::Action);
         let err = tx.target(&Target::at(Source::Done, 1)).unwrap_err();
         let n = err.said().first_name();
         let (Some(n), Some("use lsty reopen done:1 first")) =
@@ -119,10 +131,9 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
     assert_eq!(place(0), (w(4), Some("q9".to_owned())));
     assert_eq!(place(1), (w(2), Some("k1".to_owned())));
     assert_eq!(place(2), (Some(errs::Place::Read(nr(2))), None));
-    assert_eq!(
-        out.messages(),
-        said(&["3 is id:q9", "1 unchanged", "2 is archived"])
-    );
+    assert_eq!((place(3), place(4)), ((w(4), None), (w(5), None)));
+    let want = "3 is id:q9|1 unchanged|2 is archived|3 unchanged|5 unchanged";
+    assert_eq!(out.messages(), said(&want.split('|').collect::<Vec<_>>()));
 }
 
 /// The outcome keeps the lines as read and as left.
