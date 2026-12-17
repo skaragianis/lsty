@@ -174,8 +174,8 @@ pub(crate) struct Model {
     pub(crate) catalog: Vec<filters::Entry>,
     /// The search that was kept.
     pub(crate) search: Filter,
-    /// The `list_rows` the config gave, which `0` goes back to.
-    pub(crate) configured_rows: u64,
+    /// The `list_lines` the config gave, which `0` goes back to.
+    pub(crate) configured_lines: u64,
     /// The filter texts before each change to `search`, oldest first, for
     /// `undo_filter` to bring back one at a time.
     pub(crate) filter_undo: Vec<Filter>,
@@ -248,7 +248,7 @@ impl Model {
             panels: Self::new_panels(),
             catalog,
             search: Filter::default(),
-            configured_rows: deps.config.list_rows,
+            configured_lines: deps.config.list_lines,
             filter_undo: Vec::new(),
             line: None,
             output: None,
@@ -642,9 +642,9 @@ impl Model {
             }
             Action::ToggleSidebar => self.toggle_sidebar(),
             Action::ToggleDetail => self.toggle_detail(),
-            Action::MoreRows => self.more_rows(),
-            Action::FewerRows => self.fewer_rows(),
-            Action::DefaultRows => self.default_rows(),
+            Action::MoreLines => self.more_lines(),
+            Action::FewerLines => self.fewer_lines(),
+            Action::DefaultLines => self.default_lines(),
             Action::Fold => self.fold(),
             Action::Unfold => self.unfold(),
             Action::ToggleEntry => self.act_on_entry(),

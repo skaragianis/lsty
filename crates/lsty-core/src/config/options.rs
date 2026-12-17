@@ -41,7 +41,7 @@ fn setter(name: &str) -> Option<Setter> {
             |c, v| number(v, 0).map(|n| c.sidebar_min_width = n)
         }
         "show_detail" => |c, v| flag(v).map(|b| c.show_detail = b),
-        "list_rows" => |c, v| number(v, 1).map(|n| c.list_rows = n),
+        "list_lines" => |c, v| number(v, 1).map(|n| c.list_lines = n),
         "show_ids" => |c, v| flag(v).map(|b| c.show_ids = b),
         "detail_min_width" => {
             |c, v| number(v, 0).map(|n| c.detail_min_width = n)
@@ -95,9 +95,27 @@ pub fn set(
     }
 }
 
+/// Each option that has a new name, by its old name: the new name and
+/// whether the old name still counts. `wrap` was a flag, which says
+/// nothing of a number of lines.
+const OLD_NAMES: &[(&str, &str, bool)] = &[
+    ("wrap", "list_lines", false),
+    ("list_rows", "list_lines", true),
+];
+
+/// What the option `old` is called now and whether `old` still counts, when
+/// it was renamed.
+pub(super) fn renamed(old: &str) -> Option<(&'static str, bool)> {
+    let found = OLD_NAMES.iter().find(|(name, ..)| *name == old);
+    found.map(|&(_, new, counts)| (new, counts))
+}
+
 /// Reads the option `name` into `cfg`: the problems, each naming the
 /// option, or that it is unknown.
 pub(super) fn named(cfg: &mut Config, name: &str, value: &Value) -> Problems {
+    if let Some((new, _)) = renamed(name) {
+        return vec![Invalid::Renamed(name.into(), new).into()];
+    }
     let Some(problems) = apply(cfg, name, value) else {
         return vec![Invalid::UnknownSetting(name.into()).into()];
     };

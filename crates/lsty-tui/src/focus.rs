@@ -326,41 +326,41 @@ impl Model {
             || self.windows.only.is_some()
     }
 
-    /// The rows a task may take in the list: `set`, or fewer when the
+    /// The screen lines a task may take in the list: `set`, or fewer when the
     /// list shows fewer.
-    fn rows_up_to(&self, set: u64) -> usize {
+    fn lines_up_to(&self, set: u64) -> usize {
         let set = usize::try_from(set).unwrap_or(usize::MAX);
         set.min(self.pane_rows().max(1))
     }
 
-    /// The rows a task may take in the list.
-    pub(crate) fn list_rows(&self) -> usize {
-        self.rows_up_to(self.deps.config.list_rows)
+    /// The screen lines a task may take in the list.
+    pub(crate) fn list_lines(&self) -> usize {
+        self.lines_up_to(self.deps.config.list_lines)
     }
 
-    /// The rows the longest task takes: `list_rows`, or fewer when no
+    /// The screen lines the longest task takes: `list_lines`, or fewer when no
     /// task needs that many.
-    pub(crate) fn rows_shown(&self) -> usize {
-        self.list_rows().min(self.spread().most())
+    pub(crate) fn lines_shown(&self) -> usize {
+        self.list_lines().min(self.spread().most())
     }
 
-    /// Whether a task needs a row more than `list_rows` and the list has
-    /// room for it.
-    pub(crate) fn can_add_row(&self) -> bool {
-        self.list_rows() < self.spread().most().min(self.pane_rows())
+    /// Whether a task needs a screen line more than `list_lines` and the
+    /// list has room for it.
+    pub(crate) fn can_add_line(&self) -> bool {
+        self.list_lines() < self.spread().most().min(self.pane_rows())
     }
 
-    /// Whether `0` changes the rows a task may take: it does when they
-    /// are not the `list_rows` of the config, even where the list is too
+    /// Whether `0` changes the screen lines a task may take: it does when they
+    /// are not the `list_lines` of the config, even where the list is too
     /// short to show it.
-    pub(crate) fn can_default_rows(&self) -> bool {
-        self.deps.config.list_rows != self.configured_rows
+    pub(crate) fn can_default_lines(&self) -> bool {
+        self.deps.config.list_lines != self.configured_lines
     }
 
-    /// A task may take `rows` rows. The cursor row stays on its line of
-    /// the list when the list had it in view, the task at the top cut if
-    /// need be, until the next scroll.
-    fn set_list_rows(&mut self, rows: u64) {
+    /// A task may take `lines` screen lines. The cursor row stays on its
+    /// line of the list when the list had it in view, the task at the top
+    /// cut if need be, until the next scroll.
+    fn set_list_lines(&mut self, lines: u64) {
         let seen = self.edit.is_none()
             && !self.rows.is_empty()
             && !self.cursor_hidden();
@@ -369,7 +369,7 @@ impl Model {
                 (self.top..self.cursor).map(|i| size.height(i)).sum();
             above.saturating_sub(size.cut.1)
         });
-        self.deps.config.list_rows = rows;
+        self.deps.config.list_lines = lines;
         if seen {
             let at = self.cursor;
             let (top, skip) = self.sized(|size| size.anchored(at, line));
@@ -380,25 +380,26 @@ impl Model {
         }
     }
 
-    /// `more_rows`: a task may take one more row, while one needs it.
-    pub(crate) fn more_rows(&mut self) {
-        if self.can_add_row() {
-            self.set_list_rows(self.deps.config.list_rows + 1);
+    /// `more_lines`: a task may take one more screen line, while one needs it.
+    pub(crate) fn more_lines(&mut self) {
+        if self.can_add_line() {
+            self.set_list_lines(self.deps.config.list_lines + 1);
         }
     }
 
-    /// `0`: a task may take the rows of the config again.
-    pub(crate) fn default_rows(&mut self) {
-        if self.can_default_rows() {
-            self.set_list_rows(self.configured_rows);
+    /// `0`: a task may take the screen lines of the config again.
+    pub(crate) fn default_lines(&mut self) {
+        if self.can_default_lines() {
+            self.set_list_lines(self.configured_lines);
         }
     }
 
-    /// `fewer_rows`: a task may take one row fewer than the longest takes.
-    pub(crate) fn fewer_rows(&mut self) {
-        let shown = self.rows_shown();
+    /// `fewer_lines`: a task may take one screen line fewer than the longest
+    /// takes.
+    pub(crate) fn fewer_lines(&mut self) {
+        let shown = self.lines_shown();
         if shown > 1 {
-            self.set_list_rows(shown as u64 - 1);
+            self.set_list_lines(shown as u64 - 1);
         }
     }
 

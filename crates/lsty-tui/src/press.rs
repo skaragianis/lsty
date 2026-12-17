@@ -577,9 +577,9 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         Action::Unfold => return quiet(
             m.focused_panel().and_then(Panel::to_unfold).is_some(),
         ),
-        Action::MoreRows => return quiet(m.can_add_row()),
-        Action::FewerRows => return quiet(m.rows_shown() > 1),
-        Action::DefaultRows => return quiet(m.can_default_rows()),
+        Action::MoreLines => return quiet(m.can_add_line()),
+        Action::FewerLines => return quiet(m.lines_shown() > 1),
+        Action::DefaultLines => return quiet(m.can_default_lines()),
         Action::ClearFilters => return clear_filters(m),
         Action::FocusLeft
         | Action::FocusDown

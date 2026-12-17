@@ -340,13 +340,17 @@ fn warnings_are_shown_one_per_key_press() {
     let dir = workdir(SAMPLE);
     let d = deps(dir.path(), Config::default());
     let mut s = start(dir.path());
-    s.warnings = [Invalid::Wrap, Invalid::HomeOnly]
-        .map(Warning::config)
-        .to_vec();
+    s.warnings = [
+        Invalid::Renamed("wrap".into(), "list_lines"),
+        Invalid::HomeOnly,
+    ]
+    .map(Warning::config)
+    .to_vec();
     let mut model = started_from(s, d);
     let status = |m: &Model| screen(m, 80, 24).pop().unwrap_or_default();
     assert!(
-        status(&model).contains("config.toml: wrap is now list_rows (1 of 2)")
+        status(&model)
+            .contains("config.toml: wrap is now list_lines (1 of 2)")
     );
     press(&mut model, "j");
     assert!(status(&model).contains(
@@ -447,7 +451,10 @@ fn a_warning_shown_at_launch_is_cleared_after_two_seconds() {
     let dir = workdir(SAMPLE);
     let d = deps(dir.path(), Config::default());
     let mut s = start(dir.path());
-    s.warnings = vec![Warning::config(Invalid::Wrap)];
+    s.warnings = vec![Warning::config(Invalid::Renamed(
+        "wrap".into(),
+        "list_lines",
+    ))];
     let mut model =
         Model::new(s, d).unwrap_or_else(|e| panic!("{}", e.message()));
     let Some(timer) = expiry(&model.init()) else {
@@ -456,7 +463,7 @@ fn a_warning_shown_at_launch_is_cleared_after_two_seconds() {
     assert_eq!(expiry(&model.update(Msg::Resize(80, 24))), None);
     assert_eq!(
         model.message.text(),
-        Some("config.toml: wrap is now list_rows")
+        Some("config.toml: wrap is now list_lines")
     );
     model.update(timer);
     assert_eq!(model.message.text(), None);

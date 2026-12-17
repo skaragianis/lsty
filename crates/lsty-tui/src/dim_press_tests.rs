@@ -422,7 +422,7 @@ fn the_panels() -> Vec<Place> {
 
 /// Actions that have no default key, by mode.
 const UNBOUND: &str = "[normal]\nstop = [\"<F9>\"]\n\
-    more_rows = [\"<F7>\"]\nfewer_rows = [\"<F8>\"]\n[detail]\n\
+    more_lines = [\"<F7>\"]\nfewer_lines = [\"<F8>\"]\n[detail]\n\
     cycle_sort = [\"<F10>\"]\n\
     enter_visual = [\"<F11>\"]\nfocus_right = [\"<F12>\"]\n";
 

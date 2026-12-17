@@ -1,0 +1,8 @@
+[normal]
+more_lines = ["+"]
+more_rows = ["x"]
+[visual]
+more_rows = ["y"]
+[insert]
+more_lines = ["x"]
+more_rows = ["y"]
