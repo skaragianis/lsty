@@ -486,7 +486,7 @@ fn echo_held(
             kept(&|l| in_state(*why, l, done_file, due), true)
         }
         Echo::Tag { tag, has, already } => {
-            kept(&|l| tag.on(l) == *has, *already)
+            tag.held(*has, *already, [line, was])
         }
         Echo::First(firsts) => firsts.iter().all(|f| {
             let mut keyed = line.tokens().filter(|t| t.is_tag(&f.tag.key));
