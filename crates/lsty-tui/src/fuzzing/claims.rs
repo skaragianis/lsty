@@ -1180,7 +1180,7 @@ pub(super) const fn said_held(said: Said, moved: bool, outside: bool) -> bool {
 }
 
 /// A clause that names a task no row shows, by its line as it stands now
-/// (`line N`) or by the id that finds that line (`line_named`), says of it
+/// (`line N`) or by the id that finds its line before the key, says of it
 /// what [`said_held`] reads. Not by its id: the id a clause that says it
 /// left its task as it was speaks of (a twin's), which its own check reads.
 pub(super) fn said_of_lines(
@@ -1192,8 +1192,10 @@ pub(super) fn said_of_lines(
     for c in &body.clauses {
         let said = c.kind.said();
         let id = |n: &Name| matches!(n, Name::Id(_)) && said != Said::Already;
+        // a task named by its id was on a line before the key (one it took
+        // out too); one the key brought back is a row
         let at = match &c.name {
-            Some(n) if id(n) => line_named(n, now, after, press.name),
+            Some(n) if id(n) => line_named(n, now, before, press.name),
             Some(n) => match n.line() {
                 Some(at) => at,
                 None => continue,
