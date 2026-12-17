@@ -49,8 +49,10 @@ type Shown = (Lines, Lines, Option<Command>);
 /// alone, its twin hidden; a `:do id:b` with line 2 its only row; `x` over
 /// the twins of `e`, which passes over the done one; `x` on line 11, done
 /// and copied in done.txt, which it passes over; with the command each key
-/// runs, none for a `:` command.
-const SHOWN: [Shown; 13] = [
+/// runs, none for a `:` command; then line 0 alone pressed and hidden,
+/// beside a row that is not a twin, then beside a twin; then line 3 alone
+/// pressed, beside the row of line 0, its first twin.
+const SHOWN: [Shown; 17] = [
     (&[(0, 0)], &[(0, 0), (0, 2), (0, 3)], None),
     (&[(0, 0)], &[(0, 0)], None),
     (&[], &[(0, 0), (0, 2), (0, 3)], None),
@@ -64,6 +66,10 @@ const SHOWN: [Shown; 13] = [
     (&[], &[(0, 2)], None),
     (&[(0, 4), (0, 5)], &[(0, 4), (0, 5)], Some(Command::Do)),
     (&[(0, 11)], &[(0, 11), (0, 12), (1, 0)], Some(Command::Do)),
+    (&[(0, 0)], &[(0, 1)], None),
+    (&[(0, 0)], &[(0, 2)], None),
+    (&[(0, 21)], &[(0, 22)], None),
+    (&[(0, 3)], &[(0, 0)], None),
 ];
 
 /// Every switch off.
@@ -106,10 +112,11 @@ enum After {
     NewDone(u32),
     Gc,
     Switch(Hidden),
+    Acted(Option<Hidden>),
     Of(Source),
 }
 
-use After::{Bare, Gc, NewDone, NewId, Of, Switch};
+use After::{Acted, Bare, Gc, NewDone, NewId, Of, Switch};
 use At::{D, L, R};
 
 /// A refusal: its id, its count of lines, the other lines it names, and
@@ -131,8 +138,9 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
             let line = Place::Done(Nr::new(n).unwrap());
             Some(C::Screen(Screen::NewId(line)))
         }
-        Gc => Some(C::Screen(Screen::Hidden(None))),
-        Switch(what) => Some(C::Screen(Screen::Hidden(Some(what)))),
+        Gc => Some(C::Screen(Screen::Hidden(None, false))),
+        Switch(what) => Some(C::Screen(Screen::Hidden(Some(what), false))),
+        Acted(what) => Some(C::Screen(Screen::Hidden(what, true))),
         Of(source) => {
             let file = typed::file(source);
             return typed::read([C::IdOnLinesOf(id.into(), lines, file)]);
@@ -142,7 +150,7 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
 }
 
 #[rustfmt::skip]
-const CASES: [Case; 64] = [
+const CASES: [Case; 74] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
     (0, OFF, "b", 3, &[R(2), R(3)], NewId(2), false),
@@ -194,10 +202,23 @@ const CASES: [Case; 64] = [
     (3, OFF, "h", 2, &[], Gc, true),
     (3, OFF, "h", 2, &[], Switch(Hidden::Blocked), false),
     // the other lines named, none a row, and what shows the first
-    (1, OFF, "b", 3, &[L(3), L(4)], Gc, true),
-    (1, OFF, "b", 3, &[L(3), L(4)], Switch(Hidden::Done), false),
-    (1, OFF, "b", 3, &[L(3)], Gc, false),
-    (9, OFF, "j", 2, &[L(22)], Switch(Hidden::Later), true),
+    (13, OFF, "b", 3, &[L(3), L(4)], Gc, true),
+    (13, OFF, "b", 3, &[L(3), L(4)], Switch(Hidden::Done), false),
+    (13, OFF, "b", 3, &[L(3)], Gc, false),
+    // the line acted on is no row, another twin is: it is the one hidden
+    (14, OFF, "b", 3, &[R(1), L(4)], Acted(None), true),
+    (14, OFF, "b", 3, &[R(1), L(4)], Gc, false),
+    // it is the line pressed, not the first twin, that is hidden
+    (16, OFF, "b", 3, &[R(1), L(3)], Acted(None), true),
+    (16, OFF, "b", 3, &[R(1), L(3)], Gc, false),
+    (10, OFF, "b", 3, &[], Acted(None), true),
+    (10, OFF, "b", 3, &[], Gc, false),
+    // and when the line acted on is a row, nothing is none shown
+    (1, OFF, "b", 3, &[L(3), L(4)], Gc, false),
+    (9, OFF, "j", 2, &[L(22)], Switch(Hidden::Later), false),
+    (15, OFF, "j", 2, &[R(1)], Acted(Some(Hidden::Later)), true),
+    (15, OFF, "j", 2, &[R(1)], Acted(Some(Hidden::Blocked)), false),
+    (15, OFF, "j", 2, &[R(1)], Switch(Hidden::Later), false),
     (9, OFF, "j", 2, &[L(22)], Gc, false),
     (3, OFF, "m", 2, &[], Bare, true),
     (3, OFF, "m", 3, &[], Bare, false),

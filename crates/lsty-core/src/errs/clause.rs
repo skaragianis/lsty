@@ -847,9 +847,10 @@ pub enum Screen {
     Opened(String),
     /// A setting was set, and saved to the path when it was.
     Set(String, Option<String>),
-    /// The twins of the task are not shown; the switch that shows them,
-    /// or none for `gc`.
-    Hidden(Option<Hidden>),
+    /// The twins of the task are not shown, or, when `true`, only another
+    /// twin is: the line acted on is not; the switch that shows it, or none
+    /// for `gc`.
+    Hidden(Option<Hidden>, bool),
     /// The key that gives the twin, so named, a new id.
     NewId(Shown),
     /// The key that gives the task, so named, a new id: its own finds

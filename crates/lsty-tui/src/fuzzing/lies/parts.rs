@@ -71,6 +71,7 @@ pub(super) enum Leaf<'a> {
     Added(&'a mut Added),
     Did(&'a mut Did),
     Hidden(&'a mut Option<Hidden>),
+    Others(&'a mut bool),
     /// `SomeDone` or `SomeArchived`.
     Notice(&'a mut Notice),
     Verb(&'a mut Verb),
@@ -332,7 +333,10 @@ fn on_screen(screen: &mut Screen) -> Result<Vec<Part<'_>>, Unchecked> {
         | Screen::IdFindsNone(at)
         | Screen::NewId(at)
         | Screen::RenewId(at) => vec![Part::Shown(at)],
-        Screen::Hidden(switch) => vec![Part::Sibling(Leaf::Hidden(switch))],
+        Screen::Hidden(switch, other) => vec![
+            Part::Sibling(Leaf::Hidden(switch)),
+            Part::Sibling(Leaf::Others(other)),
+        ],
         Screen::Notice(some @ (Notice::SomeDone | Notice::SomeArchived)) => {
             vec![Part::Sibling(Leaf::Notice(some))]
         }

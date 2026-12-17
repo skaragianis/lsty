@@ -267,11 +267,13 @@ pub(super) enum Left {
     /// and the step; or ` of todo.txt` (the file 0, or 1 for done.txt),
     /// which only tells.
     Bare(Option<usize>),
-    /// `, none shown`: the switch that shows them, or none for `gc`.
-    Hidden(Option<Hidden>),
-    /// `, also on line 2, none shown`: the lines no row shows, and the
-    /// switch that shows them, or none for `gc`.
-    Unshown(Vec<Name>, Option<Hidden>),
+    /// `, none shown`: the switch that shows them, or none for `gc`; or,
+    /// when `true`, `, the line it acted on is not shown`.
+    Hidden(Option<Hidden>, bool),
+    /// `, also on line 2, none shown`: the other lines, and the switch that
+    /// shows them, or none for `gc`; `true` for the line acted on not shown
+    /// beside a row.
+    Unshown(Vec<Name>, Option<Hidden>, bool),
 }
 
 impl Twins {
@@ -311,11 +313,11 @@ impl Twins {
                 self.step = Some(Name::shown(at));
                 left
             }
-            (Screen::Hidden(switch), Left::Bare(None), None) => {
-                Left::Hidden(*switch)
+            (Screen::Hidden(switch, other), Left::Bare(None), None) => {
+                Left::Hidden(*switch, *other)
             }
-            (Screen::Hidden(switch), Left::Named(names), None) => {
-                Left::Unshown(names, *switch)
+            (Screen::Hidden(switch, other), Left::Named(names), None) => {
+                Left::Unshown(names, *switch, *other)
             }
             (_, left, _) => {
                 panic!(
@@ -1214,7 +1216,7 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
         Screen::Archived(at) => Kind::Closed(at.clone(), Shut::Archived),
         Screen::NoId(at) => Kind::Closed(at.clone(), Shut::NoId),
         Screen::IdFindsNone(at) => Kind::Closed(at.clone(), Shut::IdFindsNone),
-        Screen::NewId(_) | Screen::Hidden(_) => {
+        Screen::NewId(_) | Screen::Hidden(..) => {
             let Some(Kind::Twins(twins)) = last(out) else {
                 panic!("{screen:?} after {:?}", out.last());
             };
