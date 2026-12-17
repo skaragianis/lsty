@@ -2,7 +2,7 @@
 
 use lsty_core::todotxt::Line;
 
-use super::{Files, Name, Rows, Spot, found_by};
+use super::{Files, Name, Of, Press, Rows, Side, Spot, found_by, twins};
 
 /// The line a name in a message stands for: the line of the row it is the
 /// place of in `rows`, or the one a task no row shows is named by (`line N`,
@@ -74,4 +74,58 @@ pub(super) fn line_at(
 /// marked `x`, or any line of done.txt.
 pub(super) fn done_of(files: &Files, at: Spot) -> Option<bool> {
     line_at(files, at).map(|l| at.0 == 1 || Line::parse(l).is_done())
+}
+
+impl Side {
+    /// The tasks a message says deleted, each a row (a delete names no
+    /// other) whose line before the key (on disk, where the list read it,
+    /// followed as another writer moved it) is no line after it, or one left
+    /// empty in its place (`preserve`); for a line the list cannot follow,
+    /// whose file holds one copy fewer of it, and one task fewer.
+    pub(super) fn deleted(
+        &self,
+        press: &Press<'_>,
+        files: [&Files; 2],
+    ) -> Vec<Name> {
+        let deleted: Vec<_> = press.said.named(Of::Deleted).cloned().collect();
+        let kept = deleted.iter().find(|n| !self.gone(press, files, n));
+        assert!(
+            kept.is_none(),
+            "{kept:?} said deleted, kept: {}",
+            press.name
+        );
+        deleted
+    }
+
+    /// Whether the line of the task `n` before the key is gone after it, as
+    /// [`Self::deleted`] reads it.
+    fn gone(
+        &self,
+        press: &Press<'_>,
+        [before, wrote]: [&Files; 2],
+        n: &Name,
+    ) -> bool {
+        let (_, at) = self.stood(press, before, n);
+        let on = self.follow(at);
+        if on.is_empty() {
+            // changed, gone or twinned behind the list: one copy fewer, and
+            // one task fewer
+            let line = line_at(press.listed, at);
+            let copies = |f: &Files| {
+                let file = &f[at.0];
+                [
+                    twins(file, |l| Some(l) == line),
+                    twins(file, |l| !l.is_empty()),
+                ]
+            };
+            let [now, was] = [copies(wrote), copies(before)];
+            return now[0] < was[0] && now[1] < was[1];
+        }
+        let none = |&(f, l): &Spot| match press.moved[f].get(l) {
+            Some(Some(to)) => line_at(wrote, (f, *to)) == Some(b""),
+            Some(None) => true,
+            None => false,
+        };
+        on.iter().all(none)
+    }
 }
