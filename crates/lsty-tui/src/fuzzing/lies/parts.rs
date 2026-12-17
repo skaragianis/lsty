@@ -265,7 +265,8 @@ fn of_tasks(tasks: &mut Tasks) -> Result<Vec<Part<'_>>, Unchecked> {
 /// The parts of the hint `hint`.
 fn hinted(hint: &mut Hint) -> Result<Vec<Part<'_>>, Unchecked> {
     Ok(match hint {
-        Hint::Run(verb, names, after) => {
+        Hint::Run(call) => {
+            let (verb, names, after) = call.parts_mut();
             let verb = Part::Sibling(Leaf::Verb(verb));
             named(names, [verb, run_after(after)])
         }
@@ -274,7 +275,7 @@ fn hinted(hint: &mut Hint) -> Result<Vec<Part<'_>>, Unchecked> {
             Some(or) => hinted(or)?,
             None => Vec::new(),
         },
-        Hint::StartFirst(name) => vec![Part::Name(Slot::One(name))],
+        Hint::StartFirst(call) => named(call.parts_mut().1, []),
         Hint::NewId(at, expect) | Hint::RenewId(at, expect) => vec![
             Part::Name(Slot::One(at)),
             Part::Text(Lie::HintExpect, expect),
@@ -303,8 +304,8 @@ fn run_after(after: &mut After) -> Part<'_> {
 /// The parts of a hint that names tasks by id, `by`.
 fn by_id(by: &mut ById) -> Vec<Part<'_>> {
     match by {
-        ById::Use(command, handle, text) => vec![
-            Part::Text(Lie::ByIdText, command),
+        ById::Use(verb, handle, text) => vec![
+            Part::Sibling(Leaf::Verb(verb)),
             Part::Text(Lie::ByIdText, handle),
             Part::Text(Lie::ByIdText, text),
         ],

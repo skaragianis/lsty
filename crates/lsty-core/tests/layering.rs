@@ -31,6 +31,27 @@ fn modules_use_only_modules_above() -> io::Result<()> {
     Ok(())
 }
 
+/// Code only one file of the crate may hold: the needle, and that file.
+/// A hint's call is built only where `passing` chose it, by any name of
+/// its type.
+const KEPT: &[(&str, &str)] = &[("::chosen(", "src/ops/step.rs")];
+
+#[test]
+fn kept_code_stays_in_its_file() -> io::Result<()> {
+    let root = lsty_scripttest::workspace_root().join("crates/lsty-core");
+    let mut problems = Vec::new();
+    for file in module_files(&root, "src")? {
+        let text = fs::read_to_string(&file)?;
+        for (needle, home) in KEPT {
+            if text.contains(needle) && !file.ends_with(home) {
+                problems.push(format!("{}: {needle}", file.display()));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    Ok(())
+}
+
 /// Why `modules[rank]` may not use `used`, if it may not.
 fn edge_problem(
     file: &Path,

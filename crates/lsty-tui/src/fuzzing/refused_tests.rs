@@ -1,7 +1,7 @@
 //! The checks of the `hints` property: what a refused key says of the
 //! task it names, and that it writes nothing.
 
-use lsty_core::errs::{After, Verb};
+use lsty_core::errs::{After, Call, Verb};
 
 use super::*;
 use crate::fuzzing::{PromptKind, START, wrote_each};
@@ -51,7 +51,7 @@ pub(super) fn writes_nothing() {
         vec![fixed(n, Fixed::StampByText), words]
     };
     let emptied = |n| {
-        let del = Hint::Run(Verb::Del, vec![row(n)], After::None);
+        let del = Hint::Run(Call::test(Verb::Del, vec![row(n)], After::None));
         vec![fixed(n, Fixed::WouldBeEmpty), C::Tail(del)]
     };
     // a stamp is changed by text only, and a word becomes one only right

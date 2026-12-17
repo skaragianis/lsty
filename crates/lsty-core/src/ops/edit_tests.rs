@@ -247,13 +247,16 @@ fn an_edit_under_a_held_claim_needs_takeover_too() {
 fn an_archived_task_cannot_be_edited() {
     let dir = folder("Open\n", Some("x 2026-09-01 Old id:o\n"));
     let target = parse_one("edit", "id:o").unwrap();
-    let err = plan_for(&dir, &Actor::Human, &target, ClaimOpts::default())
-        .unwrap_err();
-    assert_eq!(err.code(), Code::WrongState);
-    assert_eq!(
-        err.hint(&Lsty::CLI).as_deref(),
-        Some("use lsty reopen id:o first")
-    );
+    // an id takes no guard, an agent's either
+    for actor in [Actor::Human, Actor::named("agent1").unwrap()] {
+        let err =
+            plan_for(&dir, &actor, &target, ClaimOpts::default()).unwrap_err();
+        assert_eq!(err.code(), Code::WrongState);
+        assert_eq!(
+            err.hint(&Lsty::CLI).as_deref(),
+            Some("use lsty reopen id:o first")
+        );
+    }
 }
 
 #[test]

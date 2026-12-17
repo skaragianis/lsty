@@ -33,6 +33,9 @@ pub(crate) enum Role {
     /// The only task the command is for, which a selection would widen:
     /// the hint is left out there.
     Alone,
+    /// The task a command other than the refused one is for: named even
+    /// where tasks are selected, which that command is not for.
+    Own,
 }
 
 /// A task a message names.
@@ -58,6 +61,8 @@ pub struct Name {
     /// the task went.
     pub from: Option<(Source, Place)>,
     pub(crate) role: Role,
+    /// Whether the caller named it by an id, which no guard follows.
+    pub(crate) by_id: bool,
     /// How the list on screen names it, once it has.
     pub shown: Option<Shown>,
 }
@@ -121,6 +126,7 @@ impl Name {
             row: Staged::None,
             from: None,
             role: Role::Plain,
+            by_id: false,
             shown: None,
         }
     }
@@ -142,8 +148,9 @@ impl Name {
     }
 
     /// What a message says for this name, `name` writing a task: a target
-    /// of a call is left out where a task is `selected`, and a task a
-    /// command is for alone leaves the whole message out (`None`).
+    /// of a call is left out where a task is `selected`, a task a command
+    /// is for alone leaves the whole message out (`None`), and the task of
+    /// another command than the refused one is named.
     fn said(
         &self,
         name: &impl Fn(&Self) -> String,
@@ -152,7 +159,8 @@ impl Name {
         if self.role == Role::Plain {
             return Some(name(self));
         }
-        let text = if selected { String::new() } else { name(self) };
+        let out = self.left_out(selected);
+        let text = if out { String::new() } else { name(self) };
         match (self.role, text.is_empty()) {
             (Role::Alone, true) => None,
             (_, true) => Some(text),
@@ -161,9 +169,11 @@ impl Name {
     }
 
     /// Whether a message leaves the name out where tasks are `selected`:
-    /// a target of a call is one of them already.
+    /// a target of a call is one of them already, and the task a command
+    /// is for alone would widen to them; the task of another command than
+    /// the refused one is not.
     pub fn left_out(&self, selected: bool) -> bool {
-        selected && self.role != Role::Plain
+        selected && !matches!(self.role, Role::Plain | Role::Own)
     }
 
     /// This name as a target of the call a hint repeats.
@@ -177,6 +187,13 @@ impl Name {
     #[must_use]
     pub(crate) fn alone(mut self) -> Self {
         self.role = Role::Alone;
+        self
+    }
+
+    /// This name as the task of a command other than the refused one.
+    #[must_use]
+    pub(crate) fn own(mut self) -> Self {
+        self.role = Role::Own;
         self
     }
 
@@ -610,9 +627,10 @@ impl Of {
 impl Hint {
     fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
         match self {
-            Self::Run(_, names, _) | Self::NowOn(_, names) => {
-                names.iter_mut().for_each(each);
+            Self::Run(call) | Self::StartFirst(call) => {
+                call.names_mut().iter_mut().for_each(each);
             }
+            Self::NowOn(_, names) => names.iter_mut().for_each(each),
             Self::Undep(task, on) => {
                 each(task);
                 on.iter_mut().for_each(each);
@@ -622,9 +640,7 @@ impl Hint {
                     or.each_name(each);
                 }
             }
-            Self::StartFirst(name)
-            | Self::NewId(name, _)
-            | Self::RenewId(name, _) => each(name),
+            Self::NewId(name, _) | Self::RenewId(name, _) => each(name),
             Self::ById(_)
             | Self::PriorityFirst(_)
             | Self::Usage(_)

@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     errs::{
-        Accepted, At, Clause, Code, Error, Field, Invalid, Nr, Result, Source,
-        Usage, Words, help_hint,
+        Accepted, At, Clause, Code, Error, Field, Invalid, Name, Nr, Result,
+        Source, Usage, Words, help_hint,
     },
     list::{self, Snapshot, Task},
     todotxt::Id,
@@ -210,6 +210,15 @@ impl Target {
         match text.strip_prefix("id:") {
             Some(id) => id.to_owned(),
             None => text,
+        }
+    }
+
+    /// `name` as this reference calls it.
+    pub(super) fn naming(&self, name: Name) -> Name {
+        let by_id = self.id().is_some();
+        Name {
+            by_id,
+            ..name.typed(self.reference())
         }
     }
 

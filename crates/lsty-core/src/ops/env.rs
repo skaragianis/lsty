@@ -1,6 +1,6 @@
 //! What an operation needs from its caller.
 
-use std::{cell::Cell, time::Duration};
+use std::{cell::Cell, sync::Arc, time::Duration};
 
 use super::{
     ids::{IdSource, OsIds},
@@ -39,7 +39,7 @@ impl Actor {
             return Err(Error::new(Code::InvalidValue, Refusal::AgentName)
                 .with_field("field", Field::Str("owner".to_owned())));
         }
-        Ok(Self::Agent(Owner(owner.to_owned())))
+        Ok(Self::Agent(Owner(owner.into())))
     }
 
     /// The name written as `owner:`; empty for the human.
@@ -56,9 +56,10 @@ impl Actor {
     }
 }
 
-/// The name of an agent: the value of its `owner:` tag.
+/// The name of an agent: the value of its `owner:` tag, shared by the
+/// write that carries it to the hints it gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Owner(String);
+pub struct Owner(Arc<str>);
 
 impl Owner {
     /// The name.

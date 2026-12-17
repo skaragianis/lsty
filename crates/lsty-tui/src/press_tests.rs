@@ -18,7 +18,7 @@ use crate::{
     model::Model,
     press::{Answer, Command, Refusal, decide},
     test_util::{
-        Board, NOW, Ran, alone, already_tail, assert_says, deps, files,
+        Board, NOW, Ran, alone, already_tail, assert_says, bound, deps, files,
         instant, keys, named, press, started, todo_of, workdir,
     },
 };
@@ -63,8 +63,7 @@ fn list(kinds: &[usize]) -> (TempDir, Model) {
         lines.fold(String::new(), |out, line| out + line + "\n")
     };
     let dir = workdir(lines(|k| k < IN_DONE_FILE));
-    let done = lines(|k| k >= IN_DONE_FILE);
-    write(&dir, "done.txt", &done);
+    write(&dir, "done.txt", &lines(|k| k >= IN_DONE_FILE));
     let mut model = started(deps(dir.path(), config()));
     if !kinds.contains(&0) {
         press(&mut model, "j");
@@ -330,9 +329,8 @@ fn watched(
     (todo, done): (&str, &str),
     board: &Board,
 ) -> (TempDir, Model, Rc<Cell<usize>>) {
-    let dir = workdir(todo);
+    let dir = bound(todo, "[insert]\ncancel = [\"<C-x>\"]\n");
     write(&dir, "done.txt", done);
-    write(&dir, "keys.toml", "[insert]\ncancel = [\"<C-x>\"]\n");
     let opened = Rc::new(Cell::new(0));
     let runs = Rc::clone(&opened);
     let deps = Deps {
@@ -774,6 +772,7 @@ fn a_refused_key_says_what_it_always_said() {
     const START: &str = "A started:2026-09-29T0900Z<CR>";
     const UNDEP: &str = "task 1 is blocked by 2 (B) (dependency cycle) — use :undep 1 on 2 first";
     const UNSTARTED: &str = "task 1 is blocked by 2 (B) (dependency cycle) — write it without started:";
+    const DEL: &str = "1 is done — use :del 1";
     let one = ["a", "i", "I", "cc", "gO", "J", "K"];
     let one = one.map(|key| ("", OLD, "", key, ONE, true));
     let some = ["J", "K", "d", "gd", "gD"];
@@ -799,12 +798,14 @@ fn a_refused_key_says_what_it_always_said() {
         (WAITS, "", "jvj", "x", BLOCKED, true),
         (LOOP, "", "", "t", UNDEP, true),
         (LOOP, "", "", START, UNSTARTED, true),
+        // a done row reopening would empty is deleted, over a selection too
+        ("x pri:A\n", "", "", ":pri 1 A<CR>", DEL, true),
+        ("x pri:A\nB\n", "", "Vj", ":pri A<CR>", DEL, true),
     ];
     let rows = one.into_iter().chain(some).chain(rows);
     for (todo, done, first, key, said, alert) in rows {
         let name = format!("{key} on {todo:?} {done:?} after {first}");
-        let (dir, mut model, _opened) =
-            watched((todo, done), &Board::default());
+        let (dir, mut model, _) = watched((todo, done), &Board::default());
         keys(&mut model, first);
         let (before, lit) = (files(dir.path()), model.visual.is_some());
         keys(&mut model, key);

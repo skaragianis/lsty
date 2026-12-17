@@ -1,15 +1,30 @@
 //! Identity and `--expect` through the whole command line.
 
-use std::fs;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-use super::run_tests::Fake;
+use lsty_core::{errs::lossy, todotxt::Line};
 
-const LIST: &str = "Call client +work\nAdd CLI ls id:k3f9\nWrite docs\n";
+use super::{
+    commands::COMMANDS,
+    run_tests::{Fake, Ran},
+};
+
+const LIST: &str = "Call client +work\nAdd CLI ls id:k3f9\nWrite docs\n\
+    After dep:k3f9 id:b\nHeld id:h started:2026-09-29T0800Z owner:agent2\n\
+    C dep:d id:c\nD dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
+    Twin id:z\nTwin id:z\n";
 
 const FILES: [(&str, &str); 5] = [
     ("todo.txt", LIST),
-    ("done.txt", "x 2026-09-01 Old id:o\n"),
-    ("my list/todo.txt", "Other\nSub task id:s1\n"),
+    (
+        "done.txt",
+        "x 2026-09-01 Old id:o\nx 2026-09-29 pri:A\nx 2026-09-01 Gone\n\
+         x 2026-09-01 Twin done id:z\n",
+    ),
+    ("my list/todo.txt", "Other\nSub task id:s1\nBad id:_a\n"),
     ("two.txt", "A id:a1\nB id:b2\n"),
     ("two.done.txt", "x 2026-09-01 Old id:o\n"),
 ];
@@ -22,9 +37,59 @@ fn fake() -> Fake {
 /// A command line, and the exit code and output it earns.
 type Refused = (&'static [&'static str], u8, &'static str);
 
+/// What `next` says of an agent's own claim on a cycle.
+const NEXT: &str = "7 D dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
+    d resumed: D\n\
+    d is blocked by id:c (C) (dependency cycle); \
+    use lsty undep id:d on id:c first, or stop the claim\n";
+
 /// Refused command lines and what each earns; the command a hint gives
 /// runs as printed.
 const REFUSED: &[Refused] = &[
+    (
+        &["prepend", "id:h", "x"],
+        3,
+        "lsty: h: a text edit can't change a stamp\n\
+         hint: pick another task with lsty next; pass --takeover only when told to\n",
+    ),
+    // a text edit that would mark a task done hints what do hints there
+    (
+        &["--human", "prepend", "4", "x"],
+        3,
+        "lsty: 4: a text edit can't change a stamp\n\
+         hint: finish what it waits for first\n",
+    ),
+    (
+        &["prepend", "id:k3f9", "x"],
+        3,
+        "lsty: k3f9: a text edit can't change a stamp\n\
+         hint: start it first: lsty start id:k3f9\n",
+    ),
+    // on a cycle, nothing it waits for can be finished first
+    (
+        &["--human", "prepend", "6", "x"],
+        3,
+        "lsty: 6: a text edit can't change a stamp\n\
+         hint: use lsty --human do 6 --ignore-blocked\n",
+    ),
+    (
+        &["prepend", "id:d", "x"],
+        3,
+        "lsty: d: a text edit can't change a stamp\n\
+         hint: use lsty do id:d --ignore-blocked\n",
+    ),
+    (
+        &["prepend", "id:c", "x"],
+        3,
+        "lsty: c: a text edit can't change a stamp\n\
+         hint: use lsty undep id:c on id:d first\n",
+    ),
+    (
+        &["do", "id:c"],
+        3,
+        "lsty: task c is blocked by id:d (D) (dependency cycle)\n\
+         hint: use lsty undep id:c on id:d first\n",
+    ),
     (
         &["pri", "3", "A"],
         2,
@@ -110,11 +175,23 @@ const REFUSED: &[Refused] = &[
         "lsty: task 2 is \"Add CLI ls\", expected \"Add\"\n",
     ),
     (
-        &["pri", "9", "A", "--expect", "Write docs"],
+        &[
+            "--file",
+            "two.txt",
+            "pri",
+            "9",
+            "A",
+            "--expect",
+            "Write docs",
+        ],
         3,
         "lsty: task 9 does not exist, expected \"Write docs\"\n",
     ),
-    (&["pri", "9", "A"], 2, "lsty: agents name tasks by id\n"),
+    (
+        &["--file", "two.txt", "pri", "9", "A"],
+        2,
+        "lsty: agents name tasks by id\n",
+    ),
     (
         &["append", "2", "it's done", "=1"],
         2,
@@ -145,6 +222,13 @@ const REFUSED: &[Refused] = &[
         "lsty: agents name tasks by id\nhint: use id:k3f9 for 2\n",
     ),
     (
+        // the line a number of del cannot reach first
+        &["del", "done:2,3", "--expect", "", "--expect", "Write docs"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty id 3 --expect 'Write docs'\n",
+    ),
+    (
         &["pri", "2,3", "A"],
         2,
         "lsty: agents name tasks by id\n\
@@ -158,6 +242,25 @@ const REFUSED: &[Refused] = &[
     ),
     (
         &["reopen", "done:1"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty reopen done:1 --expect 'Old'\n",
+    ),
+    (
+        &["restore", "done:1"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty restore done:1 --expect 'Old'\n",
+    ),
+    (
+        // each takes the command's own verb: the first is named
+        &["restore", "done:1,done:3"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty restore done:1 --expect 'Old'\n",
+    ),
+    (
+        &["del", "done:1"],
         2,
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty reopen done:1 --expect 'Old'\n",
@@ -204,6 +307,132 @@ const REFUSED: &[Refused] = &[
         "lsty: s1 is not started\n\
          hint: start it first: lsty --file 'my list/todo.txt' start id:s1\n",
     ),
+    (
+        &["do", "id:b"],
+        3,
+        "lsty: task b is blocked by id:k3f9 (Add CLI ls)\n\
+         hint: finish what it waits for first\n",
+    ),
+    // not started and blocked, though the call allows it: still blocked
+    (
+        &["do", "id:b", "--ignore-blocked"],
+        3,
+        "lsty: task b is blocked by id:k3f9 (Add CLI ls)\n\
+         hint: finish what it waits for first\n",
+    ),
+    // a guarded number of a line a delete does not take is archived
+    (
+        &["del", "done:1", "--expect", "Old"],
+        3,
+        "lsty: done:1 is archived\n\
+         hint: use lsty reopen done:1 --expect 'Old' first\n",
+    ),
+    (
+        &["del", "done:1", "x", "--expect", "Old"],
+        3,
+        "lsty: done:1 is archived\n\
+         hint: use lsty reopen done:1 --expect 'Old' first\n",
+    ),
+    // an id among the numbers takes no guard, found or not
+    (
+        &["del", "id:k3f9,id:nope,done:1", "--expect", "Old"],
+        3,
+        "lsty: no task id:nope\n",
+    ),
+    // by id it is no number: archived, as for anyone
+    (
+        &["del", "id:o"],
+        3,
+        "lsty: o is archived\nhint: use lsty reopen id:o first\n",
+    ),
+    (
+        &["del", "id:o,done:2", "--expect", ""],
+        3,
+        "lsty: o is archived\nhint: use lsty reopen id:o first\n",
+    ),
+    // of two lines, the hint is for the one a delete does not take
+    (
+        &["del", "done:2,done:1", "--expect", "", "--expect", "Old"],
+        3,
+        "lsty: done:1 is archived\n\
+         hint: use lsty reopen done:1 --expect 'Old' first\n",
+    ),
+    // a line reopening would empty is deleted, never reopened first
+    (
+        &["del", "done:2", "pri", "--expect", ""],
+        3,
+        "lsty: done:2 is archived\nhint: use lsty del done:2 --expect ''\n",
+    ),
+    (
+        &["--human", "del", "done:2", "pri"],
+        3,
+        "lsty: done:2 is archived\nhint: use lsty --human del done:2\n",
+    ),
+    (
+        &["--human", "tag", "done:2", "x:y"],
+        3,
+        "lsty: done:2 is archived\nhint: use lsty --human del done:2\n",
+    ),
+    (
+        &["reopen", "done:2"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty del done:2 --expect ''\n",
+    ),
+    (
+        &["restore", "done:2"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty del done:2 --expect ''\n",
+    ),
+    // an archived line with an id has it checked in place, its own or shared
+    (
+        &["id", "done:1"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty id done:1 --expect 'Old'\n",
+    ),
+    (
+        &["id", "done:4"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty id done:4 --expect 'Twin done'\n",
+    ),
+    // a shared id names no one line, nor one lsty may not write
+    (
+        &["do", "id:z"],
+        3,
+        "lsty: id:z is on 2 lines\n\
+         hint: use lsty id 8 --expect 'Twin' to give one a new id\n",
+    ),
+    (
+        &[
+            "--human",
+            "--file",
+            "my list/todo.txt",
+            "dep",
+            "1",
+            "on",
+            "3",
+        ],
+        2,
+        "lsty: id _a is not a valid id\n\
+         hint: use lsty --file 'my list/todo.txt' --human id 3 --expect 'Bad' \
+         to give it a new id\n",
+    ),
+    // an archived line with no id is reopened before it takes one
+    (
+        &["id", "done:3", "--expect", "Gone"],
+        3,
+        "lsty: done:3 is archived\n\
+         hint: use lsty reopen done:3 --expect 'Gone' first\n",
+    ),
+    (
+        &["id", "done:3"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty reopen done:3 --expect 'Gone'\n",
+    ),
     // a refusal of the line's options does not give them back
     (
         &["--owner", "a", "--human", "add", "x"],
@@ -232,6 +461,9 @@ const REFUSED: &[Refused] = &[
         2,
         "lsty: tui does not take --sort\nhint: usage: lsty tui [FILE]\n",
     ),
+    // not refused: its own claim on a cycle says how to go on
+    (&["next"], 0, NEXT),
+    (&["next", "--start"], 0, NEXT),
 ];
 
 #[test]
@@ -241,22 +473,95 @@ fn a_refusal_hints_a_call_that_runs() {
         let owner = (!args.contains(&"--owner")).then_some("agent1");
         let fake = owner.map_or_else(fake, |o| fake().var("LSTY_OWNER", o));
         let ran = fake.run(args);
-        let said = ran.err + &ran.out;
+        let said = ran.err.clone() + &ran.out;
         assert_eq!((ran.code, said.as_str()), (*code, *err), "{args:?}");
         for (name, text) in FILES {
             let now = fs::read_to_string(fake.path().join(name)).unwrap();
             assert_eq!(now, text, "{args:?}: {name}");
         }
-        // a command the hint gives runs as printed, on the same list
-        let hint = err.split_once("hint: ").map_or("", |(_, h)| h);
-        let hint = Some(hint).filter(|h| !h.starts_with("usage: "));
-        let Some((_, call)) = hint.and_then(|h| h.split_once("lsty ")) else {
-            continue;
-        };
-        let words = shell_words(call.trim_end());
+        runs_as_printed(&fake, &ran, args, 0);
+    }
+}
+
+/// The words a message may give after a call.
+const TAILS: &[&str] = &[
+    ", or stop the claim",
+    " first",
+    " to give one a new id",
+    " to give it a new id",
+];
+
+/// Of a message, the call after `lsty ` that a person can run as printed,
+/// and whether it repeats the refused call by id; `None` where `lsty`
+/// starts words, not a call.
+fn call_in(said: &str) -> Option<(bool, Vec<String>)> {
+    let (before, call) = said.split_once("lsty ")?;
+    let prose = ["usage: ", "pick another task with "];
+    if prose.iter().any(|p| before.ends_with(p)) {
+        return None;
+    }
+    let by_id =
+        before.starts_with("use id:") && !before.starts_with("use id: ");
+    let call = TAILS
+        .iter()
+        .fold(call, |c, t| c.strip_suffix(t).unwrap_or(c));
+    Some((by_id, shell_words(call)))
+}
+
+/// Each call `ran` prints (its hint, a `use lsty …` of its output) runs
+/// on `fake` as it was: to exit 0, or, repeating the refused call by id,
+/// to be no usage error, its own calls held the same way, `depth` deep.
+fn runs_as_printed(
+    fake: &Fake,
+    ran: &Ran,
+    case: &[&str],
+    depth: usize,
+) -> usize {
+    let hints = ran.err.lines().filter_map(|l| l.strip_prefix("hint: "));
+    let uses = ran.out.lines().filter(|l| l.contains("use lsty "));
+    let saved = files(&fake.path());
+    let mut run = 0;
+    for (by_id, words) in hints.chain(uses).filter_map(call_in) {
+        put_back(&fake.path(), &saved);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let ran = fake.run(&words);
-        assert_eq!(ran.code, 0, "{args:?}: {words:?}: {}", ran.err);
+        let again = fake.run(&words);
+        run += 1;
+        let case = format!("{case:?} -> {words:?}");
+        if by_id {
+            assert!(depth < 3, "{case}: by id 3 deep");
+            assert_ne!(again.code, 2, "{case}: {}", again.err);
+            run += runs_as_printed(fake, &again, &words, depth + 1);
+        } else {
+            assert_eq!(again.code, 0, "{case}: {}{}", again.err, again.out);
+        }
+    }
+    put_back(&fake.path(), &saved);
+    run
+}
+
+/// Every file under `dir` and its bytes.
+fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.push((path.clone(), fs::read(&path).unwrap()));
+        }
+    }
+    found
+}
+
+/// Puts `saved` back under `dir`, as `files` read it.
+fn put_back(dir: &Path, saved: &[(PathBuf, Vec<u8>)]) {
+    for (path, _) in files(dir) {
+        if !saved.iter().any(|(p, _)| *p == path) {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    for (path, bytes) in saved {
+        fs::write(path, bytes).unwrap();
     }
 }
 
@@ -272,6 +577,7 @@ fn shell_words(line: &str) -> Vec<String> {
             c => word.push(c),
         }
     }
+    assert!(!quoted, "{line}: a quote is left open");
     words.push(word);
     words
 }
@@ -302,7 +608,9 @@ fn guards_pair_with_the_numbers_and_skip_ids() {
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert_eq!(
         fake.todo(),
-        "(A) Call client +work\n(B) Add CLI ls id:k3f9\n(C) Write docs\n"
+        LIST.replacen("Call", "(A) Call", 1)
+            .replacen("Add", "(B) Add", 1)
+            .replacen("Write", "(C) Write", 1)
     );
 }
 
@@ -366,4 +674,196 @@ fn a_guard_on_a_line_that_cannot_exist_has_the_task_shape() {
         );
         assert!(ran.out.contains(&want), "{}", ran.out);
     }
+}
+
+/// Every kind of line a write command can meet: open with and without an
+/// id, blocked, on a cycle (started by this agent and not), done, done with
+/// nothing to reopen, won't do with nothing to reopen, claimed by another
+/// agent, started by this one; two lines with one id, which a done line
+/// has too.
+const SWEPT: &str = "Open\nWith id id:a\nB dep:a id:b\nC dep:d id:c\n\
+    D dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
+    x 2026-09-20 Done\nx 2026-09-20 pri:A\n\
+    x 2026-09-20 wontdo:true\n\
+    Held id:e started:2026-09-29T0800Z owner:agent2\n\
+    Mine id:f started:2026-09-29T0800Z owner:agent1\n\
+    Twin id:z\nTwin id:z\n";
+const SWEPT_DONE: &str = "x 2026-09-01 Old\nx 2026-09-01 pri:A\n\
+    x 2026-09-01 Kept id:o\nx 2026-09-01 Twin done id:z\n";
+
+/// The words each synopsis placeholder but a reference stands for.
+const ARGUMENTS: &[(&str, &str)] = &[
+    ("TEXT…", "x"),
+    ("TERM…", "x"),
+    ("PRIORITY", "A"),
+    ("PRIORITY…", "A"),
+    ("DATE", "2026-10-01"),
+    ("TAG…", "k:v"),
+    ("ID", "nw"),
+    ("N", "1"),
+    ("POS", "1"),
+    ("on", "on"),
+];
+
+/// The argument lists of `synopsis` for `named`: each optional part left
+/// out and given, up to the first `|`.
+fn calls(synopsis: &str, named: &str) -> Vec<Vec<String>> {
+    let synopsis = synopsis.split(" | ").next().unwrap_or_default();
+    let (mut forms, mut group) = (vec![vec![]], None);
+    let mut after_on = false;
+    for word in synopsis.split(' ') {
+        let bare = word.trim_matches(['[', ']']);
+        let found = ARGUMENTS.iter().find(|(p, _)| *p == bare);
+        let arg = match (after_on, found) {
+            (true, _) => "id:a",
+            (false, Some((_, arg))) => arg,
+            (false, None) if bare.starts_with("REF") => named,
+            (false, None) => panic!("{bare}: no argument stands for it"),
+        };
+        after_on = bare == "on";
+        if word.starts_with('[') {
+            group = Some(vec![]);
+        }
+        match &mut group {
+            Some(group) => group.push(arg.to_owned()),
+            None => forms.iter_mut().for_each(|f| f.push(arg.to_owned())),
+        }
+        if let Some(group) = group.take_if(|_| word.ends_with(']')) {
+            let given =
+                forms.iter().map(|f| [f.clone(), group.clone()].concat());
+            forms.extend(given.collect::<Vec<_>>());
+        }
+    }
+    forms
+}
+
+/// A reference the sweep names, the guard it takes, and whether it names
+/// a line on a cycle.
+type Swept = (String, Vec<String>, bool);
+
+/// Every line of the sweep's lists by number, unguarded and guarded, and
+/// every id, unguarded.
+fn swept() -> Vec<Swept> {
+    let lines = SWEPT.lines().map(|l| (String::new(), l));
+    let done = SWEPT_DONE.lines().map(|l| ("done:".to_owned(), l));
+    let numbered = lines
+        .enumerate()
+        .chain(done.enumerate())
+        .map(|(i, (file, l))| (format!("{file}{}", i + 1), l));
+    let ids = SWEPT.lines().chain(SWEPT_DONE.lines()).filter_map(|l| {
+        let id = l.split(' ').find_map(|w| w.strip_prefix("id:"))?;
+        Some((format!("id:{id}"), l))
+    });
+    let tag = |l: &str, key: &str| {
+        l.split(' ')
+            .find_map(|w| w.strip_prefix(key))
+            .map(str::to_owned)
+    };
+    // it waits for a task that waits for it
+    let on_cycle = |line: &str| {
+        let (id, dep) = (tag(line, "id:"), tag(line, "dep:"));
+        dep.is_some()
+            && SWEPT
+                .lines()
+                .any(|l| tag(l, "id:") == dep && tag(l, "dep:") == id)
+    };
+    let mut named: Vec<Swept> = Vec::new();
+    for (reference, line) in numbered.chain(ids) {
+        if named.iter().any(|(r, _, _)| *r == reference) {
+            continue;
+        }
+        let cycle = on_cycle(line);
+        named.push((reference.clone(), vec![], cycle));
+        if !reference.starts_with("id:") {
+            let text = lossy(&Line::parse(line.as_bytes()).text());
+            let guard = vec!["--expect".to_owned(), text];
+            named.push((reference, guard, cycle));
+        }
+    }
+    named
+}
+
+/// Every write on tasks, in each form, on each line, and whether the line
+/// is on a cycle.
+fn sweep() -> Vec<(Vec<String>, bool)> {
+    // and the call that says how to go on with a claim
+    let next = [
+        &["next", "--no-config"][..],
+        &["next", "--start", "--no-config"],
+    ];
+    let owned = |c: &[&str]| c.iter().map(|w| (*w).to_owned()).collect();
+    let mut cases: Vec<(Vec<String>, bool)> =
+        next.iter().map(|c| (owned(c), false)).collect();
+    for command in COMMANDS.iter().filter(|c| c.writes && c.tasks) {
+        let (name, synopsis) = command.synopsis.split_once(' ').unwrap();
+        for (reference, guard, cycle) in &swept() {
+            // an agent, and a person where nothing is guarded
+            let actors: &[&[&str]] = if guard.is_empty() {
+                &[&["--no-config"], &["--no-config", "--human"]]
+            } else {
+                &[&["--no-config"]]
+            };
+            let forms = calls(synopsis, reference);
+            let args = forms
+                .iter()
+                .map(|f| [&[name.to_owned()], &f[..], guard].concat());
+            let args: Vec<Vec<String>> = args.collect();
+            for actor in actors {
+                let actor = actor.iter().map(|a| (*a).to_owned());
+                let actor: Vec<String> = actor.collect();
+                let each =
+                    args.iter().map(|a| ([&a[..], &actor].concat(), *cycle));
+                cases.extend(each);
+            }
+        }
+    }
+    cases
+}
+
+/// Runs a case on the swept list and every call it prints; how many ran.
+fn holds((args, cycle): &(Vec<String>, bool)) -> usize {
+    let fake = Fake::new()
+        .file("todo.txt", SWEPT)
+        .file("done.txt", SWEPT_DONE)
+        .var("TODO_FILE", "todo.txt")
+        .var("LSTY_OWNER", "agent1");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let ran = fake.run(&args);
+    // on a cycle nothing it waits for can be finished first
+    let said = ran.err.clone() + &ran.out;
+    let finish = said.contains("finish what it waits for");
+    assert!(!(finish && *cycle), "{args:?}: {said}");
+    runs_as_printed(&fake, &ran, &args, 0)
+}
+
+/// The parts of the sweep, each short enough for the limit of a test.
+const PARTS: usize = 4;
+
+/// Runs each case of the sweep that is `part` of [`PARTS`].
+fn sweep_part(part: usize) {
+    let cases: Vec<_> =
+        sweep().into_iter().skip(part).step_by(PARTS).collect();
+    let printed: usize = cases.iter().map(holds).sum();
+    let combinations = cases.len();
+    eprintln!("{combinations} combinations, {printed} printed calls run");
+}
+
+#[test]
+fn every_printed_call_runs_0() {
+    sweep_part(0);
+}
+
+#[test]
+fn every_printed_call_runs_1() {
+    sweep_part(1);
+}
+
+#[test]
+fn every_printed_call_runs_2() {
+    sweep_part(2);
+}
+
+#[test]
+fn every_printed_call_runs_3() {
+    sweep_part(PARTS - 1);
 }

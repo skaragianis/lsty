@@ -11,12 +11,13 @@ use rustix::fs::Mode as Perm;
 
 use super::{
     Pass,
-    env::Env,
+    env::{Actor, Env},
     landing::Landing,
     refs::{Target, find, no_task},
     reopen::reopens_empty,
     result::Passed,
     staged::{LineRef, Path, Row, StagedFile},
+    step::step_of,
 };
 use crate::{
     dates::Date,
@@ -113,6 +114,8 @@ pub(super) struct Tx {
     after: Option<Rebuilt>,
     /// The targets of the call being run, which a hint to repeat it names.
     called: Vec<Target>,
+    /// Who runs it: of an agent, a number its hint names carries a guard.
+    pub(super) actor: Actor,
 }
 
 /// The list built from staged lines, kept with the states of both files
@@ -180,6 +183,7 @@ impl Tx {
             modes: (None, None),
             after: None,
             called: Vec::new(),
+            actor: Actor::Human,
         }
     }
 
@@ -257,17 +261,6 @@ impl Tx {
         }
     }
 
-    /// The reference as the caller wrote it; the handle when it was not
-    /// given.
-    pub(super) fn given(&self, id: TaskId) -> String {
-        let handle = self.handle(id);
-        let row = self.snap.task(id).and_then(|task| self.row(task));
-        if row.is_some_and(|row| row.id_typed) {
-            return ["id:", &handle].concat();
-        }
-        handle
-    }
-
     /// The line of a task as staged now.
     pub(super) fn current(&self, id: TaskId) -> Option<Line> {
         let task = self.snap.task(id)?;
@@ -322,8 +315,9 @@ impl Tx {
         };
         if !target.accepts(task) {
             let name = self.snap.name(task, handle);
-            let typed = name.clone().typed(target.reference());
-            let hint = self.reopen_hint((task.task_id(), typed), After::First);
+            let typed = target.naming(name.clone());
+            let hint =
+                self.call_step(Verb::Reopen, (task, typed), After::First);
             return Err(closed(&self.snap, task, name, hint));
         }
         let (source, index, id) =
@@ -627,21 +621,6 @@ pub(super) fn hinted() {
     HINTED.with(|n| n.set(n.get() + 1));
 }
 
-/// A hint to run `verb` on `names`, then `after`: `use lsty reopen 3
-/// first`, where the TUI writes the command its own way and the tasks by
-/// their rows; each name's role says what a selection makes of it.
-pub(super) fn run_hint(
-    verb: Verb,
-    names: impl IntoIterator<Item = Name>,
-    after: After,
-) -> Hint {
-    Hint::Run(verb, names.into_iter().collect(), after)
-}
-
-/// Whether the command a hint names takes a task: a call is named whole
-/// only when it takes each of its targets.
-pub(super) type Takes<'a> = &'a dyn Fn(&Task) -> bool;
-
 impl Tx {
     /// Notes `targets` as those of the call, which a hint to repeat it
     /// names.
@@ -654,69 +633,70 @@ impl Tx {
         find(&self.snap, &*self.landed(target).ok()?).ok()?
     }
 
-    /// The task each target of the call names, where one is found.
-    pub(super) fn called_tasks(
-        &self,
-    ) -> impl Iterator<Item = Option<&Task>> + '_ {
-        self.called.iter().map(|t| self.found(t))
-    }
-
     /// The task `id` as the caller typed it.
     pub(super) fn typed(&self, id: TaskId) -> Name {
-        self.name(id).typed(self.given(id))
+        let row = self.snap.task(id).and_then(|task| self.row(task));
+        let name = self.name(id);
+        if !row.is_some_and(|row| row.id_typed) {
+            return name;
+        }
+        let typed = ["id:", &name.typed].concat();
+        Name {
+            by_id: true,
+            ..name.typed(typed)
+        }
     }
 
     /// The refusal of a change to the done or archived `task`.
     pub(super) fn closed(&self, task: &Task) -> Error {
         let id = task.task_id();
-        let hint = self.reopen_hint((id, self.typed(id)), After::First);
+        let hint =
+            self.call_step(Verb::Reopen, (task, self.typed(id)), After::First);
         closed(&self.snap, task, self.name(id), hint)
     }
 
-    /// The hint to reopen `refused` as [`Self::call_hint`] gives it: a
-    /// reopen refuses a line it would empty.
-    pub(super) fn reopen_hint(
-        &self,
-        refused: (TaskId, Name),
-        after: After,
-    ) -> Hint {
-        let takes = |t: &Task| !reopens_empty(self.snap.line(t));
-        self.call_hint((Verb::Reopen, &takes), refused, after)
+    /// The hint of the call that passes for `task` alone, when `want` then
+    /// `after` is wanted: nothing is said for a selection, which `want`
+    /// would take as a whole ([`step_of`]).
+    pub(super) fn step(&self, task: &Task, want: Verb, after: After) -> Hint {
+        let name = self.typed(task.task_id());
+        step_of((&self.snap, &self.actor), (want, after), (name, task), None)
     }
 
-    /// A hint to run `verb` on the task `id` alone, then `after`: nothing
-    /// is said for a selection, which `verb` would take as a whole.
-    pub(super) fn task_hint(
+    /// The hint of the call that passes for `refused`, as `name` calls it,
+    /// when `want` then `after` is wanted: over every target of the call
+    /// that was refused when it is one of them, else of it alone. A
+    /// priority goes with each task `pri` names, so its call names only
+    /// `refused`.
+    pub(super) fn call_step(
         &self,
-        verb: Verb,
-        id: TaskId,
+        want: Verb,
+        (refused, name): (&Task, Name),
         after: After,
     ) -> Hint {
-        Hint::Run(verb, vec![self.typed(id).alone()], after)
-    }
-
-    /// A hint to run `verb` again as the call that was refused ran: over
-    /// every target of it, when `takes` each of them. Else `refused`, as
-    /// `name` calls it, is named alone, which a selection leaves out.
-    pub(super) fn call_hint(
-        &self,
-        (verb, takes): (Verb, Takes<'_>),
-        (refused, name): (TaskId, Name),
-        after: After,
-    ) -> Hint {
-        hinted();
-        let tasks: Vec<_> = self.called_tasks().collect();
-        let inside = tasks.iter().flatten().any(|f| f.task_id() == refused);
-        let each = tasks.iter().flatten().all(|f| takes(f));
-        let names: Vec<Name> = if inside && each {
-            let name = |(t, f): (&Target, Option<&Task>)| {
-                Some(self.snap.name(f?, t.reference()).called())
+        let inside = self.called.iter().any(|t| {
+            self.found(t)
+                .is_some_and(|f| f.task_id() == refused.task_id())
+        });
+        let call = inside.then(|| {
+            if matches!(after, After::Priority(_)) {
+                return vec![(name.clone().called(), refused)];
+            }
+            let named = |t: &Target| {
+                let task = self.found(t)?;
+                Some((
+                    t.naming(self.snap.name(task, String::new())).called(),
+                    task,
+                ))
             };
-            self.called.iter().zip(tasks).filter_map(name).collect()
-        } else {
-            vec![name.alone()]
-        };
-        run_hint(verb, names, after)
+            self.called.iter().filter_map(named).collect()
+        });
+        step_of(
+            (&self.snap, &self.actor),
+            (want, after),
+            (name, refused),
+            call,
+        )
     }
 }
 

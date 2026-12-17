@@ -107,6 +107,7 @@ where
         Some(snap) => Tx::new(snap.clone(), false),
         None => open(env, done_mode)?,
     };
+    tx.actor = env.actor.clone();
     if let Err(mut e) = planned(env, &mut tx, rules, plan) {
         e.names_mut().for_each(|name| tx.as_read(name));
         // Only a reading made here is worth showing: it says what is there.
@@ -143,7 +144,7 @@ where
         let started = tx.check_claims(env)?;
         // Ids first: a clash is told as one, not as a dep that names it.
         tx.check_ids()?;
-        tx.check_stamps(&env.actor)?;
+        tx.check_stamps()?;
         // A task that waits for itself is told as a loop, not as blocked.
         if rules == Rules::Apply {
             tx.check_cycles(env)?;
