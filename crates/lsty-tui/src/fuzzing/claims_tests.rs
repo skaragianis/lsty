@@ -614,26 +614,33 @@ fn places_say_what_their_clause_does() {
 /// Each clause says what it does to the check of a press on the lines `seen`
 /// of a file that is `A\nB` now and was `before`: a row the key did not act
 /// on is refused when its clause says the key left the task as it was, and a
-/// row it changed is a line that changed; a key that wrote nothing changed or
-/// left none. A twin the key took out elsewhere leaves a line as it was.
+/// row it changed is a line that changed, one it deleted a line gone; a key
+/// that wrote nothing changed or left none. A twin the key took out
+/// elsewhere leaves a line as it was.
 fn places_hold_of_their_rows() {
     let (first, second, same) = (b"X\nB", b"A\nX", b"A\nB");
+    let gone = b"X\nA\nB";
     let already = || vec![of(1, O::Pass(Pass::AlreadyDone, None))];
     let edit = || vec![of(1, O::Line(b"zz".to_vec()))];
     let deleted = || vec![fixed(1, Fixed::Deleted)];
     let since = fixed(1, Fixed::ChangedSince);
-    let unrestored = vec![since.clone(), C::Unrestored("b".into())];
-    let rows: [Seen; 12] = [
+    let rows: [Seen; 13] = [
         (already(), second, &[(0, 1)], false),
         (already(), second, &[(0, 0)], true),
         (edit(), second, &[], false),
         (edit(), first, &[], true),
         (deleted(), same, &[], false),
-        (vec![since], same, &[(0, 1)], false),
-        (unrestored, second, &[(0, 1)], true),
-        (deleted(), first, &[(0, 1)], false),
-        (deleted(), first, &[(0, 0)], true),
-        (deleted(), first, &[], false),
+        (vec![since.clone()], same, &[(0, 1)], false),
+        (
+            vec![since, C::Unrestored("b".into())],
+            second,
+            &[(0, 1)],
+            true,
+        ),
+        (deleted(), gone, &[(0, 1)], false),
+        (deleted(), gone, &[(0, 0)], true),
+        (deleted(), first, &[(0, 0)], false),
+        (deleted(), gone, &[], false),
         (already(), same, &[], false),
         (already(), b"A\nA\nB", &[(0, 0)], true),
     ];
@@ -673,9 +680,17 @@ type Lost = (Vec<C>, Vec<Vec<usize>>, &'static [u8], &'static [u8], bool);
 fn lost_rows_are_read_against_the_list() {
     let gone = || vec![fixed(1, Fixed::Deleted)];
     let claimed = [gone(), vec![claim(row(1), Phrase::Was, false)]].concat();
-    let lost: [Lost; 4] = [
+    let lost: [Lost; 6] = [
         (gone(), vec![vec![], vec![1]], b"A\nB", b"A\nB", false),
         (gone(), vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", true),
+        (
+            gone(),
+            vec![vec![], vec![2]],
+            b"A\nA\nB",
+            b"A\nA x\nB",
+            false,
+        ),
+        (gone(), vec![vec![], vec![2]], b"C\nA\nA", b"A\nA", false),
         (gone(), vec![vec![], vec![1]], b"A +r\nB", b"B", false),
         (claimed, vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", false),
     ];

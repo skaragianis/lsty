@@ -41,7 +41,7 @@ mod waits;
 use behind::{followed, rewrites, rewriting, tag_behind, tag_of};
 use claims::{
     Claim, Held, Reopen, back_to, claimed_by, echoes_held, heads, said_held,
-    said_of_lines, touched,
+    said_of_lines, touched, twins,
 };
 use clip::{Clip, RETYPE, clip_held, retyped};
 #[cfg(test)]
@@ -666,7 +666,7 @@ impl Side {
         if said.undone {
             return Vec::new();
         }
-        let mut earlier: Vec<_> = said.named(Of::Deleted).cloned().collect();
+        let mut earlier = self.deleted(press, [before, wrote]);
         let places = named_places(said, false);
         let from = places.iter().filter(|p| p.2 == At::Before);
         earlier.extend(from.map(|p| Name::Row(p.0)));
