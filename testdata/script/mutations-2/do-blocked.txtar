@@ -30,7 +30,7 @@ exit 3 lsty prepend id:m,id:h 'x 2026-09-29' --no-config
 cmp stderr stamp
 cmp todo.txt before
 # nor when a task of it waits outside it, which do refuses
-exit 3 lsty prepend id:k3f9,id:m 'x 2026-09-29' --no-config
+exit 3 lsty prepend id:m,id:w 'x 2026-09-29' --no-config
 cmp stderr stamp
 cmp todo.txt before
 
@@ -46,6 +46,7 @@ Loop a id:la dep:lb
 Loop b id:lb dep:la
 Mine id:m started:2026-09-29T0800Z owner:agent1
 Held id:h started:2026-09-29T0800Z owner:agent2
+Wait id:w dep:parser started:2026-09-29T0800Z owner:agent1
 -- out --
 cc done: Chain c
 cb done: Chain b
@@ -62,6 +63,7 @@ Loop a id:la dep:lb
 Loop b id:lb dep:la
 Mine id:m started:2026-09-29T0800Z owner:agent1
 Held id:h started:2026-09-29T0800Z owner:agent2
+Wait id:w dep:parser started:2026-09-29T0800Z owner:agent1
 -- cycle --
 lsty: task la is blocked by 9 (Loop b) (dependency cycle)
 hint: use lsty --no-config --human do id:la id:lb --ignore-blocked

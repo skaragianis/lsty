@@ -9,6 +9,8 @@ use crate::{
     list::State,
 };
 
+mod stamped_tests;
+
 /// One call of an operation.
 #[derive(Clone, Copy)]
 enum Op {
@@ -304,19 +306,6 @@ const APPEND: &[Case] = &[
         ],
     ),
     (
-        "date-like text on a dated task",
-        "(A) 2026-09-20 Call\n",
-        "",
-        &[(
-            "1",
-            Op::Prepend("2026-01-01 note"),
-            Want::Done(
-                "(A) 2026-09-20 2026-01-01 note Call\n",
-                &["1 (A) 2026-09-20 2026-01-01 note Call"],
-            ),
-        )],
-    ),
-    (
         "date-like text on priority-only lines",
         "(A) Call\n(B)\n",
         "agent1",
@@ -344,6 +333,7 @@ const APPEND: &[Case] = &[
         "x 2026-09-28 Fix\nx Fix\n",
         "",
         &[
+            ("2", Op::Prepend("2026-01-02 2026-01-03 New"), STAMP_2),
             (
                 "1",
                 Op::Prepend("2026-01-01 note"),
@@ -1258,7 +1248,7 @@ const ARCHIVED_MSG: &str = "done:1 is archived";
 const ARCHIVED_OPS: [Op; 7] = [
     Op::Append("x"),
     Op::Prepend("x"),
-    Op::Replace("x"),
+    Op::Replace("y"),
     Op::Del("x"),
     Op::Tag(&["+x"]),
     Op::Untag(&["+x"]),
@@ -1666,6 +1656,7 @@ fn append_and_prepend_rows() {
 #[test]
 fn replace_rows() {
     run_all(REPLACE);
+    run_all(stamped_tests::STAMPED);
 }
 
 #[test]

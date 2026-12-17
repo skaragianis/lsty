@@ -4,9 +4,9 @@ env TODO_FILE=$WORK/todo.txt
 exec lsty prepend 1 '2026-01-01 note' --human --no-config
 stdout '^1 \(A\) 2026-01-01 note Call id:a$'
 
-# On a task with a creation date, the date is text after it.
+# On a task with a creation date, it replaces that date.
 exec lsty prepend 2 '2026-01-01 note' --human --no-config
-stdout '^2 2026-09-20 2026-01-01 note Ring id:b$'
+stdout '^2 2026-01-01 note Ring id:b$'
 
 -- todo.txt --
 (A) Call id:a

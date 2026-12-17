@@ -211,6 +211,7 @@ const SUCCESS: &[Rule] = &[nothing_to_do];
 /// Rules for a line of a target that differs.
 const LINES: &[LineRule] = &[
     done_mark_first,
+    typed_stamps_first,
     lowercase_priority,
     white_space_line,
     del_whole_words,
@@ -762,22 +763,24 @@ fn kept_id_cut(ctx: &Ctx<'_>, before: &str, mine: &str) -> Option<String> {
 }
 
 /// The done mark stays first in lsty: `prepend` goes after `x DATE `, and
-/// `replace` keeps the line done, with a date in front of the new text as
-/// its creation date; todo.sh puts the text in front, so the mark is no
-/// longer at the start and the task is no longer done.
+/// `replace` keeps the line done; a date in front of the new text is its
+/// creation date, or its completion date on a line without one. todo.sh
+/// puts the text in front, so the mark is no longer at the start and the
+/// task is no longer done.
 fn done_mark_first(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
     if !line.before.starts_with("x ") {
         return false;
     }
     let head = stamps(line.before);
+    let done = if date_at(line.before, 2) { 13 } else { 2 };
     let expected = match ctx.cmd {
         Cmd::Prepend(_, t) => {
-            format!("{}{t} {}", &line.before[..head], &line.before[head..])
+            let kept = if date_at(t, 0) { done } else { head };
+            format!("{}{t} {}", &line.before[..kept], &line.before[head..])
         }
         Cmd::Replace(_, t) => {
             let pri = if has_bracket_priority(t) { 4 } else { 0 };
             if date_at(t, pri) {
-                let done = if date_at(line.before, 2) { 13 } else { 2 };
                 format!("{}{}", &line.before[..done], &t[pri..])
             } else {
                 format!("{}{t}", &line.before[..head])
@@ -795,6 +798,48 @@ fn done_mark_first(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
         | Cmd::Deduplicate => return false,
     };
     ctx.lsty.ok && lsty_text(line.mine, &expected)
+}
+
+/// A priority or date in front of the text of `prepend` takes the place
+/// of the open task's own in lsty, a lowercase letter made a capital;
+/// todo.sh keeps its old ones in front of the text.
+fn typed_stamps_first(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
+    let Cmd::Prepend(_, t) = ctx.cmd else {
+        return false;
+    };
+    let (pri, date) = priority_date(t, u8::is_ascii_alphabetic);
+    let before = line.before;
+    let (old_pri, old_date) = priority_date(before, u8::is_ascii_uppercase);
+    let pick = |typed: &str, own: &str| {
+        if typed.is_empty() { own } else { typed }.to_ascii_uppercase()
+    };
+    let words =
+        format!("{} {}", &t[pri + date..], &before[old_pri + old_date..]);
+    let expected = format!(
+        "{}{}{}",
+        pick(&t[..pri], &before[..old_pri]),
+        pick(&t[pri..pri + date], &before[old_pri..old_pri + old_date]),
+        words.trim_matches(' ')
+    );
+    let kept = priority_and_date(before);
+    let rest = &before[kept.len()..];
+    !before.starts_with("x ")
+        && pri + date > 0
+        && ctx.lsty.ok
+        && lsty_text(line.mine, &expected)
+        && line.theirs == format!("{kept}{t} {rest}")
+}
+
+/// The lengths of the priority, its letter one `letter` takes, and of the
+/// date at the start of `line`.
+fn priority_date(line: &str, letter: fn(&u8) -> bool) -> (usize, usize) {
+    let own = line.as_bytes().get(1).is_some_and(letter);
+    let pri = if has_bracket_priority(line) && own {
+        4
+    } else {
+        0
+    };
+    (pri, if date_at(line, pri) { 11 } else { 0 })
 }
 
 /// The part of a line todo.sh reads as a priority and a date, which it

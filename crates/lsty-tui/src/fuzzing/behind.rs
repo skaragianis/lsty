@@ -535,6 +535,18 @@ pub(super) fn tag_behind(
     side.reading(None, |m| drop(reload(m)), trail);
 }
 
+/// Another program writes the line `x` at the end of the todo file; gives
+/// the key that goes to it.
+pub(super) fn bare_behind(
+    side: &mut Side,
+    trail: &mut Vec<String>,
+) -> (&'static str, &'static str) {
+    trail.push("x behind".to_owned());
+    outside(side, "todo.txt", |lines| lines.push("x".to_owned()));
+    side.reading(None, |m| drop(reload(m)), trail);
+    ("G", "")
+}
+
 /// Whether the step byte `op` is an outside edit and a key after it.
 pub(super) fn rewrites(op: u8) -> bool {
     op >= REWRITE

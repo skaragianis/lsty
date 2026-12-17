@@ -730,13 +730,17 @@ fn refuses_and_writes_nothing() {
 
 #[test]
 fn an_id_that_cannot_be_appended_is_refused() {
-    // The id would turn the only word into a date or a done mark.
-    for word in ["2026-01-01", "x"] {
+    // The id would turn the only word of the task found into a date or a
+    // done mark; the stamp typed in front leaves that word as the text.
+    for (word, text) in
+        [("2026-01-01", "2026-01-01 2026-01-01"), ("x", "(A) x")]
+    {
         let params = AddParams {
             date: Toggle::Off,
-            ..chosen("k", &[word])
+            if_absent: true,
+            ..chosen("k", &[text])
         };
-        let (file, result) = run_with("", NONE, &params);
+        let (file, result) = run_with(&format!("{word}\n"), NONE, &params);
         let err = result.unwrap_err();
         let (code, message, hint) = parts(&err);
         assert_eq!(code, Code::InvalidValue, "{word}");
@@ -746,20 +750,23 @@ fn an_id_that_cannot_be_appended_is_refused() {
             "the text is only a prefix-like word; reword it first"
         );
         assert_eq!(err.text("field"), Some("id"));
-        assert_eq!(file, "", "{word}");
+        assert_eq!(file, format!("{word}\n"), "{word}");
     }
 }
 
 #[test]
-fn a_word_that_cannot_take_an_id_is_written_without_one_for_a_human() {
-    for word in ["2026-01-01", "x", "(A)"] {
-        let params = with_date(false, &[word]);
-        let (file, result) = run_with("", NONE, &params);
-        result.unwrap();
-        assert_eq!(file, format!("{word}\n"), "{word}");
-        let (file, result) = run_with("", AGENT, &params);
-        assert!(result.is_err(), "{word}");
-        assert_eq!(file, "", "{word}");
+fn a_text_of_stamps_alone_is_refused() {
+    for word in ["2026-01-01", "x", "(A)", "(a) 2026-01-01"] {
+        for setup in [NONE, AGENT] {
+            for date in [false, true] {
+                let params = with_date(date, &[word]);
+                let (file, result) = run_with("", setup, &params);
+                let err = result.unwrap_err();
+                let want = (Code::Usage, "add needs text", "");
+                assert_eq!(parts(&err), want, "{word}");
+                assert_eq!(file, "", "{word}");
+            }
+        }
     }
 }
 

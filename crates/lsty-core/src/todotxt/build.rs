@@ -163,3 +163,9 @@ fn with_created<'a>(parts: &Parts<'a>, anchor: Stamp) -> Option<Parts<'a>> {
 fn has_head(line: &Line, head: usize) -> bool {
     line.head().len() == head
 }
+
+/// Whether `a` and `b` have the same done mark, priority and dates.
+pub(super) fn same_head(a: &Parts<'_>, b: &Parts<'_>) -> bool {
+    (a.done, a.priority) == (b.done, b.priority)
+        && (a.completed, a.created) == (b.completed, b.created)
+}

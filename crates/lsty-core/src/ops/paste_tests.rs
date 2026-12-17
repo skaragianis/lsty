@@ -58,7 +58,7 @@ struct Case {
     said: &'static [&'static str],
 }
 
-const CASES: [Case; 20] = [
+const CASES: [Case; 21] = [
     Case {
         name: "a copy goes below the task",
         todo: "A\nB\n",
@@ -152,6 +152,14 @@ const CASES: [Case; 20] = [
         )],
         below: None,
         file: "A\n2026-09-29 Old\n",
+        said: &["pasted 1 task"],
+    },
+    Case {
+        name: "foreign stamps are read as add reads them",
+        todo: "A\n",
+        lines: &[("x (b)  2026-01-02 Call", false)],
+        below: None,
+        file: "A\n(B) 2026-09-29 Call\n",
         said: &["pasted 1 task"],
     },
     Case {
@@ -290,11 +298,13 @@ fn no_lines_is_refused() {
 #[test]
 fn text_with_no_description_is_refused() {
     let dir = folder("A\n", None);
-    let err =
-        paste_at(&dir, &[foreign(" \n ")], &Place::End).expect_err("refused");
-    assert_eq!(err.code(), Code::InvalidValue);
-    assert_eq!(err.message(), "empty task");
-    assert_eq!(dir.todo(), "A\n");
+    for text in [" \n ", "(A)", "x", "2026-01-02", "(b) 2026-01-02", "id:z"] {
+        let err =
+            paste_at(&dir, &[foreign(text)], &Place::End).expect_err(text);
+        assert_eq!(err.code(), Code::InvalidValue, "{text}");
+        assert_eq!(err.message(), "empty task", "{text}");
+        assert_eq!(dir.todo(), "A\n", "{text}");
+    }
 }
 
 #[test]

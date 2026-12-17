@@ -693,7 +693,7 @@ const SWEPT_DONE: &str = "x 2026-09-01 Old\nx 2026-09-01 pri:A\n\
 
 /// The words each synopsis placeholder but a reference stands for.
 const ARGUMENTS: &[(&str, &str)] = &[
-    ("TEXT…", "x"),
+    ("TEXT…", "y"),
     ("TERM…", "x"),
     ("PRIORITY", "A"),
     ("PRIORITY…", "A"),

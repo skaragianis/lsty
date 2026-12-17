@@ -9,10 +9,10 @@ use super::{
     idrules::refuse_agent_id,
     ids::Taken,
     ifabsent::{How, Placed},
-    newline::{clean_text, needs_text},
+    newline::{invalid_text, refuse_break},
     refs::{Target, invalid_id},
     result::Outcome,
-    rules::{blocked_error, check_rec, expand_first},
+    rules::{blocked_error, check_rec, expand_first, needs_text},
     run::run,
     seen::Seen,
     staged::{LineRef, Path},
@@ -21,11 +21,11 @@ use super::{
 };
 use crate::{
     errs::{
-        Added, Code, Error, Field, Fixed, Msg, Name, Of, Refusal, Result,
-        Source, TaskWords, Words, lossy,
+        Added, Code, Error, Field, Fixed, Msg, Name, Of, Piece, Refusal,
+        Result, Source, TaskWords, Words, lossy,
     },
     list::{FoundId, Snapshot, Task},
-    todotxt::{Id, Line, Parts, Priority, build},
+    todotxt::{Id, Line, Parts, Priority, build, typed_parts},
 };
 
 /// Where new lines go.
@@ -165,7 +165,7 @@ impl AddParams {
     /// A usage error.
     pub fn check(&self) -> Result<()> {
         if self.texts.is_empty() {
-            return Err(Error::new(Code::Usage, needs_text()));
+            return Err(needs_text("add"));
         }
         if self.blocks.is_some() && (self.texts.len() > 1 || self.if_absent) {
             return Err(Error::new(Code::Usage, Refusal::AddedAlone));
@@ -175,46 +175,35 @@ impl AddParams {
 }
 
 fn compose(env: &Env<'_>, p: &AddParams, raw: &str) -> Result<NewLine> {
-    let text = clean_text(raw)?;
-    let (own, body) = own_priority(text);
-    if let (Some(own), Some(given)) = (own, p.pri)
+    let text = raw.trim();
+    refuse_break(text.as_bytes(), Piece::Task, Some(Words::Addm))?;
+    // The stamps typed in front are the task's own, as `replace` reads
+    // them; a text of stamps alone has no words.
+    let typed = typed_parts(text.as_bytes());
+    if typed.description.is_empty() {
+        return Err(needs_text("add"));
+    }
+    if typed.done {
+        return Err(invalid_text(Refusal::NewDone.into(), Words::AddThenDo));
+    }
+    if let (Some(own), Some(given)) = (typed.priority, p.pri)
         && own != given
     {
         return Err(Error::new(Code::Usage, Refusal::HasPriority(own)));
     }
     let today = env.clock.today();
     let stamp = p.date.resolve(env.config.include_creation);
-    // A date typed in front is the creation date, so none is added.
-    let typed = backdated(body);
-    let body = typed.unwrap_or(body);
-    let created = (stamp && typed.is_none()).then(|| env.clock.today_stamp());
-    let body = expand_first(body, today)?;
+    let created = typed
+        .created
+        .or_else(|| stamp.then(|| env.clock.today_stamp()));
+    let body = expand_first(typed.description, today)?;
     let raw = build(&Parts {
-        priority: own.or(p.pri).or(env.config.default_priority),
+        priority: typed.priority.or(p.pri).or(env.config.default_priority),
         created,
         description: &body,
         ..Parts::default()
     });
     finish(env, p, raw)
-}
-
-/// The priority a text starts with, and the rest of it.
-pub(super) fn own_priority(text: &str) -> (Option<Priority>, &str) {
-    if let [b'(', letter, b')', b' ', ..] = text.as_bytes()
-        && let Some(own) = Priority::new(letter.to_ascii_uppercase())
-        && let Some(rest) = text.get(4..)
-    {
-        return (Some(own), rest);
-    }
-    (None, text)
-}
-
-/// The body without the blanks before it, when its first word is a date,
-/// which is then the creation date.
-pub(super) fn backdated(body: &str) -> Option<&str> {
-    let trimmed = body.trim_start_matches([' ', '\t']);
-    let line = Line::parse(trimmed);
-    trimmed.starts_with(line.created()?).then_some(trimmed)
 }
 
 /// Checks the tags of the composed line and decides which id it gets.

@@ -35,6 +35,11 @@ pub(super) fn edit_text(
     Ok(lossy(&text))
 }
 
+/// The refusal of `action` without text.
+pub(super) fn needs_text(action: &str) -> Error {
+    Error::new(Code::Usage, Refusal::NeedsText(action.into()))
+}
+
 /// [`edit_text`] for bytes, which keeps bytes that are not UTF-8.
 pub(super) fn edit_line(
     raw: &[u8],
@@ -43,8 +48,7 @@ pub(super) fn edit_line(
 ) -> Result<Vec<u8>> {
     let text = trim(raw);
     if text.is_empty() {
-        let failed = Refusal::NeedsText(action.into());
-        return Err(Error::new(Code::Usage, failed));
+        return Err(needs_text(action));
     }
     super::newline::refuse_break(text, Piece::Task, None)?;
     resolve_line(text, today)
@@ -59,8 +63,8 @@ pub(super) fn resolve_line(text: &[u8], today: Date) -> Result<Vec<u8>> {
 }
 
 /// `body` with the first `due:` and the first `t:` written as ISO dates.
-pub(super) fn expand_first(body: &str, today: Date) -> Result<Vec<u8>> {
-    expand(body.as_bytes(), today, false)
+pub(super) fn expand_first(body: &[u8], today: Date) -> Result<Vec<u8>> {
+    expand(body, today, false)
 }
 
 fn expand(body: &[u8], today: Date, all: bool) -> Result<Vec<u8>> {

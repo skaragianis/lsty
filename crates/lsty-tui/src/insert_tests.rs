@@ -302,11 +302,11 @@ fn a_busy_lock_keeps_the_draft() {
 fn a_failed_write_of_a_new_task_does_not_chain() {
     let (dir, mut model) = workdir_model(LIST, keeping());
     model.deps.config.lock_timeout = Duration::from_millis(50);
-    keys(&mut model, "ox");
+    keys(&mut model, "oz");
     let mut held = held_lock(dir.path());
     keys(&mut model, "<CR>");
     let text = model.edit.as_ref().map(|d| d.field.text().to_owned());
-    assert_eq!(text.as_deref(), Some("x"), "the draft was not kept");
+    assert_eq!(text.as_deref(), Some("z"), "the draft was not kept");
     assert!(model.message.text().unwrap_or("").contains("is busy"));
     held.release().unwrap();
     assert_eq!(todo_of(dir.path()), LIST);

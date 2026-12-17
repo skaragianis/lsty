@@ -525,7 +525,9 @@ fn in_a_panel_no_key_that_works_is_dim() {
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
 const SEEDED: [(ClauseKind, &str); 48] = [
-    ((K::Added, None), "write undo redo"),
+    // no add writes a line without an id, whose undo and redo say
+    // `added`: a text of stamps alone is refused
+    ((K::Added, None), "write"),
     ((K::Back, None), "write redo"),
     ((K::Blocked, None), "refused"),
     // `a dependent of b changed since`: a paste over one edited behind
@@ -600,7 +602,7 @@ const UNSAID: [(Pair, &str); 1] = [(
 
 /// The seeds that, together, make each kind of `SEEDED` and judge each pair
 /// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
-const WITNESSES: [&str; 47] = [
+const WITNESSES: [&str; 48] = [
     "a-blocker-in-both-files-is-its-open-todo-copy",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
     "a-field-dep-on-a-renewed-twin-says-the-line-its-old-dep-followed-to",
@@ -618,6 +620,8 @@ const WITNESSES: [&str; 47] = [
     "a-redo-that-would-link-a-twin-refuses",
     "a-refused-paste-names-the-line-it-would-add-by-its-words",
     "a-refused-undo-of-the-cut-keeps-its-dependents",
+    "a-repeated-tag-that-would-start-the-text-with-a-stamp-is-refused",
+    "a-stop-on-a-line-of-only-claim-words-is-refused-as-would-be-empty",
     "a-task-done-with-a-bad-rec-says-no-next-occurrence",
     "a-twin-refusal-names-the-row-shown-1",
     "a-visual-move-counts-the-tasks-moved-and-set-refuses-the-selection",
@@ -647,7 +651,6 @@ const WITNESSES: [&str; 47] = [
     "unblocked-names-after-an-outside-edit",
     "undep-of-a-task-that-does-not-wait-says-so",
     "undo-of-a-takeover-keeps-the-claim-note",
-    "undo-of-an-add-without-an-id-names-its-row",
 ];
 
 /// The most seeds a shard replays: a shard stays far from the time limit.

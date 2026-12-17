@@ -9,7 +9,7 @@ cmpjson stdout want.json
 # a sync conflict copy of the todo or done file is named, never read or written
 stderr '^lsty: warning: todo.txt: sync conflict copy todo.sync-conflict-20241231-235959-ABCDEFG.txt$'
 stderr '^lsty: warning: done.txt: sync conflict copy done \(conflicted copy 2024-12-31 235959\).txt$'
-exec lsty --no-config --human add x
+exec lsty --no-config --human add y
 stderr -count=2 'sync conflict copy'
 cmp todo.sync-conflict-20241231-235959-ABCDEFG.txt copy.want
 cmp 'done (conflicted copy 2024-12-31 235959).txt' done.want

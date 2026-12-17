@@ -39,7 +39,7 @@ mod same;
 mod twins;
 mod waits;
 
-use behind::{followed, rewrites, rewriting, tag_behind, tag_of};
+use behind::{bare_behind, followed, rewrites, rewriting, tag_behind, tag_of};
 use claims::{
     Claim, Held, Reopen, back_to, claimed_by, echoes_held, heads, said_held,
     said_of_lines, touched,
@@ -214,9 +214,9 @@ const DUE: u8 = 0xEE;
 /// person taking a claim that was an agent's, the start kept.
 const UNOWN: u8 = 0xED;
 
-/// The step byte that adds the text `x` with no creation date: the line
-/// cannot take an `id:` (it would become a done mark), so the message says
-/// `N added: x`, with no id. No seed holds it, so the seeds keep their keys.
+/// The step byte with which another program writes the line `x` at the
+/// end of the todo file, which cannot take an `id:` (it would become a
+/// done mark), and `G` goes to it.
 const BARE: u8 = 0xE8;
 
 /// The step byte that presses `go`, which an archived task with no id
@@ -1458,8 +1458,8 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// a field or prompt is open. `MINUTE` and `DAY` are the clock moving
 /// instead; `CLIP` another program's text on the clipboard, the next byte
 /// picking it; `DUE` and
-/// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` adds `x`, and
-/// `DEP_ONLY` `dep:b`; `GO` presses `go`.
+/// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` writes `x`
+/// behind, and `DEP_ONLY` `dep:b`; `GO` presses `go`.
 ///
 /// # Panics
 ///
@@ -1546,16 +1546,11 @@ fn step(
 /// `<CR>` that ends the field, typed here or by a later step, is checked
 /// against the lines of the key that opened it.
 fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
-    // a step leaves the settings as it found them
-    let creation = side.model.deps.config.include_creation;
     let typed = (op == RETYPE).then(|| retyped(side)).flatten();
     let (key, then) = match op {
         DUE => ("gD", ""),
+        BARE => bare_behind(side, trail),
         UNOWN => UNOWNED,
-        BARE => {
-            side.model.deps.config.include_creation = false;
-            ("o", "x")
-        }
         HIDE => (":", "set hidden_tasks=later,blocked"),
         GO => ("go", ""),
         remembered::GV => ("gv", ""),
@@ -1573,7 +1568,6 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
         trail.push(then.to_owned());
         side.checked(then, trail);
     }
-    side.model.deps.config.include_creation = creation;
 }
 
 /// Checks that the prompt of `kind` filled with `word` wrote each line it
