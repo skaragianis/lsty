@@ -35,6 +35,9 @@ pub(in crate::fuzzing) enum Tagged {
     /// The id, and the one it replaced when the message says so
     /// (`(was id:X)`).
     Id(String, Option<String>),
+    /// The id another task's line holds (`id:I is taken by N`), which the
+    /// key did not act on.
+    Taken(String),
     /// Any other word, as the line holds it.
     Word(Vec<u8>),
 }
@@ -44,7 +47,7 @@ impl Tagged {
     pub(in crate::fuzzing) fn on(&self, line: &Line) -> bool {
         let [key, value] = match self {
             Self::Due(day) => [&b"due"[..], day.as_bytes()],
-            Self::Id(id, _) => [&b"id"[..], id.as_bytes()],
+            Self::Id(id, _) | Self::Taken(id) => [&b"id"[..], id.as_bytes()],
             Self::Word(w) => return line.tokens().any(|t| t.text == *w),
         };
         line.tokens().any(|t| t.is_tag(key) && t.value == value)
@@ -66,7 +69,10 @@ impl Tagged {
                 let first = was.tokens().find(|t| t.is_tag(b"id"));
                 first.is_some_and(|t| String::from_utf8_lossy(t.value) == *old)
             }
-            Self::Id(_, None) | Self::Due(_) | Self::Word(_) => true,
+            Self::Id(_, None)
+            | Self::Taken(_)
+            | Self::Due(_)
+            | Self::Word(_) => true,
         };
         holds(line) && holds(was) == already && replaced
     }

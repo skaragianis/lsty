@@ -855,7 +855,7 @@ impl Side {
                 || body.moves().any(|m| m.shifts(&row))
                 || moved;
             assert!(
-                said == Said::Already || (!idle && did),
+                matches!(said, Said::Already | Said::Kept) || (!idle && did),
                 "{n} unchanged: {}",
                 press.name
             );
