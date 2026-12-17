@@ -25,11 +25,15 @@ pub(super) const RETYPE: u8 = 0xE0;
 
 /// The dependents the lines of the clipboard hold, as the list keeps them:
 /// how many times the clipboard was written, and the lines that hold some;
+/// and of each of its lines, the todo lines that were exactly it in the
+/// reading the key that wrote it copied it from, 0 for a line of the done
+/// file, which a paste counts its moves against (`claims::moves`);
 /// and what each paste that stands gave a line, whatever the clipboard is.
 #[derive(Clone, Default)]
 pub(super) struct Clip {
     copies: usize,
     pub(super) links: Vec<Links>,
+    pub(super) had: Vec<usize>,
     gave: Vec<Gave>,
     /// The undo and redo stacks after the last key.
     stacks: [usize; 2],
@@ -750,6 +754,7 @@ pub(super) fn clip_after(
         links,
         gave,
         stacks,
+        had: clip.had,
     }
 }
 
@@ -1105,14 +1110,30 @@ pub(super) fn clip_held(
     for links in &mut clip.links {
         links.follow(press.moved[0], (before, wrote), (stacks, press.way()));
     }
+    let wrote_board = clip.copies != board.copies();
     let text = board.read().unwrap_or_default();
     let board = (&text[..], board.copies());
-    clip_after(
+    let mut clip = clip_after(
         clip,
         (pasted, (stacks, press.way()), press.moved[0]),
         (before, wrote),
         board,
-    )
+    );
+    if wrote_board {
+        clip.had = had(&text, press.over, press.listed);
+    }
+    clip
+}
+
+/// Of each line of `text`, copied from the rows `over` of the files the
+/// list read (`listed`), the todo lines that were exactly it: 0 for a line
+/// of the done file.
+pub(super) fn had(text: &[u8], over: &[Spot], listed: &Files) -> Vec<usize> {
+    let todo = lines(&listed[0]);
+    let twins = |line: &[u8]| todo.iter().filter(|l| **l == line).count();
+    (lines(text).into_iter().zip(over))
+        .map(|(line, at)| if at.0 == 0 { twins(line) } else { 0 })
+        .collect()
 }
 
 /// What `RETYPE` types back of the clipboard of `side`, if anything.

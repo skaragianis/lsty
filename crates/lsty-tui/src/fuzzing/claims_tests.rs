@@ -990,7 +990,7 @@ fn counts_say_their_lines(files: &Files) {
         after[1].extend_from_slice(archive);
         press.files = [&before, &after];
         press.runs = Some(runs);
-        let held = || counts_held(&press, &board);
+        let held = || counts_held(&press, &board, &Clip::default());
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     let count =
@@ -1460,7 +1460,7 @@ fn a_prompt_a_move_and_a_yank_count_what_they_did() {
             press.said = read(said.clone());
             let after = [after.as_bytes().to_vec(), Vec::new()];
             press.files = [&before, &after];
-            let held = || counts_held(&press, board);
+            let held = || counts_held(&press, board, &Clip::default());
             let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
             assert_eq!(held, holds, "{said:?} on {after:?}");
         }
@@ -1471,7 +1471,7 @@ fn a_prompt_a_move_and_a_yank_count_what_they_did() {
     press.aim = Some(Action::Undo);
     let pasted = [b"A\nB\nA B".to_vec(), Vec::new()];
     press.files = [&pasted, &before];
-    counts_held(&press, &board);
+    counts_held(&press, &board, &Clip::default());
 }
 
 /// The todo files a step gives back, its undo found and wrote; the same of

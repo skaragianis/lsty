@@ -86,13 +86,36 @@ fn a_yank_writes_nothing_and_is_not_an_undo_step() {
     }
 }
 
+/// A yanked archive row pastes a copy, whatever todo lines share its
+/// text: here a twin that an outside write removes before the paste. Its
+/// twin in the todo file, yanked, is no move while it is still there.
 #[test]
 fn an_archive_row_can_be_yanked() {
-    let dir = workdir("A\n");
-    fs::write(dir.path().join("done.txt"), "x 2026-09-01 Old\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    let mut model = model_with_archive(dir.path(), &Board::default());
-    assert_eq!(press(&mut model, "jyy"), copy("x 2026-09-01 Old"));
+    let twin = "A\nx 2026-09-01 Old\n";
+    for (todo, yank, now) in [
+        ("A\n", "jyy", "A\n"),
+        (twin, "Gyy", "A\n"),
+        (twin, "jyy", twin),
+    ] {
+        let dir = workdir(todo);
+        let done = dir.path().join("done.txt");
+        fs::write(&done, "x 2026-09-01 Old\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let board = Board::default();
+        let mut model = model_with_archive(dir.path(), &board);
+        let copied = press(&mut model, yank);
+        assert_eq!(copied, copy("x 2026-09-01 Old"), "{todo:?} {yank}");
+        board.take(&copied);
+        fs::write(dir.path().join("todo.txt"), now)
+            .unwrap_or_else(|e| panic!("{e}"));
+        reload(&mut model);
+        keys(&mut model, "ggp");
+        let pasted = now.replacen('\n', "\n2026-09-29 Old id:t001\n", 1);
+        assert_eq!(todo_of(dir.path()), pasted, "{todo:?} {yank}");
+        let archive = fs::read_to_string(&done).unwrap_or_default();
+        assert_eq!(archive, "x 2026-09-01 Old\n", "{todo:?} {yank}");
+        assert_eq!(model.message.text(), Some("pasted 1 task"), "{yank}");
+    }
 }
 
 // 34.x with 43: a delete yanks what it deletes
