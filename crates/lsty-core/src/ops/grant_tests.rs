@@ -87,6 +87,15 @@ fn a_new_task_gives_the_id_too() {
                 "Write docs id:t001\n2026-09-29 Call client dep:t001 id:aaaa\n",
             ),
         ),
+        // The id a grant writes is taken: the new task draws another.
+        (
+            "Write docs\n",
+            "aaaa",
+            "Call client dep:aaaa",
+            Some(
+                "Write docs id:aaaa\n2026-09-29 Call client dep:aaaa id:bbbb\n",
+            ),
+        ),
         // The task has an id by the time of the write: a grant never moves
         // it, and the new task never takes it.
         ("Alpha id:a\nT dep:a\n", "f", "New id:a dep:f", None),

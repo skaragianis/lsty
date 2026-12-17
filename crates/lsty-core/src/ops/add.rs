@@ -112,8 +112,16 @@ pub(super) struct NewLine {
 }
 
 impl NewLine {
+    /// The id a person typed or chose, which lsty may write.
+    pub(super) const fn chosen_id(&self) -> Option<&Id> {
+        match &self.wanted {
+            Wanted::Typed(id) | Wanted::Chosen(id) => Some(id),
+            Wanted::Fresh | Wanted::Random | Wanted::Unwritable(_) => None,
+        }
+    }
+
     /// The id that names the task: the one in the text, or the one
-    /// chosen.
+    /// chosen, or one lsty may not write.
     pub(super) fn key_id(&self) -> Option<&[u8]> {
         match &self.wanted {
             Wanted::Typed(id) | Wanted::Chosen(id) => {

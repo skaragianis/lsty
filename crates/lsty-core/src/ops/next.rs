@@ -5,7 +5,8 @@
 use super::{
     claim::owner_of,
     env::{Actor, Env},
-    id::own_id,
+    id::{Pick, own_id},
+    ids::Taken,
     lifecycle::{blockers, by_actor, undep_hint, with_claim},
     result::Outcome,
     run::run,
@@ -176,7 +177,15 @@ fn claim(
     chosen: &Chosen,
     id: TaskId,
 ) -> Result<()> {
-    let given = own_id(tx, env, id, None)?;
+    let given = own_id(
+        tx,
+        env,
+        id,
+        Pick {
+            chosen: None,
+            taken: &mut Taken::new([]),
+        },
+    )?;
     if given.is_some() {
         tx.did_last();
     }
