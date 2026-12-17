@@ -162,6 +162,14 @@ impl<'a> Retelling<'a> {
                 let msg = Clause::FinishedMove(task, id.clone()).into();
                 (found.then_some(Cow::Owned(msg)), Vec::new())
             }
+            Some(Clause::Of(waiter, errs::Of::Stopped(names, holder))) => {
+                let mut names = names.clone();
+                refind_all(&mut names, self.files.1, false);
+                let msg = waiter
+                    .clone()
+                    .of(errs::Of::Stopped(names.clone(), holder.clone()));
+                ((!names.is_empty()).then_some(Cow::Owned(msg)), Vec::new())
+            }
             Some(Clause::Of(waiter, of @ errs::Of::Waits(..))) => {
                 let mut of = of.clone();
                 let (kept, gone) = self.relinked((waiter, &mut of));

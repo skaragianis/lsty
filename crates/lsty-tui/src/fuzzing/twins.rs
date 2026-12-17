@@ -69,7 +69,7 @@ pub(super) fn dep_held(
         else {
             continue;
         };
-        let (Left::Named(names) | Left::Unshown(names, _)) = &twins.left
+        let (Left::Named(names) | Left::Unshown(names, ..)) = &twins.left
         else {
             continue;
         };
@@ -119,22 +119,12 @@ impl Refusal<'_> {
             .map(|s| line_named(s, rows, files, name));
         match &twins.left {
             Left::Named(names) => self.named(twins.lines, names, at),
-            Left::Hidden(switch) => self.hidden(twins.lines, *switch),
-            Left::Unshown(names, switch) => {
+            Left::Hidden(switch, other) => {
+                self.hidden(twins.lines, *switch, *other);
+            }
+            Left::Unshown(names, switch, other) => {
                 self.named(twins.lines, names, at);
-                let first =
-                    names.first().map(|n| line_named(n, rows, files, name));
-                let first =
-                    first.and_then(|at| line_at(files, at)).map(Line::parse);
-                assert!(
-                    names.iter().all(|n| n.row().is_none()),
-                    "shown: {name}"
-                );
-                assert_eq!(
-                    first.and_then(|l| self.hiding(&l)),
-                    *switch,
-                    "{name}"
-                );
+                self.acted_hidden(*switch, *other);
             }
             Left::Bare(file) => self.bare(twins.lines, *file, at),
         }
@@ -216,20 +206,31 @@ impl Refusal<'_> {
         other.any(|c| line.as_ref().is_some_and(|l| c.copy_of(l)))
     }
 
-    /// The lines of todo.txt that hold the id are `lines` and none is a
-    /// row; `switch` is the first switch that is off and hides the first of
-    /// them, `gc` when none is.
-    fn hidden(&self, lines: usize, switch: Option<Hidden>) {
+    /// The lines of todo.txt that hold the id are `lines`, and the hint
+    /// is of the one the key acted on.
+    fn hidden(&self, lines: usize, switch: Option<Hidden>, other: bool) {
+        let held = self.on(0);
+        assert!(held.len() == lines, "{lines} lines: {}", self.press.name);
+        self.acted_hidden(switch, other);
+    }
+
+    /// The line of todo.txt the key acted on (the first pressed that holds
+    /// the id, else the first that does) is no row, and `switch` is the
+    /// first switch that is off and hides it, `gc` when none is; `other`
+    /// says whether a row shows another twin.
+    fn acted_hidden(&self, switch: Option<Hidden>, other: bool) {
         let name = self.press.name;
-        let twins: Vec<_> = (self.press.files[1][0].split(|b| *b == b'\n'))
-            .enumerate()
-            .filter(|(_, l)| has_id(l, self.id))
-            .collect();
-        assert!(twins.len() == lines, "{lines} lines: {name}");
-        let row = |at| self.rows.values().any(|r| *r == (0, at));
-        assert!(!twins.iter().any(|(at, _)| row(*at)), "shown: {name}");
-        let first = Line::parse(twins[0].1);
-        assert_eq!(self.hiding(&first), switch, "{name}");
+        let acted = (self.press.seen.iter())
+            .find(|s| s.0 == 0 && self.holds(**s))
+            .copied()
+            .or_else(|| self.on(0).first().copied());
+        let acted = acted.unwrap_or_else(|| panic!("no line: {name}"));
+        assert!(!self.rows.values().any(|r| *r == acted), "shown: {name}");
+        let others = self.rows.values().any(|r| r.0 == 0 && self.holds(*r));
+        assert_eq!(others, other, "{name}");
+        let line = line_at(self.press.files[1], acted)
+            .unwrap_or_else(|| panic!("no line {acted:?}: {name}"));
+        assert_eq!(self.hiding(&Line::parse(line)), switch, "{name}");
     }
 
     /// The first switch that is off and hides `line` of todo.txt.

@@ -494,6 +494,22 @@ const RETOLD: &[Retold] = &[
          id:b! is on 2 lines of todo.txt; hides at the next key or in 2 \
          seconds",
     ],
+    // a stop names the blocker where its id finds it now
+    [
+        "B id:b\nG started:2026-09-29T0700Z\n",
+        "jccdep:b<CR>u",
+        "Z\nB id:b +p\nG started:2026-09-29T0700Z\n",
+        "<C-r>",
+        "redid: 3 dep:b; 3 stopped: waits for 2",
+    ],
+    // not when its id finds two tasks
+    [
+        "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\n",
+        "xu",
+        "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\nA2 id:a\n",
+        "<C-r>",
+        "redid: 1 reopened; id:a is on 2 lines of todo.txt",
+    ],
 ];
 
 /// An undo or a redo says nothing of its step that is no longer true. A

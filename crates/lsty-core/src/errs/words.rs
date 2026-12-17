@@ -27,7 +27,7 @@ pub(super) const fn between(prev: &Clause, next: &Clause) -> &'static str {
             _,
             Clause::Tail(_)
             | Clause::Screen(
-                Screen::Hidden(_) | Screen::NewId(_) | Screen::RenewId(_),
+                Screen::Hidden(..) | Screen::NewId(_) | Screen::RenewId(_),
             ),
         ) => "",
         _ => "; ",
@@ -684,6 +684,20 @@ fn unlinked(name: &Shown, why: &str) -> String {
     format!("{name} is archived and {why} — x reopens it first")
 }
 
+/// What the tail of a refusal says when the line acted on is hidden: no twin
+/// of it is shown, or another is and it is not, and the step that shows it.
+fn hidden(switch: Option<Hidden>, other: bool) -> String {
+    let step = switch.map_or_else(
+        || "gc".to_owned(),
+        |what| format!("the {} switch in [5] Filters", what.label()),
+    );
+    if other {
+        format!(", the line it acted on is not shown — {step} shows it")
+    } else {
+        format!(", none shown — {step} shows them")
+    }
+}
+
 fn on_screen(w: W, screen: &Screen) -> W {
     let words = match screen {
         Screen::Notice(notice) => notice.words().to_owned(),
@@ -716,13 +730,7 @@ fn on_screen(w: W, screen: &Screen) -> W {
         Screen::Theme(name, path) => {
             saved(&format!("theme {name}"), path.as_deref())
         }
-        Screen::Hidden(switch) => {
-            let step = switch.map_or_else(
-                || "gc".to_owned(),
-                |what| format!("the {} switch in [5] Filters", what.label()),
-            );
-            format!(", none shown — {step} shows them")
-        }
+        Screen::Hidden(switch, other) => hidden(*switch, *other),
         Screen::NewId(at) => format!(" — :id {at} gives one a new id"),
         Screen::RenewId(at) => format!(" — :id {at} gives it a new id"),
         Screen::Sticky => "hides at the next key or in 2 seconds".to_owned(),
@@ -1319,11 +1327,11 @@ mod tests {
             ),
             (
                 of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(Screen::Hidden(None))),
+                    .with(Clause::Screen(Screen::Hidden(None, false))),
                 "1 is done, none shown — gc shows them",
             ),
             (
-                screen(Screen::Hidden(Some(Hidden::Done))),
+                screen(Screen::Hidden(Some(Hidden::Done), false)),
                 ", none shown — the Done switch in [5] Filters shows them",
             ),
             (
@@ -1364,6 +1372,15 @@ mod tests {
     /// of one that does not find its task.
     fn rows_7() -> Vec<(Msg, &'static str)> {
         vec![
+            (
+                screen(Screen::Hidden(None, true)),
+                ", the line it acted on is not shown — gc shows it",
+            ),
+            (
+                screen(Screen::Hidden(Some(Hidden::Later), true)),
+                ", the line it acted on is not shown — the Later switch in \
+                 [5] Filters shows it",
+            ),
             (
                 of("1", Of::IsNowId("vpa1".into(), "old/key".into()))
                     .with(Clause::Followed(vec![n("2")], "vpa1".into()))

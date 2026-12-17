@@ -354,6 +354,14 @@ const COUNTED: &[Counted] = &[
         ":set hidden_tasks=<CR>/D<CR>:do id:k<CR>",
         "id:k is on 2 lines, none shown \u{2014} gc shows them",
     ),
+    // the line the key acted on has no row, another twin has: the hint is
+    // of the line acted on, never of the twin a row shows
+    (
+        "x 2026-12-01 A id:k\nB id:k\nD\n",
+        ":set hidden_tasks=<CR>/B<CR>:do id:k<CR>",
+        "id:k is on 2 lines, the line it acted on is not shown \u{2014} gc \
+         shows it",
+    ),
     // a move that would leave a twin names the twin by the row it is on,
     // and its hint the row moved
     (

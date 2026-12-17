@@ -174,6 +174,7 @@ pub(crate) enum Lie {
     NoIdAsIdFindsNone,
     IdFindsNoneAsNoId,
     HiddenSwitch,
+    HiddenAsOtherShown,
     TakesNoTasksCommand,
     NoTaskHeld,
     RunVerb,
@@ -674,6 +675,9 @@ impl Leaf<'_> {
             Self::Hidden(switch) => {
                 nth(switch, [(Lie::HiddenSwitch, other_hidden(*switch))], j)
             }
+            Self::Others(other) => {
+                flip(other, Lie::HiddenAsOtherShown, [false, true], j)
+            }
             Self::Verb(verb) => {
                 flip(verb, Lie::RunVerb, [Verb::Do, Verb::Reopen], j)
             }
@@ -951,7 +955,7 @@ fn shut_sibling(screen: &Screen, press: &Press<'_>) -> Option<(Lie, Screen)> {
         | Screen::Sorted(_)
         | Screen::Opened(_)
         | Screen::Set(..)
-        | Screen::Hidden(_)
+        | Screen::Hidden(..)
         | Screen::NewId(_)
         | Screen::RenewId(_)
         | Screen::Theme(..)
