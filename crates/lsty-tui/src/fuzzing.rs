@@ -1343,7 +1343,7 @@ fn places(c: &Clause, undo: bool) -> Vec<(usize, &Clause, At)> {
 fn own(c: &Clause, undo: bool) -> At {
     let turned = c.kind.turned();
     // The task an undo takes out was a row of the list before it.
-    if undo && matches!(c.kind, Kind::Added) {
+    if undo && matches!(c.kind, Kind::Added { .. }) {
         return At::Before;
     }
     (if turned { At::Before } else { At::After }).seen(undo, turned)
