@@ -49,6 +49,27 @@ impl Tagged {
         };
         line.tokens().any(|t| t.is_tag(key) && t.value == value)
     }
+
+    /// Whether `line` holds the tag (`has`), or not, and `was`, the line
+    /// before the key, did as well when `already`, else not; and held as its
+    /// first `id:` the id this one replaced, when the message says which
+    /// (`(was id:X)`).
+    pub(in crate::fuzzing) fn held(
+        &self,
+        has: bool,
+        already: bool,
+        [line, was]: [&Line; 2],
+    ) -> bool {
+        let holds = |l: &Line| self.on(l) == has;
+        let replaced = match self {
+            Self::Id(_, Some(old)) => {
+                let first = was.tokens().find(|t| t.is_tag(b"id"));
+                first.is_some_and(|t| String::from_utf8_lossy(t.value) == *old)
+            }
+            Self::Id(_, None) | Self::Due(_) | Self::Word(_) => true,
+        };
+        holds(line) && holds(was) == already && replaced
+    }
 }
 
 /// What a clause says the line of its task holds once the key wrote it.
