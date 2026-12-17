@@ -1578,15 +1578,18 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
 
 /// Checks that the prompt of `kind` filled with `word` wrote each line it
 /// was to write on (`opened`) that it changes, from the files `before` it to
-/// those `after`; a start of tasks one of which waits for an open task is
-/// refused, and writes none.
+/// those `after`; a start that would start a blocked line (one it changes)
+/// is refused, and writes none.
 fn wrote_each(
     (kind, word): (PromptKind, &str),
     opened: &[(usize, usize)],
     [before, after]: [&Files; 2],
     trail: &[String],
 ) {
-    let blocked = |at: &_| waits::blocked_at(before, *at);
+    let blocked = |at: &_| {
+        let line = line_at(before, *at).unwrap_or_default();
+        waits::blocked_at(before, *at) && changes(kind, word, line)
+    };
     let refused = word == &START[1..] && opened.iter().any(blocked);
     for &at in opened {
         let was = line_at(before, at).unwrap_or_default();

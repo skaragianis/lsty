@@ -4,6 +4,7 @@
 use lsty_core::errs::{After, Verb};
 
 use super::*;
+use crate::fuzzing::{PromptKind, START, wrote_each};
 
 /// A refusal of the selection is of the command the range the `:` line ran
 /// with names, none with no range; a command of the list is named as
@@ -83,6 +84,41 @@ pub(super) fn writes_nothing() {
         let said = [C::Way(way, false), C::Said(Fixed::ListChanged)];
         assert_eq!(holds(&said, aim, &files), held, "{way:?} of {aim:?}");
     }
+}
+
+/// A start is refused for a blocked line it changes, not for a done one or
+/// one that holds the word; the refusal writes none.
+pub(super) fn starts_refused() {
+    let word = &START[1..];
+    let start = |before: &[u8], after: &[u8], opened: &[(usize, usize)]| {
+        let [before, after]: [Files; 2] =
+            [before, after].map(|f| [f.to_vec(), Vec::new()]);
+        let held = || {
+            wrote_each(
+                (PromptKind::AddTag, word),
+                opened,
+                [&before, &after],
+                &[],
+            );
+        };
+        catch_unwind(AssertUnwindSafe(held)).is_ok()
+    };
+    let done = "A id:a\nx 2026-12-01 D dep:a";
+    let wrote = format!("{done}{START}");
+    assert!(start(done.as_bytes(), wrote.as_bytes(), &[(0, 1)]));
+    let held = format!("F dep:a{START}");
+    let (before, after) = (
+        format!("A id:a\nx 2026-12-01 E\n{held}"),
+        format!("A id:a\nx 2026-12-01 E{START}\n{held}"),
+    );
+    assert!(start(
+        before.as_bytes(),
+        after.as_bytes(),
+        &[(0, 1), (0, 2)]
+    ));
+    let blocked = "A id:a\nB dep:a";
+    let wrote = format!("{blocked}{START}");
+    assert!(!start(blocked.as_bytes(), wrote.as_bytes(), &[(0, 1)]));
 }
 
 /// A refusal on one closed task names it as the list showed it (`shown`),
