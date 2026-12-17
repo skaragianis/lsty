@@ -394,8 +394,8 @@ fn behind(
     let seen = side.model.lost.owed() == Owed::Seen;
     let typed = side.model.typed_count();
     let places = |m: &Model| m.rows_of(typed).iter().map(Row::place).collect();
-    let (mut covered, empty): (Vec<Place>, _) =
-        (places(&side.model), side.model.rows.is_empty());
+    let mut covered: Vec<Place> = places(&side.model);
+    let unheld = side.model.visual.is_none();
     let Rewrite {
         moved,
         held,
@@ -408,9 +408,11 @@ fn behind(
         side.moved = Some(moved);
     } else {
         side.reading(Some(&held), |m| drop(reload(m)), trail);
-        // Over an empty list nothing was typed: the key takes the row the
-        // reading put under the cursor, as it stands.
-        if empty && typed == 0 {
+        // Where nothing was typed (a digit dropped after a key that matched
+        // nothing, or an empty list) and nothing is selected, the key aims at
+        // the rows after the reading: it takes the row the reading put under
+        // the cursor, as it stands.
+        if unheld && typed == 0 {
             (covered, tasks, lines) = (places(&side.model), Vec::new(), after);
         }
     }
