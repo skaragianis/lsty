@@ -57,19 +57,26 @@ const NANOS_PER_MINUTE: i128 = 60_000_000_000;
 pub(crate) const MESSAGE_LIFE: Duration = Duration::from_secs(2);
 
 /// What a reading took from under the person, which the next key that
-/// writes, or `y`, says instead of acting.
+/// writes, or `y`, says instead of acting: a refusal owed and the keys
+/// typed, two facts, so nothing that ends the keys ends the refusal.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub(crate) enum Lost {
-    #[default]
-    None,
+pub(crate) struct Lost {
+    owed: Owed,
     /// The lines of the keys typed so far: lost with those keys. Holds the
     /// count typed, and the lines of it that are still shown and stand in
     /// one run (as a selection narrows at each reading); none when none
     /// are, or when a selection or an open command line holds the keys
     /// and knows them.
-    Keys(usize, Vec<Place>),
+    keys: Option<(usize, Vec<Place>)>,
+}
+
+/// The refusal a reading left owed.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) enum Owed {
+    #[default]
+    None,
     /// The selection a reading ended: a prompt the next key opens has no
-    /// task; any other key leaves it [`Lost::Seen`].
+    /// task; any other key leaves it [`Owed::Seen`].
     Selection,
     /// What the person saw, under the keys lost or a field they opened:
     /// lost through keys that write nothing, until an own write or a new
@@ -78,21 +85,61 @@ pub(crate) enum Lost {
 }
 
 impl Lost {
+    /// What the person saw is lost, with no keys typed.
+    pub(crate) fn seen() -> Self {
+        Self {
+            owed: Owed::Seen,
+            keys: None,
+        }
+    }
+
+    /// Whether nothing is owed and no keys are lost.
+    pub(crate) fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The refusal owed.
+    pub(crate) fn owed(&self) -> Owed {
+        self.owed
+    }
+
+    /// The count typed and the lines it still holds, when keys were lost.
+    pub(crate) fn keys(&self) -> Option<(usize, &[Place])> {
+        self.keys
+            .as_ref()
+            .map(|(count, held)| (*count, held.as_slice()))
+    }
+
+    /// Holds the keys typed, lost by a reading.
+    pub(crate) fn hold_keys(&mut self, count: usize, held: Vec<Place>) {
+        self.keys = Some((count, held));
+    }
+
+    /// Ends the keys lost; the refusal owed stays.
+    pub(crate) fn end_keys(&mut self) {
+        self.keys = None;
+    }
+
+    /// Owes a refusal; a selection ended drops the keys it held.
+    pub(crate) fn owe(&mut self, owed: Owed) {
+        if owed == Owed::Selection {
+            self.keys = None;
+        }
+        self.owed = owed;
+    }
+
     /// The lines of the tasks a press with `count` is about: those the
     /// count typed before a reading still covers, when it covers any.
     pub(crate) fn held(&self, count: usize) -> Option<&[Place]> {
-        match self {
-            Self::Keys(typed, held) if *typed == count && !held.is_empty() => {
-                Some(held)
-            }
-            Self::None | Self::Keys(..) | Self::Selection | Self::Seen => None,
-        }
+        self.keys()
+            .filter(|&(typed, held)| typed == count && !held.is_empty())
+            .map(|(_, held)| held)
     }
 
     /// Whether the keys typed are lost and `count` covers none of what
     /// they held: none was left, or digits came after the reading.
     pub(crate) fn covers_none(&self, count: usize) -> bool {
-        matches!(self, Self::Keys(..)) && self.held(count).is_none()
+        self.keys.is_some() && self.held(count).is_none()
     }
 }
 
@@ -559,10 +606,10 @@ impl Model {
     /// list ends it once it has read the tasks still covered.
     fn lost_keys(&mut self, outcome: Outcome, keys: Keys) -> Lost {
         if matches!(outcome, Outcome::Pending) {
-            return Lost::None;
+            return Lost::default();
         }
         let lost = self.lost.clone();
-        if keys == Keys::List && matches!(lost, Lost::Keys(..)) {
+        if keys == Keys::List && lost.keys().is_some() {
             return lost;
         }
         self.end_lost_keys();
@@ -590,8 +637,8 @@ impl Model {
         }
         let alone = self.visual.is_none() && self.line.is_none();
         let cmds = self.run(action, count);
-        if alone && matches!(self.lost, Lost::Keys(..)) {
-            self.lost = Lost::None;
+        if alone {
+            self.lost.end_keys();
         }
         cmds
     }
@@ -605,9 +652,11 @@ impl Model {
         count: usize,
         lost: Lost,
     ) -> Vec<Cmd> {
-        self.lost = Lost::Seen;
-        let (held, kind) = match (lost, PromptKind::of(action)) {
-            (Lost::Keys(typed, held), Some(kind)) if self.visual.is_none() => {
+        self.lost = Lost::seen();
+        let (held, kind) = match (lost.owed, lost.keys, PromptKind::of(action))
+        {
+            (Owed::Selection, _, Some(kind)) => (Vec::new(), kind),
+            (_, Some((typed, held)), Some(kind)) if self.visual.is_none() => {
                 // Digits typed after the reading make no count of it.
                 if typed != count {
                     self.say_changed();
@@ -615,7 +664,6 @@ impl Model {
                 }
                 (held, kind)
             }
-            (Lost::Selection, Some(kind)) => (Vec::new(), kind),
             _ => return self.run(action, count),
         };
         // With no task held there is none to refuse: its `<CR>` says why.

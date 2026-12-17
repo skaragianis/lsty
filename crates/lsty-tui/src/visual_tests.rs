@@ -909,8 +909,9 @@ const WAITS_Z: &str = "A dep:z\nZ id:z\n";
 const SOME_ARCHIVED: Option<&str> = Some(Notice::SomeArchived.words());
 
 /// The file, the done file after a `|`, keys to where they are typed, those
-/// typed before the reading, what it reads, each reading after a `|`, those
-/// typed after, the file left, and the word said.
+/// typed before each reading, split by `|` as the readings are, what it
+/// reads, each reading after a `|`, those typed after, the file left, and
+/// the word said.
 type Under = (
     &'static str,
     &'static str,
@@ -1585,6 +1586,47 @@ const UNDER_WAY: &[Under] = &[
         "A +k\nB\nC +k\n",
         LOOK,
     ),
+    // A count typed across a reading, after an earlier reading ended a
+    // selection, opens on the tasks it covered, or on none; the refusal
+    // owed outlives the keys.
+    (
+        ABC,
+        "",
+        "vj|j3",
+        "C\n|C\nN\n",
+        "gdfri<CR><CR>",
+        "C due:2026-10-02\nN\n",
+        None,
+    ),
+    (ABC, "", "vj|j3", "\n|N\n", "gdfri<CR><CR>", "N\n", KEPT),
+    (ABC, "", "vj|j3", "C\n|C\nN\n", "jx", "C\nN\n", LOOK),
+    (
+        ABCD,
+        "j",
+        "2",
+        ZABCD,
+        "jx",
+        "Z\nA\nB\nC\nx 2026-09-29 D\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "2",
+        "Z\nA\nB\nC\nD\n|Y\nZ\nA\nB\nC\nD\n",
+        "gdfri<CR><CR>",
+        "Y\nZ\nA\nB due:2026-10-02\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nB +k\nC\nD\n|A\nD\n",
+        "jgdfri<CR><CR>",
+        "A\nD due:2026-10-02\n",
+        None,
+    ),
 ];
 
 // Keys typed on a task refuse at the last of them when a reading took the
@@ -1604,8 +1646,9 @@ fn a_reading_taking_the_line_from_under_the_keys_typed_refuses_the_last() {
         };
         let mut model = started(deps(dir.path(), config));
         to.split('|').for_each(|part| settled(&mut model, part));
-        keys(&mut model, typed);
+        let mut before = typed.split('|');
         for reading in outside.split('|') {
+            keys(&mut model, before.next().unwrap_or(""));
             fs::write(dir.path().join("todo.txt"), reading)
                 .unwrap_or_else(|e| panic!("{e}"));
             reload(&mut model);
