@@ -448,22 +448,34 @@ const STARTS: &[Start] = &[
         &["1 is id:k3f9", "k3f9 started by agent1: 2026-01-01"],
         false,
     ),
-    // an id that does not find its task is kept, and the task named by
-    // line: a twin's, and one lsty may not write
+    // an id that does not find its task is replaced in place, as `lsty id`
+    // does, and each `dep:` that found the line follows it
     (
-        "(B) Write docs id:t\nOther id:t\n",
-        "(B) Write docs started:2026-09-29T0900Z owner:agent1 id:t\n\
-         Other id:t\n",
+        "(B) Write docs id:t\nOther id:t\nWaits dep:t\n",
+        "(B) Write docs started:2026-09-29T0900Z owner:agent1 id:33ey\n\
+         Other id:t\nWaits dep:33ey\n",
         &[
-            "1 started by agent1: Write docs",
-            "id:t is on 2 lines of todo.txt",
+            "1 is now id:33ey (was id:t); 3 now waits for id:33ey",
+            "33ey started by agent1: Write docs",
         ],
         false,
     ),
+    // a twin that resumes and does not lead
+    (
+        "Other id:t\n(B) Write docs started:2026-09-29T0900Z owner:agent1 \
+         id:t\nWaits dep:t\n",
+        "Other id:t\n(B) Write docs started:2026-09-29T0900Z owner:agent1 \
+         id:k3f9\nWaits dep:t\n",
+        &["2 is now id:k3f9 (was id:t)", "k3f9 resumed: Write docs"],
+        true,
+    ),
     (
         "(B) Write docs id:old/key\n",
-        "(B) Write docs started:2026-09-29T0900Z owner:agent1 id:old/key\n",
-        &["1 started by agent1: Write docs"],
+        "(B) Write docs started:2026-09-29T0900Z owner:agent1 id:h8wz\n",
+        &[
+            "1 is now id:h8wz (was id:old/key)",
+            "h8wz started by agent1: Write docs",
+        ],
         false,
     ),
 ];
@@ -480,6 +492,9 @@ fn a_start_gives_the_id_and_the_claim_and_nothing_else_changes() {
         assert_eq!(dir.todo(), want);
         assert_eq!(got.outcome.messages(), said(msgs), "{todo}");
         assert_eq!(got.seen.resumed, resumed, "{todo}");
+        // each message but the resumed one reports a change made
+        let reports = msgs.len() - usize::from(resumed);
+        assert_eq!(got.outcome.reports().len(), reports, "{todo}");
     }
 }
 

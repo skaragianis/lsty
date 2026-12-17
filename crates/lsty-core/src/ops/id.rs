@@ -96,16 +96,54 @@ fn give_id(
         // The same id as the line has stages nothing for the rules to see.
         tx.refuse_taken(task, &have)?;
     }
-    // A `dep:` finds the first line of an id, the todo file first. That
-    // line draws its new id from the old one, which a retry of a write
-    // stopped between the files draws again wherever the line has moved;
-    // any other line draws as one without an id does.
-    let id = if leads(tx, task, &have) {
-        chosen_or(env, chosen, || taken.draw_seeded(tx.snapshot(), &have))?
-    } else {
-        chosen_or_drawn(tx, env, chosen, taken)?
-    };
+    let id = renewal(tx, env, task, Pick { chosen, taken })?;
     replace_id(tx, task, &have, &id)
+}
+
+/// The id for a task that has none or whose id does not find it. A `dep:`
+/// finds the first line of an id, the todo file first. That line draws its
+/// new id from the old one, which a retry of a write stopped between the
+/// files draws again wherever the line has moved; any other line draws as
+/// one without an id does.
+fn renewal(
+    tx: &Tx,
+    env: &Env<'_>,
+    task: TaskId,
+    pick: Pick<'_>,
+) -> Result<NewId> {
+    let Pick { chosen, taken } = pick;
+    match tx.id_text(task) {
+        Some(have) if leads(tx, task, &have) => {
+            chosen_or(env, chosen, || taken.draw_seeded(tx.snapshot(), &have))
+        }
+        _ => chosen_or_drawn(tx, env, chosen, taken),
+    }
+}
+
+/// How a new id is picked: the one chosen, if any, else drawn among the
+/// ids not yet `taken`.
+struct Pick<'a> {
+    chosen: Option<&'a Id>,
+    taken: &'a mut Taken,
+}
+
+/// Gives `task` an id unless one finds it: a line whose id does not find
+/// it is renewed as `lsty id` renews it, and one without gets a new one.
+/// The id given, if any.
+pub(super) fn own_id(
+    tx: &mut Tx,
+    env: &Env<'_>,
+    task: TaskId,
+    chosen: Option<&Id>,
+) -> Result<Option<Id>> {
+    let found = tx.task(task).ok_or_else(gone)?;
+    if tx.snapshot().found_text(found).is_some() {
+        return Ok(None);
+    }
+    let taken = &mut Taken::new(tx.edited_ids());
+    let id = renewal(tx, env, task, Pick { chosen, taken })?;
+    put_id(tx, env, task, &id)?;
+    Ok(Some(id.id().clone()))
 }
 
 /// Whether a `dep:` on `have` waits for `task`.

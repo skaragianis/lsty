@@ -12,7 +12,7 @@ use super::{
 use crate::{
     errs::{Fixed, Hint, Msg, Name, Nr, Pass, Place, Source, Staged},
     list::{FoundId, Snapshot, Task, TaskId, expect_arg},
-    todotxt::own_id,
+    todotxt::raw_id,
 };
 
 /// A task an operation left as it was: which of its primary lines, why, and
@@ -320,7 +320,7 @@ impl Tx {
                 Some(nr) => {
                     name.place = Some(Place::Written(nr));
                     let written = row.filter(|_| staged);
-                    let written = written.and_then(|r| own_id(&r.raw));
+                    let written = written.and_then(|r| raw_id(&r.raw));
                     find_id(name, written, (source, nr), after);
                 }
                 None if staged => {

@@ -27,7 +27,7 @@ use crate::{
     errs::{Clause, Code, Error, Fixed, Msg, Nr, Result, Source, Way},
     lineid,
     list::Snapshot,
-    todotxt::{Line, own_id, share},
+    todotxt::{Line, raw_id, share},
 };
 
 /// Reverts `rec`, or refuses when a line it wrote no longer stands.
@@ -176,7 +176,7 @@ impl Tx {
             .filter_map(|(_, row)| {
                 let had = row.task.and_then(|t| self.snap.task(t));
                 let had = had.and_then(|t| self.snap.id_text(t));
-                own_id(&row.raw).filter(|&id| had != Some(id))
+                raw_id(&row.raw).filter(|&id| had != Some(id))
             })
             .filter(|id| self.snap.tasks_with_id(id).next().is_some())
             .collect();
@@ -226,7 +226,7 @@ fn held<'a>(
         if !words.any(|w| w.strip_prefix(b"id:").and_then(at).is_some()) {
             continue;
         }
-        if let Some(i) = own_id(line).and_then(at) {
+        if let Some(i) = raw_id(line).and_then(at) {
             held[i] += 1;
             left -= usize::from(held[i] == 2);
         }
