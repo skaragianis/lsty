@@ -19,7 +19,7 @@ use crate::{
     focus::Keys,
     line::{Line, LineKind},
     messages::{self, notice},
-    model::{Lost, Model},
+    model::{Model, Owed},
     segments::{at_end, cleared, described, line_field},
     track::{Moves, Place, landed_at},
 };
@@ -382,7 +382,7 @@ impl Model {
         // A field opened after a reading took what the person saw says so
         // at a commit that writes on a line: its own, or one it gives an id.
         let lines = draft.bound() || !draft.live_grants(&text).is_empty();
-        if self.lost == Lost::Seen && lines {
+        if self.lost.owed() == Owed::Seen && lines {
             return self.say_changed();
         }
         match &draft.subject {

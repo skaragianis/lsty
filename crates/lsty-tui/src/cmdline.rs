@@ -21,7 +21,7 @@ use crate::{
     history::Way,
     line::{Line, LineKind},
     messages,
-    model::{Lost, Model},
+    model::Model,
     msg::Cmd,
     press::{Answer, Refusal, Summary, decide},
     prompt::summarize,
@@ -285,7 +285,7 @@ impl Model {
     /// list changed under the selection, or `gv` is dim, which says why
     /// over the line.
     fn range_rows(&mut self) -> Option<(usize, usize)> {
-        if self.lost != Lost::None {
+        if !self.lost.is_none() {
             self.close_input();
             self.say_changed();
             return None;

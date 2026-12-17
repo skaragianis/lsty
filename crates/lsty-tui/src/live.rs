@@ -22,7 +22,7 @@ use crate::{
     counts::ids_of,
     deps::Now,
     hint::Hint,
-    model::{Lost, Model},
+    model::{Lost, Model, Owed},
     motion::View,
     msg::{Cmd, Msg},
     rows::Row,
@@ -406,7 +406,7 @@ impl Model {
         self.check_typed(typed, Some(&moves));
         if wrote.is_some() {
             // The person sees the list their own write left.
-            self.lost = Lost::None;
+            self.lost = Lost::default();
         }
         if reveal {
             self.scroll();
@@ -497,10 +497,17 @@ impl Model {
         moves: Option<&Moves<'_>>,
     ) {
         self.split_prompt();
-        if let Lost::Keys(count, held) = &self.lost {
-            self.lost = Lost::Keys(*count, self.hold(held, moves));
+        let kept = self
+            .lost
+            .keys()
+            .map(|(c, held)| (c, self.hold(held, moves)));
+        if let Some((count, held)) = kept {
+            self.lost.hold_keys(count, held);
         }
-        let (Lost::None, Some(typed)) = (&self.lost, typed) else {
+        // A selection a reading ended holds no keys: its prompt is on no
+        // task.
+        let typed = typed.filter(|_| self.lost.owed() != Owed::Selection);
+        let (None, Some(typed)) = (self.lost.keys(), typed) else {
             return;
         };
         let count = self.typed_count();
@@ -517,7 +524,7 @@ impl Model {
             return;
         }
         let held = alone.then(|| self.hold(&typed, moves));
-        self.lost = Lost::Keys(count, held.unwrap_or_default());
+        self.lost.hold_keys(count, held.unwrap_or_default());
     }
 
     /// Where the tasks of `lines` are after a reading, while they stand

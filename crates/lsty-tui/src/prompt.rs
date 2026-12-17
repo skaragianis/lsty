@@ -24,7 +24,7 @@ use crate::{
     history::Again,
     line::{Line, LineKind},
     messages,
-    model::{Lost, Model},
+    model::{Model, Owed},
     press::{Answer, decide},
     search::alternative,
     text::{Span, fit, pad, put, width_of},
@@ -267,7 +267,7 @@ impl Model {
             // an open menu shows labels of the old reading
             *comp = None;
             if prompt.places.iter().any(|&at| moves.changed_outside(at)) {
-                self.lost = Lost::Seen;
+                self.lost.owe(Owed::Seen);
             }
             let places = prompt.places.iter().copied();
             let told = moves.all_told(places.clone(), &self.snap);
@@ -329,8 +329,8 @@ impl Model {
             return;
         };
         let (kind, count) = (prompt.kind, prompt.count);
-        let seen =
-            std::mem::take(&mut prompt.split) || self.lost == Lost::Seen;
+        let seen = std::mem::take(&mut prompt.split)
+            || self.lost.owed() == Owed::Seen;
         let text = field.text().trim_matches(is_sep).to_owned();
         let tasks = self.prompt_tasks();
         if seen || tasks.is_empty() {

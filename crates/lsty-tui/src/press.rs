@@ -208,8 +208,8 @@ impl Model {
         count: usize,
         lost: &Lost,
     ) -> bool {
-        let keys = matches!(lost, Lost::Keys(..)) && action.counts_tasks();
-        *lost != Lost::None
+        let keys = lost.keys().is_some() && action.counts_tasks();
+        !lost.is_none()
             && (keys || writes_line(self.aimed(action)))
             && !hints::dim(self.answers_at(count)(action))
     }

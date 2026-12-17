@@ -79,7 +79,7 @@ use crate::{
     insert::Draft,
     line::LineKind,
     messages::{Tone, notice},
-    model::{Lost, Model},
+    model::{Model, Owed},
     msg::Msg,
     press::{Answer, Command, opens_field, writes_line},
     prompt::Kind as PromptKind,
@@ -619,11 +619,11 @@ impl Side {
             return Vec::new();
         };
         // A prompt right after a selection a reading ended is on no task.
-        if m.lost == Lost::Selection && PromptKind::of(action).is_some() {
+        if m.lost.owed() == Owed::Selection && PromptKind::of(action).is_some()
+        {
             return vec![NOWHERE];
         }
-        let lost =
-            m.lost != Lost::None && !opens_field(action) && !dim(answer);
+        let lost = !m.lost.is_none() && !opens_field(action) && !dim(answer);
         if lost || !writes_line(m.aimed(action)) {
             return Vec::new();
         }

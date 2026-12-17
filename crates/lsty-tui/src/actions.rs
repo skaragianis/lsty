@@ -590,7 +590,7 @@ impl Model {
     pub(crate) fn fail(&mut self, e: &errs::Error) {
         if e.code() == Code::ExpectMismatch {
             self.exit_visual();
-            self.lost = Lost::None;
+            self.lost = Lost::default();
         }
         let said = if e.code() == Code::LockTimeout {
             Clause::Screen(Screen::Busy(self.base_name())).into()
