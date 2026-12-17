@@ -154,8 +154,8 @@ pub struct Config {
     pub sidebar_min_width: u64,
     /// `show_detail`.
     pub show_detail: bool,
-    /// `list_rows`: the most rows a task takes in the tasks list.
-    pub list_rows: u64,
+    /// `list_lines`: the most screen lines a task takes in the tasks list.
+    pub list_lines: u64,
     /// `show_ids`: show the ids of tasks in the id column of the tasks
     /// list, and the `dep:` tags in the text of a row.
     pub show_ids: bool,
@@ -227,7 +227,7 @@ impl Default for Config {
             show_sidebar: true,
             sidebar_min_width: 80,
             show_detail: true,
-            list_rows: 3,
+            list_lines: 3,
             show_ids: true,
             detail_min_width: 120,
             detail_position: DetailPosition::Right,

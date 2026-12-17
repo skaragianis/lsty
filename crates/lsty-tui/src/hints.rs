@@ -1,10 +1,10 @@
-//! The hint row: the keys of a mode and what they do.
+//! The hints: the keys of a mode and what they do, in the status line.
 
 use std::collections::BTreeMap;
 
 use lsty_core::{
     config::Warning,
-    errs::{Fail, Section, Tui},
+    errs::{Fail, Invalid, Section, Tui},
     keys::{Action, Keymap, Mode},
     theme::Slot,
 };
@@ -67,17 +67,17 @@ pub(crate) fn defaults(mode: Mode) -> &'static [Action] {
 }
 
 /// The problems of the `[hints]` table: a mode or an action that does
-/// not exist.
+/// not exist, or an action by an old name (once for each name).
 pub(crate) fn warnings(hints: &BTreeMap<String, Vec<String>>) -> Vec<Warning> {
     let mut out = Vec::new();
+    let mut told = Vec::new();
     for (mode, names) in hints {
-        let whys: Vec<_> = if Mode::from_name(mode).is_none() {
-            vec![Tui::UnknownMode(None)]
+        let whys: Vec<Fail> = if Mode::from_name(mode).is_none() {
+            vec![Tui::UnknownMode(None).into()]
         } else {
-            let unknown =
-                names.iter().filter(|n| Action::from_name(n).is_none());
-            unknown
-                .map(|name| Tui::UnknownAction(name.clone()))
+            names
+                .iter()
+                .filter_map(|n| name_problem(n, &mut told))
                 .collect()
         };
         for why in whys {
@@ -85,6 +85,20 @@ pub(crate) fn warnings(hints: &BTreeMap<String, Vec<String>>) -> Vec<Warning> {
         }
     }
     out
+}
+
+/// What is wrong with the action `name` of a hint: it does not exist, or it
+/// is an old name `told` has not had yet.
+fn name_problem(name: &str, told: &mut Vec<String>) -> Option<Fail> {
+    if Action::from_name(name).is_none() {
+        return Some(Tui::UnknownAction(name.to_owned()).into());
+    }
+    let new =
+        Action::renamed(name).filter(|_| !told.iter().any(|t| t == name));
+    new.map(|new| {
+        told.push(name.to_owned());
+        Invalid::Renamed(name.to_owned(), new).into()
+    })
 }
 
 /// Whether a hint is dim: `answer` says its key would do nothing.

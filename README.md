@@ -339,12 +339,12 @@ auto_archive = false
 | `detail_min_width`  | `120`                          | 0 or more                                    | The narrowest terminal that shows the detail panel beside the list      |
 | `detail_position`   | `"right"`                      | `right`, `bottom`                            | Where `zi` starts: beside the list when wide enough, or below it        |
 | `show_ids`          | `true`                         | `true`, `false`                              | Show the `id:` and `dep:` tags in a row's text                          |
-| `list_rows`         | `3`                            | 1 or more                                    | The most rows a task takes in the list (`0` resets it)                  |
+| `list_lines`        | `3`                            | 1 or more                                    | The most rows a task takes in the list (`0` resets it)                  |
 | `paste_command`     | unset                          | a command line                               | What reads the clipboard; unset tries `wl-paste`, `xclip` and `pbpaste` |
 | `copy_command`      | unset                          | a command line                               | What writes the clipboard; unset tries `pbcopy`, `wl-copy` and `xclip`  |
 
 In the TUI, `:set` changes most of the options for a session, for example
-`:set sort=due`, `:set nomouse` or `:set list_rows?` to show one. `:set!`
+`:set sort=due`, `:set nomouse` or `:set list_lines?` to show one. `:set!`
 also writes the change to the closest `config.toml`.
 
 With `paste_command` or `copy_command` unset, the programs found are tried in

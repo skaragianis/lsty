@@ -4,7 +4,7 @@ frame frame
 -- config.toml --
 show_sidebar = false
 show_detail = false
-list_rows = 3
+list_lines = 3
 line_numbers = "absolute"
 -- todo.txt --
 Draft the quarterly planning review for the whole finance team and send it round +work @phone due:2026-10-09

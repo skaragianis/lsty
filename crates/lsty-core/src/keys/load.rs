@@ -158,17 +158,20 @@ fn merge_file(
     for (key, value) in table {
         collect(&mut parts, key, value);
     }
-    parts.sort_by_key(|i| i.start);
-    for part in parts {
-        match part.what {
+    parts.sort_by_key(|p| p.start);
+    let mut told = Vec::new();
+    for part in &parts {
+        match &part.what {
             What::UnknownMode(name) => {
-                warnings.push(warn(Tui::UnknownMode(Some(name))));
+                warnings.push(warn(Tui::UnknownMode(Some(name.clone()))));
             }
             What::NotTable(mode) => {
-                warnings.push(warn(not_table(mode)));
+                warnings.push(warn(not_table(*mode)));
             }
             What::Entry(entry) => {
-                merge_entry(&entry, leader, tables, warnings);
+                if !old_name(&parts, entry, &mut told, warnings) {
+                    merge_entry(entry, leader, tables, warnings);
+                }
             }
         }
     }
@@ -202,6 +205,29 @@ fn collect(parts: &mut Vec<Part>, key: &config::Key<'_>, value: &Val<'_>) {
             }),
         });
     }
+}
+
+/// Warns of an entry by an old name, once for each name in `told`, and
+/// says whether the file's table also sets the new name, which wins: the
+/// entry is then dropped.
+fn old_name(
+    parts: &[Part],
+    entry: &Entry,
+    told: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
+) -> bool {
+    let new = Action::renamed(&entry.action)
+        .filter(|_| action_in(entry.mode, &entry.action).is_some());
+    let Some(new) = new else { return false };
+    if !told.contains(&entry.action) {
+        told.push(entry.action.clone());
+        let why = Invalid::Renamed(entry.action.clone(), new);
+        warnings.push(in_mode(entry.mode, why));
+    }
+    parts.iter().any(|p| {
+        matches!(&p.what, What::Entry(o)
+            if o.mode == entry.mode && o.action == new)
+    })
 }
 
 fn merge_entry(

@@ -39,7 +39,7 @@ pub(crate) const OPTIONS: [(&str, Kind); 25] = [
     ("lock_timeout", Kind::Value),
     ("sidebar_min_width", Kind::Number),
     ("detail_min_width", Kind::Number),
-    ("list_rows", Kind::Number),
+    ("list_lines", Kind::Number),
     ("hidden_tasks", Kind::List),
 ];
 

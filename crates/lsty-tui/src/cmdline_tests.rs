@@ -266,9 +266,18 @@ fn set_bang_writes_the_project_file_and_says_where() {
         )
     };
     assert_eq!(read(), (want.0.into(), want.1.into()));
-    for word in ["list_rows?", "list_rows=0 mouse", "frob"] {
+    for (word, said) in [
+        ("list_lines?", "list_lines=3"),
+        (
+            "list_lines=0 mouse",
+            ":set: list_lines: 0 must be 1 or more",
+        ),
+        ("frob", ":set: unknown option \"frob\""),
+        ("list_rows=4", ":set: list_rows is now list_lines"),
+    ] {
         line(&mut model, &format!("set! {word}"));
         assert_eq!(read(), (want.0.into(), want.1.into()), "{word}");
+        assert_eq!(model.message.text(), Some(said), "{word}");
         keys(&mut model, "<Esc>");
     }
     for (word, saved) in
@@ -543,7 +552,7 @@ const SHOWN: &[Shown] = &[
     ("lock_timeout", "lock_timeout=1500ms"),
     ("sidebar_min_width", "sidebar_min_width=60"),
     ("detail_min_width", "detail_min_width=90"),
-    ("list_rows", "list_rows=4"),
+    ("list_lines", "list_lines=4"),
     ("hidden_tasks", "hidden_tasks=later,done"),
 ];
 
@@ -553,7 +562,7 @@ fn set_shows_the_value_of_every_option() {
         show_sidebar: true,
         show_detail: false,
         show_ids: false,
-        list_rows: 4,
+        list_lines: 4,
         auto_archive: true,
         keep_priority: true,
         keep_adding: true,

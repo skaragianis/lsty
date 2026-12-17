@@ -7,7 +7,7 @@ frame frame
 -- config.toml --
 show_sidebar = false
 show_detail = false
-list_rows = 3
+list_lines = 3
 -- todo.txt --
 Buy milk
 Fix the tap

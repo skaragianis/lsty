@@ -1352,18 +1352,18 @@ mod tests {
             (
                 screen(Screen::Warning(
                     SetIn::File("c.toml".into()),
-                    Invalid::Wrap.into(),
+                    Invalid::Renamed("wrap".into(), "list_lines").into(),
                     None,
                 )),
-                "c.toml: wrap is now list_rows",
+                "c.toml: wrap is now list_lines",
             ),
             (
                 screen(Screen::Warning(
                     SetIn::File("c".into()),
-                    Invalid::Wrap.into(),
+                    Invalid::Renamed("wrap".into(), "list_lines").into(),
                     Some((1, 2)),
                 )),
-                "c: wrap is now list_rows (1 of 2)",
+                "c: wrap is now list_lines (1 of 2)",
             ),
         ]
     }

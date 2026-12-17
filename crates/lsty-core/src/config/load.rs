@@ -88,6 +88,8 @@ struct Entry {
 enum What {
     /// A top-level key that is not `hints` or `filters`.
     Option(String, Value),
+    /// An option set by its old name, and the new name.
+    Renamed(String, &'static str),
     /// A top-level `hints` or `filters` that is not a table.
     NotTable(String),
     /// An entry of `[hints]`.
@@ -101,7 +103,7 @@ fn parse(data: &[u8]) -> Result<Vec<Entry>, Fail> {
     let table = parse_table(data)?;
     let mut entries = Vec::new();
     for (key, value) in table.get_ref() {
-        top_entries(&mut entries, key, value);
+        top_entries(&mut entries, table.get_ref(), key, value);
     }
     entries.sort_by_key(|e| e.start);
     Ok(entries)
@@ -134,10 +136,25 @@ pub(crate) type Table<'a> = toml::map::Map<Key<'a>, Val<'a>>;
 pub(crate) type Key<'a> = toml::Spanned<std::borrow::Cow<'a, str>>;
 pub(crate) type Val<'a> = toml::Spanned<DeValue<'a>>;
 
-/// Adds what the top-level `key` sets.
-fn top_entries(out: &mut Vec<Entry>, key: &Key<'_>, value: &Val<'_>) {
+/// Adds what the top-level `key` of `table` sets. An old name that still
+/// counts sets the new one, unless the file sets that too.
+fn top_entries(
+    out: &mut Vec<Entry>,
+    table: &Table<'_>,
+    key: &Key<'_>,
+    value: &Val<'_>,
+) {
     let name = key.get_ref().to_string();
     let start = key.span().start;
+    if let Some((new, counts)) = options::renamed(&name) {
+        let what = What::Renamed(name, new);
+        out.push(Entry { start, what });
+        if counts && !table.contains_key(new) {
+            let what = What::Option(new.to_owned(), convert(value));
+            out.push(Entry { start, what });
+        }
+        return;
+    }
     if !is_table_option(&name) {
         let what = What::Option(name, convert(value));
         out.push(Entry { start, what });
@@ -277,13 +294,16 @@ fn apply(
     let mut warn = |why: Fail| warnings.push(Warning::new(from, why));
     for Entry { what, .. } in entries {
         match what {
+            What::Renamed(old, new) => {
+                warn(Invalid::Renamed(old, new).into());
+            }
             What::Option(name, _)
                 if project.is_some() && HOME_ONLY.contains(&name.as_str()) =>
             {
                 warn(Fail::at(name, Invalid::HomeOnly));
             }
             What::Option(name, value) => {
-                let problems = add_option(cfg, &name, &value);
+                let problems = options::named(cfg, &name, &value);
                 if problems.is_empty() {
                     note_file(cfg, name, project);
                 }
@@ -312,14 +332,6 @@ fn note_file(cfg: &mut Config, name: String, project: Option<&Path>) {
         Some(file) => cfg.project_files.insert(name, file.to_path_buf()),
         None => cfg.project_files.remove(&name),
     };
-}
-
-/// Reads one option, and gives its problems.
-fn add_option(cfg: &mut Config, name: &str, value: &Value) -> Vec<Fail> {
-    if name == "wrap" {
-        return vec![Invalid::Wrap.into()];
-    }
-    options::named(cfg, name, value)
 }
 
 fn add_hint(cfg: &mut Config, mode: &str, value: &Value) -> Option<Fail> {

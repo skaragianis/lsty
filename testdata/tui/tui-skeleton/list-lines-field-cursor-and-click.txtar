@@ -11,7 +11,7 @@ cursor clicked-cursor
 -- config.toml --
 show_sidebar = false
 show_detail = false
-list_rows = 3
+list_lines = 3
 -- todo.txt --
 Draft the quarterly planning review for the whole finance team and send it round +work @phone
 (A) Call the plumber about the leak in the upstairs bathroom and ask for a quote +home

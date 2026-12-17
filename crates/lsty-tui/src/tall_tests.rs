@@ -44,13 +44,13 @@ fn todo() -> String {
 }
 
 /// A model of `todo()` with the list alone, `h` lines high, a task taking
-/// up to `list_rows` rows.
-fn tall(h: u16, list_rows: u64) -> (TempDir, Model) {
+/// up to `list_lines` rows.
+fn tall(h: u16, list_lines: u64) -> (TempDir, Model) {
     let config = Config {
-        list_rows,
+        list_lines,
         ..alone()
     };
-    let rows = "[normal]\nmore_rows = [\"+\"]\nfewer_rows = [\"-\"]\n";
+    let rows = "[normal]\nmore_lines = [\"+\"]\nfewer_lines = [\"-\"]\n";
     let dir = bound(&todo(), rows);
     let mut model = started(deps(dir.path(), config));
     model.update(Msg::Resize(40, h));
@@ -78,26 +78,26 @@ fn the_tasks_take_the_rows_the_tests_assume() {
     let (_dir, model) = tall(12, 3);
     assert_eq!(heights(&model), HEIGHTS);
     assert_eq!(model.pane_rows(), 9);
-    for list_rows in [1, 2, 5] {
-        let (_dir, model) = tall(12, list_rows as u64);
-        let want = HEIGHTS.map(|h| h.min(list_rows));
-        assert_eq!(heights(&model), want, "{list_rows}");
+    for list_lines in [1, 2, 5] {
+        let (_dir, model) = tall(12, list_lines as u64);
+        let want = HEIGHTS.map(|h| h.min(list_lines));
+        assert_eq!(heights(&model), want, "{list_lines}");
     }
 }
 
 #[test]
-fn a_task_takes_no_more_rows_than_the_limit() {
+fn a_task_takes_no_more_lines_than_the_limit() {
     let long = ["w"; 400].join(" ");
-    for list_rows in [1, 2, 3, 5] {
+    for list_lines in [1, 2, 3, 5] {
         let (_dir, mut model) = workdir_model(
             &long,
             Config {
-                list_rows: list_rows as u64,
+                list_lines: list_lines as u64,
                 ..alone()
             },
         );
         model.update(Msg::Resize(40, 12));
-        assert_eq!(heights(&model), [list_rows]);
+        assert_eq!(heights(&model), [list_lines]);
     }
 }
 
@@ -215,15 +215,15 @@ fn a_row_more_or_fewer_keeps_the_cursor_task_whole() {
     let lines = screen(&model, 40, 12);
     assert!(lines[7].contains("w0800"), "{lines:?}");
     assert!(lines[9].contains("w0813"), "{lines:?}");
-    fewer_rows_cut_the_top(&mut model);
+    fewer_lines_cut_the_top(&mut model);
     cut_view_scrolls_and_opens_whole();
     for (from, typed, rows, lit) in STOPS {
         let (_dir, mut model) = tall(12, from);
         keys(&mut model, typed);
-        assert_eq!(model.deps.config.list_rows, rows, "{from} {typed}");
-        let back = model.can_default_rows();
+        assert_eq!(model.deps.config.list_lines, rows, "{from} {typed}");
+        let back = model.can_default_lines();
         assert_eq!(back, rows != from, "{from} {typed} hint");
-        assert_eq!(model.can_add_row(), lit, "{from} {typed}");
+        assert_eq!(model.can_add_line(), lit, "{from} {typed}");
     }
 }
 
@@ -268,7 +268,7 @@ fn row_has(model: &Model, line: usize, text: &str) {
 
 /// `-` keeps the cursor task on its line, the task at the top cut, until
 /// the next scroll. The cursor is on task 8, at the bottom of 3 rows each.
-fn fewer_rows_cut_the_top(model: &mut Model) {
+fn fewer_lines_cut_the_top(model: &mut Model) {
     // the cursor task keeps its line: the task at the top is cut
     keys(model, "-");
     assert_eq!((model.top, model.cursor, model.cut), (4, 8, (4, 1)));
@@ -295,7 +295,7 @@ fn fewer_rows_cut_the_top(model: &mut Model) {
 
 type Stop = (u64, &'static str, u64, bool);
 
-/// (`list_rows` at first, keys, `list_rows` after, whether `+` is lit): both
+/// (`list_lines` at first, keys, `list_lines` after, whether `+` is lit): both
 /// keys stop, `-` drops to one below the longest task, also after a filter;
 /// `0` sets the configured rows, `from`, and is dim there.
 const STOPS: [Stop; 13] = [
@@ -308,23 +308,23 @@ const STOPS: [Stop; 13] = [
     (5, "+-+", 3, false),
     (5, "/w01<CR>-", 1, true),
     (5, "/w01<CR>--", 1, true),
-    // `0` goes back to the `list_rows` of the config, and is dim there
+    // `0` goes back to the `list_lines` of the config, and is dim there
     (1, "++0", 1, true),
     (5, "0", 5, false),
     (5, "-0", 5, false),
-    (5, ":set list_rows=4<CR>0", 5, false),
+    (5, ":set list_lines=4<CR>0", 5, false),
 ];
 
 #[test]
-fn a_task_takes_no_more_rows_than_the_list_shows() {
+fn a_task_takes_no_more_lines_than_the_list_shows() {
     let (_dir, mut model) = tall(5, 3);
     assert_eq!(model.pane_rows(), 2);
     // a task takes no more rows than the list shows, and `+` stops there
     assert!(heights(&model).iter().all(|&h| h <= 2));
-    assert!(!model.can_add_row());
+    assert!(!model.can_add_line());
     let set = ["+", "-", "0"].map(|k| {
         keys(&mut model, k);
-        model.deps.config.list_rows
+        model.deps.config.list_lines
     });
     assert_eq!(set, [3, 1, 3]);
     keys(&mut model, "2j");
@@ -616,7 +616,7 @@ fn laid(text: &str, widths: (usize, usize), rows: usize) -> Vec<String> {
         Shape {
             first: widths.0,
             later: widths.1,
-            rows,
+            lines: rows,
         },
     )
     .iter()
@@ -784,7 +784,7 @@ fn the_tags_that_follow_the_ellipsis_keep_their_style() {
             Shape {
                 first: widths.0,
                 later: widths.1,
-                rows: MAX_ROWS,
+                lines: MAX_ROWS,
             },
         );
         let last: Vec<_> =
@@ -809,7 +809,7 @@ fn a_muted_task_keeps_its_slot_on_the_last_row() {
             Shape {
                 first: 12,
                 later: 12,
-                rows: MAX_ROWS,
+                lines: MAX_ROWS,
             },
         );
         assert!(

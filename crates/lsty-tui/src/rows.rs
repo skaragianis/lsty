@@ -30,13 +30,14 @@ pub(crate) const MARKER_DOING: &str = "▶";
 /// The marker of a task the human claimed.
 const MARKER_HUMAN_DOING: &str = "▷";
 
-/// How a text falls on rows: the widths of the first and later rows, and
-/// the most rows; the last ends with an ellipsis when the text goes on.
+/// How a text falls on screen lines: the widths of the first and later
+/// lines, and the most lines; the last ends with an ellipsis when the text
+/// goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Shape {
     pub(crate) first: usize,
     pub(crate) later: usize,
-    pub(crate) rows: usize,
+    pub(crate) lines: usize,
 }
 
 impl Shape {
@@ -48,7 +49,7 @@ impl Shape {
     /// The cells the rows hold with a break space between each two.
     pub(crate) const fn room(self) -> usize {
         self.first
-            .saturating_add((self.rows - 1).saturating_mul(self.later + 1))
+            .saturating_add((self.lines - 1).saturating_mul(self.later + 1))
     }
 }
 

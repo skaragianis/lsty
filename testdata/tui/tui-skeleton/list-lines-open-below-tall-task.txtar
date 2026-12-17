@@ -1,13 +1,14 @@
-size 40 9
+size 40 12
 start
+keys jo
 fg fg
-frame frame
-keys j
-frame second-whole
+frame below
+keys <Esc>
+frame normal
 -- config.toml --
 show_sidebar = false
 show_detail = false
-list_rows = 3
+list_lines = 3
 -- todo.txt --
 Buy milk
 Draft the quarterly planning review for the whole finance team and send it round +work @phone
@@ -15,25 +16,31 @@ Draft the quarterly planning review for the whole finance team and send it round
 Fix the tap
 -- fg --
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-E.tt.......tttttttt....................E
+E.mm.......tttttttt....................E
 E.mm.......ttttttttttttttttttt.........E
 E..........ttttttttttttttttttttttt.....E
 E..........tttttttttttttttcccccctppppp.E
+E.ttttppppp............................E
 E.mm...AAA.tttttttttttttttttttttttttt..E
 E..........tttttttttttttttttttt........E
+E..........ttttttttttttttttttttttppppp.E
+E.mm.......ttttttttttt.................E
 EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
-NNN.mmmmmmmmmmmm..k.yyy.....NNNNN.mmmmm.
--- frame --
+III.mmmmmmmmmmmm........IIIIIIIII.mmmmm.
+-- below --
 ┌[1]─"~/todo.txt"──────────────────────┐
-│  1       Buy milk                    │
+│  2       Buy milk                    │
 │  1       Draft the quarterly         │
 │          planning review for the     │
 │          whole finance… @phone +work │
-│  2   (A) Call the plumber about the  │
+│  3  +work                            │
+│  1   (A) Call the plumber about the  │
 │          leak in the upstairs        │
+│          bathroom and ask for… +home │
+│  2       Fix the tap                 │
 └──────────────────────────────────────┘
- N  sort(manual)  n new      1|4  9.9.9
--- second-whole --
+ I  sort(manual)         3|5│1|6  9.9.9
+-- normal --
 ┌[1]─"~/todo.txt"──────────────────────┐
 │  1       Buy milk                    │
 │  2       Draft the quarterly         │
@@ -41,5 +48,8 @@ NNN.mmmmmmmmmmmm..k.yyy.....NNNNN.mmmmm.
 │          whole finance… @phone +work │
 │  1   (A) Call the plumber about the  │
 │          leak in the upstairs        │
+│          bathroom and ask for… +home │
+│  2       Fix the tap                 │
+│                                      │
 └──────────────────────────────────────┘
  N  sort(manual)  n new      2|4  9.9.9
