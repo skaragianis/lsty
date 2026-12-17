@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::{
+    build::{Parts, build, same_head},
     file::File,
     line::{Eol, Kind, Line, Priority, Stamp, starts_key},
     name::trim_name,
@@ -119,6 +120,67 @@ impl Head {
             desc_start: if blank { raw.len() } else { pos },
         }
     }
+}
+
+/// The line `parts` build, when its head reads back with them.
+pub(crate) fn exact(parts: &Parts<'_>) -> Option<Vec<u8>> {
+    let raw = build(parts);
+    let head = Head::of(&raw);
+    let read = Parts {
+        done: head.done,
+        priority: head.priority,
+        completed: head.completed,
+        created: head.created,
+        description: raw.get(head.desc_start..).unwrap_or_default(),
+    };
+    same_head(&read, parts).then_some(raw)
+}
+
+/// The stamps a typed text starts with, in the grammar of a line's head,
+/// and the text after them. A stamp may also end the text, a priority
+/// letter may be lower case, and blanks before a stamp after the first
+/// are skipped; the description starts after the space of the last
+/// stamp. `text` is trimmed.
+pub(crate) fn typed_parts(text: &[u8]) -> Parts<'_> {
+    let mut at = 0;
+    let done = typed_stamp(text, &mut at, 1, |w| (w == b"x").then_some(()));
+    let priority = typed_stamp(text, &mut at, 3, |w| match *w {
+        [b'(', letter, b')'] => Priority::new(letter.to_ascii_uppercase()),
+        _ => None,
+    });
+    let first = typed_stamp(text, &mut at, 10, Stamp::parse);
+    let (completed, created) = if done.is_some() {
+        (first, typed_stamp(text, &mut at, 10, Stamp::parse))
+    } else {
+        (None, first)
+    };
+    Parts {
+        done: done.is_some(),
+        priority,
+        completed,
+        created,
+        description: text.get(at..).unwrap_or_default(),
+    }
+}
+
+/// The stamp `read` finds in the `len` bytes of `text` after `*at` and
+/// the blanks there, when a space or the end of `text` follows them;
+/// `*at` then moves past that space.
+fn typed_stamp<T>(
+    text: &[u8],
+    at: &mut usize,
+    len: usize,
+    read: impl FnOnce(&[u8]) -> Option<T>,
+) -> Option<T> {
+    let rest = text.get(*at..).unwrap_or_default();
+    let from = *at + rest.iter().take_while(|b| is_gap(**b)).count();
+    let end = from + len;
+    let found = read(text.get(from..end)?)?;
+    if !matches!(text.get(end), None | Some(b' ')) {
+        return None;
+    }
+    *at = (end + 1).min(text.len());
+    Some(found)
 }
 
 fn cut_priority(s: &[u8]) -> Option<Priority> {

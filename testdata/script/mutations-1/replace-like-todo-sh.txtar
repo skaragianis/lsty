@@ -18,9 +18,20 @@ stdout '^2 \(C\) 2026-01-01 2026-13-45 Ring id:b$'
 exec lsty replace 2 '2030-01-01 Ring' --human --no-config
 stdout '^2 \(C\) 2030-01-01 Ring id:b$'
 
+# The stamps typed in front are the task's own: a done line typed back
+# whole is unchanged, and a text of stamps alone is refused.
+exec lsty replace 3 'x 2026-12-10 2026-12-10 Body' --human --no-config
+stdout '^3 unchanged$'
+cp todo.txt before
+exit 2 lsty replace 2 '2026-01-02' --human --no-config
+stderr 'replace needs text'
+cmp todo.txt before
+
 -- todo.txt --
 2026-09-20 Review id:a dep:b rec:1w started:2026-09-29T0800Z owner:agent1
 (A) 2026-09-20 Call id:b
+x 2026-12-10 2026-12-10 Body id:f
 -- want-reworded --
 2026-09-20 Review the parser started:2026-09-29T0800Z owner:agent1 id:a
 (A) 2026-09-20 Call id:b
+x 2026-12-10 2026-12-10 Body id:f

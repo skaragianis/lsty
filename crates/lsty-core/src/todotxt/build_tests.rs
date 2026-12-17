@@ -1,4 +1,4 @@
-use super::{Line, Parts, Priority, Stamp, build};
+use super::{Line, Parts, Priority, Stamp, build, exact};
 
 const fn p(letter: u8) -> Option<Priority> {
     Priority::new(letter)
@@ -12,7 +12,10 @@ const BLANK: Parts<'static> = Parts {
     description: b"",
 };
 
-const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
+/// Name, parts, the line built, and whether it reads back with them.
+type BuildRow = (&'static str, Parts<'static>, &'static str, bool);
+
+const BUILD_ROWS: &[BuildRow] = &[
     (
         "priority and created",
         Parts {
@@ -22,6 +25,7 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
             ..BLANK
         },
         "(B) 2026-09-20 Buy milk",
+        true,
     ),
     (
         "description only",
@@ -30,6 +34,7 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
             ..BLANK
         },
         "Buy milk",
+        true,
     ),
     (
         "done with no dates",
@@ -39,6 +44,7 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
             ..BLANK
         },
         "x Fix bug",
+        true,
     ),
     (
         "done with completion date",
@@ -49,6 +55,7 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
             ..BLANK
         },
         "x 2026-09-28 Fix bug",
+        true,
     ),
     (
         "done with both dates",
@@ -60,6 +67,7 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
             ..BLANK
         },
         "x 2026-09-28 2026-09-20 Fix bug",
+        true,
     ),
     (
         "done with priority carries it after the x",
@@ -71,6 +79,7 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
             description: b"measure space",
         },
         "x (A) 2016-05-20 2016-04-30 measure space",
+        true,
     ),
     (
         "open priority only",
@@ -80,6 +89,7 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
             ..BLANK
         },
         "(A) Buy",
+        true,
     ),
     (
         "leading space in description is kept",
@@ -89,14 +99,29 @@ const BUILD_ROWS: &[(&str, Parts<'static>, &str)] = &[
             ..BLANK
         },
         "(A)  Buy",
+        true,
     ),
-    ("empty parts build a blank line", BLANK, ""),
+    (
+        "a done line's created date reads as its completion date",
+        Parts {
+            done: true,
+            created: Some(Stamp(*b"2026-01-02")),
+            description: b"2026-01-03 New",
+            ..BLANK
+        },
+        "x 2026-01-02 2026-01-03 New",
+        false,
+    ),
+    ("empty parts build a blank line", BLANK, "", true),
 ];
 
 #[test]
 fn build_rows() {
-    for (name, parts, want) in BUILD_ROWS {
+    for (name, parts, want, reads_back) in BUILD_ROWS {
         assert_eq!(build(parts), want.as_bytes(), "{name}");
+        let line = exact(parts);
+        let want = reads_back.then(|| want.as_bytes().to_vec());
+        assert_eq!(line, want, "{name}");
     }
 }
 

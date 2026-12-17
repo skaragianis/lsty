@@ -10,8 +10,8 @@ use super::{
     result::Outcome,
     rules::edit_line,
     run::run,
-    staged::Path,
     step::step_of,
+    text::write_typed,
     tx::{Picked, Tx, closed},
 };
 use crate::{
@@ -140,7 +140,7 @@ pub fn edit(
             mode: ClaimMode::Guarded,
             opts,
         };
-        tx.guarded(guard, id, |tx| edit_task(tx, env, id, text.clone()))
+        tx.guarded(guard, id, |tx| write_typed(tx, env, id, text.clone()))
     })
 }
 
@@ -166,22 +166,4 @@ fn followed(tx: &mut Tx, plan: &EditPlan) -> Result<TaskId> {
 fn conflict(plan: &EditPlan) -> Error {
     let said = plan.name.clone().of(Of::Fixed(Fixed::EditedMeanwhile));
     Error::new(Code::EditConflict, said)
-}
-
-fn edit_task(
-    tx: &mut Tx,
-    env: &Env<'_>,
-    id: TaskId,
-    raw: Vec<u8>,
-) -> Result<()> {
-    let old = tx.line_of(id)?.clone();
-    let name = tx.name(id);
-    if raw == old.raw() {
-        tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
-        return Ok(());
-    }
-    let new = tx.set_edited_on(env, id, Line::parse(raw), Path::Typed)?;
-    tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
-    tx.say_repeats(&name, &old, &new);
-    Ok(())
 }

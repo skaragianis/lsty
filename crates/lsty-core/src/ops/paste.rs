@@ -20,7 +20,7 @@ use super::{
 use crate::{
     errs::{Code, Count, Error, FoundId, Msg, Refusal, Result, Source},
     list::Snapshot,
-    todotxt::{Line, one_line, trim},
+    todotxt::{Line, build, one_line, trim, typed_parts},
 };
 
 /// A line to paste. An own line comes from lsty's own yank; the other
@@ -244,15 +244,15 @@ impl<'a> Pasting<'a> {
         Ok(drawn_id(tx, self.env, &mut self.taken, &line)?.0.to_vec())
     }
 
-    /// The line of foreign text: joined into one line, with the priority
-    /// in capitals and a new id; and the warning about its values.
+    /// The line of foreign text: joined into one line, its stamps read as
+    /// `add` reads them, with a new id; and the warning about its values.
     fn foreign(&mut self, tx: &Tx, text: &[u8]) -> Result<(Vec<u8>, Warning)> {
         let (text, lines) = join_foreign(text);
         if lines > 1 {
             self.joined = lines;
         }
-        let text = capital_priority(text);
-        let (raw, warning) = self.copied(&Line::parse(text), &Line::parse([]));
+        let line = Line::parse(build(&typed_parts(&text)));
+        let (raw, warning) = self.copied(&line, &Line::parse([]));
         if !Line::parse(&raw).has_text() {
             return Err(invalid_text(
                 Refusal::EmptyTask.into(),
@@ -288,12 +288,4 @@ fn join_foreign(text: &[u8]) -> (Vec<u8>, usize) {
         lines += breaks;
     }
     (flat, lines)
-}
-
-/// The text with a priority of its own, `(b)`, written as `(B)`.
-fn capital_priority(mut text: Vec<u8>) -> Vec<u8> {
-    if let [b'(', letter, b')', b' ', ..] = text.as_mut_slice() {
-        letter.make_ascii_uppercase();
-    }
-    text
 }
