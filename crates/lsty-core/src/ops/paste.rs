@@ -157,7 +157,7 @@ fn stage(
         env,
         after: insert_point(tx, place)?,
         held: Holdings::of(tx, lines),
-        taken: Taken::new(tx.edited_ids().into_iter().chain(own_ids(lines))),
+        taken: Taken::new(own_ids(lines)),
         deps: Vec::new(),
         moved: Vec::new(),
         joined: 0,

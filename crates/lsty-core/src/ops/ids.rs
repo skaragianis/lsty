@@ -68,8 +68,9 @@ pub(super) fn seeded(seed: &[u8]) -> impl FnMut(usize) -> String {
 }
 
 /// The ids that may not be drawn: those of the lines of the snapshot (found
-/// in its id index), the ids held up front (those of the lines the
-/// transaction changed or added, and any others) and the ids already drawn.
+/// in its id index), the ids held up front by whoever builds it (those of
+/// lines the transaction staged with an id the snapshot does not hold) and
+/// the ids already drawn.
 #[derive(Debug)]
 pub(super) struct Taken {
     held: HashSet<Vec<u8>>,

@@ -62,7 +62,7 @@ fn give_ids(
     targets: &[Target],
     chosen: Option<&Id>,
 ) -> Result<()> {
-    let mut taken = Taken::new(tx.edited_ids());
+    let mut taken = Taken::new([]);
     let targets: Vec<_> =
         targets.iter().map(|t| t.clone().archived()).collect();
     tx.each_edit(&targets, &env.actor, |tx, task| {
@@ -140,7 +140,7 @@ pub(super) fn own_id(
     if tx.snapshot().found_text(found).is_some() {
         return Ok(None);
     }
-    let taken = &mut Taken::new(tx.edited_ids());
+    let taken = &mut Taken::new([]);
     let id = renewal(tx, env, task, Pick { chosen, taken })?;
     put_id(tx, env, task, &id)?;
     Ok(Some(id.id().clone()))

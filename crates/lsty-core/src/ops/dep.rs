@@ -275,7 +275,7 @@ fn prerequisite_ids(
     pres: &[TaskId],
     chosen: Option<&Id>,
 ) -> Result<Vec<FoundId>> {
-    let mut taken = Taken::new(tx.edited_ids());
+    let mut taken = Taken::new([]);
     pres.iter()
         .map(|&pre| prerequisite_id(tx, env, pre, chosen, &mut taken))
         .collect()
