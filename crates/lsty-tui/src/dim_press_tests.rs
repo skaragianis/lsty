@@ -594,31 +594,16 @@ const NEVER: [(KindName, &str); 1] =
 /// The lies the checks do not refuse yet, on some press of a seed, by the
 /// kind of clause they changed; each with the part of the work that holds
 /// it.
-const UNHELD: [(Lie, KindName); 21] = [
-    // A3 row 20
-    (Lie::RunVerb, K::Echo),
-    (Lie::RunVerb, K::Emptied),
-    (Lie::RunVerb, K::Is),
-    (Lie::RunAfter, K::Echo),
-    (Lie::RunAfter, K::Emptied),
-    (Lie::RunAfter, K::Is),
-    (Lie::HintWords, K::Unwritten),
-    // the reason after a refused second id
-    (Lie::HintWords, K::Echo),
+const UNHELD: [(Lie, KindName); 8] = [
     // B: the undo word said as the redo's, and back
     (Lie::WayAs, K::Told),
     // D
     (Lie::NameId, K::Echo),
-    (Lie::NameId, K::Emptied),
     (Lie::NameId, K::Finished),
-    (Lie::NameId, K::Is),
     (Lie::NameId, K::Left),
     (Lie::NameId, K::Reopened),
     (Lie::NameId, K::Unwritten),
-    (Lie::NameRow, K::Echo),
-    (Lie::NameRow, K::Emptied),
     (Lie::NameRow, K::Finished),
-    (Lie::NameRow, K::Is),
     // a dependent said changed since, for another that did
     (Lie::NameRow, K::Left),
 ];

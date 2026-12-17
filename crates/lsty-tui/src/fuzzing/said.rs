@@ -117,6 +117,13 @@ impl Name {
         names.first().map(Self::of)
     }
 
+    /// The tasks `names` name that a message says where tasks are
+    /// `selected` or not.
+    fn called(names: &[errs::Name], selected: bool) -> Vec<Self> {
+        let kept = names.iter().filter(|n| !n.left_out(selected));
+        kept.map(Self::of).collect()
+    }
+
     /// The tasks `names` name.
     fn list(names: &[errs::Name]) -> Vec<Self> {
         names.iter().map(Self::of).collect()
@@ -362,15 +369,11 @@ impl Then {
     /// The hint `tail` after a blocked task; a name a message leaves out
     /// where tasks are `selected` is none of those it names.
     fn of(tail: &Hint, selected: bool) -> Self {
-        let called = |names: &[errs::Name]| {
-            let named = names.iter().filter(|n| !n.left_out(selected));
-            named.map(Name::of).collect()
-        };
         let ignore = |or: &Hint| {
             let Hint::Run(Verb::Do, names, After::IgnoreBlocked) = or else {
                 return None;
             };
-            Some(called(names))
+            Some(Name::called(names, selected))
         };
         let then = match tail {
             Hint::Blocked(None) => Some(Self::Finish(None)),
@@ -959,6 +962,16 @@ pub(super) struct Clause {
     /// Of a `changed since`, the id the clause after it says a dependent of
     /// was not restored (`X changed since; dep:ID not restored`).
     pub(super) of: Option<String>,
+    /// The hint after it, a command or fixed words ([`hinted`]).
+    pub(super) hint: Option<Hinted>,
+}
+
+/// A hint read into the clause it follows: run the command on the tasks
+/// named, then the words after; or fixed words.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Hinted {
+    Run(Verb, Vec<Name>, After),
+    Words(Words),
 }
 
 impl Clause {
@@ -970,6 +983,7 @@ impl Clause {
             kind,
             role,
             of: None,
+            hint: None,
         }
     }
 }
@@ -1120,14 +1134,7 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         ),
         C::IdInBoth(i, todo, done) => (id(i), in_both(todo, done)),
         C::IdTaken(i, by) => taken(i, by),
-        C::Unrestored(i) => {
-            if let Some(last) = out.last_mut()
-                && last.kind == Kind::Left
-            {
-                last.of = Some(i.clone());
-            }
-            (None, Kind::Unrestored(i.clone()))
-        }
+        C::Unrestored(i) => (None, unrestored(i, out)),
         C::DependentGone(i) => (None, Kind::Gone(i.clone())),
         C::Count(count) => (None, Count::of(count)),
         C::TakesNoTasks(cmd) => (None, Kind::Unselectable(cmd.clone())),
@@ -1136,7 +1143,8 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
             None => return,
         },
         C::Tail(hint) => return tail((hint, role), out, selected),
-        C::Way(_, true) | C::Hint(_) => return,
+        C::Hint(hint) => return hinted(hint, out, selected),
+        C::Way(_, true) => return,
         C::DependentChanged(i) => (None, Kind::ChangedSince(i.clone())),
         C::IdLeftIn(..) | C::NothingReady(_) => (None, Kind::Unmade),
         C::Said(fixed) => (None, fixed_kind(*fixed)),
@@ -1149,6 +1157,16 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         }
     };
     out.push(Clause::new(name, kind, role));
+}
+
+/// A dependent `i` not restored, said of the `changed since` before it.
+fn unrestored(i: &str, out: &mut [Clause]) -> Kind {
+    if let Some(last) = out.last_mut()
+        && last.kind == Kind::Left
+    {
+        last.of = Some(i.to_owned());
+    }
+    Kind::Unrestored(i.to_owned())
 }
 
 /// The file `f` names, which is the file `at` of the list, by the name it
@@ -1231,8 +1249,32 @@ fn tail((hint, role): (&Hint, Role), out: &mut Vec<Clause>, selected: bool) {
         Some(Kind::Twins(t)) => {
             panic!("unknown twin refusal: {t:?}, then {hint:?}")
         }
-        Some(_) | None => {}
+        Some(_) | None => hinted(hint, out, selected),
     }
+}
+
+/// Reads the hint `hint` into the last clause of `out`, where tasks are
+/// `selected` or not: a command, by the tasks it names, or fixed words; a
+/// hint of another form is read into none.
+fn hinted(hint: &Hint, out: &mut [Clause], selected: bool) {
+    let Some(last) = out.last_mut() else { return };
+    last.hint = Some(match hint {
+        Hint::Run(verb, names, after) => {
+            Hinted::Run(*verb, Name::called(names, selected), *after)
+        }
+        Hint::Words(words) => Hinted::Words(*words),
+        Hint::Undep(..)
+        | Hint::Blocked(_)
+        | Hint::OwnBlocked(_)
+        | Hint::StartFirst(_)
+        | Hint::NewId(..)
+        | Hint::RenewId(..)
+        | Hint::ById(_)
+        | Hint::PriorityFirst(_)
+        | Hint::Usage(_)
+        | Hint::KeptIn(_)
+        | Hint::NowOn(..) => return,
+    });
 }
 
 /// Reads what the clause `of`, of the role `role`, says of the task `name`

@@ -19,7 +19,9 @@ use lsty_core::{
 use super::{
     At, Files, Press, Rows, Spot,
     clip::Clip,
-    done_of, line_at, line_named, line_of, own,
+    done_of,
+    hinted::hint_held,
+    line_at, line_named, line_of, own,
     said::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
         Of, Over, PASSES, Said, Shut, Unkept, Unwritten, Via, left_by,
@@ -255,6 +257,7 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
     let (files, undo) = (press.files, press.aim == Some(Action::Undo));
     left_alone(press);
     for c in &press.said.clauses {
+        assert!(hint_held(c, press, now), "hint: {c:?}: {}", press.name);
         // The line of the task and the line at its place on the other side
         // of the key, and whether it is a line of done.txt.
         let lines = |task, after| {

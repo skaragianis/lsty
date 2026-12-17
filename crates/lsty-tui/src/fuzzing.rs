@@ -28,6 +28,7 @@ mod clip;
 mod colon;
 mod failed;
 mod finished;
+mod hinted;
 #[cfg(test)]
 mod lies;
 mod lines;

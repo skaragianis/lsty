@@ -10,7 +10,7 @@ use lsty_core::{
     dates::Date,
     errs::{
         Back as Whose, Blocker, Clause as C, Count, Did, Fixed, Hint, Of as O,
-        Pass, Phrase, Screen, Shown, Source, Tasks, Token, Waits, Way,
+        Pass, Phrase, Screen, Shown, Source, Tasks, Token, Waits, Way, Words,
     },
 };
 
@@ -948,7 +948,8 @@ fn a_refused_paste_names_a_clipboard_line(rows: &Rows) {
         let mut press = press(rows, &[]);
         let name =
             lsty_core::errs::Name::on_screen(Shown::Words(words.into()));
-        press.said = read([C::Of(name, O::AlreadyHasId("a".into()))]);
+        let one = C::Hint(Hint::Words(Words::OneId));
+        press.said = read([C::Of(name, O::AlreadyHasId("a".into())), one]);
         let held = || echoes_held(&press, rows, &board);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
