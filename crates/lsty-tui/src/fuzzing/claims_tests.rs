@@ -1091,6 +1091,7 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
     // `already` holds of a line left as it was, `left` of one changed since.
     let held = |s, at| said_held(s, at, at) && !said_held(s, true, false);
     assert!(held(Said::Already, false) && held(Said::Left, true));
+    assert!(held(Said::Kept, false));
     let files = |todo: &[u8]| [todo.to_vec(), Vec::new()];
     let [was, gone] = [files(b"B id:b\nH dep:b\n"), files(b"\nH\n")];
     let step = (false, ([1, 0], None), &*rows_kept((&was[0], &gone[0])));

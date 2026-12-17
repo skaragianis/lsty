@@ -198,7 +198,10 @@ impl Move {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Said {
     Changed,
+    /// The key acted on the task and left its line as it was.
     Already,
+    /// The key left the line of a task it did not act on as it was.
+    Kept,
     Left,
 }
 
@@ -811,6 +814,10 @@ impl Kind {
     pub(super) fn said(&self) -> Said {
         match self {
             Self::Left => Said::Left,
+            Self::Echo(Echo::Tag {
+                tag: Tagged::Taken(_),
+                ..
+            }) => Said::Kept,
             Self::Told
             | Self::Unwritten(_)
             | Self::Over(_)
@@ -1313,11 +1320,11 @@ pub(super) const fn tag(tag: Tagged, has: bool, already: bool) -> Kind {
 }
 
 /// `id:I is taken by N`: the line N names holds `id:I`, and did before the
-/// key (core `idrules.rs` `check_taken`).
+/// key, which need not have acted on it (core `idrules.rs` `check_taken`).
 fn taken(id: &str, by: &errs::Name) -> (Option<Name>, Kind) {
     (
         Some(Name::of(by)),
-        tag(Tagged::Id(id.into(), None), true, true),
+        tag(Tagged::Taken(id.into()), true, true),
     )
 }
 

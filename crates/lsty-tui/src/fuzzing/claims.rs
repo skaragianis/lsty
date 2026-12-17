@@ -1135,12 +1135,12 @@ pub(super) fn twins(file: &[u8], same: impl Fn(&[u8]) -> bool) -> usize {
 }
 
 /// Whether a clause of a message holds of the task it names: `already`
-/// leaves its line as it was (`moved` false), and `changed since` names a
-/// line another writer changed (`outside`, see
+/// and `kept` leave its line as it was (`moved` false), and `changed since`
+/// names a line another writer changed (`outside`, see
 /// [`super::clip::Links::changed_since`]).
 pub(super) const fn said_held(said: Said, moved: bool, outside: bool) -> bool {
     match said {
-        Said::Already => !moved,
+        Said::Already | Said::Kept => !moved,
         Said::Left => outside,
         Said::Changed => true,
     }
