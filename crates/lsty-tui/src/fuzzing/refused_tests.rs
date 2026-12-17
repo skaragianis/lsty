@@ -1,6 +1,8 @@
 //! The checks of the `hints` property: what a refused key says of the
 //! task it names, and that it writes nothing.
 
+use lsty_core::errs::{After, Verb};
+
 use super::*;
 
 /// A refusal of the selection is of the command the range the `:` line ran
@@ -31,22 +33,35 @@ pub(super) fn writes_nothing() {
     let lines: &[u8] = b"dep:b\nA x\n(A) a (B)\n+p dep:b\nE id:b";
     let files: Files = [lines.to_vec(), Vec::new()];
     let wrote: Files = [[lines, b"\nB"].concat(), Vec::new()];
-    let now_on = C::Tail(Hint::NowOn("b".into(), vec![row(5)]));
+    let now_on = vec![C::Tail(Hint::NowOn("b".into(), vec![row(5)]))];
+    let one = |said| vec![said];
+    // a kind no hint follows says none
+    let one_id = C::Tail(Hint::Words(Words::OneId));
+    let there_hinted = vec![fixed(2, Fixed::AlreadyThere), one_id];
+    let stamp = |n| {
+        let words = C::Tail(Hint::Words(Words::StampWord));
+        vec![fixed(n, Fixed::StampByText), words]
+    };
+    let emptied = |n| {
+        let del = Hint::Run(Verb::Del, vec![row(n)], After::None);
+        vec![fixed(n, Fixed::WouldBeEmpty), C::Tail(del)]
+    };
     // a stamp is changed by text only, and a word becomes one only right
     // after the stamps of its line; a task is emptied of tags only
     for (said, aim, held) in [
-        (fixed(1, Fixed::WouldBeEmpty), Action::ToggleComplete, true),
-        (fixed(4, Fixed::WouldBeEmpty), Action::ToggleComplete, false),
-        (fixed(2, Fixed::StampByText), Action::Commit, true),
-        (fixed(2, Fixed::StampByText), Action::MoveTaskUp, false),
-        (fixed(3, Fixed::StampByText), Action::Commit, false),
-        (fixed(2, Fixed::AlreadyThere), Action::MoveTaskUp, true),
+        (emptied(1), Action::ToggleComplete, true),
+        (emptied(4), Action::ToggleComplete, false),
+        (stamp(2), Action::Commit, true),
+        (stamp(2), Action::MoveTaskUp, false),
+        (stamp(3), Action::Commit, false),
+        (one(fixed(2, Fixed::AlreadyThere)), Action::MoveTaskUp, true),
+        (there_hinted, Action::MoveTaskUp, false),
         (now_on, Action::Undo, true),
     ] {
         let refused = |after| {
             let mut press = press(&rows, &[]);
             (press.files, press.aim) = ([&files, after], Some(aim));
-            press.said = read([said.clone()]);
+            press.said = read(said.clone());
             let held = || echoes_held(&press, &rows, &Board::default());
             catch_unwind(AssertUnwindSafe(held)).is_ok()
         };
