@@ -27,7 +27,7 @@ pub(super) fn unselectable(rows: &Rows) {
 }
 
 /// A key refused writes nothing, whatever it says of the task it names:
-/// an undo's `id:b is now on` too.
+/// an undo's `id:b is now on` too; an undo or a redo refused names its way.
 pub(super) fn writes_nothing() {
     let rows: Rows = (1..=5).map(|n| (n, (0, n - 1))).collect();
     let lines: &[u8] = b"dep:b\nA x\n(A) a (B)\n+p dep:b\nE id:b";
@@ -35,6 +35,13 @@ pub(super) fn writes_nothing() {
     let wrote: Files = [[lines, b"\nB"].concat(), Vec::new()];
     let now_on = vec![C::Tail(Hint::NowOn("b".into(), vec![row(5)]))];
     let one = |said| vec![said];
+    let holds = |said: &[C], aim, after| {
+        let mut press = press(&rows, &[(0, 1)]);
+        (press.files, press.aim) = ([&files, after], Some(aim));
+        press.said = read(said.to_vec());
+        let held = || echoes_held(&press, &rows, &Board::default());
+        catch_unwind(AssertUnwindSafe(held)).is_ok()
+    };
     // a kind no hint follows says none
     let one_id = C::Tail(Hint::Words(Words::OneId));
     let there_hinted = vec![fixed(2, Fixed::AlreadyThere), one_id];
@@ -64,14 +71,17 @@ pub(super) fn writes_nothing() {
         (there_hinted, Action::MoveTaskUp, false),
         (now_on, Action::Undo, true),
     ] {
-        let refused = |after| {
-            let mut press = press(&rows, &[(0, 1)]);
-            (press.files, press.aim) = ([&files, after], Some(aim));
-            press.said = read(said.clone());
-            let held = || echoes_held(&press, &rows, &Board::default());
-            catch_unwind(AssertUnwindSafe(held)).is_ok()
-        };
+        let refused = |after| holds(&said, aim, after);
         assert!(refused(&files) == held && !refused(&wrote), "{said:?}");
+    }
+    for (way, aim, held) in [
+        (Way::Undo, Action::Undo, true),
+        (Way::Redo, Action::Undo, false),
+        (Way::Redo, Action::Redo, true),
+        (Way::Undo, Action::Redo, false),
+    ] {
+        let said = [C::Way(way, false), C::Said(Fixed::ListChanged)];
+        assert_eq!(holds(&said, aim, &files), held, "{way:?} of {aim:?}");
     }
 }
 

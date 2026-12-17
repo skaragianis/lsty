@@ -30,7 +30,7 @@ use super::{
     with_id,
 };
 use crate::{
-    history::History,
+    history::{History, Way},
     messages::words_of,
     model::Model,
     press::{Command, repeats_over},
@@ -234,11 +234,15 @@ pub(super) fn over(
     (closed(model, rows), lines)
 }
 
-/// A key that says a refusal writes nothing.
+/// A key that says a refusal writes nothing; the undo word, run or
+/// refused, is the way of the key's own step.
 fn left_alone(press: &Press<'_>) {
+    let name = press.name;
     let refusal = press.said.clauses.iter().find(|c| c.kind.refuses());
     let left = refusal.is_none() || press.files[0] == press.files[1];
-    assert!(left, "a refusal wrote: {refusal:?}: {}", press.name);
+    assert!(left, "a refusal wrote: {refusal:?}: {name}");
+    let (way, step) = (press.said.way, press.way().map(Way::said));
+    assert!(way.is_none() || way == step, "{way:?} of {step:?}: {name}");
 }
 
 /// Each clause that echoes a line holds of it: an edit, the line as

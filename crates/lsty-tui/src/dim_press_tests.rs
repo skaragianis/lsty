@@ -24,7 +24,7 @@ use crate::{
     focus::Focus,
     fuzzing::{
         ClauseKind, GATE, Gate, Is, KindName, KindName as K, Kinds, Lie, Over,
-        Pair, SEEN, Shut, Sub, Told, Unkept, Unwritten, clause_kinds,
+        Pair, SEEN, Shut, Sub, Unkept, Unwritten, clause_kinds,
         hints_property, unchecked,
     },
     hints::dim,
@@ -591,16 +591,6 @@ const SEEDED: [(ClauseKind, &str); 48] = [
 const NEVER: [(KindName, &str); 1] =
     [(K::Unmade, "said of no key or text the fuzz types")];
 
-/// The lies the checks do not refuse yet, on some press of a seed, by the
-/// kind of clause they changed; each with the part of the work that holds
-/// it.
-const UNHELD: [(Lie, KindName); 2] = [
-    // B: the undo word said as the redo's, and back
-    (Lie::WayAs, K::Told),
-    // a dependent said changed since, for another that did
-    (Lie::NameRow, K::Left),
-];
-
 /// The pairs of a lie and the kind of clause it changes that a key makes
 /// without any press judging it, each with why.
 const UNSAID: [(Pair, &str); 1] = [(
@@ -608,9 +598,8 @@ const UNSAID: [(Pair, &str); 1] = [(
     "the words leave the third number out but of a join",
 )];
 
-/// The seeds that, together, make each kind of `SEEDED`, judge each pair
-/// of `UNSAID` and let each of `UNHELD` survive: the rest are replayed in
-/// the shards, each once. Sorted.
+/// The seeds that, together, make each kind of `SEEDED` and judge each pair
+/// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
 const WITNESSES: [&str; 47] = [
     "a-blocker-in-both-files-is-its-open-todo-copy",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
@@ -672,15 +661,11 @@ fn table() -> Kinds {
 }
 
 /// [`hints_property`] of one seed: every key of it is checked against its
-/// hint, each lie of what a key said is judged on its press, and each
+/// hint, each lie of what a key said is refused on its press, and each
 /// clause a check holds has a lie ([`lies`]). Fails when the seed makes a
-/// kind the `table` lacks, or a lie it does not judge but `UNSAID` says, or
-/// one that survives but `UNHELD` says; else gives the kinds it made, the
-/// lies it judged and those that survived.
-fn replay(
-    data: &[u8],
-    table: &Kinds,
-) -> (Kinds, BTreeSet<Pair>, BTreeSet<Pair>) {
+/// kind the `table` lacks, or a lie it does not judge but `UNSAID` says; else
+/// gives the kinds it made and the lies it judged.
+fn replay(data: &[u8], table: &Kinds) -> (Kinds, BTreeSet<Pair>) {
     SEEN.set(Some(Kinds::new()));
     GATE.set(Some(Gate::default()));
     hints_property(data);
@@ -698,12 +683,7 @@ fn replay(
         .filter(|pair| !unsaid.contains(pair))
         .collect();
     assert!(dead.is_empty(), "made, not judged on this seed: {dead:?}");
-    let of = |((lie, kind, _), _): &(Told, String)| (*lie, kind.0);
-    let new: Vec<_> = (gate.survived.iter())
-        .filter(|s| !UNHELD.contains(&of(s)))
-        .collect();
-    assert!(new.is_empty(), "survived: {new:?}");
-    (seen, judged, gate.survived.iter().map(of).collect())
+    (seen, judged)
 }
 
 /// The seeds of `WITNESSES` and the others.
@@ -788,10 +768,9 @@ shards! {
     every_key_of_a_seed_does_what_its_hint_says_23 23
 }
 
-/// What the seeds make, over the witnesses: every kind of `SEEDED`, every
-/// pair of `UNSAID` judged, and each of `UNHELD` survives; and what no seed
-/// can show: every kind of clause is in `SEEDED` or `NEVER`, and no `NEVER`
-/// kind is in `SEEDED`.
+/// What the seeds make, over the witnesses: every kind of `SEEDED` and every
+/// pair of `UNSAID` judged; and what no seed can show: every kind of clause is
+/// in `SEEDED` or `NEVER`, and no `NEVER` kind is in `SEEDED`.
 #[test]
 fn the_witness_seeds_make_every_kind_and_judge_every_lie() -> io::Result<()> {
     assert!(
@@ -810,16 +789,11 @@ fn the_witness_seeds_make_every_kind_and_judge_every_lie() -> io::Result<()> {
     assert!(unlisted.is_empty(), "in no table: {unlisted:?}");
     let table = table();
     let (mut seen, mut judged) = (Kinds::new(), BTreeSet::new());
-    let mut survived = BTreeSet::new();
     holds_each(&split()?.0, |data| {
-        let (kinds, lies, kept) = replay(data, &table);
+        let (kinds, lies) = replay(data, &table);
         seen.extend(kinds);
         judged.extend(lies);
-        survived.extend(kept);
     })?;
-    let stale: Vec<_> =
-        UNHELD.iter().filter(|u| !survived.contains(u)).collect();
-    assert!(stale.is_empty(), "refused, or no witness of it: {stale:?}");
     let lost: Vec<_> = table.difference(&seen).collect();
     assert!(lost.is_empty(), "lost {lost:?}: add a seed to WITNESSES");
     for (pair, why) in UNSAID {

@@ -341,7 +341,7 @@ pub(super) fn undos_count_what_their_key_did() {
             steps.0.swap(0, 1);
         }
         let way = if redo { Action::Redo } else { Action::Undo };
-        press.aim = press.said.undone.then_some(way);
+        press.aim = press.said.way.and(Some(way));
         let follow = || {
             steps.held(&press, (stacks, [&NONE; 2]), || heads(&press, words));
         };
