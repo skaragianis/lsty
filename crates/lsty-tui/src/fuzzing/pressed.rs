@@ -130,7 +130,7 @@ impl Press<'_> {
 
     /// Whether the key edits the words of a line, the one way a stamp can
     /// change by text (core `Tx::stamp_word_refusal`): a field or a prompt
-    /// it commits, a `:` line, `gD`.
+    /// it commits, a `:` line, `gD`, and a `.` that repeats `gt`.
     pub(super) const fn edits_words(&self) -> bool {
         matches!(
             self.aim,
@@ -139,6 +139,7 @@ impl Press<'_> {
                     | Action::Accept
                     | Action::Execute
                     | Action::DueToday
+                    | Action::AddTag
             )
         )
     }
