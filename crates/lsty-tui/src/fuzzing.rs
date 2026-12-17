@@ -722,6 +722,10 @@ impl Side {
         let mut went = Vec::new();
         for m in said.moves() {
             let reopened = m.via == Via::Reopened;
+            // a move key says `moved to`, its undo `moved back from`, and
+            // its redo `moved to` again (`Msg::turn_names` on each)
+            let back = m.via == Via::Back;
+            assert!(reopened || back == undo, "{:?}: {name}", m.via);
             let flip = reopened && undo;
             let (was, here) = if flip {
                 (&m.to, &m.from)
