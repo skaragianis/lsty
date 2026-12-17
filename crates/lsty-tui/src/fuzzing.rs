@@ -58,7 +58,7 @@ pub(crate) use said::{
     ClauseKind, Is, KindName, Over, Shut, Sub, Unkept, Unwritten,
     clause_kinds, unchecked,
 };
-use same::{Same, Written};
+use same::{Same, Written, follows};
 use waits::{
     blocked, cycle_in, found_by, loop_in, loops_said, waits_on, waits_on_one,
 };
@@ -678,8 +678,11 @@ impl Side {
         let cut = said.named(Of::Dependents).map(|n| (at(n), Same::Unblocked));
         let put = said.named(Of::Relinked).map(|n| (at(n), Same::Relinked));
         let all = cut.chain(put);
-        let followed = said.followed();
-        let followed = followed.map(|(n, id)| (at(n), Same::Followed(id)));
+        let followed = said.followed().map(|(n, id)| {
+            let line = line_at(wrote, at(n)).unwrap_or_default();
+            assert!(follows(line, &id), "not once dep:{id}: {name}");
+            (at(n), Same::Followed)
+        });
         let all = all.chain(followed);
         // A dependent stopped, named by its place now, loses its claim; a
         // task the key gave an id (`3 is id:t001`) gains it.

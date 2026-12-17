@@ -20,7 +20,7 @@ use crate::{
         At, Link, Said, Same, Side, Tagged, asked,
         clip::{self, Clip, clip_after, unrelinked, unrestored},
         finished::{finished, name_finished},
-        line_named, named_places,
+        follows, line_named, named_places,
         said::{
             Blocked, Count as Counted, Then, tag,
             typed::{
@@ -356,11 +356,12 @@ fn ids_are_given_as_put_id_gives_them() {
     // `3 now waits for id:t001`: only its `dep:` tags differ, the new id
     // once; a repeat the person typed stays. Unblocked, it lost some and
     // gained none; relinked, it has more.
-    let followed = Same::Followed("t001".into());
+    let once = ["F dep:x dep:x dep:t001", "F dep:t001 dep:t001", "F dep:x"];
+    let once = once.map(|now| follows(now.as_bytes(), "t001"));
+    assert_eq!(once, [true, false, false]);
     for (same, now, want) in [
-        (&followed, "F dep:x dep:x dep:t001", true),
-        (&followed, "F dep:t001 dep:t001", false),
-        (&followed, "F dep:t001 +r", false),
+        (&Same::Followed, "F dep:x dep:x dep:t001", true),
+        (&Same::Followed, "F dep:t001 +r", false),
         (&Same::Unblocked, "F dep:u", true),
         (&Same::Unblocked, "F dep:u dep:t", false),
         (&Same::Unblocked, "F dep:v", false),
