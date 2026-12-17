@@ -1,14 +1,27 @@
 //! A press of a key over the list and what its hint said.
 
+use std::sync::Arc;
 #[cfg(test)]
 use std::{cell::RefCell, collections::BTreeSet};
 
-use lsty_core::{dates::Date, errs::Shown, keys::Action};
+use lsty_core::{
+    dates::Date,
+    errs::{Shown, Source},
+    keys::Action,
+};
 
 #[cfg(test)]
 use super::said::ClauseKind;
-use super::{Files, Message, Rows, Spot, clip::Moved, line_at};
-use crate::{history::Way, press::Command};
+use super::{
+    Files, Message, Rows, Spot,
+    claims::{lines, rows_moved},
+    clip::Moved,
+    line_at,
+};
+use crate::{
+    history::{History, Pair, Way},
+    press::Command,
+};
 
 /// A press and what it said.
 pub(super) struct Press<'a> {
@@ -47,6 +60,9 @@ pub(super) struct Press<'a> {
     /// Where each line of the todo file, and of the done file, before the
     /// key is after it.
     pub(super) moved: [&'a Moved; 2],
+    /// The todo lines the press's step moved to the done file or back, with
+    /// their done lines: none for a press that made no step.
+    pub(super) pairs: &'a [Pair],
 }
 
 /// Each kind of clause a check read and the class of the key that said it.
@@ -144,4 +160,30 @@ impl Press<'_> {
             )
         )
     }
+}
+
+/// Where each line of the todo file, and of the done file, is after a
+/// write.
+pub(super) type Shift = [Vec<Option<usize>>; 2];
+
+/// Where each line of the files `read` is in `wrote` ([`rows_moved`]), and
+/// the lines the step of the press moved between them: the step on top of
+/// a stack whose todo record is the write from `read` to `wrote`, the one
+/// the press made, or the one an undo or a redo moved, which the stack
+/// keeps facing the way it went.
+pub(super) fn moved(
+    hist: &History,
+    (read, wrote): (&Files, &Files),
+) -> (Shift, Vec<Pair>) {
+    let is = |a: &[Arc<[u8]>], b: &[u8]| a.iter().map(|l| &**l).eq(lines(b));
+    let tops = hist.undo.last().into_iter().chain(hist.redo.last());
+    let step = (tops
+        .flat_map(|s| s.rec.files.iter().map(move |rec| (s, rec))))
+    .find(|(_, rec)| {
+        rec.source == Source::Todo
+            && is(rec.pre(), &read[0])
+            && is(rec.post(), &wrote[0])
+    });
+    let pairs = step.map_or_else(Vec::new, |(s, _)| s.pairs().to_vec());
+    (rows_moved(step.map(|(_, rec)| rec), (read, wrote)), pairs)
 }

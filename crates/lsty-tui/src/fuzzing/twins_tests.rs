@@ -278,6 +278,7 @@ fn passes(
             name: &name,
             files: [before, files],
             moved: [&[]; 2],
+            pairs: &[],
         };
         held(&press, &rows, Shows::new(&config));
         if dep {

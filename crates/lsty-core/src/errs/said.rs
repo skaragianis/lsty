@@ -21,6 +21,20 @@ pub enum Place {
     Read(Nr),
 }
 
+/// Where the report finds the id of a name of a staged row
+/// (`place_names`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Staged {
+    /// No staged row's: the name has the id it is given.
+    #[default]
+    No,
+    /// By the id the row is written with.
+    Written,
+    /// By the id its task was read with, which a move keeps: no line of
+    /// the write is parsed to find it again.
+    Read,
+}
+
 /// What a name is in a hint to run a command again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Role {
@@ -47,16 +61,16 @@ pub struct Name {
     /// The task's `id:`, if it has one that finds it: a command takes it
     /// back.
     pub id: Option<FoundId>,
-    /// Whether it names a staged row by the id the row is written with,
-    /// which the report makes `id` where it finds the row (`place_names`).
-    pub(crate) staged: bool,
+    /// Whether it names a staged row by an id, which the report makes `id`
+    /// where it finds the row (`place_names`).
+    pub(crate) staged: Staged,
     /// The file the line is in.
     pub source: Source,
     /// The line, if it has one.
     pub place: Option<Place>,
     /// The staged row it is, while the operation runs, or the line a
     /// refused write would have added.
-    pub(crate) row: Staged,
+    pub(crate) row: StagedRow,
     /// The line the task had before the write, for a name that says where
     /// the task went.
     pub from: Option<(Source, Place)>,
@@ -69,7 +83,7 @@ pub struct Name {
 
 /// The staged row a name is of.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Staged {
+pub(crate) enum StagedRow {
     /// None, or one the operation is done with.
     #[default]
     None,
@@ -89,16 +103,16 @@ impl Name {
     /// The staged row it is, while the operation runs.
     pub(crate) const fn row(&self) -> Option<LineRef> {
         match self.row {
-            Staged::Row(at) => Some(at),
-            Staged::None | Staged::Added(_) => None,
+            StagedRow::Row(at) => Some(at),
+            StagedRow::None | StagedRow::Added(_) => None,
         }
     }
 
     /// Its line, when a refused write would have added it.
     pub fn added(&self) -> Option<&[u8]> {
         match &self.row {
-            Staged::Added(line) => Some(line),
-            Staged::None | Staged::Row(_) => None,
+            StagedRow::Added(line) => Some(line),
+            StagedRow::None | StagedRow::Row(_) => None,
         }
     }
 
@@ -120,10 +134,10 @@ impl Name {
         Self {
             typed,
             id: None,
-            staged: false,
+            staged: Staged::No,
             source,
             place,
-            row: Staged::None,
+            row: StagedRow::None,
             from: None,
             role: Role::Plain,
             by_id: false,
@@ -142,7 +156,7 @@ impl Name {
         place: Option<Place>,
     ) -> Self {
         Self {
-            staged: true,
+            staged: Staged::Written,
             ..Self::new(typed, source, place)
         }
     }
@@ -201,7 +215,7 @@ impl Name {
     /// line `nr` of it.
     pub(crate) fn written(mut self, nr: Nr, row: LineRef) -> Self {
         self.place = Some(Place::Written(nr));
-        self.row = Staged::Row(row);
+        self.row = StagedRow::Row(row);
         self
     }
 
@@ -210,7 +224,7 @@ impl Name {
     /// where it went starts with.
     #[must_use]
     pub(crate) fn read(mut self) -> Self {
-        self.row = Staged::None;
+        self.row = StagedRow::None;
         self
     }
 

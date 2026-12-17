@@ -87,7 +87,7 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         let refused = tx.row_name(new);
         assert_eq!(
             (refused.place, refused.staged, refused.id),
-            (None, true, None)
+            (None, errs::Staged::Written, None)
         );
         super::id::put_id(
             tx,

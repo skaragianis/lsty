@@ -33,6 +33,7 @@ fn press<'a>(
         name: "",
         files: [files; 2],
         moved: [&[]; 2],
+        pairs: &[],
     }
 }
 

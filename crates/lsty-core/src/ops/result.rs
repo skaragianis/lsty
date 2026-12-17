@@ -10,7 +10,9 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Fixed, Hint, Msg, Name, Nr, Pass, Place, Source, Staged},
+    errs::{
+        Fixed, Hint, Msg, Name, Nr, Pass, Place, Source, Staged, StagedRow,
+    },
     list::{FoundId, Snapshot, Task, TaskId, expect_arg},
 };
 
@@ -294,15 +296,16 @@ impl Tx {
     /// row the write removed or blanked keeps the line it was read at. A
     /// name has the id its row is written with only where it finds the row
     /// there, or, for a row the write removed, where it found it in the
-    /// list read (another line of the write may carry it too); a name typed
-    /// as an id that does not is typed by its line.
+    /// list read (another line of the write may carry it too); a name of
+    /// a task the write moved has the id it was read with. A name typed as
+    /// an id that does not find it is typed by its line.
     fn place_names(&self, messages: &mut [Msg], after: &Snapshot) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
         for name in messages.iter_mut().flat_map(Msg::names_mut) {
             let Some(at @ LineRef { source, index }) = name.row() else {
                 continue;
             };
-            name.row = Staged::None;
+            name.row = StagedRow::None;
             let staged = std::mem::take(&mut name.staged);
             let row = self.row_at(at);
             // A name read at a row a move reused is of the task it was, no
@@ -315,17 +318,20 @@ impl Tx {
             }
             let at = source.pick(&todo, &done).get(index).copied().flatten();
             let at = at.and_then(Nr::from_index);
-            match at.filter(|_| row.is_some_and(|r| !r.is_gone())) {
-                Some(nr) => {
-                    name.place = Some(Place::Written(nr));
-                    find_id(name, staged, nr, after);
+            let at = at.filter(|_| row.is_some_and(|r| !r.is_gone()));
+            name.place = at.map(Place::Written).or_else(|| name.place.take());
+            match at {
+                Some(nr) if staged != Staged::Read => {
+                    find_id(name, staged == Staged::Written, nr, after);
                 }
-                None if staged => {
+                // a move keeps the id its task was read with, which no
+                // other line of the write can carry
+                _ if staged != Staged::No => {
                     let read = row.and_then(Row::was);
                     let read = read.and_then(|t| self.snap.task(t));
                     name.id = read.and_then(|t| self.snap.found_id(t));
                 }
-                None => {}
+                _ => {}
             }
         }
     }

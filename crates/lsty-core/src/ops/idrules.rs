@@ -17,7 +17,8 @@ use super::{
 use crate::{
     errs::{
         Accepted, Clause, Code, Error, Fail, Field, Hint, Invalid, Name, Nr,
-        Of, Place, Ref, Refusal, Result, Source, Staged, Words, lossy,
+        Of, Place, Ref, Refusal, Result, Source, Staged, StagedRow, Words,
+        lossy,
     },
     list::{
         FoundId, State, Task, TaskId, ambiguous, expect_arg, finds, looked,
@@ -285,7 +286,7 @@ impl Tx {
         let place = row.and_then(|r| r.nr).map(Place::Read);
         let mut name =
             Name::staged(typed.unwrap_or_default(), at.source, place);
-        name.row = Staged::Row(at);
+        name.row = StagedRow::Row(at);
         name
     }
 
@@ -296,18 +297,20 @@ impl Tx {
     pub(super) fn as_read(&self, name: &mut Name) {
         let row = name.row().and_then(|at| self.row_at(at));
         let read = row.and_then(Row::was).and_then(|t| self.snap.task(t));
-        if let (Some(task), true) = (read, name.id.is_some() || name.staged) {
+        if let (Some(task), true) =
+            (read, name.id.is_some() || name.staged != Staged::No)
+        {
             name.id = self.snap.found_id(task);
         }
         if let Some(row) = row.filter(|r| r.nr.is_none()) {
-            name.row = Staged::Added(Box::new(Arc::clone(&row.raw)));
+            name.row = StagedRow::Added(Box::new(Arc::clone(&row.raw)));
         }
     }
 
     /// The line of `at` named without its id, for a message about the id.
     fn line_name(&self, at: LineRef) -> Name {
         Name {
-            staged: false,
+            staged: Staged::No,
             ..self.row_name(at)
         }
     }

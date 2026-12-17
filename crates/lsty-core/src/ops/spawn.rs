@@ -73,12 +73,12 @@ pub(super) fn spawn_next(
     let line = tx.snapshot().line(task);
     let Some(rec) = line.tags().rec else {
         if first_of_key(line, b"rec").is_some() {
-            tx.note(tx.name(id).of(Of::Fixed(Fixed::BadRec)));
+            tx.note(tx.name_sent(id).of(Of::Fixed(Fixed::BadRec)));
         }
         return Ok(None);
     };
     if wontdo {
-        tx.note(tx.name(id).of(Of::Fixed(Fixed::SeriesEnded)));
+        tx.note(tx.name_sent(id).of(Of::Fixed(Fixed::SeriesEnded)));
         return Ok(None);
     }
     let (source, after) = (task.source(), task.nr().index() + 1);

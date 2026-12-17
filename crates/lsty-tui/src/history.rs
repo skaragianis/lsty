@@ -31,8 +31,8 @@ use crate::{
 /// A todo line and the done line it moved to or came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Pair {
-    todo: Vec<u8>,
-    done: Vec<u8>,
+    pub(crate) todo: Vec<u8>,
+    pub(crate) done: Vec<u8>,
 }
 
 /// Which write a step is, the same through its undos and redos; a later
@@ -86,6 +86,13 @@ impl Step {
             pairs,
             landed: Cell::new(None),
         }
+    }
+
+    /// The todo lines it moved to the done file or back, each with its
+    /// done line.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub(crate) fn pairs(&self) -> &[Pair] {
+        &self.pairs
     }
 
     /// Whether putting this step back from `snap` would land: see
@@ -429,17 +436,22 @@ fn line_at<'a>(
     side(file).get(at.nr.index()).map_or(&[], |line| &**line)
 }
 
-/// The lines a record moved between the files, from the lines it wrote
-/// and where each stood before.
-pub(crate) fn pairs_of(rec: &UndoRecord, touched: &[Touched]) -> Vec<Pair> {
+/// The lines a write moved between the files, each as the list it read
+/// and the list it left hold it: a copy written over with the same bytes
+/// leaves its file unwritten, so the record has no text for it.
+pub(crate) fn pairs_of(
+    touched: &[Touched],
+    [read, after]: [&Snapshot; 2],
+) -> Vec<Pair> {
+    fn text(snap: &Snapshot, at: Place) -> &[u8] {
+        let lines = &snap.file(at.source).lines;
+        lines.get(at.nr.index()).map_or(&[][..], |l| l.raw())
+    }
     touched
         .iter()
         .filter_map(|t| {
             let was = t.was.filter(|w| w.source != t.now.source)?;
-            let (now, before) = (
-                line_at(rec, t.now, FileRecord::post),
-                line_at(rec, was, FileRecord::pre),
-            );
+            let (now, before) = (text(after, t.now), text(read, was));
             let (todo, done) = t.now.source.pick((now, before), (before, now));
             Some(Pair {
                 todo: todo.to_vec(),

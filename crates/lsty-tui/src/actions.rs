@@ -281,6 +281,7 @@ impl Model {
             return said;
         }
         let touched = touched(&outcome);
+        let pairs = pairs_of(&touched, [outcome.read(), outcome.after()]);
         let record = outcome.take_undo();
         let kept = record.as_ref().map(|_| said_again(&outcome));
         let msgs = outcome.take_said();
@@ -305,7 +306,6 @@ impl Model {
         // Any write empties redo, one with nothing to undo too.
         self.hist.redo.clear();
         if let Some((record, kept)) = record.zip(kept) {
-            let pairs = pairs_of(&record, &touched);
             self.hist.undo.push(Step::new(step, record, kept, pairs));
         }
         said

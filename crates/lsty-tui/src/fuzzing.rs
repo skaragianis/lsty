@@ -22,6 +22,7 @@ use lsty_core::{
 };
 use tempfile::TempDir;
 
+mod archived;
 mod behind;
 mod claims;
 mod clip;
@@ -39,9 +40,10 @@ mod same;
 mod twins;
 mod waits;
 
+use archived::claimed_by;
 use behind::{bare_behind, followed, rewrites, rewriting, tag_behind, tag_of};
 use claims::{
-    Claim, Held, Reopen, back_to, claimed_by, echoes_held, heads, said_held,
+    Claim, Held, Reopen, back_to, echoes_held, heads, said_held,
     said_of_lines, touched,
 };
 use clip::{Clip, RETYPE, clip_held, retyped};
@@ -499,7 +501,8 @@ impl Side {
             (Message::shown(&self.model.message), self.files());
         let unread = self.unread([&before.0, &wrote], &name);
         let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
-        let shift = claims::rows_moved(&self.model.hist, (&before.0, &wrote));
+        let (shift, pairs) =
+            pressed::moved(&self.model.hist, (&before.0, &wrote));
         let mut press = Press {
             said,
             was: &was,
@@ -516,6 +519,7 @@ impl Side {
             name: &name,
             files: unread.as_ref().map_or([&before.0, &wrote], |l| [l, l]),
             moved: shift.each_ref().map(Vec::as_slice),
+            pairs: &pairs,
         };
         let now = shown(&self.model);
         finished::name_finished(&mut press, &now);
@@ -1008,7 +1012,8 @@ impl Side {
             out || line.is_some_and(<[u8]>::is_empty)
         };
         let named = press.aim != Some(Action::Undo) || claim.left;
-        named && !to.is_empty() && to.iter().all(blank)
+        let sent = |&at: &Spot| archived::sent(press, press.files[0], at);
+        named && !to.is_empty() && to.iter().all(blank) && !to.iter().any(sent)
     }
 
     /// Whether the note of `claim` is true of the line of its task before
@@ -1029,9 +1034,12 @@ impl Side {
         let later = claim
             .after
             .map_or_else(Held::default, |at| Held::at(after, at));
-        claim
-            .before
-            .is_some_and(|at| claim.true_of([&held(at), &later]))
+        let holds = |at| claim.true_of([&held(at), &later]);
+        match claim.before {
+            Some(at) => holds(at),
+            None => (claim.sent.iter().flatten())
+                .any(|h| claim.true_of([h, &later])),
+        }
     }
 
     /// Whether the task of `claim` is one the key acted on: a task the key
@@ -1057,7 +1065,7 @@ impl Side {
             };
         }
         let Some(at) = claim.before else {
-            return false;
+            return claim.sent.is_some();
         };
         if press.history() {
             return wrote(at);

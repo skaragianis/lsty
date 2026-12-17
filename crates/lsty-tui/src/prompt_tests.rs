@@ -920,6 +920,18 @@ const COUNTED: &[Counted] = &[
         "Vjx",
         "2 tasks changed; 1 has a bad rec: value; no next occurrence",
     ),
+    // an archived task is named by the line it was moved to
+    (
+        "A rec:zz\nB\n|x 2026-09-01 Old\n",
+        ":set auto_archive<CR>x",
+        "1 done: A; archived to done.txt as 3; 3 has a bad rec: value; no next occurrence",
+    ),
+    // the claim note of an archived task too
+    (
+        "A started:2026-09-29T0800Z owner:agent1\nB\n|x 2026-09-01 Old\n",
+        ":set auto_archive<CR>x",
+        "1 done: A; archived to done.txt as 3; 3 was claimed by agent1",
+    ),
     (
         "A id:k\nB\nC dep:k\n",
         "Vjd",
