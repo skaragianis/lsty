@@ -456,6 +456,7 @@ fn a_refusal_names_a_done_task_the_list_showed() {
     refused::closed_lines(shown);
     refused::unselectable(&rows);
     refused::writes_nothing();
+    refused::starts_refused();
     // Its `<CR>` counts by `do` when the command it types runs `do`.
     for (typed, want) in [("do", true), ("Do", true), ("del ", false)] {
         let mut side = Side::new(b"A\nB", 0);
@@ -833,10 +834,6 @@ fn waits_name_their_tasks() {
         let got = first(vec![of(2, said), tail.clone()]);
         assert_eq!(got, (Some(Name::Row(2)), kind));
     }
-    // a done line waits for nothing: a start of it is not refused
-    let at = |todo: &[u8]| blocked_at(&[todo.to_vec(), Vec::new()], (0, 0));
-    assert!(at(b"H dep:o\nO id:o"));
-    assert!(!at(b"x 2026-09-29 H dep:o\nO id:o"));
     let cycle = C::Cycle(typed(&[2, 1, 2]));
     let looped = C::Looped(vec![row(2), line(1, true), row(2)]);
     let path = vec![Name::Row(2), Name::Done(1), Name::Row(2)];
@@ -1376,6 +1373,7 @@ fn loops_said_are_read(files: &impl Fn(&[u8]) -> Files) {
         |done: &[u8]| blocked_at(&[b"H dep:o".into(), done.into()], (0, 0));
     assert!(!blocked(b" id:o"));
     assert!(blocked_at(&files(b"H dep:o\nO id:o"), (0, 0)));
+    assert!(!blocked_at(&files(b"x 2026-09-29 H dep:o\nO id:o"), (0, 0)));
     let rows = HashMap::new();
     let said = |before: &[u8], after: &[u8], paths: &[Vec<(usize, usize)>]| {
         let [before, after] = [before, after].map(files);
