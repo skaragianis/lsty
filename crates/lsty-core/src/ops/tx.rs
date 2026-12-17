@@ -24,7 +24,7 @@ use crate::{
     discover::FileState,
     errs::{
         After, Code, Error, Field, Fixed, Hint, Msg, Name, Nr, Of, Place,
-        Result, Source, Verb, Words,
+        Result, Source, Staged, StagedRow, Verb, Words,
     },
     fsio,
     list::{FoundId, Snapshot, State, Task, TaskId},
@@ -104,6 +104,10 @@ pub(super) struct Tx {
     /// The moved tasks, and the copies they were paired with, whose id is
     /// on yet another line.
     pub(super) crowded: Vec<TaskId>,
+    /// The task the last move took out of its file and the row it went to
+    /// in the other ([`Tx::moved_to`]). A note about a task moved follows
+    /// its move at once, before any other move.
+    sent: Option<(TaskId, LineRef)>,
     /// A file written after the two lists, whole: its path and bytes.
     pub(super) log: Option<LogFile>,
     /// The permission bits each file had when it was read, none when it was
@@ -179,6 +183,7 @@ impl Tx {
             renamed: HashMap::new(),
             paired: HashSet::new(),
             crowded: Vec::new(),
+            sent: None,
             log: None,
             modes: (None, None),
             after: None,
@@ -246,6 +251,29 @@ impl Tx {
             Ok(at) => self.row_name(at),
             Err(_) => Name::new(self.handle(id), Source::Todo, None),
         }
+    }
+
+    /// [`Tx::name`] for a clause about the task after the write: its row
+    /// is the line a move put it on, when it was archived, which `place_names`
+    /// numbers in the list the write leaves.
+    pub(super) fn name_sent(&self, id: TaskId) -> Name {
+        let name = self.name(id);
+        match self.sent.filter(|&(of, _)| of == id) {
+            Some((_, to)) => Name {
+                row: StagedRow::Row(to),
+                source: to.source,
+                place: None,
+                staged: Staged::Read,
+                ..name
+            },
+            None => name,
+        }
+    }
+
+    /// Records that a move put the task `id` on the row `to` of the other
+    /// file.
+    pub(super) fn moved_to(&mut self, id: TaskId, to: LineRef) {
+        self.sent = Some((id, to));
     }
 
     /// How messages name a task: the reference its target used, or its

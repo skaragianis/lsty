@@ -14,7 +14,7 @@ use lsty_core::{
     },
 };
 
-use super::*;
+use super::{super::archived::claimed_by, *};
 use crate::{
     fuzzing::{
         At, Link, Said, Same, Side, Tagged, asked,
@@ -32,7 +32,7 @@ use crate::{
         shown,
         waits::{blocked_at, loops_said},
     },
-    history::Again,
+    history::{Again, Pair},
     msg::Cmd,
     test_util::{Board, keys},
 };
@@ -73,11 +73,12 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         name: "",
         files: [&NONE; 2],
         moved: [&[]; 2],
+        pairs: &[],
     }
 }
 
 /// The lines a key acted on, and whether it was an undo or a redo.
-type Acted<'a> = (&'a [(usize, usize)], Option<Action>);
+type Acted<'a> = (&'a [(usize, usize)], Option<Action>, &'a [Pair]);
 
 /// The note of a claim on line 0, as the check reads it against the files
 /// before and after the write: true of the lines it names, and of a task
@@ -86,11 +87,11 @@ fn says(
     side: &Side,
     (note, yours): (C, bool),
     files: (&Files, &Files),
-    (seen, way): Acted<'_>,
+    (seen, way, pairs): Acted<'_>,
 ) -> bool {
     let rows = HashMap::from([(1, (0, 0))]);
     let mut press = press(&rows, seen);
-    (press.listed, press.aim) = (files.0, way);
+    (press.listed, press.aim, press.pairs) = (files.0, way, pairs);
     let body = read([note]);
     let (Some(name), Kind::Claim { how, holder }) =
         (&body.clauses[0].name, &body.clauses[0].kind)
@@ -214,7 +215,7 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     for (note, yours, before, after, want) in ROWS {
         let files = (&files(before), &files(after));
         let said = claim(row(1), note, false);
-        let got = says(&side, (said, yours), files, (&[(0, 0)], None));
+        let got = says(&side, (said, yours), files, (&[(0, 0)], None, &[]));
         assert_eq!(got, want, "{note:?} {yours}: {before} -> {after}");
     }
     // A note that names its task by its `id:` is read where each set of files
@@ -224,15 +225,16 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     let after = [b"B".to_vec(), done.as_bytes().to_vec()];
     let at = |seen| {
         let note = claim(id("g"), WAS, false);
-        says(&side, (note, false), (&before, &after), (seen, None))
+        says(&side, (note, false), (&before, &after), (seen, None, &[]))
     };
     assert!(at(&[(0, 0)]) && !at(&[(0, 1)]) && !at(&[]));
+    archived::sent_notes(&side);
     // An undo or a redo acted on a task whose line it wrote, and says a
     // claim only when it changed it; a move, on none whose claim it names.
     let redo = |[before, after]: [&str; 2], key| {
         let files = (&files(before), &files(after));
         let note = claim(row(1), IS, false);
-        says(&side, (note, false), files, (&[(0, 0)], Some(key)))
+        says(&side, (note, false), files, (&[(0, 0)], Some(key), &[]))
     };
     let tagged = format!("{CLAIM} +p");
     assert!(redo(["G", &tagged], Action::Redo));

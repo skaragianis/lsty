@@ -12,7 +12,9 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Msg, Name, Of, Refusal, Result, Source, lossy},
+    errs::{
+        Code, Error, Msg, Name, Of, Refusal, Result, Source, Staged, lossy,
+    },
     list::{FoundId, Task, TaskId},
     todotxt::{Id, Line, Stamp, anchored_line},
 };
@@ -204,7 +206,7 @@ fn renew_id(tx: &mut Tx, task: TaskId, was: &[u8], id: &NewId) -> Result<Msg> {
     tx.set_line(task, new, Path::Action);
     let line = Name {
         id: None,
-        staged: false,
+        staged: Staged::No,
         ..tx.name(task)
     };
     Ok(line.of(Of::IsNowId(id.id().to_string(), lossy(was))))

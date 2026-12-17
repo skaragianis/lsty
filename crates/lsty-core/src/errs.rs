@@ -20,7 +20,7 @@ pub use clause::{
     Token, Tui, Usage, Verb, Waits, Way, Why, Words,
 };
 pub use quote::{quote, shell_word, shown};
-pub(crate) use said::{LineRef, Staged};
+pub(crate) use said::{LineRef, Staged, StagedRow};
 pub use said::{Lsty, Msg, Name, Place, render_all};
 pub use words::{LIST_CHANGED, counted, pass_words};
 

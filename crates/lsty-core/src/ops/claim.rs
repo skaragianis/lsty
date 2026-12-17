@@ -151,7 +151,7 @@ impl Tx {
         else {
             return;
         };
-        let name = self.name(id);
+        let name = self.name_sent(id);
         let line = self.written(&name);
         if line.as_ref().and_then(|l| other_holder(l, actor)) == Some(holder) {
             return;

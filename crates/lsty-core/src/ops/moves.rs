@@ -120,6 +120,7 @@ impl Tx {
         };
         self.file_mut(line.source).rows_mut()[line.index].origin = Some(id);
         self.blank(id);
+        self.moved_to(id, line);
         Ok((line, over))
     }
 

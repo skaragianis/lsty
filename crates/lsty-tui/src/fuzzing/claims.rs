@@ -1,10 +1,7 @@
 //! The notes of a claim a message says, read against the lines the write
 //! touched.
 
-use std::{
-    iter::{Peekable, repeat_n},
-    sync::Arc,
-};
+use std::iter::{Peekable, repeat_n};
 
 use lsty_core::{
     clip::Pasteboard,
@@ -17,11 +14,12 @@ use lsty_core::{
 };
 
 use super::{
-    At, Files, Press, Rows, Spot, archived_held,
+    At, Files, Press, Rows, Spot, archived, archived_held,
     clip::Clip,
     done_held, done_of,
     hinted::hint_held,
     line_at, line_named, line_of, own,
+    pressed::Shift,
     said::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
         Of, Over, PASSES, Said, Shut, Unkept, Unwritten, Via, left_by,
@@ -30,7 +28,7 @@ use super::{
     with_id,
 };
 use crate::{
-    history::{History, Way},
+    history::Way,
     messages::words_of,
     model::Model,
     press::{Command, repeats_over},
@@ -45,7 +43,7 @@ use crate::{
 pub(super) struct Held {
     done: bool,
     started: bool,
-    owner: Option<String>,
+    pub(super) owner: Option<String>,
 }
 
 impl Held {
@@ -96,6 +94,9 @@ pub(super) struct Claim<'a> {
     /// redo, which runs the key again. An undo names it as the earlier key
     /// did, so it is not this.
     pub(super) gone: bool,
+    /// The name is the done line the task was archived to, which the key
+    /// wrote: no line it read.
+    pub(super) sent: Option<Vec<Held>>,
     /// The body says the task left its line, as a key or as an undo or redo.
     pub(super) left: bool,
 }
@@ -122,14 +123,18 @@ impl<'a> Claim<'a> {
                 line_of(name, now)
             }
         };
+        let after = by_id(files.1);
+        let sent =
+            after.and_then(|to| archived::sent_from(press, files.1, to));
         Self {
             holder,
             row,
-            before: by_id(files.0),
-            after: by_id(files.1),
+            before: by_id(files.0).filter(|_| sent.is_none()),
+            after,
             note,
             yours: false,
             gone,
+            sent,
             left,
         }
     }
@@ -149,13 +154,6 @@ impl<'a> Claim<'a> {
         let yours = matches!(self.note, Note::Was) && after.yours();
         said && self.yours == yours
     }
-}
-
-/// Whether a stop names the claim of `was`, the line it read: its first
-/// owner, none for the person's own (core `other_holder`). Only a started
-/// line is stopped, so its owner is always the one who held it.
-pub(super) fn claimed_by(holder: Option<&str>, was: &[u8]) -> bool {
-    Held::of(was).owner.as_deref() == holder
 }
 
 /// What a reopened task says of its claim, by the line after the write:
@@ -912,7 +910,9 @@ fn leads<'a>(
         } else {
             None
         };
-        moved.or(c.name.as_ref())
+        moved
+            .or(c.name.as_ref())
+            .filter(|_| !archived::archives(&c.kind))
     };
     let mut id = |c: &Clause| {
         let n = c.kind.finished().or(c.name.as_ref()).filter(|_| kept(c));
@@ -1205,24 +1205,17 @@ pub(super) fn said_of_lines(
 }
 
 /// Where each line of the todo file and of the done file `read` is in
-/// `wrote`. The todo file's as the record of the top step of either stack
-/// of `hist` pairs them (the step the key pushed, or the one an undo or a
-/// redo moved, which the stack keeps facing the way it went), so the line a
-/// key acted on keeps its place, never its twin's; the done file's, and the
-/// todo file's for a write the list did not record, as [`rows_kept`] says:
-/// no check reads a done line that the two place apart.
+/// `wrote`. The todo file's as `rec`, the record of the step the press
+/// made, undid or redid ([`moved`]), pairs them, so the line a key acted
+/// on keeps its place, never its twin's; the done file's, and the todo
+/// file's for a write the list did not record, as [`rows_kept`] says: no
+/// check reads a done line that the two place apart.
+///
+/// [`moved`]: super::pressed::moved
 pub(super) fn rows_moved(
-    hist: &History,
+    rec: Option<&FileRecord>,
     (read, wrote): (&Files, &Files),
-) -> [Vec<Option<usize>>; 2] {
-    let is = |a: &[Arc<[u8]>], b: &[u8]| a.iter().map(|l| &**l).eq(lines(b));
-    let tops = hist.undo.last().into_iter().chain(hist.redo.last());
-    let mut recs = tops.flat_map(|step| &step.rec.files);
-    let rec = recs.find(|rec| {
-        rec.source == Source::Todo
-            && is(rec.pre(), &read[0])
-            && is(rec.post(), &wrote[0])
-    });
+) -> Shift {
     let kept = |f: usize| rows_kept((&read[f], &wrote[f]));
     [
         rec.map_or_else(|| kept(0), FileRecord::pre_to_post),
