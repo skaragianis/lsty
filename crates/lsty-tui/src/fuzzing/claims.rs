@@ -303,7 +303,7 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
                 let ([line, _], done_file) = lines(task, 1);
                 is_held(*fixed, &Line::parse(line), done_file)
             }
-            (None, Kind::Unselectable) => press.ranged,
+            (None, Kind::Unselectable(c)) => press.ranged == Some(c),
             (_, kind) => {
                 let Some(held) = left_held(c, press, now) else {
                     assert!(kind.by() != By::Echo, "{c:?}: {}", press.name);
