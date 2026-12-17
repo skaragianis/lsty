@@ -7,7 +7,7 @@ use lsty_core::{
     config::Hidden,
     errs::{
         self, Added, After, Back as Whose, Clause as C, Fixed, Hint, Notice,
-        Of as O, Phrase, Role, Screen, Shown, Source, Verb, Waits, Words,
+        Of as O, Phrase, Role, Screen, Shown, Source, Verb, Waits, Way, Words,
         lossy,
     },
     ops::Pass,
@@ -991,9 +991,10 @@ impl Clause {
 /// A message, read once: its clauses before its sticky note.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Message {
-    /// It is an undo's or a redo's: the clauses are those of the key it
-    /// undid or redid.
-    pub(super) undone: bool,
+    /// The way of the undo or redo it says, run or refused: one that ran
+    /// says the clauses of the key it undid or redid, one refused names no
+    /// task.
+    pub(super) way: Option<Way>,
     /// It was said where tasks are selected, which leaves out the names
     /// a selection gives and a hint of one task.
     pub(super) selected: bool,
@@ -1028,13 +1029,16 @@ impl Message {
             })
             .take_while(|(_, c, _)| **c != C::Screen(Screen::Sticky))
             .collect();
-        let mut clauses = Vec::new();
+        let (mut clauses, mut way) = (Vec::new(), None);
         for &(at, c, role) in &all {
             each(at, clauses.len());
+            if let C::Way(w, _) = c {
+                way = Some(*w);
+            }
             read((c, role), selected, &mut clauses);
         }
         Self {
-            undone: all.iter().any(|(_, c, _)| matches!(c, C::Way(_, true))),
+            way,
             selected,
             clauses,
         }

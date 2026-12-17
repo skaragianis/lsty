@@ -23,6 +23,7 @@ use lsty_core::{
 use super::{
     Files, Kind, Message, Press, Rows, Side,
     claims::shut_held,
+    clip::Links,
     finished::name_finished,
     has_id, line_at,
     said::{ClauseKind, KindName, Shut},
@@ -191,12 +192,9 @@ pub(crate) enum Lie {
 /// What the gate saw over a run of seeds.
 #[derive(Default)]
 pub(crate) struct Gate {
-    /// How many presses refused each lie, how many read none of it, how
-    /// many it survived, and how many dropped it as said in the truth's
-    /// words.
-    pub(crate) said: BTreeMap<Told, [usize; 4]>,
-    /// Each lie a press did not refuse, with the key.
-    pub(crate) survived: Vec<(Told, String)>,
+    /// How many presses refused each lie, how many read none of it, and
+    /// how many dropped it as said in the truth's words.
+    pub(crate) said: BTreeMap<Told, [usize; 3]>,
 }
 
 /// A lie and the kind of clause it changes.
@@ -211,14 +209,12 @@ impl Gate {
             .collect()
     }
 
-    /// Each lie made that a press judged: refused, unread or survived.
+    /// Each lie made that some press refused or the reader could not read.
     pub(crate) fn judged(&self) -> BTreeSet<Pair> {
         let said = self.said.iter();
-        (said.filter(|(_, [refused, unread, survived, _])| {
-            refused + unread + survived > 0
-        }))
-        .map(|((lie, kind, _), _)| (*lie, kind.0))
-        .collect()
+        (said.filter(|(_, [refused, unread, _])| refused + unread > 0))
+            .map(|((lie, kind, _), _)| (*lie, kind.0))
+            .collect()
     }
 }
 
@@ -235,8 +231,8 @@ thread_local! {
 /// Judges each lie of what `side` said at `press`, the key `key`, while
 /// [`GATE`] is on: one whose words are the truth's is dropped; one the
 /// reader panics on is unread; else [`Side::judge`] over the files
-/// (`files`) and rows (`now`) the truth held of refuses it, or [`GATE`]
-/// keeps it as survived.
+/// (`files`) and rows (`now`) the truth held of refuses it, or the gate
+/// fails, naming it and the key.
 pub(super) fn gate(
     side: &Side,
     press: &Press<'_>,
@@ -251,7 +247,11 @@ pub(super) fn gate(
     let words =
         |said: &[errs::Msg]| render_all(said, shown, &Lsty::TUI, selected);
     let told = words(truth);
-    let each = lies(truth, press, now);
+    // to name another dependent changed since is no lie
+    let changed = side.clip.links.iter().flat_map(Links::changed);
+    let mut about = spoken_of(truth, press, now);
+    about.extend(changed.map(|(_, line)| &line[..]));
+    let each = lies(truth, press, (now, about));
     for (lie, _, said) in &each {
         let same = words(said) == told;
         assert!(same || *lie != Lie::NotInWords, "in the words: {said:?}");
@@ -274,10 +274,8 @@ pub(super) fn gate(
         let Some(gate) = gate else { return };
         for (lie, kind, column) in judged {
             let told = (lie, kind, class);
+            assert!(column != SURVIVED, "survived: {told:?}, {key}");
             gate.said.entry(told).or_default()[column] += 1;
-            if column == SURVIVED {
-                gate.survived.push((told, key.to_owned()));
-            }
         }
     });
 }
@@ -310,11 +308,11 @@ fn judge(
     if refused { REFUSED } else { SURVIVED }
 }
 
-/// The columns of [`Gate::said`].
+/// The columns of [`Gate::said`], and a lie no column holds.
 const REFUSED: usize = 0;
 const UNREAD: usize = 1;
-const SURVIVED: usize = 2;
-const DROPPED: usize = 3;
+const DROPPED: usize = 2;
+const SURVIVED: usize = 3;
 
 /// A lie, the kind of clause it changed and the message it is.
 type Lied = (Lie, ClauseKind, Vec<errs::Msg>);
@@ -327,20 +325,17 @@ struct At<'p, 'a> {
     about: Vec<&'a [u8]>,
 }
 
-/// Each lie of the message `truth` at `press`, with the kind of clause it
-/// changed: each clause read with one part changed ([`told_of`]), and the
-/// notices said over no rows on a press over none.
+/// Each lie of the message `truth` at `press`, which speaks of the lines
+/// `about` ([`spoken_of`]), with the kind of clause it changed: each clause
+/// read with one part changed ([`told_of`]), and the notices said over no
+/// rows on a press over none.
 pub(super) fn lies(
     truth: &[errs::Msg],
     press: &Press<'_>,
-    now: &Rows,
+    (now, about): (&Rows, Vec<&[u8]>),
 ) -> Vec<Lied> {
     let mut lies = whole(press);
-    let at = At {
-        press,
-        now,
-        about: spoken_of(truth, press, now),
-    };
+    let at = At { press, now, about };
     let mut starts = Vec::new();
     let read = Message::read(truth, press.said.selected, |at, n| {
         starts.push((at, n));

@@ -174,10 +174,16 @@ impl Links {
     /// dependent not as the write that unlinked it left it: one the list's
     /// keys changed, or a write behind the list moved or changed.
     pub(super) fn changed_since(&self, at: Spot) -> bool {
-        self.since.iter().any(|s| {
-            let (row, line) = s.at(self.stacks[0]);
+        self.changed()
+            .any(|(row, _)| row.map(|r| (0, r)) == Some(at))
+    }
+
+    /// Each dependent [`Links::changed_since`] reads, as it stands.
+    pub(super) fn changed(&self) -> impl Iterator<Item = &Stood> {
+        self.since.iter().filter_map(|s| {
+            let stood = s.at(self.stacks[0]);
             let lost = s.did(|f| f.lost);
-            row.map(|r| (0, r)) == Some(at) && (*line != s.left || lost)
+            (stood.1 != s.left || lost).then_some(stood)
         })
     }
 

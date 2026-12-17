@@ -46,7 +46,7 @@ use claims::{
 };
 use clip::{Clip, RETYPE, clip_held, retyped};
 #[cfg(test)]
-pub(crate) use lies::{GATE, Gate, Lie, Pair, Told};
+pub(crate) use lies::{GATE, Gate, Lie, Pair};
 use lines::{done_of, line_at, line_named, line_of, unshown, with_id};
 use pressed::Press;
 #[cfg(test)]
@@ -663,7 +663,7 @@ impl Side {
             }
         }
         loops_said(press, &paths);
-        if said.undone {
+        if said.way.is_some() {
             return Vec::new();
         }
         let mut earlier = self.deleted(press, [before, wrote]);
