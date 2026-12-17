@@ -143,7 +143,9 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
             vec![Part::Typed(Lie::NoTaskHeld, Typed::Found(typed))]
         }
         C::Mismatch(name, got, want) => return unchecked((name, got, want)),
-        C::IdTaken(id, by) => return unchecked((id, by)),
+        C::IdTaken(id, by) => {
+            vec![Part::Id(Lie::IdTakenId, id), Part::Name(Slot::One(by))]
+        }
         C::IdLeftIn(id, lines, file) => return unchecked((id, lines, file)),
         C::NothingReady(skips) => return unchecked(skips),
         C::Fail(fail) => return unchecked(fail),

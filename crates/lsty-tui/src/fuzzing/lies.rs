@@ -148,6 +148,7 @@ pub(crate) enum Lie {
     InBothId,
     IdOnLinesOfCount,
     IdOnLinesOfId,
+    IdTakenId,
     UnrestoredId,
     UnrestoredAsDependentGone,
     DependentChangedId,
