@@ -322,7 +322,8 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
 /// Whether the line `task` names holds the text and the `id:` it was added
 /// with: a line the fuzz adds holds an id only of a line the clipboard holds
 /// that no line of todo.txt does (`retyped`), which then finds it. An undo
-/// says the add of the line it takes out, a row before it.
+/// says the add of the line it takes out, a row of the list before it, as
+/// that list read the files.
 fn added_held(
     press: &Press<'_>,
     now: &Rows,
@@ -330,8 +331,11 @@ fn added_held(
     (id, text): (Option<&str>, &[u8]),
 ) -> bool {
     let undo = press.aim == Some(Action::Undo);
-    let (rows, f) = if undo { (press.was, 0) } else { (now, 1) };
-    let files = press.files[f];
+    let (rows, files) = if undo {
+        (press.was, press.listed)
+    } else {
+        (now, press.files[1])
+    };
     let at = line_named(task, rows, files, press.name);
     let line = Line::parse(line_at(files, at).unwrap_or_default());
     line.text() == text && line.tags().id == id.map(str::as_bytes)
