@@ -30,7 +30,7 @@ use crate::{
         },
         same::claim_cut,
         shown,
-        waits::{blocked_at, loops_said},
+        waits::{blocked_at, loops_said, waits_on},
     },
     history::{Again, Pair},
     msg::Cmd,
@@ -1413,6 +1413,7 @@ fn loops_said_are_read(files: &impl Fn(&[u8]) -> Files) {
         let got = said(before, after, &paths);
         assert_eq!(got, want, "{}", String::from_utf8_lossy(after));
     }
+    retold::undos_take_waits_off_loops(files);
 }
 
 /// A prompt counts the lines it changed, left and moved, exactly (a line

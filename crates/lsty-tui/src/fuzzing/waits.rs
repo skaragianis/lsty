@@ -132,11 +132,13 @@ fn links_back(files: &Files, at: Spot) -> Vec<Spot> {
 /// line before had one exactly when it says (`had`). `stopped: waits for`:
 /// its line after has the `dep:`. A `now` never names its own task, and
 /// its `dep:` names the task named and no other line: the `holders` of
-/// the id are that task's line alone; and it closes no loop: no path of
-/// `dep:`s, through open or done tasks, leads from that line back. An undo
-/// says the key's clause again: of its lines after it and before it the
-/// other way round; its `now`, as a redo's, names the task the `dep:`
-/// finds in the files it wrote.
+/// the id are that task's line alone; and, for a key that is no undo or
+/// redo, it closes no loop: no path of `dep:`s, through open or done tasks,
+/// leads from that line back: an undo or a redo reads it on files another
+/// writer may have put on a loop since, and [`loops_said`] holds what it
+/// says of one. An undo says the key's clause again: of its lines after it
+/// and before it the other way round; its `now`, as a redo's, names the
+/// task the `dep:` finds in the files it wrote.
 pub(super) fn waits_on(
     press: &Press<'_>,
     now: &Rows,
@@ -165,23 +167,24 @@ pub(super) fn waits_on(
             assert_eq!(was, had, "{w:?} before {at:?}: {key}");
         }
         if waits && had == Some(false) {
-            now_waits(after, (at, on), id, key);
+            now_waits(after, (at, on), id, (press.history(), key));
         }
     }
 }
 
 /// The line `at` now waits for the line `on`, by the id `id`: a `now`
-/// clause, as `waits_on` reads it, an undo's and a redo's too.
+/// clause, as `waits_on` reads it, an undo's and a redo's too, which alone
+/// (`history`) may close a loop.
 fn now_waits(
     listed: &Files,
     (at, on): (Spot, Spot),
     id: Option<&str>,
-    key: &str,
+    (history, key): (bool, &str),
 ) {
     assert_ne!(on, at, "{at:?} now waits for itself: {key}");
     let held = id.map_or_default(|id| holders(listed, id.as_bytes()));
     assert_eq!(held, [on], "{on:?} is not the line: {key}");
-    let looped = reaches(listed, on, at, prereqs);
+    let looped = !history && reaches(listed, on, at, prereqs);
     assert!(!looped, "{at:?} now waits for {on:?} in a loop: {key}");
 }
 
