@@ -127,7 +127,7 @@ fn kept_table() {
     const Y: Option<usize> = Some(0);
     const Z: Option<usize> = Some(1);
     const W: Option<usize> = Some(2);
-    let rows: [(_, _, _, &[_]); 9] = [
+    let rows: [(_, _, _, &[_]); 12] = [
         ("_ b c", "_", true, &[Y, N, N]),
         // its twin stands
         ("_ b b c", "_ b c", false, &[Y, N, N, W]),
@@ -138,6 +138,10 @@ fn kept_table() {
         // a blank line is no task, so its twin does not count
         ("_ _ b", "_ b", true, &[N, N, Z]),
         ("_ b c", "_ # c", false, &[Y, N, W]),
+        // blank lines move, and no task line does
+        ("a _", "_ a", true, &[Z, N]),
+        ("_ a", "a _ _", true, &[N, Y]),
+        ("_ H a", "a _", true, &[N, N, Y]),
         // reordered
         ("a b", "b a", false, &[N, N]),
         ("b c", "b c b", false, &[N, Z]),

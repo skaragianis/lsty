@@ -184,8 +184,8 @@ pub(super) fn writes_take_lines_out() {
         ("\nB\nC", "\nC\n\n", true),
         ("  \nB\nC", "\nC", true),
         ("\n\nB\nC", "\nC", true),
-        ("\nB\nC", "C\n\n", false),
-        ("C\n\n\n", "\n\nC", false),
+        ("\nB\nC", "C\n\n", true),
+        ("C\n\n\n", "\n\nC", true),
         ("\nB\nC", "\nC\nB", false),
         ("\nB\nC", "\nZ\nC", false),
         ("B\nB\nC", "B\nC", false),
@@ -194,6 +194,28 @@ pub(super) fn writes_take_lines_out() {
     for (from, to, want) in rows {
         let took = clip::took_only(from.as_bytes(), to.as_bytes());
         assert_eq!(took, want, "{from:?} {to:?}");
+    }
+    // the product reads the same: every pair of files of up to 3 lines
+    let mut files = vec![Vec::<&str>::new()];
+    let mut from = 0;
+    for _ in 0..3 {
+        let to = files.len();
+        for at in from..to {
+            for l in ["", " ", "a", "b"] {
+                files.push([&files[at][..], &[l]].concat());
+            }
+        }
+        from = to;
+    }
+    let text =
+        |f: &[&str]| f.iter().flat_map(|l| [*l, "\n"]).collect::<String>();
+    for (from, to) in
+        files.iter().flat_map(|f| files.iter().map(move |t| (f, t)))
+    {
+        let product = lineid::kept(from, to).took_only;
+        let check =
+            clip::took_only(text(from).as_bytes(), text(to).as_bytes());
+        assert_eq!(check, product, "{from:?} {to:?}");
     }
 }
 
@@ -214,7 +236,8 @@ pub(super) fn pastes_say_gone(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let mut done_two = cut.clone();
     done_two.behind(&[b"H".to_vec(), b"A\nB".to_vec()]);
     // a write behind the list put a blank line and a task after it: a
-    // blank line that moves, or a row left blank, makes it unsure
+    // blank line that moves is no reorder, but a row left blank makes it
+    // unsure
     let mut wide = cut.clone();
     wide.behind(&files(b"H\n \nX"));
     // and one with two blank lines, a twin of which goes
@@ -236,7 +259,7 @@ pub(super) fn pastes_say_gone(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
         (cut, ["H +r", ""], "H +r", changed, true),
         (cut, ["H\nZ", ""], "H\nZ", changed, false),
         (cut, ["H\nH", ""], "H\nH", changed, true),
-        (&wide, ["H\nX\n ", ""], "H\nX\n ", changed, true),
+        (&wide, ["H\nX\n ", ""], "H\nX\n ", changed, false),
         (&wide, [" \nH\n ", ""], " \nH\n ", changed, true),
         (&blanks, ["H\n ", ""], "H\n ", changed, false),
         (&twinned, [" \nH", ""], " \nH", changed, true),

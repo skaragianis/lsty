@@ -22,23 +22,44 @@ pub fn lcs(a: &[&[u8]], b: &[&[u8]]) -> usize {
     table[a.len()][b.len()]
 }
 
-/// The pairs of a line diff are strictly increasing on both sides, pair
-/// equal lines only, and are as many as a longest common subsequence.
+/// The lines that are blank, or those that are not.
+fn only<'a>(lines: &[&'a [u8]], blank: bool) -> Vec<&'a [u8]> {
+    let pick = |l: &&[u8]| Line::is_blank_text(l) == blank;
+    lines.iter().copied().filter(pick).collect()
+}
+
+/// The pairs of a line diff are strictly increasing on both sides and pair
+/// equal lines only. The pairs of task lines are as many as a longest common
+/// subsequence of the task lines, and the blank pairs in each gap between
+/// two task pairs are as many as one of the blank lines of that gap.
 ///
 /// # Panics
 ///
 /// When the property fails.
 pub fn pairs_property(old: &[&[u8]], new: &[&[u8]]) {
     let pairs = common_pairs(old, new);
-    let mut last: Option<(usize, usize)> = None;
-    for &(i, j) in &pairs {
-        assert_eq!(old[i], new[j], "{old:?} {new:?}");
-        if let Some((li, lj)) = last {
-            assert!(i > li && j > lj, "{old:?} {new:?}: {pairs:?}");
-        }
-        last = Some((i, j));
+    assert!(
+        pairs.iter().all(|&(i, j)| old[i] == new[j])
+            && pairs.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1),
+        "{old:?} {new:?}: {pairs:?}"
+    );
+    let tasks: Vec<_> = (pairs.iter())
+        .filter(|&&(i, _)| !Line::is_blank_text(old[i]))
+        .collect();
+    let want = lcs(&only(old, false), &only(new, false));
+    assert_eq!(tasks.len(), want, "{old:?} {new:?}: {pairs:?}");
+    // the gaps between task pairs, from the start to the end
+    let starts = tasks.iter().map(|&&(i, j)| (i + 1, j + 1));
+    let starts = [(0, 0)].into_iter().chain(starts);
+    let ends = (tasks.iter().map(|&&p| p)).chain([(old.len(), new.len())]);
+    for ((fi, fj), (ti, tj)) in starts.zip(ends) {
+        let held = pairs
+            .iter()
+            .filter(|&&(i, j)| (fi..ti).contains(&i) && (fj..tj).contains(&j))
+            .count();
+        let want = lcs(&only(&old[fi..ti], true), &only(&new[fj..tj], true));
+        assert_eq!(held, want, "{old:?} {new:?}: {pairs:?}");
     }
-    assert_eq!(pairs.len(), lcs(old, new), "{old:?} {new:?}: {pairs:?}");
 }
 
 /// [`pairs_property`] over two lists of [`lines`] split at the first
@@ -62,12 +83,12 @@ pub fn remap_bytes(data: &[u8]) {
     remap_property(&old, &new, usize::from(pick.unwrap_or(0)));
 }
 
-/// One line per byte, from a small alphabet that includes a blank line,
+/// One line per byte, from a small alphabet that includes two blank lines,
 /// so that repeats are common.
 #[must_use]
 pub fn lines(data: &[u8]) -> Vec<&'static [u8]> {
-    const ALPHABET: [&[u8]; 6] = [b"", b"a", b"b", b"c", b"d", b"e"];
-    data.iter().map(|b| ALPHABET[usize::from(b % 6)]).collect()
+    const ALPHABET: [&[u8]; 7] = [b"", b"a", b"b", b"c", b"d", b"e", b" "];
+    data.iter().map(|b| ALPHABET[usize::from(b % 7)]).collect()
 }
 
 /// Every line of the new list is the partner of at most one old line, a

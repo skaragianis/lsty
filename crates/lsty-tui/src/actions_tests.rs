@@ -331,6 +331,7 @@ const WRITTEN: &[Aimed] = &[
     ("(B) A\n", "<C-a>", "N\n(B) A\n", "N\n(A) A\n"),
     ("A\nA\nB\n", "x", "Z\nA\nA\nB\n", "Z\n{D}A\nA\nB\n"),
     ("\nA\nB\n", "x", "A\n\nB\n", "{D}A\n\nB\n"),
+    ("\nAlpha\n", "x", "Alpha\n\n\n", "{D}Alpha\n\n\n"),
     ("A\nB\n", "x", "A\nB\nC\n", "{D}A\nB\nC\n"),
     ("A\nB\n", "J", "N\nA\nB\n", "N\nB\nA\n"),
     ("A\nB\n", "dd", "N\nA\nB\n", "N\n\nB\n"),

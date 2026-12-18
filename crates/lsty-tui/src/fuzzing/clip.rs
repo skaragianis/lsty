@@ -201,10 +201,9 @@ impl Links {
         }
         let todo: [&[u8]; 2] = [&self.seen[0], &read[0]];
         // a task line that came, or one that moved past another
-        let came = (0..2).any(|f| came(&self.seen[f], &read[f]))
-            || !in_order(todo, |l| !blank(l));
+        let ordered = in_order(todo);
+        let came = (0..2).any(|f| came(&self.seen[f], &read[f])) || !ordered;
         let took = (0..2).all(|f| took_only(&self.seen[f], &read[f]));
-        let ordered = in_order(todo, |_| true);
         let moved = rows_kept((&self.seen[0], &read[0]));
         let depth = self.stacks[0];
         for since in &mut self.since {
@@ -594,65 +593,46 @@ fn blank(line: &[u8]) -> bool {
 
 /// Whether a write from the file `from` to `to` only took lines out: no
 /// task line came or moved and no twin of one that went stands, so that a
-/// line without a place is surely gone. Either `to` is `from` less some
-/// lines, each text kept on as many lines; or it holds, in order, every
-/// line of `from` whose text it holds, and blank lines.
+/// line without a place is surely gone. A blank line is no task: only the
+/// task lines count. `to` holds, in order, every line of `from` whose text
+/// it holds, and no other.
 pub(super) fn took_only(from: &[u8], to: &[u8]) -> bool {
-    let [from, to] = [from, to].map(lines);
-    let twins = to
-        .iter()
-        .all(|l| blank(l) || count(&from, l) == count(&to, l));
-    let kept: Vec<_> =
-        (from.iter().copied()).filter(|l| to.contains(l)).collect();
-    (twins && within(&to, &from, |_| true)) || within(&kept, &to, blank)
+    let [from, to] = [from, to].map(tasks);
+    from.iter().filter(|l| to.contains(l)).eq(&to)
+}
+
+/// The task lines of a file, which hold no blank line.
+fn tasks(file: &[u8]) -> Vec<&[u8]> {
+    lines(file).into_iter().filter(|l| !blank(l)).collect()
 }
 
 /// Whether a write from the file `from` to `to` kept in their order the
-/// texts both hold that `of` takes, each where it first stands: a twin
-/// that comes or goes moves none.
-fn in_order([from, to]: [&[u8]; 2], of: impl Fn(&[u8]) -> bool) -> bool {
-    fn firsts<'a>(
-        file: &[&'a [u8]],
-        other: &[&[u8]],
-        of: &impl Fn(&[u8]) -> bool,
-    ) -> Vec<&'a [u8]> {
+/// task lines both hold, each where it first stands: a twin that comes or
+/// goes moves none.
+fn in_order([from, to]: [&[u8]; 2]) -> bool {
+    fn firsts<'a>(file: &[&'a [u8]], other: &[&[u8]]) -> Vec<&'a [u8]> {
         let mut kept: Vec<&[u8]> = Vec::new();
-        for l in file.iter().filter(|l| of(l) && other.contains(l)) {
+        for l in file.iter().filter(|l| other.contains(l)) {
             if !kept.contains(l) {
                 kept.push(l);
             }
         }
         kept
     }
-    let [from, to] = [from, to].map(lines);
-    firsts(&from, &to, &of) == firsts(&to, &from, &of)
+    let [from, to] = [from, to].map(tasks);
+    firsts(&from, &to) == firsts(&to, &from)
 }
 
 /// Whether a write from the file `from` to `to` put a task line on more
 /// lines than it was.
 fn came(from: &[u8], to: &[u8]) -> bool {
-    let [from, to] = [from, to].map(lines);
-    to.iter()
-        .any(|l| !blank(l) && count(&to, l) > count(&from, l))
+    let [from, to] = [from, to].map(tasks);
+    to.iter().any(|l| count(&to, l) > count(&from, l))
 }
 
 /// How many of `lines` are `line`.
 fn count(lines: &[&[u8]], line: &[u8]) -> usize {
     lines.iter().filter(|l| **l == line).count()
-}
-
-/// Whether `whole` holds the lines of `part` in order, each other line one
-/// `other` allows.
-fn within(
-    part: &[&[u8]],
-    whole: &[&[u8]],
-    other: impl Fn(&[u8]) -> bool,
-) -> bool {
-    let mut part = part.iter().peekable();
-    let all = whole
-        .iter()
-        .all(|l| part.next_if(|p| *p == l).is_some() || other(l));
-    all && part.next().is_none()
 }
 
 /// The row `moved` puts the row `r` on, if any.

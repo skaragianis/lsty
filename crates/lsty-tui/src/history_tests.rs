@@ -259,6 +259,13 @@ const OUTSIDE_EDITS: &[OutsideEdit] = &[
         "u",
         Some("A\nB +t\nC\n"),
     ),
+    (
+        "dd blank between changed lines",
+        "jdd",
+        "A +t\n\n\nC\nZ\n",
+        "u",
+        Some("A +t\nB\n\nC\nZ\n"),
+    ),
     ("dd slot gone", "dd", "B\nC\n", "u", Some("A\nB\nC\n")),
     ("dd reordered", "jdd", "C\n\nA\n", "u", Some("C\nB\nA\n")),
     ("dd neighbour gone", "jdd", "C\n", "u", Some("B\nC\n")),
