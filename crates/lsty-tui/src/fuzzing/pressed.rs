@@ -14,9 +14,9 @@ use lsty_core::{
 use super::said::ClauseKind;
 use super::{
     Files, Message, Rows, Spot,
-    claims::{lines, rows_moved},
+    claims::{lines, rows_moved, touched},
     clip::Moved,
-    line_at,
+    said::{Name, Said},
 };
 use crate::{
     history::{History, Pair, Way},
@@ -124,17 +124,33 @@ impl Press<'_> {
         was.map(|was| (file, was))
     }
 
-    /// Whether the line `at` of `after` is not a line of `before` as it was,
-    /// followed as its file moved: its twins do not count. A press that
-    /// wrote nothing rewrote none, at a row of a list that has not read
-    /// the files too.
+    /// Whether the line `at` of `after` is not a line of `before` as it was
+    /// (see [`touched`]): the pair the press's map is of.
     pub(super) fn rewrote(
         &self,
         (before, after): (&Files, &Files),
         at: Spot,
     ) -> bool {
-        let was = self.back(at).and_then(|was| line_at(before, was));
-        before != after && was != line_at(after, at)
+        touched(self.moved, before, after, self.back(at))
+    }
+
+    /// Whether the key did to the row `n` what a clause of `body` says of
+    /// it (`said`): its line, on `rows`, changed (`moved`), or a paste left
+    /// it (`changed since`). `named` checks the line of a task that moved
+    /// from a row to another; one that stayed on its row changed its words,
+    /// or stands on another line of its file.
+    pub(super) fn did(
+        &self,
+        body: &Message,
+        (n, said): (usize, Said),
+        (rows, moved): (&[Spot], bool),
+    ) -> bool {
+        let row = Name::Row(n);
+        let went = rows.iter().any(|&r| self.back(r) != Some(r));
+        said == Said::Left
+            || body.moves().any(|m| m.shifts(&row))
+            || moved
+            || went
     }
 
     /// Whether the key moves a task up or down its file.

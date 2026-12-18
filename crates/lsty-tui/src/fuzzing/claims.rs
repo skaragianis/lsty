@@ -15,7 +15,7 @@ use lsty_core::{
 
 use super::{
     At, Files, Press, Rows, Spot, archived, archived_held,
-    clip::Clip,
+    clip::{Clip, Moved},
     done_held, done_of,
     hinted::hint_held,
     line_at, line_named, line_of, own,
@@ -1139,19 +1139,24 @@ fn held(f: &Files, id: &[u8]) -> usize {
         .count()
 }
 
-/// Whether the line `at` (a file and a line) is not as it was: another text
-/// there, or a twin of it added or taken out elsewhere.
+/// Whether the line `at` (a file and a line) of `before` is not as it was
+/// in `after`: `moved`, the press's map of that pair of files, puts it on
+/// no line, or on one with other words; none is a line that was not there.
+/// A press that wrote nothing touched none, at a place of a list that has
+/// not read the files too.
 pub(super) fn touched(
+    moved: [&Moved; 2],
     before: &Files,
     after: &Files,
-    (file, at): (usize, usize),
+    at: Option<Spot>,
 ) -> bool {
-    let line = |text: &Files| {
-        let this = line_at(text, (file, at));
-        let twins = twins(&text[file], |l| Some(l) == this);
-        (this.map(<[u8]>::to_vec), twins)
+    let kept = |(file, at): Spot| {
+        let to = moved[file].get(at).copied().flatten();
+        to.is_some_and(|to| {
+            line_at(after, (file, to)) == line_at(before, (file, at))
+        })
     };
-    line(before) != line(after)
+    before != after && !at.is_some_and(kept)
 }
 
 /// How many lines of `file` are `same`.
@@ -1185,21 +1190,21 @@ pub(super) fn said_of_lines(
         let said = c.kind.said();
         let id = |n: &Name| matches!(n, Name::Id(_)) && said != Said::Already;
         // a task named by its id was on a line before the key (one it took
-        // out too); one the key brought back is a row
-        let at = match &c.name {
-            Some(n) if id(n) => line_named(n, now, before, press.name),
+        // out too); one the key brought back is a row; one by its line is
+        // the line before the key that is that line now
+        let read = match &c.name {
+            Some(n) if id(n) => Some(line_named(n, now, before, press.name)),
             Some(n) => match n.line() {
-                Some(at) => at,
+                Some(at) => press.back(at),
                 None => continue,
             },
             None => continue,
         };
-        let read = press.back(at);
         let outside = clip
             .of(c.of.as_deref())
             .any(|l| read.is_some_and(|at| l.changed_since(at)));
-        let wrote = press.rewrote((before, after), at);
-        let held = said_held(said, wrote, outside);
+        let moved = touched(press.moved, before, after, read);
+        let held = said_held(said, moved, outside);
         assert!(held, "{:?} said {said:?}: {}", c.name, press.name);
     }
 }

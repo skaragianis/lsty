@@ -17,7 +17,7 @@ use lsty_core::{
 use super::{super::archived::claimed_by, *};
 use crate::{
     fuzzing::{
-        At, Link, Said, Same, Side, Tagged, asked,
+        At, Link, Said, Same, Side, Tagged, archived_as, asked,
         clip::{self, Clip, clip_after, unrelinked, unrestored},
         finished::{finished, name_finished},
         follows, line_named, named_places,
@@ -229,6 +229,7 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     };
     assert!(at(&[(0, 0)]) && !at(&[(0, 1)]) && !at(&[]));
     archived::sent_notes(&side);
+    archived::archived_by_id();
     // An undo or a redo acted on a task whose line it wrote, and says a
     // claim only when it changed it; a move, on none whose claim it names.
     let redo = |[before, after]: [&str; 2], key| {
@@ -622,16 +623,18 @@ fn places_say_what_their_clause_does() {
 /// of a file that is `A\nB` now and was `before`: a row the key did not act
 /// on is refused when its clause says the key left the task as it was, and a
 /// row it changed is a line that changed, one it deleted a line gone; a key
-/// that wrote nothing changed or left none. A twin the key took out
-/// elsewhere leaves a line as it was.
+/// that wrote nothing changed or left none. A line is followed over the key
+/// by the press's map, never by its twins.
 fn places_hold_of_their_rows() {
     let (first, second, same) = (b"X\nB", b"A\nX", b"A\nB");
     let gone = b"X\nA\nB";
     let already = || vec![of(1, O::Pass(Pass::AlreadyDone, None))];
     let edit = || vec![of(1, O::Line(b"zz".to_vec()))];
+    let by_line =
+        || vec![C::Of(line(1, false), O::Pass(Pass::AlreadyDone, None))];
     let deleted = || vec![fixed(1, Fixed::Deleted)];
     let since = fixed(1, Fixed::ChangedSince);
-    let rows: [Seen; 13] = [
+    let rows: [Seen; 14] = [
         (already(), second, &[(0, 1)], false),
         (already(), second, &[(0, 0)], true),
         (edit(), second, &[], false),
@@ -649,7 +652,11 @@ fn places_hold_of_their_rows() {
         (deleted(), first, &[(0, 0)], false),
         (deleted(), gone, &[], false),
         (already(), same, &[], false),
+        // a twin of the line the key took out elsewhere left it as it was
         (already(), b"A\nA\nB", &[(0, 0)], true),
+        // a clause naming a line by its number is read on the line before the
+        // key that is that line now: `A`, which a key on `X` left as it was
+        (by_line(), gone, &[(0, 0)], true),
     ];
     let mut side = Side::new(b"A\nB", 9);
     // A cut unlinked `Z` from `b`, and a write behind the list made it
