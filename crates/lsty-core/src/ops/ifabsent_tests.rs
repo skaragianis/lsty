@@ -1,8 +1,13 @@
 use super::{
     Actor, AddParams, IdChoice, Outcome, Place, Target, add,
-    test_util::{Sequence, clock_at, folder, said, strings},
+    ifabsent::OpenWords,
+    test_util::{Sequence, clock_at, folder, said, snapshot, strings},
+    tx::Tx,
 };
-use crate::errs::{Code, Error, Field, Source};
+use crate::{
+    errs::{Code, Error, Field, Source},
+    todotxt::Line,
+};
 
 /// One case: the files, the clock, the actor, the calls, and what the
 /// last call and the file must show.
@@ -480,6 +485,29 @@ const CASES: &[Case] = &[
         tasks: &[1, 2],
         ..BASE
     },
+    Case {
+        label: "a done row of the words is not found once the table is built",
+        todo: "x 2026-09-28 A\nA\n",
+        calls: &[&["Q", "A"]],
+        want: "x 2026-09-28 A\nA\n2026-09-29 Q id:aaaa\n",
+        messages: &["3 added as id:aaaa: Q", "2 already there: A"],
+        tasks: &[3, 2],
+        ..BASE
+    },
+    Case {
+        label: "a text the add inserted is found by the texts after it",
+        calls: &[&["A", "B", "A", "B", "C"]],
+        want: "2026-09-29 A id:aaaa\n2026-09-29 B id:bbbb\n2026-09-29 C id:cccc\n",
+        messages: &[
+            "1 added as id:aaaa: A",
+            "2 added as id:bbbb: B",
+            "1 already there as id:aaaa: A",
+            "2 already there as id:bbbb: B",
+            "3 added as id:cccc: C",
+        ],
+        tasks: &[1, 2, 1, 2, 3],
+        ..BASE
+    },
 ];
 
 #[test]
@@ -650,4 +678,35 @@ fn if_absent_refusals() {
         assert_eq!(task, r.task, "{}", r.label);
         assert_eq!(err.field("state").is_some(), r.code == Code::WrongState);
     }
+}
+
+/// The first open row of the words wins among the rows an add inserts too:
+/// `A id:k` is refused for the done task's id, but is a row of the add that
+/// the texts after it find, at its place in the list.
+#[test]
+fn the_first_row_of_the_words_wins_among_rows_the_add_inserts() {
+    // (place, the code the last text meets)
+    let rows = [(Place::End, Code::IdTaken), (Place::Top, Code::WrongState)];
+    for (place, want) in rows {
+        let mut dir = folder("A\n", Some("x 2026-09-01 D id:k\n"));
+        dir.clock = clock_at(NOW);
+        let add_params = AddParams {
+            place,
+            ..params(&["Q", "R", "A id:k", "A id:j"], Id::Implied)
+        };
+        let err = add(&dir.env(), &add_params).expect_err("refused");
+        assert_eq!(err.code(), want);
+        assert_eq!(dir.todo(), "A\n");
+    }
+}
+
+/// A row the table holds for the hash of a text's words is checked: a row
+/// of other words that the hash fits is passed over, and the rows are
+/// walked for the text.
+#[test]
+fn a_row_of_other_words_the_hash_finds_is_passed_over() {
+    let todo = b"A\nB\n";
+    let tx = Tx::new(snapshot(&folder("", None), todo, b""), false);
+    let b = Line::parse(b"B");
+    assert_eq!(OpenWords::holding(&b, 0).find(&tx, &b), Some(1));
 }
