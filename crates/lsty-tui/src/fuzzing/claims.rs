@@ -552,10 +552,11 @@ pub(super) fn counts_held(press: &Press<'_>, board: &Board) {
     }
 }
 
-/// How many seen tasks kept their text where the key moved their line to,
-/// or as a copy done.txt gained (`summarize`); a spot with no line is of no
-/// task, changed.
-fn unchanged(press: &Press<'_>, files: [&Files; 2]) -> usize {
+/// How many seen tasks the prompt counts unchanged and changed: those that
+/// kept their text where the key moved their line to, or as a copy done.txt
+/// gained (`summarize`), less those passed over, which keep theirs too, and
+/// the rest; a spot with no line is of no task, changed.
+fn changed(press: &Press<'_>, files: [&Files; 2]) -> [usize; 2] {
     let now = |&(f, l): &Spot| match press.moved.get(f).and_then(|m| m.get(l))
     {
         Some(to) => to.and_then(|to| line_at(files[1], (f, to))),
@@ -567,7 +568,9 @@ fn unchanged(press: &Press<'_>, files: [&Files; 2]) -> usize {
         let was = line_at(files[0], **at);
         was.is_some() && (was == now(at) || done(was))
     });
-    kept.count()
+    let passed = counts(press).filter(|c| matches!(c.2, Count::Passed(_)));
+    let [kept, all] = [kept.count(), press.seen.len()];
+    [kept.saturating_sub(passed.map(|c| c.1).sum()), all - kept]
 }
 
 /// A key counts the lines it acted on: each count of what it did is of a
@@ -577,11 +580,11 @@ fn unchanged(press: &Press<'_>, files: [&Files; 2]) -> usize {
 /// of a line it left as it was in that state; a prompt's counts of the
 /// lines it changed or left unchanged are exact, each line read where the
 /// key moved it (`prompt.rs` `summarize`: a task that kept its text moved,
-/// and changed nothing); a move that wrote counts
-/// every line it acted on, twins alike, as the rows tell them and never
-/// the text. All its counts of tasks together are at most those lines, and
-/// with the tasks it names one by one cover them all (a name can also be a
-/// note on a counted task).
+/// and changed nothing), the lines it passed over in neither; a move that
+/// wrote counts every line it acted on, twins alike, as the rows tell them
+/// and never the text. All its counts of tasks together are at most those
+/// lines, and with the tasks it names one by one cover them all (a name can
+/// also be a note on a counted task).
 fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
     let (today, runs) = (press.today.to_string(), press.runs);
     // Each seen line before and after the key, and whether it is of done.txt.
@@ -593,9 +596,8 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
             Some((was?, line?, at.0 == 1))
         })
         .collect();
-    let kept = unchanged(press, files);
     drop_unarchived(&mut lines, (files, &press.said), runs);
-    let changed = [kept, press.seen.len() - kept];
+    let changed = changed(press, files);
     let mut tasks = 0;
     for (c, n, count) in counts(press) {
         let held = match count {
@@ -609,12 +611,8 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
         tasks += if count.of_tasks() { n } else { 0 };
         assert!(held, "the count {c:?} is wrong: {}", press.name);
     }
-    let names: Vec<_> = press
-        .said
-        .clauses
-        .iter()
-        .filter_map(|c| c.name.as_ref())
-        .collect();
+    let clauses = press.said.clauses.iter();
+    let names: Vec<_> = clauses.filter_map(|c| c.name.as_ref()).collect();
     let first = |(i, n): &(usize, &&Name)| !names[..*i].contains(n);
     let apart = names.iter().enumerate().filter(first).count();
     let seen = press.seen.len();
