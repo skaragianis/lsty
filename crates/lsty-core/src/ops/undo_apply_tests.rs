@@ -12,7 +12,7 @@ use crate::{
     todotxt::Priority,
 };
 
-fn undo_it(env: &Env<'_>, rec: &UndoRecord) -> Result<()> {
+pub(super) fn undo_it(env: &Env<'_>, rec: &UndoRecord) -> Result<()> {
     undo(env, rec).map(drop)
 }
 
@@ -95,7 +95,7 @@ fn a_changed_done_line_refuses_the_undo_of_an_archive() {
     assert_eq!((dir.todo(), dir.done()), (todo, done), "wrote");
 }
 
-fn target(arg: &str) -> Vec<Target> {
+pub(super) fn target(arg: &str) -> Vec<Target> {
     parse_refs(arg).expect("reference")
 }
 

@@ -1,0 +1,218 @@
+//! What a write or a read costs, held as the lines grow.
+
+use super::{
+    ClaimOpts, del, dep,
+    test_util::{Counted, counted, folder, grows_linearly},
+    undo_apply_tests::{target, undo_it},
+};
+
+/// A chain of `n` tasks, each `dep` on the one before, all deleted and put
+/// back by an undo: each link comes back, and each is asked whether it
+/// closes a loop.
+fn chain_undone(n: usize) -> Counted {
+    let todo = chain(n);
+    let dir = folder(&todo, None);
+    let mut gone =
+        del(&dir.env(), &target(&numbers(1..=n)), ClaimOpts::default())
+            .expect("del");
+    let rec = gone.take_undo().expect("record");
+    counted(|| undo_it(&dir.env(), &rec).expect("undo"))
+}
+
+/// `n` tasks `dep` on the last of a chain of `n`.
+fn chain_depended_on(n: usize) -> Counted {
+    let dir = folder(chain(n) + &plain(n), None);
+    let waiting = target(&numbers(n + 1..=2 * n));
+    let prereq = target(&n.to_string());
+    counted(|| {
+        dep(&dir.env(), &waiting, &prereq, None).expect("dep");
+    })
+}
+
+/// `n` tasks that wait for `X`, which leads to them through `M`, made to
+/// wait for `X` and `Y`, where `Y` waits for the end of a chain of `n`: one
+/// walk of the chain for all.
+fn held_beside_a_chain(n: usize) -> Counted {
+    let head = format!("X id:x dep:m\nY id:y dep:c{}\n", n - 1);
+    let m = x_before(n).replacen("X id:x", "M id:m", 1);
+    let each = (0..n).map(|i| format!("T{i} id:t{i} dep:x\n"));
+    let dir = folder(head + &m + &chain(n) + &each.collect::<String>(), None);
+    let (waiting, pres) = (target(&numbers(n + 4..=2 * n + 3)), target("1,2"));
+    counted(|| {
+        dep(&dir.env(), &waiting, &pres, None).expect("dep");
+    })
+}
+
+/// `n` tasks that each hold `P1`, which leads to them, and a set of eleven
+/// more for each two, made to wait for all twelve; `P0` waits for the end
+/// of a chain of `n`: a walk for each set would walk the chain for each.
+fn spread_beside_a_chain(n: usize) -> Counted {
+    let pres = (2..12).map(|j| format!("P{j} id:p{j}\n"));
+    let waits = (0..n).map(|i| {
+        let bits = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].into_iter();
+        let held = bits.enumerate().filter(|&(k, _)| (i / 2) >> k & 1 == 1);
+        let held: Vec<_> = held.map(|(_, j)| format!(" dep:p{j}")).collect();
+        format!("T{i} id:t{i} dep:p1{}\n", held.concat())
+    });
+    let todo = [format!("P0 id:p0 dep:c{}\nP1 id:p1 dep:x\n", n - 1)]
+        .into_iter()
+        .chain(pres)
+        .chain([x_before(n), chain(n)])
+        .chain(waits);
+    let dir = folder(todo.collect::<Vec<_>>().concat(), None);
+    let (waiting, pres) = (numbers(n + 14..=2 * n + 13), numbers(1..=12));
+    counted(|| {
+        dep(&dir.env(), &target(&waiting), &target(&pres), None).expect("dep");
+    })
+}
+
+/// `n` tasks that each hold `P0`, which leads to them, and the half of `n`
+/// more by turns, made to wait for the `n` and it, last, each of the `n`
+/// at the end of one chain of `n`: a walk for each prerequisite, or for
+/// each run of tasks holding the same, would walk the chain for each.
+fn fan_beside_a_chain(n: usize) -> Counted {
+    let pres = (1..=n).map(|j| format!("P{j} id:p{j} dep:c{}\n", n - 1));
+    let waits = (0..n).map(|i| {
+        let half = (1..=n).filter(|j| j % 2 == i % 2);
+        let half: Vec<_> = half.map(|j| format!(" dep:p{j}")).collect();
+        format!("T{i} id:t{i} dep:p0{}\n", half.concat())
+    });
+    let todo = ["P0 id:p0 dep:x\n".to_owned()]
+        .into_iter()
+        .chain(pres)
+        .chain([x_before(n), chain(n)])
+        .chain(waits);
+    let dir = folder(todo.collect::<Vec<_>>().concat(), None);
+    // the one held last, past the first 64 for the larger
+    let pres = numbers(2..=n + 1) + ",1";
+    let waiting = numbers(2 * n + 3..=3 * n + 2);
+    counted(|| {
+        dep(&dir.env(), &target(&waiting), &target(&pres), None).expect("dep");
+    })
+}
+
+/// `X`, which waits for the `n` tasks `t0` on.
+fn x_before(n: usize) -> String {
+    let deps: Vec<_> = (0..n).map(|i| format!(" dep:t{i}")).collect();
+    format!("X id:x{}\n", deps.concat())
+}
+
+/// The line numbers in `lines`, joined by commas.
+fn numbers(lines: std::ops::RangeInclusive<usize>) -> String {
+    lines.map(|nr| nr.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// `n` plain tasks, the first two `dep` on the third: a write that asks
+/// twice about links that reach one task.
+fn plain_depended_on(n: usize) -> Counted {
+    let dir = folder(plain(n), None);
+    let (waiting, prereq) = (target("1,2"), target("3"));
+    counted(|| {
+        dep(&dir.env(), &waiting, &prereq, None).expect("dep");
+    })
+}
+
+/// One plain task `dep` on the end of a chain of `n`: a write that asks
+/// once, on a list where most tasks link.
+fn chain_depended_on_once(n: usize) -> Counted {
+    let dir = folder(chain(n) + &plain(1), None);
+    let (waiting, prereq) =
+        (target(&(n + 1).to_string()), target(&n.to_string()));
+    counted(|| {
+        dep(&dir.env(), &waiting, &prereq, None).expect("dep");
+    })
+}
+
+/// A task that waits for a plain one and for the end of a chain of `n`,
+/// refused a `dep` on the plain one: the walk stops at the loop it finds.
+fn refused_on_a_fan(n: usize) -> Counted {
+    let fan = format!("A id:a dep:b dep:c{}\nB id:b\n", n - 1);
+    let dir = folder(fan + &chain(n), None);
+    counted(|| {
+        dep(&dir.env(), &target("2"), &target("1"), None).expect_err("a loop");
+    })
+}
+
+/// `T0`, which holds `P0` and `P2`, then `n` tasks that hold `P0`, all
+/// reached from `P2` through `X`, refused a `dep` on `P0`, `P1` and `P2`:
+/// `T1`, reached first from `P1`, closes a loop and ends the walk.
+fn refused_past_a_held_task(n: usize) -> Counted {
+    let head = "P0 id:p0\nP1 id:p1 dep:t1\nP2 id:p2 dep:x\n";
+    let each = (1..=n).map(|i| format!("T{i} id:t{i} dep:p0\n"));
+    let todo = [head.to_owned(), x_before(n + 1)]
+        .into_iter()
+        .chain(["T0 id:t0 dep:p0 dep:p2\n".to_owned()])
+        .chain(each);
+    let dir = folder(todo.collect::<Vec<_>>().concat(), None);
+    let waiting = target(&numbers(5..=n + 5));
+    counted(|| {
+        dep(&dir.env(), &waiting, &target("1,2,3"), None).expect_err("a loop");
+    })
+}
+
+/// `n` tasks in a chain: each has an id and waits for the one before.
+fn chain(n: usize) -> String {
+    let each = |i: usize| match i {
+        0 => "C0 id:c0\n".to_owned(),
+        _ => format!("C{i} id:c{i} dep:c{}\n", i - 1),
+    };
+    (0..n).map(each).collect()
+}
+
+/// `n` tasks without links.
+fn plain(n: usize) -> String {
+    "P\n".repeat(n)
+}
+
+/// A name and what a write or read of `n` lines counts.
+type Growth = (&'static str, fn(usize) -> Counted);
+
+/// A name and one count of a write of `n` lines.
+type Flat = (&'static str, fn(usize) -> usize);
+
+/// The writes whose cost each count holds: a loop is looked for in the
+/// class of a link, not in the list.
+const GROWTH_ROWS: &[Growth] = &[
+    ("a chain deleted and undone", chain_undone),
+    ("tasks depending on the end of a chain", chain_depended_on),
+    ("tasks holding a dep beside a chain", held_beside_a_chain),
+    (
+        "tasks holding a set for each two beside a chain",
+        spread_beside_a_chain,
+    ),
+    (
+        "tasks holding one of many beside a chain",
+        fan_beside_a_chain,
+    ),
+];
+
+/// The writes that count the same however many lines there are: the tasks
+/// a class search enters, of one that asks about links reaching one task
+/// and of one that asks once; the tasks a refused `dep` walks to its loop.
+const FLAT_ROWS: &[Flat] = &[
+    ("two tasks depending on a plain one: entered", |n| {
+        plain_depended_on(n).entered
+    }),
+    ("one task depending on the end of a chain: entered", |n| {
+        chain_depended_on_once(n).entered
+    }),
+    ("a dep refused before a chain: reached", |n| {
+        refused_on_a_fan(n).reached
+    }),
+    ("a dep refused past a held task: reached", |n| {
+        refused_past_a_held_task(n).reached
+    }),
+];
+
+/// Four times the lines cost about four times the work, not sixteen; and a
+/// search of classes enters what the links reach, not the list. Building
+/// the list is not counted.
+#[test]
+fn a_write_costs_each_line_the_same() {
+    for &(at, size) in GROWTH_ROWS {
+        grows_linearly(at, size);
+    }
+    for &(at, size) in FLAT_ROWS {
+        assert_eq!(size(25), size(100), "{at}");
+    }
+}

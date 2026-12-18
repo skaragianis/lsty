@@ -231,31 +231,243 @@ const DEP_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "a loop beside a held dep is said before the twin",
-        todo: "A id:a dep:b\nB id:b dep:c\nC id:c\nD id:a\n",
-        done: None,
-        steps: &[step(
-            Call::Dep("2", "3,1", None),
-            cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
-        )],
-    },
-    Case {
-        name: "dep on itself again is a no-op",
-        todo: "A id:a dep:a\n",
-        done: None,
-        steps: &[step(
-            Call::Dep("1", "1", None),
-            no_op("A id:a dep:a\n", &["1 already waits for 1"]),
-        )],
-    },
-    Case {
         name: "dep again is a no-op",
-        todo: "A id:parser\nB dep:parser\n",
+        todo: "A id:parser dep:parser\nB dep:parser\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Dep("2", "1", None),
+                no_op(
+                    "A id:parser dep:parser\nB dep:parser\n",
+                    &["2 already waits for 1"],
+                ),
+            ),
+            step(
+                Call::Dep("1", "1", None),
+                no_op(
+                    "A id:parser dep:parser\nB dep:parser\n",
+                    &["1 already waits for 1"],
+                ),
+            ),
+        ],
+    },
+    Case {
+        name: "a walk is shared by the tasks that gain the same prerequisites",
+        todo: "A id:a dep:b dep:c\nB id:b dep:a\nC id:c\nD id:d\nE\nF id:a\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Dep("2,3", "1,4", None),
+                cycle("3 → 1 → 3 would be a dependency cycle", &[3, 1, 3]),
+            ),
+            // the first task has no loop; the second holds a prerequisite
+            // that leads to it, which is no new link
+            step(
+                Call::Dep("5,2", "1,4", None),
+                twinned(
+                    "id:a is on 2 lines, also on 6",
+                    "use lsty id 1 --expect 'A' to give one a new id",
+                ),
+            ),
+        ],
+    },
+    Case {
+        name: "the first task by place names its loop across sets",
+        todo: "A id:a dep:x\nC id:c dep:y\nX id:x dep:c\nY id:y dep:a\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Dep("1,2", "3,4", None),
+                cycle("1 → 4 → 1 would be a dependency cycle", &[1, 4, 1]),
+            ),
+            // the prerequisite that loops to the second task walked last
+            step(
+                Call::Dep("1,2", "4,3", None),
+                cycle("1 → 4 → 1 would be a dependency cycle", &[1, 4, 1]),
+            ),
+            // a task holding some is named before one holding none
+            step(
+                Call::Dep("2,3", "3,4", None),
+                cycle("2 → 3 → 2 would be a dependency cycle", &[2, 3, 2]),
+            ),
+        ],
+    },
+    Case {
+        // Z, unreached, is read first; then a task holding none closes a
+        // loop before one holding some
+        name: "the first task by place names its loop, read past one",
+        todo: "A id:a\nB id:b dep:x\nX id:x dep:a\nY id:y dep:b\nZ\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Dep("1,2", "3,4", None),
+                cycle("1 → 3 → 1 would be a dependency cycle", &[1, 3, 1]),
+            ),
+            step(
+                Call::Dep("5,1,2", "3,4", None),
+                cycle("1 → 3 → 1 would be a dependency cycle", &[1, 3, 1]),
+            ),
+        ],
+    },
+    Case {
+        // the first task holds P, which alone reaches the second
+        name: "the tasks after the first are reached from every prerequisite",
+        todo: "A id:a dep:p\nB id:b\nP id:p dep:b\n",
         done: None,
         steps: &[step(
-            Call::Dep("2", "1", None),
-            no_op("A id:parser\nB dep:parser\n", &["2 already waits for 1"]),
+            Call::Dep("1,2", "3", None),
+            cycle("2 → 3 → 2 would be a dependency cycle", &[2, 3, 2]),
         )],
+    },
+    Case {
+        // A holds C, given last: no loop, and B's is named
+        name: "a held prerequisite given after others closes no loop",
+        todo: "A id:a dep:c\nB id:b\nC id:c dep:a\nD id:d dep:b\nE id:e\nZ\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("6,1,2", "5,4,3", None),
+            cycle("2 → 4 → 2 would be a dependency cycle", &[2, 4, 2]),
+        )],
+    },
+    Case {
+        // after Z, three sets, walked T1's, T2's, T0's: T2's has no task
+        // before the one found, and T0's after it still names T0
+        name: "the first task by place names its loop past a set walked late",
+        todo: "T0 id:t0 dep:p0 dep:p2\nT1 id:t1 dep:p0\nT2 id:t2 dep:p0 dep:p1\n\
+               P0 id:p0 dep:t2\nP1 id:p1 dep:t1\nP2 id:p2\nP3 id:p3 dep:t0\n\
+               P4 id:p4\nZ\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("9,1,2,3", "4,5,6,7,8", None),
+            cycle("1 → 7 → 1 would be a dependency cycle", &[1, 7, 1]),
+        )],
+    },
+    Case {
+        // T holds P0 and P1 reaches it: a walk from P1 alone, not from the
+        // first prerequisite only; U, reached and holding none, ends the scan
+        name: "every prerequisite is walked from for the tasks lacking it",
+        todo: "W id:w\nT id:t dep:p0\nU id:u\nP0 id:p0 dep:u\nP1 id:p1 dep:t\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2,3", "4,5", None),
+            cycle("2 → 5 → 2 would be a dependency cycle", &[2, 5, 2]),
+        )],
+    },
+    Case {
+        // P0's walk finds R1, then P1's finds R0 before it
+        name: "a later prerequisite's walk finds a task before the one found",
+        todo: "W id:w\nR0 id:r0 dep:p1\nR1 id:r1 dep:p0\nP0 id:p0 dep:r0\n\
+               P1 id:p1 dep:r1\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2,3", "4,5", None),
+            cycle("2 → 4 → 2 would be a dependency cycle", &[2, 4, 2]),
+        )],
+    },
+    Case {
+        // R0's set is walked after R1's has found R1: past the task found,
+        // it is still walked from, and R0 is named
+        name: "a set walked after the task found names a task before it",
+        todo: "W id:w\nR0 id:r0 dep:p0\nR1 id:r1 dep:p1\nP0 id:p0\n\
+               P1 id:p1 dep:r0\nP2 id:p2 dep:r1\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2,3", "4,5,6", None),
+            cycle("2 → 5 → 2 would be a dependency cycle", &[2, 5, 2]),
+        )],
+    },
+    Case {
+        // R0 is reached first from P0, which it holds, and closes a loop
+        // through P1, the second prerequisite; U, reached first from P1,
+        // ends the walk with a loop of its own
+        name: "a task held first names its loop through a later prerequisite",
+        todo: "W id:w\nR0 id:r0 dep:p0\nU id:u\nM id:m dep:r0\n\
+               P0 id:p0 dep:r0\nP1 id:p1 dep:m dep:u\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2,3", "5,6", None),
+            cycle("2 → 6 → 4 → 2 would be a dependency cycle", &[2, 6, 4, 2]),
+        )],
+    },
+    Case {
+        // R, reached from P0, which it holds, is on a loop already: P0's
+        // walk looks only at S, which lacks it
+        name: "a prerequisite's walk looks only at the tasks lacking it",
+        todo: "W id:w\nR id:r dep:p0\nS id:s dep:p1\nM id:m dep:s\n\
+               P0 id:p0 dep:r dep:m\nP1 id:p1 dep:s\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2,3", "5,6", None),
+            cycle("3 → 5 → 4 → 3 would be a dependency cycle", &[3, 5, 4, 3]),
+        )],
+    },
+    Case {
+        // both reached first from Q: P0's walk finds R1, and P1's, which
+        // reaches R2, looks no further than R1
+        name: "a prerequisite's walk looks only before the task found",
+        todo: "W id:w\nR1 id:r1 dep:q dep:p1\nR2 id:r2 dep:q dep:p0\n\
+               Q id:q dep:r1 dep:r2\nP0 id:p0 dep:r1\nP1 id:p1 dep:r2\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2,3", "4,5,6", None),
+            cycle("2 → 5 → 2 would be a dependency cycle", &[2, 5, 2]),
+        )],
+    },
+    Case {
+        // both reached first from Q; R0's set is walked first and finds
+        // it: R1's set, after it, is not walked
+        name: "a set whose first task is past the one found is not walked",
+        todo: "W id:w\nR0 id:r0 dep:q\nR1 id:r1 dep:q dep:p1\n\
+               Q id:q dep:r0 dep:r1\nP0 id:p0 dep:r0\nP1 id:p1\n\
+               P2 id:p2 dep:r1\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2,3", "4,5,6,7", None),
+            cycle("2 → 5 → 2 would be a dependency cycle", &[2, 5, 2]),
+        )],
+    },
+    Case {
+        // more prerequisites lacked than sets; the first task is reached
+        // only through the one it holds
+        name: "a set is walked from the prerequisites its tasks lack",
+        todo: "T1 id:t1 dep:p0\nT2 id:t2 dep:p1\nP0 id:p0 dep:t1\n\
+               P1 id:p1 dep:t2\nW id:w dep:t2\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2", "3,4,5", None),
+            cycle("2 → 5 → 2 would be a dependency cycle", &[2, 5, 2]),
+        )],
+    },
+    Case {
+        // more prerequisites lacked than sets: the sets are walked 2, 1,
+        // 3, and the first task by place names its loop
+        name: "the first task by place names its loop across fewer sets",
+        todo: "T1 id:t1 dep:p1\nT2 id:t2 dep:p2\nT3 id:t3 dep:p0\nP0 id:p0\n\
+               P1 id:p1\nP2 id:p2\nW id:w dep:t1 dep:t2 dep:t3\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1,2,3", "4,5,6,7", None),
+            cycle("1 → 7 → 1 would be a dependency cycle", &[1, 7, 1]),
+        )],
+    },
+    Case {
+        name: "of two loops as short, the one through an open task is named",
+        todo: "W id:w\nP id:p dep:d dep:b\nx D id:d dep:w\nB id:b dep:w\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Dep("1", "2", None),
+                cycle(
+                    "1 → 2 → 4 → 1 would be a dependency cycle",
+                    &[1, 2, 4, 1],
+                ),
+            ),
+            // the done prerequisite given first
+            step(
+                Call::Dep("1", "3,4", None),
+                cycle("1 → 4 → 1 would be a dependency cycle", &[1, 4, 1]),
+            ),
+        ],
     },
     Case {
         name: "dep with a chosen id",
@@ -328,11 +540,30 @@ const DEP_ROWS: &[Case] = &[
     },
     Case {
         name: "a loop over a twin is said before the twin",
-        todo: "A id:a dep:b\nB id:b\nC id:a\n",
+        todo: "A id:a dep:b\nB id:b dep:x\nC id:a\nX id:x\n",
         done: None,
+        steps: &[
+            step(
+                Call::Dep("2", "1", None),
+                cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+            ),
+            // a prerequisite it waits for already is no new link
+            step(
+                Call::Dep("2", "4,1", None),
+                cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+            ),
+        ],
+    },
+    Case {
+        name: "a loop over a done task and a twin is said before the twin",
+        todo: "A id:a dep:d\nB id:b\nC id:a\n",
+        done: Some("x 2026-01-01 D id:d dep:b\n"),
         steps: &[step(
             Call::Dep("2", "1", None),
-            cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+            cycle(
+                "2 → 1 → done:1 → 2 would be a dependency cycle",
+                &[2, 1, 1, 2],
+            ),
         )],
     },
     Case {
@@ -557,9 +788,10 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
+        // A would close a loop, but a done task is refused first
         name: "an archived task cannot wait",
-        todo: "B id:b\n",
-        done: Some("x 2026-09-28 A\n"),
+        todo: "B id:b dep:a\n",
+        done: Some("x 2026-09-28 A id:a\n"),
         steps: &[step(
             Call::Dep("done:1", "1", None),
             Want::Refused(Refused {
@@ -1175,8 +1407,9 @@ fn read_id(line: &str) -> Option<String> {
 
 /// The refusal names every task of the path, by its line in the list
 /// `read` unless the write added it, and in its `path` by the id the line
-/// was read with: a refused write gives no line an id. No line moves, and
-/// an add appends, so a step numbered past `read` is an added line.
+/// was read with: a refused write gives no line an id. A done task is named
+/// by its message only. No line moves, and an add appends, so a step
+/// numbered past `read` is an added line.
 fn check_path_names(at: &str, err: &Error, path: &[u32], read: &[&str]) {
     let names = names(err.said().expect("names the path"));
     assert_eq!(names.len(), path.len(), "{at} names");
@@ -1184,6 +1417,10 @@ fn check_path_names(at: &str, err: &Error, path: &[u32], read: &[&str]) {
         panic!("{at} no path");
     };
     for ((n, r), &p) in names.into_iter().zip(refs).zip(path) {
+        // A done task is not a line of the todo file read.
+        if r.source == Source::Done {
+            continue;
+        }
         let line = read.get(p as usize - 1);
         let want = line.map(|_| Place::Read(Nr::new(p).unwrap()));
         assert!(n.place == want, "{at} {n:?}");

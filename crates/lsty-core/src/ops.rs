@@ -107,6 +107,8 @@ mod expect_tests;
 #[cfg(test)]
 mod grant_tests;
 #[cfg(test)]
+mod growth_tests;
+#[cfg(test)]
 mod id_tests;
 #[cfg(test)]
 mod ifabsent_tests;

@@ -3,7 +3,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use super::{
-    Claim, Snapshot, State, Task, TaskId,
+    Claim, ENTERED, REACHED, Snapshot, State, Task, TaskId,
     test_util::{clock, snapshot},
 };
 use crate::errs::{Nr, Ref, Source};
@@ -312,6 +312,46 @@ fn cycle_path_from_the_middle() {
         snapshot(&["A id:a dep:b", "B id:b dep:c", "C id:c dep:a"], &[]);
     let path = snap.cycle_path(snap.id_for(1)).expect("cycle");
     assert_eq!(nrs(&snap, &path), [2, 3, 1]);
+}
+
+/// Each link asked about gives the loop a plain walk gives. From the
+/// second ask on, a walk stays in its class: of the ring `a b c`, which
+/// waits for a ring `d e` and two leaves, it reaches none of them, and a
+/// link to another class closes no loop without a walk.
+#[test]
+fn a_loop_through_a_link_is_found_within_its_class() {
+    let todo = [
+        "A id:a dep:b dep:d dep:l",
+        "B id:b dep:c",
+        "C id:c dep:a dep:m",
+        "D id:d dep:e",
+        "E id:e dep:d",
+        "L id:l",
+        "M id:m",
+        "P id:p dep:q",
+        "x 2026-09-28 Q id:q dep:p",
+    ];
+    let snap = snapshot(&todo, &[]);
+    let (a, c, d) = (snap.id_for(0), snap.id_for(2), snap.id_for(3));
+    let loops = snap.loops(Task::waits);
+    ENTERED.set(0);
+    let first = loops.through(a, [snap.id_for(1)].into_iter());
+    assert_eq!(nrs(&snap, &first.expect("ring")), [1, 2, 3, 1]);
+    assert_eq!(ENTERED.get(), 0, "the first ask is a plain walk");
+    REACHED.set(0);
+    let ring = loops.through(c, [a].into_iter());
+    assert_eq!(nrs(&snap, &ring.expect("ring")), [3, 1, 2, 3]);
+    assert_eq!(REACHED.get(), 3, "the ring");
+    // from `a`: the ring, the second ring and both leaves
+    assert_eq!(ENTERED.get(), 7, "what a reaches");
+    REACHED.set(0);
+    assert_eq!(loops.through(a, [d].into_iter()), None);
+    assert_eq!(REACHED.get(), 0, "another class");
+    assert_eq!(ENTERED.get(), 7, "searched already");
+    // a loop over a done task is in a class of waits, not of blockers
+    let (open_one, done_one) = (snap.id_for(7), snap.id_for(8));
+    let done = loops.through(open_one, [done_one].into_iter());
+    assert_eq!(nrs(&snap, &done.expect("loop over a done task")), [8, 9, 8]);
 }
 
 #[test]

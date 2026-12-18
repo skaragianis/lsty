@@ -222,3 +222,38 @@ impl Hooks for Order {
 pub(super) fn lines(rows: &[&str]) -> String {
     rows.join("\n") + "\n"
 }
+
+/// What a write did that a test holds to a cost: tasks a loop walk
+/// reached and tasks a class search entered.
+#[derive(Debug, Default)]
+pub(super) struct Counted {
+    pub(super) reached: usize,
+    pub(super) entered: usize,
+}
+
+/// What `run` counts, from nothing.
+pub(super) fn counted(run: impl FnOnce()) -> Counted {
+    crate::list::REACHED.set(0);
+    crate::list::ENTERED.set(0);
+    run();
+    Counted {
+        reached: crate::list::REACHED.get(),
+        entered: crate::list::ENTERED.get(),
+    }
+}
+
+/// Holds each count of `size(n)` to a cost that grows with `n`: four times
+/// the size does about four times the work, not sixteen.
+pub(super) fn grows_linearly(at: &str, size: impl Fn(usize) -> Counted) {
+    let (small, large) = (size(25), size(100));
+    let counts = [
+        ("reached", small.reached, large.reached),
+        ("entered", small.entered, large.entered),
+    ];
+    for (what, small, large) in counts {
+        assert!(
+            large < 5 * small.max(1),
+            "{at}: {small} {what}, then {large}"
+        );
+    }
+}
