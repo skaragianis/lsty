@@ -108,6 +108,7 @@ where
         None => open(env, done_mode)?,
     };
     tx.actor = env.actor.clone();
+    tx.records = env.record_undo && !env.dry;
     if let Err(mut e) = planned(env, &mut tx, rules, plan) {
         e.names_mut().for_each(|name| tx.as_read(name));
         // Only a reading made here is worth showing: it says what is there.

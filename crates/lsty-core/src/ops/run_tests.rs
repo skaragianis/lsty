@@ -169,6 +169,7 @@ fn undo_record_of_a_change() {
             nr_before: Nr::new(1),
             nr_after: Nr::new(1),
             own: true,
+            over: false,
         }]
     );
 }

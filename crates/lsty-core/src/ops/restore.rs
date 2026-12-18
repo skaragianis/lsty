@@ -98,6 +98,8 @@ pub(super) fn finish_restore(
             row.origin = Some(left);
         }
     }
+    // the kept line is the step's, whatever bytes it holds
+    tx.write_over([now]);
     tx.blank(left);
     tx.say_interrupted(now, key)
 }

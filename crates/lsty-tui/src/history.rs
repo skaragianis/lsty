@@ -410,12 +410,14 @@ impl Model {
     }
 }
 
-/// The places of the lines a record wrote, in file order.
+/// The places of the lines a record wrote, in file order: not a line it
+/// left with the bytes it held, which shows as it was.
 fn touched_by(rec: &UndoRecord) -> Vec<Place> {
     rec.files
         .iter()
         .flat_map(|f| {
-            f.changes.iter().filter_map(|c| c.nr_after).map(|nr| Place {
+            let changed = f.changes.iter().filter(|c| !c.over);
+            changed.filter_map(|c| c.nr_after).map(|nr| Place {
                 source: f.source,
                 nr,
             })
@@ -438,7 +440,7 @@ fn line_at<'a>(
 
 /// The lines a write moved between the files, each as the list it read
 /// and the list it left hold it: a copy written over with the same bytes
-/// leaves its file unwritten, so the record has no text for it.
+/// leaves its file unwritten.
 pub(crate) fn pairs_of(
     touched: &[Touched],
     [read, after]: [&Snapshot; 2],

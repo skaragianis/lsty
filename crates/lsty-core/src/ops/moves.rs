@@ -90,7 +90,8 @@ impl Tx {
     /// Stages `raw` as the line of the task `id` in `dest`: over the copy
     /// an interrupted move left, or else at the end of the file. The
     /// source line is blanked. Gives the new line and, when it went over a
-    /// copy, the id that paired them.
+    /// copy, the id that paired them: the caller notes that line with
+    /// [`Tx::write_over`], once for all its moves.
     pub(super) fn send_to(
         &mut self,
         dest: Source,

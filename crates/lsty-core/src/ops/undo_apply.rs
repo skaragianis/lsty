@@ -138,7 +138,11 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
         let mut own = Vec::new();
         for plan in &plans {
             let source = plan.rec.source;
-            let rows = plan.revert(tx.file_mut(source));
+            let mut over = Vec::new();
+            let rows = plan.revert(tx.file_mut(source), &mut over);
+            tx.write_over(
+                over.into_iter().map(|index| LineRef { source, index }),
+            );
             own.extend(
                 rows.into_iter().map(|index| LineRef { source, index }),
             );
@@ -338,12 +342,18 @@ impl<'a> Plan<'a> {
     }
 
     /// Reverts the file. Gives the rows of the changes that were the
-    /// operation's own.
-    fn revert(&self, file: &mut StagedFile) -> Vec<usize> {
+    /// operation's own, and puts the rows it wrote over in `over`.
+    fn revert(
+        &self,
+        file: &mut StagedFile,
+        over: &mut Vec<usize>,
+    ) -> Vec<usize> {
         let (mut back, mut own) = (Vec::new(), Vec::new());
         for change in &self.rec.changes {
             let row = self.revert_change(file, change, &mut back);
             own.extend(row.filter(|_| change.own));
+            // a line the step wrote with its own bytes is written so again
+            over.extend(row.filter(|_| change.over));
         }
         back.sort_by_key(|c| c.nr_before.map(Nr::get));
         // The rows the changes took out leave the order in one pass.

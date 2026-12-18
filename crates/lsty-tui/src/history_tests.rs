@@ -433,21 +433,30 @@ const RETOLD: &[Retold] = &[
     [
         "B id:b\nA\n|x 2026-09-29 B id:b\n",
         ":reopen id:b<CR>",
-        "A\nB id:b\n",
+        "Z\nB id:b\nA\n",
         "u",
         "undid: finished an interrupted move of 2; id:b is in todo.txt and \
          done.txt; using the todo.txt copy; hides at the next key or in 2 \
          seconds",
     ],
-    // found by its id after: on the line the undo put back, or not at all
+    // the copy the step kept is its line: gone, the undo is refused
     [
         "Z\nB id:b\nA\n|x 2026-09-29 B id:b\n",
         ":reopen id:b<CR>",
         "Z\nA\n",
         "u",
-        "undid: finished an interrupted move of 3; hides at the next key or \
-         in 2 seconds",
+        "can't undo: the list changed — look again",
     ],
+    // a copy the step wrote over with its own bytes stays out of view
+    [
+        "B id:b\n|x 2026-09-29 B id:b\n",
+        ":set auto_archive<CR>x",
+        "\n",
+        "u",
+        "undid: 2 done: B; id:b is in todo.txt and done.txt; using the \
+         todo.txt copy",
+    ],
+    // found by its id after on the line the undo put back
     [
         "Z\nB id:b\nA\n|x 2026-09-29 B id:b\n",
         ":reopen id:b<CR>",

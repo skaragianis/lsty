@@ -18,7 +18,8 @@ use crate::{
 pub struct UndoRecord {
     /// The operation's name.
     pub action: String,
-    /// The files the operation wrote, in the order it wrote them.
+    /// The files the operation wrote, in the order it wrote them, then a
+    /// file it wrote a line over in without changing its bytes.
     pub files: Vec<FileRecord>,
 }
 
@@ -46,7 +47,7 @@ pub struct FileRecord {
     /// Every line after, without its ending. The lines share their
     /// bytes with the list the operation left.
     post: Vec<Arc<[u8]>>,
-    /// The bytes written.
+    /// The bytes the file holds after the step.
     pub data: Vec<u8>,
     /// The staged lines, side effects included, and no others.
     pub changes: Vec<Change>,
@@ -151,6 +152,10 @@ pub struct Change {
     /// Whether the operation made the change itself, not as a side
     /// effect of changing another task.
     pub own: bool,
+    /// Whether the operation wrote the line with the bytes it held: a
+    /// `Changed` line whose text stays, which must still stand for an
+    /// undo or redo.
+    pub over: bool,
 }
 
 fn shared_lines(file: &File) -> Vec<Arc<[u8]>> {
@@ -158,21 +163,25 @@ fn shared_lines(file: &File) -> Vec<Arc<[u8]>> {
 }
 
 impl StagedFile {
-    /// The record of this file, which was read as `before` and is now
-    /// written as `data`, the bytes of its sealed file.
+    /// The record of this file, which was read as `before` and now holds
+    /// `data`, the bytes of its sealed file. `own` are the rows of the
+    /// step's own changes and `over` the rows it wrote over, each in
+    /// order.
     pub(super) fn record(
         &self,
         [before, after]: [&Snapshot; 2],
         data: &[u8],
-        own: &HashSet<usize>,
+        [own, over]: [&[usize]; 2],
     ) -> FileRecord {
         let at = self.positions();
         let (mut changes, mut elsewhere) = (Vec::new(), false);
         let other = self.source.pick(Source::Done, Source::Todo);
         for (i, row) in self.rows().iter().enumerate() {
             let nr_after = at.get(i).and_then(Nr::from_index);
+            // a row written over is marked moved (`StagedFile::write_over`)
+            let wrote = || row.moved && over.binary_search(&i).is_ok();
             // Blank lines taken away are never put back.
-            let Some(kind) = row.kind(nr_after).filter(|&kind| {
+            let Some(kind) = row.kind(nr_after, wrote).filter(|&kind| {
                 kind != ChangeKind::Removed || !Line::is_blank_text(&row.orig)
             }) else {
                 continue;
@@ -183,7 +192,9 @@ impl StagedFile {
                 after: row.after().to_vec(),
                 nr_before: row.nr,
                 nr_after,
-                own: own.contains(&i),
+                own: own.binary_search(&i).is_ok(),
+                // only a line written over is changed with its bytes
+                over: kind == ChangeKind::Changed && row.as_read(),
             };
             let read = row.task.and_then(|t| before.task(t));
             let back = read.and_then(|read| {
