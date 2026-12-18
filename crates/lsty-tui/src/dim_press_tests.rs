@@ -3,9 +3,10 @@
 
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
+    ffi::OsStr,
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -14,7 +15,7 @@ use lsty_core::{
     config::Config,
     keys::{Action, Mode},
 };
-use lsty_scripttest::holds;
+use lsty_scripttest::{holds_each, seeds};
 use ratatui::{buffer::Buffer, layout::Rect};
 use tempfile::TempDir;
 
@@ -22,8 +23,8 @@ use crate::{
     deps::Deps,
     focus::Focus,
     fuzzing::{
-        ClauseKind, GATE, Gate, Is, KindName, KindName as K, Kinds, Lie, SEEN,
-        Sub, Told, clause_kinds, hints_property, unchecked,
+        ClauseKind, GATE, Gate, Is, KindName, KindName as K, Kinds, Lie, Pair,
+        SEEN, Sub, Told, clause_kinds, hints_property, unchecked,
     },
     hints::dim,
     messages::Tone,
@@ -655,64 +656,230 @@ const UNHELD: [(Lie, KindName); 53] = [
     (Lie::NameRow, K::Left),
 ];
 
-/// [`hints_property`] of the next seed.
-fn seeded(data: &[u8]) {
-    GATE.with_borrow_mut(|gate| gate.as_mut().map(|g| g.seed += 1));
-    hints_property(data);
+/// The pairs of a lie and the kind of clause it changes that a key makes
+/// without any press judging it, each with why.
+const UNSAID: [(Pair, &str); 1] = [(
+    (Lie::PastedThird, K::Count),
+    "the words leave the third number out but of a join",
+)];
+
+/// The seeds that, together, make each kind of `SEEDED`, judge each pair
+/// of `UNSAID` and let each of `UNHELD` survive: the rest are replayed in
+/// the shards, each once. Sorted.
+const WITNESSES: [&str; 45] = [
+    "a-blocker-in-both-files-is-its-open-todo-copy",
+    "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
+    "a-field-dep-on-a-renewed-twin-says-the-line-its-old-dep-followed-to",
+    "a-field-save-that-renews-a-twin-id-writes-each-line-that-waited-for-it",
+    "a-key-twin-refusal-names-every-other-row",
+    "a-loop-through-a-done-task-is-refused-and-said-when-it-comes-back",
+    "a-paste-after-a-refused-redo-reads-the-dependent-as-the-undo-left-it",
+    "a-paste-of-a-line-put-back-behind-the-list-relinks-nothing",
+    "a-paste-over-a-dependent-the-list-archived-behind-a-line-taken-out-says-it-gone",
+    "a-paste-undone-and-pasted-again-relinks-a-dependent-of-two-copies-on-ids-held",
+    "a-prompt-after-an-outside-edit-writes-only-its-own-tasks-and-a-dep-on-a-twin-names-the-id-it-gave",
+    "a-redo-names-a-finished-move-where-its-task-is-now",
+    "a-redo-says-no-claim-note-of-its-step-again",
+    "a-redo-that-would-link-a-twin-refuses",
+    "a-refused-paste-names-the-line-it-would-add-by-its-words",
+    "a-refused-undo-of-the-cut-keeps-its-dependents",
+    "a-task-done-with-a-bad-rec-says-no-next-occurrence",
+    "a-twin-refusal-names-the-row-shown-1",
+    "a-visual-move-counts-the-tasks-moved-and-set-refuses-the-selection",
+    "an-undo-of-a-cut-self-loop-beside-an-outside-twin-brings-back-its-loop",
+    "an-undo-of-a-put-back-says-it-again",
+    "an-undo-of-an-edit-keeps-the-cut",
+    "an-undo-says-a-move-a-key-finished-as-the-line-of-its-task",
+    "an-undo-says-no-next-task-of-a-recurring-one-it-took-back",
+    "an-undo-that-would-twin-an-id-another-writer-typed-meanwhile-is-refused",
+    "an-undone-undep-says-no-task-for-an-id-another-writer-took-off",
+    "colon-id-of-a-done-copy-acts-on-todo",
+    "delete-names-the-claim-it-removed",
+    "due-on-a-range-counts-those-already-due",
+    "due-today-over-a-done-task-is-refused",
+    "due-today-sets-then-refuses",
+    "esc-after-a-refused-commit-drops-the-edit-as-a-cancel",
+    "go-renews-the-id-of-a-task-it-finds-none-by",
+    "redo-of-a-move-beside-a-twin-names-its-line",
+    "reopen-says-back-to-the-agent-that-started-it",
+    "reopen-stops-a-dependent-claimed-by-an-agent",
+    "seed-05",
+    "seed-11",
+    "seed-18",
+    "seed-35",
+    "stale-refusal-of-a-changed-line",
+    "unblocked-names-after-an-outside-edit",
+    "undep-of-a-task-that-does-not-wait-says-so",
+    "undo-of-a-takeover-keeps-the-claim-note",
+    "undo-of-an-add-without-an-id-names-its-row",
+];
+
+/// The most seeds a shard replays: a shard stays far from the time limit.
+const PER_SHARD: usize = 24;
+
+/// The table of `SEEDED`, a kind and a class each.
+fn table() -> Kinds {
+    (SEEDED.iter())
+        .flat_map(|(key, classes)| classes.split(' ').map(|c| (*key, c)))
+        .collect()
 }
 
-/// A run of keys, the file sometimes changed behind the list, each key
-/// against its hint, over the seeds of the fuzz target; the kinds of clause
-/// they make, as `SEEDED` says, and every other kind in `NEVER`. Each lie
-/// of what a key said is refused, but those of `UNHELD`, and each is said;
-/// each clause a check holds has a lie ([`lies`]).
-#[test]
-fn every_key_of_a_seed_does_what_its_hint_says() -> io::Result<()> {
+/// [`hints_property`] of one seed: every key of it is checked against its
+/// hint, each lie of what a key said is judged on its press, and each
+/// clause a check holds has a lie ([`lies`]). Fails when the seed makes a
+/// kind the `table` lacks, or a lie it does not judge but `UNSAID` says, or
+/// one that survives but `UNHELD` says; else gives the kinds it made, the
+/// lies it judged and those that survived.
+fn replay(
+    data: &[u8],
+    table: &Kinds,
+) -> (Kinds, BTreeSet<Pair>, BTreeSet<Pair>) {
     SEEN.set(Some(Kinds::new()));
     GATE.set(Some(Gate::default()));
-    holds("hints", 56, seeded)?;
+    hints_property(data);
     let seen = SEEN.take().unwrap_or_default();
     let gate = GATE.take().unwrap_or_default();
-    lies_refused(&gate);
-    let table: Kinds = (SEEDED.iter())
-        .flat_map(|(key, classes)| classes.split(' ').map(|c| (*key, c)))
-        .collect();
-    let new: Vec<_> = seen.difference(&table).collect();
-    let lost: Vec<_> = table.difference(&seen).collect();
+    let new: Vec<_> = seen.difference(table).collect();
     assert!(
-        new.is_empty() && lost.is_empty(),
-        "new {new:?}, lost {lost:?}"
+        new.is_empty(),
+        "new {new:?}: add it to SEEDED and this seed to WITNESSES"
     );
-    let made: BTreeSet<_> = seen.iter().map(|(key, _)| *key).collect();
+    let judged = gate.judged();
+    let unsaid: BTreeSet<_> = UNSAID.iter().map(|(pair, _)| *pair).collect();
+    let made = gate.made();
+    let dead: Vec<_> = (made.difference(&judged))
+        .filter(|pair| !unsaid.contains(pair))
+        .collect();
+    assert!(dead.is_empty(), "made, not judged on this seed: {dead:?}");
+    let of = |((lie, kind, _), _): &(Told, String)| (*lie, kind.0);
+    let new: Vec<_> = (gate.survived.iter())
+        .filter(|s| !UNHELD.contains(&of(s)))
+        .collect();
+    assert!(new.is_empty(), "survived: {new:?}");
+    (seen, judged, gate.survived.iter().map(of).collect())
+}
+
+/// The seeds of `WITNESSES` and the others.
+type Split = (Vec<PathBuf>, Vec<PathBuf>);
+
+fn split() -> io::Result<Split> {
+    let (witnesses, rest): (Vec<_>, Vec<_>) =
+        (seeds("hints", 56)?).into_iter().partition(|file| {
+            let name = file.file_name().and_then(OsStr::to_str);
+            name.is_some_and(|n| WITNESSES.contains(&n))
+        });
+    let missing = WITNESSES.iter().find(|n| {
+        witnesses.len() != WITNESSES.len()
+            && !witnesses
+                .iter()
+                .any(|f| f.file_name() == Some(OsStr::new(n)))
+    });
+    let name = missing.unwrap_or(&"");
+    assert!(missing.is_none(), "witness {name} is no seed");
+    Ok((witnesses, rest))
+}
+
+/// The seeds of the rest that are the `at`th of every `SHARDS`.
+fn shard(at: usize) -> io::Result<()> {
+    let rest = split()?.1;
+    let past = rest.len();
+    assert!(
+        past <= SHARDS * PER_SHARD,
+        "{past} seeds past the shards: add a shard"
+    );
+    let mine: Vec<_> = rest.into_iter().skip(at).step_by(SHARDS).collect();
+    let table = table();
+    holds_each(&mine, |data| {
+        replay(data, &table);
+    })
+}
+
+macro_rules! shards {
+    ($($name:ident $at:literal)*) => {
+        const SHARDS: usize = [$($at),*].len();
+        const _: () = {
+            let at = [$($at),*];
+            let mut i = 0;
+            while i < at.len() {
+                assert!(at[i] == i, "the shards are 0.. in order");
+                i += 1;
+            }
+        };
+        $(
+            #[test]
+            fn $name() -> io::Result<()> {
+                shard($at)
+            }
+        )*
+    };
+}
+
+shards! {
+    every_key_of_a_seed_does_what_its_hint_says_00 0
+    every_key_of_a_seed_does_what_its_hint_says_01 1
+    every_key_of_a_seed_does_what_its_hint_says_02 2
+    every_key_of_a_seed_does_what_its_hint_says_03 3
+    every_key_of_a_seed_does_what_its_hint_says_04 4
+    every_key_of_a_seed_does_what_its_hint_says_05 5
+    every_key_of_a_seed_does_what_its_hint_says_06 6
+    every_key_of_a_seed_does_what_its_hint_says_07 7
+    every_key_of_a_seed_does_what_its_hint_says_08 8
+    every_key_of_a_seed_does_what_its_hint_says_09 9
+    every_key_of_a_seed_does_what_its_hint_says_10 10
+    every_key_of_a_seed_does_what_its_hint_says_11 11
+    every_key_of_a_seed_does_what_its_hint_says_12 12
+    every_key_of_a_seed_does_what_its_hint_says_13 13
+    every_key_of_a_seed_does_what_its_hint_says_14 14
+    every_key_of_a_seed_does_what_its_hint_says_15 15
+    every_key_of_a_seed_does_what_its_hint_says_16 16
+    every_key_of_a_seed_does_what_its_hint_says_17 17
+    every_key_of_a_seed_does_what_its_hint_says_18 18
+    every_key_of_a_seed_does_what_its_hint_says_19 19
+    every_key_of_a_seed_does_what_its_hint_says_20 20
+    every_key_of_a_seed_does_what_its_hint_says_21 21
+    every_key_of_a_seed_does_what_its_hint_says_22 22
+    every_key_of_a_seed_does_what_its_hint_says_23 23
+}
+
+/// What the seeds make, over the witnesses: every kind of `SEEDED`, every
+/// pair of `UNSAID` judged, and each of `UNHELD` survives; and what no seed
+/// can show: every kind of clause is in `SEEDED` or `NEVER`, and no `NEVER`
+/// kind is in `SEEDED`.
+#[test]
+fn the_witness_seeds_make_every_kind_and_judge_every_lie() -> io::Result<()> {
+    assert!(
+        WITNESSES.windows(2).all(|w| w[0] < w[1]),
+        "WITNESSES is sorted, without duplicates"
+    );
     for (key, why) in NEVER {
         assert!(unchecked().any(|k| k == key), "{key:?} is checked");
-        assert!(made.iter().all(|m| m.0 != key), "{key:?} is seen: {why}");
+        let made = SEEDED.iter().any(|(k, _)| k.0 == key);
+        assert!(!made, "{key:?} is seen: {why}");
     }
     let never = |key: &ClauseKind| NEVER.iter().any(|(k, _)| *k == key.0);
     let unlisted: Vec<_> = clause_kinds()
-        .filter(|k| !made.contains(k) && !never(k))
+        .filter(|k| !SEEDED.iter().any(|(s, _)| s == k) && !never(k))
         .collect();
     assert!(unlisted.is_empty(), "in no table: {unlisted:?}");
-    Ok(())
-}
-
-/// Each lie the `gate` saw was refused, by the checks or by the reader,
-/// but those of `UNHELD`, each of which survived; and each lie of each kind
-/// was judged on some press, not only made in the truth's words.
-fn lies_refused(gate: &Gate) {
-    let of = |(lie, kind, _): &Told| (*lie, kind.0);
-    let unheld = |told: &Told| UNHELD.contains(&of(told));
-    let new: Vec<_> = gate.survived.iter().filter(|s| !unheld(&s.0)).collect();
-    assert!(new.is_empty(), "survived: {new:?}");
-    let survived: BTreeSet<_> =
-        gate.survived.iter().map(|s| of(&s.0)).collect();
+    let table = table();
+    let (mut seen, mut judged) = (Kinds::new(), BTreeSet::new());
+    let mut survived = BTreeSet::new();
+    holds_each(&split()?.0, |data| {
+        let (kinds, lies, kept) = replay(data, &table);
+        seen.extend(kinds);
+        judged.extend(lies);
+        survived.extend(kept);
+    })?;
     let stale: Vec<_> =
         UNHELD.iter().filter(|u| !survived.contains(u)).collect();
-    assert!(stale.is_empty(), "refused: {stale:?}");
-    let mut judged = BTreeMap::<_, usize>::new();
-    for (told, [refused, unread, survived, _]) in &gate.said {
-        *judged.entry(of(told)).or_default() += refused + unread + survived;
+    assert!(stale.is_empty(), "refused, or no witness of it: {stale:?}");
+    let lost: Vec<_> = table.difference(&seen).collect();
+    assert!(lost.is_empty(), "lost {lost:?}: add a seed to WITNESSES");
+    for (pair, why) in UNSAID {
+        assert!(
+            judged.contains(&pair),
+            "{pair:?} is judged by no witness: {why}"
+        );
     }
-    let dead: Vec<_> = judged.iter().filter(|(_, n)| **n == 0).collect();
-    assert!(dead.is_empty(), "made, never judged: {dead:?}");
+    Ok(())
 }
