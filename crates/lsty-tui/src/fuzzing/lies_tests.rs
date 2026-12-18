@@ -5,7 +5,7 @@ use lsty_core::{
     errs::{Back, Clause as C, Fixed, Of as O, Screen, Shown, Source},
 };
 
-use super::{At, Lie, found, other_row, spoken_of, told_of};
+use super::{At, Lie, List, found, other_row, spoken_of, told_of};
 use crate::fuzzing::{
     Files, Press, Rows,
     said::typed::{file, fixed, id, of, pri, read, row, task_words},
@@ -96,7 +96,8 @@ fn each_part_lies_by_its_role() {
         let at = At {
             press: &press,
             now: &rows,
-            about,
+            about: &about,
+            list: List::After,
         };
         told_of(&c, None, &truth, &at)
     };
@@ -104,7 +105,7 @@ fn each_part_lies_by_its_role() {
     let held = C::NoTask("id:x".into());
     assert_eq!(lies(typed), [(Lie::NoTaskHeld, held)]);
     let names = |c| lies(c).into_iter().map(|l| l.0).collect::<Vec<_>>();
-    let name = [Lie::NameId, Lie::NameRow];
+    let name = [Lie::NameId, Lie::NameRow, Lie::NameLine];
     let to_file = [Lie::FileName, Lie::FileOther];
     let moved = C::Moved {
         first: row(1),
@@ -113,7 +114,7 @@ fn each_part_lies_by_its_role() {
     };
     assert_eq!(
         names(moved),
-        [&name[..], &name, &[Lie::MovedAsBack]].concat()
+        [&name[..], &name[..2], &[Lie::MovedAsBack]].concat()
     );
     let both = C::IdInBoth("x".into(), file(Source::Todo), file(Source::Done));
     assert_eq!(
@@ -144,7 +145,7 @@ fn each_part_lies_by_its_role() {
         let sibling = [Lie::ReopenedAsIsDone];
         assert_eq!(
             names(reopened),
-            [&name[..], &back, &name, &sibling].concat()
+            [&name[..2], &back, &name, &sibling].concat()
         );
     }
 }

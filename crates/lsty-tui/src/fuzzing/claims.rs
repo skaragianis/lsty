@@ -799,7 +799,7 @@ pub(super) fn heads(
     let no_rows = Rows::new();
     // A row before the key is one of the list it read; a line, of the file.
     let words = |n: &Name, of: Option<&Clause>, by_id: bool| {
-        let at = of.map_or(At::After, |c| own(c, undo));
+        let at = of.map_or(At::After, |c| own(&c.kind, undo));
         let (rows, files) = match (at, n.row()) {
             (At::Before, Some(_)) => (press.was, press.listed),
             (At::Before, None) => (&no_rows, before),

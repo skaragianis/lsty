@@ -5,7 +5,7 @@
 use std::{
     any::Any,
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     mem::take,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -33,6 +33,7 @@ mod hinted;
 #[cfg(test)]
 mod lies;
 mod lines;
+mod places;
 mod pressed;
 mod remembered;
 mod said;
@@ -55,6 +56,7 @@ use lines::{
     archived_held, done_held, done_of, line_at, line_named, line_of, unshown,
     with_id,
 };
+use places::{checked_alone, named_lines, named_places, own};
 #[cfg(test)]
 pub(crate) use pressed::{Kinds, SEEN};
 use pressed::{Press, way_of};
@@ -652,6 +654,31 @@ impl Side {
         }
     }
 
+    /// No row of its list shows a line a message names by its line
+    /// (`named_lines`). A row of the list before the key stands where
+    /// another writer moved it (`follow`).
+    fn lines_shown(&self, press: &Press<'_>, now: &Rows, said: &Message) {
+        let undo = press.aim == Some(Action::Undo);
+        let name = press.name;
+        let named = named_lines(said, undo);
+        // each list's shown lines, built once, when a name reads it
+        let was = || -> HashSet<_> {
+            press.was.values().flat_map(|&r| self.follow(r)).collect()
+        };
+        let after = || -> HashSet<_> { now.values().copied().collect() };
+        let (was, after) = (
+            named.iter().any(|n| n.1 == At::Before).then(was),
+            named.iter().any(|n| n.1 != At::Before).then(after),
+        );
+        for (n, list) in named {
+            let shown = if list == At::Before { &was } else { &after };
+            assert!(
+                shown.as_ref().is_some_and(|s| !s.contains(&n)),
+                "{n:?} is a row: {name}"
+            );
+        }
+    }
+
     /// The lines a message names after the write (a dependent unblocked or
     /// relinked, by its place now); a delete names a row of the list as it
     /// was before the key, one the key acted on, when no one changed the file
@@ -688,7 +715,8 @@ impl Side {
             return Vec::new();
         }
         let mut earlier = self.deleted(press, [before, wrote]);
-        let from = said.clauses.iter().filter(|c| own(c, false) == At::Before);
+        let before_key = |c: &&Clause| own(&c.kind, false) == At::Before;
+        let from = said.clauses.iter().filter(before_key);
         earlier.extend(from.filter_map(|c| c.name.clone()));
         assert!(
             earlier.iter().all(|n| self.acted_on(press, before, n)),
@@ -904,6 +932,7 @@ impl Side {
             );
         }
         said_of_lines(press, (now, before, after), &self.clip, body);
+        self.lines_shown(press, now, body);
     }
 
     /// Whether the key changed the line of `row`, a row of the list before
@@ -1314,7 +1343,7 @@ fn held_as(
 type Rows = HashMap<usize, (usize, usize)>;
 
 /// Which list the row a message names is of.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum At {
     /// The list shown at the press: the row of a task deleted, or the one a
     /// task moved, was reopened or was archived from.
@@ -1366,75 +1395,6 @@ fn archived_as(now: &Rows, press: &Press<'_>, seen: &[(usize, usize)]) {
             "{at:?} is not the line the key archived to: {said}"
         );
     }
-}
-
-/// The tasks the clauses of `body` name by their place: the first number of
-/// a clause (`N`, `task N`; not a line, `line N`, or a count, `N task` or
-/// `N tasks`), the tasks after `unblocked `, `relinked `, ` moved to ` and
-/// ` reopened as ` and ` moved back from `. Each with what its clause says
-/// of the task, and the list its row is of: as a press that writes names
-/// them, but an `undo` turns the rows of a delete, a move and a reopening
-/// round, the list before for the list after.
-fn named_places(body: &Message, undo: bool) -> Vec<(usize, &Clause, At)> {
-    body.clauses.iter().flat_map(|c| places(c, undo)).collect()
-}
-
-/// The places `named_places` finds in a clause.
-fn places(c: &Clause, undo: bool) -> Vec<(usize, &Clause, At)> {
-    if checked_alone(&c.kind) {
-        return Vec::new();
-    }
-    let turned = c.kind.turned();
-    let side = |at: At| at.seen(undo, turned);
-    let own = own(c, undo);
-    let (rows, list) = listed(&c.kind, side).unwrap_or((Vec::new(), own));
-    let named = rows.into_iter().map(|n| (n, c, list));
-    let first = c.name.as_ref().and_then(Name::row);
-    named.chain(first.map(|n| (n, c, own))).collect()
-}
-
-/// Whether a clause of `kind` is checked by its own arm alone, and by no
-/// reading of the places it names: `claims_held` checks a note of a claim,
-/// `loop_in` one of a loop.
-fn checked_alone(kind: &Kind) -> bool {
-    matches!(kind, Kind::Claim { .. } | Kind::Loop(_))
-}
-
-/// The list the first task of `c` is a row of, in an undo or not.
-fn own(c: &Clause, undo: bool) -> At {
-    let turned = c.kind.turned();
-    // The task an undo takes out was a row of the list before it.
-    if undo && matches!(c.kind, Kind::Added { .. }) {
-        return At::Before;
-    }
-    (if turned { At::Before } else { At::After }).seen(undo, turned)
-}
-
-/// The rows a clause names besides its first, and the list they are of.
-fn listed(kind: &Kind, side: impl Fn(At) -> At) -> Option<(Vec<usize>, At)> {
-    if let Kind::Names(Of::Dependents | Of::Relinked, names) = kind {
-        return Some((dependents(names), At::After));
-    }
-    let Kind::Moved(m) = kind else {
-        return None;
-    };
-    let reopened = m.via == Via::Reopened;
-    let list = if reopened {
-        side(At::After)
-    } else {
-        At::Placed
-    };
-    Some((m.named().and_then(Name::row).into_iter().collect(), list))
-}
-
-/// The rows a list of dependents names, each once.
-fn dependents(names: &[Name]) -> Vec<usize> {
-    let rows: Vec<_> = names.iter().filter_map(Name::row).collect();
-    let mut once = rows.clone();
-    once.sort_unstable();
-    once.dedup();
-    assert_eq!(once.len(), rows.len(), "{names:?} names a task twice");
-    rows
 }
 
 /// The `id:` of the line at `(file, at)`.
