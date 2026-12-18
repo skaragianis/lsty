@@ -1,6 +1,6 @@
 //! The changes of one operation, staged until it has passed every check.
 
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, collections::HashSet, path::PathBuf, sync::Arc};
 
 use rustix::fs::Mode as Perm;
 
@@ -265,7 +265,10 @@ impl Tx {
     }
 
     /// The target as the action aimed it, at its line now.
-    pub(super) fn landed(&self, target: &Target) -> Result<Target> {
+    pub(super) fn landed<'t>(
+        &self,
+        target: &'t Target,
+    ) -> Result<Cow<'t, Target>> {
         target.landed(self.landing.as_ref())
     }
 
@@ -297,7 +300,7 @@ impl Tx {
             let name = Name::new(handle, None, source, place.map(Place::Read));
             return Ok(Picked::Gone(name.then(" already gone")));
         };
-        if task.source() == Source::Done && !target.archived {
+        if !target.accepts(task) {
             let name = self.snap.name(task, handle);
             let typed = name.clone().typed(target.reference());
             let hint =
@@ -313,6 +316,13 @@ impl Tx {
             row.given = Some(target.reference());
         }
         Ok(Picked::Task(id))
+    }
+
+    /// The task `target` names, as `target` finds it, and `None` where it
+    /// finds none or refuses one; how it was named is not kept.
+    pub(super) fn task_of(&self, target: &Target) -> Option<TaskId> {
+        let task = find(&self.snap, &*self.landed(target).ok()?).ok()??;
+        target.accepts(task).then(|| task.task_id())
     }
 
     /// Finds the task `target` names. A blank line is said to be gone and
@@ -618,7 +628,7 @@ impl Tx {
         after: &str,
     ) -> Msg {
         let found =
-            |t: &Target| find(&self.snap, &self.landed(t).ok()?).ok()?;
+            |t: &Target| find(&self.snap, &*self.landed(t).ok()?).ok()?;
         let inside = self
             .called
             .iter()

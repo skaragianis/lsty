@@ -79,7 +79,7 @@ fn named<'s>(
 ) -> Result<Vec<&'s Task>> {
     let mut tasks: Vec<&Task> = Vec::new();
     for target in targets {
-        let task = resolve(snap, &target.landed(landing)?)?;
+        let task = resolve(snap, &*target.landed(landing)?)?;
         if !tasks.iter().any(|t| t.task_id() == task.task_id()) {
             tasks.push(task);
         }

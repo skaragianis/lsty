@@ -151,7 +151,7 @@ fn refuse_unready(
 /// time the task waiting for it is, so it does not block.
 fn named_tasks(tx: &Tx, targets: &[Target]) -> HashSet<TaskId> {
     let found = |t: &Target| {
-        let task = find(tx.snapshot(), &tx.landed(t).ok()?).ok()??;
+        let task = find(tx.snapshot(), &*tx.landed(t).ok()?).ok()??;
         Some(task.task_id())
     };
     targets.iter().filter_map(found).collect()

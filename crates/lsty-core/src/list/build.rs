@@ -196,8 +196,8 @@ fn task(line: &Line, tags: &Tags<'_>, at: &Place, when: &When) -> Task {
         source: at.source,
         state,
         claim,
-        blockers: Vec::new(),
-        waits: Vec::new(),
+        links: Box::default(),
+        blockers: 0,
         dangling: Vec::new(),
         cycle: false,
         later: date(tags.threshold).is_some_and(|d| d > when.today),
@@ -232,17 +232,26 @@ fn tag_value(line: &Line, key: &[u8], value: &[u8]) -> Option<Range<usize>> {
 fn link(lines: &mut Lines<'_>, by_id: &[usize], serial: u32) {
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
     let open = |r: &Row<'_>| r.open;
-    for (task, row) in lines.tasks.iter_mut().zip(&lines.rows) {
+    let mut rest = Vec::new();
+    let mut blockers = Vec::new();
+    let tasks = lines.tasks.iter_mut().zip(&lines.rows);
+    for (task, row) in tasks.filter(|(_, row)| !row.deps.is_empty()) {
         for &dep in lines.deps.get(row.deps.clone()).unwrap_or_default() {
             let Some(&pre) = ids::run(by_id, dep, key).first() else {
                 task.dangling.extend(tag_value(row.line, b"dep", dep));
                 continue;
             };
-            task.waits.push(TaskId::new(pre, serial));
             if open(row) && lines.rows.get(pre).is_some_and(open) {
-                task.blockers.push(TaskId::new(pre, serial));
+                blockers.push(TaskId::new(pre, serial));
+            } else {
+                rest.push(TaskId::new(pre, serial));
             }
         }
+        task.blockers = u32::try_from(blockers.len()).unwrap_or(u32::MAX);
+        let mut waits = Vec::with_capacity(blockers.len() + rest.len());
+        waits.append(&mut blockers);
+        waits.append(&mut rest);
+        task.links = waits.into_boxed_slice();
     }
 }
 

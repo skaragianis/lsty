@@ -65,6 +65,12 @@ impl TaskId {
         Self { index, serial }
     }
 
+    /// A task id of no list, for a test of what only orders ids.
+    #[cfg(test)]
+    pub(crate) const fn at(index: usize) -> Self {
+        Self::new(index, 0)
+    }
+
     /// The index into [`Snapshot::tasks`].
     pub const fn index(self) -> usize {
         self.index
@@ -95,8 +101,11 @@ pub struct Task {
     pub(super) source: Source,
     pub(super) state: State,
     pub(super) claim: Claim,
-    pub(super) blockers: Vec<TaskId>,
-    pub(super) waits: Vec<TaskId>,
+    /// The prerequisites, its blockers first: one allocation, and none
+    /// for a task without a `dep:`.
+    pub(super) links: Box<[TaskId]>,
+    /// How many of `links` are blockers.
+    pub(super) blockers: u32,
     pub(super) dangling: Vec<Range<usize>>,
     pub(super) cycle: bool,
     pub(super) later: bool,
@@ -172,7 +181,7 @@ impl Task {
     /// Waiting on an open prerequisite or part of a cycle; a done task has
     /// neither.
     pub fn blocked(&self) -> bool {
-        self.cycle || !self.blockers.is_empty()
+        self.cycle || self.blockers > 0
     }
 
     /// The state as a person reads it: `blocked` for a blocked task,
@@ -193,13 +202,14 @@ impl Task {
     /// The open prerequisites, once each, in the order of the `dep:`
     /// tokens. Empty for a done task.
     pub fn blockers(&self) -> &[TaskId] {
-        &self.blockers
+        let blockers = usize::try_from(self.blockers).unwrap_or_default();
+        self.links.get(..blockers).unwrap_or_default()
     }
 
-    /// The prerequisites, open or done, in the order of the `dep:`
-    /// tokens.
+    /// The prerequisites, open or done: the blockers, then the rest, each
+    /// in the order of the `dep:` tokens.
     pub(crate) fn waits(&self) -> &[TaskId] {
-        &self.waits
+        &self.links
     }
 
     /// Part of a dependency cycle.
@@ -210,7 +220,7 @@ impl Task {
     /// Whether the task waits for a task outside `chosen`: it is in a
     /// cycle, or has a prerequisite that `chosen` does not hold.
     pub fn waits_outside(&self, chosen: &HashSet<TaskId>) -> bool {
-        self.cycle || self.blockers.iter().any(|b| !chosen.contains(b))
+        self.cycle || self.blockers().iter().any(|b| !chosen.contains(b))
     }
 
     /// The `t:` value as `show` and the detail panel print it, with the

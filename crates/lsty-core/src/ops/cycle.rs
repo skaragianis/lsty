@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     errs::{Code, Error, Field, Id, Msg, Name, Ref, Result},
-    list::{Links, Snapshot, Task, TaskId},
+    list::{Links, Loops, Snapshot, Task, TaskId},
     todotxt::Line,
 };
 
@@ -33,10 +33,11 @@ impl Tx {
         let after = self.snapshot_after(env);
         // Only a task that waits can lead a new link.
         let tasks = after.tasks().iter().filter(|t| !t.waits().is_empty());
+        let kinds = [after.loops(Task::blockers), after.loops(Task::waits)];
         let mut loops: Vec<_> = tasks
             .flat_map(|t| {
                 let read = self.read_as(t);
-                let back = |&p: &TaskId| self.new_loop(&after, (t, read), p);
+                let back = |&p: &TaskId| self.new_loop(&kinds, (t, read), p);
                 t.waits().iter().filter_map(back).collect::<Vec<_>>()
             })
             .collect();
@@ -64,17 +65,17 @@ impl Tx {
     /// write read it.
     fn new_loop(
         &self,
-        after: &Snapshot,
+        [open, all]: &[Loops<'_>; 2],
         (task, read): (&Task, Option<&Task>),
         pre: TaskId,
     ) -> Option<Vec<TaskId>> {
+        let after = open.snap;
         let new = |links: Links| !self.was_link(after, (read, pre), links);
-        let walk = |links: Links| {
-            after.loop_through(task.task_id(), [pre].into_iter(), links)
-        };
+        let walk =
+            |kind: &Loops<'_>| kind.through(task.task_id(), [pre].into_iter());
         let blocker = task.blockers().contains(&pre) && new(Task::blockers);
-        let open = blocker.then(|| walk(Task::blockers)).flatten();
-        open.or_else(|| new(Task::waits).then(|| walk(Task::waits))?)
+        let found = blocker.then(|| walk(open)).flatten();
+        found.or_else(|| new(Task::waits).then(|| walk(all))?)
     }
 
     /// Whether `read`, the task as the write read it, had of its `links`
@@ -121,6 +122,7 @@ impl Tx {
     /// The first loop a new `dep:` closes: the row's task, then the tasks
     /// around back to it, open or done.
     fn dep_loop(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
+        let loops = after.loops(Task::waits);
         self.edited_rows().find_map(|(at, row)| {
             let added = self.new_deps(row);
             if added.is_empty() {
@@ -133,7 +135,7 @@ impl Tx {
                 p.is_some_and(|n| added.iter().any(|a| a == n))
             };
             let pres = task.waits().iter().copied().filter(named);
-            after.loop_through(id, pres, Task::waits)
+            loops.through(id, pres)
         })
     }
 

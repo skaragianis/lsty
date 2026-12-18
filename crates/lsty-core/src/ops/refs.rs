@@ -1,6 +1,8 @@
 //! References to tasks on the command line: `12`, `id:k3f9` and
 //! `done:12`, alone or in a comma list.
 
+use std::borrow::Cow;
+
 use super::{
     expect::{self, Expect},
     landing::{Landing, list_changed},
@@ -95,6 +97,12 @@ impl Target {
         }
     }
 
+    /// Whether the target may name `task`: one of the done file only
+    /// when it accepts the done file.
+    pub(super) fn accepts(&self, task: &Task) -> bool {
+        task.source() != Source::Done || self.archived
+    }
+
     /// The target as it stands after `landing`: the same line at its number
     /// now; as it is when the action was aimed from no reading.
     ///
@@ -102,23 +110,22 @@ impl Target {
     ///
     /// `expect_mismatch` when the line is not there to write, by the
     /// rule of [`Landing::line`].
-    pub fn landed(&self, landing: Option<&Landing>) -> Result<Self> {
-        let mut target = self.clone();
-        let Some(landing) = landing else {
-            return Ok(target);
-        };
-        let Key::Line { source, nr, .. } = &mut target.key else {
-            return Ok(target);
+    pub fn landed(&self, landing: Option<&Landing>) -> Result<Cow<'_, Self>> {
+        let (Some(landing), Key::Line { source, nr, .. }) =
+            (landing, &self.key)
+        else {
+            return Ok(Cow::Borrowed(self));
         };
         let Ok(index) = usize::try_from(*nr - 1) else {
-            return Ok(target);
+            return Ok(Cow::Borrowed(self));
         };
         let to = landing.line(*source, index).ok_or_else(list_changed)?;
-        if to != index {
+        let mut target = self.clone();
+        if let Key::Line { nr, .. } = &mut target.key {
             *nr = i64::try_from(to + 1).unwrap_or(i64::MAX);
-            target.given = None;
         }
-        Ok(target)
+        target.given = None;
+        Ok(Cow::Owned(target))
     }
 
     /// A bare number read as the place of a row in a list shown: the target
