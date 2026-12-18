@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use rustix::fs::{Mode, fstat};
+use rustix::fs::{Mode, Stat, fstat};
 
 use crate::{
     errs,
@@ -48,6 +48,39 @@ pub struct Fetched {
     pub data: Vec<u8>,
     /// The permission bits, none when it was absent.
     pub mode: Option<Mode>,
+    /// The stamp of the file as opened, none when it was absent.
+    pub stamp: Option<Stamp>,
+}
+
+/// What a file is, short of its bytes: the device and inode, the length and
+/// the time of its last change. A rename keeps it, a write of the file
+/// changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub(super) dev: i64,
+    pub(super) ino: u64,
+    pub(super) len: i64,
+    pub(super) secs: i64,
+    pub(super) nanos: i64,
+}
+
+/// `n` as the stamp holds it; one that does not fit becomes -1, which no
+/// real device or length is. An inode is held whole.
+pub(super) fn fit(n: impl TryInto<i64>) -> i64 {
+    n.try_into().unwrap_or(-1)
+}
+
+impl Stamp {
+    /// The stamp of the file `stat` describes.
+    pub(super) fn of(stat: &Stat) -> Self {
+        Self {
+            dev: fit(stat.st_dev),
+            ino: stat.st_ino,
+            len: fit(stat.st_size),
+            secs: fit(stat.st_mtime),
+            nanos: fit(stat.st_mtime_nsec),
+        }
+    }
 }
 
 /// `read`, refusing a file over `max` bytes.
@@ -61,12 +94,12 @@ pub(super) fn read_within(path: &Path, max: u64) -> errs::Result<Fetched> {
     };
     let fail = |e| io_at((Op::Read, path), (Op::Read, path), e);
     let too_large = || fail(io::ErrorKind::FileTooLarge.into());
+    let stat = fstat(&file).map_err(|e| fail(e.into()))?;
     // The size is a quick refusal; the bound on the bytes read covers a
     // file that grows and one with no size.
-    if file.metadata().map_err(fail)?.len() > max {
+    if u64::try_from(stat.st_size).is_ok_and(|len| len > max) {
         return Err(too_large());
     }
-    let mode = fstat(&file).map_err(|e| fail(e.into()))?.st_mode & 0o777;
     let mut data = Vec::new();
     file.take(max + 1).read_to_end(&mut data).map_err(fail)?;
     if data.len() as u64 > max {
@@ -74,6 +107,7 @@ pub(super) fn read_within(path: &Path, max: u64) -> errs::Result<Fetched> {
     }
     Ok(Fetched {
         data,
-        mode: Some(Mode::from_bits_truncate(mode)),
+        mode: Some(Mode::from_bits_truncate(stat.st_mode & 0o777)),
+        stamp: Some(Stamp::of(&stat)),
     })
 }

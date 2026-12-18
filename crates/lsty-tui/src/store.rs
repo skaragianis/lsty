@@ -118,7 +118,7 @@ impl Store {
             return Ok((T::default(), None));
         };
         let path = dir.join(name);
-        let fsio::Fetched { data, mode } =
+        let fsio::Fetched { data, mode, .. } =
             fsio::read(&path).map_err(|e| saved_err(&path, &e))?;
         let text = String::from_utf8(data)
             .map_err(|_| at(&path, Invalid::NotUtf8))?;

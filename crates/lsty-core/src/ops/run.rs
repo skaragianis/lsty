@@ -188,7 +188,7 @@ fn open(env: &Env<'_>, done_mode: Mode) -> Result<Tx> {
 /// The file, and its permission bits when it exists; a missing file is an
 /// empty one.
 fn read_file(path: &Path) -> Result<(File, Option<Perm>)> {
-    let fsio::Fetched { data, mode } = fsio::read(path)?;
+    let fsio::Fetched { data, mode, .. } = fsio::read(path)?;
     Ok((File::parse(&data), mode))
 }
 
@@ -252,17 +252,26 @@ impl Sealed {
             .iter()
             .map(|&s| {
                 let (path, mode) = (env.found.path(s), s.pick(todo, done));
-                (fsio::Kept { path, mode }, self.file(s).bytes.as_slice())
+                let kept = fsio::Kept { path, mode };
+                fsio::Planned {
+                    kept,
+                    read: None,
+                    data: self.file(s).bytes.as_slice(),
+                }
             })
             .chain(log.map(|f| {
                 let kept = fsio::Kept {
                     path: &f.path,
                     mode: f.file.mode,
                 };
-                (kept, f.file.data.as_slice())
+                fsio::Planned {
+                    kept,
+                    read: f.file.stamp,
+                    data: f.file.data.as_slice(),
+                }
             }))
             .collect();
-        fsio::write_all(&files, env.hooks)?;
+        fsio::write_all(&env.found.todo, &files, env.hooks)?;
         Ok(order)
     }
 }
