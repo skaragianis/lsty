@@ -110,11 +110,7 @@ impl Press<'_> {
 
     /// The way an undo or a redo goes; none for another key.
     pub(super) const fn way(&self) -> Option<Way> {
-        match self.aim {
-            Some(Action::Undo) => Some(Way::Undo),
-            Some(Action::Redo) => Some(Way::Redo),
-            _ => None,
-        }
+        way_of(self.aim)
     }
 
     /// The line before the key that is `at` after it, followed as its file
@@ -178,28 +174,38 @@ impl Press<'_> {
     }
 }
 
+/// The way the action `aim` goes, an undo or a redo; none for another.
+pub(super) const fn way_of(aim: Option<Action>) -> Option<Way> {
+    match aim {
+        Some(Action::Undo) => Some(Way::Undo),
+        Some(Action::Redo) => Some(Way::Redo),
+        _ => None,
+    }
+}
+
 /// Where each line of the todo file, and of the done file, is after a
 /// write.
 pub(super) type Shift = [Vec<Option<usize>>; 2];
 
 /// Where each line of the files `read` is in `wrote` ([`rows_moved`]), and
-/// the lines the step of the press moved between them: the step on top of
-/// a stack whose todo record is the write from `read` to `wrote`, the one
-/// the press made, or the one an undo or a redo moved, which the stack
-/// keeps facing the way it went.
+/// the lines the step of the press moved between them: the last step of
+/// the stack `top` names ([`super::claims::Steps::at`]), if its todo
+/// record is the write from `read` to `wrote`. The stack keeps a step
+/// facing the way it went.
 pub(super) fn moved(
     hist: &History,
+    top: Option<usize>,
     (read, wrote): (&Files, &Files),
 ) -> (Shift, Vec<Pair>) {
     let is = |a: &[Arc<[u8]>], b: &[u8]| a.iter().map(|l| &**l).eq(lines(b));
-    let tops = hist.undo.last().into_iter().chain(hist.redo.last());
-    let step = (tops
-        .flat_map(|s| s.rec.files.iter().map(move |rec| (s, rec))))
-    .find(|(_, rec)| {
-        rec.source == Source::Todo
-            && is(rec.pre(), &read[0])
-            && is(rec.post(), &wrote[0])
-    });
+    let top = top.and_then(|n| [&hist.undo, &hist.redo][n].last());
+    let step = (top.into_iter())
+        .flat_map(|s| s.rec.files.iter().map(move |rec| (s, rec)))
+        .find(|(_, rec)| {
+            rec.source == Source::Todo
+                && is(rec.pre(), &read[0])
+                && is(rec.post(), &wrote[0])
+        });
     let pairs = step.map_or_else(Vec::new, |(s, _)| s.pairs().to_vec());
     (rows_moved(step.map(|(_, rec)| rec), (read, wrote)), pairs)
 }
