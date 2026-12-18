@@ -8,12 +8,55 @@ use super::{
     start,
     test_util::{Counted, counted, folder, grows_linearly, snapshot},
     tx::Tx,
-    undo_apply_tests::{target, undo_it},
+    undo_apply_tests::{outside, target, undo_it},
 };
 use crate::{
     errs::{Msg, Of, Source},
     todotxt::Line,
 };
+
+/// What is counted when `n` lines of each kind
+/// share one: `P id:p`, `n` tasks waiting for it, `n` todo lines of `id:t`
+/// that wait for it too, and `n` done copies of `id:p`; and `n` ids each on
+/// a todo line and a done one. The list is read as `ls --json` reads it,
+/// with its warnings, then the `t` lines are deleted, another writer adds a
+/// line, and they are put back, their ids checked.
+fn looked_at(n: usize) -> Counted {
+    let todo: Vec<String> = (0..n)
+        .map(|i| format!("W{i} dep:p id:w{i}"))
+        .chain((0..n).map(|i| format!("T{i} dep:p id:t")))
+        .chain((0..n).map(|i| format!("S{i} id:s{i}")))
+        .collect();
+    let todo = format!("P id:p\n{}\n", todo.join("\n"));
+    let done: Vec<String> = (0..n)
+        .map(|i| format!("x 2026-09-01 D{i} id:p"))
+        .chain((0..n).map(|i| format!("x 2026-09-01 S{i} id:s{i}")))
+        .collect();
+    let done = done.join("\n") + "\n";
+    let dir = folder(&todo, Some(&done));
+    counted(|| {
+        let snap = snapshot(&dir, todo.as_bytes(), done.as_bytes());
+        let tasks = snap.tasks().iter();
+        let found =
+            tasks.clone().filter(|t| snap.found_id(t).is_some()).count();
+        let warned = snap.warnings_for(tasks.clone()).count();
+        let blockers = tasks.flat_map(|t| snap.blockers_of(t));
+        let named: Vec<_> = blockers.map(|b| snap.ref_of(b).id).collect();
+        // P, each W and each todo S are found by their ids; each W and T waits
+        // for P; p is in both files and on n done lines, t on n lines, each s
+        // in both files.
+        assert_eq!((found, warned, named.len()), (2 * n + 1, n + 3, 2 * n));
+        assert!(named.iter().all(|id| id.as_deref() == Some("p")));
+        let t: Vec<String> =
+            (n + 2..2 * n + 2).map(|nr| nr.to_string()).collect();
+        let opts = ClaimOpts::default();
+        let mut gone =
+            del(&dir.env(), &target(&t.join(",")), opts).expect("del");
+        outside(&dir, &(dir.todo() + "Z\n"), "");
+        undo_it(&dir.env(), &gone.take_undo().expect("record")).expect("undo");
+        assert_eq!(dir.todo(), todo + "Z\n");
+    })
+}
 
 /// A chain of `n` tasks, each `dep` on the one before, all deleted and put
 /// back by an undo: each link comes back, and each is asked whether it
@@ -98,7 +141,7 @@ fn fan_beside_a_chain(n: usize) -> Counted {
     let counts = counted(|| {
         dep(&dir.env(), &target(&waiting), &target(&pres), None).expect("dep");
     });
-    // The links written grow with both, and each is read and looked up.
+    // The links written grow with both, and each looks up its id.
     Counted {
         looked: 0,
         ..counts
@@ -256,15 +299,42 @@ fn plain(n: usize) -> String {
     "P\n".repeat(n)
 }
 
+/// Every task an id, every tenth repeating the one before, three in five
+/// waiting for the one before, the first claimed; read as `ls --json`
+/// reads a list.
+fn repeating(n: usize) -> Counted {
+    let id = |i: usize| if i % 10 == 9 { i - 1 } else { i };
+    let each = |i: usize| {
+        let dep = (i % 5 < 3 && i > 0).then(|| format!(" dep:r{}", id(i - 1)));
+        let dep = dep.unwrap_or_default();
+        let claim = match i {
+            0 => " started:2026-09-29T0800Z owner:agent2",
+            _ => "",
+        };
+        format!("R{i} id:r{}{dep}{claim}\n", id(i))
+    };
+    let todo: String = (0..n).map(each).collect();
+    let dir = folder(&todo, None);
+    counted(|| {
+        let snap = snapshot(&dir, todo.as_bytes(), b"");
+        let tasks = snap.tasks().iter();
+        let found = tasks.clone().filter(|t| snap.found_id(t).is_some());
+        let warned = snap.warnings_for(tasks).count();
+        assert!(found.count() > 0 && warned > 0);
+    })
+}
+
 /// A name and what a write or read of `n` lines counts.
 type Growth = (&'static str, fn(usize) -> Counted);
 
 /// A name and one count of a write of `n` lines.
 type Flat = (&'static str, fn(usize) -> usize);
 
-/// The writes whose cost each count holds: a loop is looked for in the
-/// class of a link, not in the list.
+/// The writes and reads whose cost each count holds: each lookup of an id
+/// in a built list or a write costs the same however many lines share it,
+/// and a loop is looked for in the class of a link, not in the list.
 const GROWTH_ROWS: &[Growth] = &[
+    ("one id on many lines", looked_at),
     ("a chain deleted and undone", chain_undone),
     ("tasks sharing two ids deleted", |n| {
         shared_ids_deleted(n, &["a", "b"], true)
@@ -279,6 +349,8 @@ const GROWTH_ROWS: &[Growth] = &[
         "tasks holding one of many beside a chain",
         fan_beside_a_chain,
     ),
+    // four times the size: a tenth of the tasks repeat an id
+    ("ids repeated along dependencies", |n| repeating(4 * n)),
 ];
 
 /// The writes that count the same however many lines there are: the tasks
@@ -323,7 +395,7 @@ const FLAT_ROWS: &[Flat] = &[
 /// search of classes enters what the links reach, not the list. Building
 /// the list is not counted.
 #[test]
-fn a_write_costs_each_line_the_same() {
+fn one_id_on_many_lines_costs_each_line_the_same() {
     for &(at, size) in GROWTH_ROWS {
         grows_linearly(at, size);
     }

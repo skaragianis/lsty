@@ -1,7 +1,9 @@
 use super::{
     Actor, AddParams, ClaimOpts, Env, Outcome, add, append, del, dep, id,
     parse_refs, prepend, reopen, replace, tag,
-    test_util::{Sequence, folder, parts, said},
+    test_util::{
+        Counted, Sequence, counted, folder, grows_linearly, parts, said,
+    },
     undep,
 };
 use crate::{
@@ -1773,18 +1775,24 @@ const SOUGHT_ROWS: &[Sought] = &[
     ),
 ];
 
-/// How many messages the write of `row` over `n` rows indexes or looks at
-/// to find one again by its row, having checked what it says last.
-fn sought((first, row, write, says): Sought, n: usize) -> usize {
+/// What the write of `row` over `n` rows indexes or looks at to find a
+/// message again by its row, having checked what it says last.
+fn sought((first, row, write, says): Sought, n: usize) -> Counted {
     let each = |i: usize| row.replace('#', &i.to_string()) + "\n";
     let rows: Vec<String> = (0..n).map(each).collect();
     let dir = folder(format!("{first}{}", rows.concat()), None);
-    super::claim::SOUGHT.set(0);
-    let out = write(&dir.env(), n).expect("write");
+    let mut out = None;
+    let counts = counted(|| out = Some(write(&dir.env(), n).expect("write")));
+    // Only the messages: an `id` over rows reads ids per row as well.
+    let counts = Counted {
+        sought: counts.sought,
+        ..Counted::default()
+    };
+    let out = out.expect("written");
     let last = out.messages().last().cloned().unwrap_or_default();
     let last = String::from_utf8_lossy(&last).into_owned();
     assert!(last.starts_with(&says(n)), "over {n}: {last}");
-    super::claim::SOUGHT.get()
+    counts
 }
 
 /// A write finds each message it says again by the row of its task, at a
@@ -1793,9 +1801,7 @@ fn sought((first, row, write, says): Sought, n: usize) -> usize {
 #[test]
 fn a_message_is_found_again_by_its_row() {
     for &row in SOUGHT_ROWS {
-        let (small, large) = (sought(row, 25), sought(row, 100));
-        let (_, kind, ..) = row;
-        assert!(large < 5 * small, "{kind}: {small} sought, then {large}");
+        grows_linearly(row.1, |n| sought(row, n));
     }
 }
 

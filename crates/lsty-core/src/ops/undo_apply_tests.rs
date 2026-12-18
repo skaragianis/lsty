@@ -4,12 +4,11 @@ use super::{
     AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord,
     Outcome, PriPair, Target, UndoRecord, add, archive, del, dep, down,
     finish, parse_refs, pri, redo, replace, restore,
-    test_util::{Dir, Order, folder, lines, shared, snapshot},
+    test_util::{Dir, Order, folder, lines, shared},
     undep, undo, up,
 };
 use crate::{
     errs::{Code, Error, Lsty, Nr, Result, Source, Way},
-    list::LOOKED,
     todotxt::Priority,
 };
 
@@ -59,7 +58,7 @@ const ARCHIVE_CASES: &[Case] = &[
     },
 ];
 
-fn outside(dir: &Dir, todo: &str, done: &str) {
+pub(super) fn outside(dir: &Dir, todo: &str, done: &str) {
     if !todo.is_empty() {
         fs::write(&dir.found.todo, todo).expect("write todo");
     }
@@ -625,55 +624,6 @@ fn would_share(e: &Error, lists: [&Files; 4]) -> Option<bool> {
     let now = held(files, id);
     let would = now + holding(back, id) - holding(added, id).min(now);
     Some(held(then, id) <= 1 && would >= 2)
-}
-
-/// How many lines are looked at for an id when `n` lines of each kind
-/// share one: `P id:p`, `n` tasks waiting for it, `n` todo lines of `id:t`
-/// that wait for it too, and `n` done copies of `id:p`; and `n` ids each on
-/// a todo line and a done one. The list is read as `ls --json` reads it,
-/// with its warnings, then the `t` lines are deleted, another writer adds a
-/// line, and they are put back, their ids checked.
-fn looked_at(n: usize) -> usize {
-    let todo: Vec<String> = (0..n)
-        .map(|i| format!("W{i} dep:p id:w{i}"))
-        .chain((0..n).map(|i| format!("T{i} dep:p id:t")))
-        .chain((0..n).map(|i| format!("S{i} id:s{i}")))
-        .collect();
-    let todo = format!("P id:p\n{}\n", todo.join("\n"));
-    let done: Vec<String> = (0..n)
-        .map(|i| format!("x 2026-09-01 D{i} id:p"))
-        .chain((0..n).map(|i| format!("x 2026-09-01 S{i} id:s{i}")))
-        .collect();
-    let done = done.join("\n") + "\n";
-    let dir = folder(&todo, Some(&done));
-    LOOKED.set(0);
-    let snap = snapshot(&dir, todo.as_bytes(), done.as_bytes());
-    let tasks = snap.tasks().iter();
-    let found = tasks.clone().filter(|t| snap.found_id(t).is_some()).count();
-    let warned = snap.warnings_for(tasks.clone()).count();
-    let blockers = tasks.flat_map(|t| snap.blockers_of(t));
-    let named: Vec<_> = blockers.map(|b| snap.ref_of(b).id).collect();
-    // P, each W and each todo S are found by their ids; each W and T waits
-    // for P; p is in both files and on n done lines, t on n lines, each s
-    // in both files.
-    assert_eq!((found, warned, named.len()), (2 * n + 1, n + 3, 2 * n));
-    assert!(named.iter().all(|id| id.as_deref() == Some("p")));
-    let t: Vec<String> = (n + 2..2 * n + 2).map(|nr| nr.to_string()).collect();
-    let opts = ClaimOpts::default();
-    let mut gone = del(&dir.env(), &target(&t.join(",")), opts).expect("del");
-    outside(&dir, &(dir.todo() + "Z\n"), "");
-    undo_it(&dir.env(), &gone.take_undo().expect("record")).expect("undo");
-    assert_eq!(dir.todo(), todo + "Z\n");
-    LOOKED.get()
-}
-
-/// Each lookup of an id in a built list or a write costs the same however
-/// many lines share it: four times the lines are looked at about four
-/// times as often, not sixteen. Building the list is not counted.
-#[test]
-fn one_id_on_many_lines_costs_each_line_the_same() {
-    let (small, large) = (looked_at(100), looked_at(400));
-    assert!(large < 5 * small, "{small} lines looked at, then {large}");
 }
 
 /// Lines of a list in which every third task is done, and some are
