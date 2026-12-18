@@ -487,6 +487,12 @@ const COUNTED: &[Counted] = &[
         "/W<CR>a dep:Cat<Tab><CR>",
         "1 W dep:t001; line 1 is now id:t001 (was id:old/key)",
     ),
+    ("Buy\nCall id:c1\n", "OX id:c1<CR>", "id:c1 is taken by 3"),
+    (
+        "Cat id:old/key\nW\n",
+        "ja dep:Cat<Tab><CR>",
+        "2 W dep:t001; 1 is now id:t001 (was id:old/key)",
+    ),
     // the id a pick from the popup gives such a line; an undo and a redo
     // of it show the line again
     (

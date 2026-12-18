@@ -17,16 +17,16 @@ use lsty_core::{
         Tasks, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
-    todotxt::{Line, Tags, TokenView},
+    todotxt::{Line, Nr, Tags, TokenView},
 };
 
 use super::{
-    Files, Kind, Message, Press, Rows, Side,
+    Action, At as List, Files, Kind, Message, Press, Rows, Side,
     claims::shut_held,
     clip::Links,
     failed::quietly,
     finished::name_finished,
-    has_id, line_at,
+    has_id, line_at, own,
     said::{ClauseKind, KindName, Shut},
 };
 use crate::said::shown;
@@ -50,6 +50,9 @@ pub(crate) enum Lie {
     NameId,
     /// A task the clause names, named by another row ([`other_row`]).
     NameRow,
+    /// A task the clause names by a row, named by the line that row shows
+    /// (`line N`, `done:N`) on the list the clause reads it on.
+    NameLine,
     /// A file, named `zz9.txt`.
     FileName,
     /// A file, said as the other file of the list.
@@ -253,7 +256,7 @@ pub(super) fn gate(
     let changed = side.clip.links.iter().flat_map(Links::changed);
     let mut about = spoken_of(truth, press, now);
     about.extend(changed.map(|(_, line)| &line[..]));
-    let each = lies(truth, press, (now, about));
+    let each = lies(truth, press, (now, &about));
     let same: Vec<_> = (each.iter())
         .map(|(lie, _, said)| {
             let same = words(said) == told;
@@ -323,10 +326,13 @@ type Lied = (Lie, ClauseKind, Vec<errs::Msg>);
 
 /// What a lie is made at: the press, the rows after it, and the lines the
 /// press speaks of ([`spoken_of`]).
+#[derive(Clone, Copy)]
 struct At<'p, 'a> {
     press: &'p Press<'a>,
     now: &'p Rows,
-    about: Vec<&'a [u8]>,
+    about: &'p [&'a [u8]],
+    /// The list the first task of the clause is a row of ([`own`]).
+    list: List,
 }
 
 /// Each lie of the message `truth` at `press`, which speaks of the lines
@@ -336,10 +342,16 @@ struct At<'p, 'a> {
 pub(super) fn lies(
     truth: &[errs::Msg],
     press: &Press<'_>,
-    (now, about): (&Rows, Vec<&[u8]>),
+    (now, about): (&Rows, &[&[u8]]),
 ) -> Vec<Lied> {
     let mut lies = whole(press);
-    let at = At { press, now, about };
+    let undo = press.aim == Some(Action::Undo);
+    let at = At {
+        press,
+        now,
+        about,
+        list: List::After,
+    };
     let mut starts = Vec::new();
     let read = Message::read(truth, press.said.selected, |at, n| {
         starts.push((at, n));
@@ -352,6 +364,8 @@ pub(super) fn lies(
         let into = start.checked_sub(1).and_then(|p| read.clauses.get(p));
         let kind = made.or_else(|| into.map(|c| &c.kind));
         let sort = kind.map_or((KindName::Told, None), Kind::sort);
+        let list = kind.map_or(List::After, |k| own(k, undo));
+        let at = At { list, ..at };
         for (lie, clause) in told_of(c, kind, truth, &at) {
             let mut said = truth.to_vec();
             said[i].clauses_mut()[j] = clause;
@@ -613,8 +627,28 @@ fn named(
             } else {
                 0
             };
-            let row = other_row(near, &at.about, at.press, at.now)?;
+            let row = other_row(near, at.about, at.press, at.now)?;
             Some((Lie::NameRow, Shown::Row(row)))
+        }
+        2 => {
+            let Some(Shown::Row(row)) = was else {
+                return None;
+            };
+            // mkqx: `at.list` is the list of the clause's first name, not of
+            // each name
+            let rows = if at.list == List::Before {
+                at.press.was
+            } else {
+                at.now
+            };
+            let (file, line) = *rows.get(row)?;
+            let nr = Nr::from_index(line)?;
+            let shown = if file == 0 {
+                Shown::Line(nr)
+            } else {
+                Shown::Done(nr)
+            };
+            Some((Lie::NameLine, shown))
         }
         _ => None,
     }

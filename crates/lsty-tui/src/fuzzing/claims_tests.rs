@@ -20,7 +20,7 @@ use crate::{
         At, Link, Said, Same, Side, Tagged, archived_as, asked,
         clip::{self, Clip, clip_after, unrelinked, unrestored},
         finished::{finished, name_finished},
-        follows, line_named, named_places,
+        follows, line_named,
         said::{
             Blocked, Count as Counted, Then, tag,
             typed::{
@@ -43,6 +43,8 @@ mod archived;
 mod counts;
 #[path = "gone_tests.rs"]
 mod gone;
+#[path = "places_tests.rs"]
+mod places;
 #[path = "refused_tests.rs"]
 mod refused;
 #[path = "retold_tests.rs"]
@@ -513,7 +515,8 @@ fn done_is_read_off_the_file() {
 #[test]
 fn a_press_says_only_what_it_did() {
     retold::undos_count_what_their_key_did();
-    places_say_what_their_clause_does();
+    places::places_say_what_their_clause_does();
+    places::lines_are_named_on_the_list_their_clause_reads();
     lost_rows_are_read_against_the_list();
     finished_moves_leave_one_copy_of_each_id();
     a_prompt_a_move_and_a_yank_count_what_they_did();
@@ -571,54 +574,6 @@ type Finish = (
     bool,
 );
 
-/// A clause names its own row, and says whether it changed it, found it
-/// already so, or left it (`changed since`), besides the rows it moves to.
-fn places_say_what_their_clause_does() {
-    let rows = [
-        (
-            of(1, O::Pass(Pass::AlreadyDone, None)),
-            [(1, Said::Already, At::After)].to_vec(),
-        ),
-        (
-            fixed(2, Fixed::ChangedSince),
-            [(2, Said::Left, At::After)].to_vec(),
-        ),
-        (
-            of(2, O::HasNo(b"owner:agent2".to_vec())),
-            [(2, Said::Already, At::After)].to_vec(),
-        ),
-        (of(2, O::NotDates(vec![b"due:soon".to_vec()])), Vec::new()),
-        (of(2, O::NotValid(vec![b"rec:x".to_vec()])), Vec::new()),
-        (
-            fixed(2, Fixed::IsArchived),
-            [(2, Said::Already, At::After)].to_vec(),
-        ),
-        (
-            of(2, O::Line(b"A already B".to_vec())),
-            [(2, Said::Changed, At::After)].to_vec(),
-        ),
-        (
-            C::Moved {
-                first: row(3),
-                second: Some(row(1)),
-                back: false,
-            },
-            [
-                (1, Said::Changed, At::Placed),
-                (3, Said::Changed, At::Before),
-            ]
-            .to_vec(),
-        ),
-    ];
-    for (said, want) in rows {
-        let body = read([said]);
-        let places = named_places(&body, false).into_iter();
-        let places = places.map(|(n, c, at)| (n, c.kind.said(), at));
-        assert!(places.eq(want), "{body:?}");
-    }
-    places_hold_of_their_rows();
-}
-
 /// Each clause says what it does to the check of a press on the lines `seen`
 /// of a file that is `A\nB` now and was `before`: a row the key did not act
 /// on is refused when its clause says the key left the task as it was, and a
@@ -675,9 +630,12 @@ fn places_hold_of_their_rows() {
         side.clip.behind(&before);
         let mut press = press(&was, seen);
         let moved = rows_kept((&before[0], &side.files()[0]));
+        let named = said == by_line();
         (press.said, press.listed, press.moved[0]) =
             (read(said.clone()), &before, &moved);
         let (now, after) = (shown(&side.model), side.files());
+        // no row of the list now shows the line the clause names
+        let now = if named { Rows::new() } else { now };
         let named = || side.named(&press, &now, [&before, &after]);
         let held = catch_unwind(AssertUnwindSafe(named)).is_ok();
         assert_eq!(held, holds, "{said:?} on {seen:?}");

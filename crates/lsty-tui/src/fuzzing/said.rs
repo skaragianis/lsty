@@ -277,6 +277,16 @@ pub(super) enum Left {
 }
 
 impl Twins {
+    /// The tasks the hint names: the other lines of the id, then the twin
+    /// the `:id` step names.
+    pub(super) fn names(&self) -> Vec<&Name> {
+        let (Left::Named(names) | Left::Unshown(names, ..)) = &self.left
+        else {
+            return self.step.iter().collect();
+        };
+        names.iter().chain(&self.step).collect()
+    }
+
     /// A twin on `lines` lines, the others left in the file `file`.
     fn left_in(lines: usize, file: Source) -> Self {
         Self {
