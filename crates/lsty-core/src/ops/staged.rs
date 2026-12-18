@@ -235,11 +235,13 @@ impl Row {
     }
 
     /// The kind of change, or `None` when the line is as it was read.
-    /// `nr` is its line number now.
-    pub(super) fn kind(&self, nr: Option<Nr>) -> Option<ChangeKind> {
-        if self.added && self.removed {
-            return None;
-        }
+    /// `nr` is its line number now; `over` tells whether the step wrote it
+    /// over (see [`StagedFile::write_over`]), asked of a row as read only.
+    pub(super) fn kind(
+        &self,
+        nr: Option<Nr>,
+        over: impl FnOnce() -> bool,
+    ) -> Option<ChangeKind> {
         if self.added {
             return Some(ChangeKind::Added);
         }
@@ -249,7 +251,7 @@ impl Row {
         if self.blanked && self.raw.is_empty() {
             return Some(ChangeKind::Blanked);
         }
-        if self.raw != self.orig {
+        if !self.as_read() || over() {
             return Some(ChangeKind::Changed);
         }
         (self.moved && nr != self.nr).then_some(ChangeKind::Moved)
@@ -457,6 +459,14 @@ impl StagedFile {
     /// be written.
     pub(super) fn order(&self) -> &[usize] {
         &self.order
+    }
+
+    /// Notes that the step wrote row `index`. A row that holds the bytes
+    /// it was read with is recorded too, so that it must stand for an
+    /// undo or redo; a row given other bytes is changed already.
+    pub(super) fn write_over(&mut self, index: usize) {
+        // only a moved row is looked up among the rows written over
+        self.all[index].moved = true;
     }
 
     /// Row `index`, to change: the write is counted.

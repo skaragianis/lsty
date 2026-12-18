@@ -155,6 +155,7 @@ impl Tx {
                 finished.push((line, key));
             }
         }
+        self.write_over(finished.iter().map(|&(line, _)| line));
         Ok(Moved {
             count: done.len(),
             finished,

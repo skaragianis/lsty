@@ -79,6 +79,12 @@ pub(super) struct Tx {
     pub(super) own: Option<Vec<LineRef>>,
     /// Lines changed as a side effect.
     pub(super) side: Vec<LineRef>,
+    /// Lines a move or an undo wrote with the bytes they were read with:
+    /// see [`StagedFile::write_over`].
+    pub(super) over: Vec<LineRef>,
+    /// Whether the step keeps an undo record, the only reader of `over`:
+    /// a step notes no line without it.
+    pub(super) records: bool,
     /// Lines the operation created as a by-product.
     pub(super) spawned: Vec<LineRef>,
     pub(super) messages: Vec<Msg>,
@@ -182,6 +188,8 @@ impl Tx {
             primary: Vec::new(),
             own: None,
             side: Vec::new(),
+            over: Vec::new(),
+            records: false,
             spawned: Vec::new(),
             messages: Vec::new(),
             notes: Vec::new(),
@@ -522,6 +530,24 @@ impl Tx {
             }
         }
         Ok(())
+    }
+
+    /// Notes that the step wrote `lines`; see [`StagedFile::write_over`].
+    pub(super) fn write_over(
+        &mut self,
+        lines: impl IntoIterator<Item = LineRef>,
+    ) {
+        if !self.records {
+            return;
+        }
+        for line in lines {
+            // a line given other bytes is changed already
+            let file = self.file_mut(line.source);
+            if file.rows()[line.index].as_read() {
+                file.write_over(line.index);
+                self.over.push(line);
+            }
+        }
     }
 
     /// Stages `raw` as the new text of a task. The same text as now

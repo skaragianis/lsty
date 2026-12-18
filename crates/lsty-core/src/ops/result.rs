@@ -242,7 +242,7 @@ impl Sealed {
         tx.place_names(&mut messages, &after);
         tx.place_names(&mut notes, &after);
         // A write that only took blank lines away has nothing to undo.
-        let undo = (env.record_undo && !no_op)
+        let undo = (tx.records && !no_op)
             .then(|| tx.undo(action, written, (&todo, &done), &after))
             .filter(|rec| rec.files.iter().any(|f| !f.changes.is_empty()));
         Outcome {
@@ -262,6 +262,14 @@ impl Sealed {
             after,
         }
     }
+}
+
+/// The rows of `refs` in file `s`, in order.
+fn rows_in(refs: &[LineRef], s: Source) -> Vec<usize> {
+    let rows = refs.iter().filter(|r| r.source == s);
+    let mut rows: Vec<usize> = rows.map(|r| r.index).collect();
+    rows.sort_unstable();
+    rows
 }
 
 impl Tx {
@@ -380,19 +388,24 @@ impl Tx {
         after: &Snapshot,
     ) -> UndoRecord {
         let own = self.own_lines();
-        let mut files: Vec<_> = written
-            .iter()
-            .map(|&s| {
-                let rows = own.iter().filter(|r| r.source == s);
-                self.file(s).record(
-                    [&self.snap, after],
-                    s.pick(&todo.bytes, &done.bytes),
-                    &rows.map(|r| r.index).collect(),
-                )
-            })
-            .collect();
+        // a file written over is recorded though its bytes stay, so that
+        // the line written over must stand for an undo or redo
+        let over = [Source::Todo, Source::Done].into_iter().filter(|s| {
+            !written.contains(s) && self.over.iter().any(|r| r.source == *s)
+        });
+        let sources = written.iter().copied().chain(over);
+        // a loop, not a collect: the fold of a chain would make the record
+        // twice over
+        let mut files = Vec::with_capacity(sources.clone().count());
+        for s in sources {
+            let (own, over) = (rows_in(&own, s), rows_in(&self.over, s));
+            let data = s.pick(&todo.bytes, &done.bytes);
+            let file = self.file(s);
+            files.push(file.record([&self.snap, after], data, [&own, &over]));
+        }
         // the lines of a file both records hold are in its own
-        for f in files.iter_mut().filter(|_| written.len() == 2) {
+        let both = files.len() == 2;
+        for f in files.iter_mut().filter(|_| both) {
             f.elsewhere = Vec::new();
         }
         // An operation that made no change itself (it is all side
