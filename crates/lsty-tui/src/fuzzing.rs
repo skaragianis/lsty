@@ -401,13 +401,13 @@ impl Side {
     /// Lets the list read, as `read` does, and checks that no row is sticky
     /// after it but one that was, its task still out of the filter: a
     /// reading that is not the list's own write holds no row of its own.
-    /// `kept` is where each line of the todo file went, for the task of an
+    /// `kept` is where each line of either file went, for the task of an
     /// edited or twinned line; without it no line moves. A panel step still
     /// owed is the person's own and is settled first, as every reading
     /// settles it.
     fn reading(
         &mut self,
-        kept: Option<&[Vec<usize>]>,
+        kept: Option<&behind::Helds>,
         read: impl FnOnce(&mut Model),
         trail: &[String],
     ) {
