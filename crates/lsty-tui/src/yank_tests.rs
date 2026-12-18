@@ -244,6 +244,7 @@ const OUTSIDE_EDITS: &[OutsideEdit] = &[
     (&[("\n\t\nC\n", None)], "\n\t\nC\nA id:a\n", GONE),
     (&[("\n\n\nC\n", None)], "\n\n\nC\nA id:a\n", GONE),
     (&[("\nC\n\n", None)], "\nC\n\nA id:a\n", GONE),
+    (&[("C\n\n\n", None)], "C\n\n\nA id:a\n", GONE),
     (&[("\nC\n", Some(""))], "\nC\nA id:a\n", GONE),
     (&[("\n# note\nC\n", None)], "\n# note\nC\nA id:a\n", CHANGED),
     (&[("\nZ\nC\n", None)], "\nZ\nC\nA id:a\n", CHANGED),
