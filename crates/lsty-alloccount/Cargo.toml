@@ -1,0 +1,53 @@
+[package]
+name = "lsty-alloccount"
+description = "A counting allocator for the cost gate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+license.workspace = true
+repository.workspace = true
+
+# The workspace lints, less the forbid on `unsafe_code`: a global allocator
+# cannot be written without it. Keep this list equal to the workspace's.
+[lints.rust]
+unsafe_code = "allow"
+missing_docs = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+let_underscore_drop = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+
+# Deny panics, debug output and unexplained lint suppressions
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+
+# Limit complexity and structural bloat (thresholds in clippy.toml)
+cognitive_complexity = "deny"
+excessive_nesting = "deny"
+
+# Further lints from the nursery and restriction groups
+clone_on_ref_ptr = "warn"
+let_underscore_must_use = "warn"
+let_underscore_untyped = "warn"
+mod_module_files = "warn"
+or_fun_call = "warn"
+redundant_clone = "warn"
+significant_drop_tightening = "warn"
+use_self = "warn"
+wildcard_enum_match_arm = "warn"
