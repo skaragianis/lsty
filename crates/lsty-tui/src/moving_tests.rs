@@ -830,9 +830,13 @@ fn an_outside_change_keeps_the_task_sticky_with_its_new_text() {
             fs::write(dir.path().join(name), text)
                 .unwrap_or_else(|e| panic!("{e}"));
         }
+        crate::track::WALKED.set(0);
         reload(&mut model);
         assert_eq!(rows_of(&model).join("|"), rows, "{outside:?}");
         assert_eq!(model.cursor, cursor, "{outside:?}");
+        // the reading walks each line of the list before it, once
+        let lines = list.lines().count();
+        assert_eq!(crate::track::WALKED.get(), lines, "{outside:?}");
     }
 }
 
