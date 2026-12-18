@@ -49,7 +49,7 @@ fn rewrite(side: &mut Side, op: u8, arg: usize) -> Rewrite {
         edit(lines, op, at, (arg, matches));
         Rewrite {
             moved: went([&before, lines], op, at),
-            held: held(&before, lines, op),
+            held: [Some(held(&before, lines, op)), None],
             tasks: tasks([&before, lines], op, at),
             before,
             after: lines.clone(),
@@ -57,19 +57,23 @@ fn rewrite(side: &mut Side, op: u8, arg: usize) -> Rewrite {
     })
 }
 
-/// The `DONE_SHIFT` edit of [`rewrite`] at the done line `arg` picks.
+/// The `DONE_SHIFT` edit of [`rewrite`] at the done line `arg` picks: a
+/// row held on the done file goes as [`held`] has it, the todo file stays.
 fn in_done(side: &mut Side, arg: usize) -> Rewrite {
-    outside(side, "done.txt", |lines| {
+    let done = outside(side, "done.txt", |lines| {
         let at = arg % lines.len().max(1);
+        let before = lines.clone();
         if at < lines.len() && !Reid::Shift.make(lines, arg) {
             edit(lines, 4, at, (arg, false));
         }
+        // a shift moves an id as edit 6; a twin at the end moves no line
+        held(&before, lines, 6)
     });
     let lines = side.lines("todo.txt");
     let same: Wents = (0..lines.len()).map(|i| vec![i]).collect();
     Rewrite {
-        moved: same.clone(),
-        held: same,
+        moved: same,
+        held: [None, Some(done)],
         tasks: (0..lines.len()).map(Task::At).collect(),
         before: lines.clone(),
         after: lines,
@@ -344,7 +348,7 @@ enum Task {
 /// of the todo file before the edit and after it.
 struct Rewrite {
     moved: Wents,
-    held: Wents,
+    held: Helds,
     tasks: Vec<Task>,
     before: Vec<String>,
     after: Vec<String>,
@@ -353,11 +357,19 @@ struct Rewrite {
 /// For each line of a file, the lines it may now be.
 pub(super) type Wents = Vec<Vec<usize>>;
 
+/// For the todo file and the done file, where each line goes, or none when
+/// every line stays.
+pub(super) type Helds = [Option<Wents>; 2];
+
 /// The places a sticky row at `at` may be at after a reading, given where
-/// each line of the todo file went.
-pub(super) fn followed(at: Place, kept: Option<&[Vec<usize>]>) -> Vec<Place> {
-    match kept {
-        Some(map) if at.source == Source::Todo => map
+/// each line of its file went.
+pub(super) fn followed(at: Place, kept: Option<&Helds>) -> Vec<Place> {
+    let file = match at.source {
+        Source::Todo => 0,
+        Source::Done => 1,
+    };
+    match kept.and_then(|held| held[file].as_ref()) {
+        Some(map) => map
             .get(at.nr.index())
             .into_iter()
             .flatten()
@@ -408,7 +420,7 @@ fn behind(
     // A key that read the file left every line where the list now has it;
     // one that did not leaves the reading to move the sticky rows.
     let unread = !side.read();
-    side.reading(unread.then_some(&held[..]), |m| drop(reload(m)), trail);
+    side.reading(unread.then_some(&held), |m| drop(reload(m)), trail);
     // A prompt key the footer lit over tasks of the todo file opens,
     // whatever the edit did to them.
     let todo = covered.iter().all(|p| p.source == Source::Todo);
