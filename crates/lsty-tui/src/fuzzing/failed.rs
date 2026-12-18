@@ -1,6 +1,10 @@
 //! What a failed check says after its message: the list it left.
 
-use std::panic::{catch_unwind, resume_unwind, set_hook, take_hook};
+use std::{
+    cell::Cell,
+    panic::{catch_unwind, resume_unwind, set_hook, take_hook},
+    sync::Once,
+};
 
 use super::{Files, Side, files_read, line, line_at};
 
@@ -12,16 +16,42 @@ pub(super) fn said(data: &[u8]) {
     let Err(panic) = super::hints_run(data, false) else {
         return;
     };
-    let hook = take_hook();
-    set_hook(Box::new(|_| {}));
-    let again = catch_unwind(|| super::hints_run(data, true));
-    set_hook(hook);
+    let again = quietly(|| catch_unwind(|| super::hints_run(data, true)));
     match again {
         Ok(Ok(())) => eprintln!("the replay held"),
         Err(_) => eprintln!("the dump failed"),
         Ok(Err(_)) => {}
     }
     resume_unwind(panic);
+}
+
+thread_local! {
+    /// Whether this thread's panics are said: the checks that catch one
+    /// ([`quietly`]) leave it unsaid.
+    static QUIET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `f` with the panics of this thread unsaid. The hook is the process's,
+/// so it is set once, and says what it replaced for the threads that are not
+/// quiet.
+pub(super) fn quietly<R>(f: impl FnOnce() -> R) -> R {
+    static HOOK: Once = Once::new();
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            QUIET.set(self.0);
+        }
+    }
+    HOOK.call_once(|| {
+        let said = take_hook();
+        set_hook(Box::new(move |info| {
+            if !QUIET.get() {
+                said(info);
+            }
+        }));
+    });
+    let _restore = Restore(QUIET.replace(true));
+    f()
 }
 
 impl Side {

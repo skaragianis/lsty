@@ -6,7 +6,7 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
-    panic::{AssertUnwindSafe, catch_unwind, set_hook, take_hook},
+    panic::{AssertUnwindSafe, catch_unwind},
 };
 
 use jiff::civil::Date;
@@ -21,6 +21,7 @@ use lsty_core::{
 };
 
 use super::{
+    failed::quietly,
     Files, Kind, Message, Press, Rows, Side,
     claims::shut_held,
     clip::Links,
@@ -260,19 +261,18 @@ pub(super) fn gate(
             same
         })
         .collect();
-    let hook = take_hook();
-    set_hook(Box::new(|_| {}));
-    let judged: Vec<_> = (each.into_iter().zip(same))
-        .filter_map(|((lie, kind, said), same)| {
-            let column = if same {
-                DROPPED
-            } else {
-                judge(side, press, &said, (now, files))
-            };
-            (lie != Lie::NotInWords).then_some((lie, kind, column))
-        })
-        .collect();
-    set_hook(hook);
+    let judged: Vec<_> = quietly(|| {
+        (each.into_iter().zip(same))
+            .filter_map(|((lie, kind, said), same)| {
+                let column = if same {
+                    DROPPED
+                } else {
+                    judge(side, press, &said, (now, files))
+                };
+                (lie != Lie::NotInWords).then_some((lie, kind, column))
+            })
+            .collect()
+    });
     let class = press.class();
     GATE.with_borrow_mut(|gate| {
         let Some(gate) = gate else { return };
