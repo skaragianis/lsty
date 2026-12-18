@@ -377,10 +377,7 @@ impl Runs<'_, '_> {
     /// edit changed lines of it on both sides.
     fn found(&self, i: usize, j: usize) -> bool {
         let (source, r) = (self.source, self.readings);
-        let moved = || {
-            r.moved
-                .get_or_init(|| lineid::moved(r.changed.take(), blank))
-        };
+        let moved = || r.moved.get_or_init(|| lineid::moved(r.changed.take()));
         id_at(r.old, source, i).is_some_and(|x| r.new.id_in_use(x))
             || id_at(r.new, source, j).is_some_and(|y| r.old.id_in_use(y))
             || moved().contains(r.old.file(source).lines[i].raw())
@@ -418,7 +415,7 @@ fn same_id(
         .collect()
 }
 
-fn blank(line: &[u8]) -> bool {
+pub(crate) fn blank(line: &[u8]) -> bool {
     line.trim_ascii().is_empty()
 }
 

@@ -136,15 +136,13 @@ pub fn read_both<A: AsRef<[u8]>>(
     })
 }
 
-/// The texts that the edit changed lines of on both sides, none `blank`:
+/// The texts that the edit changed lines of on both sides, none blank:
 /// texts an old line held that [`kept`] does not keep, and a new line
 /// held that no old line lands on, over both files. Within a file that is
 /// its twins; across the two, what went from one file and came to the
 /// other. The went sets are filtered in place, so no text is hashed anew.
-pub fn moved(
-    files: [Option<Changed<'_>>; 2],
-    blank: impl Fn(&[u8]) -> bool,
-) -> HashSet<&[u8]> {
+pub fn moved(files: [Option<Changed<'_>>; 2]) -> HashSet<&[u8]> {
+    let blank = Line::is_blank_text;
     match files {
         [Some(todo), Some(done)] => {
             let mut moved = todo.went;

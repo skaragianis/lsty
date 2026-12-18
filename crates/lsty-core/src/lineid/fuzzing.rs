@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use super::{Kept, diff::common_pairs, follow, kept, moved, read_both, remap};
+use crate::todotxt::Line;
 
 /// The length of a longest common subsequence, by the table.
 pub fn lcs(a: &[&[u8]], b: &[&[u8]]) -> usize {
@@ -89,7 +90,7 @@ pub fn remap_property(old: &[&[u8]], new: &[&[u8]], pick: usize) {
     }
     assert_eq!(follow(old, new, pick), mapping.get(pick).copied().flatten());
 
-    let blank = |l: &[u8]| l.trim_ascii().is_empty();
+    let blank = Line::is_blank_text;
     let read = read_both([Some((old, new)), Some((new, old))]);
     let [Some(todo), Some(done)] = read else {
         panic!("a file given was not read");
@@ -105,7 +106,7 @@ pub fn remap_property(old: &[&[u8]], new: &[&[u8]], pick: usize) {
         .copied()
         .collect();
     let changed = [Some(todo.changed), Some(done.changed)];
-    assert_eq!(moved(changed, blank), both, "{old:?} {new:?}: both files");
+    assert_eq!(moved(changed), both, "{old:?} {new:?}: both files");
     let [Some(one), None] = read_both([Some((old, new)), None]) else {
         panic!("one file given, and not one read");
     };
@@ -115,7 +116,7 @@ pub fn remap_property(old: &[&[u8]], new: &[&[u8]], pick: usize) {
         .filter(|l| !blank(l))
         .copied()
         .collect();
-    assert_eq!(moved([Some(one.changed), None], blank), alone, "one file");
+    assert_eq!(moved([Some(one.changed), None]), alone, "one file");
 }
 
 /// The texts of the lines of `old` that `kept` does not keep, and of the
