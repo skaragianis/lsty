@@ -71,7 +71,7 @@ type Pairing = (
     Went,
 );
 
-const PAIRING: [Pairing; 49] = [
+const PAIRING: [Pairing; 50] = [
     // An unchanged line, beside lines that came, changed or went.
     ("A\nB\nC\n", "", "A\nB\nC\n", "", 2, Went::To(1)),
     ("A\nB\nC\n", "", "X\nA\nB\nC\n", "", 2, Went::To(2)),
@@ -271,6 +271,9 @@ const PAIRING: [Pairing; 49] = [
     ("A id:a\nB\n", "", "N\nB\n", "x A id:a\n", 1, Went::Near(0)),
     // A line of the other file that did not change finds no text.
     ("x A\nC\n", "x A\nx D\n", "N\nC\n", "x A\n", 1, Went::To(0)),
+    // A line of only a form feed is a task to the core, as to the diff, so
+    // it went to the done file and B is no pair of B2.
+    ("B\n\x0c\n", "", "B2\nN\n", "\x0c\n", 1, Went::Near(0)),
     // A task moved in from the done file does not take the place of a line
     // that had no id: its id was another task's.
     (
