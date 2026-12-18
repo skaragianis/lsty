@@ -223,10 +223,16 @@ const BARE: u8 = 0xE8;
 /// refuses. No seed holds it, so the seeds keep their keys.
 const GO: u8 = 0xB8;
 
-/// The step byte that adds a task that is only `dep:b`, which a `dd` of its
-/// prerequisite would leave empty. No seed holds it, so the seeds keep
-/// their keys.
+/// The step byte that retypes the cursor's task as `Z dep:b`, the text a
+/// person gives to make a task depend on `b`. Seeds hold it, each as the
+/// field save it was written for.
 const DEP_ONLY: u8 = 0xB9;
+
+/// The step byte with which another program adds a task that is only
+/// `dep:b` (a person cannot type one), which a `dd` of its prerequisite
+/// would leave with tags alone. No seed holds it, so the seeds keep
+/// their keys.
+const TAGS_BEHIND: u8 = 0x92;
 
 /// The step byte that puts text of another program on the clipboard: the
 /// next byte picks it from `FOREIGN`. No seed held it, so the seeds keep
@@ -1459,7 +1465,8 @@ fn but_deps(line: &[u8]) -> Vec<&[u8]> {
 /// instead; `CLIP` another program's text on the clipboard, the next byte
 /// picking it; `DUE` and
 /// `UNOWN` press `gD`, and `gT` for `owner:agent2`; `BARE` writes `x`
-/// behind, and `DEP_ONLY` `dep:b`; `GO` presses `go`.
+/// behind, `TAGS_BEHIND` `dep:b`, and `DEP_ONLY` retypes the task as
+/// `Z dep:b`; `GO` presses `go`.
 ///
 /// # Panics
 ///
@@ -1549,12 +1556,13 @@ fn key_step(side: &mut Side, op: u8, trail: &mut Vec<String>) {
     let typed = (op == RETYPE).then(|| retyped(side)).flatten();
     let (key, then) = match op {
         DUE => ("gD", ""),
-        BARE => bare_behind(side, trail),
+        BARE => bare_behind(side, "x", trail),
+        TAGS_BEHIND => bare_behind(side, "dep:b", trail),
+        DEP_ONLY => ("cc", "Z dep:b"),
         UNOWN => UNOWNED,
         HIDE => (":", "set hidden_tasks=later,blocked"),
         GO => ("go", ""),
         remembered::GV => ("gv", ""),
-        DEP_ONLY => ("cc", "dep:b"),
         RETYPE if typed.is_some() => ("Go", typed.as_deref().unwrap_or("")),
         _ if STARTS.contains(&op) => [("a", START), ("gt", &START[1..])]
             [usize::from(op - STARTS.start())],

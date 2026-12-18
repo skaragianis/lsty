@@ -4,7 +4,7 @@
 use super::{
     claim::{ClaimMode, Guard},
     env::Env,
-    lifecycle::ClaimOpts,
+    lifecycle::{ClaimOpts, hollowed},
     newline::refuse_break,
     refs::Target,
     result::Outcome,
@@ -31,8 +31,9 @@ const SENTENCE_MARKS: [u8; 4] = *b",.:;";
 ///
 /// # Errors
 ///
-/// A usage error for empty text, `invalid_value` for a bad text, and
-/// whatever the rules refuse. Nothing is written then.
+/// A usage error for empty text, `invalid_value` for a bad text, `wrong_state`
+/// for a text that makes a word of the line a stamp, and whatever the rules
+/// refuse. Nothing is written then.
 pub fn append(
     env: &Env<'_>,
     targets: &[Target],
@@ -41,7 +42,11 @@ pub fn append(
     let text = edit_text(text, "append", env.clock.today())?;
     run(env, "append", false, |tx| {
         tx.each_edit(targets, &env.actor, |tx, id| {
-            let raw = appended(tx.line_of(id)?, text.as_bytes());
+            let old = tx.line_of(id)?;
+            let raw = appended(old, text.as_bytes());
+            if turns_to_stamps(old, &raw) {
+                return Err(tx.stamp_word_refusal(id));
+            }
             write_typed(tx, env, id, raw)
         })
     })
@@ -93,6 +98,27 @@ pub(super) fn write_typed(
     Ok(())
 }
 
+/// Whether `raw` (`old` with a text appended) is refused: `old` held its
+/// one word and the line now reads it as a stamp, so it holds less. A line
+/// of more words keeps one, so it is not parsed; a line with no word (a
+/// date alone) has none to lose, so a text added to it is written.
+fn turns_to_stamps(old: &Line, raw: &[u8]) -> bool {
+    if !lone_word(old) {
+        return false;
+    }
+    let new = Line::parse(raw);
+    hollowed(old, &new) && !old.same_stamps(&new)
+}
+
+/// Whether the line has one plain word at most: the only line an appended
+/// text can leave with none, when that word reads back as a stamp.
+fn lone_word(line: &Line) -> bool {
+    line.tokens()
+        .filter(|t| t.kind == Kind::Word)
+        .nth(1)
+        .is_none()
+}
+
 /// The text goes after the line, or before the `id:` that ends it, which
 /// then stays last.
 fn appended(line: &Line, text: &[u8]) -> Vec<u8> {
@@ -114,7 +140,8 @@ fn appended(line: &Line, text: &[u8]) -> Vec<u8> {
 ///
 /// As [`append`], and a usage error for a text of stamps alone; also
 /// `wrong_state` for a text that changes the done mark or the id, or
-/// whose words would read back as stamps, and
+/// whose words would read back as stamps, or that leaves the task with tags
+/// alone, and
 /// `claimed` for an agent on another actor's claim without `takeover`.
 pub fn replace(
     env: &Env<'_>,
@@ -217,7 +244,8 @@ fn kept_tokens(old: &Line, next: &Line) -> Vec<u8> {
 /// # Errors
 ///
 /// A usage error for an empty term, `invalid_value` for a term with a
-/// line break, and whatever the rules refuse.
+/// line break, and whatever the rules refuse: `wrong_state` for a task left
+/// with tags alone.
 pub fn del_term(
     env: &Env<'_>,
     targets: &[Target],

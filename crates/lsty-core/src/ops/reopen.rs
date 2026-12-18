@@ -15,7 +15,7 @@ use super::{
 use crate::{
     errs::{Back, Fixed, Of, Result, Source},
     list::{State, TaskId},
-    todotxt::{Line, Parts, TokenView, anchored, is_wontdo},
+    todotxt::{Holds, Line, Parts, TokenView, anchored, is_wontdo},
 };
 
 /// Un-completes each done target; an archived one moves back to the todo
@@ -102,7 +102,7 @@ pub(super) fn unfinished(
 /// can only delete.
 pub fn reopens_empty(line: &Line) -> bool {
     let leaves = leaves(line);
-    line.has_text() && line.tokens().all(|t| leaves(&t))
+    line.holds() > Holds::Nothing && line.tokens().all(|t| leaves(&t))
 }
 
 /// Whether reopening takes the token `t` of `line` off: `wontdo:true`, the

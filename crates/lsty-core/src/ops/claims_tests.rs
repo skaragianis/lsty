@@ -467,14 +467,14 @@ const AGENT_GUARDS: &[Case] = &[
     },
     Case {
         name: "agent depri, del term and id on another's",
-        todo: "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
+        todo: "(A) A B started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[
             step(
                 "agent1",
                 REF,
                 Op::Id(None),
                 Want::NoOp(
-                    "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
+                    "(A) A B started:2026-09-29T0800Z owner:agent2 id:a\n",
                     &["a is id:a (unchanged)"],
                 ),
             ),
@@ -483,7 +483,7 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::Depri,
                 Want::Done(
-                    "A started:2026-09-29T0800Z owner:agent2 id:a\n",
+                    "A B started:2026-09-29T0800Z owner:agent2 id:a\n",
                     &["a deprioritized"],
                 ),
             ),
@@ -492,8 +492,8 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::DelTerm("A "),
                 Want::Done(
-                    "started:2026-09-29T0800Z owner:agent2 id:a\n",
-                    &["a started:2026-09-29T0800Z owner:agent2 id:a"],
+                    "B started:2026-09-29T0800Z owner:agent2 id:a\n",
+                    &["a B started:2026-09-29T0800Z owner:agent2 id:a"],
                 ),
             ),
         ],

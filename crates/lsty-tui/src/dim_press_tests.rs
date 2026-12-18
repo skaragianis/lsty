@@ -604,6 +604,7 @@ const UNSAID: [(Pair, &str); 1] = [(
 /// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
 const WITNESSES: [&str; 48] = [
     "a-blocker-in-both-files-is-its-open-todo-copy",
+    "a-delete-of-the-prerequisite-of-a-line-of-only-tags-is-refused-as-would-be-empty",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
     "a-field-dep-on-a-renewed-twin-says-the-line-its-old-dep-followed-to",
     "a-field-save-that-renews-a-twin-id-writes-each-line-that-waited-for-it",
@@ -621,7 +622,6 @@ const WITNESSES: [&str; 48] = [
     "a-refused-paste-names-the-line-it-would-add-by-its-words",
     "a-refused-undo-of-the-cut-keeps-its-dependents",
     "a-repeated-tag-that-would-start-the-text-with-a-stamp-is-refused",
-    "a-stop-on-a-line-of-only-claim-words-is-refused-as-would-be-empty",
     "a-task-done-with-a-bad-rec-says-no-next-occurrence",
     "a-twin-refusal-names-the-row-shown-1",
     "a-visual-move-counts-the-tasks-moved-and-set-refuses-the-selection",

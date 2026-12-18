@@ -1,14 +1,77 @@
 //! Stamps typed in front of a text, which take the place of the task's
-//! own.
+//! own, and the texts that leave a task with tags alone.
 
 use super::{Case, Op, STAMP_1, WS, Want};
 use crate::errs::Code;
 
 const NEEDS_TEXT: Want = Want::Refused(Code::Usage, "replace needs text", "");
+const EMPTY_1: Want = Want::Refused(WS, "1 would be empty", "use lsty del 1");
 const DO_1: Want =
     Want::Refused(WS, "1: a text edit can't change a stamp", "use lsty do 1");
 
 pub(super) const STAMPED: &[Case] = &[
+    (
+        "append to tags alone",
+        "+b\n",
+        "",
+        &[("1", Op::Append("+a"), Want::Done("+b +a\n", &["1 +b +a"]))],
+    ),
+    (
+        "append that makes the only word a tag",
+        "gym id:k\n",
+        "",
+        &[("1", Op::Append(":book"), EMPTY_1)],
+    ),
+    (
+        "append to a line of a date alone",
+        "2026-12-01\n",
+        "",
+        &[("1", Op::Append("+a"), STAMP_1)],
+    ),
+    (
+        "replace that leaves tags alone over words",
+        "foo +b id:f\n",
+        "",
+        &[("1", Op::Replace("+a"), EMPTY_1)],
+    ),
+    (
+        "replace with a priority and tags alone over words",
+        "foo\n",
+        "",
+        &[("1", Op::Replace("(A) +a"), EMPTY_1)],
+    ),
+    (
+        "replace of tags alone with tags",
+        "+b id:f\n",
+        "",
+        &[(
+            "1",
+            Op::Replace("+a"),
+            Want::Done("+a id:f\n", &["1 +a id:f"]),
+        )],
+    ),
+    (
+        "a passing mention is a word",
+        "foo\n",
+        "",
+        &[("1", Op::Replace("`+a`"), Want::Done("`+a`\n", &["1 `+a`"]))],
+    ),
+    (
+        "del of the last word before tags",
+        "foo +a id:f\n",
+        "",
+        &[("1", Op::Del("foo"), EMPTY_1)],
+    ),
+    (
+        "untag one of two tags alone",
+        "+a +b\n",
+        "",
+        &[(
+            "1",
+            Op::Untag(&["+a"]),
+            Want::Done("+b\n", &["1 untagged +a"]),
+        )],
+    ),
     (
         "a date or priority in front replaces the task's own",
         "(A) 2026-09-20 Call\n",

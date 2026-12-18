@@ -1,6 +1,6 @@
 use super::{
-    line::{Line, Priority, Stamp, TokenView},
-    parse::Head,
+    line::{Holds, Line, Priority, Stamp, TokenView},
+    parse::{Head, quoting_words},
 };
 
 /// The fields [`build`] writes a line from.
@@ -14,6 +14,13 @@ pub(crate) struct Parts<'a> {
     pub created: Option<Stamp>,
     /// Written as it is, after one space that follows the parts above.
     pub description: &'a [u8],
+}
+
+impl Parts<'_> {
+    /// What the description holds, read as a line reads its own.
+    pub(crate) fn holds(&self) -> Holds {
+        Holds::of(quoting_words(self.description, 0).map(|t| t.kind))
+    }
 }
 
 #[cfg(test)]

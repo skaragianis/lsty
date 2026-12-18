@@ -4,21 +4,40 @@ keys c c
 keys <CR>
 frame a-frame
 file todo.txt a-file
+keys <C-g> j c c <CR>
+frame b-frame
+file todo.txt b-file
 -- config.toml --
 show_sidebar = false
 show_detail = false
 -- todo.txt --
 Buy milk
+Buy bread +home
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1                                                                                               │
-│                                                                                                  │
+│  1   Buy bread +home                                                                             │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  empty task — use dd to delete  sort(manual)  <CR> commit  <C-g> cancel           1|1│1|0  9.9.9
+ I  empty task — use dd to delete  sort(manual)  <CR> commit  <C-g> cancel           1|2│1|0  9.9.9
 -- a-file --
 Buy milk
+Buy bread +home
+-- b-frame --
+┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
+│  1   Buy milk                                                                                    │
+│  2  +home                                                                                        │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ I  empty task — use dd to delete  sort(manual)  <CR> commit  <C-g> cancel           2|2│1|6  9.9.9
+-- b-file --
+Buy milk
+Buy bread +home

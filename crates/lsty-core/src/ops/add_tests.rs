@@ -755,8 +755,16 @@ fn an_id_that_cannot_be_appended_is_refused() {
 }
 
 #[test]
-fn a_text_of_stamps_alone_is_refused() {
-    for word in ["2026-01-01", "x", "(A)", "(a) 2026-01-01"] {
+fn a_text_of_stamps_or_tags_alone_is_refused() {
+    for word in [
+        "2026-01-01",
+        "x",
+        "(A)",
+        "(a) 2026-01-01",
+        "+a",
+        "(a) +a @b",
+        "k:1",
+    ] {
         for setup in [NONE, AGENT] {
             for date in [false, true] {
                 let params = with_date(date, &[word]);

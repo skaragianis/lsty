@@ -21,7 +21,7 @@ use crate::{
     dates::{self, Date},
     errs::{Error, Fixed, Name, Of, Piece, Result, Words, lossy},
     list::{Snapshot, Task, TaskId},
-    todotxt::{Kind, Line, Rec, TokenView, is_gap},
+    todotxt::{Holds, Kind, Line, Rec, TokenView, is_gap},
 };
 
 /// The warning that goes with a text the rules let through, of its task.
@@ -33,9 +33,10 @@ pub(super) type Warning = Option<Of>;
 /// # Errors
 ///
 /// `expect_mismatch` for a line that is not the one aimed at,
-/// `invalid_value` for a line break, `wrong_state` for an empty task and a
-/// text that changes a stamp, and what the rules refuse: a second `id:`, a
-/// taken id, a typed `started:` on a blocked task and a claim of another.
+/// `invalid_value` for a line break, `wrong_state` for a line holding less
+/// than the task's, or nothing, and a text that changes a stamp, and what the
+/// rules refuse: a second `id:`, a taken id, a typed `started:` on a blocked
+/// task and a claim of another.
 pub fn edit_typed(
     env: &Env<'_>,
     target: &Target,
@@ -66,13 +67,13 @@ fn stage_typed(
     let task = tx.task(id).ok_or_else(gone)?;
     let old = tx.snapshot().line(task).clone();
     let name = tx.name(id);
-    if !Line::parse(draft).has_text() {
+    if Line::parse(draft).holds() == Holds::Nothing {
         return Err(empty_task(tx.snapshot(), task));
     }
     let typed = trim_end(draft);
     let (text, warning) = soft_tags(typed, &old, env.clock.today());
     let new = tx.without_claim(env, id, Line::parse(text))?;
-    if !new.has_text() {
+    if new.holds() < old.holds() {
         return Err(empty_task(tx.snapshot(), task));
     }
     if new.raw() == old.raw() {

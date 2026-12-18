@@ -25,7 +25,7 @@ use crate::{
         Result, Source, TaskWords, Words, lossy,
     },
     list::{FoundId, Snapshot, Task},
-    todotxt::{Id, Line, Parts, Priority, build, typed_parts},
+    todotxt::{Holds, Id, Line, Parts, Priority, build, typed_parts},
 };
 
 /// Where new lines go.
@@ -178,9 +178,9 @@ fn compose(env: &Env<'_>, p: &AddParams, raw: &str) -> Result<NewLine> {
     let text = raw.trim();
     refuse_break(text.as_bytes(), Piece::Task, Some(Words::Addm))?;
     // The stamps typed in front are the task's own, as `replace` reads
-    // them; a text of stamps alone has no words.
+    // them; a text of stamps or tags alone has no words.
     let typed = typed_parts(text.as_bytes());
-    if typed.description.is_empty() {
+    if typed.holds() < Holds::Text {
         return Err(needs_text("add"));
     }
     if typed.done {

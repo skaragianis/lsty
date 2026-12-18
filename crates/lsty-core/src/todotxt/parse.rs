@@ -273,7 +273,7 @@ fn word_len(rest: &[u8]) -> usize {
 
 /// `words`, but a word that lies in or touches a quoted span is a plain
 /// word with its `colon` set to 1.
-fn quoting_words(
+pub(super) fn quoting_words(
     raw: &[u8],
     from: usize,
 ) -> impl Iterator<Item = Token> + Clone + '_ {

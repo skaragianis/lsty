@@ -202,6 +202,7 @@ const REFUSALS: &[Rule] = &[
     refused_bad_date_tag,
     refused_done_priority,
     refused_del_term,
+    refused_append_makes_tag,
     refused_id_change,
 ];
 
@@ -494,7 +495,19 @@ fn refused_done_priority(ctx: &Ctx<'_>) -> bool {
     let done = targets(ctx.cmd)
         .iter()
         .any(|nr| before_line(ctx, *nr).is_some_and(|l| l.starts_with("x ")));
-    changes && done && refused(ctx, " is done\nhint: use lsty reopen")
+    changes && done && refused(ctx, " is done\nhint: use lsty --human reopen")
+}
+
+/// lsty refuses an append that glues `:x` to the only word of a task, which
+/// then reads as a tag and leaves the task no text ("use lsty del"); todo.sh
+/// appends.
+fn refused_append_makes_tag(ctx: &Ctx<'_>) -> bool {
+    let Cmd::Append(nr, text) = ctx.cmd else {
+        return false;
+    };
+    text.starts_with(':')
+        && before_line(ctx, *nr).is_some_and(|l| plain_words(&l) == 1)
+        && refused(ctx, "would be empty")
 }
 
 /// lsty refuses to take the last word out of a task ("use del") and an
@@ -977,6 +990,26 @@ fn lsty_del(line: &str, term: &str) -> Option<String> {
     any.then(|| format!("{front}{lead}{body}"))
 }
 
+/// The number of words in the description of `line` that are no project,
+/// context or tag.
+fn plain_words(line: &str) -> usize {
+    let desc = line.get(stamps(line)..).unwrap_or_default();
+    desc.split_whitespace()
+        .filter(|w| !w.starts_with(['+', '@']) && !w.contains(':'))
+        .count()
+}
+
+/// Whether the description of `line` has a word: one that is no project,
+/// context or tag.
+fn has_word(line: &str) -> bool {
+    plain_words(line) > 0
+}
+
+/// Whether `after` has no plain word where `line` had one.
+fn lost_words(line: &str, after: &str) -> bool {
+    has_word(line) && !has_word(after)
+}
+
 /// The line lsty leaves after `del N TERM`: the line itself when the term
 /// is not a whole word of it, the reason when lsty refuses.
 fn lsty_line(line: &str, term: &str) -> Result<String, &'static str> {
@@ -987,6 +1020,8 @@ fn lsty_line(line: &str, term: &str) -> Result<String, &'static str> {
         Err("would be empty")
     } else if stamps(&l) > stamps(line) {
         Err("stamp-like word")
+    } else if lost_words(line, &l) {
+        Err("would be empty")
     } else {
         Ok(l)
     }
@@ -1031,18 +1066,28 @@ fn append_before_id(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
 /// The model of lsty's `del N TERM` refuses what lsty refuses and keeps the
 /// rest as lsty writes it.
 pub(super) fn check_del_term() -> Result<(), String> {
-    type Row = (&'static str, &'static str, Option<&'static str>);
-    let rows: [Row; 6] = [
-        ("(A) A", "A", None),
-        ("a 2026-01-15 +a", "a", None),
-        ("pay repay +pay pay x", "pay", Some("repay +pay x")),
-        ("  pay a", "pay", Some("  a")),
-        ("(A) repay", "pay", Some("(A) repay")),
-        ("one two  pay  three", "pay", Some("one two three")),
+    type Row = (
+        &'static str,
+        &'static str,
+        Result<&'static str, &'static str>,
+    );
+    let rows: [Row; 8] = [
+        ("(A) A", "A", Err("would be empty")),
+        ("pay +a k:1", "pay", Err("would be empty")),
+        ("a 2026-01-15 +a", "a", Err("stamp-like word")),
+        (
+            "x 2025-12-31 clean 2026-09-29 due:2025-12-31",
+            "clean",
+            Err("stamp-like word"),
+        ),
+        ("pay repay +pay pay x", "pay", Ok("repay +pay x")),
+        ("  pay a", "pay", Ok("  a")),
+        ("(A) repay", "pay", Ok("(A) repay")),
+        ("one two  pay  three", "pay", Ok("one two three")),
     ];
     for (line, term, want) in rows {
-        let got = lsty_line(line, term).ok();
-        if got.as_deref() != want {
+        let got = lsty_line(line, term);
+        if got != want.map(str::to_owned) {
             return Err(format!(
                 "{line:?} minus {term:?}: {got:?}, not {want:?}"
             ));
