@@ -145,9 +145,9 @@ where
         // Ids first: a clash is told as one, not as a dep that names it.
         tx.check_ids()?;
         tx.check_stamps()?;
-        // No rule after the stamps asks for the lines of an id: what they
-        // hold goes before the checks that build the list after.
-        tx.holders.take();
+        // No rule after the stamps asks about the lines of an id: what
+        // answers it goes before the checks that build the list after.
+        tx.forget_holders();
         // A task that waits for itself is told as a loop, not as blocked.
         if rules == Rules::Apply {
             tx.check_cycles(env)?;
@@ -213,6 +213,9 @@ impl Tx {
     /// Ends the plan and fixes the bytes of both files. The parses the
     /// rows kept for the checks go first.
     fn seal(mut self) -> Sealed {
+        // No rule after the stamps asks about the lines of an id.
+        #[cfg(test)]
+        assert!(!self.asked.get(), "the holders live to the seal");
         self.forget_lines();
         Sealed {
             todo: self.todo.seal(),

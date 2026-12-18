@@ -278,8 +278,15 @@ pub(super) struct StagedFile {
     /// Where the last added line went; reset with the state whenever a
     /// row leaves or moves in `order`.
     tail: Option<Tail>,
-    /// The state the lines are in; see [`StagedFile::state`].
-    state: u64,
+    /// Which staged file this is: no other of the process has had it.
+    uid: u64,
+    /// How many writes may have changed the lines; see
+    /// [`StagedFile::state`].
+    writes: u64,
+    /// In tests, the index of each row written since the last
+    /// `take_touched`.
+    #[cfg(test)]
+    touched: Vec<usize>,
     /// Rows holding a position below this are right; `usize::MAX`: all are.
     fresh: Cell<usize>,
     /// `(k, last)`, read only while some entry is behind: `k` inserts since
@@ -291,11 +298,6 @@ pub(super) struct StagedFile {
     /// the first few cost no pass over the rows, which a write that names
     /// one line never pays for.
     walked: Cell<u8>,
-    /// The index of each row changed or added, in the order it happened: a
-    /// row may be logged more than once. A row not in it has the text it
-    /// was read with; `compact` removes such rows when they are blank, and
-    /// a blank line has no id.
-    touched: Vec<usize>,
 }
 
 /// How many asks are answered by a walk of the order before the table is
@@ -316,8 +318,13 @@ pub(super) fn scanned(
     SCANNED.with(|n| n.set(n.get() + rows));
 }
 
-/// A number no staged file of the process has been in before.
-fn new_state() -> u64 {
+/// The state of a staged file, [`StagedFile::state`]: which file, and how
+/// many writes it has had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Mark(u64, u64);
+
+/// A number no staged file of the process has had before.
+fn new_uid() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
@@ -377,19 +384,23 @@ pub(super) struct SealedFile {
     pub(super) writes: bool,
 }
 
+/// The rows of the file of `source` as read: out of line, so that its
+/// loop, once per line, has the registers to itself.
+#[inline(never)]
+fn read_rows(source: Source, snap: &Snapshot) -> Vec<Row> {
+    let lines = snap.file(source).lines.iter().enumerate();
+    lines
+        .map(|(i, line)| {
+            let task = Nr::from_index(i).and_then(|nr| snap.at(source, nr));
+            Row::read(i, line, task)
+        })
+        .collect()
+}
+
 impl StagedFile {
     pub(super) fn new(source: Source, snap: &Snapshot, create: bool) -> Self {
         let file: &File = snap.file(source);
-        let all: Vec<Row> = file
-            .lines
-            .iter()
-            .enumerate()
-            .map(|(i, line)| {
-                let task =
-                    Nr::from_index(i).and_then(|nr| snap.at(source, nr));
-                Row::read(i, line, task)
-            })
-            .collect();
+        let all = read_rows(source, snap);
         let newline = match file.lines.first().map(|l| l.eol) {
             Some(Eol::CrLf) => Eol::CrLf,
             Some(Eol::Lf | Eol::None) | None => Eol::Lf,
@@ -408,11 +419,13 @@ impl StagedFile {
             order: (0..all.len()).collect(),
             tail: None,
             all,
-            state: new_state(),
+            uid: new_uid(),
+            writes: 0,
+            #[cfg(test)]
+            touched: Vec::new(),
             fresh: Cell::new(0),
             below: Cell::new((0, 0)),
             walked: Cell::new(0),
-            touched: Vec::new(),
         }
     }
 
@@ -420,8 +433,19 @@ impl StagedFile {
     /// changed (each way to change them takes a new one, even a change
     /// that is undone later), and no other staged file has had it, so
     /// two equal states are the same bytes to write.
-    pub(super) const fn state(&self) -> u64 {
-        self.state
+    pub(super) const fn state(&self) -> Mark {
+        Mark(self.uid, self.writes)
+    }
+
+    /// How many writes the file has had.
+    pub(super) const fn writes(&self) -> u64 {
+        self.writes
+    }
+
+    /// The rows written since the last call, in tests.
+    #[cfg(test)]
+    pub(super) fn take_touched(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.touched)
     }
 
     /// Every row, in the order they were made.
@@ -435,18 +459,29 @@ impl StagedFile {
         &self.order
     }
 
-    /// Row `index`, to change: it is logged as touched.
+    /// Row `index`, to change: the write is counted.
     pub(super) fn row_mut(&mut self, index: usize) -> Option<&mut Row> {
-        let row = self.all.get_mut(index)?;
-        self.state = new_state();
-        self.touched.push(index);
-        Some(row)
+        self.log(index);
+        self.all.get_mut(index)
     }
 
-    /// The rows changed or added, by index, in the order they were; a row
-    /// may come more than once.
-    pub(super) fn touched(&self) -> &[usize] {
-        &self.touched
+    /// Row `index`, to name: naming a row changes nothing written.
+    pub(super) fn row_named(&mut self, index: usize) -> Option<&mut Row> {
+        self.all.get_mut(index)
+    }
+
+    /// Counts a write that changed row `index`; tests also keep the index.
+    fn log(
+        &mut self,
+        #[cfg_attr(
+            not(test),
+            expect(unused_variables, reason = "kept in tests")
+        )]
+        index: usize,
+    ) {
+        self.writes += 1;
+        #[cfg(test)]
+        self.touched.push(index);
     }
 
     /// Drops the parses the rows kept. The text and the state stay.
@@ -458,8 +493,7 @@ impl StagedFile {
 
     /// Keeps a row apart from the order and says its index.
     pub(super) fn push_row(&mut self, row: Row) -> usize {
-        self.state = new_state();
-        self.touched.push(self.all.len());
+        self.log(self.all.len());
         self.all.push(row);
         self.all.len() - 1
     }
@@ -467,7 +501,7 @@ impl StagedFile {
     /// Drops what was worked out from the order: the state and the insert
     /// cursor.
     fn forget_order(&mut self) {
-        self.state = new_state();
+        self.writes += 1;
         self.tail = None;
         self.all.iter().for_each(|row| row.slot.set(Slot::UNKNOWN));
         self.fresh.set(0);
@@ -482,7 +516,7 @@ impl StagedFile {
 
     /// Lets the file end without a newline when its last line is row `row`.
     pub(super) fn end_open_after(&mut self, row: usize) {
-        self.state = new_state();
+        self.writes += 1;
         self.reopen = Some(row);
     }
 
@@ -526,7 +560,6 @@ impl StagedFile {
         raw: Arc<[u8]>,
         path: Path,
     ) -> usize {
-        self.state = new_state();
         let mut at = self.run_start(after);
         while let Some(&next) = self.order.get(at) {
             let row = &self.all[next];
@@ -537,7 +570,7 @@ impl StagedFile {
             at += 1;
         }
         let index = self.all.len();
-        self.touched.push(index);
+        self.log(index);
         self.all
             .push(Row::added(raw, path, u32::try_from(after).ok()));
         self.order.insert(at, index);
@@ -567,9 +600,8 @@ impl StagedFile {
     /// Adds a line at the end of the file, behind every line already
     /// there or added.
     pub(super) fn append(&mut self, raw: Arc<[u8]>, path: Path) -> usize {
-        self.state = new_state();
         let index = self.all.len();
-        self.touched.push(index);
+        self.log(index);
         self.all.push(Row::added(raw, path, None));
         self.order.push(index);
         if self.fresh.get() == usize::MAX {

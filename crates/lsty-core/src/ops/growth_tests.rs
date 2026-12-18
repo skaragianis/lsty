@@ -1,20 +1,21 @@
 //! What a write or a read costs, held as the lines grow.
 
 use super::{
-    Actor, AddParams, ClaimOpts, DoOpts, Placement, add, append,
+    Actor, AddParams, ClaimOpts, DoOpts, Outcome, Placement, Target, Toggle,
+    add, append, archive_named,
     claim::ByRow,
     del, dep,
     env::Env,
     finish, id, parse_refs, reorder,
     staged::LineRef,
     start,
-    test_util::{Counted, counted, folder, grows_linearly, snapshot},
+    test_util::{Counted, Dir, counted, folder, grows_linearly, snapshot},
     tx::Tx,
     undep,
     undo_apply_tests::{outside, target, undo_it},
 };
 use crate::{
-    errs::{Msg, Of, Source},
+    errs::{Msg, Of, Result, Source},
     todotxt::Line,
 };
 
@@ -424,6 +425,17 @@ fn ids_of_twins(n: usize) -> Counted {
     })
 }
 
+/// `n` lines that share an id, each followed by a line without one, all
+/// given ids by one write.
+fn ids_between_twins(n: usize) -> Counted {
+    let each = |i: usize| format!("A{i} id:t{i}\nB{i} id:t{i}\nP{i}\n");
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let all = parse_refs(&nrs(1..=3 * n)).expect("refs");
+    counted(|| {
+        id(&dir.env(), &all, None).expect("id");
+    })
+}
+
 /// `n` pairs of lines that share an id, each pair waiting for the one
 /// before, the first line of each given an id of its own.
 fn ids_of_chained_twins(n: usize) -> Counted {
@@ -442,6 +454,29 @@ fn ids_of_chained_twins(n: usize) -> Counted {
     counted(|| {
         id(&dir.env(), &firsts, None).expect("id");
     })
+}
+
+/// `n` tasks, each with an id of its own, all ended by one write `end`:
+/// each id it took off is asked whether a line still carries it.
+fn ended_with_ids(
+    n: usize,
+    end: impl Fn(&Env<'_>, &[Target]) -> Result<Outcome>,
+) -> Counted {
+    let each = |i: usize| format!("T{i} id:k{i}\n");
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let all = target(&nrs(1..=n));
+    counted(|| {
+        end(&dir.env(), &all).expect("end");
+    })
+}
+
+/// `n` tasks with ids done, kept in the todo file or archived.
+fn done_with_ids(n: usize, archive: Toggle) -> Counted {
+    let opts = DoOpts {
+        archive,
+        ..DoOpts::default()
+    };
+    ended_with_ids(n, |env, all| finish(env, all, opts))
 }
 
 /// A name and what a write or read of `n` lines counts.
@@ -479,6 +514,14 @@ const GROWTH_ROWS: &[Growth] = &[
     ("keyed lines added if absent", keyed_if_absent),
     ("undep of many on one", undep_of_many),
     ("ids given to chained twins", ids_of_chained_twins),
+    ("ids given to plain lines between twins", ids_between_twins),
+    ("many with ids removed", |n| {
+        ended_with_ids(n, |env, all| del(env, all, ClaimOpts::default()))
+    }),
+    ("many with ids done", |n| done_with_ids(n, Toggle::Off)),
+    ("many with ids done and archived", |n| {
+        done_with_ids(n, Toggle::On)
+    }),
 ];
 
 /// The writes whose passes over a file are held to grow with the lines,
@@ -545,37 +588,55 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
 }
 
 /// The rows each pass over a file visits, for a write of ten tasks with ids
-/// and a done file of two: the passes over the written order (those that
-/// place the rows, the one that looks for a task already there) are each
-/// counted, so a pass cannot grow unseen; what was edited and the ids that
-/// are gone are read from the rows the write touched, in no pass.
+/// and a done file of two: the passes over every row of both files (those
+/// that look for what was edited, for the ids that are gone) and over the
+/// written order (the one that looks for a task already there) are each
+/// counted, so a pass cannot grow unseen.
 #[test]
 fn the_passes_over_a_file_are_counted_row_by_row() {
-    let ten = || {
-        let todo = (0..10)
-            .fold(String::new(), |all, i| all + &format!("T{i} id:t{i}\n"));
-        folder(todo, Some("x 2026-09-01 D\nx 2026-09-01 E\n"))
-    };
-    assert_eq!(add_one(&ten().env(), false), 23, "add");
-    assert_eq!(add_one(&ten().env(), true), 33, "add if absent");
-    assert_eq!(del_one(&ten().env()), 12, "del");
+    assert_eq!(scans("", adding(&["N"], false)), (true, 100), "add");
+    let if_absent = scans("", adding(&["N"], true));
+    assert_eq!(if_absent, (true, 110), "add if absent");
+    // one walk answers whether each new id is taken
+    let ids = scans("", adding(&["N id:n", "M id:m"], false));
+    assert_eq!(ids, (true, 106), "add two with ids");
+    // and names the line that holds it
+    let taken = scans("", adding(&["N id:t3"], false));
+    assert_eq!(taken, (false, 86), "add onto a taken id");
+    let twin = scans("x 2026-09-28 B id:t3\n", |env| {
+        archive_named(env, &target("1"))
+    });
+    assert_eq!(twin, (false, 42), "archive a twin");
+    let del = scans("", |env| del(env, &target("3"), ClaimOpts::default()));
+    assert_eq!(del, (true, 72), "del");
 }
 
-fn add_one(env: &Env<'_>, if_absent: bool) -> usize {
+/// Ten tasks with ids after `first`, and a done file of two.
+fn ten(first: &str) -> Dir {
+    let todo = (0..10)
+        .fold(first.to_owned(), |all, i| all + &format!("T{i} id:t{i}\n"));
+    folder(todo, Some("x 2026-09-01 D\nx 2026-09-01 E\n"))
+}
+
+/// Whether `run` writes, and the rows its passes visit, on `ten(first)`.
+fn scans(
+    first: &str,
+    run: impl FnOnce(&Env<'_>) -> Result<Outcome>,
+) -> (bool, usize) {
+    let dir = ten(first);
+    let mut ok = false;
+    let n = counted(|| ok = run(&dir.env()).is_ok()).scanned;
+    (ok, n)
+}
+
+fn adding(
+    texts: &[&str],
+    if_absent: bool,
+) -> impl Fn(&Env<'_>) -> Result<Outcome> {
     let params = AddParams {
-        texts: vec!["N".into()],
+        texts: texts.iter().map(|&text| text.into()).collect(),
         if_absent,
         ..AddParams::default()
     };
-    counted(|| {
-        add(env, &params).expect("add");
-    })
-    .scanned
-}
-
-fn del_one(env: &Env<'_>) -> usize {
-    counted(|| {
-        del(env, &target("3"), ClaimOpts::default()).expect("del");
-    })
-    .scanned
+    move |env| add(env, &params)
 }
