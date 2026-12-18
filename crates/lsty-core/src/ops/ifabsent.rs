@@ -51,13 +51,15 @@ impl Tx {
     /// same text. A key id held by a done task or by the done file
     /// finds nothing, so that the add runs into the id rules.
     fn find_open(&self, new: &Line, key: Option<&[u8]>) -> Option<usize> {
-        let held = key.map(|key| self.holders(key));
-        if let Some(held) = held.filter(|held| !held.is_empty()) {
-            let open = held.iter().filter(|at| at.source == Source::Todo);
-            let open = open.filter(|at| self.is_open(at.index));
-            let placed = open
-                .filter_map(|at| Some((self.todo.position(at.index)?, at)));
-            return placed.min().map(|(_, at)| at.index);
+        if let Some(key) = key.filter(|key| self.held_count(key) != [0, 0]) {
+            let mut first = None;
+            self.each_holder(key, |at| {
+                let open = at.source == Source::Todo && self.is_open(at.index);
+                let placed = open.then(|| self.todo.position(at.index));
+                let placed = placed.flatten().map(|pos| (pos, at.index));
+                first = first.into_iter().chain(placed).min();
+            });
+            return first.map(|(_, index)| index);
         }
         self.first_open(|line| words(line).eq(words(new)))
     }

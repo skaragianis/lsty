@@ -13,7 +13,7 @@ use super::{
     claim::{ByRow, other_holder},
     env::{Actor, Env},
     lifecycle::for_actor,
-    staged::{LineRef, Path, Row},
+    staged::{LineRef, Path, Row, scanned},
     tokens::is_claim_tag,
     tx::Tx,
 };
@@ -54,16 +54,24 @@ impl Tx {
     fn lost_ids(&self) -> BTreeSet<Vec<u8>> {
         let mut lost = self.gone_ids();
         lost.retain(|id| !self.renamed.contains_key(id));
-        lost.retain(|id| self.holders(id).is_empty());
+        if !lost.is_empty() {
+            // One walk answers the whole batch, as nothing is staged
+            // between its questions.
+            let carried = self.carried();
+            lost.retain(|id| self.count_in(&carried, id) == [0, 0]);
+        }
         lost.extend(self.renamed.keys().cloned());
         lost
     }
 
     /// The ids of the lines that were removed or changed.
     fn gone_ids(&self) -> BTreeSet<Vec<u8>> {
-        self.touched_rows()
-            .filter(|(_, row)| row.changed())
-            .filter_map(|(_, row)| self.id_text(row.was()?))
+        [Source::Todo, Source::Done]
+            .into_iter()
+            .flat_map(|source| self.file(source).rows().iter())
+            .inspect(|_| scanned(1))
+            .filter(|row| row.changed())
+            .filter_map(|row| self.id_text(row.was()?))
             .collect()
     }
 

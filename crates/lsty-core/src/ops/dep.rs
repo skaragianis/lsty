@@ -413,7 +413,7 @@ fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
             tx.did(name.of(Of::Waits(Waits::NoLonger, vec![prereq])));
         }
     }
-    tx.set_line(task, line, Path::Action);
+    tx.set_line_filed(task, line, Path::Action);
     Ok(())
 }
 

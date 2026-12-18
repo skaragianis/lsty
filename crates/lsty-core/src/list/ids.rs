@@ -90,7 +90,7 @@ pub(super) fn groups<'a>(
         let Some(&first) = run.first().filter(|_| run.len() > 1) else {
             continue;
         };
-        mark(tasks, run, finds(first, run.iter().copied(), source));
+        mark(tasks, run, finds(first, run, source));
         let todo = run.partition_point(|&i| i < todo_tasks);
         list.push(Warned {
             first,
@@ -145,6 +145,19 @@ impl Snapshot {
     /// The indices of the tasks that carry `id`, in file order.
     pub(crate) fn with_id(&self, id: &[u8]) -> &[usize] {
         run(&self.by_id, id, |i| self.id_at(i))
+    }
+
+    /// The first task that carries `id`, and how many lines of each file
+    /// do, the todo file's first.
+    pub(crate) fn id_run(&self, id: &[u8]) -> Option<(usize, [usize; 2])> {
+        let run = self.with_id(id);
+        let first = *run.first()?;
+        let todo = run.partition_point(|&i| {
+            self.tasks
+                .get(i)
+                .is_some_and(|t| t.source() == Source::Todo)
+        });
+        Some((first, [todo, run.len() - todo]))
     }
 
     /// The id several lines carry that is `id`, each entry compared a look.
@@ -334,13 +347,20 @@ impl Snapshot {
 /// nor of the todo file, where an id is looked for first. `held` is in file
 /// order, the todo file's first, so the first line besides `own` settles
 /// it. The one rule of which line an id finds.
-pub(crate) fn finds<T: Copy + PartialEq>(
+pub(super) fn finds<T: Copy + PartialEq>(
     own: T,
-    held: impl IntoIterator<Item = T>,
+    held: &[T],
     source: impl Fn(T) -> Source,
 ) -> bool {
-    let other = held.into_iter().find(|&t| t != own);
-    !other.is_some_and(|t| twin_of(own, &source)(&t))
+    let other = held.iter().find(|&&t| t != own);
+    !other.is_some_and(|&t| twin_of(own, &source)(&t))
+}
+
+/// `finds` by counts: whether the id finds `own`, a line of `source`,
+/// when `others` is how many other lines of each file carry it, the todo
+/// file's first.
+pub(crate) const fn finds_among(source: Source, others: [usize; 2]) -> bool {
+    others[0] == 0 && (matches!(source, Source::Todo) || others[1] == 0)
 }
 
 /// Whether a line is a twin of `own`, one that keeps the id from finding

@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Cow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
@@ -13,12 +13,12 @@ use rustix::fs::Mode as Perm;
 use super::{
     Pass,
     env::{Actor, Env},
-    idrules::Holders,
+    holders::Holders,
     landing::Landing,
     refs::{Target, find, no_task},
     reopen::reopens_empty,
     result::Passed,
-    staged::{LineRef, Path, Row, StagedFile, scanned},
+    staged::{LineRef, Mark, Path, Row, StagedFile, scanned},
     step::step_of,
 };
 use crate::{
@@ -122,8 +122,12 @@ pub(super) struct Tx {
     called: Vec<Target>,
     /// Who runs it: of an agent, a number its hint names carries a guard.
     pub(super) actor: Actor,
-    /// The lines that will be written with each id asked about.
-    pub(super) holders: RefCell<Holders>,
+    /// What answers the questions about ids, once a second is asked since
+    /// the list was last built (see [`Tx::with_holders`]).
+    pub(super) holders: RefCell<Option<Holders>>,
+    /// Whether a question about ids was asked since the list was last
+    /// built.
+    pub(super) asked: Cell<bool>,
 }
 
 /// The list built from staged lines, kept with the states of both files
@@ -131,8 +135,8 @@ pub(super) struct Tx {
 /// has changed.
 #[derive(Debug)]
 struct Rebuilt {
-    todo: u64,
-    done: u64,
+    todo: Mark,
+    done: Mark,
     snap: Arc<Snapshot>,
 }
 
@@ -148,6 +152,7 @@ impl Tx {
         {
             return Arc::clone(&kept.snap);
         }
+        self.forget_holders();
         let mut found = env.found.clone();
         if found.state == FileState::Missing {
             // Writing the list made the file.
@@ -194,6 +199,7 @@ impl Tx {
             called: Vec::new(),
             actor: Actor::Human,
             holders: RefCell::default(),
+            asked: Cell::new(false),
         }
     }
 
@@ -202,25 +208,86 @@ impl Tx {
     }
 
     /// Every row of both files whose text is not the one read, with its
-    /// place, in the order of the rows.
+    /// place.
     pub(super) fn edited_rows(&self) -> impl Iterator<Item = (LineRef, &Row)> {
-        self.touched_rows().filter(|(_, row)| row.edited())
+        self.rows_where(Row::edited)
     }
 
-    /// Every row of both files the write touched, once each, with its
-    /// place, in the order of the rows.
-    pub(super) fn touched_rows(
+    /// Every row of both files that `keep` keeps, with its place: a pass
+    /// over each.
+    pub(super) fn rows_where(
         &self,
+        keep: impl Fn(&Row) -> bool + Copy,
     ) -> impl Iterator<Item = (LineRef, &Row)> {
         [Source::Todo, Source::Done]
             .into_iter()
             .flat_map(move |source| {
-                let file = self.file(source);
-                touched_once(file).filter_map(move |index| {
-                    let row = file.rows().get(index)?;
-                    Some((LineRef { source, index }, row))
-                })
+                let rows = self.file(source).rows().iter().enumerate();
+                rows.inspect(|_| scanned(1))
+                    .filter(move |(_, row)| keep(row))
+                    .map(move |(index, row)| (LineRef { source, index }, row))
             })
+    }
+
+    /// Drops what answers the questions about ids: before the list is
+    /// built, and once no rule asks.
+    pub(super) fn forget_holders(&mut self) {
+        self.holders.get_mut().take();
+        self.asked.set(false);
+    }
+
+    /// Each file's writes, the todo file's first.
+    pub(super) fn writes(&self) -> [u64; 2] {
+        [self.todo.writes(), self.done.writes()]
+    }
+
+    /// Runs `f`, which writes the row `at` and no other (the order it
+    /// may), and files that row in the holders when they held every write
+    /// before it.
+    pub(super) fn refiled(
+        &mut self,
+        at: Option<LineRef>,
+        f: impl FnOnce(&mut Self),
+    ) {
+        let before = self.writes();
+        #[cfg(test)]
+        drop(self.take_touched());
+        f(self);
+        #[cfg(test)]
+        {
+            let others = self.take_touched().filter(|&row| Some(row) != at);
+            let others: Vec<_> = others.collect();
+            assert_eq!(others, [], "a refiled write writes only its own row");
+        }
+        let mut kept = self.holders.borrow_mut();
+        if let Some(held) = kept.as_mut().filter(|held| held.seen == before) {
+            if let Some(at) = at {
+                self.file_row(held, at);
+            }
+            held.seen = self.writes();
+        }
+    }
+
+    /// [`Tx::set_line`], filed in the holders: for a write that asks
+    /// again after it.
+    pub(super) fn set_line_filed(
+        &mut self,
+        task: TaskId,
+        line: Line,
+        path: Path,
+    ) {
+        let at = self.line_ref(task).ok();
+        self.refiled(at, |tx| tx.set_line(task, line, path));
+    }
+
+    /// The rows written since the last call, both files.
+    #[cfg(test)]
+    fn take_touched(&mut self) -> impl Iterator<Item = LineRef> {
+        let rows = |source, rows: Vec<usize>| {
+            rows.into_iter().map(move |index| LineRef { source, index })
+        };
+        let todo = rows(Source::Todo, self.todo.take_touched());
+        todo.chain(rows(Source::Done, self.done.take_touched()))
     }
 
     pub(super) fn file_mut(&mut self, source: Source) -> &mut StagedFile {
@@ -365,7 +432,7 @@ impl Tx {
         }
         let (source, index, id) =
             (task.source(), task.nr().index(), task.task_id());
-        if let Some(row) = self.file_mut(source).row_mut(index)
+        if let Some(row) = self.file_mut(source).row_named(index)
             && row.handle.is_none()
         {
             row.handle = Some(handle);
@@ -652,10 +719,10 @@ thread_local! {
     /// How many hints were built, and how many targets were looked up for
     /// a line of the done file that reopening would empty, so that a test
     /// can hold a write that refuses nothing to none of either.
-    pub(super) static HINTED: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
-    pub(super) static EMPTIED_ASKED: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+    pub(super) static HINTED: Cell<usize> =
+        const { Cell::new(0) };
+    pub(super) static EMPTIED_ASKED: Cell<usize> =
+        const { Cell::new(0) };
 }
 
 /// Counts one hint built (`HINTED`).
@@ -769,26 +836,4 @@ pub(super) fn stamped(
         .name(task, handle.to_owned())
         .of(Of::Fixed(Fixed::StampByText));
     wrong_state(snap, task, task.state(), said, hint)
-}
-
-/// The index of each row of `file` the write touched, once each, in the
-/// order of the rows.
-fn touched_once(file: &StagedFile) -> impl Iterator<Item = usize> + '_ {
-    let log = file.touched();
-    // a log in the order of the rows, as a write of one line leaves it, is
-    // walked as it is
-    let rows: Cow<'_, [usize]> = if log.is_sorted() {
-        Cow::Borrowed(log)
-    } else {
-        // a pass over the log, which a write of one line skips
-        scanned(log.len());
-        let mut sorted = log.to_vec();
-        sorted.sort_unstable();
-        Cow::Owned(sorted)
-    };
-    // a row logged again comes once
-    let mut last = None;
-    (0..rows.len())
-        .filter_map(move |at| rows.get(at).copied())
-        .filter(move |&index| last.replace(index) != Some(index))
 }

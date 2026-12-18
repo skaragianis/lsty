@@ -298,12 +298,14 @@ fn many_insertions_keep_the_order_a_slow_walk_gives() {
     for seed in 0..4 {
         let mut tx = Tx::new(snapshot(&todo, b"x 2026-01-01 d\n"), false);
         let orig_len = tx.todo.rows().len();
+        tx.todo.take_touched();
         walk(&mut tx, seed, orig_len);
         // a row not logged as touched has the text it was read with
+        let logged = tx.todo.take_touched();
         let rows = tx.todo.rows();
         let unlogged = (0..rows.len())
             .filter(|&i| !rows[i].as_read())
-            .find(|i| !tx.todo.touched().contains(i));
+            .find(|i| !logged.contains(i));
         assert_eq!(unlogged, None, "seed {seed}");
     }
 }

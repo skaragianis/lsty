@@ -4,7 +4,10 @@ use super::{
     LOOKED, Task,
     test_util::{snapshot, snapshot_of},
 };
-use crate::errs::{Code, Error, Field, Id, Nr, Ref, Source};
+use crate::{
+    errs::{Code, Error, Field, Id, Nr, Ref, Source},
+    list::{finds_among, ids::finds},
+};
 
 struct Row {
     name: &'static str,
@@ -282,6 +285,33 @@ fn with_id_finds_every_line_of_an_id_in_each_file() {
         assert_eq!(held("k"), [todo, done], "{todo} {done}");
         for (id, n) in [("a", [1, 0]), ("j", [0, 0]), ("z", [1, 0])] {
             assert_eq!(held(id), n, "{id}");
+            let run = snap.id_run(id.as_bytes()).map(|(_, n)| n);
+            assert_eq!(run.unwrap_or_default(), n, "{id}");
+        }
+        let (first, n) = snap.id_run(b"k").unzip();
+        assert_eq!(n.unwrap_or_default(), [todo, done], "{todo} {done}");
+        let tasks = snap.tasks_with_id(b"k").map(Task::task_id).next();
+        assert_eq!(
+            first.and_then(|i| snap.tasks.get(i)).map(Task::task_id),
+            tasks
+        );
+    }
+}
+
+/// `finds_among` is `finds` by counts: for a line of each file, with up to
+/// two other lines of each file that carry its id.
+#[test]
+fn finds_among_counts_what_finds_walks() {
+    for own in [Source::Todo, Source::Done] {
+        for others in (0..=2).flat_map(|t| [0, 1, 2].map(|d| [t, d])) {
+            let file = |source: Source| {
+                let mine = usize::from(source == own);
+                (0..others[source.pick(0, 1)] + mine).map(move |n| (source, n))
+            };
+            let held: Vec<_> =
+                file(Source::Todo).chain(file(Source::Done)).collect();
+            let walked = finds((own, 0), &held, |(source, _)| source);
+            assert_eq!(finds_among(own, others), walked, "{own:?} {others:?}");
         }
     }
 }

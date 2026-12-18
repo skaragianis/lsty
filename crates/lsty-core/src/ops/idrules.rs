@@ -1,16 +1,11 @@
 //! The id rules of the rule layer, checked for every staged line
 //! whichever operation staged it.
 
-use std::{
-    cell,
-    collections::{BTreeSet, HashMap, HashSet},
-    mem,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::OnceCell, collections::HashSet, mem, sync::Arc};
 
 use super::{
     env::Actor,
+    holders::{Carried, slot},
     refs::invalid_id,
     staged::{LineRef, Row},
     tx::{Tx, gone},
@@ -22,120 +17,20 @@ use crate::{
         lossy,
     },
     list::{
-        FoundId, State, Task, TaskId, ambiguous, expect_arg, finds, looked,
+        FoundId, State, Task, TaskId, ambiguous, expect_arg, finds_among,
         no_task, twin_error, twin_of,
     },
-    todotxt::{Id, Line, Tags, raw_id},
+    todotxt::{Id, Line, Tags},
 };
-
-/// The lines that will be written with each id asked about, kept current
-/// from the rows each staged file logs as touched: a question costs the
-/// rows touched since the last one and the lines of its id, never a pass
-/// over the files.
-#[derive(Debug, Default)]
-pub(super) struct Holders {
-    by_id: HashMap<Rc<[u8]>, Bucket>,
-    /// The id each touched row is filed under, `None` for one without an
-    /// id or removed, and the length of its file's log when it was filed.
-    /// A row with no id that was read with none is not filed.
-    filed: HashMap<LineRef, Filed>,
-    /// How much of the log of each file, the todo file's first, is filed.
-    seen: [usize; 2],
-    /// Whether a bucket was read: until then, none holds an untouched row.
-    asked: bool,
-}
-
-/// The id a touched row is filed under, and its file's log length then.
-type Filed = (Option<Rc<[u8]>>, usize);
-
-/// The lines of one id: every touched row whose id it is now, and once
-/// `read`, every row not touched that was read with it.
-#[derive(Debug, Default)]
-struct Bucket {
-    read: bool,
-    lines: Lines,
-}
-
-/// Lines in order, the least kept apart: an id on one line, as most are,
-/// takes no node of a tree.
-#[derive(Debug, Default)]
-pub(super) struct Lines {
-    least: Option<LineRef>,
-    rest: BTreeSet<LineRef>,
-}
-
-/// The lines of an id no line carries.
-static NONE: Lines = Lines {
-    least: None,
-    rest: BTreeSet::new(),
-};
-
-impl Lines {
-    fn insert(&mut self, at: LineRef) {
-        match self.least {
-            Some(least) if least < at => _ = self.rest.insert(at),
-            Some(least) => {
-                self.rest.insert(least);
-                self.least = Some(at);
-            }
-            None => self.least = Some(at),
-        }
-    }
-
-    fn remove(&mut self, at: LineRef) {
-        if self.least == Some(at) {
-            self.least = self.rest.pop_first();
-        } else {
-            self.rest.remove(&at);
-        }
-    }
-
-    pub(super) fn first(&self) -> Option<LineRef> {
-        self.least
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.least.is_none()
-    }
-
-    pub(super) fn iter(&self) -> impl Iterator<Item = LineRef> + '_ {
-        self.least.into_iter().chain(self.rest.iter().copied())
-    }
-}
-
-impl Holders {
-    /// Takes the row `at` out of the lines of `id`.
-    fn take(&mut self, id: &[u8], at: LineRef) {
-        if let Some(bucket) = self.by_id.get_mut(id) {
-            bucket.lines.remove(at);
-        }
-    }
-
-    /// Whether the row `at` is filed.
-    #[cfg(test)]
-    pub(super) fn files(&self, at: LineRef) -> bool {
-        self.filed.contains_key(&at)
-    }
-}
-
-/// The bucket of `id`, a new one when no line was filed with it, and its
-/// key: an id is kept once, however many rows are filed with it.
-fn bucket<'a>(
-    by_id: &'a mut HashMap<Rc<[u8]>, Bucket>,
-    id: &[u8],
-) -> (Rc<[u8]>, &'a mut Bucket) {
-    let key = by_id
-        .get_key_value(id)
-        .map_or_else(|| Rc::from(id), |(key, _)| Rc::clone(key));
-    (Rc::clone(&key), by_id.entry(key).or_default())
-}
 
 impl Tx {
-    /// Checks the ids of every line that moved or changed.
+    /// Checks the ids of every line that moved or changed. Nothing is staged
+    /// between its questions, so one walk answers them all.
     pub(super) fn check_ids(&mut self) -> Result<()> {
         self.check_moved()?;
+        let carried = OnceCell::new();
         for (at, row) in self.edited_rows() {
-            self.check_row_id(at, row)?;
+            self.check_row_id(at, row, &carried)?;
         }
         Ok(())
     }
@@ -161,7 +56,12 @@ impl Tx {
         rows.get(task.nr().index()).is_some_and(Row::is_gone)
     }
 
-    fn check_row_id(&self, at: LineRef, row: &Row) -> Result<()> {
+    fn check_row_id<'a>(
+        &'a self,
+        at: LineRef,
+        row: &Row,
+        carried: &OnceCell<Carried<'a>>,
+    ) -> Result<()> {
         if Line::is_blank_text(&row.raw) {
             return Ok(());
         }
@@ -174,13 +74,14 @@ impl Tx {
         let Some(id) = tags.id else {
             return Ok(());
         };
+        let carried = || carried.get_or_init(|| self.carried());
         if old_id.as_deref() == Some(id) {
             return Ok(());
         }
         if !Id::is_valid(id) {
             return Err(invalid_id(&lossy(id)));
         }
-        self.check_taken(at, id)
+        self.check_taken(at, id, Some(carried()))
     }
 
     /// Refuses a move that leaves a line with the id of the moved task in
@@ -233,120 +134,9 @@ impl Tx {
         (tags.id.map(<[u8]>::to_vec), tags.extra_ids.len())
     }
 
-    /// Every line that will be written with `id`, in the order of the
-    /// rows, the todo file's first: the rows touched since the last
-    /// question are filed under the id they have now, and the first
-    /// question about `id` adds the rows read with it that no write
-    /// touched, found in the snapshot's id index.
-    pub(super) fn holders(&self, id: &[u8]) -> cell::Ref<'_, Lines> {
-        {
-            let mut held = self.holders.borrow_mut();
-            self.file_touched(&mut held);
-            if !held.by_id.get(id).is_some_and(|bucket| bucket.read) {
-                let Holders {
-                    by_id,
-                    filed,
-                    asked,
-                    ..
-                } = &mut *held;
-                *asked = true;
-                let (_, bucket) = bucket(by_id, id);
-                bucket.read = true;
-                let read = self.snap.tasks_with_id(id).map(Task::line_ref);
-                read.filter(|at| !filed.contains_key(at))
-                    .for_each(|at| bucket.lines.insert(at));
-            }
-        }
-        cell::Ref::map(self.holders.borrow(), |held| {
-            held.by_id.get(id).map_or(&NONE, |bucket| &bucket.lines)
-        })
-    }
-
-    /// Files each row the files logged since the last question that is not
-    /// as read under the id it has now. The log is read from its end, so a
-    /// row logged again is filed once.
-    fn file_touched(&self, held: &mut Holders) {
-        for (slot, source) in
-            [Source::Todo, Source::Done].into_iter().enumerate()
-        {
-            let file = self.file(source);
-            let end = file.touched().len();
-            let log =
-                file.touched().get(held.seen[slot]..).unwrap_or_default();
-            let rows = log.iter().rev().filter_map(|&index| {
-                Some((LineRef { source, index }, file.rows().get(index)?))
-            });
-            for row in rows {
-                self.file_row(held, row, end);
-            }
-            held.seen[slot] = end;
-        }
-    }
-
-    /// Files the row `at` under the id it has now, out of the one it was
-    /// filed under, or for its first touch, the one it was read with; a
-    /// removed row is filed under none. A row filed when its file's log was
-    /// `end` long is filed already; one as read that was never filed stays
-    /// with the rows read with its id.
-    fn file_row(
-        &self,
-        held: &mut Holders,
-        (at, row): (LineRef, &Row),
-        end: usize,
-    ) {
-        let when = held.filed.get(&at).map(|&(_, when)| when);
-        if when.map_or_else(|| !row.changed(), |when| when == end) {
-            return;
-        }
-        let now = if row.removed { None } else { self.row_id(row) };
-        if !self.unfile(held, (at, row), now.is_some()) {
-            return;
-        }
-        let now = now.map(|id| {
-            let (key, bucket) = bucket(&mut held.by_id, id);
-            bucket.lines.insert(at);
-            key
-        });
-        held.filed.insert(at, (now, end));
-    }
-
-    /// Takes the row `at` out of the lines of the id it is filed under, or
-    /// until then the one it was read with, once a bucket is read (until
-    /// then, none holds a row as read); says whether the row is to be
-    /// filed: it has an id now (`named`), or had one filed or read.
-    fn unfile(
-        &self,
-        held: &mut Holders,
-        (at, row): (LineRef, &Row),
-        named: bool,
-    ) -> bool {
-        if let Some((was, _)) = held.filed.remove(&at) {
-            if let Some(was) = was {
-                held.take(&was, at);
-            }
-            return true;
-        }
-        if named && !held.asked {
-            return true;
-        }
-        let read = row.task.and_then(|t| self.snap.task(t));
-        let Some(was) = read.and_then(|t| self.snap.id_text(t)) else {
-            return named;
-        };
-        held.take(was, at);
-        true
-    }
-
-    /// The id a row carries. A row as read uses the id the snapshot
-    /// found; only a changed row is parsed again.
-    pub(super) fn row_id<'a>(&'a self, row: &'a Row) -> Option<&'a [u8]> {
-        looked();
-        if row.as_read()
-            && let Some(task) = row.task.and_then(|id| self.snap.task(id))
-        {
-            return self.snap.id_text(task);
-        }
-        raw_id(&row.raw)
+    /// Whether typing `id` finds the line `own` (see `finds`).
+    fn finds_now(&self, own: LineRef, id: &[u8]) -> bool {
+        finds_among(own.source, self.others(own, id, self.held_count(id)))
     }
 
     /// The other lines that will be written with the id of `task` that
@@ -357,8 +147,12 @@ impl Tx {
         let Some(id) = self.snap.id_text(task) else {
             return Vec::new();
         };
-        let twin = twin_of(task.line_ref(), source);
-        self.holders(id).iter().filter(twin).collect()
+        if self.finds_now(task.line_ref(), id) {
+            return Vec::new();
+        }
+        let mut twins = self.holders(id);
+        twins.retain(twin_of(task.line_ref(), source));
+        twins
     }
 
     /// As `Snapshot::twinned`, over the lines that will be written: an id
@@ -366,9 +160,7 @@ impl Tx {
     /// line a new one.
     pub(super) fn twinned(&self, task: &Task) -> bool {
         let id = self.snap.id_text(task).filter(|id| Id::is_valid(id));
-        id.is_some_and(|id| {
-            !finds(task.line_ref(), self.holders(id).iter(), source)
-        })
+        id.is_some_and(|id| !self.finds_now(task.line_ref(), id))
     }
 
     /// Refuses `id` for the task `task` when another line carries it, as
@@ -376,12 +168,26 @@ impl Tx {
     /// has, which the write would leave as it is.
     pub(super) fn refuse_taken(&self, task: TaskId, id: &[u8]) -> Result<()> {
         let at = self.line_ref(task)?;
-        self.check_taken(at, id)
+        self.check_taken(at, id, None)
     }
 
-    fn check_taken(&self, at: LineRef, id: &[u8]) -> Result<()> {
-        let holder = self.holders(id).iter().find(|&h| h != at);
-        let Some(holder) = holder else {
+    /// Refuses `id` for the line `at` when another line will be written
+    /// with it: the edited ones from `carried` when given.
+    fn check_taken(
+        &self,
+        at: LineRef,
+        id: &[u8],
+        carried: Option<&Carried<'_>>,
+    ) -> Result<()> {
+        let held = carried.map_or_else(
+            || self.held_count(id),
+            |carried| self.count_in(carried, id),
+        );
+        if self.others(at, id, held) == [0, 0] {
+            return Ok(());
+        }
+        let holders = self.holders_by(carried, id);
+        let Some(&holder) = holders.iter().find(|&&h| h != at) else {
             return Ok(());
         };
         let text = lossy(id);
@@ -496,15 +302,20 @@ impl Tx {
     /// and one that several lines of the file a `dep:` on it names carry
     /// (todo.txt's, else done.txt's), as `ambiguous`.
     pub(super) fn check_dep_target(&self, id: &[u8]) -> Result<()> {
-        let held = self.holders(id);
-        let Some(first) = held.first() else {
-            return Err(no_task(id));
+        let mut n = self.held_count(id);
+        let first = match n {
+            [0, 0] => return Err(no_task(id)),
+            [0, _] => Source::Done,
+            _ => Source::Todo,
         };
-        if finds(first, held.iter(), source) {
+        n[slot(first)] -= 1;
+        if finds_among(first, n) {
             return Ok(());
         }
-        let here = held.iter().filter(|at| at.source == first.source);
-        let refs = here.filter_map(|at| self.row_ref(at)).collect();
+        let mut here = self.holders(id);
+        here.retain(|at| at.source == first);
+        let refs =
+            here.into_iter().filter_map(|at| self.row_ref(at)).collect();
         Err(ambiguous(&self.snap, id, refs))
     }
 
@@ -584,7 +395,7 @@ fn id_values(line: &Line) -> impl Iterator<Item = &[u8]> {
     line.tokens().filter(|t| t.is_tag(b"id")).map(|t| t.value)
 }
 
-/// The file of a line, for [`finds`].
+/// The file of a line, for [`twin_of`].
 const fn source(at: LineRef) -> Source {
     at.source
 }

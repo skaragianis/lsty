@@ -183,6 +183,10 @@ const ALSO_ON_1: Want = twinned(
     "id:d is on 2 lines, also on 1",
     "use lsty id done:1 --expect 'D' to give one a new id",
 );
+const TODO_D2: Want = twinned(
+    "id:d is on 2 lines",
+    "use lsty id 1 --expect 'A' to give one a new id",
+);
 const D2: &str = "x 2026-09-28 D id:d\nx 2026-09-28 E id:d\n";
 const SELF_WAIT: Want = cycle("1 → 1 would be a dependency cycle", &[1, 1]);
 const GONE1_NL: &str = "x 2026-09-28 A id:a\n";
@@ -689,13 +693,17 @@ const DEP_ROWS: &[Case] = &[
         name: "a dep on a done copy counts and names every line of the id",
         todo: "A id:d\nB id:d\nC\n",
         done: Some(D2),
-        steps: &[step(
-            Call::Dep("3", "done:2", None),
-            twinned(
-                "id:d is on 4 lines, also on 1, 2, done:1",
-                "use lsty id done:2 --expect 'E' to give one a new id",
+        steps: &[
+            step(
+                Call::Dep("3", "done:2", None),
+                twinned(
+                    "id:d is on 4 lines, also on 1, 2, done:1",
+                    "use lsty id done:2 --expect 'E' to give one a new id",
+                ),
             ),
-        )],
+            // A typed dep: names the todo lines only.
+            step(Call::Tag("3", "dep:d"), TODO_D2),
+        ],
     },
     Case {
         name: "a dep names the one todo line over done twins",
