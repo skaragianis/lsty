@@ -227,7 +227,23 @@ const ROWS: &[Row] = &[
         "Buy +home\n",
         1,
         " +home",
-        " +home\n",
+        "Buy +home\n",
+        Err((Code::WrongState, "use dd to delete")),
+    ),
+    (
+        "an owner alone over a line of tags, the owner ended by a human",
+        "+home started:2026-09-20T0800Z owner:agent2\n",
+        1,
+        "owner:agent2",
+        "+home started:2026-09-20T0800Z owner:agent2\n",
+        Err((Code::WrongState, "use dd to delete")),
+    ),
+    (
+        "a line of tags alone stays editable",
+        "+home\n",
+        1,
+        "+home @shop",
+        "+home @shop\n",
         Ok(&[]),
     ),
     (
@@ -354,6 +370,9 @@ fn check(dir: &Dir, row: &Row, got: crate::errs::Result<Outcome>) {
             assert_eq!(got, *code, "{name}: {}", err.message());
             if !hint.is_empty() {
                 assert_eq!(got_hint, *hint, "{name}");
+            }
+            if *hint == "use dd to delete" {
+                assert_eq!(err.message(), "empty task", "{name}");
             }
             refs_read(name, &err, file);
         }

@@ -2,7 +2,10 @@
 //! tests run them over the seed files.
 #![expect(clippy::panic, reason = "a property fails by panicking")]
 
-use super::{File, Line, Priority, line::EditError};
+use super::{
+    File, Line, Parts, Priority,
+    line::{EditError, Holds},
+};
 
 /// Any bytes parse, and the parsed file writes back the same bytes.
 ///
@@ -11,7 +14,17 @@ use super::{File, Line, Priority, line::EditError};
 /// When the property fails.
 pub fn parse_file_property(data: &[u8]) {
     assert_eq!(File::parse(data).to_bytes(), data, "{data:?}");
-    drop(Line::parse(data));
+    let line = Line::parse(data);
+    let typed = Parts {
+        description: line.description(),
+        ..Parts::default()
+    };
+    assert_eq!(typed.holds(), line.holds(), "{data:?}");
+    assert_eq!(
+        line.holds() == Holds::Text,
+        !line.text().is_empty(),
+        "{data:?}"
+    );
 }
 
 /// Done mark, priority letter, completion and creation dates.

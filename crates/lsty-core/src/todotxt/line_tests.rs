@@ -1,4 +1,4 @@
-use super::{Eol, Line, Priority, line::EditError};
+use super::{Eol, Holds, Line, Priority, line::EditError};
 
 struct Remove {
     name: &'static str,
@@ -382,6 +382,23 @@ fn accessors() {
     assert_eq!(line.completed(), Some("2026-09-28"));
     assert_eq!(line.created(), Some("2026-09-20"));
     assert_eq!(line.description(), b"Fix bug");
+
+    holds_by_kind();
+}
+
+fn holds_by_kind() {
+    for (raw, held) in [
+        ("", Holds::Nothing),
+        ("(A) 2026-09-20 ", Holds::Nothing),
+        ("+a id:f", Holds::Tags),
+        ("@b k:1", Holds::Tags),
+        ("`+a`", Holds::Text),
+        ("https://x.y", Holds::Text),
+        ("+", Holds::Text),
+        ("foo +a", Holds::Text),
+    ] {
+        assert_eq!(Line::parse(raw).holds(), held, "{raw:?}");
+    }
 }
 
 #[test]

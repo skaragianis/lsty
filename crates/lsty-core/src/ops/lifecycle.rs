@@ -37,9 +37,10 @@ pub struct DoOpts {
     pub wontdo: bool,
 }
 
-/// Whether `new` has no description where `old` had one.
+/// Whether `new` holds less than `old` did: a task keeps its words, and one
+/// of tags alone keeps a token (the floor is the line before the write).
 pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
-    old.has_text() && !new.has_text()
+    new.holds() < old.holds()
 }
 
 /// The refusal of a change that would leave a task with no description.

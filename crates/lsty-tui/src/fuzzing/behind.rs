@@ -535,14 +535,15 @@ pub(super) fn tag_behind(
     side.reading(None, |m| drop(reload(m)), trail);
 }
 
-/// Another program writes the line `x` at the end of the todo file; gives
-/// the key that goes to it.
+/// Another program writes the line `text` at the end of the todo file;
+/// gives the key that goes to it.
 pub(super) fn bare_behind(
     side: &mut Side,
+    text: &str,
     trail: &mut Vec<String>,
 ) -> (&'static str, &'static str) {
-    trail.push("x behind".to_owned());
-    outside(side, "todo.txt", |lines| lines.push("x".to_owned()));
+    trail.push(format!("{text} behind"));
+    outside(side, "todo.txt", |lines| lines.push(text.to_owned()));
     side.reading(None, |m| drop(reload(m)), trail);
     ("G", "")
 }

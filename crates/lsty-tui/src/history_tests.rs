@@ -497,10 +497,10 @@ const RETOLD: &[Retold] = &[
     // a stop names the blocker where its id finds it now
     [
         "B id:b\nG started:2026-09-29T0700Z\n",
-        "jccdep:b<CR>u",
+        "jccG dep:b<CR>u",
         "Z\nB id:b +p\nG started:2026-09-29T0700Z\n",
         "<C-r>",
-        "redid: 3 dep:b; 3 stopped: waits for 2",
+        "redid: 3 G dep:b; 3 stopped: waits for 2",
     ],
     // not when its id finds two tasks
     [

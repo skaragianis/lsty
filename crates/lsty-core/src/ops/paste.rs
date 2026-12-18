@@ -20,7 +20,7 @@ use super::{
 use crate::{
     errs::{Code, Count, Error, FoundId, Msg, Refusal, Result, Source},
     list::Snapshot,
-    todotxt::{Line, build, one_line, trim, typed_parts},
+    todotxt::{Holds, Line, build, one_line, trim, typed_parts},
 };
 
 /// A line to paste. An own line comes from lsty's own yank; the other
@@ -244,8 +244,10 @@ impl<'a> Pasting<'a> {
         Ok(drawn_id(tx, self.env, &mut self.taken, &line)?.0.to_vec())
     }
 
-    /// The line of foreign text: joined into one line, its stamps read as
-    /// `add` reads them, with a new id; and the warning about its values.
+    /// The line of foreign text: joined into one line, its stamps read as a
+    /// typed text's (`typed_parts`), then made a new open task as `spawn`
+    /// makes one (a typed creation date gives way to today's); with a new
+    /// id; and the warning about its values.
     fn foreign(&mut self, tx: &Tx, text: &[u8]) -> Result<(Vec<u8>, Warning)> {
         let (text, lines) = join_foreign(text);
         if lines > 1 {
@@ -253,7 +255,7 @@ impl<'a> Pasting<'a> {
         }
         let line = Line::parse(build(&typed_parts(&text)));
         let (raw, warning) = self.copied(&line, &Line::parse([]));
-        if !Line::parse(&raw).has_text() {
+        if Line::parse(&raw).holds() < Holds::Text {
             return Err(invalid_text(
                 Refusal::EmptyTask.into(),
                 Msg::default(),

@@ -21,6 +21,32 @@ pub enum Kind {
     Tag,
 }
 
+/// What a description holds, least to most. A write may not lower it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Holds {
+    /// No token.
+    Nothing,
+    /// Projects, contexts and tags, no word.
+    Tags,
+    /// At least one word.
+    Text,
+}
+
+impl Holds {
+    /// What a description of tokens of these kinds holds: a word is text,
+    /// else any token is tags.
+    pub(super) fn of(kinds: impl IntoIterator<Item = Kind>) -> Self {
+        let mut held = Self::Nothing;
+        for kind in kinds {
+            if kind == Kind::Word {
+                return Self::Text;
+            }
+            held = Self::Tags;
+        }
+        held
+    }
+}
+
 /// The line ending of a line, as stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Eol {
@@ -212,9 +238,9 @@ impl Line {
         self.raw.get(self.desc_start..).unwrap_or_default()
     }
 
-    /// Whether the description has anything but white space.
-    pub(crate) fn has_text(&self) -> bool {
-        !super::trim(self.description()).is_empty()
+    /// What the description holds.
+    pub(crate) fn holds(&self) -> Holds {
+        Holds::of(self.tokens().map(|t| t.kind))
     }
 
     /// The byte offset where text is appended: before the spaces and the

@@ -155,7 +155,7 @@ const CASES: [Case; 21] = [
         said: &["pasted 1 task"],
     },
     Case {
-        name: "foreign stamps are read as add reads them",
+        name: "foreign stamps are read, then spawned",
         todo: "A\n",
         lines: &[("x (b)  2026-01-02 Call", false)],
         below: None,
@@ -298,7 +298,16 @@ fn no_lines_is_refused() {
 #[test]
 fn text_with_no_description_is_refused() {
     let dir = folder("A\n", None);
-    for text in [" \n ", "(A)", "x", "2026-01-02", "(b) 2026-01-02", "id:z"] {
+    for text in [
+        " \n ",
+        "(A)",
+        "x",
+        "2026-01-02",
+        "(b) 2026-01-02",
+        "id:z",
+        "+a",
+        "(b) @c k:1",
+    ] {
         let err =
             paste_at(&dir, &[foreign(text)], &Place::End).expect_err(text);
         assert_eq!(err.code(), Code::InvalidValue, "{text}");

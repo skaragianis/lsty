@@ -19,7 +19,7 @@ use super::{
 use crate::{
     errs::{After, Clause, Hint, Of, Result, Source, TaskWords, Verb},
     list::{Task, TaskId},
-    todotxt::{Line, Parts, anchored},
+    todotxt::{Holds, Line, Parts, anchored},
 };
 
 /// The tag `wontdo` writes.
@@ -250,7 +250,7 @@ fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
     // Asked of the settled line: the creation date it may have got makes
     // a date word text again.
     Some(settled)
-        .filter(Line::has_text)
+        .filter(|done| done.holds() > Holds::Nothing)
         .unwrap_or_else(|| anchored(&parts, today, Line::clone))
 }
 
