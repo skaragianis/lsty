@@ -253,15 +253,18 @@ pub(super) fn gate(
     let mut about = spoken_of(truth, press, now);
     about.extend(changed.map(|(_, line)| &line[..]));
     let each = lies(truth, press, (now, about));
-    for (lie, _, said) in &each {
-        let same = words(said) == told;
-        assert!(same || *lie != Lie::NotInWords, "in the words: {said:?}");
-    }
+    let same: Vec<_> = (each.iter())
+        .map(|(lie, _, said)| {
+            let same = words(said) == told;
+            assert!(same || *lie != Lie::NotInWords, "in the words: {said:?}");
+            same
+        })
+        .collect();
     let hook = take_hook();
     set_hook(Box::new(|_| {}));
-    let judged: Vec<_> = (each.into_iter())
-        .filter_map(|(lie, kind, said)| {
-            let column = if words(&said) == told {
+    let judged: Vec<_> = (each.into_iter().zip(same))
+        .filter_map(|((lie, kind, said), same)| {
+            let column = if same {
                 DROPPED
             } else {
                 judge(side, press, &said, (now, files))
