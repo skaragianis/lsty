@@ -99,7 +99,7 @@ impl TaskJson<'_> {
         obj.opt_bytes("rec", rec);
         obj.opt_bytes("id", self.snap.found_text(task));
         obj.array("deps", |arr| {
-            for dep in &tags.deps {
+            for dep in tags.distinct_deps().iter() {
                 arr.bytes(dep);
             }
         });

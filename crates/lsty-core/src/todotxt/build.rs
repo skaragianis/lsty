@@ -33,6 +33,11 @@ thread_local! {
     /// a write to one cut per line.
     pub(crate) static CUT: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    /// How many words `quoting_words` lexed and how many dep values
+    /// `Tags::add` compared, so that a test can hold a write to words
+    /// that do not grow with each question.
+    pub(crate) static WORDS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// Writes the line for `parts` in grammar order, `x`, priority,

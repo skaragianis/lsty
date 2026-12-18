@@ -1,5 +1,7 @@
 //! `dep` and `undep`: make tasks wait for others, or stop.
 
+use std::collections::HashSet;
+
 use super::{
     claim::Guard,
     env::Env,
@@ -14,7 +16,7 @@ use super::{
 use crate::{
     errs::{Of, Result, Source, Waits},
     list::{FoundId, Snapshot, Task, TaskId, Walk},
-    todotxt::{Id, Line, anchored_line},
+    todotxt::{FEW, Id, anchored_line, first_of_each, scan},
 };
 
 /// Makes each waiting task wait for each prerequisite. A prerequisite
@@ -262,10 +264,10 @@ fn prerequisites(tx: &mut Tx, targets: &[Target]) -> Result<Vec<TaskId>> {
         let target = target.clone().archived();
         match tx.target(&target)? {
             Picked::Gone(_) => return Err(no_task(&target)),
-            Picked::Task(id) if !out.contains(&id) => out.push(id),
-            Picked::Task(_) => {}
+            Picked::Task(id) => out.push(id),
         }
     }
+    first_of_each(&mut out);
     Ok(out)
 }
 
@@ -326,18 +328,37 @@ fn add_deps(
     pres: &[TaskId],
     ids: &[FoundId],
 ) -> Result<()> {
-    let mut line = tx.current(task).ok_or_else(gone)?;
-    for (&pre, id) in pres.iter().zip(ids) {
-        let (name, prereq) = (tx.name(task), tx.name(pre));
-        if let Some(waiting) = with_dep(tx, task, &line, id)? {
-            line = waiting;
-            tx.did(name.of(Of::Waits(Waits::Now, vec![prereq])));
-        } else {
-            tx.say(name.of(Of::Waits(Waits::Already, vec![prereq])));
+    let line = tx.current(task).ok_or_else(gone)?;
+    let mut words = Vec::new();
+    {
+        // many links: the line's deps in a set, dropped with this block
+        let many: Option<HashSet<&[u8]>> =
+            (ids.len() > FEW).then(|| line.deps().collect());
+        let has = |id: &[u8]| {
+            many.as_ref()
+                .map_or_else(|| scan(line.deps(), id), |m| m.contains(id))
+        };
+        for (&pre, id) in pres.iter().zip(ids) {
+            let (name, prereq) = (tx.name(task), tx.name(pre));
+            if has(id.bytes()) {
+                tx.say(name.of(Of::Waits(Waits::Already, vec![prereq])));
+            } else {
+                push_word(&mut words, &id.dep_word());
+                tx.did(name.of(Of::Waits(Waits::Now, vec![prereq])));
+            }
         }
     }
+    let line = tx.append_tok(task, &line, &words)?;
     tx.set_line(task, line, Path::Action);
     Ok(())
+}
+
+/// Appends `word` to `words`, a space between.
+fn push_word(words: &mut Vec<u8>, word: &str) {
+    if !words.is_empty() {
+        words.push(b' ');
+    }
+    words.extend_from_slice(word.as_bytes());
 }
 
 /// Makes `task` wait for the task whose id is `id`, as a side effect of
@@ -364,21 +385,6 @@ pub(super) fn wait_for(
     })
 }
 
-/// `line` of `task` with the `dep:` that makes it wait for `id`, or
-/// `None` when it waits already.
-fn with_dep(
-    tx: &mut Tx,
-    task: TaskId,
-    line: &Line,
-    id: &FoundId,
-) -> Result<Option<Line>> {
-    if line.tags().deps.contains(&id.bytes()) {
-        return Ok(None);
-    }
-    tx.append_tok(task, line, id.dep_word().as_bytes())
-        .map(Some)
-}
-
 /// Stops each waiting task waiting for each prerequisite.
 ///
 /// # Errors
@@ -392,13 +398,21 @@ pub fn undep(
 ) -> Result<Outcome> {
     run(env, "undep", false, |tx| {
         let pres = prerequisites(tx, prereqs)?;
+        let mut ids = None;
         tx.each_edit(waiting, &env.actor, |tx, task| {
-            drop_deps(tx, task, &pres)
+            if pres.len() <= FEW {
+                return drop_few(tx, task, &pres);
+            }
+            if ids.is_none() {
+                ids = Some(joined_ids(tx, &pres)?);
+            }
+            let ids = ids.as_deref().unwrap_or_default();
+            drop_many(tx, task, &pres, ids)
         })
     })
 }
 
-fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
+fn drop_few(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
     let mut line = tx.current(task).ok_or_else(gone)?;
     for &pre in pres {
         let (name, prereq) = (tx.name(task), tx.name(pre));
@@ -414,6 +428,44 @@ fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
         }
     }
     tx.set_line_filed(task, line, Path::Action);
+    Ok(())
+}
+
+/// The ids the `dep:` tags on `pres` name, joined by a space, which an id
+/// does not hold.
+fn joined_ids(tx: &Tx, pres: &[TaskId]) -> Result<Vec<u8>> {
+    let mut joined = Vec::new();
+    for (at, &pre) in pres.iter().enumerate() {
+        if at > 0 {
+            joined.push(b' ');
+        }
+        joined.extend_from_slice(tx.named_id(pre)?.unwrap_or_default());
+    }
+    Ok(joined)
+}
+
+/// An `undep` of many: the line is read once and cut once.
+fn drop_many(
+    tx: &mut Tx,
+    task: TaskId,
+    pres: &[TaskId],
+    ids: &[u8],
+) -> Result<()> {
+    let line = tx.current(task).ok_or_else(gone)?;
+    let set: HashSet<&[u8]> = ids.split(|&b| b == b' ').collect();
+    let (cut, _) = tx.remove_where(task, &line, |t| {
+        t.is_tag(b"dep") && set.contains(t.value)
+    })?;
+    let waited: HashSet<&[u8]> = line.deps().collect();
+    for (&pre, id) in pres.iter().zip(ids.split(|&b| b == b' ')) {
+        let (name, prereq) = (tx.name(task), tx.name(pre));
+        if waited.contains(id) {
+            tx.did(name.of(Of::Waits(Waits::NoLonger, vec![prereq])));
+        } else {
+            tx.say(name.of(Of::Waits(Waits::DoesNot, vec![prereq])));
+        }
+    }
+    tx.set_line_filed(task, cut, Path::Action);
     Ok(())
 }
 

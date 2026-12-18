@@ -290,6 +290,8 @@ pub(super) fn quoting_words(
 ) -> impl Iterator<Item = Token> + Clone + '_ {
     let mut span = next_span(raw, from);
     words(raw, from).map(move |token| {
+        #[cfg(test)]
+        super::build::WORDS.with(|n| n.set(n.get() + 1));
         while let Some((_, end)) = span.filter(|&(_, end)| end <= token.start)
         {
             span = next_span(raw, end);

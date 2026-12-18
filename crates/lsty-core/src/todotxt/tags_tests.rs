@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use jiff::Timestamp;
 
 use super::{Line, Priority, RecUnit};
@@ -303,12 +305,19 @@ fn ended() {
 
 #[test]
 fn deps_and_id() {
-    let rows: [IdRow; 3] = [
+    let rows: [IdRow; 4] = [
         (
             "deps deduplicated",
             "Add dep:a dep:b dep:a",
             None,
             &["a", "b"],
+            &[],
+        ),
+        (
+            "many deps kept as read past the eighth",
+            "Add dep:a dep:b dep:a dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:b dep:i",
+            None,
+            &["a", "b", "c", "d", "e", "f", "g", "h", "i", "b", "i"],
             &[],
         ),
         (
@@ -332,6 +341,9 @@ fn deps_and_id() {
         assert_eq!(got.id, id.map(str::as_bytes), "{name} id");
         assert_eq!(strs(&got.deps), deps, "{name} deps");
         assert_eq!(strs(&got.extra_ids), extra, "{name} extra ids");
+        // a few are handed out as read, many are copied without repeats
+        let few = matches!(got.distinct_deps(), Cow::Borrowed(_));
+        assert_eq!(few, deps.len() <= 8, "{name} borrowed");
     }
 }
 

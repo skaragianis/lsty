@@ -183,6 +183,16 @@ fn an_unreadable_clipboard_pastes_the_last_yank() {
     );
 }
 
+/// A dep that a line names twice, past the eighth, is lost once.
+#[test]
+fn a_dep_named_twice_among_many_is_lost_once() {
+    let many = "B dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:a dep:a";
+    assert_eq!(
+        crate::yank::lost_deps(many.as_bytes(), b"B dep:b"),
+        [b"c", b"d", b"e", b"f", b"g", b"h", b"i", b"a"].map(|d| d.to_vec())
+    );
+}
+
 /// The writes of another program, each to the todo file and the done
 /// file, the todo file after the paste, and what the paste says about the
 /// dependent, whether a reading drew the last write or not.

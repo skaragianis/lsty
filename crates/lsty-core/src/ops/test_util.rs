@@ -249,6 +249,7 @@ pub(super) struct Counted {
     pub(super) scanned: usize,
     pub(super) compared: usize,
     pub(super) asked: usize,
+    pub(super) words: usize,
 }
 
 /// What `run` counts, from nothing.
@@ -260,6 +261,7 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
     super::staged::SCANNED.set(0);
     super::moves::COMPARED.set(0);
     super::reopen::ASKED.set(0);
+    crate::todotxt::WORDS.set(0);
     let calls = measure(run).count_total;
     Counted {
         calls,
@@ -270,6 +272,7 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
         scanned: super::staged::SCANNED.get(),
         compared: super::moves::COMPARED.get(),
         asked: super::reopen::ASKED.get(),
+        words: crate::todotxt::WORDS.get(),
     }
 }
 
@@ -284,6 +287,7 @@ pub(super) fn grows_linearly(at: &str, size: impl Fn(usize) -> Counted) {
         ("sought", small.sought, large.sought),
         ("scanned", small.scanned, large.scanned),
         ("compared", small.compared, large.compared),
+        ("words", small.words, large.words),
     ];
     for (what, small, large) in counts {
         assert!(

@@ -20,7 +20,7 @@ mod sort;
 pub use counts::Count;
 #[cfg(test)]
 pub(crate) use cycle::{ENTERED, REACHED};
-pub(crate) use cycle::{Links, Loops, Walk};
+pub(crate) use cycle::{Loops, Walk};
 #[cfg(test)]
 pub(crate) use ids::LOOKED;
 pub use ids::finds_among;

@@ -184,6 +184,41 @@ const BLOCKING: &[BlockRow] = &[
         blockers: &[&[], &[], &[2, 1]],
         dangling: &[],
     },
+    BlockRow {
+        name: "many blockers are listed once",
+        todo: &[
+            "A id:a",
+            "B id:b",
+            "C id:c",
+            "D id:d",
+            "E id:e",
+            "F id:f",
+            "G id:g",
+            "H id:h",
+            "I id:i",
+            "J dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:a",
+            "K dep:b dep:a dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:b",
+        ],
+        done: &[],
+        blocked: &[
+            false, false, false, false, false, false, false, false, false,
+            true, true,
+        ],
+        blockers: &[
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9],
+            &[2, 1, 3, 4, 5, 6, 7, 8, 9],
+        ],
+        dangling: &[],
+    },
 ];
 
 #[test]

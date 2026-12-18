@@ -160,7 +160,7 @@ impl Tx {
     /// text of `row`, now `cur`, brought it.
     fn check_written_tags(&self, row: &Row, cur: &Line) -> Result<()> {
         for dep in self.new_deps(row, cur) {
-            self.check_dep_target(&dep)?;
+            self.check_dep_target(dep)?;
         }
         let old = super::staged::parse(&row.orig);
         match new_pri(&old, cur)? {

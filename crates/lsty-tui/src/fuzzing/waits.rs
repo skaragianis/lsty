@@ -61,7 +61,8 @@ fn linked(files: &Files, id: &[u8]) -> Option<Spot> {
 /// `dep:` tags: for each, the line it is `linked` to.
 fn prereqs(files: &Files, at: Spot) -> Vec<Spot> {
     let line = Line::parse(line_at(files, at).unwrap_or_default());
-    let deps = line.tags().deps.into_iter();
+    let tags = line.tags();
+    let deps = tags.distinct_deps().into_owned().into_iter();
     deps.filter_map(|id| linked(files, id)).collect()
 }
 
@@ -328,7 +329,8 @@ fn id_links(files: &Files) -> Vec<IdLink> {
     let with_ids = spots.filter_map(|at| Some((id_at(files, at)?, at)));
     let links = |(id, at): (String, Spot)| {
         let line = Line::parse(line_at(files, at).unwrap_or_default());
-        let deps = line.tags().deps.into_iter();
+        let tags = line.tags();
+        let deps = tags.distinct_deps().into_owned().into_iter();
         let lossy = |d: &[u8]| String::from_utf8_lossy(d).into_owned();
         let links = deps.map(|d| (id.clone(), lossy(d), at, linked(files, d)));
         links.collect::<Vec<_>>()
