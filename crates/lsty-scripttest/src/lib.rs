@@ -20,6 +20,7 @@ pub mod txtar;
 use std::{
     ffi::OsStr,
     fs, io,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::{Path, PathBuf},
     process::{Command, ExitCode},
     sync::Arc,
@@ -55,6 +56,54 @@ pub fn workspace_root() -> PathBuf {
     fs::canonicalize(&root).unwrap_or(root)
 }
 
+/// The seed files of the fuzz target `target`, in the order of their names;
+/// there must be at least `min` of them.
+///
+/// # Errors
+///
+/// When the seeds cannot be listed.
+///
+/// # Panics
+///
+/// When there are fewer than `min` seeds.
+pub fn seeds(target: &str, min: usize) -> io::Result<Vec<PathBuf>> {
+    let dir = workspace_root().join("fuzz/seeds").join(target);
+    let mut files: Vec<_> = fs::read_dir(dir)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<io::Result<_>>()?;
+    files.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+    assert!(files.len() >= min, "seed files are missing");
+    Ok(files)
+}
+
+/// Runs `property` over each of the seed `files`; when it panics, says
+/// which seed it was and goes on with the panic.
+///
+/// # Errors
+///
+/// When a seed cannot be read; the error names it.
+///
+/// # Panics
+///
+/// When the property fails.
+#[expect(clippy::print_stderr, reason = "a failed seed says its name")]
+pub fn holds_each(
+    files: &[PathBuf],
+    mut property: impl FnMut(&[u8]),
+) -> io::Result<()> {
+    for file in files {
+        let data = fs::read(file).map_err(|e| {
+            io::Error::new(e.kind(), format!("{}: {e}", file.display()))
+        })?;
+        let run = catch_unwind(AssertUnwindSafe(|| property(&data)));
+        if let Err(panic) = run {
+            eprintln!("seed {}", file.display());
+            resume_unwind(panic);
+        }
+    }
+    Ok(())
+}
+
 /// Runs `property` over each seed file of the fuzz target `target`, in the
 /// order of their names; there must be at least `min` of them.
 ///
@@ -65,17 +114,12 @@ pub fn workspace_root() -> PathBuf {
 /// # Panics
 ///
 /// When there are fewer than `min` seeds, or the property fails.
-pub fn holds(target: &str, min: usize, property: fn(&[u8])) -> io::Result<()> {
-    let dir = workspace_root().join("fuzz/seeds").join(target);
-    let mut files: Vec<_> = fs::read_dir(dir)?
-        .map(|e| e.map(|e| e.path()))
-        .collect::<io::Result<_>>()?;
-    files.sort();
-    assert!(files.len() >= min, "seed files are missing");
-    for file in files {
-        property(&fs::read(file)?);
-    }
-    Ok(())
+pub fn holds(
+    target: &str,
+    min: usize,
+    property: impl FnMut(&[u8]),
+) -> io::Result<()> {
+    holds_each(&seeds(target, min)?, property)
 }
 
 /// A set of transcripts and the `lsty` program they run.

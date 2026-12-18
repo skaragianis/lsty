@@ -5,7 +5,7 @@
 
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     panic::{AssertUnwindSafe, catch_unwind, set_hook, take_hook},
 };
 
@@ -177,14 +177,35 @@ pub(crate) enum Lie {
 /// What the gate saw over a run of seeds.
 #[derive(Default)]
 pub(crate) struct Gate {
-    /// The seed the presses are of, by its place among the seeds.
-    pub(crate) seed: usize,
     /// How many presses refused each lie, how many read none of it, how
     /// many it survived, and how many dropped it as said in the truth's
     /// words.
     pub(crate) said: BTreeMap<Told, [usize; 4]>,
-    /// Each lie a press did not refuse, with the seed and the key.
-    pub(crate) survived: Vec<(Told, usize, String)>,
+    /// Each lie a press did not refuse, with the key.
+    pub(crate) survived: Vec<(Told, String)>,
+}
+
+/// A lie and the kind of clause it changes.
+pub(crate) type Pair = (Lie, KindName);
+
+impl Gate {
+    /// Each lie made, with the kind of clause it changed.
+    pub(crate) fn made(&self) -> BTreeSet<Pair> {
+        self.said
+            .keys()
+            .map(|(lie, kind, _)| (*lie, kind.0))
+            .collect()
+    }
+
+    /// Each lie made that a press judged: refused, unread or survived.
+    pub(crate) fn judged(&self) -> BTreeSet<Pair> {
+        let said = self.said.iter();
+        (said.filter(|(_, [refused, unread, survived, _])| {
+            refused + unread + survived > 0
+        }))
+        .map(|((lie, kind, _), _)| (*lie, kind.0))
+        .collect()
+    }
 }
 
 /// A lie as told: the lie, the kind of clause it changed and the class of
@@ -241,7 +262,7 @@ pub(super) fn gate(
             let told = (lie, kind, class);
             gate.said.entry(told).or_default()[column] += 1;
             if column == SURVIVED {
-                gate.survived.push((told, gate.seed, key.to_owned()));
+                gate.survived.push((told, key.to_owned()));
             }
         }
     });
