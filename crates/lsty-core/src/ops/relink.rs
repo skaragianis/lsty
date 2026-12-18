@@ -120,7 +120,7 @@ impl Tx {
             let said = name.of(Of::Fixed(Fixed::ChangedSince));
             return Err(said.with(Clause::Unrestored(text)));
         };
-        if let Some(row) = self.todo.rows_mut().get_mut(index) {
+        if let Some(row) = self.todo.row_mut(index) {
             row.raw = back.shared();
             row.path = row.path.max(Path::Action);
         }

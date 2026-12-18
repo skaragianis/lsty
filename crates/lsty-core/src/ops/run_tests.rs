@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     discover::FileState,
-    errs::{self, Code, Fixed, Lsty, Nr, Of, Source, TaskWords},
+    errs::{self, Code, Fixed, LineRef, Lsty, Nr, Of, Source, TaskWords},
     list::{self, FoundId, Params, TaskId},
     lock::{Cancel, Mode, tests::held_lock},
     todotxt::{Id, Priority},
@@ -451,6 +451,66 @@ fn undo_is_recorded_only_when_asked_for() {
     assert_eq!(dir.todo(), "a\nb\nc\nc\n");
 }
 
+/// The lines of an id follow each touch of a row between two questions: a
+/// row that takes the id, one that changes it again, one removed, a touch
+/// that changes nothing, which costs the next question no look at an id,
+/// lines that join and leave an id before and after its first, and a row
+/// that drops its id, touched again before its id is first asked about; a
+/// row with no id, read with none, is not filed.
+#[test]
+fn the_holders_of_an_id_follow_each_touch() {
+    let dir = folder("A id:a\nB id:b\nC\nD id:d\nE\n", None);
+    run(&dir.env(), "x", false, |tx: &mut Tx| {
+        assert_eq!(lines(tx, b"a"), [0]);
+        set(tx, 2, b"C id:a");
+        assert_eq!(lines(tx, b"a"), [0, 2]);
+        set(tx, 2, b"C id:c");
+        assert_eq!((lines(tx, b"a"), lines(tx, b"c")), (vec![0], vec![2]));
+        tx.todo.row_mut(0).expect("a row").removed = true;
+        assert_eq!(lines(tx, b"a"), [0; 0]);
+        assert_eq!(lines(tx, b"b"), [1]);
+        tx.todo.row_mut(1);
+        let asked = || drop(tx.holders(b"b"));
+        assert_eq!(super::test_util::counted(asked).looked, 0);
+        assert_eq!(lines(tx, b"b"), [1]);
+        lines_join_and_leave(tx);
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn lines_join_and_leave(tx: &mut Tx) {
+    set(tx, 2, b"C id:b");
+    assert_eq!(lines(tx, b"b"), [1, 2]);
+    set(tx, 1, b"B");
+    assert_eq!(tx.holders(b"b").first().map(|at| at.index), Some(2));
+    set(tx, 1, b"B id:b");
+    assert_eq!(lines(tx, b"b"), [1, 2]);
+    set(tx, 3, b"D");
+    assert_eq!(lines(tx, b"b"), [1, 2]);
+    tx.todo.row_mut(3);
+    assert_eq!(lines(tx, b"d"), [0; 0]);
+    set(tx, 4, b"E +p");
+    assert_eq!(lines(tx, b"d"), [0; 0]);
+    let e = LineRef {
+        source: Source::Todo,
+        index: 4,
+    };
+    assert!(!tx.holders.borrow().files(e));
+    // twins would refuse the write
+    set(tx, 2, b"C");
+}
+
+/// The todo rows that will be written with `id`, by index.
+fn lines(tx: &Tx, id: &[u8]) -> Vec<usize> {
+    tx.holders(id).iter().map(|at| at.index).collect()
+}
+
+/// Stages `raw` as the todo row `index`.
+fn set(tx: &mut Tx, index: usize, raw: &[u8]) {
+    tx.todo.row_mut(index).expect("a row").raw = Arc::from(raw);
+}
+
 #[test]
 fn the_list_after_is_rebuilt_only_when_something_staged_changes() {
     let dir = folder("a\nb\n", None);
@@ -465,11 +525,11 @@ fn the_list_after_is_rebuilt_only_when_something_staged_changes() {
         assert_eq!(added.todo().lines.len(), 3);
         // a change and its reverse still rebuild: the list is right
         // either way
-        let row = tx.todo.rows_mut().get_mut(at.index).expect("the added row");
+        let row = tx.todo.row_mut(at.index).expect("the added row");
         row.raw = Arc::from(&b"d"[..]);
         let set = tx.snapshot_after(&env);
         assert_eq!(set.todo().lines[2].raw(), b"d");
-        let row = tx.todo.rows_mut().get_mut(at.index).expect("the added row");
+        let row = tx.todo.row_mut(at.index).expect("the added row");
         row.raw = Arc::from(&b"c"[..]);
         let back = tx.snapshot_after(&env);
         assert!(!Arc::ptr_eq(&set, &back));
@@ -494,7 +554,7 @@ fn a_staged_file_never_takes_a_state_twice() {
                 tx.append(Source::Todo, *b"c", Path::Action);
             },
             |tx| {
-                tx.todo.rows_mut();
+                tx.todo.row_mut(0);
             },
             |tx| tx.todo.end_open_after(0),
             |tx| {

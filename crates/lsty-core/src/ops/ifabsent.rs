@@ -10,7 +10,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::Result,
+    errs::{Result, Source},
     list::TaskId,
     todotxt::{Kind, Line, TokenView, is_claim_key},
 };
@@ -51,25 +51,28 @@ impl Tx {
     /// same text. A key id held by a done task or by the done file
     /// finds nothing, so that the add runs into the id rules.
     fn find_open(&self, new: &Line, key: Option<&[u8]>) -> Option<usize> {
-        if let Some(key) = key {
-            if let Some(index) = self.first_open(|_, id| id == Some(key)) {
-                return Some(index);
-            }
-            if self.holds_id(key) {
-                return None;
-            }
+        let held = key.map(|key| self.holders(key));
+        if let Some(held) = held.filter(|held| !held.is_empty()) {
+            let open = held.iter().filter(|at| at.source == Source::Todo);
+            let open = open.filter(|at| self.is_open(at.index));
+            let placed = open
+                .filter_map(|at| Some((self.todo.position(at.index)?, at)));
+            return placed.min().map(|(_, at)| at.index);
         }
-        self.first_open(|line, _| words(line).eq(words(new)))
+        self.first_open(|line| words(line).eq(words(new)))
     }
 
-    fn first_open(
-        &self,
-        hit: impl Fn(&Line, Option<&[u8]>) -> bool,
-    ) -> Option<usize> {
+    /// Whether the todo row `index` is an open task.
+    fn is_open(&self, index: usize) -> bool {
+        self.with_row(index, |line, _| !line.blank && !line.is_done())
+            .unwrap_or(false)
+    }
+
+    fn first_open(&self, hit: impl Fn(&Line) -> bool) -> Option<usize> {
         let order = self.todo.order().iter().copied();
         order.inspect(|_| scanned(1)).find(|&index| {
-            self.with_row(index, |line, id| {
-                !line.blank && !line.is_done() && hit(line, id)
+            self.with_row(index, |line, _| {
+                !line.blank && !line.is_done() && hit(line)
             })
             .unwrap_or(false)
         })
@@ -180,7 +183,7 @@ impl Tx {
     }
 
     fn give_id(&mut self, index: usize, id: &[u8]) -> Result<()> {
-        let row = self.todo.rows_mut().get_mut(index).ok_or_else(gone)?;
+        let row = self.todo.row_mut(index).ok_or_else(gone)?;
         row.raw = append_id(&row.line(), id)?;
         row.path = row.path.max(Path::Action);
         Ok(())

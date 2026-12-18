@@ -291,6 +291,11 @@ pub(super) struct StagedFile {
     /// the first few cost no pass over the rows, which a write that names
     /// one line never pays for.
     walked: Cell<u8>,
+    /// The index of each row changed or added, in the order it happened: a
+    /// row may be logged more than once. A row not in it has the text it
+    /// was read with; `compact` removes such rows when they are blank, and
+    /// a blank line has no id.
+    touched: Vec<usize>,
 }
 
 /// How many asks are answered by a walk of the order before the table is
@@ -407,6 +412,7 @@ impl StagedFile {
             fresh: Cell::new(0),
             below: Cell::new((0, 0)),
             walked: Cell::new(0),
+            touched: Vec::new(),
         }
     }
 
@@ -429,10 +435,18 @@ impl StagedFile {
         &self.order
     }
 
-    /// Every row, to change.
-    pub(super) fn rows_mut(&mut self) -> &mut [Row] {
+    /// Row `index`, to change: it is logged as touched.
+    pub(super) fn row_mut(&mut self, index: usize) -> Option<&mut Row> {
+        let row = self.all.get_mut(index)?;
         self.state = new_state();
-        &mut self.all
+        self.touched.push(index);
+        Some(row)
+    }
+
+    /// The rows changed or added, by index, in the order they were; a row
+    /// may come more than once.
+    pub(super) fn touched(&self) -> &[usize] {
+        &self.touched
     }
 
     /// Drops the parses the rows kept. The text and the state stay.
@@ -445,6 +459,7 @@ impl StagedFile {
     /// Keeps a row apart from the order and says its index.
     pub(super) fn push_row(&mut self, row: Row) -> usize {
         self.state = new_state();
+        self.touched.push(self.all.len());
         self.all.push(row);
         self.all.len() - 1
     }
@@ -522,6 +537,7 @@ impl StagedFile {
             at += 1;
         }
         let index = self.all.len();
+        self.touched.push(index);
         self.all
             .push(Row::added(raw, path, u32::try_from(after).ok()));
         self.order.insert(at, index);
@@ -553,6 +569,7 @@ impl StagedFile {
     pub(super) fn append(&mut self, raw: Arc<[u8]>, path: Path) -> usize {
         self.state = new_state();
         let index = self.all.len();
+        self.touched.push(index);
         self.all.push(Row::added(raw, path, None));
         self.order.push(index);
         if self.fresh.get() == usize::MAX {

@@ -520,8 +520,8 @@ fn a_match_reports_the_task_before_too() {
     assert_eq!(before, [1]);
 }
 
-/// The file, the call, the id, and the code, the `holder.source` text
-/// and the task's id the error shows.
+/// The file, the call, the id, and the code, the holder (its file and
+/// line) and the task's id the error shows.
 struct Refusal {
     label: &'static str,
     todo: &'static str,
@@ -530,7 +530,7 @@ struct Refusal {
     id: Id,
     code: Code,
     holder: &'static str,
-    /// The id of the task the error names.
+    /// The line of the task the error names, and the id that finds it.
     task: &'static str,
 }
 
@@ -542,8 +542,8 @@ const REFUSALS: &[Refusal] = &[
         texts: &["W"],
         id: Id::Chosen("parser"),
         code: Code::IdTaken,
-        holder: "todo",
-        task: "",
+        holder: "todo:1",
+        task: "2",
     },
     Refusal {
         label: "a done task's id wins over an open text match",
@@ -552,8 +552,8 @@ const REFUSALS: &[Refusal] = &[
         texts: &["W"],
         id: Id::Chosen("parser"),
         code: Code::IdTaken,
-        holder: "todo",
-        task: "",
+        holder: "todo:1",
+        task: "3",
     },
     Refusal {
         label: "the done file holds the id",
@@ -562,8 +562,18 @@ const REFUSALS: &[Refusal] = &[
         texts: &["W"],
         id: Id::Chosen("parser"),
         code: Code::IdTaken,
-        holder: "done",
-        task: "",
+        holder: "done:1",
+        task: "1",
+    },
+    Refusal {
+        label: "the done file holds the key, an open line at its place",
+        todo: "V\n",
+        done: Some("x 2026-09-28 W id:parser\n"),
+        texts: &["W id:parser"],
+        id: Id::Implied,
+        code: Code::IdTaken,
+        holder: "done:1",
+        task: "2",
     },
     Refusal {
         label: "another id on the match",
@@ -573,7 +583,7 @@ const REFUSALS: &[Refusal] = &[
         id: Id::Chosen("parser"),
         code: Code::WrongState,
         holder: "",
-        task: "x1",
+        task: "1 id:x1",
     },
     Refusal {
         label: "the id typed again as the one two lines share",
@@ -582,8 +592,8 @@ const REFUSALS: &[Refusal] = &[
         texts: &["A id:x1"],
         id: Id::Implied,
         code: Code::IdTaken,
-        holder: "todo",
-        task: "",
+        holder: "todo:2",
+        task: "1",
     },
     Refusal {
         label: "another id on a line staged earlier in the call",
@@ -593,7 +603,7 @@ const REFUSALS: &[Refusal] = &[
         id: Id::Implied,
         code: Code::WrongState,
         holder: "",
-        task: "",
+        task: "1",
     },
     Refusal {
         label: "the text is checked first",
@@ -607,6 +617,14 @@ const REFUSALS: &[Refusal] = &[
     },
 ];
 
+/// The name of the file of `source`, as a holder's text shows it.
+fn file(source: Source) -> &'static str {
+    match source {
+        Source::Todo => "todo",
+        Source::Done => "done",
+    }
+}
+
 #[test]
 fn if_absent_refusals() {
     for r in REFUSALS {
@@ -617,19 +635,19 @@ fn if_absent_refusals() {
         assert_eq!(err.code(), r.code, "{}", r.label);
         assert_eq!(dir.todo(), r.todo, "{}", r.label);
         if !r.holder.is_empty() {
-            let source = match err.field("holder") {
-                Some(Field::Ref(h)) => Some(h.source),
-                _ => None,
+            let holder = match err.field("holder") {
+                Some(Field::Ref(h)) => {
+                    format!("{}:{}", file(h.source), h.nr.get())
+                }
+                _ => String::new(),
             };
-            let want = if r.holder == "done" {
-                Source::Done
-            } else {
-                Source::Todo
-            };
-            assert_eq!(source, Some(want), "{}", r.label);
+            assert_eq!(holder, r.holder, "{}", r.label);
         }
-        let task = err.task().and_then(|i| i.id.as_deref());
-        assert_eq!(task.unwrap_or_default(), r.task, "{}", r.label);
+        let task = err.task().map_or_else(String::new, |task| {
+            let id = task.id.as_deref().map(|id| format!(" id:{id}"));
+            format!("{}{}", task.nr.get(), id.unwrap_or_default())
+        });
+        assert_eq!(task, r.task, "{}", r.label);
         assert_eq!(err.field("state").is_some(), r.code == Code::WrongState);
     }
 }

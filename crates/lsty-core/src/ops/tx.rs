@@ -2,6 +2,7 @@
 
 use std::{
     borrow::Cow,
+    cell::RefCell,
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
@@ -12,6 +13,7 @@ use rustix::fs::Mode as Perm;
 use super::{
     Pass,
     env::{Actor, Env},
+    idrules::Holders,
     landing::Landing,
     refs::{Target, find, no_task},
     reopen::reopens_empty,
@@ -120,6 +122,8 @@ pub(super) struct Tx {
     called: Vec<Target>,
     /// Who runs it: of an agent, a number its hint names carries a guard.
     pub(super) actor: Actor,
+    /// The lines that will be written with each id asked about.
+    pub(super) holders: RefCell<Holders>,
 }
 
 /// The list built from staged lines, kept with the states of both files
@@ -189,6 +193,7 @@ impl Tx {
             after: None,
             called: Vec::new(),
             actor: Actor::Human,
+            holders: RefCell::default(),
         }
     }
 
@@ -197,15 +202,24 @@ impl Tx {
     }
 
     /// Every row of both files whose text is not the one read, with its
-    /// place.
+    /// place, in the order of the rows.
     pub(super) fn edited_rows(&self) -> impl Iterator<Item = (LineRef, &Row)> {
+        self.touched_rows().filter(|(_, row)| row.edited())
+    }
+
+    /// Every row of both files the write touched, once each, with its
+    /// place, in the order of the rows.
+    pub(super) fn touched_rows(
+        &self,
+    ) -> impl Iterator<Item = (LineRef, &Row)> {
         [Source::Todo, Source::Done]
             .into_iter()
             .flat_map(move |source| {
-                let rows = self.file(source).rows().iter().enumerate();
-                rows.inspect(|_| scanned(1))
-                    .filter(|(_, row)| row.edited())
-                    .map(move |(index, row)| (LineRef { source, index }, row))
+                let file = self.file(source);
+                touched_once(file).filter_map(move |index| {
+                    let row = file.rows().get(index)?;
+                    Some((LineRef { source, index }, row))
+                })
             })
     }
 
@@ -351,7 +365,7 @@ impl Tx {
         }
         let (source, index, id) =
             (task.source(), task.nr().index(), task.task_id());
-        if let Some(row) = self.file_mut(source).rows_mut().get_mut(index)
+        if let Some(row) = self.file_mut(source).row_mut(index)
             && row.handle.is_none()
         {
             row.handle = Some(handle);
@@ -467,7 +481,7 @@ impl Tx {
     ) -> Option<&mut Row> {
         let task = self.snap.task(id)?;
         let (source, index) = (task.source(), task.nr().index());
-        let row = self.file_mut(source).rows_mut().get_mut(index)?;
+        let row = self.file_mut(source).row_mut(index)?;
         if *row.raw == *raw {
             return None;
         }
@@ -495,7 +509,7 @@ impl Tx {
             return;
         };
         let (source, index) = (task.source(), task.nr().index());
-        if let Some(row) = self.file_mut(source).rows_mut().get_mut(index) {
+        if let Some(row) = self.file_mut(source).row_mut(index) {
             row.raw = Arc::default();
             row.blanked = true;
         }
@@ -511,7 +525,7 @@ impl Tx {
         };
         let row = usize::try_from(nr - 1)
             .ok()
-            .and_then(|index| self.todo.rows_mut().get_mut(index));
+            .and_then(|index| self.todo.row_mut(index));
         if let Some(row) = row
             && !row.raw.is_empty()
             && Line::is_blank_text(&row.raw)
@@ -755,4 +769,26 @@ pub(super) fn stamped(
         .name(task, handle.to_owned())
         .of(Of::Fixed(Fixed::StampByText));
     wrong_state(snap, task, task.state(), said, hint)
+}
+
+/// The index of each row of `file` the write touched, once each, in the
+/// order of the rows.
+fn touched_once(file: &StagedFile) -> impl Iterator<Item = usize> + '_ {
+    let log = file.touched();
+    // a log in the order of the rows, as a write of one line leaves it, is
+    // walked as it is
+    let rows: Cow<'_, [usize]> = if log.is_sorted() {
+        Cow::Borrowed(log)
+    } else {
+        // a pass over the log, which a write of one line skips
+        scanned(log.len());
+        let mut sorted = log.to_vec();
+        sorted.sort_unstable();
+        Cow::Owned(sorted)
+    };
+    // a row logged again comes once
+    let mut last = None;
+    (0..rows.len())
+        .filter_map(move |at| rows.get(at).copied())
+        .filter(move |&index| last.replace(index) != Some(index))
 }

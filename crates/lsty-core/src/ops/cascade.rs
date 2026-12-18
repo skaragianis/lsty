@@ -13,7 +13,7 @@ use super::{
     claim::{ByRow, other_holder},
     env::{Actor, Env},
     lifecycle::for_actor,
-    staged::{LineRef, Path, Row, scanned},
+    staged::{LineRef, Path, Row},
     tokens::is_claim_tag,
     tx::Tx,
 };
@@ -54,22 +54,16 @@ impl Tx {
     fn lost_ids(&self) -> BTreeSet<Vec<u8>> {
         let mut lost = self.gone_ids();
         lost.retain(|id| !self.renamed.contains_key(id));
-        if !lost.is_empty() {
-            let held = self.held_ids();
-            lost.retain(|id| self.holders(id, &held).is_empty());
-        }
+        lost.retain(|id| self.holders(id).is_empty());
         lost.extend(self.renamed.keys().cloned());
         lost
     }
 
     /// The ids of the lines that were removed or changed.
     fn gone_ids(&self) -> BTreeSet<Vec<u8>> {
-        [Source::Todo, Source::Done]
-            .into_iter()
-            .flat_map(|source| self.file(source).rows().iter())
-            .inspect(|_| scanned(1))
-            .filter(|row| row.changed())
-            .filter_map(|row| self.id_text(row.was()?))
+        self.touched_rows()
+            .filter(|(_, row)| row.changed())
+            .filter_map(|(_, row)| self.id_text(row.was()?))
             .collect()
     }
 
@@ -198,7 +192,7 @@ impl Tx {
             let waits = after.blockers_of(task).map(named).collect();
             let holder = self.holder(index, &env.actor);
             let said = named(task).of(Of::Stopped(waits, holder));
-            if let Some(row) = self.todo.rows_mut().get_mut(index) {
+            if let Some(row) = self.todo.row_mut(index) {
                 row.set_line(stopped);
             }
             if !self.primary.iter().any(|p| p.line == at) {
@@ -295,7 +289,7 @@ impl Tx {
             next = anchored_cut(&next, today, is_lost)?;
         }
         self.restate((said, at), &line, &next);
-        let row = self.file_mut(at.source).rows_mut().get_mut(at.index)?;
+        let row = self.file_mut(at.source).row_mut(at.index)?;
         row.set_line(next);
         row.path = row.path.max(Path::Action);
         self.side.push(at);
