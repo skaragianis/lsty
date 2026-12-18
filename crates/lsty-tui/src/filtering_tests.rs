@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use jiff::Timestamp;
 use lsty_core::{
     config::{Config, Filter as ConfigFilter, Hidden},
-    errs::Notice,
+    errs::{Fail, Notice},
     keys::{Action, Mods, Named, Stroke},
     ops::LIST_CHANGED,
     todotxt::Kind as TermKind,
@@ -21,10 +21,11 @@ use crate::{
     msg::Msg,
     sidebar::{CONTEXTS, FILTERS, PROJECTS},
     test_util::{
-        NOW, alone, click, cursor_text, deps, instant, keys, load_of,
-        model_of, plain, press, refiltering, reload, screen, settled, started,
-        todo_of, workdir, workdir_model,
+        NOW, above, alone, click, cursor_text, deps, expiry, instant, keys,
+        load_of, model_of, plain, press, refiltering, reload, screen, settled,
+        started, todo_of, workdir, workdir_model,
     },
+    watch::Notice as WatchNotice,
 };
 
 const LIST: &str = "(A) Call client +work @phone due:2026-09-29\n\
@@ -364,16 +365,29 @@ fn enter_on_a_search_that_does_not_parse_does_nothing() {
     keys(&mut model, "/inv -");
     assert_eq!(nrs(&model), [2]);
     assert_eq!(chip_texts(&model), ["inv"]);
-    let above = screen(&model, 80, 24).swap_remove(22);
+    let shown = above(&model);
     assert!(
-        above.starts_with("filter: \"-\" negates nothing"),
-        "{above}"
+        shown.starts_with("filter: \"-\" negates nothing"),
+        "{shown}"
     );
+    // A message that comes now waits under the error, and shows when it goes.
+    let down = std::io::Error::other("gone");
+    model.update(Msg::Notice(WatchNotice::Failed(Fail::of(&down))));
+    assert!(above(&model).starts_with("filter:"));
+    keys(&mut model, "<BS>");
+    assert!(above(&model).contains("can't watch"));
+    keys(&mut model, "-");
     keys(&mut model, "<CR>");
     assert_eq!(model.mode().as_str(), "command");
     assert_eq!(model.search.text(), "");
     keys(&mut model, "x<BS><BS><CR>");
     assert_eq!(model.search.text(), "inv");
+    // Closing the line puts a message that waited on the status line, with
+    // its timer.
+    let (_dir, mut model) = workdir_model(LIST, alone());
+    keys(&mut model, "/inv -");
+    model.update(Msg::Notice(WatchNotice::Failed(Fail::of(&down))));
+    assert!(expiry(&keys(&mut model, "<Esc>")).is_some());
 }
 
 #[test]

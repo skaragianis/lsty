@@ -294,7 +294,6 @@ impl Model {
             return Some(rows);
         }
         if self.refused(Action::ReselectVisual, 1) {
-            self.message.tone = messages::Tone::Alert;
             return None;
         }
         let (a, c) = self.last_visual_rows().ok()?;
