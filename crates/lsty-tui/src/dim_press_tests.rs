@@ -602,28 +602,24 @@ const UNSAID: [(Pair, &str); 1] = [(
 
 /// The seeds that, together, make each kind of `SEEDED` and judge each pair
 /// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
-const WITNESSES: [&str; 49] = [
-    "a-blocker-in-both-files-is-its-open-todo-copy",
+const WITNESSES: [&str; 44] = [
     "a-delete-of-the-prerequisite-of-a-line-of-only-tags-is-refused-as-would-be-empty",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
-    "a-field-dep-on-a-renewed-twin-says-the-line-its-old-dep-followed-to",
     "a-field-save-that-renews-a-twin-id-writes-each-line-that-waited-for-it",
     "a-key-twin-refusal-names-every-other-row",
     "a-loop-through-a-done-task-is-refused-and-said-when-it-comes-back",
     "a-paste-after-a-refused-redo-reads-the-dependent-as-the-undo-left-it",
-    "a-paste-of-a-line-put-back-behind-the-list-relinks-nothing",
     "a-paste-over-a-dependent-the-list-archived-behind-a-line-taken-out-says-it-gone",
     "a-paste-undone-and-pasted-again-relinks-a-dependent-of-two-copies-on-ids-held",
     "a-prompt-after-an-outside-edit-writes-only-its-own-tasks-and-a-dep-on-a-twin-names-the-id-it-gave",
     "a-rec-typed-that-is-no-recurrence-is-said-not-valid",
     "a-redo-names-a-finished-move-where-its-task-is-now",
+    "a-redo-of-an-archive-over-its-interrupted-copy-names-it-by-id-when-no-row-shows-it",
     "a-redo-says-no-claim-note-of-its-step-again",
     "a-redo-that-would-link-a-twin-refuses",
-    "a-refused-paste-names-the-line-it-would-add-by-its-words",
     "a-refused-undo-of-the-cut-keeps-its-dependents",
     "a-repeated-tag-that-would-start-the-text-with-a-stamp-is-refused",
     "a-task-done-with-a-bad-rec-says-no-next-occurrence",
-    "a-twin-refusal-names-the-row-shown-1",
     "a-visual-move-counts-the-tasks-moved-and-set-refuses-the-selection",
     "an-archived-id-lsty-may-not-write-finds-no-single-task",
     "an-undo-of-a-cut-self-loop-beside-an-outside-twin-brings-back-its-loop",
@@ -640,7 +636,6 @@ const WITNESSES: [&str; 49] = [
     "due-today-over-a-done-task-is-refused",
     "due-today-sets-then-refuses",
     "esc-after-a-refused-commit-drops-the-edit-as-a-cancel",
-    "go-renews-the-id-of-a-task-it-finds-none-by",
     "redo-of-a-move-beside-a-twin-names-its-line",
     "reopen-says-back-to-the-agent-that-started-it",
     "reopen-stops-a-dependent-claimed-by-an-agent",

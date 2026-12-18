@@ -21,10 +21,10 @@ use lsty_core::{
 };
 
 use super::{
-    failed::quietly,
     Files, Kind, Message, Press, Rows, Side,
     claims::shut_held,
     clip::Links,
+    failed::quietly,
     finished::name_finished,
     has_id, line_at,
     said::{ClauseKind, KindName, Shut},
