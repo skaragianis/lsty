@@ -123,8 +123,9 @@ pub fn read_both<A: AsRef<[u8]>>(
             if changed.reordered {
                 let both = changed.went.intersection(&changed.came).copied();
                 let lines = old.iter().zip(&plain);
-                let kept = lines.filter(|(_, m)| paired(m).is_some());
-                let twins = both.chain(kept.map(|(line, _)| line.as_ref()));
+                let paired_lines = lines.filter(|(_, m)| paired(m).is_some());
+                let twins =
+                    both.chain(paired_lines.map(|(line, _)| line.as_ref()));
                 changed.twins = twins.collect();
             }
             Read {
