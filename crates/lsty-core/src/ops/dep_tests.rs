@@ -11,6 +11,8 @@ use crate::{
     todotxt::Line,
 };
 
+mod many_links;
+
 const PLAIN: ClaimOpts = ClaimOpts { takeover: false };
 const TAKEOVER: ClaimOpts = ClaimOpts { takeover: true };
 
@@ -1712,12 +1714,13 @@ fn run_case(case: &Case) {
 
 #[test]
 fn dep_rows() {
-    DEP_ROWS.iter().for_each(run_case);
+    DEP_ROWS.iter().chain(many_links::DEP).for_each(run_case);
 }
 
 #[test]
 fn undep_rows() {
-    UNDEP_ROWS.iter().for_each(run_case);
+    let rows = UNDEP_ROWS.iter().chain(many_links::UNDEP);
+    rows.for_each(run_case);
 }
 
 #[test]

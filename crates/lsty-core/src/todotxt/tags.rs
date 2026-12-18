@@ -1,3 +1,5 @@
+use std::{borrow::Cow, collections::HashSet, hash::Hash};
+
 use jiff::{Timestamp, civil::DateTime, tz::Offset};
 
 use super::{
@@ -103,7 +105,9 @@ pub struct Tags<'a> {
     pub owner: Option<&'a [u8]>,
     /// The `id:` value, as written by whichever tool wrote it.
     pub id: Option<&'a [u8]>,
-    /// The `dep:` values, in order of first appearance.
+    /// The `dep:` values, in order of first appearance up to `FEW` of them,
+    /// as read past that: a line with more may name one twice, and the list
+    /// build keeps each once.
     pub deps: Vec<&'a [u8]>,
     /// The values of the `id:` tags after the first.
     pub extra_ids: Vec<&'a [u8]>,
@@ -164,7 +168,7 @@ pub(crate) fn is_single_valued(key: &[u8]) -> bool {
 
 /// As many tags as most lines have at most; [`Line::repeats`] looks at so
 /// few without an allocation.
-const FEW: usize = 32;
+const MOST: usize = 32;
 
 /// The keys every tag of which on a line counts. Of any other key the
 /// first counts.
@@ -231,11 +235,41 @@ pub(crate) fn parse_stamp(v: &[u8]) -> Option<DateTime> {
 }
 
 impl<'a> Tags<'a> {
+    /// The `dep:` values of the line, each once, in order of first
+    /// appearance: what a reader that lists them wants.
+    pub fn distinct_deps(&self) -> Cow<'_, [&'a [u8]]> {
+        if self.deps.len() <= FEW {
+            return Cow::Borrowed(&self.deps);
+        }
+        let mut deps = self.deps.clone();
+        first_of_each(&mut deps);
+        Cow::Owned(deps)
+    }
+
+    /// Adds a prerequisite as the line reads it: a repeat among the first
+    /// `FEW` is dropped, past them it is kept (the list build drops it
+    /// once, where it is built).
+    fn add_dep(&mut self, value: &'a [u8]) {
+        match self.deps.len() {
+            0 => self.deps.push(value),
+            n if n < FEW => {
+                if !scan(self.deps.iter().copied(), value) {
+                    self.deps.push(value);
+                }
+            }
+            _ => self.push_many(value),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_many(&mut self, value: &'a [u8]) {
+        self.deps.push(value);
+    }
+
     fn add(&mut self, tok: TokenView<'a>, seen: &mut [bool; Single::COUNT]) {
         if tok.key == b"dep" {
-            if !self.deps.contains(&tok.value) {
-                self.deps.push(tok.value);
-            }
+            self.add_dep(tok.value);
             return;
         }
         let Some(single) = Single::of(tok.key) else {
@@ -296,6 +330,53 @@ impl<'a> Tags<'a> {
     }
 }
 
+/// How many values are compared one by one; more go through a set.
+pub(crate) const FEW: usize = 8;
+
+/// Counts `values` compared or hashed by a question about links
+/// (`WORDS`).
+pub(crate) fn compared(
+    #[cfg_attr(
+        not(test),
+        expect(unused_variables, reason = "counted in tests")
+    )]
+    values: usize,
+) {
+    #[cfg(test)]
+    super::build::WORDS.with(|n| n.set(n.get() + values));
+}
+
+/// Whether `few` has `value`, counting each item compared.
+pub(crate) fn scan<T: PartialEq + Copy>(
+    few: impl IntoIterator<Item = T>,
+    value: T,
+) -> bool {
+    few.into_iter().any(|have| {
+        compared(1);
+        have == value
+    })
+}
+
+/// `values` without the repeats after a value's first: few compared one
+/// by one, many each found in a set.
+pub(crate) fn first_of_each<T: Copy + Eq + Hash>(values: &mut Vec<T>) {
+    if values.len() > FEW {
+        compared(values.len());
+        let mut seen = HashSet::with_capacity(values.len());
+        values.retain(|&value| seen.insert(value));
+        return;
+    }
+    let mut kept = 0;
+    for at in 0..values.len() {
+        let value = values[at];
+        if !scan(values[..kept].iter().copied(), value) {
+            values[kept] = value;
+            kept += 1;
+        }
+    }
+    values.truncate(kept);
+}
+
 impl Line {
     /// The typed view of the line's first-class tags.
     pub fn tags(&self) -> Tags<'_> {
@@ -318,7 +399,7 @@ impl Line {
     pub fn repeats(&self) -> Vec<TokenView<'_>> {
         let tags = || self.of_kind(Kind::Tag);
         let room = keys::room(tags().count());
-        let (mut few, mut many) = ([keys::FREE; keys::room(FEW)], Vec::new());
+        let (mut few, mut many) = ([keys::FREE; keys::room(MOST)], Vec::new());
         let slots = if room > few.len() {
             many.resize(room, keys::FREE);
             many.as_mut_slice()
@@ -336,7 +417,8 @@ impl Line {
     /// Whether the line has few tags and [`Line::repeats`] none, which this
     /// tells without an allocation.
     pub(crate) fn is_few_without_repeats(&self) -> bool {
-        self.of_kind(Kind::Tag).nth(FEW).is_none() && self.repeats().is_empty()
+        self.of_kind(Kind::Tag).nth(MOST).is_none()
+            && self.repeats().is_empty()
     }
 
     /// The priority of the task whatever its state: the `(A)` field, or

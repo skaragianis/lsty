@@ -99,9 +99,11 @@ pub(super) fn slot(source: Source) -> usize {
 #[cfg(test)]
 fn uncounted<R>(f: impl FnOnce() -> R) -> R {
     let (looked, scanned) = (LOOKED.get(), SCANNED.get());
+    let words = crate::todotxt::WORDS.get();
     let answer = f();
     LOOKED.set(looked);
     SCANNED.set(scanned);
+    crate::todotxt::WORDS.set(words);
     answer
 }
 

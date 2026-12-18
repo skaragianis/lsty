@@ -3,6 +3,8 @@
 //! the same (typing kept, a reopen, an undo, an id moved) is said.
 
 use std::{
+    borrow::Borrow,
+    cell::OnceCell,
     collections::HashSet,
     hash::{Hash, Hasher},
 };
@@ -15,9 +17,46 @@ use super::{
 };
 use crate::{
     errs::{Clause, Code, Error, Field, Name, Ref, Result},
-    list::{Links, Loops, Snapshot, Task, TaskId},
-    todotxt::Line,
+    list::{Loops, Snapshot, Task, TaskId},
+    todotxt::{FEW, Line, compared, scan},
 };
+
+/// Tasks that are asked about again and again: scanned when few, held in
+/// a set built at the first ask when many.
+pub(super) struct Among<'a, T> {
+    ids: &'a [T],
+    set: OnceCell<HashSet<T>>,
+}
+
+impl<'a, T: Copy + Eq + Hash> Among<'a, T> {
+    pub(super) fn new(ids: &'a [T]) -> Self {
+        compared(1);
+        Self {
+            ids,
+            set: OnceCell::new(),
+        }
+    }
+
+    pub(super) fn has<Q>(&self, id: &Q) -> bool
+    where
+        T: Borrow<Q>,
+        Q: Eq + Hash + ?Sized,
+    {
+        if self.ids.len() <= FEW {
+            compared(self.ids.len());
+            return self.ids.iter().any(|have| have.borrow() == id);
+        }
+        let set = self.set.get_or_init(|| self.ids.iter().copied().collect());
+        set.contains(id)
+    }
+}
+
+/// A task of the list a write leaves as the write read it: whether it
+/// was open, and the tasks it waited for, asked about link by link.
+struct Read<'a> {
+    open: bool,
+    waited: Among<'a, TaskId>,
+}
 
 impl Tx {
     /// Refuses every new `dep:` that closes a loop.
@@ -46,13 +85,18 @@ impl Tx {
             after.loops(Snapshot::blockers),
             after.loops(Snapshot::waits),
         ];
-        let mut loops: Vec<_> = tasks
-            .flat_map(|t| {
-                let read = self.read_as(t);
-                let back = |&p: &TaskId| self.new_loop(&kinds, (t, read), p);
-                after.waits(t).iter().filter_map(back).collect::<Vec<_>>()
-            })
-            .collect();
+        let mut loops = Vec::new();
+        for t in tasks {
+            let read = self.read_as(t);
+            let read = Read {
+                open: read.is_some_and(Task::is_open),
+                waited: Among::new(
+                    read.map_or(&[][..], |r| self.snap.waits(r)),
+                ),
+            };
+            let back = |&p: &TaskId| self.new_loop(&kinds, (t, &read), p);
+            loops.extend(after.waits(t).iter().filter_map(back));
+        }
         // The task the write changed leads its loop.
         let row = |t: TaskId| after.task(t).and_then(|t| self.row_of(t));
         loops.sort_by_key(|path| !row(path[0]).is_some_and(Row::changed));
@@ -82,35 +126,31 @@ impl Tx {
 
     /// The loop back to `task` through its link to `pre`, when the link is
     /// new: one of open tasks when `pre` is a new blocker, else one through
-    /// tasks open or done when it is a new wait. `read` is the task as the
-    /// write read it.
+    /// tasks open or done when it is a new wait. A link blocks when both
+    /// its tasks are open; `read` is the task as the write read it.
     fn new_loop(
         &self,
         [open, all]: &[Loops<'_>; 2],
-        (task, read): (&Task, Option<&Task>),
+        (task, read): (&Task, &Read<'_>),
         pre: TaskId,
     ) -> Option<Vec<TaskId>> {
         let after = open.snap;
-        let new = |links: Links| !self.was_link(after, (read, pre), links);
+        let is_open =
+            |snap: &Snapshot, t| snap.task(t).is_some_and(Task::is_open);
+        // `pre` as the write read it, when the task waited for it then
+        let had = self.was_of(after, pre).filter(|p| read.waited.has(p));
+        let was_blocker =
+            had.is_some_and(|p| read.open && is_open(&self.snap, p));
         let walk =
             |kind: &Loops<'_>| kind.through(task.task_id(), [pre].into_iter());
-        let blocker =
-            after.blockers(task).contains(&pre) && new(Snapshot::blockers);
+        let blocker = task.is_open() && is_open(after, pre) && !was_blocker;
         let found = blocker.then(|| walk(open)).flatten();
-        found.or_else(|| new(Snapshot::waits).then(|| walk(all))?)
+        found.or_else(|| had.is_none().then(|| walk(all))?)
     }
 
-    /// Whether `read`, the task as the write read it, had of its `links`
-    /// the one read as the task `pre` of the list the write leaves.
-    fn was_link(
-        &self,
-        after: &Snapshot,
-        (read, pre): (Option<&Task>, TaskId),
-        links: Links,
-    ) -> bool {
-        let pre = after.task(pre).and_then(|p| self.row_of(p)?.was());
-        read.zip(pre)
-            .is_some_and(|(t, p)| links(&self.snap, t).contains(&p))
+    /// The task `pre` of the list the write leaves, as the write read it.
+    fn was_of(&self, after: &Snapshot, pre: TaskId) -> Option<TaskId> {
+        after.task(pre).and_then(|p| self.row_of(p)?.was())
     }
 
     /// The task `task` of the list the write leaves, as the write read it.
@@ -125,20 +165,33 @@ impl Tx {
         index.and_then(|&i| file.rows().get(i))
     }
 
-    /// The ids of the `dep:` tokens the row, whose text is the line `now`,
-    /// gained over the task it was read as, in place or moved here.
-    pub(super) fn new_deps(&self, row: &Row, now: &Line) -> Vec<Vec<u8>> {
-        if !row.edited() {
+    /// The ids of the `dep:` tokens `now`, the line of the row, gained
+    /// over the task it was read as, in place or moved here; one may be
+    /// named twice.
+    pub(super) fn new_deps<'l>(
+        &self,
+        row: &Row,
+        now: &'l Line,
+    ) -> Vec<&'l [u8]> {
+        let mut deps = now.deps().peekable();
+        if !row.edited() || deps.peek().is_none() {
             return Vec::new();
         }
         let was = row.was().and_then(|t| self.line(t));
-        let have = was.map_or_default(|l| l.tags().deps);
-        now.tags()
-            .deps
-            .into_iter()
-            .filter(|id| !have.contains(id))
-            .map(<[u8]>::to_vec)
-            .collect()
+        let mut had: Vec<&[u8]> = was.map_or_default(|l| l.deps().collect());
+        // many: sorted in place, so that nothing is held beside them
+        let many = had.len() > FEW;
+        if many {
+            had.sort_unstable();
+        }
+        let has = |id| {
+            if many {
+                had.binary_search(&id).is_ok()
+            } else {
+                scan(had.iter().copied(), id)
+            }
+        };
+        deps.filter(|&id| !has(id)).collect()
     }
 
     /// The first loop a new link closes: the row's task, then the tasks
@@ -159,18 +212,57 @@ impl Tx {
             }
             let id = *self.tasks_after(after, [at]).first()?;
             let task = after.task(id)?;
-            let read = self.read_as(task);
-            let named = |p: TaskId| {
-                let p = after.task(p).and_then(|p| after.id_text(p));
-                p.is_some_and(|n| added.iter().any(|a| a == n))
-            };
-            let new = |&p: &TaskId| {
-                (p == id || named(p))
-                    && !self.was_link(after, (read, p), Snapshot::waits)
-            };
-            let pres = after.waits(task).iter().copied().filter(new);
-            loops.through(id, pres)
+            if added.len() <= FEW {
+                loops.through(id, self.few_new(after, task, &added))
+            } else {
+                loops.through(
+                    id,
+                    self.many_new(after, task, &added).into_iter(),
+                )
+            }
         })
+    }
+
+    /// The links of `task` that are new, and named by the few `added` or
+    /// to itself, compared one by one as `through` asks.
+    fn few_new<'s>(
+        &'s self,
+        after: &'s Snapshot,
+        task: &'s Task,
+        added: &'s [&'s [u8]],
+    ) -> impl Iterator<Item = TaskId> + 's {
+        let (id, read) = (task.task_id(), self.read_as(task));
+        let named =
+            move |p| id_named(after, p, |n| scan(added.iter().copied(), n));
+        let waited = move |q| {
+            let waits = read.map_or(&[][..], |t| self.snap.waits(t));
+            scan(waits.iter().copied(), q)
+        };
+        let new = move |&p: &TaskId| {
+            let was = self.was_of(after, p);
+            (p == id || named(p)) && !was.is_some_and(waited)
+        };
+        after.waits(task).iter().copied().filter(new)
+    }
+
+    /// The same with many `added`: sets, dropped on return.
+    fn many_new(
+        &self,
+        after: &Snapshot,
+        task: &Task,
+        added: &[&[u8]],
+    ) -> Vec<TaskId> {
+        let id = task.task_id();
+        let set: HashSet<&[u8]> = added.iter().copied().collect();
+        let waits = self.read_as(task).map(|t| self.snap.waits(t));
+        let waited = waits.map(Among::new);
+        let new = |&p: &TaskId| {
+            let was = self.was_of(after, p);
+            let had = |q| waited.as_ref().is_some_and(|w| w.has(&q));
+            (p == id || id_named(after, p, |n| set.contains(n)))
+                && !was.is_some_and(had)
+        };
+        after.waits(task).iter().copied().filter(new).collect()
     }
 
     /// The refusal: each task named, for the `human` or the agent, by its
@@ -268,11 +360,18 @@ impl Hash for Ring<'_> {
     }
 }
 
+/// Whether the id of the task `p` of `after` is one `named` accepts.
+fn id_named(
+    after: &Snapshot,
+    p: TaskId,
+    named: impl Fn(&[u8]) -> bool,
+) -> bool {
+    let id = after.task(p).and_then(|p| after.id_text(p));
+    id.is_some_and(named)
+}
+
 /// Whether `line` has a `dep:` on its own id.
 fn names_itself(line: &Line) -> bool {
     let id = line.tokens().find(|t| t.is_tag(b"id"));
-    id.is_some_and(|id| {
-        line.tokens()
-            .any(|t| t.is_tag(b"dep") && t.value == id.value)
-    })
+    id.is_some_and(|id| line.deps().any(|dep| dep == id.value))
 }

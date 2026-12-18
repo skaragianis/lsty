@@ -4,6 +4,7 @@ use super::{
     Parts, is_gap,
     name::trim_name,
     parse, share,
+    tags::FEW,
     tokens::{Token, Tokens},
 };
 pub use crate::priority::Priority;
@@ -435,9 +436,15 @@ impl Line {
         if !found.is_empty() {
             super::build::CUT.with(|n| n.set(n.get() + 1));
         }
-        if found.is_empty() {
-            return self.clone();
+        if found.len() <= FEW {
+            let one_by_one = |line: Self, i| line.without(i).unwrap_or(line);
+            return found.into_iter().rev().fold(self.clone(), one_by_one);
         }
+        self.cut_many(&found)
+    }
+
+    /// The line without the tokens `found`, many of them, in one pass.
+    fn cut_many(&self, found: &[usize]) -> Self {
         // The bytes `without` takes from the last token on to the first,
         // as ranges of the raw line: each looks at the byte that follows
         // its token in the line the later cuts left, which is the byte

@@ -133,9 +133,11 @@ fn spread_beside_a_chain(n: usize) -> Counted {
         .chain(waits);
     let dir = folder(todo.collect::<Vec<_>>().concat(), None);
     let (waiting, pres) = (numbers(n + 14..=2 * n + 13), numbers(1..=12));
-    counted(|| {
+    let counts = counted(|| {
         dep(&dir.env(), &target(&waiting), &target(&pres), None).expect("dep");
-    })
+    });
+    // The more tasks, the more links each has, and each is read.
+    Counted { words: 0, ..counts }
 }
 
 /// `n` tasks that each hold `P0`, which leads to them, and the half of `n`
@@ -161,9 +163,10 @@ fn fan_beside_a_chain(n: usize) -> Counted {
     let counts = counted(|| {
         dep(&dir.env(), &target(&waiting), &target(&pres), None).expect("dep");
     });
-    // The links written grow with both, and each looks up its id.
+    // The links written grow with both, and each is read and looked up.
     Counted {
         looked: 0,
+        words: 0,
         ..counts
     }
 }
@@ -438,6 +441,68 @@ fn undep_of_many(n: usize) -> Counted {
     })
 }
 
+/// The `n` tasks of a file added again, each by its text, if absent.
+fn texts_if_absent(n: usize) -> Counted {
+    let each = |i: usize| format!("T{i}\n");
+    let dir = folder((0..n).rev().map(each).collect::<String>(), None);
+    let params = AddParams {
+        texts: (0..n).map(|i| format!("T{i}")).collect(),
+        if_absent: true,
+        ..AddParams::default()
+    };
+    counted(|| {
+        add(&dir.env(), &params).expect("add");
+    })
+}
+
+/// The first of `n + 1` tasks made to wait for the `n` after it, which
+/// have ids or are given them.
+fn waiting_on_many(n: usize, ids: bool) -> Counted {
+    let each = |i: usize| {
+        let id = if ids {
+            format!(" id:p{i}")
+        } else {
+            String::new()
+        };
+        format!("P{i}{id}\n")
+    };
+    let dir =
+        folder(format!("W\n{}", (0..n).map(each).collect::<String>()), None);
+    let pres = parse_refs(&nrs(2..=n + 1)).expect("refs");
+    counted(|| {
+        dep(&dir.env(), &target("1"), &pres, None).expect("dep");
+    })
+}
+
+/// The first of `n + 1` tasks that waits for the `n` after it, changed by
+/// `run` with the first and the `n` after it.
+fn on_many(
+    n: usize,
+    run: impl Fn(&Env<'_>, &[Target], &[Target]) -> Result<Outcome>,
+) -> Counted {
+    let ids = |i: usize| format!("P{i} id:p{i}\n");
+    let dep = |i: usize| format!(" dep:p{i}");
+    let deps: String = (0..n).map(dep).collect();
+    let todo = format!("W{deps}\n{}", (0..n).map(ids).collect::<String>());
+    let dir = folder(todo, None);
+    let pres = parse_refs(&nrs(2..=n + 1)).expect("refs");
+    counted(|| {
+        run(&dir.env(), &target("1"), &pres).expect("run");
+    })
+}
+
+/// The first of `n + 1` tasks that waits for the `n` after it, made to
+/// wait for none.
+fn undep_on_many(n: usize) -> Counted {
+    on_many(n, undep)
+}
+
+/// The first of `n + 1` tasks that waits for the `n` after it, made to
+/// wait for them again.
+fn redep_on_many(n: usize) -> Counted {
+    on_many(n, |env, task, pres| dep(env, task, pres, None))
+}
+
 /// `n` lines that all carry `id:t` each given an id of its own.
 fn ids_of_twins(n: usize) -> Counted {
     let each = |i: usize| format!("T{i} id:t\n");
@@ -564,6 +629,14 @@ const GROWTH_ROWS: &[Growth] = &[
     ("lines with a dep: added", deps_added),
     ("keyed lines added if absent", keyed_if_absent),
     ("undep of many on one", undep_of_many),
+    ("texts added if absent", texts_if_absent),
+    ("one task waiting for many with ids", |n| {
+        waiting_on_many(n, true)
+    }),
+    ("one task waiting for many without ids", |n| {
+        waiting_on_many(n, false)
+    }),
+    ("undep of one on many", undep_on_many),
     ("ids given to chained twins", ids_of_chained_twins),
     ("ids given to plain lines between twins", ids_between_twins),
     ("many with ids removed", |n| {
@@ -691,6 +764,9 @@ fn the_passes_over_a_file_are_counted_row_by_row() {
     assert_eq!(scans("", adding(&["N"], false)), (true, 100), "add");
     let if_absent = scans("", adding(&["N"], true));
     assert_eq!(if_absent, (true, 110), "add if absent");
+    // the first ask stops at the row it finds
+    let found = scans("", adding(&["T0"], true));
+    assert_eq!(found, (true, 73), "add if absent, found at once");
     // one walk answers whether each new id is taken
     let ids = scans("", adding(&["N id:n", "M id:m"], false));
     assert_eq!(ids, (true, 106), "add two with ids");
@@ -703,6 +779,46 @@ fn the_passes_over_a_file_are_counted_row_by_row() {
     assert_eq!(twin, (false, 42), "archive a twin");
     let del = scans("", |env| del(env, &target("3"), ClaimOpts::default()));
     assert_eq!(del, (true, 72), "del");
+}
+
+/// The words a `dep` or `undep` of the first task on a few or many counts:
+/// the lines lexed, and the links compared, a few one by one and many in a
+/// set, so that each way of comparing is seen when the other runs instead.
+#[test]
+fn a_dep_on_few_compares_links_one_by_one() {
+    let dir = ten("");
+    let words = counted(|| {
+        dep(&dir.env(), &target("1"), &target("2,3"), None).expect("dep");
+    })
+    .words;
+    assert_eq!(words, 25, "dep 1 on 2,3");
+    // and with the one it waited for as read
+    let dir = ten("W dep:t0\n");
+    let words = counted(|| {
+        dep(&dir.env(), &target("1"), &target("3,4"), None).expect("dep");
+    })
+    .words;
+    assert_eq!(words, 37, "dep 1, waiting for 2, on 3,4");
+    // a few are cut from the line one by one
+    crate::todotxt::CUT.set(0);
+    let words = counted(|| {
+        undep(&dir.env(), &target("1"), &target("2,3")).expect("undep");
+    })
+    .words;
+    let cuts = crate::todotxt::CUT.get();
+    assert_eq!((words, cuts), (32, 2), "undep 1 on 2,3");
+    // many links are each looked up in a set: one by one, each `dep:` of
+    // the hundred would be compared with the hundred
+    let many = waiting_on_many(100, true).words;
+    assert_eq!(many, 793, "dep 1 on a hundred");
+    assert_eq!(redep_on_many(100).words, 919, "dep 1 on its hundred again");
+    let more = on_many(100, |env, task, _| append(env, task, "dep:p0"));
+    assert_eq!(more.words, 776, "a dep: appended to a hundred");
+    // an added line has no dep to compare with the task it was read as
+    let dir = ten("");
+    let add = adding(&["N", "M"], false);
+    let words = counted(|| drop(add(&dir.env()))).words;
+    assert_eq!(words, 26, "add two");
 }
 
 /// Ten tasks with ids after `first`, and a done file of two.

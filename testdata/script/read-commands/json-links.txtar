@@ -5,6 +5,10 @@ exec lsty show 1 --json --no-config
 stdout '"files":\[\{"kind":"file","raw":"a.md","path":"'$WORK'/a.md","exists":false\},\{"kind":"url","url":"https://x.org/a"\},\{"kind":"file","raw":"b.md","path":"'$WORK'/b.md","exists":false\}\]\}'
 exec lsty show 2 --json --no-config
 stdout '"files":\[\{"kind":"file","raw":"//h/p.md","path":"/h/p.md","exists":false\}\]\}'
+# a prerequisite named twice past the eighth is listed once
+exec lsty show 3 --json --no-config
+stdout '"deps":\["a","b","c","d","e","f","g","h","i"\],'
 -- todo.txt --
 Read file:a.md (see:https://x.org/a). file:b.md
 Open file://h/p.md
+W dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:a dep:i

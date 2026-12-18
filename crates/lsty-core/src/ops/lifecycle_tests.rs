@@ -110,6 +110,19 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "a reopen that brings a loop back through a task of many links says it",
+        todo: "W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:z\nA id:a\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\n",
+        done: Some("x 2026-09-28 Z id:z dep:w\n"),
+        refs: "done:1",
+        ops: &[Op::Reopen],
+        want: "W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:z\nA id:a\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\nZ id:z dep:w\n",
+        msgs: &[
+            "done:1 reopened as 10",
+            "10 → 1 → 10 is now a dependency cycle",
+        ],
+        ..BASE
+    },
+    Case {
         name: "a reopen that brings a loop back says it",
         todo: "B id:b dep:h\n",
         done: Some("x 2026-09-28 H id:h dep:b\n"),
@@ -136,6 +149,18 @@ const CASES_A: &[Case] = &[
             "4 reopened",
             "1 → 2 → 1 is now a dependency cycle",
             "3 → 4 → 3 is now a dependency cycle",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "a reopen says the loop through a link to it of an open task",
+        todo: "x 2026-09-28 P id:p dep:z\nZ id:z dep:p dep:a\nA id:a dep:p\n",
+        ops: &[Op::Reopen],
+        want: "P id:p dep:z\nZ id:z dep:p dep:a\nA id:a dep:p\n",
+        msgs: &[
+            "1 reopened",
+            "1 → 2 → 1 is now a dependency cycle",
+            "3 → 1 → 2 → 3 is now a dependency cycle",
         ],
         ..BASE
     },

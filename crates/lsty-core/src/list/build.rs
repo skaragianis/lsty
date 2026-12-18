@@ -15,7 +15,7 @@ use crate::{
     dates::Date,
     discover::Found,
     errs::{Nr, Source},
-    todotxt::{File, Line, Tags},
+    todotxt::{FEW, File, Line, Tags, compared},
 };
 
 /// What derive keeps of a line besides its task: what the whole-list
@@ -91,9 +91,12 @@ impl<'a> Lines<'a> {
     }
 
     fn add(&mut self, line: &'a Line, at: &Place, when: &When) {
-        let tags = line.tags();
+        let mut tags = line.tags();
         let start = self.deps.len();
         self.deps.extend_from_slice(&tags.deps);
+        if tags.deps.len() > FEW {
+            self.distinct_deps(start, std::mem::take(&mut tags.deps));
+        }
         // A loop: `extend` would reserve on every line, and few have any.
         for id in &tags.extra_ids {
             self.extra_ids.push(id.to_vec());
@@ -107,6 +110,30 @@ impl<'a> Lines<'a> {
             open,
             deps: start..self.deps.len(),
         });
+    }
+
+    /// Keeps each of the many deps a line read once, the first of each:
+    /// the one that sits earliest in the line, found in `read`, the
+    /// line's own list of them, sorted so that no set is held beside it.
+    #[cold]
+    #[inline(never)]
+    fn distinct_deps(&mut self, start: usize, mut read: Vec<&'a [u8]>) {
+        compared(read.len());
+        read.sort_unstable_by_key(|&v| (v, v.as_ptr()));
+        read.dedup();
+        let first = |v: &[u8]| {
+            let at = read.binary_search_by_key(&v, |&r| r);
+            at.is_ok_and(|i| read[i].as_ptr() == v.as_ptr())
+        };
+        let mut kept = start;
+        for at in start..self.deps.len() {
+            let v = self.deps[at];
+            if first(v) {
+                self.deps[kept] = v;
+                kept += 1;
+            }
+        }
+        self.deps.truncate(kept);
     }
 }
 

@@ -577,12 +577,13 @@ fn waits_for(raw: &[u8], ids: &[Vec<u8>]) -> bool {
 }
 
 /// The ids that `from` waits on and `to` does not.
-fn lost_deps(from: &[u8], to: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn lost_deps(from: &[u8], to: &[u8]) -> Vec<Vec<u8>> {
     let (from, to) = (Line::parse(from), Line::parse(to));
-    let (had, still) = (from.tags().deps, to.tags().deps);
-    had.into_iter()
+    let (had, still) = (from.tags(), to.tags());
+    let (had, still) = (had.distinct_deps(), still.distinct_deps());
+    had.iter()
         .filter(|d| !still.contains(d))
-        .map(<[u8]>::to_vec)
+        .map(|d| d.to_vec())
         .collect()
 }
 

@@ -24,7 +24,7 @@ mod trim;
 mod url;
 
 #[cfg(test)]
-pub(crate) use build::{BUILT, CUT};
+pub(crate) use build::{BUILT, CUT, WORDS};
 pub(crate) use build::{Parts, anchored, anchored_cut, anchored_line, build};
 pub use file::File;
 pub use filelink::FileLink;
@@ -39,8 +39,10 @@ pub(crate) use name::{holds_name, name_has_prefix, trim_name};
 pub use nr::Nr;
 pub(crate) use parse::{BOM, exact, is_date, needs_date, raw_id, typed_parts};
 pub use parse::{inside_span, is_gap};
+pub(crate) use tags::{
+    FEW, RecUnit, compared, first_of_each, is_single_valued, parse_stamp, scan,
+};
 pub use tags::{Rec, Tags, is_claim_key, is_structural};
-pub(crate) use tags::{RecUnit, is_single_valued, parse_stamp};
 pub use trim::{BREAKS, one_line, trim, trim_range, unbroken};
 pub(crate) use url::url_in;
 
