@@ -267,7 +267,7 @@ pub(super) fn given_back(
     blanked: &Clip,
     files: &impl Fn(&[u8]) -> Files,
     (read, wrote): (&[u8], &[u8]),
-    moved: &clip::Moved,
+    moved: &Moved,
 ) -> Clip {
     let mut back = blanked.clone();
     back.behind(&files(read));

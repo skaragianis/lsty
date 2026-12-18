@@ -1,5 +1,6 @@
 //! The checks of an archived task: an echo names it by the line before the
-//! key, a note of its claim by the done line it went to.
+//! key, a note of its claim by the done line it went to, and an archive named
+//! by its id by the done line the key wrote.
 
 use super::*;
 
@@ -57,4 +58,38 @@ pub(super) fn sent_notes(side: &Side) {
     let note = claim(id("g"), WAS, false);
     let sent = (&[(0, 0)][..], None, &pairs[..]);
     assert!(!says(side, (note, false), (&before, &after), sent));
+}
+
+/// The files before and after a key, whether a row shows the done line
+/// `id:b` finds, and whether `archived to done.txt as id:b` holds.
+type ById<'a> = (&'a Files, Files, bool, bool);
+
+/// `archived to done.txt as id:b` names a done line the key wrote, that the
+/// id finds alone and no row shows.
+pub(super) fn archived_by_id() {
+    let files = |todo: &[u8], done: &[u8]| [todo.to_vec(), done.to_vec()];
+    let (b, x) = (b"x 2026-09-29 B id:b".as_slice(), b"x D id:a".as_slice());
+    let before = files(b"A\nB id:b", x);
+    let both = [x, b"\n", b].concat();
+    let d = b"x D id:b".as_slice();
+    let two = files(b"A", &[d, b"\n", b].concat());
+    let rows: [ById<'_>; 5] = [
+        (&before, files(b"A", &both), false, true),
+        (&before, files(b"A", &both), true, false),
+        (&files(b"A", &both), files(b"A", &both), false, false),
+        (&before, files(b"A\nC id:b", &both), false, false),
+        (&before, two, false, false),
+    ];
+    for (before, after, shown, holds) in rows {
+        let at = HashMap::from([(1, (1, 1))]);
+        let now = if shown { at } else { HashMap::new() };
+        let moved = [0, 1].map(|f| rows_kept((&before[f], &after[f])));
+        let mut press = press(&now, &[]);
+        press.said = read([C::Archived(file(Source::Done), Some(id("b")))]);
+        press.files = [before, &after];
+        press.moved = [&moved[0], &moved[1]];
+        let held = || archived_as(&now, &press, &[]);
+        let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+        assert_eq!(held, holds, "{after:?} {shown}");
+    }
 }

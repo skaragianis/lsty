@@ -757,7 +757,7 @@ impl Side {
                 "moved to a row of another line: {name}"
             );
             assert!(
-                !reopened || touched(before, wrote, here),
+                !reopened || press.rewrote((before, wrote), here),
                 "reopened a line the key did not write: {name}"
             );
             went.push(here);
@@ -852,20 +852,16 @@ impl Side {
         let undo = press.aim == Some(Action::Undo);
         for (n, c, at) in named_places(body, undo) {
             let said = c.kind.said();
+            // a row of the list before is a line of `before`, any other a
+            // line of `after` (a row a move put holds whichever it reads)
             let lists = at.lists(now, press.was);
             let rows: Vec<_> =
-                lists.iter().filter_map(|r| r.get(&n)).collect();
+                lists.iter().filter_map(|r| r.get(&n).copied()).collect();
             assert!(!rows.is_empty(), "no row {n}: {}", press.name);
-            let files = (before, after);
-            let moved = rows
-                .iter()
-                .any(|r| self.changed((press, files), (said, at), **r));
-            // `named` checks the line of a task that moved from a row to
-            // another; one that stayed on its row changed like any other.
-            let row = Name::Row(n);
-            let did = said == Said::Left
-                || body.moves().any(|m| m.shifts(&row))
-                || moved;
+            let was = at == At::Before;
+            let changed = |&r| self.wrote_on(press, (before, after), (r, was));
+            let moved = rows.iter().any(changed);
+            let did = press.did(body, (n, said), (&rows, moved));
             assert!(
                 matches!(said, Said::Already | Said::Kept) || (!idle && did),
                 "{n} unchanged: {}",
@@ -899,19 +895,18 @@ impl Side {
         said_of_lines(press, (now, before, after), &self.clip, body);
     }
 
-    /// Whether the key changed the line at `row` of the list `at` names, as
-    /// what it `said` of its task means it: a task it says it left as it was
-    /// may have a twin that it changed.
-    fn changed(
+    /// Whether the key changed the line of `row`, a row of the list before
+    /// it (`was`, see `wrote_row`) or of the list now ([`Press::rewrote`]).
+    fn wrote_on(
         &self,
-        (press, files): (&Press<'_>, (&Files, &Files)),
-        (said, at): (Said, At),
-        row: Spot,
+        press: &Press<'_>,
+        files: (&Files, &Files),
+        (row, was): (Spot, bool),
     ) -> bool {
-        match at {
-            At::Before => self.wrote_row(press, files, row),
-            _ if said == Said::Already => press.rewrote(files, row),
-            At::After | At::Placed => touched(files.0, files.1, row),
+        if was {
+            self.wrote_row(press, files, row)
+        } else {
+            press.rewrote(files, row)
         }
     }
 
@@ -927,12 +922,16 @@ impl Side {
     ) -> bool {
         let lines = self.follow(row);
         if !lines.is_empty() {
-            return lines.into_iter().any(|l| touched(before, after, l));
+            return lines
+                .into_iter()
+                .any(|l| touched(press.moved, before, after, Some(l)));
         }
         let text = line_at(press.listed, row);
         let lines = before[row.0].split(|b| *b == b'\n').enumerate();
         let mut twins = lines.filter(|(_, l)| Some(*l) == text);
-        twins.any(|(i, _)| touched(before, after, (row.0, i)))
+        twins.any(|(i, _)| {
+            touched(press.moved, before, after, Some((row.0, i)))
+        })
     }
 
     /// Every note of a claim in `body` is true of the lines of its task, as
@@ -1053,7 +1052,7 @@ impl Side {
         files: (&Files, &Files),
         claim: &Claim<'_>,
     ) -> bool {
-        let wrote = |at| touched(files.0, files.1, at);
+        let wrote = |at| touched(press.moved, files.0, files.1, Some(at));
         if claim.gone {
             let was = claim.row.and_then(|n| press.was.get(&n)).copied();
             return match was {
@@ -1338,17 +1337,19 @@ impl At {
     }
 }
 
-/// The task `archived to done.txt as N` names (its row, or `done:N`; never
-/// its `id:`) is on a line of the done file the key wrote on: one not as it
-/// was in `files` (before, after), or a line `seen` (a finished move may
-/// write the same bytes over its copy).
+/// The task `archived to done.txt as N` names (its row, `done:N`, or the
+/// `id:` that finds it alone when no row shows it) is on a line of the done
+/// file the key wrote on: one not as it was in `files` (before, after), or a
+/// line `seen` (a finished move may write the same bytes over its copy).
 fn archived_as(now: &Rows, press: &Press<'_>, seen: &[(usize, usize)]) {
-    let files = press.files;
-    let wrote_on = |at| touched(files[0], files[1], at) || seen.contains(&at);
+    let files = (press.files[0], press.files[1]);
+    let wrote_on = |at| press.rewrote(files, at) || seen.contains(&at);
     let said = press.name;
     for name in press.said.named(Of::ArchivedTo) {
-        assert!(!matches!(name, Name::Id(_)), "archived as {name:?}: {said}");
-        let at = line_named(name, now, files[1], said);
+        let at = line_named(name, now, files.1, said);
+        let shown =
+            matches!(name, Name::Id(_)) && now.values().any(|r| *r == at);
+        assert!(!shown, "archived as {name:?}, a row: {said}");
         assert!(
             at.0 == 1 && wrote_on(at),
             "{at:?} is not the line the key archived to: {said}"
