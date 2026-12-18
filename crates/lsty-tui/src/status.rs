@@ -223,18 +223,25 @@ impl Model {
             .into_iter()
             .map(|notice| vec![Span::new(notice, Some(Slot::Warning))])
             .collect();
-        if let Some(m) = self.message.text() {
-            let alert = self.message.tone == Tone::Alert;
-            let slot = if alert { Slot::Error } else { Slot::Warning };
-            let m = vec![Span::new(m, Some(slot))];
+        if let Some(m) = self.message_span() {
             if self.message.tone == Tone::Notice {
-                parts.push(m);
+                parts.push(vec![m]);
             } else {
-                head.insert(0, m);
+                head.insert(0, vec![m]);
             }
         }
         head.extend(parts);
         head
+    }
+
+    /// The message, in the colour the status line gives its tone.
+    pub(crate) fn message_span(&self) -> Option<Span<'_>> {
+        let slot = if self.message.tone == Tone::Alert {
+            Slot::Error
+        } else {
+            Slot::Warning
+        };
+        self.message.text().map(|m| Span::new(m, Some(slot)))
     }
 
     fn doing(&self) -> Option<Vec<Span<'_>>> {

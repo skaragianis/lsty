@@ -380,14 +380,16 @@ impl Model {
     }
 
     /// Handles one message. A message in the status line is cleared after
-    /// a while, whatever its tone and whatever put it up, unless the `:`
-    /// line or a prompt is open (its error has a row of its own).
+    /// a while, whatever its tone and whatever put it up, unless a line is
+    /// open, where it shows above the line; one the line hid gets its
+    /// timer when the line closes.
     pub(crate) fn update(&mut self, msg: Msg) -> Vec<Cmd> {
         if matches!(msg, Msg::Mouse(_)) && !self.deps.config.mouse {
             return Vec::new();
         }
         let input = msg.is_input();
         let said = self.message.count();
+        let was_open = self.line.is_some();
         let typing = input && self.before_input(msg.scrolls());
         self.unseen |= msg.changes_the_list();
         if matches!(msg, Msg::Key(_)) {
@@ -405,10 +407,18 @@ impl Model {
             self.after_input(typing, said);
         }
         self.drop_peek();
-        if self.message.is_new(said) && self.line.is_none() {
+        if self.line.is_none() && self.shows(said, was_open) {
             cmds.push(self.life());
         }
         cmds
+    }
+
+    /// Tells whether the message is one the status line has not shown:
+    /// a newer one than `said`, or one that waited under a line that
+    /// closed.
+    fn shows(&self, said: u64, was_open: bool) -> bool {
+        self.message.is_new(said)
+            || (was_open && self.message.text().is_some())
     }
 
     /// What comes before a key or a gesture acts. What is typed into a field
@@ -527,12 +537,23 @@ impl Model {
     }
 
     fn press(&mut self, stroke: Stroke) -> Vec<Cmd> {
-        self.clear_message();
-        let cmds = self.feed(stroke);
-        if self.message.text().is_none() {
+        self.acting(|m| m.feed(stroke))
+    }
+
+    /// Runs a change that an input asks for. The message that was on
+    /// screen is taken down first; one the line hides waits.
+    pub(crate) fn acting<T>(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if !self.message_waits() {
+            self.clear_message();
+        }
+        let out = change(self);
+        if self.message.text().is_none() && !self.message_waits() {
             self.next_warning();
         }
-        cmds
+        out
     }
 
     fn feed(&mut self, stroke: Stroke) -> Vec<Cmd> {

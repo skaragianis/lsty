@@ -294,6 +294,15 @@ pub(crate) fn keys(model: &mut Model, notation: &str) -> Vec<Cmd> {
     cmds
 }
 
+/// The line above the status line.
+pub(crate) fn above(model: &Model) -> String {
+    let lines = screen(model, 80, 24);
+    lines
+        .get(lines.len().saturating_sub(2))
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// The screen as lines of text.
 pub(crate) fn screen(model: &Model, w: u16, h: u16) -> Vec<String> {
     let mut buf = Buffer::empty(Rect::new(0, 0, w, h));

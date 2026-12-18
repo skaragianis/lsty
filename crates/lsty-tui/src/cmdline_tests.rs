@@ -20,8 +20,8 @@ use crate::{
     setform::{Form, OPTIONS, Op, parse},
     setshow::{duration_text, value_text},
     test_util::{
-        SAMPLE, alone, click, deps, keys, model_of, press, screen, started,
-        todo_of, workdir, workdir_model,
+        SAMPLE, above, alone, click, deps, keys, model_of, press, screen,
+        started, todo_of, workdir, workdir_model,
     },
     words::split_words,
 };
@@ -147,15 +147,6 @@ fn w_writes_nothing_and_closes_the_line() {
 
 fn status(model: &Model) -> String {
     screen(model, 80, 24).last().cloned().unwrap_or_default()
-}
-
-/// The line above the status line.
-fn above(model: &Model) -> String {
-    let lines = screen(model, 80, 24);
-    lines
-        .get(lines.len().saturating_sub(2))
-        .cloned()
-        .unwrap_or_default()
 }
 
 #[test]
@@ -725,12 +716,15 @@ fn a_line_that_cannot_run_is_refused() {
         let before = todo_of(dir.path());
         assert_eq!(line(&mut model, text), Vec::<Cmd>::new(), "{text}");
         assert!(model.line.is_some(), "{text}");
-        let shown = format!("{} {}", above(&model), status(&model));
+        let shown = above(&model);
         assert!(shown.contains(says), "{text}: {shown}");
         let said = model.message.text().unwrap_or_default();
         let lists = |s: &str| s.matches(" — ").count();
         assert_eq!(lists(said), lists(says), "values once: {said}");
         assert_eq!(todo_of(dir.path()), before, "{text}");
+        // A paste takes the message down, as a typed key does.
+        model.update(Msg::Paste("x".to_owned()));
+        assert!(!above(&model).contains(says), "{text}: paste");
     }
 }
 

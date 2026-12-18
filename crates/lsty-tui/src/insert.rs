@@ -586,18 +586,19 @@ impl Model {
                     self.scroll();
                 }
             }
-            Keys::Line => {
-                drop(self.prompt_keys(held));
-                self.paste_line(text);
-            }
-            Keys::Output => {
-                self.output_keys(&held);
-                self.paste_help(text);
-            }
-            Keys::Theme => {
-                self.theme_keys(&held);
-                self.paste_theme(text);
-            }
+            // The message above the line goes, as a typed key takes it.
+            Keys::Line => self.acting(|m| {
+                drop(m.prompt_keys(held));
+                m.paste_line(text);
+            }),
+            Keys::Output => self.acting(|m| {
+                m.output_keys(&held);
+                m.paste_help(text);
+            }),
+            Keys::Theme => self.acting(|m| {
+                m.theme_keys(&held);
+                m.paste_theme(text);
+            }),
             Keys::Picker | Keys::List => {}
         }
     }

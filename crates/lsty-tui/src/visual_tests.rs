@@ -11,8 +11,8 @@ use crate::{
     messages,
     model::Model,
     test_util::{
-        alone, deps, keys, model_of, press, reload, screen, settled, started,
-        todo_of, workdir,
+        above, alone, deps, keys, model_of, press, reload, screen, settled,
+        started, todo_of, workdir,
     },
 };
 
@@ -1836,11 +1836,11 @@ fn a_range_runs_the_command_on_the_selected_tasks() {
         assert_eq!(typed(&model).as_deref(), line, "{name}");
         assert_eq!(model.selected_rows(), rows, "{name}");
         // A row or a message the table leaves out is not checked; a line
-        // kept with a message says it in the alert tone.
+        // kept with a message draws it above.
         let (said, at) = (model.message.text(), model.cursor);
-        let tone = model.message.tone;
-        let alert = line.and(says).map(|_| messages::Tone::Alert);
-        assert_eq!(alert.unwrap_or(tone), tone, "{name}: tone");
+        let shown = above(&model);
+        let kept = line.and(says).is_none_or(|s| shown.contains(s));
+        assert!(kept, "{name}: above: {shown}");
         assert_eq!(says.or(said), said, "{name}");
         assert_eq!(cursor.unwrap_or(at), at, "{name}: cursor");
         // A line kept open takes `u` as text.

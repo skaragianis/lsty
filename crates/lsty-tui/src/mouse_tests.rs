@@ -2,7 +2,8 @@ use std::{cell::Cell, fs, path::Path, rc::Rc};
 
 use jiff::{SignedDuration, Timestamp};
 use lsty_core::{
-    config::{Config, Hidden},
+    config::{Config, Hidden, Warning},
+    errs::Invalid,
     keys::Mode,
 };
 use ratatui::{
@@ -22,8 +23,9 @@ use crate::{
     segments::line_field,
     terminal::mouse_of,
     test_util::{
-        NOW, SAMPLE, alone, click, cursor_text, deps, expiry, instant, keys,
-        load_of, press, reload, started, todo_of, workdir, workdir_model,
+        NOW, SAMPLE, above, alone, click, cursor_text, deps, expiry, instant,
+        keys, load_of, press, reload, start, started, started_from, todo_of,
+        workdir, workdir_model,
     },
 };
 
@@ -550,10 +552,47 @@ fn a_key_ends_the_press_and_its_release_clicks_nothing() {
 fn a_release_the_command_line_swallows_leaves_no_press() {
     let (_dir, mut m, _) = held_after("jjx");
     send(&mut m, Gesture::Down(Button::Left), 4);
-    keys(&mut m, ":");
+    keys(&mut m, ":foo<CR>");
+    assert!(above(&m).contains("unknown command"));
+    // Only a left press acts: a wheel notch leaves the message.
+    send(&mut m, Gesture::Wheel { up: false }, 4);
+    assert!(above(&m).contains("unknown command"));
+    // A press on a row takes down the message over the line.
+    send(&mut m, Gesture::Down(Button::Left), 4);
+    assert!(!above(&m).contains("unknown command"));
     send(&mut m, Gesture::Up, 4);
     keys(&mut m, "<Esc>");
     assert!(!m.pointer.pressed());
+
+    // A paste or a left press in a popup takes its message down as a
+    // typed key does, and the next warning takes its place.
+    let inputs = [
+        (":help<CR>/", "help filter paste", true),
+        (":theme<CR>/", "theme filter paste", true),
+        (":help<CR>", "help click", false),
+        (":theme<CR>", "theme click", false),
+        ("gx", "picker click", false),
+    ];
+    for (open, what, pasted) in inputs {
+        let dir = workdir("Open file:a.md file:b.md\n");
+        let d = deps(dir.path(), Config::default());
+        let mut s = start(dir.path());
+        s.warnings = (0..12)
+            .map(|_| Warning::config(Invalid::HomeOnly))
+            .collect();
+        let mut model = started_from(s, d);
+        keys(&mut model, open);
+        let before = model.message.text().map(str::to_owned);
+        assert!(before.is_some(), "{what}: a message is up");
+        model.update(if pasted {
+            Msg::Paste("zz".to_owned())
+        } else {
+            let gesture = Gesture::Down(Button::Left);
+            let (at, shift) = (Position::new(20, 5), false);
+            Msg::Mouse(Mouse { gesture, at, shift })
+        });
+        assert_ne!(model.message.text().map(str::to_owned), before, "{what}");
+    }
 }
 
 #[test]

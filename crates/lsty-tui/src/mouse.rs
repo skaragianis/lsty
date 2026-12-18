@@ -67,8 +67,15 @@ impl Pointer {
 impl Model {
     /// Does what a mouse event asks for. Only the left button acts.
     pub(crate) fn mouse(&mut self, event: Mouse) -> Vec<Cmd> {
-        if matches!(self.keys_to(), Keys::Line | Keys::Picker | Keys::Theme) {
-            return Vec::new();
+        match self.keys_to() {
+            // A press on a line or a popup takes down the message.
+            Keys::Line | Keys::Picker | Keys::Theme => {
+                if event.gesture == Gesture::Down(Button::Left) {
+                    self.acting(|_| ());
+                }
+                return Vec::new();
+            }
+            Keys::Output | Keys::Field | Keys::List => {}
         }
         if matches!(event.gesture, Gesture::Down(_)) {
             self.hist.stopped = None;
@@ -83,19 +90,9 @@ impl Model {
         Vec::new()
     }
 
-    /// Runs a change that a gesture asks for, with the message line
-    /// cleared as a key press clears it.
-    fn acting<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
-        self.clear_message();
-        let out = change(self);
-        if self.message.text().is_none() {
-            self.next_warning();
-        }
-        out
-    }
-
     fn mouse_press(&mut self, event: Mouse) {
         if self.output.is_some() {
+            self.acting(|_| ());
             return;
         }
         let t = self.hit(event.at);
