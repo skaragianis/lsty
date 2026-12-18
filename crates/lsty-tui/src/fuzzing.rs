@@ -800,7 +800,8 @@ impl Side {
     /// A task `n` said stopped, now on the line `at`, names the claim
     /// (`holder`) of the line the write read for it: the line before the key
     /// that is `at` after it, or else the one a reopen (`5 reopened as 5`)
-    /// moved from another file.
+    /// moved from another file; a line the key put in, with neither, names
+    /// none.
     fn stop_held(
         &self,
         press: &Press<'_>,
@@ -810,8 +811,10 @@ impl Side {
         let back = press.back(at).map(|b| (before, b));
         let mut moved = press.said.moves().filter(|m| m.to == *n);
         let from = || moved.next().map(|m| self.stood(press, before, &m.from));
-        let was = back.or_else(from).and_then(|(f, b)| line_at(f, b));
-        let held = was.is_some_and(|l| claimed_by(holder, l));
+        let held = back.or_else(from).map_or_else(
+            || holder.is_none(),
+            |(f, b)| line_at(f, b).is_some_and(|l| claimed_by(holder, l)),
+        );
         assert!(held, "{n:?} was not claimed by {holder:?}: {}", press.name);
     }
 
@@ -1378,8 +1381,7 @@ fn named_places(body: &Message, undo: bool) -> Vec<(usize, &Clause, At)> {
 
 /// The places `named_places` finds in a clause.
 fn places(c: &Clause, undo: bool) -> Vec<(usize, &Clause, At)> {
-    // `claims_held` checks a note of a claim, `loop_in` one of a loop.
-    if matches!(c.kind, Kind::Claim { .. } | Kind::Loop(_)) {
+    if checked_alone(&c.kind) {
         return Vec::new();
     }
     let turned = c.kind.turned();
@@ -1389,6 +1391,13 @@ fn places(c: &Clause, undo: bool) -> Vec<(usize, &Clause, At)> {
     let named = rows.into_iter().map(|n| (n, c, list));
     let first = c.name.as_ref().and_then(Name::row);
     named.chain(first.map(|n| (n, c, own))).collect()
+}
+
+/// Whether a clause of `kind` is checked by its own arm alone, and by no
+/// reading of the places it names: `claims_held` checks a note of a claim,
+/// `loop_in` one of a loop.
+fn checked_alone(kind: &Kind) -> bool {
+    matches!(kind, Kind::Claim { .. } | Kind::Loop(_))
 }
 
 /// The list the first task of `c` is a row of, in an undo or not.

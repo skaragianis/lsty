@@ -549,7 +549,7 @@ const SEEDED: [(ClauseKind, &str); 48] = [
     // `a dependent of b is gone`: a paste over one taken out behind
     ((K::Gone, None), "write"),
     ((K::Followed, None), "write"),
-    ((K::InBoth, None), "write undo"),
+    ((K::InBoth, None), "write refused undo"),
     ((K::Is, Some(Sub::Is(Is::Done))), "refused"),
     ((K::Is, Some(Sub::Is(Is::Archived))), "refused"),
     ((K::Left, None), "write"),
@@ -602,7 +602,7 @@ const UNSAID: [(Pair, &str); 1] = [(
 
 /// The seeds that, together, make each kind of `SEEDED` and judge each pair
 /// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
-const WITNESSES: [&str; 48] = [
+const WITNESSES: [&str; 49] = [
     "a-blocker-in-both-files-is-its-open-todo-copy",
     "a-delete-of-the-prerequisite-of-a-line-of-only-tags-is-refused-as-would-be-empty",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
@@ -629,6 +629,7 @@ const WITNESSES: [&str; 48] = [
     "an-undo-of-a-cut-self-loop-beside-an-outside-twin-brings-back-its-loop",
     "an-undo-of-a-put-back-says-it-again",
     "an-undo-of-an-edit-keeps-the-cut",
+    "an-undo-says-a-loop-by-an-id-twins-share-checked-by-its-own-arm",
     "an-undo-says-a-move-a-key-finished-as-the-line-of-its-task",
     "an-undo-says-no-next-task-of-a-recurring-one-it-took-back",
     "an-undo-that-would-twin-an-id-another-writer-typed-meanwhile-is-refused",

@@ -14,7 +14,7 @@ use lsty_core::{
 };
 
 use super::{
-    At, Files, Press, Rows, Spot, archived, archived_held,
+    At, Files, Press, Rows, Spot, archived, archived_held, checked_alone,
     clip::{Clip, Moved},
     done_held, done_of,
     hinted::hint_held,
@@ -1182,18 +1182,21 @@ pub(super) const fn said_held(said: Said, moved: bool, outside: bool) -> bool {
 /// (`line N`) or by the id that finds its line before the key, says of it
 /// what [`said_held`] reads. Not by its id: the id a clause that says it
 /// left its task as it was speaks of (a twin's), which its own check reads.
+/// A clause its own arm checks alone ([`checked_alone`]) is not read here.
 pub(super) fn said_of_lines(
     press: &Press<'_>,
     (now, before, after): (&Rows, &Files, &Files),
     clip: &Clip,
     body: &Message,
 ) {
-    for c in &body.clauses {
+    for c in body.clauses.iter().filter(|c| !checked_alone(&c.kind)) {
         let said = c.kind.said();
         let id = |n: &Name| matches!(n, Name::Id(_)) && said != Said::Already;
         // a task named by its id was on a line before the key (one it took
         // out too); one the key brought back is a row; one by its line is
-        // the line before the key that is that line now
+        // the line before the key that is that line now. Gap: no table row
+        // or seed names by id a task whose line the key moved, so reading
+        // the id's line through `press.back` fails no test.
         let read = match &c.name {
             Some(n) if id(n) => Some(line_named(n, now, before, press.name)),
             Some(n) => match n.line() {

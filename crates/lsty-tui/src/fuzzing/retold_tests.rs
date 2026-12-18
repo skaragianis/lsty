@@ -367,3 +367,45 @@ fn a_write_undone_and_redone_is_remembered_once() {
         assert_eq!((lines, last.out.len()), (2, 1), "round {round}");
     }
 }
+
+/// A key that says `1 now waits for 2` closes no loop by it; an undo says
+/// its key's clause again of the files it found, which another writer may
+/// have put on a loop it takes the `dep:` off, and a loop clause names its
+/// tasks by ids that may have twins: each is read on its own side, or by its
+/// own check alone.
+pub(super) fn undos_take_waits_off_loops(files: &impl Fn(&[u8]) -> Files) {
+    let [looped, unlooped] =
+        [&b"A id:a dep:b\nB id:b dep:a"[..], b"A id:a\nB id:b dep:a"]
+            .map(files);
+    let rows = HashMap::new();
+    let now = read([C::Of(
+        line(1, false),
+        O::Waits(Waits::Now, vec![line(2, false)]),
+    )]);
+    let Some(Clause {
+        name: Some(task),
+        kind: Kind::Waits(names, link),
+        ..
+    }) = now.clauses.first()
+    else {
+        panic!("{now:?} says no wait");
+    };
+    // the files before the press and after it, whether it is an undo
+    let cases = [
+        ([&unlooped, &looped], None, false),
+        ([&looped, &unlooped], Some(Action::Undo), true),
+    ];
+    for (files, aim, holds) in cases {
+        let mut press = press(&rows, &[]);
+        (press.files, press.aim) = (files, aim);
+        let held = || waits_on(&press, &rows, (task, names, link));
+        let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+        assert_eq!(held, holds, "{aim:?}");
+    }
+    let twins = files(b"A id:t dep:t\nA id:t dep:t");
+    let mut press = press(&rows, &[]);
+    press.files = [&twins, &twins];
+    press.aim = Some(Action::Undo);
+    let looped = read([C::Looped(vec![id("t"), id("t")])]);
+    said_of_lines(&press, (&rows, &twins, &twins), &Clip::default(), &looped);
+}
