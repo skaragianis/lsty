@@ -767,16 +767,71 @@ fn a_deleted_task_is_not_sticky() {
     assert_eq!(todo_of(dir.path()), "\nB\n");
 }
 
-// An outside change to a sticky task keeps it sticky.
+// An outside change to a sticky task keeps it sticky, on the line that is
+// its task; a row the person did not touch never shows as kept: not one
+// whose id moved off it, out of its run or into it, nor one that took the
+// place of a run of another length, nor one that took the place of a line
+// that moved.
 #[test]
 fn an_outside_change_keeps_the_task_sticky_with_its_new_text() {
-    let dir = workdir("A\nB\n");
-    let mut model = hiding(dir.path(), &DONE_TOO);
-    press(&mut model, "x");
-    fs::write(dir.path().join("todo.txt"), "x 2026-09-29 A2\nB\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    reload(&mut model);
-    assert_eq!(rows_of(&model), ["x 2026-09-29 A2*", "B"]);
+    // The list, the keys, what the writer leaves in todo.txt and done.txt,
+    // the rows, the cursor row.
+    let table = [
+        (
+            "A\nB\n",
+            "x",
+            "x 2026-09-29 A2\nB\n",
+            "",
+            "x 2026-09-29 A2*|B",
+            1,
+        ),
+        (
+            "x K id:a\nB\nC\n",
+            "x",
+            "x K\nx 2026-09-29 B id:a\nC\n",
+            "",
+            "C",
+            0,
+        ),
+        (
+            "x K id:a\nB\nC\n",
+            "x",
+            "x K\nC\nx 2026-09-29 B id:a\n",
+            "",
+            "C",
+            0,
+        ),
+        (
+            "x K id:a\nB\nC\n",
+            "x",
+            "x 2026-09-29 B2\nx N\nC\n",
+            "x K id:a\n",
+            "C",
+            0,
+        ),
+        ("A\nB\nC\nD\n", "jx", "A\nx Z\nD\n", "", "A|D", 1),
+        ("A\nB\nC\nD\n", "jx", "A\nX\nY\nD\n", "", "A|X|Y|D", 2),
+        (
+            "A\nB\nC\nD\n",
+            "jx",
+            "C\nA\nx 2026-09-29 B more\nD\n",
+            "",
+            "C|A|D",
+            2,
+        ),
+    ];
+    for (list, typed, outside, done, rows, cursor) in table {
+        let dir = workdir(list);
+        let mut model = hiding(dir.path(), &DONE_TOO);
+        keys(&mut model, typed);
+        for (name, text) in [("todo.txt", outside), ("done.txt", done)] {
+            fs::write(dir.path().join(name), text)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        reload(&mut model);
+        assert_eq!(rows_of(&model).join("|"), rows, "{outside:?}");
+        assert_eq!(model.cursor, cursor, "{outside:?}");
+    }
 }
 
 /// How an outside change reaches the list: a reload of the watch, or the
