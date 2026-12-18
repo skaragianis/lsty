@@ -2,7 +2,7 @@
 //! file as read, the lines added, and the order they will be written in.
 
 use std::{
-    cell::OnceCell,
+    cell::{Cell, OnceCell},
     collections::HashSet,
     sync::{
         Arc,
@@ -62,20 +62,26 @@ pub(super) struct Row {
     pub(super) removed: bool,
     /// The line `raw` parses to, once it is asked for; see [`Row::line`].
     parsed: OnceCell<Arc<Line>>,
+    /// Where the row is written, as of the last fill and the inserts since
+    /// (see [`StagedFile::fresh`]); it rides in the padding of the row.
+    slot: Cell<Slot>,
 }
 
 #[cfg(test)]
 thread_local! {
     /// How many times the text of a staged row was parsed, so that a test
     /// can hold a write to one parse per row.
-    pub(super) static PARSED: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+    pub(super) static PARSED: Cell<usize> =
+        const { Cell::new(0) };
     /// How many of those parses a row kept for the next reader.
-    pub(super) static KEPT: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+    pub(super) static KEPT: Cell<usize> =
+        const { Cell::new(0) };
     /// How many rows still held a parse when their file was sealed.
-    pub(super) static HELD: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+    pub(super) static HELD: Cell<usize> =
+        const { Cell::new(0) };
+    /// How many rows a pass over a whole file visited, so that a test can
+    /// hold a write to a cost that does not grow with each question.
+    pub(super) static SCANNED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Parses the text of a staged row (counted in tests as `PARSED`).
@@ -118,6 +124,7 @@ impl Row {
             moved: false,
             removed: false,
             parsed: OnceCell::new(),
+            slot: Cell::new(Slot::UNKNOWN),
         }
     }
 
@@ -142,6 +149,7 @@ impl Row {
             moved: false,
             removed: false,
             parsed: OnceCell::new(),
+            slot: Cell::new(Slot::UNKNOWN),
         }
     }
 
@@ -272,6 +280,35 @@ pub(super) struct StagedFile {
     tail: Option<Tail>,
     /// The state the lines are in; see [`StagedFile::state`].
     state: u64,
+    /// Rows holding a position below this are right; `usize::MAX`: all are.
+    fresh: Cell<usize>,
+    /// `(k, last)`, read only while some entry is behind: `k` inserts since
+    /// the fill, each at or below the one
+    /// before; entries at or past `last`, the latest one's place in the
+    /// fill's numbering, are `k` further down.
+    below: Cell<(usize, usize)>,
+    /// Asks answered by a walk of `order` since the positions were cleared:
+    /// the first few cost no pass over the rows, which a write that names
+    /// one line never pays for.
+    walked: Cell<u8>,
+}
+
+/// How many asks are answered by a walk of the order before the table is
+/// made. `relocate` needs at least one: its first ask walks the order it has
+/// just changed, so it does not forget the order a second time.
+const WALKS: u8 = 3;
+const _: () = assert!(WALKS >= 1);
+
+/// Counts `rows` visited by a pass over a whole file (`SCANNED`).
+pub(super) fn scanned(
+    #[cfg_attr(
+        not(test),
+        expect(unused_variables, reason = "counted in tests")
+    )]
+    rows: usize,
+) {
+    #[cfg(test)]
+    SCANNED.with(|n| n.set(n.get() + rows));
 }
 
 /// A number no staged file of the process has been in before.
@@ -288,6 +325,40 @@ struct Tail {
     after: usize,
     /// Its position in `order` when it was added.
     at: usize,
+}
+
+/// A position in the written order, in four bytes: a line number does not
+/// go further. A position at or past `u32::MAX - 1` is not held: it is
+/// worked out again each time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Slot(u32);
+
+impl Slot {
+    /// Not worked out yet.
+    const UNKNOWN: Self = Self(u32::MAX);
+    /// Worked out: not written.
+    const NONE: Self = Self(u32::MAX - 1);
+
+    fn of(position: usize) -> Self {
+        u32::try_from(position)
+            .ok()
+            .filter(|&p| p < Self::NONE.0)
+            .map_or(Self::UNKNOWN, Self)
+    }
+
+    fn get(self) -> Option<usize> {
+        (self.0 < Self::NONE.0).then_some(self.0 as usize)
+    }
+}
+
+/// The position of every row in the written order, by row index.
+pub(super) struct Positions<'a>(&'a [Row]);
+
+impl Positions<'_> {
+    /// The position of row `index`; `None` for a row that is not written.
+    pub(super) fn get(&self, index: usize) -> Option<usize> {
+        self.0.get(index).and_then(|row| row.slot.get().get())
+    }
 }
 
 /// A file as it will be written, fixed once planning is over.
@@ -333,6 +404,9 @@ impl StagedFile {
             tail: None,
             all,
             state: new_state(),
+            fresh: Cell::new(0),
+            below: Cell::new((0, 0)),
+            walked: Cell::new(0),
         }
     }
 
@@ -380,6 +454,9 @@ impl StagedFile {
     fn forget_order(&mut self) {
         self.state = new_state();
         self.tail = None;
+        self.all.iter().for_each(|row| row.slot.set(Slot::UNKNOWN));
+        self.fresh.set(0);
+        self.walked.set(0);
     }
 
     /// Makes `order`, indexes of rows, the written order.
@@ -403,7 +480,19 @@ impl StagedFile {
 
     /// The position of row `index` in the written order.
     pub(super) fn position(&self, index: usize) -> Option<usize> {
-        self.order.iter().rposition(|&i| i == index)
+        let (k, last) = self.below.get();
+        let slot = self.all.get(index).map(|row| row.slot.get());
+        match slot.and_then(Slot::get) {
+            Some(q) if q < self.fresh.get() => Some(q),
+            Some(q) if k > 0 && q >= last => Some(q + k),
+            _ if slot == Some(Slot::NONE) => None,
+            _ if self.walked.get() < WALKS => {
+                self.walked.set(self.walked.get() + 1);
+                scanned(self.order.len());
+                self.order.iter().rposition(|&o| o == index)
+            }
+            _ => self.positions().get(index),
+        }
     }
 
     /// Where a line goes that follows original line `nr`; 0 is the top.
@@ -437,6 +526,16 @@ impl StagedFile {
             .push(Row::added(raw, path, u32::try_from(after).ok()));
         self.order.insert(at, index);
         self.tail = Some(Tail { after, at });
+        let (k, last) = self.below.get();
+        if self.fresh.get() == usize::MAX {
+            self.below.set((1, at));
+            self.fresh.set(at);
+        } else if k > 0 && at >= last + k {
+            self.below.set((k + 1, at - k));
+        } else {
+            self.below.set((0, 0));
+            self.fresh.set(self.fresh.get().min(at));
+        }
         index
     }
 
@@ -456,6 +555,9 @@ impl StagedFile {
         let index = self.all.len();
         self.all.push(Row::added(raw, path, None));
         self.order.push(index);
+        if self.fresh.get() == usize::MAX {
+            self.all[index].slot.set(Slot::of(self.order.len() - 1));
+        }
         index
     }
 
@@ -502,15 +604,34 @@ impl StagedFile {
     }
 
     /// The position of every row in the written order, by row index;
-    /// `None` for a row that is not written.
-    pub(super) fn positions(&self) -> Vec<Option<usize>> {
-        let mut at = vec![None; self.all.len()];
-        for (pos, &i) in self.order.iter().enumerate() {
-            if let Some(slot) = at.get_mut(i) {
-                *slot = Some(pos);
-            }
+    /// `None` for a row that is not written. The rows from the first the
+    /// inserts since the last fill moved are filled again.
+    pub(super) fn positions(&self) -> Positions<'_> {
+        if self.fresh.get() != usize::MAX {
+            self.fill();
         }
-        at
+        Positions(&self.all)
+    }
+
+    /// Writes the position of each row from `fresh` on.
+    fn fill(&self) {
+        if self.fresh.get() == 0 {
+            // a row the order lacks is none, so that asking for it costs no
+            // pass
+            self.all.iter().for_each(|row| row.slot.set(Slot::NONE));
+        }
+        let rows = self.order.iter().enumerate().skip(self.fresh.get());
+        for (pos, &i) in rows.inspect(|_| scanned(1)) {
+            self.all[i].slot.set(Slot::of(pos));
+        }
+        self.fresh.set(usize::MAX);
+    }
+
+    /// How many rows hold a position.
+    #[cfg(test)]
+    pub(super) fn held(&self) -> usize {
+        let held = self.all.iter().filter(|r| r.slot.get().get().is_some());
+        held.count()
     }
 
     /// Fixes the bytes to write, once planning is over.
@@ -635,6 +756,15 @@ fn reads_back(raw: &[u8], eol: Eol) -> bool {
         Eol::CrLf => true,
     };
     whole && !raw.contains(&b'\n') && !raw.starts_with(&BOM)
+}
+
+#[cfg(test)]
+#[test]
+fn slot_holds_only_positions_below_none() {
+    let max = u32::MAX as usize;
+    assert_eq!(Slot::of(max - 1), Slot::UNKNOWN);
+    assert_eq!(Slot::of(max), Slot::UNKNOWN);
+    assert_eq!(Slot::of(max - 2).get(), Some(max - 2));
 }
 
 /// Every row of the list is held at once: a field more is paid per line.

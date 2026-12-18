@@ -126,7 +126,8 @@ pub(super) struct Sequence {
 
 impl Sequence {
     /// `aaaa`, `bbbb`, `cccc`, ...: the next letter, repeated as many
-    /// times as the length asked for.
+    /// times as the length asked for, for the first 26; then the digits of
+    /// the draw count in base 26, so that no id comes twice.
     pub(super) fn letters() -> Self {
         Self {
             given: None,
@@ -154,8 +155,17 @@ impl super::IdSource for Sequence {
                 Error::new(Code::Io, crate::errs::Refusal::NoFreeId)
             });
         }
-        let letter = char::from(b'a' + (at % 26).to_le_bytes()[0]);
-        Ok(letter.to_string().repeat(length))
+        let letter = |n: usize| char::from(b'a' + (n % 26).to_le_bytes()[0]);
+        if at < 26 {
+            return Ok(letter(at).to_string().repeat(length));
+        }
+        // then the draw count in base 26, padded with `a`: never again
+        let digits = std::iter::successors(Some(at), |&n| Some(n / 26))
+            .take_while(|&n| n > 0)
+            .map(letter)
+            .collect::<String>();
+        let pad = "a".repeat(length.saturating_sub(digits.len()));
+        Ok(pad + &digits.chars().rev().collect::<String>())
     }
 }
 
@@ -226,7 +236,8 @@ pub(super) fn lines(rows: &[&str]) -> String {
 
 /// What a write did that a test holds to a cost: lines looked at for an
 /// id, tasks a loop walk reached, tasks a class search entered, messages
-/// indexed or looked at, and allocation calls.
+/// indexed or looked at, rows a pass over a whole file visited, and
+/// allocation calls.
 #[derive(Debug, Default)]
 pub(super) struct Counted {
     pub(super) looked: usize,
@@ -234,6 +245,7 @@ pub(super) struct Counted {
     pub(super) entered: usize,
     pub(super) calls: u64,
     pub(super) sought: usize,
+    pub(super) scanned: usize,
 }
 
 /// What `run` counts, from nothing.
@@ -242,6 +254,7 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
     crate::list::REACHED.set(0);
     crate::list::ENTERED.set(0);
     super::claim::SOUGHT.set(0);
+    super::staged::SCANNED.set(0);
     let calls = measure(run).count_total;
     Counted {
         calls,
@@ -249,6 +262,7 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
         reached: crate::list::REACHED.get(),
         entered: crate::list::ENTERED.get(),
         sought: super::claim::SOUGHT.get(),
+        scanned: super::staged::SCANNED.get(),
     }
 }
 
@@ -261,6 +275,7 @@ pub(super) fn grows_linearly(at: &str, size: impl Fn(usize) -> Counted) {
         ("reached", small.reached, large.reached),
         ("entered", small.entered, large.entered),
         ("sought", small.sought, large.sought),
+        ("scanned", small.scanned, large.scanned),
     ];
     for (what, small, large) in counts {
         assert!(

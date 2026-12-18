@@ -16,7 +16,7 @@ use super::{
     refs::{Target, find, no_task},
     reopen::reopens_empty,
     result::Passed,
-    staged::{LineRef, Path, Row, StagedFile},
+    staged::{LineRef, Path, Row, StagedFile, scanned},
     step::step_of,
 };
 use crate::{
@@ -203,7 +203,8 @@ impl Tx {
             .into_iter()
             .flat_map(move |source| {
                 let rows = self.file(source).rows().iter().enumerate();
-                rows.filter(|(_, row)| row.edited())
+                rows.inspect(|_| scanned(1))
+                    .filter(|(_, row)| row.edited())
                     .map(move |(index, row)| (LineRef { source, index }, row))
             })
     }

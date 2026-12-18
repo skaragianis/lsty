@@ -1,9 +1,11 @@
 //! What a write or a read costs, held as the lines grow.
 
 use super::{
-    Actor, ClaimOpts, Env,
+    Actor, AddParams, ClaimOpts, DoOpts, Placement, add,
     claim::ByRow,
     del, dep,
+    env::Env,
+    finish, parse_refs, reorder,
     staged::LineRef,
     start,
     test_util::{Counted, counted, folder, grows_linearly, snapshot},
@@ -294,6 +296,11 @@ fn chain(n: usize) -> String {
     (0..n).map(each).collect()
 }
 
+/// The line numbers `range`, as `refs` read them.
+fn nrs(range: std::ops::RangeInclusive<usize>) -> String {
+    range.map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+}
+
 /// `n` tasks without links.
 fn plain(n: usize) -> String {
     "P\n".repeat(n)
@@ -324,6 +331,42 @@ fn repeating(n: usize) -> Counted {
     })
 }
 
+/// `n` lines added to a file of `n` plain tasks, with a done file of `4 * n`
+/// lines (which the add fills too).
+fn added(n: usize) -> Counted {
+    let done = "x 2026-09-01 D\n".repeat(4 * n);
+    let dir = folder(plain(n), Some(&done));
+    let texts = (0..n).map(|i| format!("N{i}")).collect();
+    let params = AddParams {
+        texts,
+        ..AddParams::default()
+    };
+    counted(|| {
+        add(&dir.env(), &params).expect("add");
+    })
+}
+
+/// The second half of `n` tasks moved to the top.
+fn second_half_moved(n: usize) -> Counted {
+    // each line its own: a move of twins leaves the same bytes
+    let each = |i: usize| format!("T{i}\n");
+    let dir = folder((0..2 * n).map(each).collect::<String>(), None);
+    let half = parse_refs(&nrs(n + 1..=2 * n)).expect("refs");
+    counted(|| {
+        reorder(&dir.env(), &half, &Placement::Position(1)).expect("mv");
+    })
+}
+
+/// `n` recurring tasks done, each spawning the next.
+fn recurring_done(n: usize) -> Counted {
+    let each = |i: usize| format!("R{i} due:2026-10-10 rec:1w\n");
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let all = parse_refs(&nrs(1..=n)).expect("refs");
+    counted(|| {
+        finish(&dir.env(), &all, DoOpts::default()).expect("do");
+    })
+}
+
 /// A name and what a write or read of `n` lines counts.
 type Growth = (&'static str, fn(usize) -> Counted);
 
@@ -351,6 +394,9 @@ const GROWTH_ROWS: &[Growth] = &[
     ),
     // four times the size: a tenth of the tasks repeat an id
     ("ids repeated along dependencies", |n| repeating(4 * n)),
+    ("lines added with a done file", added),
+    ("the second half moved to the top", second_half_moved),
+    ("recurring tasks done", recurring_done),
 ];
 
 /// The writes that count the same however many lines there are: the tasks
@@ -402,4 +448,40 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
     for &(at, size) in FLAT_ROWS {
         assert_eq!(size(25), size(100), "{at}");
     }
+}
+
+/// The rows each pass over a file visits, for a write of ten tasks with ids
+/// and a done file of two: the passes over every row of both files (those
+/// that look for what was edited, for the ids that are gone) and over the
+/// written order (the one that looks for a task already there) are each
+/// counted, so a pass cannot grow unseen.
+#[test]
+fn the_passes_over_a_file_are_counted_row_by_row() {
+    let ten = || {
+        let todo = (0..10)
+            .fold(String::new(), |all, i| all + &format!("T{i} id:t{i}\n"));
+        folder(todo, Some("x 2026-09-01 D\nx 2026-09-01 E\n"))
+    };
+    assert_eq!(add_one(&ten().env(), false), 100, "add");
+    assert_eq!(add_one(&ten().env(), true), 110, "add if absent");
+    assert_eq!(del_one(&ten().env()), 72, "del");
+}
+
+fn add_one(env: &Env<'_>, if_absent: bool) -> usize {
+    let params = AddParams {
+        texts: vec!["N".into()],
+        if_absent,
+        ..AddParams::default()
+    };
+    counted(|| {
+        add(env, &params).expect("add");
+    })
+    .scanned
+}
+
+fn del_one(env: &Env<'_>) -> usize {
+    counted(|| {
+        del(env, &target("3"), ClaimOpts::default()).expect("del");
+    })
+    .scanned
 }

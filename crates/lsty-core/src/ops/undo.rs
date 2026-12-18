@@ -170,8 +170,7 @@ impl StagedFile {
         let (mut changes, mut elsewhere) = (Vec::new(), false);
         let other = self.source.pick(Source::Done, Source::Todo);
         for (i, row) in self.rows().iter().enumerate() {
-            let nr_after =
-                at.get(i).copied().flatten().and_then(Nr::from_index);
+            let nr_after = at.get(i).and_then(Nr::from_index);
             // Blank lines taken away are never put back.
             let Some(kind) = row.kind(nr_after).filter(|&kind| {
                 kind != ChangeKind::Removed || !Line::is_blank_text(&row.orig)
