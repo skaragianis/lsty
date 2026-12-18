@@ -4,19 +4,26 @@
 use super::*;
 use crate::fuzzing::clip::unowed;
 
+/// Where a write from `from` to `to` puts each line of todo.txt, as its
+/// record would: a line that changed in its `dep:` tags alone is paired.
+pub(super) fn recorded(from: &Files, to: &Files) -> Vec<Option<usize>> {
+    let [from, to] = [from, to].map(|f| {
+        let words = lines(&f[0])
+            .into_iter()
+            .map(|l| crate::fuzzing::but_deps(l).join(&b' '));
+        words.collect::<Vec<_>>()
+    });
+    lineid::remap(&from, &to)
+}
+
 /// A line of the clipboard holds the dependents a write that took it out
 /// unlinked, until the clipboard changes, a paste, or a write that puts it
 /// back with its `dep:`.
 pub(super) fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
     let [was, gone] = [files(b"B id:b\nH dep:b"), files(b"H")];
+    // no write of a step unlinks: no row of it is read
     let step = |cut, pasted, from: &Files, to: &Files, board: &[u8]| {
-        let moved = rows_kept((&from[0], &to[0]));
-        clip_after(
-            cut,
-            (pasted, ([1, 0], None), &moved),
-            (from, to),
-            (board, 0),
-        )
+        clip_after(cut, (pasted, ([1, 0], None), &[]), (from, to), (board, 0))
     };
     let held = |cut: &Clip| -> Vec<Vec<u8>> {
         let since = cut.usable().flat_map(|l| &l.since);
@@ -27,21 +34,6 @@ pub(super) fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
         ((false, ([1, 0], None), &[None, Some(0)][..]), [b""; 0]);
     let cut = clip_after(Clip::default(), cut, (&was, &gone), (b"B id:b", 0));
     assert_eq!(held(&cut), [b"H"]);
-    // Each line holds its own dependents.
-    let two = [files(b"A id:a\nB id:b\nK dep:a\nH dep:b"), files(b"K\nH")];
-    let moved = (false, ([1, 0], None), &[None, None, Some(0), Some(1)][..]);
-    let board: &[u8] = b"A id:a\nB id:b";
-    let two =
-        clip_after(Clip::default(), moved, (&two[0], &two[1]), (board, 0));
-    assert_eq!(held(&two), [b"K", b"H"]);
-    // Not an edit, a line the clipboard lacks or one that stays.
-    let not = |to: &[u8], board| {
-        let cut = step(Clip::default(), false, &was, &files(to), board);
-        assert_eq!(held(&cut), none, "{to:?}");
-    };
-    not(b"H", b"C id:b");
-    not(b"B id:b\nH dep:b +r", b"B id:b");
-    not(b"B id:b\nH", b"B id:b");
     // An edit keeps it; a second unlink keeps the first; the undo of the
     // cut and a paste take it, a new clipboard ends it.
     let edited = files(b"H +r");
@@ -65,9 +57,71 @@ pub(super) fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
     for cut in [back, pasted, yanked] {
         assert_eq!(held(&cut), none);
     }
+    dependents_are_rows(files);
     unlinks_go(&cut, files);
     writes_take_lines_out();
     pastes_say_unrestored(&cut, files);
+}
+
+/// The dependents a cut of the lines of the clipboard unlinked: each line
+/// on a row the record of the write pairs (`moved`, else [`recorded`])
+/// that lost the `dep:` on the id of a line and nothing else; with none,
+/// the clipboard holds no line.
+fn dependents_are_rows(files: &impl Fn(&[u8]) -> Files) {
+    // the todo file before and after, the clipboard, the record's rows,
+    // the dependents held as left
+    type Row<'a> = ([&'a [u8]; 3], Option<&'a Moved>, &'a [&'a [u8]]);
+    let was = &b"B id:b\nH dep:b"[..];
+    let rows: [Row<'_>; 7] = [
+        // each line holds its own
+        (
+            [
+                b"A id:a\nB id:b\nK dep:a\nH dep:b",
+                b"K\nH",
+                b"A id:a\nB id:b",
+            ],
+            None,
+            &[b"K", b"H"],
+        ),
+        // one that keeps the `dep:` on the id is none of its own
+        (
+            [
+                b"B id:b\nC id:c\nH dep:b\nK dep:b dep:c",
+                b"H\nK dep:b",
+                b"B id:b\nC id:c",
+            ],
+            None,
+            &[b"H", b"K dep:b"],
+        ),
+        // one left a twin of a line the cut took out is its row's
+        (
+            [b"B id:b\nH\nH dep:b", b"H", b"B id:b\nH"],
+            Some(&[None, None, Some(0)]),
+            &[b"H"],
+        ),
+        // not an edit, a line the clipboard lacks, one that stays, or one
+        // the write changed in more than its `dep:` tags
+        ([was, b"H", b"C id:b"], None, &[]),
+        ([was, b"B id:b\nH dep:b +r", b"B id:b"], None, &[]),
+        ([was, b"B id:b\nH", b"B id:b"], None, &[]),
+        ([was, b"H +r", b"B id:b"], Some(&[None, Some(0)]), &[]),
+    ];
+    for ([before, after, board], moved, want) in rows {
+        let [before, after] = [before, after].map(files);
+        let moved =
+            moved.map_or_else(|| recorded(&before, &after), <[_]>::to_vec);
+        let cut = clip_after(
+            Clip::default(),
+            (false, ([1, 0], None), &moved),
+            (&before, &after),
+            (board, 0),
+        );
+        let since = cut.links.iter().flat_map(|l| &l.since);
+        let held: Vec<_> = since.map(|s| &s.left[..]).collect();
+        let to = String::from_utf8_lossy(&after[0]);
+        assert_eq!(held, want, "{to}");
+        assert_eq!(cut.links.is_empty(), want.is_empty(), "{to}");
+    }
 }
 
 /// A dependent a cut unlinked is gone after the writes behind the list of a
@@ -102,7 +156,7 @@ pub(super) fn unlinks_go(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     }
     // One of two twins that goes moved: never gone after.
     let twins = [files(b"B id:b\nH dep:b\nH"), files(b"H\nH")];
-    let moved = vec![None, Some(0), Some(1)];
+    let moved = recorded(&twins[0], &twins[1]);
     let after = (false, ([1, 0], None), &*moved);
     let mut twin = clip_after(
         Clip::default(),
@@ -290,7 +344,7 @@ pub(super) fn taken_by_step(
 ) {
     let [was, gone] = [files(b"B id:b\nH dep:b"), files(b"H")];
     let mut again = back.clone();
-    let deleted = vec![None, Some(0)];
+    let deleted = recorded(&was, &gone);
     for links in &mut again.links {
         links.follow(&deleted, (&was, &gone), ([1, 0], None));
     }

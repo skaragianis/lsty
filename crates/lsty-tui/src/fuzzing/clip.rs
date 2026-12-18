@@ -689,25 +689,24 @@ fn linked(a: &Files, b: &Files, line: &[u8], id: &[u8]) -> Option<Ordering> {
     (way == deps(b).cmp(&deps(a))).then_some(way)
 }
 
-/// A dependent a write unlinked: its row after, and its line as it was and
-/// as left.
-type Unlinked = (usize, [Vec<u8>; 2]);
+/// A line of todo.txt a write left the same but for its `dep:` tags: its
+/// row after, and the line as it was and as left.
+type Redepped = (usize, [Vec<u8>; 2]);
 
-/// The dependents of `id` a write from `before` to `wrote` unlinked: each
-/// line that lost its `dep:` on `id` and nothing but `dep:` tags on the row
-/// `moved` puts its row on.
-fn unlinked(
+/// Each line of todo.txt a write from `before` to `wrote` left the same
+/// but for its `dep:` tags on the row `moved` puts its row on, that `keep`
+/// keeps as it was and as left.
+fn redepped(
     moved: &Moved,
     (before, wrote): (&Files, &Files),
-    id: &[u8],
-) -> Vec<Unlinked> {
+    keep: impl Fn(&[u8], &[u8]) -> bool,
+) -> Vec<Redepped> {
     let [b, w] = [before, wrote].map(|f| lines(&f[0]));
-    let waits = |l: &[u8]| Line::parse(l).tags().deps.contains(&id);
     let pair = |(r, was): (usize, &&[u8])| {
         let row = at(moved, r)?;
         let now = w[row];
-        let ours = waits(was) && !waits(now) && but_deps(was) == but_deps(now);
-        ours.then(|| (row, [was.to_vec(), now.to_vec()]))
+        let redepped = but_deps(was) == but_deps(now) && keep(was, now);
+        redepped.then(|| (row, [was.to_vec(), now.to_vec()]))
     };
     b.iter().enumerate().filter_map(pair).collect()
 }
@@ -820,7 +819,9 @@ fn unlinks(
     if linked(before, wrote, line, &id) != Some(Ordering::Less) {
         return None;
     }
-    let pairs = Some(unlinked(moved, (before, wrote), &id))
+    let has = |line: &[u8]| Line::parse(line).tags().deps.contains(&&id[..]);
+    let unlinked = |was: &[u8], now: &[u8]| has(was) && !has(now);
+    let pairs = Some(redepped(moved, (before, wrote), unlinked))
         .filter(|p| !p.is_empty())?;
     let undone = way == Some(Way::Undo);
     let ours = |g: &&Gave| g.paste == stacks[0] + 1 && g.id == id;
@@ -828,7 +829,7 @@ fn unlinks(
     if undone && gave.is_none() {
         return None;
     }
-    let since = |(row, [was, left]): Unlinked| {
+    let since = |(row, [was, left]): Redepped| {
         let row = Some(row);
         // as it was below the cut, as left at and above it
         let mut at = vec![(row, was); stacks[0]];
@@ -1015,9 +1016,8 @@ pub(super) fn unrelinked(
         })
         .map(|l| l.id.clone())
         .collect();
-    let [r, w] = [before, wrote].map(|f| lines(&f[0]));
-    let rows = (0..r.len()).filter_map(|q| Some([r[q], w[at(moved, q)?]]));
-    for [was, now] in rows.map(|row| row.map(deps)) {
+    for (_, [was, now]) in redepped(moved, (before, wrote), |_, _| true) {
+        let [was, now] = [was, now].map(|l| deps(&l));
         let dead = |d: &&Vec<u8>| !was.contains(d) && !holds.contains(d);
         short.extend(now.iter().filter(dead).cloned());
         short.extend(was.into_iter().filter(|d| !now.contains(d)));
@@ -1048,10 +1048,7 @@ pub(super) fn unowed(
     };
     let unsure = (clip.usable())
         .any(|l| l.free().any(|s| s.did(|f| f.unsure || f.gone)));
-    let [r, w] = [files.0, files.1].map(|f| lines(&f[0]));
-    let rows = (0..r.len()).filter_map(|q| Some((q, at(moved, q)?)));
-    let linked = rows.filter(|&(q, to)| given(r[q], w[to]));
-    let linked = linked.map(|(_, to)| to);
+    let linked = redepped(moved, files, given).into_iter().map(|(r, _)| r);
     linked.filter(|r| !unsure && !owed(*r)).collect()
 }
 
