@@ -71,7 +71,112 @@ where
     A: AsRef<[u8]>,
     B: AsRef<[u8]>,
 {
-    let (mut mapping, taken) = common(old, new);
+    let (mapping, taken) = common(old, new);
+    sort(old, new, mapping, &taken).0
+}
+
+/// One diff of a file, read both ways: the [`remap`] of its lines, their
+/// [`kept`], and the texts the diff left unpaired.
+pub struct Read<'a> {
+    /// Where each line went, as [`remap`] has it.
+    pub plain: Vec<Option<usize>>,
+    /// Where each line stands for an action, as [`kept`] has it.
+    pub kept: Kept,
+    /// What the diff left unpaired.
+    pub changed: Changed<'a>,
+}
+
+/// The texts of one file that a diff left unpaired: those that `went` from
+/// old lines and `came` to new ones, and the `twins`, texts of lines the
+/// diff paired that [`kept`] does not keep.
+pub struct Changed<'a> {
+    went: HashSet<&'a [u8]>,
+    came: HashSet<&'a [u8]>,
+    twins: Vec<&'a [u8]>,
+    /// Whether [`kept`] found the file reordered, so that it keeps no
+    /// line and the twins are still to be told.
+    reordered: bool,
+}
+
+/// The old and the new lines of a file.
+pub type Sides<'a, A> = (&'a [A], &'a [A]);
+
+/// Reads each changed file, `(old, new)`, with one diff. Every diff and
+/// its [`remap`] are made before any set of [`Changed`] is built, and the
+/// [`kept`] mapping is the diff's own pairs taken from the remap, so the
+/// sets of the two files never live beside a diff still to be made.
+pub fn read_both<A: AsRef<[u8]>>(
+    files: [Option<Sides<'_, A>>; 2],
+) -> [Option<Read<'_>>; 2] {
+    let plains = files.map(|file| {
+        file.map(|(old, new)| {
+            let (mut plain, taken) = common(old, new);
+            follow_unique(old, new, &mut plain, &taken);
+            (old, new, plain, taken)
+        })
+    });
+    plains.map(|file| {
+        file.map(|(old, new, plain, taken)| {
+            let paired = |m: &Option<usize>| m.filter(|&j| taken[j]);
+            let mapping = plain.iter().map(paired).collect();
+            let (kept, mut changed) = sort(old, new, mapping, &taken);
+            if changed.reordered {
+                let both = changed.went.intersection(&changed.came).copied();
+                let lines = old.iter().zip(&plain);
+                let kept = lines.filter(|(_, m)| paired(m).is_some());
+                let twins = both.chain(kept.map(|(line, _)| line.as_ref()));
+                changed.twins = twins.collect();
+            }
+            Read {
+                plain,
+                kept,
+                changed,
+            }
+        })
+    })
+}
+
+/// The texts that the edit changed lines of on both sides, none `blank`:
+/// texts an old line held that [`kept`] does not keep, and a new line
+/// held that no old line lands on, over both files. Within a file that is
+/// its twins; across the two, what went from one file and came to the
+/// other. The went sets are filtered in place, so no text is hashed anew.
+pub fn moved(
+    files: [Option<Changed<'_>>; 2],
+    blank: impl Fn(&[u8]) -> bool,
+) -> HashSet<&[u8]> {
+    match files {
+        [Some(todo), Some(done)] => {
+            let mut moved = todo.went;
+            moved.retain(|l| done.came.contains(l) && !blank(l));
+            drop(done.came);
+            let mut back = done.went;
+            back.retain(|l| todo.came.contains(l) && !blank(l));
+            drop(todo.came);
+            moved.extend(back);
+            let twins = todo.twins.into_iter().chain(done.twins);
+            moved.extend(twins.filter(|l| !blank(l)));
+            moved
+        }
+        [Some(one), None] | [None, Some(one)] => {
+            one.twins.into_iter().filter(|l| !blank(l)).collect()
+        }
+        [None, None] => HashSet::new(),
+    }
+}
+
+/// Keeps the lines of `mapping` that can be told from a twin (see
+/// [`kept`]), and tells what the diff left unpaired.
+fn sort<'a, A, B>(
+    old: &'a [A],
+    new: &'a [B],
+    mut mapping: Vec<Option<usize>>,
+    taken: &[bool],
+) -> (Kept, Changed<'a>)
+where
+    A: AsRef<[u8]>,
+    B: AsRef<[u8]>,
+{
     let went: HashSet<&[u8]> = old
         .iter()
         .zip(&mapping)
@@ -80,53 +185,57 @@ where
         .collect();
     let came: HashSet<&[u8]> = new
         .iter()
-        .zip(&taken)
+        .zip(taken)
         .filter(|(_, t)| !**t)
         .map(|(line, _)| line.as_ref())
         .collect();
-    if went
+    let mut twins = Vec::new();
+    let reordered = went
         .intersection(&came)
-        .any(|line| !Line::is_blank_text(line))
-    {
-        return Kept {
+        .any(|line| !Line::is_blank_text(line));
+    let kept = if reordered {
+        Kept {
             lines: vec![None; old.len()],
             took_only: false,
-        };
-    }
-    let task_came = came.iter().any(|line| !Line::is_blank_text(line));
-    let lines = old.iter().map(AsRef::as_ref).zip(&mut mapping);
-    // Two calls, so that an edit that added a task carries nothing through
-    // its loop.
-    let took_only = if task_came {
-        unpair(lines, &went, &came, |_, _| {});
-        false
+        }
     } else {
-        // A task whose text went and had a partner here is a twin standing.
+        let task_came = came.iter().any(|line| !Line::is_blank_text(line));
         let mut stood = false;
-        unpair(lines, &went, &came, |text, had| {
-            stood |= had.is_some() && !Line::is_blank_text(text);
-        });
-        !stood
+        for (line, slot) in old.iter().zip(&mut mapping) {
+            let text = line.as_ref();
+            if went.contains(text) || came.contains(text) {
+                stood |= unpair(slot, text, &mut twins);
+            }
+        }
+        Kept {
+            lines: mapping,
+            took_only: !task_came && !stood,
+        }
     };
-    Kept {
-        lines: mapping,
-        took_only,
-    }
+    let changed = Changed {
+        went,
+        came,
+        twins,
+        reordered,
+    };
+    (kept, changed)
 }
 
-/// Takes the partner of each line whose text went from a line or came to
-/// one, as a twin cannot be told from it, and tells `taken` what it had.
+/// Takes the partner of a line whose text went from a line or came to one,
+/// as a twin cannot be told from it; whether a task so stands, whose text
+/// joins `twins`.
+#[cold]
+#[inline(never)]
 fn unpair<'a>(
-    lines: impl Iterator<Item = (&'a [u8], &'a mut Option<usize>)>,
-    went: &HashSet<&[u8]>,
-    came: &HashSet<&[u8]>,
-    mut taken: impl FnMut(&[u8], Option<usize>),
-) {
-    for (text, slot) in lines {
-        if went.contains(text) || came.contains(text) {
-            taken(text, slot.take());
-        }
+    slot: &mut Option<usize>,
+    text: &'a [u8],
+    twins: &mut Vec<&'a [u8]>,
+) -> bool {
+    let task = slot.take().is_some() && !Line::is_blank_text(text);
+    if task {
+        twins.push(text);
     }
+    task
 }
 
 /// Maps a line the diff left alone when its text is unmapped exactly

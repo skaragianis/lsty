@@ -1,6 +1,7 @@
 //! Following lines from one reading of the files to the next.
 
 use std::{
+    cell::{Cell, OnceCell},
     collections::{HashMap, HashSet},
     ops::Range,
     sync::Arc,
@@ -11,7 +12,7 @@ use lsty_core::{
     errs::{Nr, Source},
     lineid,
     list::{Snapshot, Task},
-    ops::{ChangeKind, FileRecord, Landing, UndoRecord},
+    ops::{ChangeKind, Compared, FileRecord, Landing, UndoRecord},
     todotxt::{File, Line},
 };
 
@@ -22,8 +23,7 @@ thread_local! {
     /// How many lines were walked to follow lines from one reading to the
     /// next, so that a test can hold an undo or a redo to one walk of the
     /// files however much its step says.
-    pub(crate) static WALKED: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+    pub(crate) static WALKED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Counts `lines` walked to follow lines (`WALKED`).
@@ -81,13 +81,30 @@ impl<'a> Moves<'a> {
         wrote: Option<(&'a UndoRecord, Stepped)>,
     ) -> Self {
         let record = wrote.map(|w| w.0);
-        let landing = record.is_none().then(|| Landing::of(old, new));
-        let paired = landing.as_ref().map(|landing| {
-            [Source::Todo, Source::Done]
-                .map(|source| pair(landing, old, new, source))
-        });
+        let (landing, remap, paired) = match record {
+            None => {
+                let Compared {
+                    landing,
+                    plain,
+                    changed,
+                } = Landing::read(old, new);
+                let readings = Readings {
+                    landing: &landing,
+                    old,
+                    new,
+                    changed: Cell::new(changed),
+                    moved: OnceCell::new(),
+                };
+                let sources = [Source::Todo, Source::Done];
+                let paired = sources.map(|source| pair(&readings, source));
+                // The sets go before the maps are indexed.
+                drop(readings);
+                (Some(landing), Remap::outside(old, plain), Some(paired))
+            }
+            Some(_) => (None, Remap::new(old, new, record), None),
+        };
         Self {
-            remap: Remap::new(old, new, record),
+            remap,
             landing,
             paired,
             old,
@@ -126,11 +143,18 @@ impl<'a> Moves<'a> {
         })
     }
 
-    /// Where a place that stays as it was is now: as `follow` has it, and
-    /// where the diff has the line go when the task is not told apart (a
-    /// line moved with no `id:`), so a reorder keeps what was held.
+    /// Where a place that stays as it was is now: only on a line that is
+    /// its task, as `follow` has it, or, when the task is not told apart
+    /// (a line moved with no `id:`, or any line after a write of this
+    /// session), the line the write's record put it on or the diff matched
+    /// byte for byte, so a reorder keeps what was held. A line that was
+    /// replaced holds nothing.
     pub(crate) fn held(&self, at: Place) -> Option<Place> {
-        self.follow(at).or_else(|| self.remap.track(at))
+        match self.went(at) {
+            Went::To(_) => self.follow(at),
+            Went::Unknown => self.remap.exact(at),
+            Went::Near(_) | Went::Gone => None,
+        }
     }
 
     /// Whether what became of the tasks of the lines at `places` is known
@@ -223,16 +247,15 @@ pub(crate) enum Went {
 /// outside edit; the other file does not come into it, so a task that went
 /// to the done file is gone from this one. A line is the same task when it
 /// is unchanged (as an action aimed at it sees it); has the same `id:`,
-/// when each side has one line with it; or is replaced one for one in
-/// place, in a run between unchanged lines that holds as many lines on
-/// each side, when its id is not another's. The other lines of a run stand
-/// where they stood in it, or are gone when the run holds no task now.
-fn pair(
-    landing: &Landing,
-    old: &Snapshot,
-    new: &Snapshot,
-    source: Source,
-) -> Vec<Went> {
+/// when each side has one line with it; or is replaced in place, by the
+/// line at its own offset in a run between unchanged lines, when the run
+/// stands in place (see [`Runs::in_place`]) and not both lines carry an id.
+/// The other lines of a run stand where they stood in it, or are gone when
+/// the run holds no task now.
+fn pair(readings: &Readings<'_>, source: Source) -> Vec<Went> {
+    let Readings {
+        landing, old, new, ..
+    } = *readings;
     let (before, after) = (&old.file(source).lines, &new.file(source).lines);
     let mut went: Vec<_> = (0..before.len())
         .map(|i| landing.line(source, i).map_or(Went::Unknown, Went::To))
@@ -251,8 +274,7 @@ fn pair(
         (went[i], taken[j]) = (Went::To(j), true);
     }
     let runs = Runs {
-        old,
-        new,
+        readings,
         source,
         reordered: unchanged.is_empty() && moved_lines(before, after),
     };
@@ -269,68 +291,111 @@ fn pair(
 /// unchanged, the lines were reordered.
 fn moved_lines(before: &[Line], after: &[Line]) -> bool {
     let had: HashSet<_> = before.iter().map(Line::raw).collect();
-    after.iter().any(|l| had.contains(l.raw()) && !blank(l))
+    after
+        .iter()
+        .any(|l| had.contains(l.raw()) && !blank(l.raw()))
+}
+
+/// The two readings an outside edit lies between.
+struct Readings<'a> {
+    /// Where the lines the edit did not change went.
+    landing: &'a Landing,
+    old: &'a Snapshot,
+    new: &'a Snapshot,
+    /// What the diff of each changed file left unpaired, until a run
+    /// first needs [`Self::moved`].
+    changed: Cell<[Option<lineid::Changed<'a>>; 2]>,
+    /// The texts the edit changed lines of on both sides, in either file
+    /// ([`lineid::moved`]).
+    moved: OnceCell<HashSet<&'a [u8]>>,
 }
 
 /// The two readings of a file, to settle the runs of lines between those
 /// that did not change.
-struct Runs<'a> {
-    old: &'a Snapshot,
-    new: &'a Snapshot,
+struct Runs<'r, 'a> {
+    readings: &'r Readings<'a>,
     source: Source,
     /// Whether the lines were reordered, so no run says where a line went.
     reordered: bool,
 }
 
-impl Runs<'_> {
-    /// Says where the old lines of the run `(olds, news)` that have no pair
-    /// yet went: one for one when the run holds as many lines on each side.
+impl Runs<'_, '_> {
+    /// Says where the old lines of the run `(before, after)` that have no
+    /// pair yet went: to the new line at its own offset when the run stands
+    /// in place (see [`Self::in_place`]), else near the line of its rank
+    /// among the leftovers.
     fn settle(
         &self,
         went: &mut [Went],
         taken: &[bool],
-        (olds, news): (Range<usize>, Range<usize>),
+        (before, after): (Range<usize>, Range<usize>),
     ) {
-        let olds: Vec<_> =
-            olds.filter(|&i| went[i] == Went::Unknown).collect();
-        let news: Vec<_> = news.filter(|&j| !taken[j]).collect();
-        let after = &self.new.file(self.source).lines;
-        let tasks = news.iter().any(|&j| !blank(&after[j]));
-        let equal = olds.len() == news.len();
+        let olds: Vec<_> = before
+            .clone()
+            .filter(|&i| went[i] == Went::Unknown)
+            .collect();
+        if olds.is_empty() {
+            return;
+        }
+        let news: Vec<_> = after.clone().filter(|&j| !taken[j]).collect();
+        let lines = &self.readings.new.file(self.source).lines;
+        let tasks = news.iter().any(|&j| !blank(lines[j].raw()));
+        let in_place = tasks
+            && !self.reordered
+            && self.in_place(went, (before.clone(), after.clone()));
         for (p, &i) in olds.iter().enumerate() {
-            let pair = news
-                .get(p)
-                .filter(|_| equal)
-                .filter(|&&j| self.replaces(i, j));
-            went[i] = match (tasks, self.reordered, pair) {
-                (false, ..) => Went::Gone,
-                (_, true, _) => Went::Unknown,
-                (.., Some(&j)) => Went::To(j),
+            let j = after.start + (i - before.start);
+            went[i] = match (tasks, self.reordered) {
+                (false, _) => Went::Gone,
+                (_, true) => Went::Unknown,
+                _ if in_place && self.replaces(i, j) => Went::To(j),
                 _ => Went::Near(news[p.min(news.len() - 1)]),
             };
         }
     }
 
-    /// Whether the new line `j` stands for the old line `i`: neither is
-    /// blank, and their ids do not tell them apart.
-    fn replaces(&self, i: usize, j: usize) -> bool {
-        let (old, new) =
-            (self.old.file(self.source), self.new.file(self.source));
-        let blanks = blank(&old.lines[i]) || blank(&new.lines[j]);
-        !blanks && self.same_task(i, j)
+    /// Whether the run `(before, after)` stands in place: as many lines on
+    /// each side, and at every offset an id pair with each other, or two
+    /// lines with no pair that the other reading does not find.
+    fn in_place(
+        &self,
+        went: &[Went],
+        (before, after): (Range<usize>, Range<usize>),
+    ) -> bool {
+        before.len() == after.len()
+            && before.zip(after).all(|(i, j)| match went[i] {
+                Went::To(k) => k == j,
+                Went::Near(_) | Went::Gone | Went::Unknown => {
+                    !self.found(i, j)
+                }
+            })
     }
 
-    /// Whether the old line `i` and the new line `j` can be one task by
-    /// their ids: the same id, none on either, or an id on one side that
-    /// the other reading gives to no line.
-    fn same_task(&self, i: usize, j: usize) -> bool {
-        let source = self.source;
-        match (id_at(self.old, source, i), id_at(self.new, source, j)) {
-            (Some(x), Some(y)) => x == y,
-            (Some(x), None) => !self.new.id_in_use(x),
-            (None, Some(y)) => !self.old.id_in_use(y),
-            (None, None) => true,
-        }
+    /// Whether the other reading finds the old line `i` or the new line
+    /// `j`: its id is in use there, or a line the edit changed there holds
+    /// its very text. Both lines are changed, so a text is found when the
+    /// edit changed lines of it on both sides.
+    fn found(&self, i: usize, j: usize) -> bool {
+        let (source, r) = (self.source, self.readings);
+        let moved = || {
+            r.moved
+                .get_or_init(|| lineid::moved(r.changed.take(), blank))
+        };
+        id_at(r.old, source, i).is_some_and(|x| r.new.id_in_use(x))
+            || id_at(r.new, source, j).is_some_and(|y| r.old.id_in_use(y))
+            || moved().contains(r.old.file(source).lines[i].raw())
+            || moved().contains(r.new.file(source).lines[j].raw())
+    }
+
+    /// Whether the new line `j` stands for the old line `i`: neither is
+    /// blank, and not both carry an id.
+    fn replaces(&self, i: usize, j: usize) -> bool {
+        let (source, r) = (self.source, self.readings);
+        let (old, new) = (r.old.file(source), r.new.file(source));
+        let blanks = blank(old.lines[i].raw()) || blank(new.lines[j].raw());
+        let ids = id_at(r.old, source, i).is_some()
+            && id_at(r.new, source, j).is_some();
+        !blanks && !ids
     }
 }
 
@@ -353,8 +418,8 @@ fn same_id(
         .collect()
 }
 
-fn blank(line: &Line) -> bool {
-    line.raw().trim_ascii().is_empty()
+fn blank(line: &[u8]) -> bool {
+    line.trim_ascii().is_empty()
 }
 
 /// The `id:` of the line at 0-based `index` of the `source` file of `snap`.
@@ -512,6 +577,23 @@ impl Remap {
         }
     }
 
+    /// Maps the lines of `old` by the `plain` map of each file an outside
+    /// edit changed ([`Landing::read`]); `None` for a file it left alone.
+    fn outside(
+        old: &Snapshot,
+        plain: [Option<Vec<Option<usize>>>; 2],
+    ) -> Self {
+        let [todo, done] = plain;
+        let map = |source: Source, plain: Option<_>| {
+            let lines = old.file(source).lines.len();
+            walked(lines);
+            FileMap::plain(plain.unwrap_or_else(|| unmoved(lines)))
+        };
+        Self {
+            files: [map(Source::Todo, todo), map(Source::Done, done)],
+        }
+    }
+
     fn of(&self, source: Source) -> &FileMap {
         source.pick(&self.files[0], &self.files[1])
     }
@@ -528,6 +610,15 @@ impl Remap {
         let now = self.place(at);
         let free = map.taken.get(now.nr.index()) != Some(&true);
         (!gone && (followed || free)).then_some(now)
+    }
+
+    /// The place of `at` now when the diff matched the line byte for byte.
+    pub(crate) fn exact(&self, at: Place) -> Option<Place> {
+        let index = (*self.of(at.source).plain.get(at.nr.index())?)?;
+        Some(Place {
+            source: at.source,
+            nr: Nr::from_index(index)?,
+        })
     }
 
     /// The place of `at` now: its own when the line was followed, and
@@ -547,9 +638,14 @@ impl Remap {
 /// Files that did not change map every line to itself without a diff.
 fn map_file(old: &File, new: &File) -> Vec<Option<usize>> {
     if old == new {
-        return (0..old.lines.len()).map(Some).collect();
+        return unmoved(old.lines.len());
     }
     lineid::remap(&old.lines, &new.lines)
+}
+
+/// Maps each of `lines` lines to itself.
+fn unmoved(lines: usize) -> Vec<Option<usize>> {
+    (0..lines).map(Some).collect()
 }
 
 /// Where each line of an old reading went through the operation that

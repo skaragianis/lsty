@@ -4,7 +4,7 @@
 pub use crate::errs::LIST_CHANGED;
 use crate::{
     errs::{Code, Error, Source},
-    lineid::{self, Kept},
+    lineid::{self, Changed, Kept},
     list::Snapshot,
     todotxt::Line,
 };
@@ -20,8 +20,12 @@ pub(super) fn kept_in<A: AsRef<[u8]>>(
     old: &[A],
     new: &[Line],
 ) -> Option<Kept> {
-    let same = old.iter().map(AsRef::as_ref).eq(new.iter().map(Line::raw));
-    (!same).then(|| lineid::kept(old, new))
+    (!same(old, new)).then(|| lineid::kept(old, new))
+}
+
+/// Whether `old` and `new` are the same lines.
+fn same<A: AsRef<[u8]>>(old: &[A], new: &[Line]) -> bool {
+    old.iter().map(AsRef::as_ref).eq(new.iter().map(Line::raw))
 }
 
 /// The lines of one reading as they stand in a later one, file by file.
@@ -41,6 +45,32 @@ impl Landing {
         Self {
             todo: map(Source::Todo),
             done: map(Source::Done),
+        }
+    }
+
+    /// Compares the reading `from` with the reading `now` as
+    /// [`Self::of`] does, and keeps what the one diff of each changed file
+    /// told besides (see [`lineid::read_both`]).
+    pub fn read<'a>(from: &'a Snapshot, now: &'a Snapshot) -> Compared<'a> {
+        let file = |source| {
+            let (old, new) =
+                (&from.file(source).lines, &now.file(source).lines);
+            (!same(old, new)).then_some((&old[..], &new[..]))
+        };
+        let split = |read: Option<lineid::Read<'a>>| match read {
+            Some(r) => (Some(r.plain), Some(r.kept), Some(r.changed)),
+            None => (None, None, None),
+        };
+        let [todo, done] =
+            lineid::read_both([file(Source::Todo), file(Source::Done)]);
+        let (
+            (todo_plain, todo, todo_changed),
+            (done_plain, done, done_changed),
+        ) = (split(todo), split(done));
+        Compared {
+            landing: Self { todo, done },
+            plain: [todo_plain, done_plain],
+            changed: [todo_changed, done_changed],
         }
     }
 
@@ -64,6 +94,18 @@ impl Landing {
             _ => Stand::Lost,
         }
     }
+}
+
+/// One reading compared with a later one ([`Landing::read`]); each file
+/// that did not change has `None`.
+pub struct Compared<'a> {
+    /// Where the lines stand for an action ([`Landing::of`]).
+    pub landing: Landing,
+    /// Where each line of a changed file went, as the diff and its
+    /// unique texts tell ([`lineid::remap`]).
+    pub plain: [Option<Vec<Option<usize>>>; 2],
+    /// What the diff of a changed file left unpaired.
+    pub changed: [Option<Changed<'a>>; 2],
 }
 
 /// What became of a line after an edit behind an action.
