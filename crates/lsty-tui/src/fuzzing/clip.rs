@@ -210,7 +210,12 @@ impl Links {
         for since in &mut self.since {
             let t = since.line(depth).to_vec();
             let task = !blank(&t);
-            since.moved(&moved, (&self.seen, read), depth);
+            // a line out keeps no words a write behind the list gave its row
+            if task {
+                since.grow(&moved, (&self.seen, read), [depth; 2]);
+            } else {
+                since.moved(&moved);
+            }
             let counts = [&self.seen, read].map(|f| twins(&f[0], |l| l == t));
             let row = since.at(depth).0;
             let off =
@@ -484,19 +489,10 @@ impl Since {
         &self.at[depth.min(self.at.len() - 1)]
     }
 
-    /// Puts its row at each depth where `moved` says, and gives it, with
-    /// the undo stack `depth` deep, the line a write behind the list of the
-    /// second of `files` over the first changed there; a line out keeps no
-    /// words the write gave its row.
-    fn moved(&mut self, moved: &Moved, files: (&Files, &Files), depth: usize) {
-        let now = rewritten(moved, files, self.at(depth).0);
+    /// Puts its row at each depth where `moved` says.
+    fn moved(&mut self, moved: &Moved) {
         for (row, _) in &mut self.at {
             *row = row.and_then(|r| at(moved, r));
-        }
-        let last = self.at.len() - 1;
-        let line = &mut self.at[depth.min(last)].1;
-        if let Some(now) = now.filter(|_| !blank(line)) {
-            *line = now;
         }
     }
 
@@ -531,16 +527,16 @@ impl Since {
     /// Follows the dependent over a key that wrote the second of `files`
     /// over the first, putting its lines where `moved` says, the undo stack
     /// `was` deep and then `now`: its row goes where `moved` puts it, and
-    /// its line is what the key changed it to, whatever row it acted on. A
-    /// new step empties the redo stack.
+    /// its line is what the key changed it to, whatever row it acted on
+    /// ([`rewritten`]). A new step empties the redo stack.
     fn grow(
         &mut self,
         moved: &Moved,
         files: (&Files, &Files),
         [was, now]: [usize; 2],
     ) {
+        let written = rewritten(moved, files, self.at(was));
         let (row, line) = self.at(was).clone();
-        let written = rewritten(moved, files, row);
         let to = row.and_then(|r| at(moved, r));
         let grown = (to, written.unwrap_or_else(|| line.clone()));
         if now > was {
@@ -664,17 +660,20 @@ fn at(moved: &Moved, r: usize) -> Option<usize> {
     moved.get(r).copied().flatten()
 }
 
-/// The line a write from `read` to `wrote` left of the one on `row`, where
-/// `moved` puts it, when the write changed it. One it left alone is not
-/// taken: an undo before it may have left it wrong.
+/// The line a write from `read` to `wrote` left of the dependent on `row`,
+/// where `moved` puts it, when the write changed it. One it left alone is
+/// not taken: an undo before it may have left it wrong. Nor is one of a
+/// dependent out (its `line` blank): a key acts on no blank row, so a task
+/// line there is another writer's, not the dependent's, and it stays out.
 fn rewritten(
     moved: &Moved,
     (read, wrote): (&Files, &Files),
-    row: Option<usize>,
+    (row, line): &Stood,
 ) -> Option<Vec<u8>> {
-    let was = line_at(read, (0, row?));
-    let now = line_at(wrote, (0, at(moved, row?)?));
-    now.filter(|_| now != was).map(<[u8]>::to_vec)
+    let was = line_at(read, (0, (*row)?));
+    let now = line_at(wrote, (0, at(moved, (*row)?)?));
+    now.filter(|_| now != was && !blank(line))
+        .map(<[u8]>::to_vec)
 }
 
 /// Takes `line` out of `rest`, when it is there.
