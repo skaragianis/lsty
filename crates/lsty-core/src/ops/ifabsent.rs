@@ -6,7 +6,7 @@ use super::{
     env::Env,
     id::{Pick, own_id},
     ids::Taken,
-    staged::{LineRef, Path},
+    staged::{LineRef, Path, scanned},
     tx::{Tx, gone},
 };
 use crate::{
@@ -66,7 +66,8 @@ impl Tx {
         &self,
         hit: impl Fn(&Line, Option<&[u8]>) -> bool,
     ) -> Option<usize> {
-        self.todo.order().iter().copied().find(|&index| {
+        let order = self.todo.order().iter().copied();
+        order.inspect(|_| scanned(1)).find(|&index| {
             self.with_row(index, |line, id| {
                 !line.blank && !line.is_done() && hit(line, id)
             })

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::{
     cascade::follow,
     landing::Stand,
-    staged::{Path, Row, StagedFile},
+    staged::{Path, Row},
     tx::Tx,
 };
 use crate::{
@@ -39,32 +39,15 @@ pub(super) struct Moved<'a> {
 }
 
 /// What the restores of one paste share: for each id that went in only as
-/// a copy, the copy's id; and, once built, where each row of the todo file
-/// is written (a restore moves none).
+/// a copy, the copy's id.
 struct Shared {
     copies: HashMap<Vec<u8>, FoundId>,
-    named: bool,
-    positions: Option<Vec<Option<usize>>>,
-}
-
-impl Shared {
-    /// Where row `index` of `todo` is written: the first by a scan, the
-    /// next from the positions of every row, built once.
-    fn position(&mut self, todo: &StagedFile, index: usize) -> Option<usize> {
-        if !std::mem::replace(&mut self.named, true) {
-            return todo.position(index);
-        }
-        let positions = self.positions.get_or_insert_with(|| todo.positions());
-        positions.get(index).copied().flatten()
-    }
 }
 
 /// Restores the dependents of the pasted lines and says so.
 pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
     let mut shared = Shared {
         copies: copies_of(moved),
-        named: false,
-        positions: None,
     };
     let mut nrs = Vec::new();
     let mut back = HashSet::new();
@@ -117,7 +100,7 @@ impl Tx {
         let gone = || Msg::from(Clause::DependentGone(text.clone()));
         let index = self.dependent_of(relink, &text)?.ok_or_else(gone)?;
         let at = self.todo.line_ref(index);
-        let position = shared.position(&self.todo, index);
+        let position = self.todo.position(index);
         let name = Self::named_at(at, position).map_err(|_| gone())?;
         let row = &self.todo.rows()[index];
         // whether it waits for `id` already: that link no cut took

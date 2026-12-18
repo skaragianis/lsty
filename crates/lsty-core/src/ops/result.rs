@@ -285,8 +285,7 @@ impl Tx {
     ) -> impl Fn(LineRef) -> Option<&'a Task> {
         let (todo, done) = (self.todo.positions(), self.done.positions());
         move |r| {
-            let at = r.source.pick(&todo, &done);
-            let at = at.get(r.index).copied().flatten()?;
+            let at = r.source.pick(&todo, &done).get(r.index)?;
             after.at(r.source, Nr::from_index(at)?)
         }
     }
@@ -316,7 +315,7 @@ impl Tx {
                 name.id = None;
                 continue;
             }
-            let at = source.pick(&todo, &done).get(index).copied().flatten();
+            let at = source.pick(&todo, &done).get(index);
             let at = at.and_then(Nr::from_index);
             let at = at.filter(|_| row.is_some_and(|r| !r.is_gone()));
             name.place = at.map(Place::Written).or_else(|| name.place.take());

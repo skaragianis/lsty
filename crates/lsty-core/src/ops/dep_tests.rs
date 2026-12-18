@@ -1783,11 +1783,6 @@ fn sought((first, row, write, says): Sought, n: usize) -> Counted {
     let dir = folder(format!("{first}{}", rows.concat()), None);
     let mut out = None;
     let counts = counted(|| out = Some(write(&dir.env(), n).expect("write")));
-    // Only the messages: an `id` over rows reads ids per row as well.
-    let counts = Counted {
-        sought: counts.sought,
-        ..Counted::default()
-    };
     let out = out.expect("written");
     let last = out.messages().last().cloned().unwrap_or_default();
     let last = String::from_utf8_lossy(&last).into_owned();
