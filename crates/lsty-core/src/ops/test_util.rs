@@ -225,14 +225,15 @@ pub(super) fn lines(rows: &[&str]) -> String {
 }
 
 /// What a write did that a test holds to a cost: lines looked at for an
-/// id, tasks a loop walk reached, tasks a class search entered and
-/// allocation calls.
+/// id, tasks a loop walk reached, tasks a class search entered, messages
+/// indexed or looked at, and allocation calls.
 #[derive(Debug, Default)]
 pub(super) struct Counted {
     pub(super) looked: usize,
     pub(super) reached: usize,
     pub(super) entered: usize,
     pub(super) calls: u64,
+    pub(super) sought: usize,
 }
 
 /// What `run` counts, from nothing.
@@ -240,12 +241,14 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
     crate::list::LOOKED.set(0);
     crate::list::REACHED.set(0);
     crate::list::ENTERED.set(0);
+    super::claim::SOUGHT.set(0);
     let calls = measure(run).count_total;
     Counted {
         calls,
         looked: crate::list::LOOKED.get(),
         reached: crate::list::REACHED.get(),
         entered: crate::list::ENTERED.get(),
+        sought: super::claim::SOUGHT.get(),
     }
 }
 
@@ -257,6 +260,7 @@ pub(super) fn grows_linearly(at: &str, size: impl Fn(usize) -> Counted) {
         ("looked", small.looked, large.looked),
         ("reached", small.reached, large.reached),
         ("entered", small.entered, large.entered),
+        ("sought", small.sought, large.sought),
     ];
     for (what, small, large) in counts {
         assert!(
