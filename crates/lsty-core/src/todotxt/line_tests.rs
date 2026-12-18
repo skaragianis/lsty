@@ -447,3 +447,38 @@ fn removing_a_name_of_a_split_word_keeps_the_other_names() {
         assert_eq!(got.ok().as_deref(), Some(want.as_bytes()), "{name}");
     }
 }
+
+/// A cut of any set of tokens is what taking them one by one from the last
+/// gives, spacing included: the gaps before, after and between them, tabs,
+/// tokens that touch, the first word and the last.
+#[test]
+fn cut_is_the_tokens_taken_one_by_one_from_the_last() {
+    let lines = [
+        "a dep:x b dep:y c",
+        "dep:x dep:y dep:z",
+        "dep:x  dep:y\tdep:z  b",
+        "a\tdep:x\tdep:y b\t",
+        "(A) 2026-09-20 dep:x dep:y 2026-09-21 b",
+        "+p+q @c@d e +f g",
+        "x 2026-09-28 dep:x d dep:y  ",
+        "a `b c` dep:x `d` dep:y",
+        "\tdep:x dep:y",
+        "dep:x",
+    ];
+    for raw in lines {
+        let line = Line::parse(raw);
+        let n = line.tokens().len();
+        for mask in 0..1_u32 << n {
+            let at = std::cell::Cell::new(0);
+            let cut = line.cut(|_| {
+                at.set(at.get() + 1);
+                mask >> (at.get() - 1) & 1 == 1
+            });
+            let one_by_one = (0..n)
+                .rev()
+                .filter(|i| mask >> i & 1 == 1)
+                .fold(line.clone(), |line, i| line.without(i).unwrap_or(line));
+            assert_eq!(cut.raw(), one_by_one.raw(), "{raw:?} {mask:b}");
+        }
+    }
+}

@@ -435,10 +435,55 @@ impl Line {
         if !found.is_empty() {
             super::build::CUT.with(|n| n.set(n.get() + 1));
         }
-        found
-            .into_iter()
-            .rev()
-            .fold(self.clone(), |line, i| line.without(i).unwrap_or(line))
+        if found.is_empty() {
+            return self.clone();
+        }
+        // The bytes `without` takes from the last token on to the first,
+        // as ranges of the raw line: each looks at the byte that follows
+        // its token in the line the later cuts left, which is the byte
+        // after the range that starts there.
+        let mut gone: Vec<(usize, usize)> = Vec::new();
+        for &i in found.iter().rev() {
+            if let Some(tok) = self.tokens.get(i) {
+                let top = gone.last().copied().filter(|&(s, _)| s == tok.end);
+                let end = top.map_or(tok.end, |(_, e)| e);
+                top.is_some().then(|| gone.pop());
+                gone.push(self.taken(i, tok.start, end));
+            }
+        }
+        let mut raw = Vec::with_capacity(self.raw.len());
+        let mut from = 0;
+        for &(start, end) in gone.iter().rev() {
+            raw.extend_from_slice(
+                self.raw.get(from..start).unwrap_or_default(),
+            );
+            from = end;
+        }
+        raw.extend_from_slice(self.raw.get(from..).unwrap_or_default());
+        self.rebuilt(raw)
+    }
+
+    /// The bytes `without` takes for token `i`, which spans `start..end`
+    /// once the cuts after it are joined to it.
+    fn taken(
+        &self,
+        i: usize,
+        mut start: usize,
+        mut end: usize,
+    ) -> (usize, usize) {
+        let next = self.raw.get(end).copied();
+        let after = next.is_some_and(is_gap);
+        let tab = start.checked_sub(1).and_then(|at| self.raw.get(at))
+            == Some(&b'\t');
+        let first = i == 0 || tab && after;
+        if first {
+            end += usize::from(after);
+        } else {
+            let touches = next.is_some_and(|b| !is_gap(b));
+            let before = self.raw.get(start - 1).copied().is_some_and(is_gap);
+            start -= usize::from(!touches && before);
+        }
+        (start, end)
     }
 
     /// Drops the `i`-th token and one adjoining space (the one before it,
