@@ -8,7 +8,7 @@ use super::{
     grant::{Grant, grant_ids},
     idrules::refuse_agent_id,
     ids::Taken,
-    ifabsent::{How, Placed},
+    ifabsent::{How, OpenWords, Placed},
     newline::{invalid_text, refuse_break},
     refs::{Target, invalid_id},
     result::Outcome,
@@ -286,10 +286,11 @@ fn stage(
     let named = lines.iter().filter_map(NewLine::key_id);
     let held = tx.edited_ids().into_iter().chain(named.map(<[u8]>::to_vec));
     let mut taken = Taken::new(held);
+    let mut open = OpenWords::default();
     let mut placed = Vec::with_capacity(lines.len());
     for line in lines {
         let found = if p.if_absent {
-            tx.settle(env, line, &mut taken)?
+            tx.settle(env, line, (&mut taken, &mut open))?
         } else {
             None
         };
@@ -302,14 +303,17 @@ fn stage(
             if let (Some(waiting), Some(id)) = (waiting, &id) {
                 wait_for(tx, env, waiting, id)?;
             }
+            let line = tx.insert(Source::Todo, after, raw, Path::Typed);
+            open.enter(tx, line.index);
             Placed {
-                line: tx.insert(Source::Todo, after, raw, Path::Typed),
+                line,
                 how: How::Added,
             }
         };
         tx.push_primary(one.line);
         placed.push(one);
     }
+    drop(open);
     announce(tx, env, &placed)?;
     Ok(())
 }
@@ -398,8 +402,7 @@ fn anchor_index(tx: &mut Tx, anchor: &Target) -> Result<usize> {
 fn announce(tx: &mut Tx, env: &Env<'_>, placed: &[Placed]) -> Result<()> {
     let after = tx.snapshot_after(env);
     for one in placed {
-        let ids = tx.tasks_after(&after, [one.line]);
-        let Some(task) = ids.first().and_then(|id| after.task(*id)) else {
+        let Some(task) = tx.task_after(&after)(one.line) else {
             continue;
         };
         if one.how == How::Added && after.tags(task).underway && task.blocked()
