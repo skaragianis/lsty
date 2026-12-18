@@ -26,10 +26,10 @@ mod write;
 pub use hooks::{Hooks, OsHooks};
 pub(crate) use names::{base_name, file, folder_of};
 pub(crate) use read::read_in;
-pub use read::{Fetched, read};
+pub use read::{Fetched, Stamp, read};
 pub(crate) use resolve::resolve;
 pub use write::{Kept, Target, write, write_in};
-pub(crate) use write::{clean_orphans, write_all};
+pub(crate) use write::{Planned, clean_orphans, write_all};
 
 pub(crate) use crate::todotxt::clean;
 

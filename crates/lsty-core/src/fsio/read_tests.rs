@@ -113,3 +113,11 @@ fn read_in_says_none_when_missing_and_words_a_failure() {
     let err = read_in(&d, std::path::Path::new("f/keys.toml")).unwrap_err();
     assert_eq!(err.message(), "open f/keys.toml: not a directory");
 }
+
+#[test]
+fn a_stamp_number_that_does_not_fit_equals_no_real_one() {
+    use super::read::fit;
+    assert_eq!(fit(7_u64), 7);
+    assert_eq!(fit(-7_i32), -7);
+    assert_eq!(fit(u64::MAX), -1);
+}
