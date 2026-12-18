@@ -55,9 +55,9 @@ use lines::{
     archived_held, done_held, done_of, line_at, line_named, line_of, unshown,
     with_id,
 };
-use pressed::Press;
 #[cfg(test)]
 pub(crate) use pressed::{Kinds, SEEN};
+use pressed::{Press, way_of};
 use said::{
     By, Clause, Echo, Kind, Link, Message, Name, Of, Said, Tagged, Via,
 };
@@ -505,14 +505,14 @@ impl Side {
         self.open(&rows);
         let said = self.model.message.text();
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
-        let (said, wrote) =
-            (Message::shown(&self.model.message), self.files());
+        let wrote = self.files();
         let unread = self.unread([&before.0, &wrote], &name);
         let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
-        let (shift, pairs) =
-            pressed::moved(&self.model.hist, (&before.0, &wrote));
+        let h = &self.model.hist;
+        let top = self.steps.at(way_of(aim), [h.undo.len(), h.redo.len()]);
+        let (shift, pairs) = pressed::moved(h, top, (&before.0, &wrote));
         let mut press = Press {
-            said,
+            said: Message::shown(&self.model.message),
             was: &was,
             listed: &listed,
             closed,

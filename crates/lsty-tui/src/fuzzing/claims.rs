@@ -1027,7 +1027,7 @@ impl Steps {
         assert!(refused, "refused for an id: {}", press.name);
         let over = top.filter(|(_, _, kept)| !kept).and(back);
         let unshared = |back| none_made_shared(back, before, wrote);
-        let kept = match self.went(press, stacks) {
+        let kept = match self.went(press.way(), stacks) {
             Went::Put => [lens[0] + 1, 0],
             Went::Took { from, dropped } => {
                 let said = Counted::of(&press.said, heads());
@@ -1061,7 +1061,7 @@ impl Steps {
         (stacks, [before, wrote]): ([usize; 2], [&Files; 2]),
         heads: impl FnOnce() -> [Vec<Head>; 2],
     ) {
-        let went = self.went(press, stacks);
+        let went = self.went(press.way(), stacks);
         if self
             .1
             .replace(wrote.clone())
@@ -1088,16 +1088,31 @@ impl Steps {
         }
     }
 
-    /// What `press` did to the stacks, their lengths now `stacks`.
-    fn went(&self, press: &Press<'_>, stacks: [usize; 2]) -> Went {
-        let from = usize::from(press.aim == Some(Action::Redo));
-        if !press.history() && stacks[0] > self.0[0].len() {
-            Went::Put
-        } else if press.history() && stacks[from] < self.0[from].len() {
-            let dropped = stacks[1 - from] == self.0[1 - from].len();
-            Went::Took { from, dropped }
-        } else {
-            Went::Left
+    /// What a press of `way` (none for a key that is no undo or redo) did
+    /// to the stacks, their lengths now `stacks`.
+    fn went(&self, way: Option<Way>, stacks: [usize; 2]) -> Went {
+        let from = usize::from(way == Some(Way::Redo));
+        match way {
+            None if stacks[0] > self.0[0].len() => Went::Put,
+            Some(_) if stacks[from] < self.0[from].len() => {
+                let dropped = stacks[1 - from] == self.0[1 - from].len();
+                Went::Took { from, dropped }
+            }
+            _ => Went::Left,
+        }
+    }
+
+    /// The stack whose last step is the one the press of `way` put, took
+    /// or moved, its lengths now `n`: the undo stack for a step put,
+    /// the one an undo or a redo moved the step to; none for a press that
+    /// left the stacks or whose step was dropped. Gap: no seed tells a
+    /// `None` here for a dropped step from the other stack's top, which
+    /// the bytes of `moved` also refuse.
+    pub(super) fn at(&self, way: Option<Way>, n: [usize; 2]) -> Option<usize> {
+        match self.went(way, n) {
+            Went::Put => Some(0),
+            Went::Took { from, dropped } => (!dropped).then_some(1 - from),
+            Went::Left => None,
         }
     }
 }
