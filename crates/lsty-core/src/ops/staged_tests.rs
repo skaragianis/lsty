@@ -281,6 +281,8 @@ fn model_insert(
     order
 }
 
+/// The order random moves, inserts and appends make is the one a slow walk
+/// gives, and every row they add is logged as touched.
 #[test]
 fn many_insertions_keep_the_order_a_slow_walk_gives() {
     let todo: Vec<u8> = (0..40)
@@ -297,6 +299,12 @@ fn many_insertions_keep_the_order_a_slow_walk_gives() {
         let mut tx = Tx::new(snapshot(&todo, b"x 2026-01-01 d\n"), false);
         let orig_len = tx.todo.rows().len();
         walk(&mut tx, seed, orig_len);
+        // a row not logged as touched has the text it was read with
+        let rows = tx.todo.rows();
+        let unlogged = (0..rows.len())
+            .filter(|&i| !rows[i].as_read())
+            .find(|i| !tx.todo.touched().contains(i));
+        assert_eq!(unlogged, None, "seed {seed}");
     }
 }
 

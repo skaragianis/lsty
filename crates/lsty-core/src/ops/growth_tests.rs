@@ -1,15 +1,16 @@
 //! What a write or a read costs, held as the lines grow.
 
 use super::{
-    Actor, AddParams, ClaimOpts, DoOpts, Placement, add,
+    Actor, AddParams, ClaimOpts, DoOpts, Placement, add, append,
     claim::ByRow,
     del, dep,
     env::Env,
-    finish, parse_refs, reorder,
+    finish, id, parse_refs, reorder,
     staged::LineRef,
     start,
     test_util::{Counted, counted, folder, grows_linearly, snapshot},
     tx::Tx,
+    undep,
     undo_apply_tests::{outside, target, undo_it},
 };
 use crate::{
@@ -367,6 +368,82 @@ fn recurring_done(n: usize) -> Counted {
     })
 }
 
+/// `P id:p` and `n` plain tasks each given a `dep:` on it by `append`.
+fn deps_appended(n: usize) -> Counted {
+    let dir = folder(format!("P id:p\n{}", plain(n)), None);
+    let waiting = parse_refs(&nrs(2..=n + 1)).expect("refs");
+    counted(|| {
+        append(&dir.env(), &waiting, "dep:p").expect("append");
+    })
+}
+
+/// `n` lines that wait for `P id:p` added.
+fn deps_added(n: usize) -> Counted {
+    let dir = folder("P id:p\n", None);
+    let params = AddParams {
+        texts: (0..n).map(|i| format!("N{i} dep:p")).collect(),
+        ..AddParams::default()
+    };
+    counted(|| {
+        add(&dir.env(), &params).expect("add");
+    })
+}
+
+/// `n` lines keyed by an id added if absent to the `n` tasks that hold the
+/// keys, each found by its key, the last first.
+fn keyed_if_absent(n: usize) -> Counted {
+    let each = |i: usize| format!("T{i} id:k{i}\n");
+    let dir = folder((0..n).rev().map(each).collect::<String>(), None);
+    let params = AddParams {
+        texts: (0..n).map(|i| format!("K{i} id:k{i}")).collect(),
+        if_absent: true,
+        ..AddParams::default()
+    };
+    counted(|| {
+        add(&dir.env(), &params).expect("add");
+    })
+}
+
+/// `n` tasks that wait for `P id:p` no longer do.
+fn undep_of_many(n: usize) -> Counted {
+    let waiting = (0..n).map(|i| format!("W{i} dep:p\n"));
+    let dir = folder(format!("P id:p\n{}", waiting.collect::<String>()), None);
+    let waiting = parse_refs(&nrs(2..=n + 1)).expect("refs");
+    counted(|| {
+        undep(&dir.env(), &waiting, &target("1")).expect("undep");
+    })
+}
+
+/// `n` lines that all carry `id:t` each given an id of its own.
+fn ids_of_twins(n: usize) -> Counted {
+    let each = |i: usize| format!("T{i} id:t\n");
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let all = parse_refs(&nrs(1..=n)).expect("refs");
+    counted(|| {
+        id(&dir.env(), &all, None).expect("id");
+    })
+}
+
+/// `n` pairs of lines that share an id, each pair waiting for the one
+/// before, the first line of each given an id of its own.
+fn ids_of_chained_twins(n: usize) -> Counted {
+    let each = |i: usize| {
+        let dep = if i > 0 {
+            format!(" dep:t{}", i - 1)
+        } else {
+            String::new()
+        };
+        format!("A{i} id:t{i}{dep}\nB{i} id:t{i}{dep}\n")
+    };
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let firsts: Vec<String> =
+        (0..n).map(|i| (2 * i + 1).to_string()).collect();
+    let firsts = target(&firsts.join(","));
+    counted(|| {
+        id(&dir.env(), &firsts, None).expect("id");
+    })
+}
+
 /// A name and what a write or read of `n` lines counts.
 type Growth = (&'static str, fn(usize) -> Counted);
 
@@ -397,7 +474,20 @@ const GROWTH_ROWS: &[Growth] = &[
     ("lines added with a done file", added),
     ("the second half moved to the top", second_half_moved),
     ("recurring tasks done", recurring_done),
+    ("dep: appended to many", deps_appended),
+    ("lines with a dep: added", deps_added),
+    ("keyed lines added if absent", keyed_if_absent),
+    ("undep of many on one", undep_of_many),
+    ("ids given to chained twins", ids_of_chained_twins),
 ];
+
+/// The writes whose passes over a file are held to grow with the lines,
+/// where the ids they look at are not: each search of the id index looks
+/// at as many ids as the count of the lines of one id has bits.
+const LINEAR_ROWS: &[Flat] =
+    &[("ids given to lines that share one: scanned", |n| {
+        ids_of_twins(n).scanned
+    })];
 
 /// The writes that count the same however many lines there are: the tasks
 /// a class search enters, of one that asks about links reaching one task
@@ -448,13 +538,17 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
     for &(at, size) in FLAT_ROWS {
         assert_eq!(size(25), size(100), "{at}");
     }
+    for &(at, size) in LINEAR_ROWS {
+        let (small, large) = (size(25), size(100));
+        assert!(large < 5 * small, "{at}: {small}, then {large}");
+    }
 }
 
 /// The rows each pass over a file visits, for a write of ten tasks with ids
-/// and a done file of two: the passes over every row of both files (those
-/// that look for what was edited, for the ids that are gone) and over the
-/// written order (the one that looks for a task already there) are each
-/// counted, so a pass cannot grow unseen.
+/// and a done file of two: the passes over the written order (those that
+/// place the rows, the one that looks for a task already there) are each
+/// counted, so a pass cannot grow unseen; what was edited and the ids that
+/// are gone are read from the rows the write touched, in no pass.
 #[test]
 fn the_passes_over_a_file_are_counted_row_by_row() {
     let ten = || {
@@ -462,9 +556,9 @@ fn the_passes_over_a_file_are_counted_row_by_row() {
             .fold(String::new(), |all, i| all + &format!("T{i} id:t{i}\n"));
         folder(todo, Some("x 2026-09-01 D\nx 2026-09-01 E\n"))
     };
-    assert_eq!(add_one(&ten().env(), false), 100, "add");
-    assert_eq!(add_one(&ten().env(), true), 110, "add if absent");
-    assert_eq!(del_one(&ten().env()), 72, "del");
+    assert_eq!(add_one(&ten().env(), false), 23, "add");
+    assert_eq!(add_one(&ten().env(), true), 33, "add if absent");
+    assert_eq!(del_one(&ten().env()), 12, "del");
 }
 
 fn add_one(env: &Env<'_>, if_absent: bool) -> usize {

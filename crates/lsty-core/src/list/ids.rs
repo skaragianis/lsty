@@ -90,7 +90,7 @@ pub(super) fn groups<'a>(
         let Some(&first) = run.first().filter(|_| run.len() > 1) else {
             continue;
         };
-        mark(tasks, run, finds(first, run, source));
+        mark(tasks, run, finds(first, run.iter().copied(), source));
         let todo = run.partition_point(|&i| i < todo_tasks);
         list.push(Warned {
             first,
@@ -336,11 +336,11 @@ impl Snapshot {
 /// it. The one rule of which line an id finds.
 pub(crate) fn finds<T: Copy + PartialEq>(
     own: T,
-    held: &[T],
+    held: impl IntoIterator<Item = T>,
     source: impl Fn(T) -> Source,
 ) -> bool {
-    let other = held.iter().find(|&&t| t != own);
-    !other.is_some_and(|&t| twin_of(own, &source)(&t))
+    let other = held.into_iter().find(|&t| t != own);
+    !other.is_some_and(|t| twin_of(own, &source)(&t))
 }
 
 /// Whether a line is a twin of `own`, one that keeps the id from finding

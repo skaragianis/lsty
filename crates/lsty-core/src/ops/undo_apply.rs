@@ -398,7 +398,9 @@ impl<'a> Plan<'a> {
                 break;
             }
             order.pop();
-            file.rows_mut()[last].removed = true;
+            if let Some(row) = file.row_mut(last) {
+                row.removed = true;
+            }
         }
     }
 
@@ -413,7 +415,7 @@ impl<'a> Plan<'a> {
         let row = self.row_index(change);
         match (change.kind, row) {
             (ChangeKind::Changed, Some(i)) => {
-                set_text(&mut file.rows_mut()[i], &change.before);
+                set_text(file, i, &change.before);
                 return Some(i);
             }
             (ChangeKind::Added, Some(i)) => {
@@ -421,13 +423,15 @@ impl<'a> Plan<'a> {
                 return Some(i);
             }
             (ChangeKind::Moved, Some(i)) => {
-                file.rows_mut()[i].moved = true;
+                if let Some(row) = file.row_mut(i) {
+                    row.moved = true;
+                }
                 return Some(i);
             }
             (ChangeKind::Blanked | ChangeKind::Removed, _) => {
                 let row = row.filter(|&i| file.rows()[i].raw.is_empty());
                 if let Some(i) = row {
-                    set_text(&mut file.rows_mut()[i], &change.before);
+                    set_text(file, i, &change.before);
                     return Some(i);
                 }
                 back.push(change);
@@ -499,9 +503,11 @@ const fn must_hold(kind: ChangeKind) -> bool {
     matches!(kind, ChangeKind::Changed | ChangeKind::Added)
 }
 
-fn set_text(row: &mut Row, text: &[u8]) {
-    row.raw = share(text);
-    row.blanked = text.is_empty() && !row.orig.is_empty();
+fn set_text(file: &mut StagedFile, index: usize, text: &[u8]) {
+    if let Some(row) = file.row_mut(index) {
+        row.raw = share(text);
+        row.blanked = text.is_empty() && !row.orig.is_empty();
+    }
 }
 
 /// Takes out a line the operation added: the done file keeps a blank
@@ -509,8 +515,10 @@ fn set_text(row: &mut Row, text: &[u8]) {
 /// file loses the line.
 fn unadd(file: &mut StagedFile, index: usize) {
     if file.source == Source::Done {
-        set_text(&mut file.rows_mut()[index], &[]);
+        set_text(file, index, &[]);
         return;
     }
-    file.rows_mut()[index].removed = true;
+    if let Some(row) = file.row_mut(index) {
+        row.removed = true;
+    }
 }

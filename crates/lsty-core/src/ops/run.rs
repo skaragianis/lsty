@@ -145,6 +145,9 @@ where
         // Ids first: a clash is told as one, not as a dep that names it.
         tx.check_ids()?;
         tx.check_stamps()?;
+        // No rule after the stamps asks for the lines of an id: what they
+        // hold goes before the checks that build the list after.
+        tx.holders.take();
         // A task that waits for itself is told as a loop, not as blocked.
         if rules == Rules::Apply {
             tx.check_cycles(env)?;

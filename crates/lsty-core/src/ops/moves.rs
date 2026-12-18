@@ -118,7 +118,9 @@ impl Tx {
             }
             None => (self.append(dest, raw, Path::Action), None),
         };
-        self.file_mut(line.source).rows_mut()[line.index].origin = Some(id);
+        if let Some(row) = self.file_mut(line.source).row_mut(line.index) {
+            row.origin = Some(id);
+        }
         self.blank(id);
         self.moved_to(id, line);
         Ok((line, over))
