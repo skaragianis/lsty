@@ -483,7 +483,7 @@ fn assert_moved_in_order(tx: &Tx) {
     let moved = moved.concat();
     let expect = format!("x 2026-01-01 d\n{moved}");
     assert_eq!(String::from_utf8_lossy(&bytes), expect);
-    assert_eq!(tx.primary.len(), 100);
+    assert_eq!(tx.primaries().len(), 100);
 }
 
 #[test]

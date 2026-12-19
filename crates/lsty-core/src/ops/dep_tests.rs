@@ -120,6 +120,21 @@ const fn said_ok(file: &'static str, msgs: &'static [&'static str]) -> Want {
     })
 }
 
+/// [`said_ok`], and the write changes the lines `changed` besides the task it
+/// is about.
+const fn said_beside(
+    changed: &'static [u32],
+    file: &'static str,
+    msgs: &'static [&'static str],
+) -> Want {
+    Want::Done(Done {
+        file,
+        msgs: Some(msgs),
+        changed: Some(changed),
+        ..DONE
+    })
+}
+
 const fn no_op(file: &'static str, msgs: &'static [&'static str]) -> Want {
     Want::Done(Done {
         file,
@@ -227,12 +242,11 @@ const DEP_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Dep("2", "1", None),
-            Want::Done(Done {
-                file: "A id:parser\nB dep:parser\n",
-                msgs: Some(&["2 now waits for 1"]),
-                changed: Some(&[]),
-                ..DONE
-            }),
+            said_beside(
+                &[],
+                "A id:parser\nB dep:parser\n",
+                &["2 now waits for 1"],
+            ),
         )],
     },
     Case {
@@ -1135,12 +1149,11 @@ const DEL_ROWS: &[Case] = &[
         steps: &[
             step(
                 Call::Del("1", PLAIN),
-                Want::Done(Done {
-                    file: "\nB\tb\nC dep:x\n(A)\tW\n",
-                    msgs: Some(&["1 deleted; unblocked 2, 3, 4"]),
-                    changed: Some(&[2, 3, 4]),
-                    ..DONE
-                }),
+                said_beside(
+                    &[2, 3, 4],
+                    "\nB\tb\nC dep:x\n(A)\tW\n",
+                    &["1 deleted; unblocked 2, 3, 4"],
+                ),
             ),
             step(Call::Del("id:a", PLAIN), refused(Code::NoTask)),
         ],
@@ -1180,15 +1193,11 @@ const DEL_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Del("1", PLAIN),
-            Want::Done(Done {
-                file: "\nx 2026-09-28 A2 id:a dep:b\nB dep:a id:b\n",
-                msgs: Some(&[
-                    "1 deleted",
-                    "3 → 2 → 3 is now a dependency cycle",
-                ]),
-                changed: Some(&[]),
-                ..DONE
-            }),
+            said_beside(
+                &[],
+                "\nx 2026-09-28 A2 id:a dep:b\nB dep:a id:b\n",
+                &["1 deleted", "3 → 2 → 3 is now a dependency cycle"],
+            ),
         )],
     },
     Case {
@@ -1376,12 +1385,11 @@ const CLAIM_ROWS: &[Case] = &[
         steps: &[as_agent(
             "agent1",
             Call::Del("id:a", PLAIN),
-            Want::Done(Done {
-                file: "\nB started:2026-09-29T0800Z owner:agent2\n",
-                msgs: Some(&["a deleted; unblocked 2"]),
-                changed: Some(&[2]),
-                ..DONE
-            }),
+            said_beside(
+                &[2],
+                "\nB started:2026-09-29T0800Z owner:agent2\n",
+                &["a deleted; unblocked 2"],
+            ),
         )],
     },
     Case {
@@ -1390,12 +1398,11 @@ const CLAIM_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Del("1", PLAIN),
-            Want::Done(Done {
-                file: "\n2026-09-29 x marks spot\n",
-                msgs: Some(&["1 deleted; unblocked 2"]),
-                changed: Some(&[2]),
-                ..DONE
-            }),
+            said_beside(
+                &[2],
+                "\n2026-09-29 x marks spot\n",
+                &["1 deleted; unblocked 2"],
+            ),
         )],
     },
     Case {
@@ -1414,12 +1421,11 @@ const CLAIM_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Del("1", PLAIN),
-            Want::Done(Done {
-                file: "\nx dep:a 2026-01-01 B\nx C\n",
-                msgs: Some(&["1 deleted; unblocked 3"]),
-                changed: Some(&[3]),
-                ..DONE
-            }),
+            said_beside(
+                &[3],
+                "\nx dep:a 2026-01-01 B\nx C\n",
+                &["1 deleted; unblocked 3"],
+            ),
         )],
     },
     Case {
@@ -1428,7 +1434,8 @@ const CLAIM_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Dep("2", "1", None),
-            said_ok(
+            said_beside(
+                &[],
                 "A id:a\nB id:b dep:a\n",
                 &["2 now waits for 1", "2 stopped: waits for 1"],
             ),
@@ -1506,7 +1513,8 @@ const CLAIM_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Tag("1", "id:a"),
-            said_ok(
+            said_beside(
+                &[2, 3],
                 "A id:a\nB dep:a\nC dep:a\n",
                 &[
                     "1 tagged id:a",

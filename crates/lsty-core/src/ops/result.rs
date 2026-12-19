@@ -232,7 +232,7 @@ impl Sealed {
         let Self { mut tx, todo, done } = self;
         let after = tx.snapshot_after(env);
         let no_op = !todo.changed && !done.changed;
-        let tasks = tx.tasks_after(&after, tx.primary.iter().map(|p| p.line));
+        let tasks = tx.tasks_after(&after, tx.primaries().map(|p| p.line));
         let spawned =
             sorted(tx.tasks_after(&after, tx.spawned.iter().copied()));
         let changed = sorted(tx.tasks_after(&after, tx.side.iter().copied()));
@@ -368,31 +368,17 @@ impl Tx {
     /// Whether a line that was read, and is not primary, has another
     /// number.
     fn renumbered(&self) -> bool {
-        let none = HashSet::new();
-        [Source::Todo, Source::Done].into_iter().any(|source| {
-            let file = self.file(source);
-            // Most writes shift no line: no line is then looked up.
-            if !file.shifted(&none) {
-                return false;
+        #[cfg(test)]
+        for source in [Source::Todo, Source::Done] {
+            for (index, row) in self.file(source).rows().iter().enumerate() {
+                let at = LineRef { source, index };
+                let listed = self.listed(at);
+                assert_eq!(row.is_primary(), listed, "primary flag of {at:?}");
             }
-            let skip: HashSet<usize> = self
-                .primary
-                .iter()
-                .filter(|p| p.line.source == source)
-                .map(|p| p.line.index)
-                .collect();
-            if skip.is_empty() {
-                return true;
-            }
-            // Only a line that has shifted is looked up: that costs more
-            // than the rest of the pass.
-            let positions = file.positions();
-            file.rows().iter().enumerate().any(|(index, row)| {
-                let at = positions.get(index).filter(|_| row.task.is_some());
-                at.is_some_and(|at| Nr::from_index(at) != row.nr)
-                    && !skip.contains(&index)
-            })
-        })
+        }
+        [Source::Todo, Source::Done]
+            .into_iter()
+            .any(|source| self.file(source).shifted())
     }
 
     /// The lines of the changes the operation made itself: its primary
@@ -411,11 +397,7 @@ impl Tx {
                 })
                 .map(move |(index, _)| LineRef { source, index })
             });
-        self.primary
-            .iter()
-            .map(|p| p.line)
-            .chain(of_tasks)
-            .collect()
+        self.primaries().map(|p| p.line).chain(of_tasks).collect()
     }
 
     fn undo(

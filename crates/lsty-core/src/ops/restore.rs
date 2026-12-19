@@ -165,7 +165,7 @@ fn finish_restore(
     key: Vec<u8>,
 ) -> Result<()> {
     let (old, now) = (tx.line_ref(left)?, tx.line_ref(kept)?);
-    if tx.primary.iter().any(|p| p.line == old) {
+    if tx.is_primary(old) {
         tx.retarget(old, now);
         if let Some(row) = tx.file_mut(now.source).row_mut(now.index) {
             row.origin = Some(left);

@@ -524,14 +524,6 @@ impl Tx {
         lines.at.get(at?).copied()
     }
 
-    /// Makes `now` the line the operation is about in place of `old`.
-    pub(super) fn retarget(&mut self, old: LineRef, now: LineRef) {
-        match self.primary.iter().rposition(|p| p.line == old) {
-            Some(at) => self.primary[at].line = now,
-            None => self.push_primary(now),
-        }
-    }
-
     /// Says that a retry has finished what a crash left half done to the
     /// task now at `line`, with the `id:` that paired its copies: by that
     /// id when lsty may write it, else by the line the move wrote, which is
