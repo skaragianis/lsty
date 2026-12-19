@@ -292,6 +292,18 @@ fn followed(w: W, names: &[Name], now: &str) -> W {
     w.list(names).t(format!(" now {verb} id:{now}"))
 }
 
+/// A stop, what the task waits for when a task is named, and whose claim
+/// it took.
+fn task_stopped(w: W, names: &[Name], holder: Option<&Vec<u8>>) -> W {
+    w.t(if names.is_empty() {
+        " stopped"
+    } else {
+        " stopped: waits for "
+    })
+    .list(names)
+    .opt(holder, |w, h| w.t(" (was claimed by ").t(h).t(")"))
+}
+
 fn of_task(w: W, of: &Of) -> W {
     match of {
         Of::Fixed(fixed) => w.t(fixed_words(*fixed)),
@@ -306,10 +318,7 @@ fn of_task(w: W, of: &Of) -> W {
         }
         Of::Due(day) => w.t(format!(" due {day}")),
         Of::Waits(how, names) => w.t(waits(*how)).list(names),
-        Of::Stopped(names, holder) => w
-            .t(" stopped: waits for ")
-            .list(names)
-            .opt(holder.as_ref(), |w, h| w.t(" (was claimed by ").t(h).t(")")),
+        Of::Stopped(names, holder) => task_stopped(w, names, holder.as_ref()),
         Of::BlockedBy(blockers, cycle) => w.blocked(blockers, *cycle),
         Of::Line(raw) => w.t(" ").t(raw),
         Of::HasNo(tag) => w.t(" has no ").t(tag),
@@ -1065,6 +1074,10 @@ mod tests {
             (
                 of("1", Of::Stopped(vec![n("2")], Some(b"a1".to_vec()))),
                 "1 stopped: waits for 2 (was claimed by a1)",
+            ),
+            (
+                of("1", Of::Stopped(Vec::new(), Some(b"a1".to_vec()))),
+                "1 stopped (was claimed by a1)",
             ),
             (
                 of("1", Of::BlockedBy(blocker(), true))
