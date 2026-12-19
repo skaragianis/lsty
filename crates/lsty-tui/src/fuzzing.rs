@@ -1676,6 +1676,13 @@ fn commit(
 ) -> (Files, Lines) {
     let first = refuses.map(|(refuses, _)| refuses);
     let mut last = (side.files(), side.opened.clone());
+    // `<CR>` in the field's completion popup takes a choice that changes
+    // the word and writes nothing: the next one is the first that commits.
+    // One whose choice is the word already typed closes the popup and saves.
+    if side.model.popup().is_some() && !side.model.accepts_nothing() {
+        side.checked("<CR>", trail);
+        trail.push("<CR>".to_owned());
+    }
     enter(side, first, &last.1, trail);
     // A `<CR>` that was refused leaves the prompt open: the next one
     // writes, or is refused again.

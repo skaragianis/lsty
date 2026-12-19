@@ -316,7 +316,7 @@ impl Model {
 
     /// Whether accepting would leave the text as it is: the selected
     /// candidate is the word already typed, with no text run into it.
-    fn accepts_nothing(&self) -> bool {
+    pub(crate) fn accepts_nothing(&self) -> bool {
         let open = self.edit.as_ref().zip(self.popup());
         open.is_some_and(|(draft, popup)| {
             let word = draft.field.slice(draft.field.word_before());
