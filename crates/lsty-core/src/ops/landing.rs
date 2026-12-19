@@ -32,15 +32,83 @@ fn same<A: AsRef<[u8]>>(old: &[A], new: &[Line]) -> bool {
 /// An unchanged file costs a comparison, and maps nothing.
 #[derive(Debug)]
 pub struct Landing {
-    todo: Option<Kept>,
-    done: Option<Kept>,
+    todo: Map,
+    done: Map,
+}
+
+/// Where the lines of one file of the reading stand now.
+#[derive(Debug)]
+enum Map {
+    /// Each where it was: the file did not change, or nothing was read.
+    Same,
+    /// Where the comparison put each.
+    Kept(Kept),
+    /// None: a number the person read in it names no line now, as a write
+    /// that stopped renamed it since, and no reading tells which.
+    Unread,
+}
+
+impl Map {
+    fn of(kept: Option<Kept>) -> Self {
+        kept.map_or(Self::Same, Self::Kept)
+    }
+
+    fn line(&self, index: usize) -> Option<usize> {
+        match self {
+            Self::Same => Some(index),
+            Self::Kept(k) => k.lines.get(index).copied().flatten(),
+            Self::Unread => None,
+        }
+    }
+
+    /// Whether the change behind the action only took lines out.
+    const fn took_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Same
+                | Self::Kept(Kept {
+                    took_only: true,
+                    ..
+                })
+        )
+    }
 }
 
 impl Landing {
+    /// The landing of a reading that is the files now.
+    pub(super) const fn same() -> Self {
+        Self {
+            todo: Map::Same,
+            done: Map::Same,
+        }
+    }
+
+    /// Whether every line stands where it stood, as in an ordinary write.
+    #[inline]
+    pub(super) const fn is_same(&self) -> bool {
+        matches!((&self.todo, &self.done), (Map::Same, Map::Same))
+    }
+
+    /// The landing of no reading: each file a write that stopped `renamed`
+    /// since maps no line, and every other maps to itself.
+    pub(super) fn unread(renamed: &[Source]) -> Self {
+        let map = |source| {
+            if renamed.contains(&source) {
+                Map::Unread
+            } else {
+                Map::Same
+            }
+        };
+        Self {
+            todo: map(Source::Todo),
+            done: map(Source::Done),
+        }
+    }
+
     /// Compares the reading `from` with the reading `now`.
     pub fn of(from: &Snapshot, now: &Snapshot) -> Self {
         let map = |source| {
-            kept_in(&from.file(source).lines, &now.file(source).lines)
+            Map::of(kept_in(&from.file(source).lines, &now.file(source).lines))
         };
         Self {
             todo: map(Source::Todo),
@@ -68,7 +136,10 @@ impl Landing {
             (done_plain, done, done_changed),
         ) = (split(todo), split(done));
         Compared {
-            landing: Self { todo, done },
+            landing: Self {
+                todo: Map::of(todo),
+                done: Map::of(done),
+            },
             plain: [todo_plain, done_plain],
             changed: [todo_changed, done_changed],
         }
@@ -77,21 +148,62 @@ impl Landing {
     /// The index the line at `index` of `source` has now; `None` when an
     /// action aimed at it writes nothing (see [`lineid::kept`]).
     pub fn line(&self, source: Source, index: usize) -> Option<usize> {
-        source
-            .pick(&self.todo, &self.done)
-            .as_ref()
-            .map_or(Some(index), |k| k.lines.get(index).copied().flatten())
+        source.pick(&self.todo, &self.done).line(index)
     }
 
     /// What became of the todo line at `index` (`None`: one already
     /// gone): where it stands, gone when the change behind the action only
     /// took lines out (see [`Kept::took_only`]), else lost.
     pub fn stand(&self, index: Option<usize>) -> Stand {
-        let took = |k: &Option<Kept>| k.as_ref().is_none_or(|k| k.took_only);
         match index.map(|i| self.line(Source::Todo, i)) {
             Some(Some(at)) => Stand::At(at),
-            _ if took(&self.todo) && took(&self.done) => Stand::Gone,
+            _ if self.todo.took_only() && self.done.took_only() => Stand::Gone,
             _ => Stand::Lost,
+        }
+    }
+
+    /// The index now of the todo line a block goes above when it is put
+    /// at the 1-based place `pos` among the other lines of the reading:
+    /// `block` holds the indices now of its lines, sorted, and the todo
+    /// file has `now_len` lines. Past the end of the reading is the end
+    /// now, whatever changed: `now_len` or more. Every other place is
+    /// `None` when the reading cannot tell it: a line before it changed,
+    /// which may have been one of the block, or the line it goes above is
+    /// gone.
+    pub(super) fn above(
+        &self,
+        pos: usize,
+        block: &[usize],
+        now_len: usize,
+    ) -> Option<usize> {
+        let in_block = |at: &usize| block.binary_search(at).is_ok();
+        let place = pos.saturating_sub(1);
+        match &self.todo {
+            Map::Same => {
+                // Each line of the block up to the place pushes it down one.
+                let line = block.iter().fold(place, |line, &at| {
+                    line.saturating_add(usize::from(at <= line))
+                });
+                Some(line)
+            }
+            Map::Kept(k) => {
+                let mut counted = k
+                    .lines
+                    .iter()
+                    .filter(|at| !at.as_ref().is_some_and(in_block));
+                // A line before the place that changed may have been one
+                // of the block; one taken out was not.
+                let lost = |at: &&Option<usize>| at.is_none() && !k.took_only;
+                let lost = counted.by_ref().take(place).filter(lost).count();
+                match counted.next() {
+                    Some(at) => at.filter(|_| lost == 0),
+                    // The place is past every line that may be one of the
+                    // others, each changed one counted: were some of those
+                    // of the block, the others would be fewer still.
+                    None => Some(now_len),
+                }
+            }
+            Map::Unread => None,
         }
     }
 }

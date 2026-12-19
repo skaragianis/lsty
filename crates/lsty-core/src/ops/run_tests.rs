@@ -251,7 +251,7 @@ fn orphans_are_removed() {
 fn lock_timeout_leaves_the_file() {
     let dir = folder("Buy\n", None);
     let mut env = dir.env();
-    env.timeout = Duration::from_millis(200);
+    env.timeout = Duration::from_millis(50);
     let held = held_lock(&dir.found.todo, Mode::Exclusive);
     let err = pri(&env, &[pair(1, Some(Priority::A))]).unwrap_err();
     assert_eq!(err.code(), Code::LockTimeout);

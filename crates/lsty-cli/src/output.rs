@@ -315,6 +315,9 @@ pub(crate) fn error_fields(err: &Error, lsty: &Lsty) -> Vec<Field> {
     for (key, value) in err.fields() {
         fields.push(Field::new(key, extra_json(value)));
     }
+    if let Some(note) = err.note() {
+        fields.push(Field::strs("messages", &[note.text()]));
+    }
     fields
 }
 

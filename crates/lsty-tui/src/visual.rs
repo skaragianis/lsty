@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use lsty_core::{
-    errs::{Fixed, Notice, Nr, Source},
+    errs::{Clause, Fixed, Notice, Nr, Source},
     keys::{Action, Mode},
     list::{Snapshot, TaskId},
     ops::Landing,
@@ -409,7 +409,7 @@ impl Model {
     pub(crate) fn say_changed(&mut self) {
         self.exit_visual();
         self.lost = Lost::default();
-        self.look_again(Fixed::ListChanged);
+        self.look_again(Clause::Said(Fixed::ListChanged));
     }
 
     /// Ends a loss of the keys typed with them, unless what holds them (a

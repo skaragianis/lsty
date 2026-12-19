@@ -1,15 +1,18 @@
-use super::refs::{no_task, parse_one};
-use crate::errs::{Code, Field, Source};
+use super::{
+    landing::Landing,
+    refs::{Target, no_task, parse_one},
+};
+use crate::{
+    errs::{Code, Field, Source},
+    list::test_util::snapshot,
+};
 
 #[test]
 fn reads_a_number_and_a_done_number() {
     let todo = parse_one("open", "012").unwrap();
-    assert_eq!(
-        (todo.line(), todo.given()),
-        (Some((Source::Todo, 12)), Some("012"))
-    );
+    assert_eq!(todo, Target::todo(12).written("012"));
     let done = parse_one("open", "done:3").unwrap();
-    assert_eq!(done.line(), Some((Source::Done, 3)));
+    assert_eq!(done, Target::at(Source::Done, 3));
     // A reference its key writes the same way keeps no copy of its text.
     for written in ["12", "done:3", "0", "id:k3f9"] {
         let target = parse_one("open", written).unwrap();
@@ -17,6 +20,14 @@ fn reads_a_number_and_a_done_number() {
             (target.given(), target.reference()),
             (None, written.into())
         );
+    }
+    // Landed, it keeps its text on its line, and is its number elsewhere.
+    let todo = parse_one("open", "02").unwrap();
+    let read = snapshot(&["A", "B"], &[]);
+    for (now, said) in [(&["A", "B"], "02"), (&["B", "C"], "1")] {
+        let landing = Landing::of(&read, &snapshot(now, &[]));
+        let landed = todo.land(&landing).unwrap();
+        assert_eq!(landed.target().reference(), said);
     }
 }
 

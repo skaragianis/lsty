@@ -29,7 +29,9 @@ pub(crate) use read::read_in;
 pub use read::{Fetched, Stamp, read};
 pub(crate) use resolve::resolve;
 pub use write::{Kept, Target, write, write_in};
-pub(crate) use write::{Planned, clean_orphans, write_all};
+pub(crate) use write::{
+    Planned, Settled, clean_orphans, finish_pending, write_all,
+};
 
 pub(crate) use crate::todotxt::clean;
 

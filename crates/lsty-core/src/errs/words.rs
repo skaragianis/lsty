@@ -9,7 +9,7 @@ use super::{
     clause::{
         Added, After, Back, Blocker, ById, Call, Clause, Count, Did, Fail,
         Failed, File, First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase,
-        Screen, Shown, Skip, Status, Tasks, Waits, Way, Words,
+        Screen, Settle, Shown, Skip, Status, Tasks, Waits, Way, Words,
     },
     quote,
     said::Part,
@@ -212,6 +212,7 @@ fn said(clause: &Clause) -> W {
         }
         Clause::Count(count) => w.t(counting(count)),
         Clause::Logged(text) | Clause::Command(text) => w.t(text),
+        Clause::Pending(files, settle) => w.t(stopped(files, *settle)),
         Clause::Fail(fail) => w.t(fail::words(fail)),
         Clause::TakesNoTasks(name) => w.t(name).t(" takes no selected tasks"),
         Clause::NothingReady(skips) => w.t(nothing_ready(skips)),
@@ -223,6 +224,21 @@ fn said(clause: &Clause) -> W {
             w.t("can't ").t(way_words(*way, "undo", "redo"))
         }
         Clause::Screen(screen) => on_screen(w, screen),
+    }
+}
+
+/// What became of the write that stopped, of `files`.
+fn stopped(files: &[String], settle: Settle) -> String {
+    let files = files.join(", ");
+    match settle {
+        Settle::Finished => {
+            format!("finished the write that stopped: {files}")
+        }
+        Settle::Changed => {
+            format!(
+                "did not finish the write that stopped: {files} changed since"
+            )
+        }
     }
 }
 
@@ -1402,6 +1418,20 @@ mod tests {
             (
                 Hint::NowOn("k".into(), vec![n("1"), n("done:2")]).into(),
                 "id:k is now on 1, done:2",
+            ),
+            (
+                Clause::Pending(vec!["todo.txt".into()], Settle::Finished)
+                    .into(),
+                "finished the write that stopped: todo.txt",
+            ),
+            (
+                Clause::Pending(
+                    vec!["todo.txt".into(), "done.txt".into()],
+                    Settle::Changed,
+                )
+                .into(),
+                "did not finish the write that stopped: todo.txt, done.txt \
+                 changed since",
             ),
         ]
     }

@@ -86,16 +86,13 @@ fn start(call: &Call<'_>, params: &NextParams) -> Result<Output> {
             call.mutation_fields(&started.outcome, &[stale], &tail)
         },
         || {
-            let mut lines =
-                task_lines(call, after, started.outcome.tasks_after());
-            lines.extend(text_lines(
-                &call.paint,
-                call.said(
-                    call.spoken(started.outcome.said()),
-                    started.outcome.reports(),
-                )
-                .iter(),
-            ));
+            let told = call.told(&started.outcome);
+            let mut lines: Vec<_> =
+                text_lines(&call.paint, told.iter()).collect();
+            // The finish of a stopped write came before the start.
+            let at = usize::from(started.outcome.note().is_some());
+            let tasks = started.outcome.tasks_after();
+            lines.splice(at..at, task_lines(call, after, tasks));
             lines
         },
     );
