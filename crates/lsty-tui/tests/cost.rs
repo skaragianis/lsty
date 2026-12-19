@@ -8,12 +8,8 @@
 //! `VG:start`, peak bytes, the copy of each claim note that redo keeps
 //! (`said_again`).
 
-use lsty_alloccount::{Counting, measure};
 use lsty_scripttest::workspace_root;
 use lsty_tui::tuitest::script;
-
-#[global_allocator]
-static ALLOC: Counting = Counting;
 
 const SMALL: u64 = 25;
 const LARGE: u64 = 100;
@@ -43,10 +39,12 @@ fn run(steps: &str, claimed: bool, undo: bool, rows: u64) -> (u64, u64) {
     let comment = format!("size 120 40\nstart\n{steps}{undo}status .*\n");
     let files = vec![("todo.txt".to_owned(), todo.into_bytes())];
     let root = workspace_root();
-    let ((done, _), counts) =
-        measure(|| script(&root, "cost", &comment, files, false));
-    assert_eq!(done, Ok(()), "{steps}");
-    (counts.calls, counts.peak)
+    let mut out = None;
+    let stats = allocation_counter::measure(|| {
+        out = Some(script(&root, "cost", &comment, files, false));
+    });
+    assert_eq!(out.map(|(done, _)| done), Some(Ok(())), "{steps}");
+    (stats.count_total, stats.bytes_max)
 }
 
 /// The growth per task, in hundredths, between the two sizes.
