@@ -1,6 +1,7 @@
 env TODO_FILE=$WORK/todo.txt
 exec lsty next --filter +spec01 --json --no-config
 stdout '"stale":\[\],"later_count":0,"blocked_count":0,"claimed_count":0,'
+stdout '"resumed":false,"lent_by":\{"nr":3,"source":"todo","id":null,"priority":"A"\}\}'
 
 -- todo.txt --
 Buy milk +home

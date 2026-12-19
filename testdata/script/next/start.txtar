@@ -4,6 +4,7 @@ exec lsty next --start --filter +spec02 --json --no-config
 stdout '"action":"next"'
 stdout '"state":"doing","blocked":false'
 stdout '"owner":"agent1"'
+stdout '"resumed":false,"lent_by":null,"messages":'
 match todo.txt want
 stdout '"id":"'$id1'"'
 

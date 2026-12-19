@@ -334,7 +334,7 @@ pub(crate) fn ref_json(r: &Ref) -> Json {
     Json::object(&ref_fields(r))
 }
 
-fn ref_fields(r: &Ref) -> [Field; 3] {
+pub(crate) fn ref_fields(r: &Ref) -> [Field; 3] {
     [
         Field::int("nr", i64::from(r.nr.get())),
         Field::string("source", r.source.as_str()),
