@@ -1,11 +1,9 @@
 //! The record of a write of several files: what it still had to rename.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the finish is read by the locked writes")
-)]
 
 use std::{
     ffi::{OsStr, OsString},
+    io::Write as _,
+    iter,
     os::{
         fd::{AsFd, BorrowedFd, OwnedFd},
         unix::ffi::{OsStrExt, OsStringExt},
@@ -22,20 +20,19 @@ use super::{
     Hooks, Stamp, base_name, folder_of, is_orphan_name, move_into,
     open_folder, remove_quietly, settle,
 };
-use crate::{
-    errs,
-    errs::{Op, io_at},
-    fsio,
-};
+use crate::{errs, errs::Settle, fsio};
 
 /// The first field of the record: what it is and the version of its form.
 const TAG: &[u8] = b"lsty-pending 1";
+
+/// What the record's name adds to the todo file's.
+pub(super) const SUFFIX: &str = ".lsty-pending";
 
 /// The record of the todo file `todo`: `.<todo>.lsty-pending`.
 pub(super) fn pending_name(todo: &Path) -> OsString {
     let mut name = OsString::from(".");
     name.push(base_name(todo));
-    name.push(".lsty-pending");
+    name.push(SUFFIX);
     name
 }
 
@@ -63,23 +60,19 @@ impl Pending {
         let mut out = TAG.to_vec();
         out.push(0);
         for e in &self.entries {
-            let (read, made) =
-                (stamp_text(e.read), stamp_text(Some(e.temp_stamp)));
-            let fields = [
-                e.target.as_os_str().as_bytes(),
-                e.temp.as_bytes(),
-                read.as_bytes(),
-                made.as_bytes(),
-            ];
-            for field in fields {
+            for field in [e.target.as_os_str().as_bytes(), e.temp.as_bytes()] {
                 out.extend_from_slice(field);
                 out.push(0);
             }
+            put_stamp(&mut out, e.read);
+            put_stamp(&mut out, Some(e.temp_stamp));
         }
         out
     }
 
-    fn parse(bytes: &[u8]) -> Option<Self> {
+    /// The record in `bytes`, when it is whole and every file it names is
+    /// one of `list`.
+    fn parse(bytes: &[u8], list: &[&Path]) -> Option<Self> {
         let mut fields = bytes.strip_suffix(&[0])?.split(|&b| b == 0);
         if fields.next()? != TAG {
             return None;
@@ -89,7 +82,7 @@ impl Pending {
         if !rest.is_empty() {
             return None;
         }
-        let entries = chunks.iter().map(Entry::parse);
+        let entries = chunks.iter().map(|fields| Entry::parse(fields, list));
         Some(Self {
             entries: entries.collect::<Option<_>>()?,
         })
@@ -97,12 +90,12 @@ impl Pending {
 }
 
 impl Entry {
-    fn parse(fields: &[&[u8]; 4]) -> Option<Self> {
+    fn parse(fields: &[&[u8]; 4], list: &[&Path]) -> Option<Self> {
         let [target, temp, read, temp_stamp] = fields;
         let target = Path::new(OsStr::from_bytes(target));
-        // The temp of its target, so a record unlinks and renames only
-        // what a write of lsty makes.
-        if target.file_name().is_none()
+        // A file of the list and its temp, so a record unlinks and renames
+        // only what a write of lsty to this list makes.
+        if !list.contains(&target)
             || !is_orphan_name(temp, base_name(target).as_bytes())
         {
             return None;
@@ -120,12 +113,21 @@ impl Entry {
     }
 }
 
-/// `-` for none, else the five numbers of the stamp.
-pub(super) fn stamp_text(stamp: Option<Stamp>) -> String {
-    let Some(s) = stamp else {
-        return "-".to_owned();
-    };
-    format!("{}:{}:{}:{}:{}", s.dev, s.ino, s.len, s.secs, s.nanos)
+/// Adds the field of `stamp` to `out`: `-` for none, else its five
+/// numbers.
+pub(super) fn put_stamp(out: &mut Vec<u8>, stamp: Option<Stamp>) {
+    match stamp {
+        None => out.push(b'-'),
+        Some(s) => {
+            write!(
+                out,
+                "{}:{}:{}:{}:{}",
+                s.dev, s.ino, s.len, s.secs, s.nanos
+            )
+            .ok();
+        }
+    }
+    out.push(0);
 }
 
 pub(super) fn parse_stamp(text: &[u8]) -> Option<Stamp> {
@@ -141,25 +143,11 @@ pub(super) fn parse_stamp(text: &[u8]) -> Option<Stamp> {
     })
 }
 
-/// What a finish did to a stopped write.
+/// What a finish did to a stopped write, and the files it tells of: the
+/// ones it renamed when finished, the ones that changed since the stop
+/// when given up, which renames nothing and removes the temps.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Settled {
-    /// It renamed the files it had left, which these are.
-    Finished(Vec<PathBuf>),
-    /// A file changed since the stop: it renamed nothing, and removed the
-    /// temps. These are the files that changed.
-    Changed(Vec<PathBuf>),
-}
-
-/// Whether the record of a stopped write of the todo file `todo` is there.
-pub(crate) fn pending_at(todo: &Path) -> errs::Result<bool> {
-    let path = pending_path(todo);
-    match statat(CWD, &path, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(_) => Ok(true),
-        Err(Errno::NOENT) => Ok(false),
-        Err(e) => Err(io_at((Op::Read, todo), (Op::Lstat, &path), e.into())),
-    }
-}
+pub(crate) struct Settled(pub(crate) Settle, pub(crate) Vec<PathBuf>);
 
 /// Finishes the write that stopped after its first rename, when every file
 /// proves it is safe: a file renamed still has its temp's stamp, a file not
@@ -170,13 +158,20 @@ pub(crate) fn pending_at(todo: &Path) -> errs::Result<bool> {
 /// whole or not lsty's own, for a torn record dates from before the first
 /// rename and a foreign one is not lsty's to act on; one of a write that
 /// renamed none of its files, whatever else is gone since; and one of a
-/// write that renamed all of them. The caller holds the exclusive lock.
+/// write that renamed all of them. `todo` and `others` are the files of
+/// the list the caller writes: a record that names another is not lsty's
+/// own. The caller holds the exclusive lock.
 pub(crate) fn finish_pending<H: Hooks + ?Sized>(
     todo: &Path,
+    others: &[&Path],
     hooks: &H,
 ) -> errs::Result<Option<Settled>> {
     let path = pending_path(todo);
-    let record = fsio::read(&path).ok().and_then(|r| Pending::parse(&r.data));
+    let list: Vec<&Path> =
+        iter::once(todo).chain(others.iter().copied()).collect();
+    let record = fsio::read(&path)
+        .ok()
+        .and_then(|r| Pending::parse(&r.data, &list));
     let Some(record) = record else {
         remove_path(&path);
         return Ok(None);
@@ -292,7 +287,7 @@ impl Stopped<'_> {
             settle(dir, &e.target, hooks)?;
             left.push(e.target.clone());
         }
-        Ok(Some(Settled::Finished(left)))
+        Ok(Some(Settled(Settle::Finished, left)))
     }
 
     /// Removes the temps left, and names what changed.
@@ -308,6 +303,6 @@ impl Stopped<'_> {
                 remove_quietly(dir, &e.temp);
             }
         }
-        Settled::Changed(changed)
+        Settled(Settle::Changed, changed)
     }
 }

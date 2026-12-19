@@ -2,10 +2,10 @@ use std::fs;
 
 use super::{
     Actor, Placement, deduplicate, down, parse_one, parse_refs, reorder,
-    test_util::{folder, parts, said},
+    test_util::{folder, parts, said, snapshot},
     up,
 };
-use crate::errs::{Code, Result};
+use crate::errs::{Code, LIST_CHANGED, Result};
 
 /// What to run.
 #[derive(Clone, Copy)]
@@ -17,10 +17,12 @@ enum Cmd {
     Pos(&'static str, i64),
 }
 
-/// Name, file, command, file after, messages, whether nothing changed.
+/// Name, file, the reading the command was aimed from (none: the file),
+/// command, file after, messages or the refusal, whether nothing changed.
 type Row = (
     &'static str,
     &'static str,
+    Option<&'static str>,
     Cmd,
     &'static str,
     &'static [&'static str],
@@ -31,6 +33,7 @@ const MOVES: &[Row] = &[
     (
         "down one",
         "A\nB\nC\n",
+        None,
         Cmd::Down("1", 1),
         "B\nA\nC\n",
         &["1 moved to 2"],
@@ -39,6 +42,7 @@ const MOVES: &[Row] = &[
     (
         "up one",
         "A\nB\nC\n",
+        None,
         Cmd::Up("3", 1),
         "A\nC\nB\n",
         &["3 moved to 2"],
@@ -47,6 +51,7 @@ const MOVES: &[Row] = &[
     (
         "down two",
         "A\nB\nC\nD\n",
+        None,
         Cmd::Down("1", 2),
         "B\nC\nA\nD\n",
         &["1 moved to 3"],
@@ -55,6 +60,7 @@ const MOVES: &[Row] = &[
     (
         "down past the end",
         "A\nB\nC\n",
+        None,
         Cmd::Down("1", 9),
         "B\nC\nA\n",
         &["1 moved to 3"],
@@ -63,6 +69,7 @@ const MOVES: &[Row] = &[
     (
         "top",
         "A\nB\n",
+        None,
         Cmd::Up("1", 1),
         "A\nB\n",
         &["1 is already at the top"],
@@ -71,6 +78,7 @@ const MOVES: &[Row] = &[
     (
         "end",
         "A\nB\n",
+        None,
         Cmd::Down("2", 1),
         "A\nB\n",
         &["2 is already at the end"],
@@ -79,6 +87,7 @@ const MOVES: &[Row] = &[
     (
         "down over a blank line",
         "A\n\nB\nC\n",
+        None,
         Cmd::Down("1", 1),
         "\nB\nA\nC\n",
         &["1 moved to 3"],
@@ -87,6 +96,7 @@ const MOVES: &[Row] = &[
     (
         "up over a blank line",
         "A\nB\n\nC\n",
+        None,
         Cmd::Up("4", 1),
         "A\nC\nB\n\n",
         &["4 moved to 2"],
@@ -95,6 +105,7 @@ const MOVES: &[Row] = &[
     (
         "two down in order",
         "A\nB\nC\nD\n",
+        None,
         Cmd::Down("1,2", 1),
         "C\nA\nB\nD\n",
         &["1 moved to 2", "2 moved to 3"],
@@ -103,6 +114,7 @@ const MOVES: &[Row] = &[
     (
         "two down given out of order",
         "A\nB\nC\nD\n",
+        None,
         Cmd::Down("3,1", 1),
         "B\nD\nA\nC\n",
         &["1 moved to 3", "3 moved to 4"],
@@ -111,6 +123,7 @@ const MOVES: &[Row] = &[
     (
         "two down, one apart",
         "A\nB\nC\nD\nE\n",
+        None,
         Cmd::Down("1,3", 1),
         "B\nD\nA\nC\nE\n",
         &["1 moved to 3", "3 moved to 4"],
@@ -119,6 +132,7 @@ const MOVES: &[Row] = &[
     (
         "two up, one apart",
         "A\nB\nC\nD\nE\n",
+        None,
         Cmd::Up("3,5", 1),
         "A\nC\nE\nB\nD\n",
         &["3 moved to 2", "5 moved to 3"],
@@ -127,6 +141,7 @@ const MOVES: &[Row] = &[
     (
         "after an id",
         "A id:a\nB id:b\nC id:c\n",
+        None,
         Cmd::After("id:a", "id:c"),
         "B id:b\nC id:c\nA id:a\n",
         &["a moved to 3"],
@@ -135,6 +150,7 @@ const MOVES: &[Row] = &[
     (
         "block above the anchor, anchor not last, after",
         "A\nB\nC\nD\n",
+        None,
         Cmd::After("1", "3"),
         "B\nC\nA\nD\n",
         &["1 moved to 3"],
@@ -143,6 +159,7 @@ const MOVES: &[Row] = &[
     (
         "after, already there",
         "B id:b\nC id:c\nA id:a\n",
+        None,
         Cmd::After("id:a", "id:c"),
         "B id:b\nC id:c\nA id:a\n",
         &["a is already there"],
@@ -151,6 +168,7 @@ const MOVES: &[Row] = &[
     (
         "before an id",
         "A id:a\nB id:b\nC id:c\n",
+        None,
         Cmd::Before("id:c", "id:a"),
         "C id:c\nA id:a\nB id:b\n",
         &["c moved to 1"],
@@ -159,6 +177,7 @@ const MOVES: &[Row] = &[
     (
         "after, several in file order",
         "A\nB\nC\nD\n",
+        None,
         Cmd::After("4,2", "1"),
         "A\nB\nD\nC\n",
         &["2 moved to 2", "4 moved to 3"],
@@ -167,6 +186,7 @@ const MOVES: &[Row] = &[
     (
         "to the first place",
         "A\nB\nC\nD\n",
+        None,
         Cmd::Pos("4", 1),
         "D\nA\nB\nC\n",
         &["4 moved to 1"],
@@ -175,6 +195,7 @@ const MOVES: &[Row] = &[
     (
         "to a middle place",
         "A\nB\nC\nD\n",
+        None,
         Cmd::Pos("1", 3),
         "B\nC\nA\nD\n",
         &["1 moved to 3"],
@@ -183,6 +204,7 @@ const MOVES: &[Row] = &[
     (
         "to a place past the end",
         "A\nB\nC\nD\n",
+        None,
         Cmd::Pos("1", 99),
         "B\nC\nD\nA\n",
         &["1 moved to 4"],
@@ -191,6 +213,7 @@ const MOVES: &[Row] = &[
     (
         "to the place it is in",
         "A\nB\nC\nD\n",
+        None,
         Cmd::Pos("2", 2),
         "A\nB\nC\nD\n",
         &["2 is already there"],
@@ -199,6 +222,7 @@ const MOVES: &[Row] = &[
     (
         "down past a twin",
         "A\nA\nB\n",
+        None,
         Cmd::Down("1", 1),
         "A\nA\nB\n",
         &["1 is already there"],
@@ -207,6 +231,7 @@ const MOVES: &[Row] = &[
     (
         "twins apart",
         "A\n\nA\n",
+        None,
         Cmd::Down("1", 1),
         "\nA\nA\n",
         &["1 moved to 3"],
@@ -215,6 +240,7 @@ const MOVES: &[Row] = &[
     (
         "a block among twins",
         "A\nB\nA\nB\n",
+        None,
         Cmd::After("1,2", "4"),
         "A\nB\nA\nB\n",
         &["1 is already there", "2 is already there"],
@@ -223,6 +249,7 @@ const MOVES: &[Row] = &[
     (
         "before a blank line's neighbour",
         "A\n\nB\n",
+        None,
         Cmd::Before("3", "1"),
         "B\nA\n\n",
         &["3 moved to 1"],
@@ -231,6 +258,7 @@ const MOVES: &[Row] = &[
     (
         "up of a done todo task",
         "A\nx 2026-09-01 B\n",
+        None,
         Cmd::Up("2", 1),
         "x 2026-09-01 B\nA\n",
         &["2 moved to 1"],
@@ -239,6 +267,7 @@ const MOVES: &[Row] = &[
     (
         "reorder of a done todo task",
         "x 2026-09-01 A\nB\n",
+        None,
         Cmd::After("1", "2"),
         "B\nx 2026-09-01 A\n",
         &["1 moved to 2"],
@@ -247,9 +276,64 @@ const MOVES: &[Row] = &[
     (
         "gone target is skipped",
         "A\n\nB\n",
+        None,
         Cmd::Down("2", 1),
         "A\n\nB\n",
         &["2 already gone"],
+        true,
+    ),
+    (
+        "a place after a line taken out above",
+        "B\nC\nD\nE\n",
+        Some("A\nB\nC\nD\nE\n"),
+        Cmd::Pos("5", 3),
+        "B\nE\nC\nD\n",
+        &["4 moved to 2"],
+        false,
+    ),
+    (
+        "a place after a line edited above",
+        "A2\nB\nC\nD\nE\n",
+        Some("A\nB\nC\nD\nE\n"),
+        Cmd::Pos("5", 3),
+        "A2\nB\nC\nD\nE\n",
+        &[LIST_CHANGED],
+        true,
+    ),
+    (
+        "a place above a line edited",
+        "A\nB\nC2\nD\nE\n",
+        Some("A\nB\nC\nD\nE\n"),
+        Cmd::Pos("5", 3),
+        "A\nB\nC2\nD\nE\n",
+        &[LIST_CHANGED],
+        true,
+    ),
+    (
+        "a place past the end of the reading",
+        "A\nB\nC\nN\n",
+        Some("A\nB\nC\n"),
+        Cmd::Pos("1", 3),
+        "B\nC\nN\nA\n",
+        &["1 moved to 4"],
+        false,
+    ),
+    (
+        "a place past the end of the reading, a line edited before it",
+        "A\nB2\nC\n",
+        Some("A\nB\nC\n"),
+        Cmd::Pos("1", 3),
+        "B2\nC\nA\n",
+        &["1 moved to 3"],
+        false,
+    ),
+    (
+        "the last place not past the end, a line edited before it",
+        "A\nB2\nC\n",
+        Some("A\nB\nC\n"),
+        Cmd::Pos("1", 2),
+        "A\nB2\nC\n",
+        &[LIST_CHANGED],
         true,
     ),
 ];
@@ -270,14 +354,27 @@ fn run_cmd(env: &super::Env<'_>, cmd: Cmd) -> Result<super::Outcome> {
 
 #[test]
 fn move_rows() {
-    for (name, todo, cmd, want, msgs, noop) in MOVES {
+    for (name, todo, read, cmd, want, msgs, noop) in MOVES {
         let dir = folder(todo, None);
-        let out = run_cmd(&dir.env(), *cmd).expect(name);
+        let shown = read.map(|read| snapshot(&dir, read.as_bytes(), b""));
+        let mut env = dir.env();
+        env.aim = shown.as_ref();
+        match run_cmd(&env, *cmd) {
+            Ok(out) => {
+                assert_eq!(out.messages(), said(msgs), "{name}");
+                assert_eq!(out.no_op(), *noop, "{name}");
+                assert_eq!(out.undo().is_none(), *noop, "{name}");
+                assert_eq!(out.renumbered(), !*noop, "{name}: renumbered");
+            }
+            Err(e) => {
+                assert_eq!(
+                    (&[e.message()][..], *noop),
+                    (*msgs, true),
+                    "{name}"
+                );
+            }
+        }
         assert_eq!(dir.todo(), *want, "{name}");
-        assert_eq!(out.messages(), said(msgs), "{name}");
-        assert_eq!(out.no_op(), *noop, "{name}");
-        assert_eq!(out.undo().is_none(), *noop, "{name}");
-        assert_eq!(out.renumbered(), !*noop, "{name}: renumbered");
     }
 }
 

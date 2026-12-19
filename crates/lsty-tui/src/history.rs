@@ -367,9 +367,12 @@ impl Model {
             return false;
         };
         let result = self.attempt(|env| ops::undo(env, &top.rec));
-        if result
-            .as_ref()
-            .is_err_and(|e| e.code() == Code::ExpectMismatch)
+        let result = result.map(|(mut outcome, clock)| {
+            outcome.count(notice(Notice::PutBack));
+            (outcome, clock)
+        });
+        if let Err(e) = &result
+            && e.code() == Code::ExpectMismatch
         {
             self.say_changed();
             return false;
@@ -377,7 +380,6 @@ impl Model {
         if self.settle(result, false).is_none() {
             return false;
         }
-        self.message.say(notice(Notice::PutBack));
         if let Some(step) = self.hist.undo.last_mut() {
             step.said = vec![Heard {
                 msg: notice(Notice::PutBack).into(),

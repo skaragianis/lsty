@@ -1,7 +1,6 @@
 //! The changes of one operation, staged until it has passed every check.
 
 use std::{
-    borrow::Cow,
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -14,8 +13,8 @@ use super::{
     Pass,
     env::{Actor, Env},
     holders::Holders,
-    landing::Landing,
-    refs::{Target, find, no_task},
+    landing::{Landing, list_changed},
+    refs::{Landed, Target, find, no_task},
     reopen::reopens_empty,
     result::Passed,
     staged::{LineRef, Mark, Path, Row, StagedFile, scanned},
@@ -26,7 +25,7 @@ use crate::{
     discover::FileState,
     errs::{
         After, Code, Error, Field, Fixed, Hint, Msg, Name, Nr, Of, Place,
-        Result, Source, Staged, StagedRow, Verb, Words,
+        Result, Settle, Source, Staged, StagedRow, Verb, Words,
     },
     fsio,
     list::{FoundId, Snapshot, State, Task, TaskId, TaskSet},
@@ -39,6 +38,26 @@ use crate::{
 pub(super) struct LogFile {
     pub(super) path: PathBuf,
     pub(super) file: fsio::Fetched,
+}
+
+/// How a file was read: its permission bits and its stamp, none when it was
+/// not there.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Read {
+    pub(super) mode: Option<Perm>,
+    pub(super) stamp: Option<fsio::Stamp>,
+}
+
+/// A write that stopped, settled before the files were read.
+#[derive(Debug)]
+pub(super) struct Finished {
+    /// Whether it was finished or given up.
+    pub(super) settle: Settle,
+    /// The lists it renamed: a number the person read in one names no
+    /// line now. None when it was given up.
+    pub(super) sources: Vec<Source>,
+    /// What was said of it.
+    pub(super) said: Msg,
 }
 
 /// What a target names once it is found.
@@ -65,8 +84,9 @@ pub(super) struct Primary {
 #[derive(Debug)]
 pub(super) struct Tx {
     pub(super) snap: Snapshot,
-    /// How the reading the action was aimed from stands in `snap`.
-    pub(super) landing: Option<Landing>,
+    /// How the reading the action was aimed from stands in `snap`: the
+    /// only way a line number the person gave reaches it.
+    pub(super) landing: Landing,
     pub(super) todo: StagedFile,
     pub(super) done: StagedFile,
     /// The file written first: the one the operation moves lines into, or
@@ -118,9 +138,10 @@ pub(super) struct Tx {
     sent: Option<(TaskId, LineRef)>,
     /// A file written after the two lists, whole: its path and bytes.
     pub(super) log: Option<LogFile>,
-    /// The permission bits each file had when it was read, none when it was
-    /// not there: the todo file's and the done file's.
-    pub(super) modes: (Option<Perm>, Option<Perm>),
+    /// How the todo file and the done file were read.
+    pub(super) reads: (Read, Read),
+    /// The write that stopped, settled before the files were read.
+    pub(super) finished: Option<Finished>,
     /// The list as the staged bytes would leave it, once built. Only
     /// [`Tx::snapshot_after`] sets it, with the states it was built from.
     after: Option<Rebuilt>,
@@ -183,7 +204,7 @@ impl Tx {
             todo: StagedFile::new(Source::Todo, &snap, create),
             done: StagedFile::new(Source::Done, &snap, false),
             snap,
-            landing: None,
+            landing: Landing::same(),
             dest: None,
             primary: Vec::new(),
             own: None,
@@ -202,7 +223,8 @@ impl Tx {
             crowded: Vec::new(),
             sent: None,
             log: None,
-            modes: (None, None),
+            reads: (Read::default(), Read::default()),
+            finished: None,
             after: None,
             called: Vec::new(),
             actor: Actor::Human,
@@ -396,23 +418,29 @@ impl Tx {
     }
 
     /// The target as the action aimed it, at its line now.
-    pub(super) fn landed<'t>(
-        &self,
-        target: &'t Target,
-    ) -> Result<Cow<'t, Target>> {
-        target.landed(self.landing.as_ref())
+    ///
+    /// # Errors
+    ///
+    /// `expect_mismatch` when the line it names is not there to write.
+    pub(super) fn land<'t>(&self, target: &'t Target) -> Result<Landed<'t>> {
+        target.land(&self.landing).ok_or_else(list_changed)
+    }
+
+    /// The task `target` names now, if it is there to write.
+    pub(super) fn task_of(&self, target: &Target) -> Option<&Task> {
+        find(&self.snap, &self.land(target).ok()?).ok()?
     }
 
     /// Whether `target` names a line of the done file that reopening
     /// would leave empty.
     pub(super) fn names_emptied(&self, target: &Target) -> bool {
         // A line of the todo file lands in the todo file.
-        if matches!(target.line(), Some((Source::Todo, _))) {
+        if target.source() == Some(Source::Todo) {
             return false;
         }
         #[cfg(test)]
         EMPTIED_ASKED.with(|n| n.set(n.get() + 1));
-        self.found(target).is_some_and(|task| {
+        self.task_of(target).is_some_and(|task| {
             task.source() == Source::Done
                 && reopens_empty(self.snap.line(task))
         })
@@ -422,10 +450,16 @@ impl Tx {
     /// is not in the file is `no_task`; a task of the done file is
     /// refused unless the target accepts it.
     pub(super) fn target(&mut self, target: &Target) -> Result<Picked> {
-        let target = &self.landed(target)?;
+        let landed = self.land(target)?;
+        self.picked(&landed)
+    }
+
+    /// As [`Self::target`], for a target at its line now.
+    pub(super) fn picked(&mut self, landed: &Landed<'_>) -> Result<Picked> {
+        let target = landed.target();
         let handle = target.handle();
-        let Some(task) = find(&self.snap, target)? else {
-            let (source, nr) = target.line().unwrap_or((Source::Todo, 0));
+        let Some(task) = find(&self.snap, landed)? else {
+            let (source, nr) = landed.line().unwrap_or((Source::Todo, 0));
             // The line is one of the reading, which `Read` names.
             let place = u32::try_from(nr).ok().and_then(Nr::new);
             let name = Name::new(handle, source, place.map(Place::Read));
@@ -451,8 +485,8 @@ impl Tx {
 
     /// The task `target` names, as `target` finds it, and `None` where it
     /// finds none or refuses one; how it was named is not kept.
-    pub(super) fn task_of(&self, target: &Target) -> Option<TaskId> {
-        let task = self.found(target)?;
+    pub(super) fn accepted(&self, target: &Target) -> Option<TaskId> {
+        let task = self.task_of(target)?;
         target.accepts(task).then(|| task.task_id())
     }
 
@@ -612,7 +646,7 @@ impl Tx {
     /// spaces and tabs. It stays a blank line, so it is not a task.
     pub(super) fn clear_spaces(&mut self, target: &Target) {
         let Some((Source::Todo, nr)) =
-            self.landed(target).ok().and_then(|t| t.line())
+            self.land(target).ok().and_then(|t| t.line())
         else {
             return;
         };
@@ -764,11 +798,6 @@ impl Tx {
         self.called = targets.to_vec();
     }
 
-    /// The task `target` names, where one is found.
-    pub(super) fn found(&self, target: &Target) -> Option<&Task> {
-        find(&self.snap, &*self.landed(target).ok()?).ok()?
-    }
-
     /// The task `id` as the caller typed it.
     pub(super) fn typed(&self, id: TaskId) -> Name {
         let row = self.snap.task(id).and_then(|task| self.row(task));
@@ -810,16 +839,16 @@ impl Tx {
         (refused, name): (&Task, Name),
         after: After,
     ) -> Hint {
+        let found = |t: &Target| self.task_of(t);
         let inside = self.called.iter().any(|t| {
-            self.found(t)
-                .is_some_and(|f| f.task_id() == refused.task_id())
+            found(t).is_some_and(|f| f.task_id() == refused.task_id())
         });
         let call = inside.then(|| {
             if matches!(after, After::Priority(_)) {
                 return vec![(name.clone().called(), refused)];
             }
             let named = |t: &Target| {
-                let task = self.found(t)?;
+                let task = found(t)?;
                 Some((
                     t.naming(self.snap.name(task, String::new())).called(),
                     task,

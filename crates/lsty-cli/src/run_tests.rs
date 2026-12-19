@@ -2,6 +2,7 @@ use std::{
     cell::RefCell,
     ffi::OsString,
     fs, io,
+    os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -249,6 +250,38 @@ impl Fake {
             paged: paged.into_inner(),
         }
     }
+}
+
+/// Leaves the list in `d` as a write of the done file, then the todo file,
+/// that stopped between the two: the done file is in place, and the todo
+/// file's temp holds `todo`.
+pub(crate) fn stop(d: &Path, todo: &str) {
+    let done = d.join("done.txt");
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(done)
+        .unwrap();
+    fs::write(d.join(".todo.txt.lsty-1.tmp"), todo).unwrap();
+    let stamp = |name: &str| {
+        let m = fs::metadata(d.join(name)).unwrap();
+        let (secs, nanos) = (m.mtime(), m.mtime_nsec());
+        format!("{}:{}:{}:{secs}:{nanos}", m.dev(), m.ino(), m.len())
+    };
+    let path = |name: &str| d.join(name).to_str().unwrap().to_owned();
+    let record = [
+        "lsty-pending 1".to_owned(),
+        path("done.txt"),
+        ".done.txt.lsty-1.tmp".to_owned(),
+        "-".to_owned(),
+        stamp("done.txt"),
+        path("todo.txt"),
+        ".todo.txt.lsty-1.tmp".to_owned(),
+        stamp("todo.txt"),
+        stamp(".todo.txt.lsty-1.tmp"),
+        String::new(),
+    ];
+    fs::write(d.join(".todo.txt.lsty-pending"), record.join("\0")).unwrap();
 }
 
 /// `text` with each four-character id after `id:` replaced by `ID`, for

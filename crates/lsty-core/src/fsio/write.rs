@@ -137,6 +137,7 @@ fn write_all_within<'a, H: Hooks + ?Sized>(
         slots,
         record,
         pending,
+        recorded: false,
         hooks,
         max,
     }
@@ -150,6 +151,8 @@ struct Several<'a, 'h, H: ?Sized> {
     slots: Vec<usize>,
     record: usize,
     pending: &'a Path,
+    /// Whether the record's name is the write's own to remove.
+    recorded: bool,
     hooks: &'h H,
     max: u64,
 }
@@ -163,7 +166,7 @@ impl<H: Hooks + ?Sized> Several<'_, '_, H> {
         }
     }
 
-    fn run(&self) -> errs::Result<()> {
+    fn run(mut self) -> errs::Result<()> {
         self.stage().inspect_err(|_| self.discard())?;
         self.rename_all()?;
         self.drop_record();
@@ -172,7 +175,7 @@ impl<H: Hooks + ?Sized> Several<'_, '_, H> {
 
     /// Writes every temp, then the record of them, and syncs the folders
     /// that hold one of them but the first file's, which its rename syncs.
-    fn stage(&self) -> errs::Result<()> {
+    fn stage(&mut self) -> errs::Result<()> {
         for f in self.files {
             check_len(f.kept.path, f.data, self.max)?;
         }
@@ -195,12 +198,13 @@ impl<H: Hooks + ?Sized> Several<'_, '_, H> {
         };
         let bytes = Pending { entries }.bytes();
         let name = pending_name(self.pending);
-        // A folder at the record's name cannot be replaced: the write goes
-        // on without a record.
-        if let Err(e) = fill_temp(record, &name, &bytes, self.hooks)
-            && !is_folder(record.folder, &name)
-        {
-            return Err(e);
+        // Anything but a file at the record's name is not lsty's: the
+        // write goes on without a record and leaves it. A file there is
+        // gone, for the finish before the write removed it.
+        let filled = fill_temp(record, &name, &bytes, self.hooks);
+        self.recorded = filled.is_ok() || !is_other(record.folder, &name);
+        if self.recorded {
+            filled?;
         }
         for (n, (dir, fd)) in self.folders.0.iter().enumerate() {
             if n != self.slots[0] {
@@ -229,6 +233,9 @@ impl<H: Hooks + ?Sized> Several<'_, '_, H> {
     }
 
     fn drop_record(&self) {
+        if !self.recorded {
+            return;
+        }
         remove_quietly(
             self.folders.fd(self.record),
             &pending_name(self.pending),
@@ -245,10 +252,10 @@ impl<H: Hooks + ?Sized> Several<'_, '_, H> {
     }
 }
 
-/// Whether `name` in the folder `dir` is a folder.
-fn is_folder(dir: BorrowedFd<'_>, name: &OsStr) -> bool {
+/// Whether `name` in the folder `dir` is there and not a file.
+fn is_other(dir: BorrowedFd<'_>, name: &OsStr) -> bool {
     statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|s| {
-        FileType::from_raw_mode(s.st_mode) == FileType::Directory
+        FileType::from_raw_mode(s.st_mode) != FileType::RegularFile
     })
 }
 
@@ -376,6 +383,18 @@ fn write_temp<H: Hooks + ?Sized>(
 ) -> errs::Result<Stamp> {
     let (dir, shown) = (target.folder, target.file.path);
     let name = temp_name(base_name(shown));
+    // A temp of this name left by a process that had this one's id.
+    match unlinkat(dir, &name, AtFlags::empty()) {
+        Err(e) if e != Errno::NOENT => {
+            let at = folder_of(shown).join(&name);
+            return Err(io_at(
+                (Op::Write, shown),
+                (Op::Remove, &at),
+                e.into(),
+            ));
+        }
+        _ => {}
+    }
     fill_temp(target, &name, data, hooks)
         .inspect_err(|_| remove_quietly(dir, &name))
 }
@@ -404,10 +423,6 @@ fn create_temp(target: Target<'_>, temp: &OsStr) -> errs::Result<File> {
     let mode = target.file.mode;
     let at = folder_of(shown).join(temp);
     let fail = |op, e: Errno| io_at((Op::Write, shown), (op, &at), e.into());
-    match unlinkat(dir, temp, AtFlags::empty()) {
-        Err(e) if e != Errno::NOENT => return Err(fail(Op::Remove, e)),
-        _ => {}
-    }
     let flags = OFlags::WRONLY
         | OFlags::CREATE
         | OFlags::EXCL
@@ -423,25 +438,41 @@ fn create_temp(target: Target<'_>, temp: &OsStr) -> errs::Result<File> {
     Ok(file)
 }
 
-/// Removes the temp files of `path` left by a crash. The caller holds the
+/// Removes the temp files of `path` left by a crash, unless the record of
+/// a write of `path` that stopped is there, a file of that name: its
+/// temps are what finishes it. Tells whether it is. The caller holds the
 /// exclusive lock.
-pub(crate) fn clean_orphans(path: &Path) -> errs::Result<()> {
+pub(crate) fn clean_orphans(path: &Path) -> errs::Result<bool> {
     let dir = folder_of(path);
-    let base = base_name(path);
+    let base = base_name(path).as_bytes();
     let open = |e| io_at((Op::Read, dir), (Op::Open, dir), e);
     let next = |e| io_at((Op::Read, dir), (Op::Readdirent, dir), e);
+    let mut orphans = Vec::new();
     for entry in fs::read_dir(dir).map_err(open)? {
         let entry = entry.map_err(next)?;
-        if entry.file_type().map_err(next)?.is_dir()
-            || !is_orphan_name(entry.file_name().as_bytes(), base.as_bytes())
-        {
+        let kind = entry.file_type().map_err(next)?;
+        if kind.is_dir() {
             continue;
         }
-        let full = entry.path();
+        let name = entry.file_name();
+        if kind.is_file() && is_record_name(name.as_bytes(), base) {
+            return Ok(true);
+        }
+        if is_orphan_name(name.as_bytes(), base) {
+            orphans.push(entry.path());
+        }
+    }
+    for full in orphans {
         fs::remove_file(&full)
             .map_err(|e| io_at((Op::Remove, &full), (Op::Remove, &full), e))?;
     }
-    Ok(())
+    Ok(false)
+}
+
+/// Whether `name` is `.<base>.lsty-pending`.
+fn is_record_name(name: &[u8], base: &[u8]) -> bool {
+    let rest = name.strip_prefix(b".").and_then(|r| r.strip_prefix(base));
+    rest == Some(pending::SUFFIX.as_bytes())
 }
 
 /// Whether `name` is `.<base>.lsty-<digits>.tmp`.
@@ -462,6 +493,7 @@ fn is_orphan_name(name: &[u8], base: &[u8]) -> bool {
 }
 
 mod pending;
+pub(crate) use pending::{Settled, finish_pending};
 #[cfg(test)]
 mod pending_tests;
 #[cfg(test)]

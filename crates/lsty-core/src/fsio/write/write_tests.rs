@@ -437,15 +437,33 @@ fn failed_sync(count: usize, old: Option<&str>) {
     }
 }
 
+/// A stale temp file is replaced; a folder at the temp's name, which
+/// cannot be removed so, fails the write and is left.
 #[test]
 fn a_stale_temp_file_is_replaced() {
-    let (_tmp, d) = dir();
-    let path = d.join("todo.txt");
-    put(&path, "old", 0o644);
-    put(&temp_path(&path), "stale", 0o600);
-    write(new_file(&path), b"new", &OsHooks).unwrap();
-    assert_eq!(text(&path), "new");
-    assert_eq!(temps(&d), Vec::<String>::new());
+    for folder in [false, true] {
+        let (_tmp, d) = dir();
+        let path = d.join("todo.txt");
+        let temp = temp_path(&path);
+        put(&path, "old", 0o644);
+        if folder {
+            fs::create_dir(&temp).unwrap();
+            let err = write(new_file(&path), b"new", &OsHooks).unwrap_err();
+            let want = format!(
+                "write {}: remove {}: ",
+                path.display(),
+                temp.display()
+            );
+            assert!(err.message().starts_with(&want), "{}", err.message());
+            assert_eq!(text(&path), "old");
+            assert!(temp.is_dir());
+            continue;
+        }
+        put(&temp, "stale", 0o600);
+        write(new_file(&path), b"new", &OsHooks).unwrap();
+        assert_eq!(text(&path), "new");
+        assert_eq!(temps(&d), Vec::<String>::new());
+    }
 }
 
 #[test]

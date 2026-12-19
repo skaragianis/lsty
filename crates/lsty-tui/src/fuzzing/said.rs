@@ -1158,6 +1158,7 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         C::Followed(names, id) => {
             (None, Kind::Followed(Name::list(names), id.clone()))
         }
+        C::Pending(..) => panic!("no press stops a write: {c:?}"),
     };
     out.push(Clause::new(name, kind, role));
 }

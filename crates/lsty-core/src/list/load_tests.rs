@@ -59,15 +59,11 @@ fn lock_timeout_while_another_holds_the_lock() {
     let found = found(&dir);
     let _held = held_lock(&found.todo, Mode::Exclusive);
     let start = Instant::now();
-    let err = load(
-        &found,
-        Duration::from_millis(200),
-        &Cancel::new(),
-        &params(),
-    )
-    .expect_err("busy");
+    let err =
+        load(&found, Duration::from_millis(50), &Cancel::new(), &params())
+            .expect_err("busy");
     assert_eq!(err.code(), Code::LockTimeout);
-    assert!(start.elapsed() >= Duration::from_millis(150));
+    assert!(start.elapsed() >= Duration::from_millis(40));
 }
 
 #[test]

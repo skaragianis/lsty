@@ -143,16 +143,10 @@ impl Tx {
         if relink.lost {
             return Err(lost());
         }
-        let index = match &self.landing {
-            Some(landing) => match landing.stand(relink.nr.map(Nr::index)) {
-                Stand::At(index) => index,
-                Stand::Gone => return Ok(None),
-                Stand::Lost => return Err(lost()),
-            },
-            None => match relink.nr {
-                Some(nr) => nr.index(),
-                None => return Ok(None),
-            },
+        let index = match self.landing.stand(relink.nr.map(Nr::index)) {
+            Stand::At(index) => index,
+            Stand::Gone => return Ok(None),
+            Stand::Lost => return Err(lost()),
         };
         let blank = |row: &Row| Line::is_blank_text(&row.orig);
         if self.todo.rows().get(index).is_none_or(blank) {

@@ -591,7 +591,8 @@ impl Clause {
             | Self::TakesNoTasks(_)
             | Self::Fail(_)
             | Self::Logged(_)
-            | Self::Command(_) => {}
+            | Self::Command(_)
+            | Self::Pending(..) => {}
         }
     }
 }

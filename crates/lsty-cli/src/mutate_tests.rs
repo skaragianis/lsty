@@ -1,11 +1,12 @@
 //! The mutation commands through the command line.
 
-use serde_json::Value;
+use lsty_core::ops::LIST_CHANGED;
+use serde_json::{Value, json};
 
 use super::{
     matrix::MATRIX,
     parse::SPELLED,
-    run_tests::{Fake, hide_ids},
+    run_tests::{Fake, hide_ids, stop},
 };
 
 const FIXTURE: &str = "Call client +work\nAdd CLI ls +spec02 id:k3f9\n\
@@ -41,108 +42,259 @@ fn nonempty(value: &Value, key: &str) -> bool {
 
 /// The command lines run for each row of the matrix.
 type Args = &'static [&'static str];
-type Row = (&'static str, &'static [Args]);
+type Row = (&'static str, &'static [(Args, Reads)]);
+
+/// Whether a command line names a line of the todo file as read: after a
+/// write that stopped, finished first, such a number names no line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    Todo,
+    NoLine,
+}
+
+use Reads::{NoLine, Todo};
 
 const CASES: &[Row] = &[
     (
         "add",
         &[
-            &["add", "N"],
-            &["add", "N", "--top"],
-            &["add", "N", "--after", "1"],
-            &[
-                "add",
-                "Call client +work",
-                "--if-absent",
-                "--no-date",
-                "--id=cc",
-            ],
+            (&["add", "N"], NoLine),
+            (&["add", "3 eggs"], NoLine),
+            (&["add", "N", "--top"], NoLine),
+            (&["add", "N", "--after", "1"], Todo),
+            (&["add", "N", "--after", "id:k3f9"], NoLine),
+            (
+                &[
+                    "add",
+                    "Call client +work",
+                    "--if-absent",
+                    "--no-date",
+                    "--id=cc",
+                ],
+                NoLine,
+            ),
         ],
     ),
     (
         "addm",
         &[
-            &["addm", "A"],
-            &["addm", "A", "--top"],
-            &[
-                "addm",
-                "Call client +work id:cc",
-                "--if-absent",
-                "--no-date",
-            ],
+            (&["addm", "A"], NoLine),
+            (&["addm", "A", "--top"], NoLine),
+            (
+                &[
+                    "addm",
+                    "Call client +work id:cc",
+                    "--if-absent",
+                    "--no-date",
+                ],
+                NoLine,
+            ),
         ],
     ),
     (
         "append",
-        &[&["append", "id:k3f9", "x"], &["append", "1,2", "x"]],
+        &[
+            (&["append", "id:k3f9", "x"], NoLine),
+            (&["append", "1,2", "x"], Todo),
+        ],
     ),
-    ("prepend", &[&["prepend", "id:k3f9", "URGENT"]]),
-    ("replace", &[&["replace", "id:k3f9", "Ring"]]),
-    ("pri", &[&["pri", "1", "A", "2", "B"]]),
-    ("depri", &[&["depri", "1"]]),
-    ("due", &[&["due", "id:k3f9", "fri"]]),
-    ("tag", &[&["tag", "id:k3f9", "+work"]]),
+    (
+        "prepend",
+        &[
+            (&["prepend", "id:k3f9", "URGENT"], NoLine),
+            (&["prepend", "1", "URGENT"], Todo),
+        ],
+    ),
+    (
+        "replace",
+        &[
+            (&["replace", "id:k3f9", "Ring"], NoLine),
+            (&["replace", "1", "Ring"], Todo),
+        ],
+    ),
+    (
+        "pri",
+        &[
+            (&["pri", "1", "A", "2", "B"], Todo),
+            (&["pri", "id:k3f9", "A"], NoLine),
+        ],
+    ),
+    (
+        "depri",
+        &[(&["depri", "1"], Todo), (&["depri", "id:k3f9"], NoLine)],
+    ),
+    (
+        "due",
+        &[
+            (&["due", "id:k3f9", "fri"], NoLine),
+            (&["due", "1", "fri"], Todo),
+        ],
+    ),
+    (
+        "tag",
+        &[
+            (&["tag", "id:k3f9", "+work"], NoLine),
+            (&["tag", "1", "+home"], Todo),
+        ],
+    ),
     (
         "untag",
-        &[&["untag", "1", "+work"], &["untag", "id:k3f9", "+spec02"]],
+        &[
+            (&["untag", "1", "+work"], Todo),
+            (&["untag", "id:k3f9", "+spec02"], NoLine),
+        ],
     ),
-    ("id", &[&["id", "1"]]),
-    ("del REF", &[&["del", "2"], &["del", "1,3"]]),
-    ("del REF TERM", &[&["del", "1", "client"]]),
+    ("id", &[(&["id", "1"], Todo), (&["id", "id:k3f9"], NoLine)]),
+    (
+        "del REF",
+        &[
+            (&["del", "2"], Todo),
+            (&["del", "1,3"], Todo),
+            (&["del", "id:k3f9"], NoLine),
+        ],
+    ),
+    (
+        "del REF TERM",
+        &[
+            (&["del", "1", "client"], Todo),
+            (&["del", "id:k3f9", "CLI"], NoLine),
+        ],
+    ),
     (
         "do",
         &[
-            &["do", "1"],
-            &["do", "1", "--archive"],
-            &["do", "3", "--no-archive"],
+            (&["do", "1"], Todo),
+            (&["do", "1", "--archive"], Todo),
+            (&["do", "3", "--no-archive"], Todo),
+            (&["do", "id:b"], NoLine),
         ],
     ),
-    ("wontdo", &[&["wontdo", "1", "--archive"]]),
+    (
+        "wontdo",
+        &[
+            (&["wontdo", "1", "--archive"], Todo),
+            (&["wontdo", "id:b"], NoLine),
+        ],
+    ),
     (
         "reopen, restore",
         &[
-            &["reopen", "1"],
-            &["reopen", "done:1"],
-            &["restore", "done:1"],
+            (&["reopen", "1"], Todo),
+            (&["reopen", "done:1"], NoLine),
+            (&["restore", "done:1"], NoLine),
+            (&["reopen", "id:dd"], NoLine),
         ],
     ),
     (
         "dep, undep",
-        &[&["dep", "1", "on", "3"], &["undep", "4", "on", "2"]],
+        &[
+            (&["dep", "1", "on", "3"], Todo),
+            (&["undep", "4", "on", "2"], Todo),
+            (&["dep", "id:cc", "on", "id:k3f9"], NoLine),
+        ],
     ),
-    ("start", &[&["start", "1"]]),
-    ("stop", &[&["stop", "1"]]),
+    (
+        "start",
+        &[(&["start", "1"], Todo), (&["start", "id:k3f9"], NoLine)],
+    ),
+    (
+        "stop",
+        &[(&["stop", "1"], Todo), (&["stop", "id:k3f9"], NoLine)],
+    ),
     (
         "up, down",
-        &[&["up", "2"], &["down", "1"], &["down", "1,2", "2"]],
+        &[
+            (&["up", "2"], Todo),
+            (&["down", "1"], Todo),
+            (&["down", "1,2", "2"], Todo),
+            (&["up", "id:k3f9", "2"], NoLine),
+        ],
     ),
     (
         "reorder",
-        &[&["reorder", "1", "3"], &["reorder", "4", "--before", "1"]],
+        &[
+            (&["reorder", "1", "3"], Todo),
+            (&["reorder", "4", "--before", "1"], Todo),
+            (&["reorder", "id:k3f9", "3"], Todo),
+            (&["reorder", "id:k3f9", "--before", "id:cc"], NoLine),
+        ],
     ),
-    ("archive", &[&["archive"], &["archive", "1,2"]]),
-    ("report", &[&["report"]]),
-    ("deduplicate", &[&["deduplicate"]]),
+    (
+        "archive",
+        &[
+            (&["archive"], NoLine),
+            (&["archive", "1,2"], Todo),
+            (&["archive", "id:dd"], NoLine),
+        ],
+    ),
+    ("report", &[(&["report"], NoLine)]),
+    ("deduplicate", &[(&["deduplicate"], NoLine)]),
     (
         "next --start",
         &[
-            &["next", "--start", "--owner", "agent1"],
-            &["next", "--start", "--owner", "agent1", "--filter", "+work"],
+            (&["next", "--start", "--owner", "agent1"], NoLine),
+            (
+                &["next", "--start", "--owner", "agent1", "--filter", "+work"],
+                NoLine,
+            ),
         ],
     ),
 ];
 
-const RECURRING_FIRST: &str = "Call client rec:1w\nB\nC\n";
+const RECURRING_FIRST: &str = "Call client rec:1w\nB id:b\nC\n";
 const DONE_FIRST: &str = "x 2026-09-28 Gone id:dd\n\
                           Call client +work\nAdd CLI ls +spec02 id:k3f9\n\
                           (B) Write docs\nFix tests dep:k3f9\n";
+const TWO_IDS: &str = "Call client +work id:cc\nAdd CLI ls +spec02 id:k3f9\n\
+                       (B) Write docs\nFix tests dep:k3f9\n";
 
 /// The list a row runs on: most use the common one.
 fn content_of(command: &str) -> &'static str {
     match command {
         "reopen, restore" | "archive" | "report" => DONE_FIRST,
         "do" | "wontdo" => RECURRING_FIRST,
+        "dep, undep" | "reorder" => TWO_IDS,
         _ => FIXTURE,
+    }
+}
+
+/// After a stop that the run finishes, a number of the todo file read
+/// before names no line: it is refused, saying the finish first, and what
+/// runs renumbers and says the finish once, first.
+fn after_a_stop(content: &str, args: &[&str], reads: Reads) {
+    let stopped = || {
+        let fake = fake(content);
+        stop(&fake.path(), &format!("Stopped\n{content}"));
+        fake
+    };
+    let ran = stopped().run(&with_flags(args));
+    let got: Value = serde_json::from_str(&ran.out).unwrap();
+    let note = "finished the write that stopped: todo.txt";
+    if reads == Todo {
+        assert_eq!(ran.code, 3, "{args:?}: {}", ran.out);
+        let error = &got["error"];
+        let said = (&error["messages"], &error["message"]);
+        assert_eq!(said, (&json!([note]), &json!(LIST_CHANGED)), "{args:?}");
+        let human =
+            stopped().run(&[args, &["--human", "--no-config"]].concat());
+        let lines = format!("{note}\nlsty: {LIST_CHANGED}\n");
+        assert_eq!((human.code, human.err), (3, lines), "{args:?}");
+    } else {
+        assert_eq!(ran.code, 0, "{args:?}: {}", ran.err);
+        assert_eq!(got["renumbered"], Value::Bool(true), "{args:?}");
+        let said = got["messages"].as_array().unwrap();
+        let notes = said.iter().filter(|m| *m == note).count();
+        assert_eq!((&said[0], notes), (&json!(note), 1), "{args:?}");
+        let plain = with_flags(args).into_iter().filter(|a| *a != "--json");
+        let plain: Vec<_> = plain.collect();
+        let ran = stopped().run(&plain);
+        let text = hide_ids(&(ran.out + &ran.err));
+        // The note is no report of a change: a quiet run says it too.
+        let quiet = stopped().var("TODOTXT_VERBOSE", "0").run(&plain);
+        let quiet = quiet.out + &quiet.err;
+        let notes = [&text, &quiet].map(|said| said.matches(note).count());
+        assert_eq!(notes, [1, 1], "{args:?}: {text}{quiet}");
+        assert!(text.starts_with(note), "{args:?}: {text}");
     }
 }
 
@@ -155,11 +307,21 @@ fn the_matrix_agrees_with_the_results() {
             .find(|(command, _)| *command == row.command)
             .map_or(&[][..], |(_, cases)| *cases);
         assert!(!cases.is_empty(), "{}", row.command);
+        // A command that takes a reference shows both kinds after a stop:
+        // one its help says takes an id, or one a case shows reads a line.
+        let by_id = |(args, reads): &(Args, Reads)| {
+            *reads == NoLine && args.iter().any(|a| a.starts_with("id:"))
+        };
+        let reads_line = cases.iter().any(|c| c.1 == Todo);
+        let both = reads_line && cases.iter().any(by_id);
+        let takes_ids = row.agent_ref.contains("id:");
+        assert!(both || !(takes_ids || reads_line), "{}", row.command);
         let (mut renumbered, mut changed) = (false, false);
-        for args in cases {
+        for &(args, reads) in cases {
             let got = mutation(content_of(row.command), args);
             renumbered |= got["renumbered"] == Value::Bool(true);
             changed |= nonempty(&got, "changed");
+            after_a_stop(content_of(row.command), args, reads);
         }
         assert_eq!(renumbered, row.renumbers, "{} renumbered", row.command);
         assert_eq!(changed, row.changes, "{} changed", row.command);

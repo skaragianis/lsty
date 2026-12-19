@@ -151,6 +151,7 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
         C::NothingReady(skips) => return unchecked(skips),
         C::Fail(fail) => return unchecked(fail),
         C::Logged(text) | C::Command(text) => return unchecked(text),
+        C::Pending(files, how) => panic!("a write stopped: {files:?} {how:?}"),
     })
 }
 

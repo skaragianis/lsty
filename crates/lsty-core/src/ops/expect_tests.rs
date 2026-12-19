@@ -161,10 +161,10 @@ fn an_id_reference_takes_no_guard() {
     let mut target = parse_one("pri", "id:k3f9").expect("a reference");
     target.set_expect("Add", false);
     assert!(target.expect().is_none());
-    assert_eq!(target.line(), None);
+    assert_eq!(target.source(), None);
     let mut line = parse_one("pri", "done:2").expect("a reference");
     line.set_expect("Add", true);
-    assert_eq!(line.line(), Some((Source::Done, 2)));
+    assert_eq!(line.reference(), "done:2");
     assert_eq!(line.expect(), Some(&Expect::new("Add", true)));
 }
 

@@ -51,23 +51,17 @@ fn abc() -> Sequence {
 #[test]
 fn parses_one_reference_each() {
     let nrs = refs("12");
-    assert_eq!(nrs[0].line(), Some((Source::Todo, 12)));
+    assert_eq!(nrs[0], Target::todo(12));
     let by_id = &refs("id:k3f9")[0];
     assert_eq!(by_id.id().map(Id::as_str), Some("k3f9"));
     let done = &refs("done:12")[0];
-    assert_eq!(done.line(), Some((Source::Done, 12)));
-    assert_eq!(refs("05")[0].line(), Some((Source::Todo, 5)));
+    assert_eq!(*done, Target::at(Source::Done, 12));
+    assert_eq!(refs("05")[0], Target::todo(5).written("05"));
 }
 
 #[test]
 fn parses_lists_in_order() {
-    let list = refs("3,5,8");
-    let nrs: Vec<_> = list
-        .iter()
-        .filter_map(Target::line)
-        .map(|(_, nr)| nr)
-        .collect();
-    assert_eq!(nrs, [3, 5, 8]);
+    assert_eq!(refs("3,5,8"), [3, 5, 8].map(Target::todo));
     assert_eq!(refs("id:k3f9,id:a1b2").len(), 2);
     // commas at the ends are skipped
     assert_eq!(refs(",3,5,").len(), 2);
@@ -75,7 +69,7 @@ fn parses_lists_in_order() {
     let mixed = refs("3,id:k3f9,done:2");
     assert_eq!(mixed.len(), 3);
     assert_eq!(mixed[1].id().map(Id::as_str), Some("k3f9"));
-    assert_eq!(mixed[2].line(), Some((Source::Done, 2)));
+    assert_eq!(mixed[2], Target::at(Source::Done, 2));
 }
 
 #[test]

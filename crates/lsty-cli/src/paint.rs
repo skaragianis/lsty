@@ -167,7 +167,8 @@ impl Painter {
         gap(out, sequences, base, raw.get(at..).unwrap_or_default());
     }
 
-    /// The line of an error for people: `lsty: message`, then the hint,
+    /// The lines of an error for people: what the command did before it was
+    /// refused, if anything, then `lsty: message`, then the hint,
     /// the first word in `error` and the rest in `text`; each command the
     /// hint gives starts with `lsty`.
     pub(crate) fn error_lines(
@@ -186,7 +187,9 @@ impl Painter {
             visible_bytes(message)
         };
         self.put(&mut head, Slot::Text, &drawn);
-        let mut lines = vec![head];
+        let note = err.note().map(|m| visible_bytes(&m.cli()).into_owned());
+        let mut lines: Vec<_> = note.into_iter().collect();
+        lines.push(head);
         if let Some(hint) = err.hint(lsty) {
             lines.push(
                 self.paint(Slot::Text, format!("hint: {hint}").as_bytes()),

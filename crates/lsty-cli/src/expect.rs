@@ -179,7 +179,7 @@ impl Call<'_> {
 }
 
 fn on_done(target: &Target) -> bool {
-    matches!(target.line(), Some((Source::Done, _)))
+    target.source() == Some(Source::Done)
 }
 
 /// Whether an agent may give `command` the numbers `nrs`, each guarded.

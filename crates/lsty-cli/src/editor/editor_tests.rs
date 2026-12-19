@@ -16,7 +16,7 @@ use lsty_core::{
 };
 
 use super::{NAME_TRIES, create_unique, keep_text};
-use crate::run_tests::{Fake, Ran};
+use crate::run_tests::{Fake, Ran, stop};
 
 const FIXTURE: &str = "Call client +work\nBuy milk\n";
 
@@ -251,8 +251,10 @@ fn without_tmpdir_the_temp_file_is_in_tmp() {
     assert_eq!(ran.edited()[0].parent().unwrap(), Path::new("/tmp"));
 }
 
-/// Name, the other writer's file, what the editor writes, the exit code,
-/// a part of stderr, the file after.
+/// Name, the other writer's file (left by a write that stopped when the
+/// name says so, and then also written when the name goes on), what the
+/// editor writes, the exit code, a part of stderr, the file after. Only a
+/// refusal of a line a finish changed says the finish.
 type Failure = (
     &'static str,
     &'static str,
@@ -262,7 +264,7 @@ type Failure = (
     &'static str,
 );
 
-const FAILURES: [Failure; 6] = [
+const FAILURES: [Failure; 9] = [
     (
         "changed by another writer",
         "Phone client\nBuy milk\n",
@@ -270,6 +272,30 @@ const FAILURES: [Failure; 6] = [
         3,
         "1 changed while it was being edited",
         "Phone client\nBuy milk\n",
+    ),
+    (
+        "changed by a write that stopped",
+        "Phone client\nBuy milk\n",
+        "Ring client\n",
+        3,
+        "finished the write that stopped: todo.txt\nlsty: 1 changed while",
+        "Phone client\nBuy milk\n",
+    ),
+    (
+        "changed since a write that stopped, by another writer",
+        "Phone client\nBuy milk\n",
+        "Ring client\n",
+        3,
+        "lsty: 1 changed while it was being edited",
+        "Phone client\nBuy milk\n",
+    ),
+    (
+        "a stamp after a write that stopped",
+        FIXTURE,
+        "x 2026-09-29 Call client\n",
+        3,
+        "a text edit can't change a stamp",
+        FIXTURE,
     ),
     (
         "deleted",
@@ -306,6 +332,18 @@ const FAILURES: [Failure; 6] = [
     ),
 ];
 
+/// What the other writer of the row `name` leaves in `d`: a write that
+/// stopped, a write, or both.
+fn other_writes(d: &Path, name: &str, other: &str) -> io::Result<()> {
+    if name.contains("stopped") {
+        stop(d, other);
+    }
+    if other.is_empty() || name.ends_with("stopped") {
+        return Ok(());
+    }
+    fs::write(d.join("todo.txt"), other)
+}
+
 #[test]
 fn a_failure_keeps_the_text_and_names_the_file() {
     for (name, other, typed, exit, message, after) in FAILURES {
@@ -316,11 +354,9 @@ fn a_failure_keeps_the_text_and_names_the_file() {
         };
         let after = if name == "id changed" { start } else { after };
         let fake = fake(start);
-        let todo_path = fake.path().join("todo.txt");
+        let d = fake.path();
         let fake = fake.editing(move |path| {
-            if !other.is_empty() {
-                fs::write(&todo_path, other)?;
-            }
+            other_writes(&d, name, other)?;
             fs::write(path, typed)
         });
         let ran = edit(&fake, &["1"]);
@@ -328,25 +364,43 @@ fn a_failure_keeps_the_text_and_names_the_file() {
         assert_eq!(fake.todo(), after, "{name}");
         let files = temp_files(&fake);
         assert_eq!(files.len(), 1, "{name}");
-        assert!(ran.err.contains(message), "{name}: {}", ran.err);
+        let noted = ran.err.contains("the write that stopped");
+        let said = (ran.err.contains(message), noted);
+        let want = (true, message.contains("stopped"));
+        assert_eq!(said, want, "{name}: {}", ran.err);
         let hint = format!("your text is in {}", files[0].display());
         assert!(ran.err.trim_end().ends_with(&hint), "{name}: {}", ran.err);
         assert_eq!(fs::read_to_string(&files[0]).unwrap(), typed, "{name}");
     }
 }
 
+/// A line put above while the editor runs, by a write or by the finish of
+/// one that stopped.
 #[test]
 fn an_insert_above_moves_the_edit_with_the_task() {
-    let fake = fake(FIXTURE);
-    let todo_path = fake.path().join("todo.txt");
-    let fake = fake.editing(move |path| {
-        fs::write(&todo_path, "New\nCall client +work\nBuy milk\n")?;
-        fs::write(path, "Ring client\n")
-    });
-    let ran = edit(&fake, &["1"]);
-    assert_eq!((ran.code, ran.out.as_str()), (0, "1 Ring client\n"));
-    assert_eq!(fake.todo(), "New\nRing client\nBuy milk\n");
-    assert_eq!(temp_files(&fake).len(), 0);
+    for stopped in [false, true] {
+        let fake = fake(FIXTURE);
+        let d = fake.path();
+        let fake = fake.editing(move |path| {
+            let above = "New\nCall client +work\nBuy milk\n";
+            if stopped {
+                stop(&d, above);
+            } else {
+                fs::write(d.join("todo.txt"), above)?;
+            }
+            fs::write(path, "Ring client\n")
+        });
+        let ran = edit(&fake, &["1"]);
+        let note = if stopped {
+            "finished the write that stopped: todo.txt\n"
+        } else {
+            ""
+        };
+        let out = format!("{note}1 Ring client\n");
+        assert_eq!((ran.code, ran.out.as_str()), (0, out.as_str()));
+        assert_eq!(fake.todo(), "New\nRing client\nBuy milk\n");
+        assert_eq!(temp_files(&fake).len(), 0);
+    }
 }
 
 #[test]

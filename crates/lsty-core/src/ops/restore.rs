@@ -46,7 +46,7 @@ pub fn restore(
 /// Refuses a target that names a task of the todo file by number, whose
 /// way back is `reopen`.
 fn need_archived(tx: &mut Tx, target: &Target) -> Result<()> {
-    if !matches!(target.line(), Some((Source::Todo, _))) {
+    if target.source() != Some(Source::Todo) {
         return Ok(());
     }
     let Picked::Task(id) = tx.target(target)? else {

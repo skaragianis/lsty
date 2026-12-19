@@ -30,6 +30,35 @@ enum Key {
     Id(Id),
 }
 
+/// A target whose line, if it names one, is a line of the files now: only
+/// a landing ([`Target::land`]), a task of them ([`Landed::of_task`]) or a
+/// reading that is them ([`resolve`]) gives one.
+#[derive(Debug)]
+pub(super) struct Landed<'t>(Cow<'t, Target>);
+
+impl Landed<'_> {
+    /// The task `task` of the files now, which messages call `given`.
+    pub(super) fn of_task(task: &Task, given: &str) -> Self {
+        let nr = i64::from(task.nr().get());
+        Self(Cow::Owned(Target::at(task.source(), nr).written(given)))
+    }
+
+    /// The target.
+    pub(super) fn target(&self) -> &Target {
+        &self.0
+    }
+
+    /// The file and the line number now of a reference by number; the
+    /// number can be zero or past the end of the file. `None` for an
+    /// `id:` reference.
+    pub(super) fn line(&self) -> Option<(Source, i64)> {
+        match self.target().key {
+            Key::Line { source, nr, .. } => Some((source, nr)),
+            Key::Id(_) => None,
+        }
+    }
+}
+
 /// One reference as given: a line or an id, and the text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -113,22 +142,43 @@ impl Target {
     ///
     /// `expect_mismatch` when the line is not there to write, by the
     /// rule of [`Landing::line`].
-    pub fn landed(&self, landing: Option<&Landing>) -> Result<Cow<'_, Self>> {
-        let (Some(landing), Key::Line { source, nr, .. }) =
-            (landing, &self.key)
-        else {
-            return Ok(Cow::Borrowed(self));
+    pub fn landed(&self, landing: Option<&Landing>) -> Result<Self> {
+        let Some(landing) = landing else {
+            return Ok(self.clone());
         };
-        let Ok(index) = usize::try_from(*nr - 1) else {
-            return Ok(Cow::Borrowed(self));
+        let landed = self.land(landing).ok_or_else(list_changed)?;
+        Ok(landed.0.into_owned())
+    }
+
+    /// The target at its line after `landing`; `None` when the line is not
+    /// there to write, by the rule of [`Landing::line`].
+    #[inline]
+    pub(super) fn land(&self, landing: &Landing) -> Option<Landed<'_>> {
+        if landing.is_same() {
+            return Some(Landed(Cow::Borrowed(self)));
+        }
+        self.moved(landing)
+    }
+
+    /// [`Self::land`] where a line may stand elsewhere.
+    #[cold]
+    fn moved(&self, landing: &Landing) -> Option<Landed<'_>> {
+        let Key::Line { source, nr, .. } = self.key else {
+            return Some(Landed(Cow::Borrowed(self)));
         };
-        let to = landing.line(*source, index).ok_or_else(list_changed)?;
+        let Ok(index) = usize::try_from(nr - 1) else {
+            return Some(Landed(Cow::Borrowed(self)));
+        };
+        let to = landing.line(source, index)?;
+        if to == index {
+            return Some(Landed(Cow::Borrowed(self)));
+        }
         let mut target = self.clone();
         if let Key::Line { nr, .. } = &mut target.key {
             *nr = i64::try_from(to + 1).unwrap_or(i64::MAX);
         }
         target.given = None;
-        Ok(Cow::Owned(target))
+        Some(Landed(Cow::Owned(target)))
     }
 
     /// A bare number read as the place of a row in a list shown: the target
@@ -171,12 +221,10 @@ impl Target {
         self
     }
 
-    /// The file and the line number of a reference by number; the number
-    /// can be zero or past the end of the file. `None` for an `id:`
-    /// reference.
-    pub const fn line(&self) -> Option<(Source, i64)> {
+    /// The file of a reference by number; `None` for an `id:` reference.
+    pub const fn source(&self) -> Option<Source> {
         match self.key {
-            Key::Line { source, nr, .. } => Some((source, nr)),
+            Key::Line { source, .. } => Some(source),
             Key::Id(_) => None,
         }
     }
@@ -296,16 +344,19 @@ pub(super) fn invalid_id(id: &str) -> Error {
 
 /// The task a target names; a blank line or a line past the end is
 /// `no_task`.
+/// The snapshot is the reading the target was given from.
 pub fn resolve<'s>(snap: &'s Snapshot, target: &Target) -> Result<&'s Task> {
-    find(snap, target)?.ok_or_else(|| no_task(target))
+    let read = Landed(Cow::Borrowed(target));
+    find(snap, &read)?.ok_or_else(|| no_task(target))
 }
 
-/// The task a target names: `None` for a blank line, `no_task` for a
-/// line that is not in the file.
+/// The task a target names in the files now, `snap`: `None` for a blank
+/// line, `no_task` for a line that is not in the file.
 pub(super) fn find<'s>(
     snap: &'s Snapshot,
-    target: &Target,
+    landed: &Landed<'_>,
 ) -> Result<Option<&'s Task>> {
+    let target = landed.target();
     let (source, number) = match &target.key {
         Key::Id(id) => return snap.by_id(id.as_str()).map(Some),
         Key::Line { source, nr, .. } => (*source, *nr),

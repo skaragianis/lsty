@@ -406,6 +406,7 @@ impl Model {
         if input {
             self.after_input(typing, said);
         }
+        self.show_lead();
         self.drop_peek();
         if self.line.is_none() && self.shows(said, was_open) {
             cmds.push(self.life());

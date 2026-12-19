@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use super::{
     env::Env,
+    landing::list_changed,
     refs::Target,
     result::Outcome,
     run::run,
@@ -201,23 +202,31 @@ impl Tx {
 
     /// Where in `rest` a placement puts the block.
     fn place_at(&mut self, block: &Block, place: &Placement) -> Result<usize> {
-        let (anchor, shift) = match place {
+        let (line, shift) = match place {
             Placement::Position(pos) => {
+                // A place in the todo file as the person read it.
                 let pos = usize::try_from(*pos).unwrap_or(usize::MAX);
-                return Ok(pos.saturating_sub(1));
+                let len = self.snap.file(Source::Todo).lines.len();
+                let line = self
+                    .landing
+                    .above(pos, &block.lines, len)
+                    .ok_or_else(list_changed)?;
+                (line, 0)
             }
-            Placement::After(anchor) => (anchor, 1),
-            Placement::Before(anchor) => (anchor, 0),
+            Placement::After(anchor) | Placement::Before(anchor) => {
+                let id = self.anchor(anchor)?;
+                if block.tasks.contains(&id) {
+                    let said =
+                        self.name(id).of(Of::Fixed(Fixed::TargetAndAnchor));
+                    return Err(Error::new(Code::Usage, said));
+                }
+                let task = self.task(id).ok_or_else(gone)?;
+                let after = matches!(place, Placement::After(_));
+                (task.nr().index(), usize::from(after))
+            }
         };
-        let id = self.anchor(anchor)?;
-        if block.tasks.contains(&id) {
-            let said = self.name(id).of(Of::Fixed(Fixed::TargetAndAnchor));
-            return Err(Error::new(Code::Usage, said));
-        }
-        let task = self.task(id).ok_or_else(gone)?;
-        let line = task.nr().index();
-        // The anchor is not in the block, so its place among the other
-        // lines is its index less the block lines above it.
+        // The line is not in the block, so its place among the other lines
+        // is its index less the block lines above it.
         let above = block.lines.partition_point(|&l| l < line);
         Ok(line - above + shift)
     }

@@ -16,8 +16,8 @@ pub use clause::{
     Accepted, Access, Added, After, Back, Blocker, ById, Call, Clause, Count,
     Did, Fail, Failed, File, Filter, First, Fixed, FoundBy, Hidden, Hint,
     Invalid, Notice, Of, Op, Operator, Pass, Phrase, Piece, Refusal, Role,
-    Screen, Section, SetIn, Shell, Shown, Skip, Status, Sys, TaskWords, Tasks,
-    Token, Tui, Usage, Verb, Waits, Way, Why, Words,
+    Screen, Section, SetIn, Settle, Shell, Shown, Skip, Status, Sys,
+    TaskWords, Tasks, Token, Tui, Usage, Verb, Waits, Way, Why, Words,
 };
 pub use quote::{quote, shell_word, shown};
 pub(crate) use said::{LineRef, Staged, StagedRow};
@@ -190,6 +190,30 @@ impl Code {
             Self::Io => EXIT_IO,
         }
     }
+
+    /// Whether the error refuses what the person read as not there now:
+    /// a write that stopped, finished in the call, may be why.
+    pub(crate) const fn stale(self) -> bool {
+        match self {
+            Self::ExpectMismatch | Self::EditConflict => true,
+            Self::Usage
+            | Self::UnknownCommand
+            | Self::InvalidValue
+            | Self::NoTty
+            | Self::NoIdentity
+            | Self::NoFile
+            | Self::NoTask
+            | Self::Blocked
+            | Self::Cycle
+            | Self::Claimed
+            | Self::WrongState
+            | Self::IdTaken
+            | Self::Ambiguous
+            | Self::LockTimeout
+            | Self::Timeout
+            | Self::Io => false,
+        }
+    }
 }
 
 impl fmt::Display for Code {
@@ -299,6 +323,9 @@ struct Inner {
     message: String,
     /// The message as data.
     said: Msg,
+    /// What the command did before it was refused: of a write that
+    /// stopped, which it finished first.
+    note: Option<Msg>,
     /// The hint as data, for a caller that words commands its own way.
     hinted: Option<Msg>,
     multiline: bool,
@@ -344,6 +371,7 @@ impl Error {
             code,
             message: said.text(),
             said,
+            note: None,
             hinted: None,
             multiline: false,
             about: None,
@@ -363,6 +391,27 @@ impl Error {
         let hint = hint.into();
         self.0.hinted = Some(hint).filter(|h| !h.cli().is_empty());
         self
+    }
+
+    /// Sets what the command did before it was refused: of a write that
+    /// stopped, which it finished first.
+    #[must_use]
+    pub(crate) fn with_note(mut self, note: Msg) -> Self {
+        self.0.note = Some(note);
+        self
+    }
+
+    /// What the refusal says before its message: what the command did
+    /// before it, when the refusal is of what the person read, which that
+    /// may have changed.
+    pub fn note(&self) -> Option<&Msg> {
+        self.0.note.as_ref().filter(|_| self.0.code.stale())
+    }
+
+    /// Takes out what the command did before it was refused, said or not
+    /// ([`Error::note`]): a caller that tries again says it of the retry.
+    pub fn take_note(&mut self) -> Option<Msg> {
+        self.0.note.take()
     }
 
     /// Marks the message as several lines of lsty's own, which a person
@@ -556,30 +605,31 @@ mod tests {
     #[test]
     fn the_code_table() {
         let rows = [
-            (Code::Usage, "usage", 2),
-            (Code::UnknownCommand, "unknown_command", 2),
-            (Code::InvalidValue, "invalid_value", 2),
-            (Code::NoTty, "no_tty", 2),
-            (Code::NoIdentity, "no_identity", 2),
-            (Code::NoFile, "no_file", 2),
-            (Code::NoTask, "no_task", 3),
-            (Code::ExpectMismatch, "expect_mismatch", 3),
-            (Code::Blocked, "blocked", 3),
-            (Code::Cycle, "cycle", 3),
-            (Code::Claimed, "claimed", 3),
-            (Code::WrongState, "wrong_state", 3),
-            (Code::IdTaken, "id_taken", 3),
-            (Code::Ambiguous, "ambiguous", 3),
-            (Code::EditConflict, "edit_conflict", 3),
-            (Code::LockTimeout, "lock_timeout", 4),
-            (Code::Timeout, "timeout", 5),
-            (Code::Io, "io", 1),
+            (Code::Usage, "usage", 2, false),
+            (Code::UnknownCommand, "unknown_command", 2, false),
+            (Code::InvalidValue, "invalid_value", 2, false),
+            (Code::NoTty, "no_tty", 2, false),
+            (Code::NoIdentity, "no_identity", 2, false),
+            (Code::NoFile, "no_file", 2, false),
+            (Code::NoTask, "no_task", 3, false),
+            (Code::ExpectMismatch, "expect_mismatch", 3, true),
+            (Code::Blocked, "blocked", 3, false),
+            (Code::Cycle, "cycle", 3, false),
+            (Code::Claimed, "claimed", 3, false),
+            (Code::WrongState, "wrong_state", 3, false),
+            (Code::IdTaken, "id_taken", 3, false),
+            (Code::Ambiguous, "ambiguous", 3, false),
+            (Code::EditConflict, "edit_conflict", 3, true),
+            (Code::LockTimeout, "lock_timeout", 4, false),
+            (Code::Timeout, "timeout", 5, false),
+            (Code::Io, "io", 1, false),
         ];
         assert_eq!(rows.map(|r| r.0), Code::ALL);
-        for (i, (code, name, exit)) in rows.into_iter().enumerate() {
+        for (i, (code, name, exit, stale)) in rows.into_iter().enumerate() {
             assert_eq!(code as usize, i, "{code}");
             assert_eq!(code.as_str(), name);
             assert_eq!(code.exit(), exit, "{code}");
+            assert_eq!(code.stale(), stale, "{code}");
         }
     }
 

@@ -479,8 +479,8 @@ impl Model {
     /// below the task added when `again`.
     fn finish(&mut self, result: errs::Result<(Outcome, Clock)>, again: bool) {
         match result {
-            Err(e) => {
-                let e = match self.regrant(&e) {
+            Err(mut e) => {
+                let e = match self.regrant(&mut e) {
                     Ok(true) => return self.commit(),
                     Ok(false) => e,
                     Err(other) => other,

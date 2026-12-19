@@ -145,6 +145,9 @@ pub(crate) struct Live {
     /// The lists the core read when it refused a write, and the clock it
     /// read them by, shown once the input is over.
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
+    /// What a write of the input said first, of a write that stopped
+    /// before it, put first on the status line once the input is over.
+    pub(crate) lead: Cell<Option<errs::Msg>>,
     /// The message of the last refusal, with the count of the status
     /// message that said it, to name by places once they are shown while
     /// it still shows; and what follows it on the status line, read
@@ -327,6 +330,14 @@ impl Model {
             self.accept(snap, clock);
         }
         self.name_refusal();
+    }
+
+    /// Puts what a write said first, of a write that stopped, in front of
+    /// the message the input left, said or not.
+    pub(crate) fn show_lead(&mut self) {
+        if let Some(lead) = self.live.lead.take() {
+            self.message.lead(lead);
+        }
     }
 
     /// Starts a reload now, or after the one under way. The minute does

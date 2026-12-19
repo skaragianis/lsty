@@ -1,17 +1,18 @@
 use std::{
     ffi::OsStr,
-    fs,
-    os::unix::ffi::{OsStrExt, OsStringExt},
+    fs, io,
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::symlink,
+    },
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
-use rustix::fs::{AtFlags, CWD, statat};
-
 use super::{
     pending::{
-        Entry, Pending, Settled, finish_pending, parse_stamp, pending_at,
-        pending_name, stamp_text,
+        Entry, Pending, Settled, finish_pending, parse_stamp, pending_name,
+        put_stamp,
     },
     temp_name, write_all,
     write_tests::{
@@ -19,12 +20,36 @@ use super::{
     },
 };
 use crate::{
-    errs::Code,
+    errs,
+    errs::{Code, Settle},
     fsio::{
-        OsHooks, Stamp, clean_orphans, is_crash, read,
+        Hooks, OsHooks, Stamp, clean_orphans, is_crash, read,
         test_util::{dir, put, temps, text},
     },
 };
+
+/// `finish_pending` of a list whose files are `paths`, the todo file first.
+fn finish(
+    paths: &[PathBuf],
+    hooks: &dyn Hooks,
+) -> errs::Result<Option<Settled>> {
+    let others: Vec<&Path> = paths[1..].iter().map(PathBuf::as_path).collect();
+    finish_pending(&paths[0], &others, hooks)
+}
+
+/// The field of `stamp`, without its NUL.
+fn stamp_text(stamp: Option<Stamp>) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_stamp(&mut out, stamp);
+    out.pop();
+    out
+}
+
+/// Whether the record of the todo file `todo` is there, a file.
+fn recorded(todo: &Path) -> bool {
+    let record = todo.with_file_name(pending_name(todo));
+    fs::symlink_metadata(record).is_ok_and(|m| m.is_file())
+}
 
 fn pending_file(d: &Path) -> String {
     pending_name(&d.join("todo.txt"))
@@ -36,9 +61,11 @@ fn pending_file(d: &Path) -> String {
 /// leaves: the files that were renamed, the temps and the record.
 type Stop = (&'static str, usize, usize, bool);
 
-const STOPS: [Stop; 9] = [
+const STOPS: [Stop; 10] = [
     ("temp sync", 0, 0, false),
     ("temp sync", 1, 0, false),
+    // the record's sync, of two files
+    ("temp sync", 2, 0, false),
     ("before rename", 0, 0, true),
     ("after rename", 0, 1, true),
     ("after folder sync", 0, 1, true),
@@ -154,8 +181,12 @@ impl Said {
     fn settled(&self, paths: &[PathBuf]) -> Option<Settled> {
         match *self {
             Self::Nothing => None,
-            Self::Finished(at) => Some(Settled::Finished(pick(paths, at))),
-            Self::Changed(at) => Some(Settled::Changed(pick(paths, at))),
+            Self::Finished(at) => {
+                Some(Settled(Settle::Finished, pick(paths, at)))
+            }
+            Self::Changed(at) => {
+                Some(Settled(Settle::Changed, pick(paths, at)))
+            }
         }
     }
 }
@@ -290,9 +321,9 @@ fn finishing_a_stopped_write() {
         let paths = stopped(&d, row.count, row.point, row.skip);
         (row.edit)(&paths);
         let want = row.said.settled(&paths);
-        let got = finish_pending(&paths[0], &OsHooks).unwrap();
+        let got = finish(&paths, &OsHooks).unwrap();
         assert_eq!(got, want, "{}", row.name);
-        assert!(!pending_at(&paths[0]).unwrap(), "{}", row.name);
+        assert!(!recorded(&paths[0]), "{}", row.name);
         if matches!(row.said, Said::Changed(_)) {
             assert_eq!(temps(&d), Vec::<String>::new(), "{}", row.name);
         }
@@ -389,7 +420,7 @@ fn garbage() -> Vec<(String, Edit)> {
     });
     // The records that are not one part wrong.
     let whole: [(&str, Edit); 3] = [
-        ("a target with no name", Box::new(|d, f| nameless(d, f))),
+        ("a target of no list", Box::new(|d, f| foreign(d, f))),
         ("empty", Box::new(|_, f| f.clear())),
         (
             "the tag alone",
@@ -432,18 +463,17 @@ fn retemp(d: &Path, f: &mut [Vec<u8>], at: usize, name: &[u8]) {
     f[at] = name.to_vec();
 }
 
-/// Makes the second target `<d>/sub/..`, with a temp named after it that is
-/// there, and its read stamp that of `<d>`, so all but its name proves.
-fn nameless(d: &Path, f: &mut [Vec<u8>]) {
-    let target = d.join("sub/..");
-    let temp = format!(".{}.lsty-1.tmp", target.display());
-    let at = d.join("sub").join(&temp);
-    fs::create_dir_all(at.parent().unwrap()).unwrap();
-    fs::rename(d.join(OsStr::from_bytes(&f[6])), at).unwrap();
-    let stat = statat(CWD, d, AtFlags::SYMLINK_NOFOLLOW).unwrap();
+/// Makes the second target `<d>/other.txt`, a file of no list, with the
+/// temp of the write renamed to a temp of it and its read stamp that of the
+/// file, so all but its place in the list proves.
+fn foreign(d: &Path, f: &mut [Vec<u8>]) {
+    let target = d.join("other.txt");
+    put(&target, "other", 0o644);
+    let temp = ".other.txt.lsty-1.tmp";
+    fs::rename(d.join(OsStr::from_bytes(&f[6])), d.join(temp)).unwrap();
+    f[7] = stamp_text(read(&target).unwrap().stamp);
     f[5] = target.into_os_string().into_vec();
     f[6] = temp.into();
-    f[7] = stamp_text(Some(Stamp::of(&stat))).into();
 }
 
 #[test]
@@ -459,18 +489,17 @@ fn a_record_that_does_not_parse_is_dropped_unsaid() {
             .collect();
         edit(&d, &mut fields);
         fs::write(&record, fields.join(&0)).unwrap();
-        assert_eq!(
-            finish_pending(&paths[0], &OsHooks).unwrap(),
-            None,
-            "{name}"
-        );
-        assert!(!pending_at(&paths[0]).unwrap(), "{name}");
+        let mut left = temps(&d);
+        left.retain(|t| *t != pending_file(&d));
+        assert_eq!(finish(&paths, &OsHooks).unwrap(), None, "{name}");
+        assert!(!recorded(&paths[0]), "{name}");
         assert_eq!(texts(&paths), ["new", "old"], "{name}");
+        assert_eq!(temps(&d), left, "{name}: nothing else touched");
     }
 }
 
 #[test]
-fn a_record_whose_folder_is_gone_says_it_changed_and_a_folder_is_no_record() {
+fn a_record_whose_folder_is_gone_says_it_changed() {
     let (_tmp, d) = dir();
     fs::create_dir(d.join("sub")).unwrap();
     let paths = [d.join("todo.txt"), d.join("sub/done.txt")];
@@ -480,21 +509,40 @@ fn a_record_whose_folder_is_gone_says_it_changed_and_a_folder_is_no_record() {
     write_new(&paths, &crash_at("after folder sync")).unwrap_err();
     fs::remove_dir_all(d.join("sub")).unwrap();
     // The first file is as the stop left it, the second proves nothing.
-    let got = finish_pending(&paths[0], &OsHooks).unwrap();
-    assert_eq!(got, Some(Settled::Changed(pick(&paths, &[1]))));
-    assert!(!pending_at(&paths[0]).unwrap());
+    let got = finish(&paths, &OsHooks).unwrap();
+    assert_eq!(got, Some(Settled(Settle::Changed, pick(&paths, &[1]))));
+    assert!(!recorded(&paths[0]));
     assert_eq!(text(&paths[0]), "new");
-    assert_eq!(finish_pending(&paths[0], &OsHooks).unwrap(), None);
-    // A folder at the record's name: a write goes on without a record, and
-    // a finish reads it as none and leaves it.
-    let record = d.join(pending_file(&d));
-    fs::create_dir(&record).unwrap();
-    fs::create_dir(d.join("sub")).unwrap();
-    put(&paths[0], "old", 0o644);
-    write_new(&paths, &OsHooks).unwrap();
-    assert_eq!(texts(&paths), ["new", "new"]);
-    assert_eq!(finish_pending(&paths[0], &OsHooks).unwrap(), None);
-    assert!(record.is_dir());
+    assert_eq!(finish(&paths, &OsHooks).unwrap(), None);
+}
+
+/// A folder or a link (even to a file) at the record's name: a write goes
+/// on without a record, and the scan reads it as none and leaves it. A
+/// finish reads a link to a list's file as a record that does not parse.
+#[test]
+fn a_non_file_at_the_record_name_is_no_record() {
+    type NonFile = (
+        &'static str,
+        fn(&Path, &Path) -> io::Result<()>,
+        fn(&Path) -> bool,
+    );
+    let rows: [NonFile; 2] = [
+        ("folder", |r, _| fs::create_dir(r), Path::is_dir),
+        ("link", |r, to| symlink(to, r), Path::is_symlink),
+    ];
+    for (name, make, kept) in rows {
+        let (_tmp, d) = dir();
+        fs::create_dir(d.join("sub")).unwrap();
+        let paths = [d.join("todo.txt"), d.join("sub/done.txt")];
+        let record = d.join(pending_file(&d));
+        make(&record, &paths[0]).unwrap();
+        put(&paths[0], "old", 0o644);
+        assert!(!clean_orphans(&paths[0]).unwrap(), "{name}");
+        write_new(&paths, &OsHooks).unwrap();
+        assert_eq!(texts(&paths), ["new", "new"], "{name}");
+        assert!(kept(&record), "{name}");
+        assert_eq!(finish(&paths, &OsHooks).unwrap(), None, "{name}");
+    }
 }
 
 #[test]
@@ -516,8 +564,8 @@ fn a_name_that_cannot_be_looked_at_proves_nothing() {
         entry(&long, &temp),
     ];
     fs::write(d.join(pending_file(&d)), Pending { entries }.bytes()).unwrap();
-    let got = finish_pending(&paths[0], &OsHooks).unwrap();
-    assert_eq!(got, Some(Settled::Changed(vec![long])));
+    let got = finish(&[paths[0].clone(), long.clone()], &OsHooks).unwrap();
+    assert_eq!(got, Some(Settled(Settle::Changed, vec![long])));
 }
 
 #[test]
@@ -532,11 +580,11 @@ fn files_that_were_not_there_are_finished_and_a_file_made_since_is_not() {
         if made {
             put(&paths[1], EDITED, 0o644);
         }
-        let got = finish_pending(&paths[0], &OsHooks).unwrap();
+        let got = finish(&paths, &OsHooks).unwrap();
         let (want, second) = if made {
-            (Settled::Changed(pick(&paths, &[1])), EDITED)
+            (Settled(Settle::Changed, pick(&paths, &[1])), EDITED)
         } else {
-            (Settled::Finished(pick(&paths, &[1])), "new")
+            (Settled(Settle::Finished, pick(&paths, &[1])), "new")
         };
         assert_eq!(got, Some(want), "{made}");
         assert_eq!(texts(&paths), ["new", second], "{made}");
@@ -547,29 +595,20 @@ fn files_that_were_not_there_are_finished_and_a_file_made_since_is_not() {
 fn no_record_finishes_nothing() {
     let (_tmp, d) = dir();
     let paths = old_files(&d, 2);
-    assert!(!pending_at(&paths[0]).unwrap());
-    assert_eq!(finish_pending(&paths[0], &OsHooks).unwrap(), None);
-    // A folder that is a file: the record cannot be looked for.
-    let todo = paths[0].join("todo.txt");
-    let want = format!(
-        "read {}: lstat {}: not a directory",
-        todo.display(),
-        paths[0].join(pending_file(&d)).display()
-    );
-    assert_eq!(pending_at(&todo).unwrap_err().message(), want);
+    assert!(!recorded(&paths[0]));
+    assert_eq!(finish(&paths, &OsHooks).unwrap(), None);
 }
 
 #[test]
 fn a_stop_inside_a_finish_is_finished_by_the_next() {
     let (_tmp, d) = dir();
     let paths = stopped(&d, 3, "after folder sync", 0);
-    let err =
-        finish_pending(&paths[0], &crash_at("after rename")).unwrap_err();
+    let err = finish(&paths, &crash_at("after rename")).unwrap_err();
     assert!(is_crash(&err));
     assert_eq!(texts(&paths), ["new", "new", "old"]);
-    assert!(pending_at(&paths[0]).unwrap());
-    let got = finish_pending(&paths[0], &OsHooks).unwrap();
-    assert_eq!(got, Some(Settled::Finished(pick(&paths, &[2]))));
+    assert!(recorded(&paths[0]));
+    let got = finish(&paths, &OsHooks).unwrap();
+    assert_eq!(got, Some(Settled(Settle::Finished, pick(&paths, &[2]))));
     assert_eq!(texts(&paths), ["new", "new", "new"]);
     assert_eq!(temps(&d), Vec::<String>::new());
 }
@@ -584,6 +623,6 @@ fn a_stamp_keeps_an_inode_above_i64_whole() {
         nanos: 4,
     };
     let (low, high) = (at(u64::MAX - 1), at(u64::MAX));
-    assert_eq!(parse_stamp(stamp_text(Some(high)).as_bytes()), Some(high));
+    assert_eq!(parse_stamp(&stamp_text(Some(high))), Some(high));
     assert_ne!(low, high);
 }

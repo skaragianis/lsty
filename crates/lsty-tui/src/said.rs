@@ -1,6 +1,8 @@
 //! The message in the status line: what it says, its tone, and the count
 //! that lets a timer clear only the message it was set for.
 
+use std::iter;
+
 use lsty_core::errs::{Lsty, Msg, Name, render_all};
 
 use crate::messages::Tone;
@@ -30,7 +32,7 @@ impl Said {
         self.text.as_deref()
     }
 
-    /// The messages the text says.
+    /// The messages the text says, after its lead ([`Said::lead`]).
     pub(crate) fn said(&self) -> &[Msg] {
         &self.msgs
     }
@@ -89,6 +91,16 @@ impl Said {
         let looks = self.looks;
         self.put(said, selected);
         self.looks = looks;
+    }
+
+    /// Says `lead` first, before what is up, until other text is put up:
+    /// of a write that stopped, which the write of the input settled. What
+    /// the text says ([`Said::said`]) stays what was up.
+    pub(crate) fn lead(&mut self, lead: Msg) {
+        let said = std::mem::take(&mut self.msgs);
+        let all = iter::once(lead).chain(said.iter().cloned()).collect();
+        self.rename(all, self.selected);
+        self.msgs = said;
     }
 
     /// Puts `new` in the place of the first `n` messages.

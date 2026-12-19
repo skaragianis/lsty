@@ -1,19 +1,21 @@
-use std::{fs, path::Path, time::SystemTime};
+use std::{fs, io, path::Path, time::SystemTime};
 
 use lsty_core::{
     config::{Config, Filter, Hidden},
     errs::Source,
+    fsio::Hooks,
     list::SortField,
-    ops::LIST_CHANGED,
+    ops::{Env, LIST_CHANGED, archive},
     theme::Slot,
 };
+use tempfile::TempDir;
 
 use crate::{
     messages::Tone,
     model::Model,
     msg::Msg,
     test_util::{
-        alone, click, expiry, keys, load_of, model_with, press, reload,
+        alone, click, expiry, files, keys, load_of, model_with, press, reload,
         screen, todo_of, workdir, workdir_model,
     },
 };
@@ -951,5 +953,235 @@ fn the_cursor_follows_its_own_line_among_twins() {
         assert_eq!(todo_of(dir.path()), file, "{typed}");
         assert_eq!(model.cursor, cursor, "{typed}");
         assert_eq!(model.selected_rows(), selected, "{typed}");
+    }
+}
+
+/// Stops a write of several files after its first rename.
+struct Stop;
+
+impl Hooks for Stop {
+    fn after_rename(&self, _: &Path) -> io::Result<()> {
+        Err(io::Error::other("stopped"))
+    }
+}
+
+/// A model after an archive stopped between the files, of `list` or of
+/// the list after its `|` written once the model pressed `before`; one
+/// started after the stop when no keys come before. Gives the todo file
+/// the archive read.
+fn stopped_under(
+    list: &str,
+    before: &str,
+    config: impl Fn() -> Config,
+) -> (TempDir, Model, String) {
+    let (list, outside) = list.split_once('|').unwrap_or((list, ""));
+    let dir = workdir(list);
+    let mut early = model_with(dir.path(), config());
+    keys(&mut early, before);
+    if !outside.is_empty() {
+        fs::write(dir.path().join("todo.txt"), outside)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let at_stop = todo_of(dir.path());
+    let stopped = model_with(dir.path(), config()).attempt(|env| {
+        archive(&Env {
+            hooks: &Stop,
+            ..env.clone()
+        })
+    });
+    assert!(stopped.is_err(), "{list}");
+    let model = if before.is_empty() {
+        model_with(dir.path(), config())
+    } else {
+        early
+    };
+    (dir, model, at_stop)
+}
+
+/// The rows of [`a_press_after_a_stopped_archive_finishes_it_first`]:
+/// the list, the keys, what is said, the todo file after, and what `u`
+/// then `<C-r>` say (none while a field or prompt is open, or after a key
+/// that is itself one of them).
+const AFTER_A_STOP: [[&str; 6]; 15] = [
+    [
+        "x 2026-09-29 C\nD\n",
+        "x",
+        "finished the write that stopped: todo.txt; the list changed — \
+         look again",
+        "D\n",
+        "nothing to undo",
+        "nothing to redo",
+    ],
+    [
+        "x 2026-09-29 C\nD\n",
+        "jx",
+        "finished the write that stopped: todo.txt; 2 done: D; archived \
+         to done.txt as 1; hides at the next key or in 2 seconds",
+        "\n",
+        "undid: 1 done: D",
+        "redid: 1 done: D; archived to done.txt; hides at the next key or \
+         in 2 seconds",
+    ],
+    [
+        "x 2026-09-29 C\nD id:d\nE\nF\n",
+        ":reorder id:d 3<CR>",
+        "finished the write that stopped: todo.txt; 2 moved",
+        "E\nD id:d\nF\n",
+        "undid: 1 moved back from 2",
+        "redid: 1 moved to 2",
+    ],
+    [
+        "x 2026-09-29 C\nD\n",
+        "A more<CR>",
+        "finished the write that stopped: todo.txt; the list changed — \
+         look again; <Esc> drops your edit",
+        "D\n",
+        "",
+        "",
+    ],
+    [
+        "x 2026-09-29 C\nD\n",
+        "gdfri<CR>",
+        "finished the write that stopped: todo.txt; the list changed — \
+         look again; <Esc> drops your edit",
+        "D\n",
+        "",
+        "",
+    ],
+    [
+        "x 2026-09-29 C\nBlocker id:b\nStuck dep:b started:2026-09-29T0800Z \
+         owner:agent2\n",
+        "jjt|t",
+        "finished the write that stopped: todo.txt; put back as it was",
+        "Blocker id:b\nStuck dep:b started:2026-09-29T0800Z owner:agent2\n",
+        "",
+        "",
+    ],
+    [
+        "x 2026-09-29 C\nBlocker id:b\nStuck dep:b started:2026-09-29T0800Z \
+         owner:agent2\n|x 2026-09-29 C\nBlocker id:b\nx 2026-09-29 Stuck \
+         dep:b\n",
+        "jjt|t",
+        "finished the write that stopped: todo.txt; the list changed — \
+         look again",
+        "Blocker id:b\n",
+        "",
+        "",
+    ],
+    [
+        "x 2026-09-29 C\nD\nE due:2026-09-29\n",
+        "jVjgD",
+        "finished the write that stopped: todo.txt; 1 task changed; 1 task \
+         already due",
+        "D due:2026-09-29\nE due:2026-09-29\n",
+        "undid: 1 task changed",
+        "redid: 1 task changed",
+    ],
+    [
+        "x 2026-09-29 C\nD\nE\n",
+        "jVj:due 2026-09-29<CR>",
+        "finished the write that stopped: todo.txt; 2 tasks changed",
+        "D due:2026-09-29\nE due:2026-09-29\n",
+        "undid: 2 tasks changed",
+        "redid: 2 tasks changed",
+    ],
+    [
+        "x 2026-09-29 C\nD id:d\nE\nF\n",
+        ":reorder id:d 3<CR>|u",
+        "finished the write that stopped: todo.txt; undid: 1 moved back from \
+         3",
+        "D id:d\nE\nF\n",
+        "",
+        "",
+    ],
+    [
+        "x 2026-09-29 C\nD id:d\nE\nF\n",
+        ":reorder id:d 3<CR>u|<C-r>",
+        "finished the write that stopped: todo.txt; redid: 2 moved",
+        "E\nD id:d\nF\n",
+        "",
+        "",
+    ],
+    [
+        "x 2026-09-29 C\nD id:d\nE id:d\n",
+        "jA more<CR>",
+        "finished the write that stopped: todo.txt; 1 D more id:d; id:d is \
+         on 2 lines of todo.txt",
+        "D more id:d\nE id:d\n",
+        "undid: 1 D more id:d; id:d is on 2 lines of todo.txt",
+        "redid: 1 D more id:d; id:d is on 2 lines of todo.txt",
+    ],
+    [
+        "x 2026-09-29 C\nD\n",
+        "jA due:soon<CR>",
+        "finished the write that stopped: todo.txt; 1 has due:soon, which is \
+         not a date; 1 D due:soon",
+        "D due:soon\n",
+        "undid: 1 D due:soon",
+        "redid: 1 D due:soon",
+    ],
+    [
+        "Alpha\nBravo\n|x 2026-09-29 C id:t001\nAlpha\nBravo\n",
+        "jccMine dep:Alp<Tab>|<CR>",
+        "finished the write that stopped: todo.txt; 2 Mine dep:t002; 1 is \
+         id:t002",
+        "Alpha id:t002\nMine dep:t002\n",
+        "undid: 2 Mine dep:t002; 1 is id:t002",
+        "redid: 2 Mine dep:t002; 1 is id:t002",
+    ],
+    [
+        "x 2026-09-29 C\nD\n",
+        ":reorder id:zz 1<CR>",
+        "no task id:zz",
+        "D\n",
+        "",
+        "",
+    ],
+];
+
+// A press after an archive that stopped between the files finishes it
+// first and says so once, first: on the task it moved, the list changed,
+// in a field, a prompt or a put back too; on another, the press goes on
+// and says it, a count, an undo, a redo, a twin id or a warning too, and a
+// place lands among the lines the finish left; a field whose id was taken
+// tries again and says the finish of its first try; a refusal of what the
+// press asked, not of what it read, says only that; its undo and redo are
+// of the press alone. Keys before `|` are pressed before the stop, in the
+// same model, and a list after `|` is written before it.
+#[test]
+fn a_press_after_a_stopped_archive_finishes_it_first() {
+    let config = || Config {
+        auto_archive: true,
+        ..alone()
+    };
+    for [list, key, said, todo, undid, redid] in AFTER_A_STOP {
+        let (before, key) = key.split_once('|').unwrap_or(("", key));
+        let (dir, mut model, at_stop) = stopped_under(list, before, config);
+        let (archived, finished): (Vec<&str>, Vec<&str>) = at_stop
+            .split_inclusive('\n')
+            .partition(|l| l.starts_with("x "));
+        keys(&mut model, key);
+        assert_eq!(model.message.text(), Some(said), "{key}");
+        // The finish is said first, and is no message of the press.
+        let note = "finished the write that stopped: todo.txt";
+        let led = model.message.said().iter().any(|m| m.text() == note);
+        // It keeps a refusal's ask to look again.
+        let looks = said.contains(LIST_CHANGED);
+        assert_eq!((led, model.message.looks()), (false, looks), "{key}");
+        let done = if todo == "\n" { "x 2026-09-29 D\n" } else { "" };
+        let want = [todo, &format!("{}{done}", archived.concat())]
+            .map(|f| f.as_bytes().to_vec());
+        assert_eq!(files(dir.path()), want, "{key}");
+        // A field or prompt left open takes `u` as text.
+        if undid.is_empty() {
+            continue;
+        }
+        press(&mut model, "u");
+        assert_eq!(model.message.text(), Some(undid), "{key}");
+        let want = [finished.concat(), archived.concat()]
+            .map(|f| f.as_bytes().to_vec());
+        assert_eq!(files(dir.path()), want, "{key}");
+        keys(&mut model, "<C-r>");
+        assert_eq!(model.message.text(), Some(redid), "{key}");
     }
 }
