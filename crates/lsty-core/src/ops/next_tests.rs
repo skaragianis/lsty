@@ -534,7 +534,7 @@ fn next_reads_the_first_ready_task() {
             id.and_then(|id| got.snapshot.task(id))
                 .map(|i| i.nr().get())
         };
-        let chosen = (nr(got.task), nr(got.lender));
+        let chosen = (nr(got.task), got.lent_by().map(|l| l.1.nr.get()));
         assert_eq!(chosen, (case.nr, case.lender), "{}", case.name);
         assert_eq!(got.messages(), said(case.messages), "{}", case.name);
         let stale: Vec<u32> =

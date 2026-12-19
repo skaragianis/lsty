@@ -19,6 +19,7 @@ use crate::{
         TaskWords,
     },
     list::{Order, Snapshot, SortField, State, Task, TaskId},
+    priority::Priority,
     query::{Context, Query},
 };
 
@@ -70,11 +71,19 @@ pub struct Reading {
     pub task: Option<TaskId>,
     /// The waiting task whose letter the chosen task ranks by, when it is
     /// not the chosen task's own.
-    pub lender: Option<TaskId>,
+    lender: Option<TaskId>,
     /// What was seen on the way.
     pub seen: Survey,
     /// What to tell the caller.
     pub said: Vec<Msg>,
+}
+
+impl Reading {
+    /// The waiting task the chosen one ranks by and its letter, named
+    /// only when asked: a text answer never needs it.
+    pub fn lent_by(&self) -> Option<(Priority, Ref)> {
+        lent_by(&self.snapshot, self.lender)
+    }
 }
 
 #[cfg(test)]
@@ -91,8 +100,19 @@ impl Reading {
 pub struct Started {
     /// What was written; its tasks are the claimed task, if there was one.
     pub outcome: Outcome,
+    /// The waiting task whose letter the claimed task ranks by, in
+    /// `outcome.read()`, when it is not its own.
+    lender: Option<TaskId>,
     /// What was seen on the way.
     pub seen: Survey,
+}
+
+impl Started {
+    /// The waiting task the claimed one ranks by and its letter, named in
+    /// the lists that chose, only when asked.
+    pub fn lent_by(&self) -> Option<(Priority, Ref)> {
+        lent_by(self.outcome.read(), self.lender)
+    }
 }
 
 /// The choice: a task, and what was seen on the way.
@@ -104,6 +124,15 @@ struct Chosen {
     /// The own claim does not match the filter.
     mismatch: bool,
     seen: Survey,
+}
+
+/// `lender` and its letter, named in `snap`, which chose.
+fn lent_by(
+    snap: &Snapshot,
+    lender: Option<TaskId>,
+) -> Option<(Priority, Ref)> {
+    let lender = snap.task(lender?)?;
+    Some((snap.line(lender).priority()?, snap.ref_of(lender)))
 }
 
 /// Reads the lists under shared locks and chooses; nothing is written.
@@ -143,8 +172,10 @@ pub fn next_read(env: &Env<'_>, params: &NextParams) -> Result<Reading> {
 /// Whatever the operation refuses with.
 pub fn next_start(env: &Env<'_>, params: &NextParams) -> Result<Started> {
     let mut seen = Survey::default();
+    let mut lender = None;
     let outcome = run(env, "next", false, |tx| {
         let chosen = choose(tx.snapshot(), env, params);
+        lender = chosen.lender;
         let planned = plan(tx, env, &chosen);
         seen = chosen.seen;
         for note in filter_notes(&params.filter) {
@@ -152,7 +183,11 @@ pub fn next_start(env: &Env<'_>, params: &NextParams) -> Result<Started> {
         }
         planned
     })?;
-    Ok(Started { outcome, seen })
+    Ok(Started {
+        outcome,
+        lender,
+        seen,
+    })
 }
 
 fn plan(tx: &mut Tx, env: &Env<'_>, chosen: &Chosen) -> Result<()> {
