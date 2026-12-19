@@ -29,7 +29,7 @@ notify.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-lsty-alloccount = { path = "../lsty-alloccount" }
+allocation-counter = "0.8.1"
 lsty-cli = { workspace = true, features = ["fuzzing"] }
 lsty-core = { workspace = true, features = ["fuzzing"] }
 lsty-scripttest.workspace = true
