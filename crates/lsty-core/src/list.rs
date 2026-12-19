@@ -13,6 +13,7 @@ mod cycle;
 mod ids;
 mod load;
 mod names;
+mod rank;
 mod snapshot;
 mod sort;
 
@@ -27,6 +28,7 @@ pub(crate) use ids::{
 };
 pub use load::load;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};
+pub(crate) use sort::Order;
 
 pub use crate::{errs::FoundId, sortfield::SortField};
 

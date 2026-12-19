@@ -2,7 +2,11 @@ use super::{
     Actor, NextParams, next_read, next_start,
     test_util::{Sequence, folder, said},
 };
-use crate::{errs::Source, list::SortField, query::Query};
+use crate::{
+    errs::Source,
+    list::{SortField, TaskId},
+    query::Query,
+};
 
 /// The list of the acceptance rows; now is 2026-09-29 09:00 UTC.
 const L: &str = "Buy milk +home
@@ -22,6 +26,8 @@ struct Case {
     sort: SortField,
     /// The number of the chosen task.
     nr: Option<u32>,
+    /// The number of the waiting task it ranks by, when not itself.
+    lender: Option<u32>,
     messages: &'static [&'static str],
     stale: &'static [u32],
     later: usize,
@@ -36,6 +42,7 @@ const BASE: Case = Case {
     filter: "",
     sort: SortField::Priority,
     nr: None,
+    lender: None,
     messages: &[],
     stale: &[6],
     later: 1,
@@ -47,6 +54,7 @@ const READS: &[Case] = &[
     Case {
         name: "preview takes the first priority A",
         nr: Some(4),
+        lender: Some(3),
         messages: &["1 stale claim skipped"],
         ..BASE
     },
@@ -66,9 +74,10 @@ const READS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "the stale claim must match the filter",
+        name: "the stale claim must match the filter, a lender need not",
         filter: "+spec01",
         nr: Some(4),
+        lender: Some(3),
         messages: &[],
         stale: &[],
         later: 0,
@@ -302,10 +311,183 @@ const READS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "a task is chosen while others are blocked",
+        name: "a blocker ranks by the letter of what waits on it",
         todo: "(A) Waits dep:b\n(B) Free\nOther id:b\n",
+        nr: Some(3),
+        lender: Some(1),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 1,
+        ..BASE
+    },
+    Case {
+        name: "a lender ranks its blocker before an earlier task",
+        todo: "(B) Early\n(C) Blocker id:b\n(B) Mid\n(A) Big dep:b\n",
+        nr: Some(2),
+        lender: Some(4),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 1,
+        ..BASE
+    },
+    Case {
+        name: "only the priority sort lends",
+        todo: "(B) Early\n(C) Blocker id:b\n(B) Mid\n(A) Big dep:b\n",
+        sort: SortField::File,
+        nr: Some(1),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 1,
+        ..BASE
+    },
+    Case {
+        name: "of two (A) lenders the earlier one's chain wins",
+        todo: "(A) First dep:x\n(A) Second dep:y\nY id:y\nX id:x\n",
+        nr: Some(4),
+        lender: Some(1),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 2,
+        ..BASE
+    },
+    Case {
+        name: "a cycle that waits on a root lends to it",
+        todo: "(B) Free\n(A) Loop id:c1 dep:c2 dep:r\nPool id:c2 dep:c1\n\
+               Root id:r\n",
+        nr: Some(4),
+        lender: Some(2),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 2,
+        ..BASE
+    },
+    Case {
+        name: "a claimed task lends",
+        todo: "(B) Free\n\
+               (A) Held dep:r started:2026-09-29T0800Z owner:agent9\n\
+               Root id:r\n",
+        nr: Some(3),
+        lender: Some(2),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 0,
+        claimed: 1,
+        ..BASE
+    },
+    Case {
+        name: "a later task lends",
+        todo: "(B) Free\n(A) Soon dep:r t:2026-10-05\nRoot id:r\n",
+        nr: Some(3),
+        lender: Some(2),
+        messages: &[],
+        stale: &[],
+        later: 1,
+        blocked: 1,
+        ..BASE
+    },
+    Case {
+        name: "a task without a letter lends nothing",
+        todo: "Waits dep:r\nFree\nRoot id:r\n",
         nr: Some(2),
         messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 1,
+        ..BASE
+    },
+    Case {
+        name: "a lender ranks by its own place, not that of what it waits on",
+        todo: "Root id:r\n(B) Free\n(B) Waits dep:r\n",
+        nr: Some(2),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 1,
+        ..BASE
+    },
+    Case {
+        name: "when the best lender reaches nothing, the next by rank lends",
+        todo: "(F) Free\n(B) Miss dep:c\n(E) Eee dep:y\n\
+               (C) Two dep:d dep:e\n(D) Dee dep:x\nC id:c t:2026-10-05\n\
+               D id:d t:2026-10-05\nE id:e t:2026-10-05\nY id:y\nX id:x\n",
+        nr: Some(10),
+        lender: Some(5),
+        messages: &[],
+        stale: &[],
+        later: 3,
+        blocked: 4,
+        ..BASE
+    },
+    Case {
+        name: "a lender that ranks after the chosen task lends nothing",
+        todo: "(C) Free\n(B) Miss dep:c\n(D) Late dep:y\n\
+               C id:c t:2026-10-05\nY id:y\n",
+        nr: Some(1),
+        messages: &[],
+        stale: &[],
+        later: 1,
+        blocked: 2,
+        ..BASE
+    },
+    Case {
+        name: "the best of two lenders is named",
+        todo: "(C) Free\n(B) Bee dep:r\n(A) Ace dep:r\nRoot id:r\n",
+        nr: Some(4),
+        lender: Some(3),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 2,
+        ..BASE
+    },
+    Case {
+        name: "a lender that ranks after the one found lends nothing",
+        todo: "(D) Free\n(B) First dep:x\n(C) Second dep:y\nY id:y\nX id:x\n",
+        nr: Some(5),
+        lender: Some(2),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 2,
+        ..BASE
+    },
+    Case {
+        name: "of the blockers a lender reaches, the first in the file",
+        todo: "(A) All dep:x dep:y dep:z\nY id:y\nX id:x\nZ id:z\n",
+        nr: Some(2),
+        lender: Some(1),
+        messages: &[],
+        stale: &[],
+        later: 0,
+        blocked: 1,
+        ..BASE
+    },
+    Case {
+        name: "a lender's claimed or later blocker is not chosen",
+        todo: "(B) Free\n(A) Waits dep:r dep:s\n\
+               Root id:r started:2026-09-29T0800Z owner:agent9\n\
+               Soon id:s t:2026-10-05\n",
+        nr: Some(1),
+        messages: &[],
+        stale: &[],
+        later: 1,
+        blocked: 1,
+        claimed: 1,
+        ..BASE
+    },
+    Case {
+        name: "a resumed claim comes before a lent rank",
+        todo: "(A) Waits dep:r\nRoot id:r\n\
+               Mine started:2026-09-29T0800Z owner:agent1\n",
+        owner: "agent1",
+        nr: Some(3),
+        messages: &["3 resumed: Mine"],
         stale: &[],
         later: 0,
         blocked: 1,
@@ -348,11 +530,12 @@ fn next_reads_the_first_ready_task() {
             sort: case.sort,
         };
         let got = next_read(&env, &params).expect(case.name);
-        let nr = got
-            .task
-            .and_then(|id| got.snapshot.task(id))
-            .map(|i| i.nr().get());
-        assert_eq!(nr, case.nr, "{}", case.name);
+        let nr = |id: Option<TaskId>| {
+            id.and_then(|id| got.snapshot.task(id))
+                .map(|i| i.nr().get())
+        };
+        let chosen = (nr(got.task), nr(got.lender));
+        assert_eq!(chosen, (case.nr, case.lender), "{}", case.name);
         assert_eq!(got.messages(), said(case.messages), "{}", case.name);
         let stale: Vec<u32> =
             got.seen.stale.iter().map(|r| r.nr.get()).collect();
@@ -468,6 +651,14 @@ const STARTS: &[Start] = &[
          id:k3f9\nWaits dep:t\n",
         &["2 is now id:k3f9 (was id:t)", "k3f9 resumed: Write docs"],
         true,
+    ),
+    // a blocker ranks by the letter of what waits on it
+    (
+        "(A) Waits dep:r\n(B) Free\nRoot id:r\n",
+        "(A) Waits dep:r\n(B) Free\n\
+         Root started:2026-09-29T0900Z owner:agent1 id:r\n",
+        &["r started by agent1: Root"],
+        false,
     ),
     (
         "(B) Write docs id:old/key\n",
