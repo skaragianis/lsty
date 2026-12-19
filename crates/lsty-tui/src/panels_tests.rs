@@ -1050,7 +1050,7 @@ fn held(m: &Model) -> usize {
 // A row held in view after an action leaves at the next key or mouse
 // input that takes the message down or puts up another, or when the notice
 // of the action ends; the key that holds a row does not release it, and a
-// wheel turn or a paste leaves both up.
+// wheel turn leaves both up.
 #[test]
 fn rows_held_in_view_leave_at_the_next_key_or_with_the_notice() {
     const THEN: [&str; 14] = [
@@ -1085,8 +1085,8 @@ fn rows_held_in_view_leave_at_the_next_key_or_with_the_notice() {
                 _ => drop(keys(&mut m, then)),
             }
             // A second `x` completes the next task and holds it too; a
-            // wheel turn and a paste leave the row and its message up.
-            let kept = then == "wheel" || then == "paste";
+            // wheel turn leaves the row and its message up.
+            let kept = then == "wheel";
             let rows = if then == "x" { 2 } else { usize::from(kept) };
             assert_eq!(held(&m), rows, "{what}: left");
             // The message that names the rows goes when they do.

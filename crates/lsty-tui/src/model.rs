@@ -31,7 +31,7 @@ use crate::{
     live::{self, Live},
     motion::{Step, View},
     mouse::Pointer,
-    msg::{Cmd, Msg},
+    msg::{Cmd, Msg, Take},
     output::Output,
     panel::Panel,
     picker::Picker,
@@ -390,7 +390,7 @@ impl Model {
         let input = msg.is_input();
         let said = self.message.count();
         let was_open = self.line.is_some();
-        let typing = input && self.before_input(msg.scrolls());
+        let typing = input && self.before_input();
         self.unseen |= msg.changes_the_list();
         if matches!(msg, Msg::Key(_)) {
             self.pointer.let_go();
@@ -399,7 +399,7 @@ impl Model {
         self.live.wrote = false;
         self.live.unranged = false;
         self.live.no_op = None;
-        let mut cmds = self.dispatch(msg);
+        let mut cmds = self.acting(msg.take(), |m| m.dispatch(msg));
         self.show_read();
         self.note_candidates();
         cmds.extend(self.refilter.timer(step));
@@ -424,15 +424,10 @@ impl Model {
     /// What comes before a key or a gesture acts. What is typed into a field
     /// or a line reads the new day; a key on the list reads the rows as drawn,
     /// and the new day follows it. Tells which it was.
-    fn before_input(&mut self, wheel: bool) -> bool {
+    fn before_input(&mut self) -> bool {
         let typing = self.edit.is_some() || self.line.is_some();
         if typing {
             self.catch_up_day();
-        }
-        // Anything done in an open field but a turn of the wheel takes the
-        // message down, as a key does, and the rows it kept with it.
-        if self.edit.is_some() && !wheel {
-            self.clear_message();
         }
         self.sticky.age();
         typing
@@ -465,7 +460,7 @@ impl Model {
     }
 
     /// Clears the message line before a key or a gesture acts.
-    pub(crate) fn clear_message(&mut self) {
+    fn clear_message(&mut self) {
         self.message.clear();
     }
 
@@ -487,7 +482,7 @@ impl Model {
                 self.resize(w, h);
                 Vec::new()
             }
-            Msg::Key(stroke) => self.press(stroke),
+            Msg::Key(stroke) => self.feed(stroke),
             Msg::Paste(text) => {
                 self.paste(&text);
                 Vec::new()
@@ -536,24 +531,41 @@ impl Model {
             .map_or_default(errs::lossy_path)
     }
 
-    fn press(&mut self, stroke: Stroke) -> Vec<Cmd> {
-        self.acting(|m| m.feed(stroke))
-    }
-
-    /// Runs a change that an input asks for. The message that was on
-    /// screen is taken down first; one the line hides waits.
-    pub(crate) fn acting<T>(
+    /// Runs a change that an input asks for. A press takes the message
+    /// that was on screen down first; one the line hides waits. The next
+    /// start warning shows when the input is over: no button held, no
+    /// message up and none waiting.
+    fn acting<T>(
         &mut self,
+        take: Take,
         change: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        if !self.message_waits() {
+        let held = take == Take::Release && self.pointer.pressed();
+        if take == Take::Press && !self.message_waits() {
             self.clear_message();
         }
         let out = change(self);
-        if self.message.text().is_none() && !self.message_waits() {
+        if self.over(take, held) {
             self.next_warning();
         }
         out
+    }
+
+    /// Whether the input `take` names is over, and the next start warning
+    /// is to show: nothing is up, held or waiting.
+    fn over(&self, take: Take, held: bool) -> bool {
+        let ended = match take {
+            Take::Press => true,
+            Take::Release => held,
+            Take::Leave => false,
+        };
+        // The warnings left come first: once they are out, an input costs
+        // one compare here, not the reads below.
+        ended
+            && self.shown < self.warnings.len()
+            && !self.pointer.pressed()
+            && self.message.text().is_none()
+            && !self.message_waits()
     }
 
     fn feed(&mut self, stroke: Stroke) -> Vec<Cmd> {
