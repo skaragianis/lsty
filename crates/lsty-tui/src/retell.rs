@@ -145,17 +145,19 @@ impl<'a> Retelling<'a> {
     /// `dep:`: the list left when the undo or redo gives it back, else the
     /// one read, tracked to its line in the list left as [`Self::turn`]
     /// does. A task its id finds no single task for is left out, and a
-    /// clause left naming none is said no more. When the write gives the
-    /// `dep:` back, what an edit says of such an id is said in its place
-    /// (`no task id:b`, or the lines that share it); when it takes the
-    /// `dep:` off, the waiting line as it leaves it, as the undo of an edit
-    /// says its line (`undid: 3 C`).
+    /// clause left naming none is said no more, but that a task stopped,
+    /// with whose claim it was, is said all the same. When the write gives
+    /// the `dep:` back, what an edit says of such an id (`no task id:b`, or
+    /// the lines that share it) comes apart, to say after every clause, as
+    /// an edit does; when it takes the `dep:` off, the waiting line as it
+    /// leaves it is said in its place, as the undo of an edit says its line
+    /// (`undid: 3 C`).
     /// Any other message is said as it is, not copied.
     pub(crate) fn refound<'m>(
         &self,
         said: &'m Msg,
-    ) -> impl Iterator<Item = Cow<'m, Msg>> {
-        let (kept, gone) = match said.clause() {
+    ) -> (Option<Cow<'m, Msg>>, Vec<Msg>) {
+        match said.clause() {
             Some(Clause::FinishedMove(task, id)) => {
                 let mut task = task.clone();
                 let found = refind(&mut task, id, self.files.1).is_ok();
@@ -165,10 +167,9 @@ impl<'a> Retelling<'a> {
             Some(Clause::Of(waiter, errs::Of::Stopped(names, holder))) => {
                 let mut names = names.clone();
                 refind_all(&mut names, self.files.1, false);
-                let msg = waiter
-                    .clone()
-                    .of(errs::Of::Stopped(names.clone(), holder.clone()));
-                ((!names.is_empty()).then_some(Cow::Owned(msg)), Vec::new())
+                let stopped = errs::Of::Stopped(names, holder.clone());
+                let msg = waiter.clone().of(stopped);
+                (Some(Cow::Owned(msg)), Vec::new())
             }
             Some(Clause::Of(waiter, of @ errs::Of::Waits(..))) => {
                 let mut of = of.clone();
@@ -176,13 +177,12 @@ impl<'a> Retelling<'a> {
                 (kept.then(|| Cow::Owned(waiter.clone().of(of))), gone)
             }
             _ => (Some(Cow::Borrowed(said)), Vec::new()),
-        };
-        kept.into_iter().chain(gone.into_iter().map(Cow::Owned))
+        }
     }
 
     /// Whether the clause `of` of what `waiter` waits for is still said
-    /// (see [`Self::refound`]), and what is said in place of each id it
-    /// names that finds no single task.
+    /// (see [`Self::refound`]), and what is said of each id it names that
+    /// finds no single task.
     fn relinked(
         &self,
         (waiter, of): (&errs::Name, &mut errs::Of),

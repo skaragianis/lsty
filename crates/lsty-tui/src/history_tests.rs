@@ -427,6 +427,14 @@ const RETOLD: &[Retold] = &[
         "<C-r>",
         "redid: 1 tagged k:v",
     ],
+    // of an id it finds no more before the notice of one the line holds
+    [
+        "A id:b\nB id:c\nC id:c\n",
+        ":dep 3 on 1<CR>u",
+        "A\nB id:c\nC id:c\n",
+        "<C-r>",
+        "redid: no task id:b; id:c is on 2 lines of todo.txt",
+    ],
     // what a task waits for again, by the id the redo gave its blocker
     [
         ABC,
@@ -518,13 +526,22 @@ const RETOLD: &[Retold] = &[
         "<C-r>",
         "redid: 3 G dep:b; 3 stopped: waits for 2",
     ],
-    // not when its id finds two tasks
+    // it names none when its id finds two tasks, but still says the stop,
+    // and whose claim it ended
     [
         "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\n",
         "xu",
         "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\nA2 id:a\n",
         "<C-r>",
-        "redid: 1 reopened; id:a is on 2 lines of todo.txt",
+        "redid: 1 reopened; 2 stopped; id:a is on 2 lines of todo.txt",
+    ],
+    [
+        "Blocker id:b\nG started:2026-09-29T0700Z owner:agent2\n",
+        ":dep 2 on 1<CR>u",
+        "Blocker id:b\nG started:2026-09-29T0700Z owner:agent2\nB id:b\n",
+        "<C-r>",
+        "redid: 2 stopped (was claimed by agent2); id:b is on 2 lines of \
+         todo.txt",
     ],
 ];
 

@@ -295,12 +295,17 @@ impl Model {
         for heard in &mut said {
             retelling.turn(&mut heard.msg);
         }
-        let told: Vec<Cow<'_, Msg>> = (said.iter())
+        let mut gone = Vec::new();
+        let mut told: Vec<Cow<'_, Msg>> = (said.iter())
             .filter(|h| way == Way::Redo || !h.redo_only)
-            .flat_map(|h| retelling.refound(&h.msg))
+            .filter_map(|h| {
+                let (kept, unfound) = retelling.refound(&h.msg);
+                gone.extend(unfound);
+                kept
+            })
             .map(|msg| retelling.claim_now(msg))
-            .chain(own.into_iter().map(Cow::Owned))
             .collect();
+        told.extend(gone.into_iter().chain(own).map(Cow::Owned));
         let snap = outcome.into_after();
         let wrote = Wrote {
             record: &record,

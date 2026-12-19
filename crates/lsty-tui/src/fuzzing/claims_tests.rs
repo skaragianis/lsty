@@ -1372,6 +1372,7 @@ fn loops_said_are_read(files: &impl Fn(&[u8]) -> Files) {
         assert_eq!(got, want, "{}", String::from_utf8_lossy(after));
     }
     retold::undos_take_waits_off_loops(files);
+    retold::undos_find_links_by_id(files);
 }
 
 /// A prompt counts the lines it changed, left and moved, exactly (a line
