@@ -60,6 +60,8 @@ pub(super) struct Row {
     pub(super) blanked: bool,
     pub(super) moved: bool,
     pub(super) removed: bool,
+    /// Whether the operation is about this row.
+    primary: bool,
     /// The line `raw` parses to, once it is asked for; see [`Row::line`].
     parsed: OnceCell<Arc<Line>>,
     /// Where the row is written, as of the last fill and the inserts since
@@ -123,6 +125,7 @@ impl Row {
             blanked: false,
             moved: false,
             removed: false,
+            primary: false,
             parsed: OnceCell::new(),
             slot: Cell::new(Slot::UNKNOWN),
         }
@@ -148,9 +151,20 @@ impl Row {
             blanked: false,
             moved: false,
             removed: false,
+            primary: false,
             parsed: OnceCell::new(),
             slot: Cell::new(Slot::UNKNOWN),
         }
+    }
+
+    /// Whether the operation is about this row.
+    pub(super) const fn is_primary(&self) -> bool {
+        self.primary
+    }
+
+    /// Sets whether the operation is about this row.
+    pub(super) const fn set_primary(&mut self, on: bool) {
+        self.primary = on;
     }
 
     /// The task the line was when read: for a line made by a move, the
@@ -793,13 +807,13 @@ impl StagedFile {
         file
     }
 
-    /// Whether a line that was read has another number, apart from the
-    /// rows in `skip`.
-    pub(super) fn shifted(&self, skip: &HashSet<usize>) -> bool {
+    /// Whether a line that was read, and is not primary, has another
+    /// number.
+    pub(super) fn shifted(&self) -> bool {
         self.order.iter().enumerate().any(|(at, &i)| {
             let row = &self.all[i];
             row.task.is_some()
-                && !skip.contains(&i)
+                && !row.is_primary()
                 && Nr::from_index(at) != row.nr
         })
     }

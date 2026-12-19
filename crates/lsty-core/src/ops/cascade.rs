@@ -178,14 +178,13 @@ impl Tx {
     ) -> Vec<(LineRef, Msg)> {
         let after = self.snapshot_after(env);
         let today = env.clock.today_stamp();
-        let order = self.todo.order().to_vec();
         let said = OnceCell::<ByRow>::new();
         let mut stops = Vec::new();
         for task in after.in_source(Source::Todo) {
             if task.state() != State::Doing || !task.blocked() {
                 continue;
             }
-            let Some(&index) = order.get(task.nr().index()) else {
+            let Some(&index) = self.todo.order().get(task.nr().index()) else {
                 continue;
             };
             let Some((line, stopped)) = self.stopped(index, today) else {
@@ -203,7 +202,7 @@ impl Tx {
             if let Some(row) = self.todo.row_mut(index) {
                 row.set_line(stopped);
             }
-            if !self.primary.iter().any(|p| p.line == at) {
+            if !self.is_primary(at) {
                 self.side.push(at);
             }
             stops.push((at, said));

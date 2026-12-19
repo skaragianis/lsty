@@ -761,15 +761,15 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
 /// counted, so a pass cannot grow unseen.
 #[test]
 fn the_passes_over_a_file_are_counted_row_by_row() {
-    assert_eq!(scans("", adding(&["N"], false)), (true, 100), "add");
+    assert_eq!(scans("", adding(&["N"], false)), (true, 104), "add");
     let if_absent = scans("", adding(&["N"], true));
-    assert_eq!(if_absent, (true, 110), "add if absent");
+    assert_eq!(if_absent, (true, 114), "add if absent");
     // the first ask stops at the row it finds
     let found = scans("", adding(&["T0"], true));
-    assert_eq!(found, (true, 73), "add if absent, found at once");
+    assert_eq!(found, (true, 75), "add if absent, found at once");
     // one walk answers whether each new id is taken
     let ids = scans("", adding(&["N id:n", "M id:m"], false));
-    assert_eq!(ids, (true, 106), "add two with ids");
+    assert_eq!(ids, (true, 114), "add two with ids");
     // and names the line that holds it
     let taken = scans("", adding(&["N id:t3"], false));
     assert_eq!(taken, (false, 86), "add onto a taken id");
@@ -778,7 +778,7 @@ fn the_passes_over_a_file_are_counted_row_by_row() {
     });
     assert_eq!(twin, (false, 42), "archive a twin");
     let del = scans("", |env| del(env, &target("3"), ClaimOpts::default()));
-    assert_eq!(del, (true, 72), "del");
+    assert_eq!(del, (true, 76), "del");
 }
 
 /// The words a `dep` or `undep` of the first task on a few or many counts:

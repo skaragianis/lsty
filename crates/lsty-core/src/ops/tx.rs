@@ -92,7 +92,7 @@ pub(super) struct Tx {
     /// the one whose `dep:` tokens follow an id put in place of another.
     pub(super) dest: Option<Source>,
     /// The lines the operation is about; they are reported as tasks.
-    pub(super) primary: Vec<Primary>,
+    primary: Vec<Primary>,
     /// The lines of the operation's own changes, when it says so itself,
     /// as an undo does; otherwise those of its primary tasks.
     pub(super) own: Option<Vec<LineRef>>,
@@ -534,15 +534,70 @@ impl Tx {
     }
 
     /// Marks `line` as one the operation is about, as the task it is now.
+    /// A line can be marked more than once; its row keeps one flag.
     pub(super) fn push_primary(&mut self, line: LineRef) {
-        let rows = self.file(line.source).rows();
-        let was = rows.get(line.index).and_then(Row::was);
+        let was =
+            self.file_mut(line.source)
+                .row_named(line.index)
+                .and_then(|row| {
+                    row.set_primary(true);
+                    row.was()
+                });
         self.primary.push(Primary { line, was });
+    }
+
+    /// Whether the operation is about the line `at`.
+    pub(super) fn is_primary(&self, at: LineRef) -> bool {
+        let flagged = self.row_at(at).is_some_and(Row::is_primary);
+        #[cfg(test)]
+        assert_eq!(flagged, self.listed(at), "primary flag");
+        flagged
+    }
+
+    /// Whether `at` is in the list of primary lines, by a scan outside
+    /// the counters: what the row flags are checked against.
+    #[cfg(test)]
+    pub(super) fn listed(&self, at: LineRef) -> bool {
+        self.primary.iter().any(|p| p.line == at)
+    }
+
+    /// The lines the operation is about, each counted as scanned.
+    pub(super) fn primaries(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &Primary> + ExactSizeIterator {
+        self.primary.iter().inspect(|_| scanned(1))
+    }
+
+    /// Makes `now` the line the operation is about in place of `old`. A
+    /// move goes one way in an operation (todo to done, or done to todo),
+    /// so `old` is a line of the file moved from, which only `each_task`
+    /// marks, once: clearing its flag leaves no other mark of it (tests
+    /// check this).
+    pub(super) fn retarget(&mut self, old: LineRef, now: LineRef) {
+        if !self.is_primary(old) {
+            self.push_primary(now);
+            return;
+        }
+        #[cfg(test)]
+        assert_eq!(
+            self.primary.iter().filter(|p| p.line == old).count(),
+            1,
+            "a line retargeted is marked once"
+        );
+        if let Some(at) = self.primary.iter().rposition(|p| p.line == old) {
+            self.primary[at].line = now;
+        }
+        for (line, on) in [(old, false), (now, true)] {
+            if let Some(row) = self.file_mut(line.source).row_named(line.index)
+            {
+                row.set_primary(on);
+            }
+        }
     }
 
     /// The tasks the primary lines were when marked.
     pub(super) fn tasks_before(&self) -> Vec<TaskId> {
-        self.primary.iter().filter_map(|p| p.was).collect()
+        self.primaries().filter_map(|p| p.was).collect()
     }
 
     /// Runs `each` on every task the targets name, once per task and in
