@@ -76,6 +76,17 @@ pub(crate) enum Msg {
     Edited(HookResult),
 }
 
+/// What an input does to the message on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Take {
+    /// It takes the message down: a key, a paste, a button going down.
+    Press,
+    /// A button came up: it ends a press and takes nothing.
+    Release,
+    /// It leaves the message: a drag, the wheel, what is no input.
+    Leave,
+}
+
 impl Msg {
     /// Whether this is what the person did: a key, a gesture, a paste, or
     /// an edit by the editor.
@@ -86,15 +97,33 @@ impl Msg {
         )
     }
 
-    /// Whether this is a turn of the wheel.
-    pub(crate) const fn scrolls(&self) -> bool {
-        matches!(
-            self,
+    /// What this does to the message on screen.
+    pub(crate) const fn take(&self) -> Take {
+        match self {
+            Self::Key(_)
+            | Self::Paste(_)
+            | Self::Mouse(Mouse {
+                gesture: Gesture::Down(_),
+                ..
+            }) => Take::Press,
             Self::Mouse(Mouse {
-                gesture: Gesture::Wheel { .. },
+                gesture: Gesture::Up,
+                ..
+            }) => Take::Release,
+            Self::Mouse(Mouse {
+                gesture: Gesture::Drag(_) | Gesture::Wheel { .. },
                 ..
             })
-        )
+            | Self::Resize(..)
+            | Self::Focus(_)
+            | Self::Minute
+            | Self::Expire(_)
+            | Self::Refilter(_)
+            | Self::Reload
+            | Self::Notice(_)
+            | Self::Loaded(_)
+            | Self::Edited(_) => Take::Leave,
+        }
     }
 
     /// Whether this can change the list with no input from the person.

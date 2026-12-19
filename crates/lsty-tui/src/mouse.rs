@@ -68,13 +68,7 @@ impl Model {
     /// Does what a mouse event asks for. Only the left button acts.
     pub(crate) fn mouse(&mut self, event: Mouse) -> Vec<Cmd> {
         match self.keys_to() {
-            // A press on a line or a popup takes down the message.
-            Keys::Line | Keys::Picker | Keys::Theme => {
-                if event.gesture == Gesture::Down(Button::Left) {
-                    self.acting(|_| ());
-                }
-                return Vec::new();
-            }
+            Keys::Line | Keys::Picker | Keys::Theme => return Vec::new(),
             Keys::Output | Keys::Field | Keys::List => {}
         }
         if matches!(event.gesture, Gesture::Down(_)) {
@@ -92,7 +86,6 @@ impl Model {
 
     fn mouse_press(&mut self, event: Mouse) {
         if self.output.is_some() {
-            self.acting(|_| ());
             return;
         }
         let t = self.hit(event.at);
@@ -162,7 +155,7 @@ impl Model {
         if press.dragging || at != press.at {
             return Vec::new();
         }
-        self.acting(|m| m.click(&press))
+        self.click(&press)
     }
 
     fn click(&mut self, press: &Press) -> Vec<Cmd> {
@@ -255,7 +248,7 @@ impl Model {
         };
         let under = self.row_under(usize::from(event.at.y));
         if let Some(i) = under.filter(|&i| press.dragging || i != anchor) {
-            self.acting(|m| m.drag_to(&mut press, anchor, i));
+            self.drag_to(&mut press, anchor, i);
         }
         self.pointer.held = Some(press);
     }
