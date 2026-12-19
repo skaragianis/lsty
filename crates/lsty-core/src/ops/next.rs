@@ -18,7 +18,7 @@ use crate::{
         Clause, Count, Fixed, Hint, Msg, Name, Of, Ref, Result, Skip, Source,
         TaskWords,
     },
-    list::{Snapshot, SortField, State, Task, TaskId},
+    list::{Order, Snapshot, SortField, State, Task, TaskId},
     query::{Context, Query},
 };
 
@@ -68,6 +68,9 @@ pub struct Reading {
     pub snapshot: Snapshot,
     /// The chosen task, if there is one.
     pub task: Option<TaskId>,
+    /// The waiting task whose letter the chosen task ranks by, when it is
+    /// not the chosen task's own.
+    pub lender: Option<TaskId>,
     /// What was seen on the way.
     pub seen: Survey,
     /// What to tell the caller.
@@ -96,6 +99,8 @@ pub struct Started {
 #[derive(Debug)]
 struct Chosen {
     task: Option<TaskId>,
+    /// The waiting task the chosen one ranks by, when not itself.
+    lender: Option<TaskId>,
     /// The own claim does not match the filter.
     mismatch: bool,
     seen: Survey,
@@ -123,6 +128,7 @@ pub fn next_read(env: &Env<'_>, params: &NextParams) -> Result<Reading> {
     said.extend(snapshot.warnings_for(task));
     Ok(Reading {
         task: task.map(Task::task_id),
+        lender: chosen.lender,
         seen: chosen.seen,
         said,
         snapshot,
@@ -267,7 +273,8 @@ struct Scan<'a> {
     /// The oldest own claim, and whether the filter matches it.
     own: Option<(&'a Task, bool)>,
     seen: Survey,
-    ready: Vec<&'a Task>,
+    /// The first ready task by the sort, ties in file order.
+    best: Option<(Order<'a>, &'a Task)>,
 }
 
 fn choose(snap: &Snapshot, env: &Env<'_>, params: &NextParams) -> Chosen {
@@ -277,7 +284,7 @@ fn choose(snap: &Snapshot, env: &Env<'_>, params: &NextParams) -> Chosen {
         ctx: Context::from_clock(env.clock),
         own: None,
         seen: Survey::default(),
-        ready: Vec::new(),
+        best: None,
     };
     for task in snap.in_source(Source::Todo) {
         scan.visit(snap, task);
@@ -307,8 +314,16 @@ impl<'a> Scan<'a> {
             if task.blocked() {
                 self.seen.blocked += 1;
             } else if !task.later() {
-                self.ready.push(task);
+                self.offer(snap, task);
             }
+        }
+    }
+
+    /// Keeps `task`, which is ready, when it sorts before the best so far.
+    fn offer(&mut self, snap: &'a Snapshot, task: &'a Task) {
+        let order = snap.order(task, self.params.sort);
+        if self.best.as_ref().is_none_or(|(best, _)| order < *best) {
+            self.best = Some((order, task));
         }
     }
 
@@ -316,20 +331,35 @@ impl<'a> Scan<'a> {
         let Self {
             own,
             mut seen,
-            mut ready,
+            best,
             params,
+            ctx,
             ..
         } = self;
-        let (task, mismatch) = if let Some((own, matches)) = own {
+        if let Some((own, matches)) = own {
             seen.resumed = true;
-            (Some(own.task_id()), !matches)
-        } else {
-            snap.sort(&mut ready, params.sort);
-            (ready.first().map(|i| i.task_id()), false)
-        };
+            return Chosen {
+                task: Some(own.task_id()),
+                lender: None,
+                mismatch: !matches,
+                seen,
+            };
+        }
+        let best = best.map(|(_, task)| task);
+        let lent = best
+            .filter(|_| params.sort == SortField::Priority)
+            .and_then(|best| {
+                snap.lent(best, |t| {
+                    t.state() == State::Todo
+                        && !t.later()
+                        && params.filter.matches(snap, t, &ctx)
+                })
+            });
         Chosen {
-            task,
-            mismatch,
+            task: lent
+                .map_or_else(|| best.map(Task::task_id), |l| Some(l.task)),
+            lender: lent.map(|l| l.lender),
+            mismatch: false,
             seen,
         }
     }
