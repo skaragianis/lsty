@@ -41,9 +41,10 @@ impl Tx {
         source: Source,
         id: TaskId,
     ) -> Option<(TaskId, Vec<u8>)> {
-        let key = self.id_text(id)?;
-        let mine = self.snap.line(self.snap.task(id)?);
-        let sharing = self.snap.tasks_with_id(&key);
+        let task = self.snap.task(id)?;
+        let key = self.snap.id_text(task)?;
+        let mine = self.snap.line(task);
+        let sharing = self.snap.tasks_with_id(key);
         let lines = sharing.len();
         let found = sharing
             .filter(|task| task.source() == source)
@@ -57,7 +58,7 @@ impl Tx {
             self.crowded.push(id);
             self.crowded.extend(found);
         }
-        Some((found?, key))
+        Some((found?, key.to_vec()))
     }
 
     /// Makes `now` the line the operation is about in place of `old`.

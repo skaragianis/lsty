@@ -340,12 +340,12 @@ const ARCHIVE_ROWS: &[Case] = &[
     },
     Case {
         name: "named: only a twin is refused",
-        todo: "x 2026-09-28 B id:k\nB id:k\nx 2026-09-27 C\n",
+        todo: "x 2026-09-28 B id:old/key\nB id:old/key\nx 2026-09-27 C\n",
         op: Op::ArchiveNamed,
         refs: "1",
         err: Some((
             Code::Ambiguous,
-            "id:k is on 2 lines, also on 2",
+            "id:old/key is on 2 lines, also on 2",
             TWIN_HINT,
         )),
         ..BASE
