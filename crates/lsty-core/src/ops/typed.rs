@@ -15,12 +15,13 @@ use super::{
     result::Outcome,
     run::{Rules, run_with},
     staged::Path,
+    stamps::word_read,
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
     dates::{self, Date},
     errs::{Error, Fixed, Name, Of, Piece, Result, Words, lossy},
-    list::{Snapshot, Task, TaskId},
+    list::TaskId,
     todotxt::{Holds, Kind, Line, Rec, TokenView, is_gap},
 };
 
@@ -67,14 +68,15 @@ fn stage_typed(
     let task = tx.task(id).ok_or_else(gone)?;
     let old = tx.snapshot().line(task).clone();
     let name = tx.name(id);
-    if Line::parse(draft).holds() == Holds::Nothing {
-        return Err(empty_task(tx.snapshot(), task));
+    let parsed = Line::parse(draft);
+    if parsed.holds() == Holds::Nothing {
+        return Err(no_text(tx, id, &parsed));
     }
     let typed = trim_end(draft);
     let (text, warning) = soft_tags(typed, &old, env.clock.today());
     let new = tx.without_claim(env, id, Line::parse(text))?;
     if new.holds() < old.holds() {
-        return Err(empty_task(tx.snapshot(), task));
+        return Err(no_text(tx, id, &new));
     }
     if new.raw() == old.raw() {
         tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
@@ -87,8 +89,17 @@ fn stage_typed(
     Ok(())
 }
 
-fn empty_task(snap: &Snapshot, task: &Task) -> Error {
-    wrong_state(snap, task, task.state(), Fixed::EmptyTask.into(), Words::Dd)
+/// The refusal of a text with less than the task held: the stamp word its
+/// own word became, else an empty task.
+fn no_text(tx: &Tx, id: TaskId, cur: &Line) -> Error {
+    let (Some(task), Some(old)) = (tx.task(id), tx.line(id)) else {
+        return gone();
+    };
+    if word_read(old, cur) {
+        return tx.stamp_word_refusal(id);
+    }
+    let said = Fixed::EmptyTask.into();
+    wrong_state(tx.snapshot(), task, task.state(), said, Words::Dd)
 }
 
 /// `text` without the spaces and tabs at its end.

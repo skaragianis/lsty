@@ -25,6 +25,8 @@ const ID_MSG: &str = "1: an id is never changed";
 const REOPEN: &str = "use lsty reopen 1";
 const REOPEN_FIRST: &str = "use lsty reopen 1 first";
 const DONE_MSG: &str = "1 is done";
+const WORD: &str =
+    "the text would start with a stamp-like word; reword it first";
 const STAMP_MSG: &str = "1: a text edit can't change a stamp";
 
 /// Name, the file, the text set, the hint and the message of the refusal;
@@ -42,6 +44,29 @@ const STAMPS: &[StampRow] = &[
         "done mark added",
         "Buy\n",
         "x 2026-09-29 Buy",
+        "use lsty do 1",
+        STAMP_MSG,
+    ),
+    ("own word kept", "x\n", "x foo", WORD, STAMP_MSG),
+    ("own word cut free", "foo x bar\n", "x bar", WORD, STAMP_MSG),
+    (
+        "own word under a priority",
+        "(A) x foo\n",
+        "x foo",
+        WORD,
+        STAMP_MSG,
+    ),
+    (
+        "done mark typed before a date the text held",
+        "buy 2026-01-01\n",
+        "x 2026-01-01 buy",
+        "use lsty do 1",
+        STAMP_MSG,
+    ),
+    (
+        "done mark typed before an equal word",
+        "fix x y\n",
+        "x fix x y",
         "use lsty do 1",
         STAMP_MSG,
     ),
