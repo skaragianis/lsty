@@ -113,12 +113,15 @@ fn entering_and_leaving_write_mirrored_codes() {
         assert!(text(ENTER).contains(&format!("?{code}")), "{code}");
         assert!(text(LEAVE).contains(&format!("?{code}")), "{code}");
     }
-    assert!(!text(ENTER).contains("?1002"), "no mouse unless asked");
+    // Some terminals show what the alternate screen held, and the first
+    // frame never writes a blank cell.
+    let cleared = "\x1b[?1049h\x1b[0m\x1b[2J";
+    assert!(text(ENTER).starts_with(cleared), "cleared once switched");
     assert!(text(MOUSE_ON).contains("?1002h"));
     assert!(!text(MOUSE_ON).contains("1003"), "no all-motion reporting");
     assert!(text(LEAVE).contains("?1002l") && text(LEAVE).contains("?1006l"));
     assert!(text(MOUSE_OFF).contains("?1002l"));
-    assert!(text(ENTER).contains("?25l") && text(LEAVE).contains("?25h"));
+    assert!(text(ENTER).ends_with("?25l") && text(LEAVE).contains("?25h"));
 }
 
 #[test]
