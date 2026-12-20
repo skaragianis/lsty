@@ -13,11 +13,11 @@ use lsty_core::{
 #[cfg(test)]
 use super::said::ClauseKind;
 use super::{
-    At, Files, Message, Rows, Spot,
+    At, Files, Message, Rows, Spot, archived,
     claims::{lines, rows_moved, touched},
     clip::Moved,
     line_at,
-    lines::unshown,
+    lines::{unshown, with_id},
     said::{Name, Said},
 };
 use crate::{
@@ -65,6 +65,9 @@ pub(super) struct Press<'a> {
     /// The todo lines the press's step moved to the done file or back, with
     /// their done lines: none for a press that made no step.
     pub(super) pairs: &'a [Pair],
+    /// The lines after the key that its step wrote over with the bytes they
+    /// held, as finishing an interrupted move can.
+    pub(super) onto: &'a [Spot],
 }
 
 /// Each kind of clause a check read and the class of the key that said it.
@@ -152,6 +155,32 @@ impl<'a> Press<'a> {
         to.map(|to| (file, to))
     }
 
+    /// The text of the line `at` before the key as the key left it: empty
+    /// when it took the line out. One that wrote nothing left each as it was
+    /// (see [`Self::back`]).
+    pub(super) fn left(&self, at: Spot) -> &'a [u8] {
+        let wrote = self.files[0] != self.files[1];
+        let to = if wrote { self.forth(at) } else { Some(at) };
+        to.and_then(|to| line_at(self.files[1], to))
+            .unwrap_or_default()
+    }
+
+    /// The line before the key of the task a note of a claim names `n`, when
+    /// the key took the task out: a task that left is named by the place it
+    /// had. None for a row, for a task the step sent to the other file, or for
+    /// a line it moved a task to from there, which is named by that line.
+    pub(super) fn took(&self, n: &Name) -> Option<Spot> {
+        let id = |files, id| with_id(files, id, self.name);
+        let at = if let Name::Id(i) = n {
+            let gone = id(self.files[1], i).is_none();
+            gone.then(|| id(self.files[0], i)).flatten()
+        } else {
+            n.line().filter(|&at| self.sent(at).next().is_none())
+        };
+        let sent = |at| archived::sent(self, self.files[0], at);
+        at.filter(|&at| self.left(at).is_empty() && !sent(at))
+    }
+
     /// The line before the key that is `at` after it, followed as its file
     /// moved: none when the key made it. One that wrote nothing leaves each
     /// line its place, of a list that has not read the files too, which
@@ -172,6 +201,46 @@ impl<'a> Press<'a> {
         at: Spot,
     ) -> bool {
         touched(self.moved, before, after, self.back(at))
+    }
+
+    /// Whether the key wrote the line `at` of the files after it, with the
+    /// bytes it held too ([`Self::onto`]).
+    pub(super) fn wrote_on(&self, at: Spot) -> bool {
+        self.rewrote((self.files[0], self.files[1]), at)
+            || self.onto.contains(&at)
+    }
+
+    /// The lines of the other file the line `at` after the key may have come
+    /// from, as the step paired them: none for a line the key did not write
+    /// on, or moved from no other file. Two pairs give one line's bytes only
+    /// when the lines are the same bytes: no file tells them apart.
+    pub(super) fn sent(&self, at: Spot) -> impl Iterator<Item = &'a [u8]> {
+        let line = line_at(self.files[1], at).filter(|_| self.wrote_on(at));
+        self.pairs.iter().filter_map(move |p| {
+            let halves = [&p.todo[..], &p.done[..]];
+            (Some(halves[at.0]) == line).then_some(halves[1 - at.0])
+        })
+    }
+
+    /// The lines of `file` after the key that its step moved there, with
+    /// their text.
+    pub(super) fn landed(
+        &self,
+        file: usize,
+    ) -> impl Iterator<Item = (Spot, &'a [u8])> {
+        let lines = lines(&self.files[1][file]).into_iter().enumerate();
+        let lines = lines.map(move |(at, l)| ((file, at), l));
+        lines.filter(|(at, _)| self.sent(*at).next().is_some())
+    }
+
+    /// Those of [`Self::landed`] that went over a copy an interrupted move
+    /// left, each with the line of that copy before the key.
+    pub(super) fn joined(
+        &self,
+        file: usize,
+    ) -> impl Iterator<Item = (Spot, Spot)> {
+        let lines = self.landed(file);
+        lines.filter_map(|(at, _)| Some((at, self.back(at)?)))
     }
 
     /// Whether the key did to the row `n` what a clause of `body` says of
@@ -249,8 +318,9 @@ pub(super) fn line_named(
 /// write.
 pub(super) type Shift = [Vec<Option<usize>>; 2];
 
-/// Where each line of the files `read` is in `wrote` ([`rows_moved`]), and
-/// the lines the step of the press moved between them: the last step of
+/// Where each line of the files `read` is in `wrote` ([`rows_moved`]), the
+/// lines the step of the press moved between them, and the lines it wrote
+/// over with the bytes they held ([`Press::onto`]): the last step of
 /// the stack `top` names ([`super::claims::Steps::at`]), each of its
 /// records only if it is the write from `read` to `wrote`. The stack keeps
 /// a step facing the way it went.
@@ -258,7 +328,7 @@ pub(super) fn moved(
     hist: &History,
     top: Option<usize>,
     (read, wrote): (&Files, &Files),
-) -> (Shift, Vec<Pair>) {
+) -> (Shift, Vec<Pair>, Vec<Spot>) {
     let is = |a: &[Arc<[u8]>], b: &[u8]| a.iter().map(|l| &**l).eq(lines(b));
     let top = top.and_then(|n| [&hist.undo, &hist.redo][n].last());
     let recs = [Source::Todo, Source::Done].map(|source| {
@@ -271,5 +341,11 @@ pub(super) fn moved(
     });
     let pairs = top.filter(|_| recs[0].is_some());
     let pairs = pairs.map_or_else(Vec::new, |s| s.pairs().to_vec());
-    (rows_moved(recs, (read, wrote)), pairs)
+    let onto = [0, 1].into_iter().flat_map(|file| {
+        let all = recs[file].into_iter().flat_map(|rec| &rec.changes);
+        let over = all.filter(|c| c.over);
+        over.filter_map(move |c| Some((file, c.nr_after?.index())))
+    });
+    let onto = onto.collect();
+    (rows_moved(recs, (read, wrote)), pairs, onto)
 }

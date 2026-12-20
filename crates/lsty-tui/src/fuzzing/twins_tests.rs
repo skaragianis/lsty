@@ -280,6 +280,7 @@ fn passes(
             files: [before, files],
             moved: [&[]; 2],
             pairs: &[],
+            onto: &[],
         };
         held(&press, &rows, Shows::new(&config));
         if dep {

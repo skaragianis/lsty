@@ -24,20 +24,10 @@ pub(super) fn sent(press: &Press<'_>, before: &Files, at: Spot) -> bool {
     line.is_some_and(|l| press.pairs.iter().any(|p| p.todo == l))
 }
 
-/// The claims of the todo lines the press's step paired with the done line
-/// `to` after it, read off the bytes the step kept; none when `to` is no
-/// line the press sent. Two pairs give one done line's bytes only when
-/// the done lines are the same bytes: no file tells them apart.
-pub(super) fn sent_from(
-    press: &Press<'_>,
-    after: &Files,
-    to: Spot,
-) -> Option<Vec<Held>> {
-    let (1, _) = to else { return None };
-    let text = line_at(after, to)?;
-    let from: Vec<Held> = (press.pairs.iter())
-        .filter(|p| p.done == text)
-        .map(|p| Held::of(&p.todo))
-        .collect();
+/// The claims of the lines of the other file the press's step paired with
+/// the line `to` after it ([`Press::sent`]); none when `to` is no line the
+/// press sent.
+pub(super) fn sent_from(press: &Press<'_>, to: Spot) -> Option<Vec<Held>> {
+    let from: Vec<Held> = press.sent(to).map(Held::of).collect();
     (!from.is_empty()).then_some(from)
 }

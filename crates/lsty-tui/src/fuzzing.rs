@@ -511,7 +511,7 @@ impl Side {
         let seen: Vec<_> = rows.iter().flat_map(|&a| self.follow(a)).collect();
         let h = &self.model.hist;
         let top = self.steps.at(way_of(aim), [h.undo.len(), h.redo.len()]);
-        let (shift, pairs) = pressed::moved(h, top, (&before.0, &wrote));
+        let (shift, pairs, onto) = pressed::moved(h, top, (&before.0, &wrote));
         let mut press = Press {
             said: Message::shown(&self.model.message),
             was: &was,
@@ -529,6 +529,7 @@ impl Side {
             files: unread.as_ref().map_or([&before.0, &wrote], |l| [l, l]),
             moved: shift.each_ref().map(Vec::as_slice),
             pairs: &pairs,
+            onto: &onto,
         };
         let now = shown(&self.model);
         finished::name_finished(&mut press, &now);
@@ -588,7 +589,7 @@ impl Side {
         self.steps
             .held(press, (stacks, files), || heads(press, now));
         clip::unrestored_held(&self.clip, press, files);
-        archived_as(now, press, &seen);
+        archived_as(now, press);
         let [before, wrote] = files;
         let moves = press.moves();
         let kept = || kept_lines(before, wrote, &seen, &written, !moves);
@@ -654,12 +655,23 @@ impl Side {
     }
 
     /// No row of its list shows a line a message names by its line
-    /// (`named_lines`). A row of the list before the key stands where
-    /// another writer moved it (`follow`).
+    /// (`named_lines`); for a note of a claim of a task the key took out, the
+    /// list before it ([`Press::took`]). A row of the list before the key
+    /// stands where another writer moved it (`follow`).
     fn lines_shown(&self, press: &Press<'_>, now: &Rows, said: &Message) {
         let undo = press.aim == Some(Action::Undo);
         let name = press.name;
-        let named = named_lines(said, undo);
+        let named: Vec<_> = (said.clauses.iter())
+            .flat_map(|c| {
+                let left = matches!(c.kind, Kind::Claim { .. })
+                    && c.name
+                        .as_ref()
+                        .is_some_and(|n| press.took(n).is_some());
+                let side = move |at| if left { At::Before } else { at };
+                let lines = named_lines(c, undo).into_iter();
+                lines.map(move |(n, at)| (n, side(at)))
+            })
+            .collect();
         // each list's shown lines, built once, when a name reads it
         let was = || -> HashSet<_> {
             press.was.values().flat_map(|&r| self.follow(r)).collect()
@@ -1002,7 +1014,7 @@ impl Side {
                 Claim::of(press, (now, files), body, (task, *how, holder));
             claim.yours =
                 notes.next_if(|c| matches!(c.kind, Kind::Yours)).is_some();
-            claim.gone = claim.gone || self.left_blank(press, files.1, &claim);
+            claim.gone = claim.gone || self.left_blank(press, &claim);
             let held = Self::claim_held(press, files, &claim);
             assert!(held, "{kind:?} not held: {name}");
             let acted = self.claim_acted(press, files, &claim);
@@ -1034,21 +1046,10 @@ impl Side {
     /// after it, for a key that is no undo, or for one whose body
     /// says that task deleted or archived: a task that left is named by that
     /// row, whatever the message says of the others.
-    fn left_blank(
-        &self,
-        press: &Press<'_>,
-        after: &Files,
-        claim: &Claim<'_>,
-    ) -> bool {
+    fn left_blank(&self, press: &Press<'_>, claim: &Claim<'_>) -> bool {
         let was = claim.row.and_then(|n| press.was.get(&n));
         let to = was.map_or_else(Vec::new, |&at| self.follow(at));
-        // A line the write took out of the file left it too: a redo onto a
-        // file whose blank line another writer filled takes the line away.
-        let blank = |&(file, at): &(usize, usize)| {
-            let line = after[file].split(|b| *b == b'\n').nth(at);
-            let out = file == 0 && press.moved[0].get(at) == Some(&None);
-            out || line.is_some_and(<[u8]>::is_empty)
-        };
+        let blank = |&at: &Spot| press.left(at).is_empty();
         let named = press.aim != Some(Action::Undo) || claim.left;
         let sent = |&at: &Spot| archived::sent(press, press.files[0], at);
         named && !to.is_empty() && to.iter().all(blank) && !to.iter().any(sent)
@@ -1378,16 +1379,13 @@ impl At {
 
 /// The task `archived to done.txt as N` names (its row, `done:N`, or the
 /// `id:` that finds it alone when no row shows it) is on a line of the done
-/// file the key wrote on: one not as it was in `files` (before, after), or a
-/// line `seen` (a finished move may write the same bytes over its copy).
-fn archived_as(now: &Rows, press: &Press<'_>, seen: &[(usize, usize)]) {
-    let files = (press.files[0], press.files[1]);
-    let wrote_on = |at| press.rewrote(files, at) || seen.contains(&at);
+/// file the key wrote on ([`Press::wrote_on`]).
+fn archived_as(now: &Rows, press: &Press<'_>) {
     let said = press.name;
     for name in press.said.named(Of::ArchivedTo) {
         let at = press.spot(name, At::After, now).1;
         assert!(
-            at.0 == 1 && wrote_on(at),
+            at.0 == 1 && press.wrote_on(at),
             "{at:?} is not the line the key archived to: {said}"
         );
     }

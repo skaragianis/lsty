@@ -34,6 +34,7 @@ fn press<'a>(
         files: [files; 2],
         moved: [&[]; 2],
         pairs: &[],
+        onto: &[],
     }
 }
 
