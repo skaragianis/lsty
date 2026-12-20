@@ -7,6 +7,7 @@ use lsty_core::{
     },
     errs::lossy_path,
     list::SortField,
+    ops::LIST_CHANGED,
     todotxt::Priority,
 };
 
@@ -20,9 +21,10 @@ use crate::{
     setform::{Form, OPTIONS, Op, parse},
     setshow::{duration_text, value_text},
     test_util::{
-        SAMPLE, above, alone, click, deps, keys, model_of, press, screen,
-        started, todo_of, workdir, workdir_model,
+        SAMPLE, above, alone, click, deps, keys, model_of, press, reload,
+        screen, started, todo_of, workdir, workdir_model,
     },
+    visual_tests::LIST,
     words::split_words,
 };
 
@@ -745,4 +747,52 @@ fn a_unique_prefix_of_an_inline_command_keeps_its_arguments() {
     line(&mut model, "prepe 1 front");
     let data = todo_of(dir.path());
     assert!(data.starts_with("(A) front "), "{data}");
+}
+
+/// The range of an open command line is the very lines it was typed over:
+/// the live selection or the one `'<,'>` names, any of its lines.
+#[test]
+fn a_range_after_an_outside_edit_says_the_list_changed() {
+    let rows = [
+        ("jvj:", "", "A\nC\nD\nE\n"),
+        ("jvjj:", "", "A\nB\nC more\nD\nE\n"),
+        ("jvjj:", "", "A\nB\nC\nD more\nE\n"),
+        // An older range does not stand for a live selection.
+        ("vj<Esc>jjvj:", "", "A\nB\nC\nD\nE more\n"),
+        ("jvjj<Esc>:", "'<,'>", "A\nB more\nC\nD\nE\n"),
+        ("jvjj<Esc>:", "'<,'>", "A\nB\nC more\nD\nE\n"),
+        ("jvjj<Esc>:", "'<,'>", "A\nB\nC\nD more\nE\n"),
+        // A line put between the last selection's tasks before `:`, or
+        // one of them taken.
+        ("jvj<Esc>", ":'<,'>", "A\nB\nX\nC\nD\nE\n"),
+        ("jvjj<Esc>", ":'<,'>", "A\nB\nD\nE\n"),
+        // The selection ended by a file without its line.
+        ("V:", "", "B\nC\nD\nE\n"),
+        ("V<Esc>:", "'<,'>", "B\nC\nD\nE\n"),
+    ];
+    for (open, range, text) in rows {
+        let dir = workdir(LIST);
+        let mut model = model_of(dir.path());
+        keys(&mut model, open);
+        fs::write(dir.path().join("todo.txt"), text)
+            .unwrap_or_else(|e| panic!("{e}"));
+        reload(&mut model);
+        press(&mut model, &format!("{range}append z"));
+        let kept = range == ":'<,'>";
+        let hint = model.answers()(lsty_core::keys::Action::Execute);
+        let lit = hint == crate::press::Answer::Applies;
+        assert_eq!(lit, !kept, "{open} {text:?}: {hint:?}");
+        keys(&mut model, "<CR>");
+        assert_eq!(todo_of(dir.path()), text, "{open} {text:?}");
+        assert_eq!(model.message.text(), Some(LIST_CHANGED), "{text:?}");
+        assert_eq!(model.message.tone, Tone::Alert, "{text:?}");
+        assert_eq!(model.line.is_some(), kept, "{text:?}: the line kept");
+        assert_eq!(model.visual, None);
+    }
+    // Without an outside edit, a selection made upwards is recalled with
+    // its ends in order.
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jjvk<Esc>:'<lt>,'>append z<CR>");
+    assert_eq!(todo_of(dir.path()), "A\nB z\nC z\nD\nE\n");
 }
