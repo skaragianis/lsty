@@ -197,15 +197,19 @@ impl Model {
         }
     }
 
-    /// Takes the keys of a binding that waits in the field or the line, to
-    /// be typed as the keys they are when a paste or a click in the text
-    /// ends the binding.
-    pub(crate) fn waiting(&mut self) -> Vec<Stroke> {
+    /// Takes the keys of a binding that waits in the field, the line or a
+    /// filter, to be typed as the keys they are when a paste or a click in
+    /// the text ends the binding.
+    pub(crate) fn waiting(&mut self) -> Fed {
         let typing = [Mode::Insert, Mode::Completion, Mode::Command];
-        (self.matchers.iter_mut())
+        let text = (self.matchers.iter_mut())
             .filter(|(mode, _)| typing.contains(mode))
             .flat_map(|(_, matcher)| matcher.flush())
-            .collect()
+            .collect();
+        Fed {
+            outcome: Pressed::NoMatch,
+            text,
+        }
     }
 
     /// Opens the popup for the word at the cursor, or closes it. Inside

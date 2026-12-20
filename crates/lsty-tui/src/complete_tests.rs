@@ -385,12 +385,12 @@ const SAVED: [Saved; 8] = [
         "Call client +w y",
     ),
     (
-        "[completion]\nnext = [\"<Space>x\"]\n",
+        "[completion]\nnext = [\"jx\"]\n",
         " +w",
-        "<Space>",
+        "j",
         Some(|| gesture(Gesture::Down(Button::Left))),
         "x<CR>",
-        "xCall client +w",
+        "xCall client +wj",
     ),
     (
         "[completion]\nnext = [\"<Space>x\"]\n",
