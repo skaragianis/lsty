@@ -60,7 +60,8 @@ fn reopen_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
 
 /// The fixed words a refusal of `kind` hints with: on a stamp-like word of
 /// a stamp a text edit would make (`Tx::stamp_word_refusal`: `Tx::life_hint`
-/// says of a typed text only a done mark changed, which a field keeps out),
+/// says of a typed text only a done mark changed: the fuzz types none in
+/// front of a text, and a done mark that is the task's own word is this one),
 /// on one id of an id already had (`idrules.rs` `second_id`: `ops::id` and
 /// `--if-absent`, which say the others, run on no key).
 fn words(kind: &Kind) -> Option<Words> {

@@ -23,6 +23,12 @@ pub(super) const STAMPED: &[Case] = &[
         &[("1", Op::Append(":book"), EMPTY_1)],
     ),
     (
+        "append to a line of the done mark alone",
+        "x\n",
+        "",
+        &[("1", Op::Append("foo"), STAMP_1)],
+    ),
+    (
         "append to a line of a date alone",
         "2026-12-01\n",
         "",

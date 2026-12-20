@@ -14,7 +14,7 @@ use crate::{
         Result, Source, Verb, Words, lossy,
     },
     list::{State, Task, TaskId},
-    todotxt::{Line, Priority},
+    todotxt::{Line, Priority, is_gap},
 };
 
 impl Tx {
@@ -83,6 +83,39 @@ impl Tx {
     }
 }
 
+/// The first word of the head of `line`, empty without a head.
+fn first_word(line: &Line) -> &[u8] {
+    line.head()
+        .split(|b| is_gap(*b))
+        .find(|w| !w.is_empty())
+        .unwrap_or_default()
+}
+
+/// Whether the stamp `cur` starts with is new and was a word of the text of
+/// `old`: it is not the first word of `old`'s head, and `old` reads it at
+/// least as often as all of `cur`, so a word typed in front of an equal one
+/// is not.
+pub(super) fn word_read(old: &Line, cur: &Line) -> bool {
+    let count = |text: &[u8], word: &[u8]| {
+        text.split(|b| is_gap(*b)).filter(|w| *w == word).count()
+    };
+    let word = first_word(cur);
+    !word.is_empty()
+        && word != first_word(old)
+        && count(old.description(), word) >= count(cur.raw(), word)
+}
+
+/// The hint for a change of a date.
+fn date_hint(old: &Line, cur: &Line) -> Option<Hint> {
+    if old.completed() != cur.completed() {
+        Some(Hint::Words(Words::CompletionStamped))
+    } else if old.created() != cur.created() {
+        Some(Hint::Words(Words::CreationStamped))
+    } else {
+        None
+    }
+}
+
 impl Tx {
     /// The hint for a change of the done mark or, unless the dates are
     /// `typed` text, of a date, if there is one.
@@ -92,17 +125,15 @@ impl Tx {
         let run =
             |verb| self.call_step(verb, (task, self.typed(id)), After::None);
         if !old.is_done() && cur.is_done() {
-            Some(run(Verb::Do))
+            Some(if word_read(old, cur) {
+                Hint::Words(Words::StampWord)
+            } else {
+                run(Verb::Do)
+            })
         } else if old.is_done() && !cur.is_done() {
             Some(run(Verb::Reopen))
-        } else if typed {
-            None
-        } else if old.completed() != cur.completed() {
-            Some(Hint::Words(Words::CompletionStamped))
-        } else if old.created() != cur.created() {
-            Some(Hint::Words(Words::CreationStamped))
         } else {
-            None
+            date_hint(old, cur).filter(|_| !typed)
         }
     }
 
