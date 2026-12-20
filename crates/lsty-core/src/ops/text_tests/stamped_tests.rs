@@ -186,4 +186,47 @@ pub(super) const STAMPED: &[Case] = &[
         "",
         &[("1", Op::Replace("2026-01-02"), NEEDS_TEXT)],
     ),
+    (
+        "untag leaves the marks on the word before",
+        "Call first @a; then\nAsk (Bo) @a.\nAsk  @a, then\nAsk +b@a. Now\n\
+         Ask @a, @a; then\n",
+        "",
+        &[(
+            "1,2,3,4,5",
+            Op::Untag(&["@a"]),
+            Want::Done(
+                "Call first; then\nAsk (Bo).\nAsk, then\nAsk +b. Now\n\
+                 Ask, then\n",
+                &[
+                    "1 untagged @a",
+                    "2 untagged @a",
+                    "3 untagged @a",
+                    "4 untagged @a",
+                    "5 untagged @a",
+                ],
+            ),
+        )],
+    ),
+    (
+        "untag takes marks that no word or a wrong one would get",
+        "(A) @a; Call\na, @a, b. @a. c; @a; d! @a! e? @a? f\nAsk due:2026-10-01 @a; now\n\
+         Ask foo @a:/ now\n(A @a) rest\nAsk @a,+b now\n",
+        "",
+        &[(
+            "1,2,3,4,5,6",
+            Op::Untag(&["@a"]),
+            Want::Done(
+                "(A) Call\na, b. c; d! e? f\nAsk due:2026-10-01 now\n\
+                 Ask foo now\n(A rest\nAsk +b now\n",
+                &[
+                    "1 untagged @a",
+                    "2 untagged @a",
+                    "3 untagged @a",
+                    "4 untagged @a",
+                    "5 untagged @a",
+                    "6 untagged @a",
+                ],
+            ),
+        )],
+    ),
 ];

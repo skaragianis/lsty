@@ -4,7 +4,6 @@ use super::{
     Parts, is_gap,
     name::trim_name,
     parse, share,
-    tags::FEW,
     tokens::{Token, Tokens},
 };
 pub use crate::priority::Priority;
@@ -217,6 +216,37 @@ impl<'a> TokenView<'a> {
             }
             Kind::Word | Kind::Tag => self.text,
         }
+    }
+}
+
+/// Whether the marks that end `name` may end `word` instead: not when it
+/// ends in one, when a `:` in either could make it another tag or URL, or
+/// when a `)` could make it a priority.
+fn takes_marks(word: &[u8], name: &[u8]) -> bool {
+    let colon = |w: &[u8]| w.contains(&b':');
+    let ends =
+        matches!(word, [b'(', _] | [.., b'.' | b',' | b';' | b'!' | b'?']);
+    !ends && !colon(word) && !colon(name)
+}
+
+/// Takes the gap a removed name leaves, from `raw` or from the line after
+/// it (the count of bytes it takes there): the one before it, but a tab
+/// stays and takes the space after instead, and the first word has none.
+fn shed_gap(raw: &mut Vec<u8>, first: usize, more: bool) -> usize {
+    let before = raw.get(first..).and_then(|r| r.last()).copied();
+    if before == Some(b'\t') && more {
+        return 1;
+    }
+    if before.is_some_and(is_gap) {
+        raw.pop();
+    }
+    0
+}
+
+/// Takes the gap that stands at `first` once the first word is gone.
+fn shed_first_gap(raw: &mut Vec<u8>, first: usize) {
+    if raw.get(first).copied().is_some_and(is_gap) {
+        raw.remove(first);
     }
 }
 
@@ -526,75 +556,54 @@ impl Line {
     }
 
     /// The line without every token `matches` accepts, whatever stamps
-    /// that makes it read as.
+    /// that makes it read as: the bytes that taking them one by one from
+    /// the last ([`Line::without`]) leaves, but the marks that end a
+    /// project or context stay, in place of the gap, on the word before it
+    /// when nothing touches them and [`takes_marks`] allows.
     pub(crate) fn cut(
         &self,
         matches: impl Fn(&TokenView<'_>) -> bool,
     ) -> Self {
-        let found: Vec<usize> = (self.tokens())
-            .enumerate()
-            .filter(|(_, t)| matches(t))
-            .map(|(i, _)| i)
-            .collect();
-        #[cfg(test)]
-        if !found.is_empty() {
-            super::build::CUT.with(|n| n.set(n.get() + 1));
-        }
-        if found.len() <= FEW {
-            let one_by_one = |line: Self, i| line.without(i).unwrap_or(line);
-            return found.into_iter().rev().fold(self.clone(), one_by_one);
-        }
-        self.cut_many(&found)
-    }
-
-    /// The line without the tokens `found`, many of them, in one pass.
-    fn cut_many(&self, found: &[usize]) -> Self {
-        // The bytes `without` takes from the last token on to the first,
-        // as ranges of the raw line: each looks at the byte that follows
-        // its token in the line the later cuts left, which is the byte
-        // after the range that starts there.
-        let mut gone: Vec<(usize, usize)> = Vec::new();
-        for &i in found.iter().rev() {
-            if let Some(tok) = self.tokens.get(i) {
-                let top = gone.last().copied().filter(|&(s, _)| s == tok.end);
-                let end = top.map_or(tok.end, |(_, e)| e);
-                top.is_some().then(|| gone.pop());
-                gone.push(self.taken(i, tok.start, end));
+        let slice = |from, to| self.raw.get(from..to).unwrap_or_default();
+        let first = self.tokens.get(0).map_or(0, |t| t.start);
+        let (mut raw, mut from) = (Vec::new(), 0);
+        // The last word kept, until marks are offered to it: asked once,
+        // it costs one reading however many names follow it.
+        let mut word = None;
+        for tok in self.tokens() {
+            if !matches(&tok) {
+                word = Some(tok.text);
+                continue;
+            }
+            if from == 0 {
+                #[cfg(test)]
+                super::build::CUT.with(|n| n.set(n.get() + 1));
+                raw.reserve_exact(self.raw.len());
+            }
+            raw.extend_from_slice(slice(from, tok.start));
+            let name = tok.start + tok.name_text().len();
+            from = tok.start + tok.text.len();
+            let next = self.raw.get(from).copied();
+            if !next.is_none_or(is_gap) {
+                continue;
+            }
+            if name < from
+                && word.take().is_some_and(|w| takes_marks(w, tok.text))
+            {
+                from = name;
+                let gap = raw.iter().rev().take_while(|b| is_gap(**b));
+                raw.truncate(raw.len() - gap.count());
+            } else {
+                from += shed_gap(&mut raw, first, next.is_some());
             }
         }
-        let mut raw = Vec::with_capacity(self.raw.len());
-        let mut from = 0;
-        for &(start, end) in gone.iter().rev() {
-            raw.extend_from_slice(
-                self.raw.get(from..start).unwrap_or_default(),
-            );
-            from = end;
+        if from == 0 {
+            return self.clone();
         }
-        raw.extend_from_slice(self.raw.get(from..).unwrap_or_default());
+        raw.extend_from_slice(slice(from, self.raw.len()));
+        // The first word, when cut, takes the gap after it.
+        shed_first_gap(&mut raw, first);
         self.rebuilt(raw)
-    }
-
-    /// The bytes `without` takes for token `i`, which spans `start..end`
-    /// once the cuts after it are joined to it.
-    fn taken(
-        &self,
-        i: usize,
-        mut start: usize,
-        mut end: usize,
-    ) -> (usize, usize) {
-        let next = self.raw.get(end).copied();
-        let after = next.is_some_and(is_gap);
-        let tab = start.checked_sub(1).and_then(|at| self.raw.get(at))
-            == Some(&b'\t');
-        let first = i == 0 || tab && after;
-        if first {
-            end += usize::from(after);
-        } else {
-            let touches = next.is_some_and(|b| !is_gap(b));
-            let before = self.raw.get(start - 1).copied().is_some_and(is_gap);
-            start -= usize::from(!touches && before);
-        }
-        (start, end)
     }
 
     /// Drops the `i`-th token and one adjoining space (the one before it,
