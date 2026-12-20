@@ -337,14 +337,6 @@ impl Tx {
             name.row = StagedRow::None;
             let staged = std::mem::take(&mut name.staged);
             let row = self.row_at(at);
-            // A name read at a row a move reused is of the task it was, no
-            // longer the id the row has: it keeps its read line alone.
-            if row.is_some_and(Row::replaced)
-                && matches!(name.place, Some(Place::Read(_)))
-            {
-                name.id = None;
-                continue;
-            }
             let at = source.pick(&todo, &done).get(index);
             let at = at.and_then(Nr::from_index);
             let at = at.filter(|_| row.is_some_and(|r| !r.is_gone()));

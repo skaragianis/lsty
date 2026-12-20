@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use lsty_cli::inline_command;
 use lsty_core::{
     config::{Config, Hidden},
-    errs::{Notice, Source},
+    errs::{Notice, Pass, Source},
     keys::{Action, Matcher, Mode, Outcome, Stroke, parse_keys},
     todotxt::{Line, TokenView},
 };
@@ -909,7 +909,8 @@ impl Side {
                 lists.iter().filter_map(|r| r.get(&n).copied()).collect();
             assert!(!rows.is_empty(), "no row {n}: {}", press.name);
             let was = at == At::Before;
-            let changed = |&r| self.wrote_on(press, (before, after), (r, was));
+            let changed =
+                |&r| self.wrote_on(press, (before, after), (r, was, &c.kind));
             let moved = rows.iter().any(changed);
             let did = press.did(body, (n, said), (&rows, moved));
             assert!(
@@ -948,13 +949,24 @@ impl Side {
 
     /// Whether the key changed the line of `row`, a row of the list before
     /// it (`was`, see `wrote_row`) or of the list now ([`Press::rewrote`]).
+    /// A copy `is already done` of a done task is passed over as it was when
+    /// the key reached it: that clause (`kind`) does not call it changed.
     fn wrote_on(
         &self,
         press: &Press<'_>,
         files: (&Files, &Files),
-        (row, was): (Spot, bool),
+        (row, was, kind): (Spot, bool, &Kind),
     ) -> bool {
-        if was {
+        let passed = matches!(
+            kind,
+            Kind::Echo(Echo::Passed {
+                why: Pass::AlreadyDone | Pass::AlreadyWontdo,
+                ..
+            })
+        );
+        if passed && press.onto_copy(row, was) {
+            false
+        } else if was {
             self.wrote_row(press, files, row)
         } else {
             press.rewrote(files, row)
