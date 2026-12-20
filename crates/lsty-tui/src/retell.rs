@@ -166,12 +166,12 @@ impl<'a> Retelling<'a> {
     /// one read, tracked to its line in the list left as [`Self::turn`]
     /// does. A task its id finds no single task for is left out, and a
     /// clause left naming none is said no more, but that a task stopped,
-    /// with whose claim it was, is said all the same. When the write gives
-    /// the `dep:` back, what an edit says of such an id (`no task id:b`, or
-    /// the lines that share it) comes apart, to say after every clause, as
-    /// an edit does; when it takes the `dep:` off, the waiting line as it
-    /// leaves it is said in its place, as the undo of an edit says its line
-    /// (`undid: 3 C`).
+    /// with whose claim it was, is said all the same, of the blockers still
+    /// open in the list left. When the write gives the `dep:` back, what an
+    /// edit says of such an id (`no task id:b`, or the lines that share it)
+    /// comes apart, to say after every clause, as an edit does; when it
+    /// takes the `dep:` off, the waiting line as it leaves it is said in its
+    /// place, as the undo of an edit says its line (`undid: 3 C`).
     /// Any other message is said as it is, not copied.
     pub(crate) fn refound<'m>(
         &self,
@@ -186,7 +186,7 @@ impl<'a> Retelling<'a> {
             }
             Some(Clause::Of(waiter, errs::Of::Stopped(names, holder))) => {
                 let mut names = names.clone();
-                refind_all(&mut names, self.files.1, false);
+                names.retain_mut(|name| self.still_open(name));
                 let stopped = errs::Of::Stopped(names, holder.clone());
                 let msg = waiter.clone().of(stopped);
                 (Some(Cow::Owned(msg)), Vec::new())
@@ -198,6 +198,18 @@ impl<'a> Retelling<'a> {
             }
             _ => (Some(Cow::Borrowed(said)), Vec::new()),
         }
+    }
+
+    /// Whether the task `name` stands open in the list left, where its id
+    /// names it now: one done by then, by another writer, blocks no task.
+    fn still_open(&self, name: &mut errs::Name) -> bool {
+        let left = self.files.1;
+        let task = match (name.id.take(), name.place) {
+            (Some(id), _) => refind(name, id.bytes(), left).ok(),
+            (None, Some(errs::Place::Written(nr))) => left.at(name.source, nr),
+            (None, _) => None,
+        };
+        task.is_some_and(lsty_core::list::Task::is_open)
     }
 
     /// Whether the clause `of` of what `waiter` waits for is still said
@@ -241,7 +253,7 @@ fn refind_all(
         let Some(id) = name.id.clone() else {
             return true;
         };
-        let Err(e) = refind(name, id.bytes(), snap) else {
+        let Err(e) = refind(name, id.bytes(), snap).map(drop) else {
             return true;
         };
         if say {
@@ -254,18 +266,18 @@ fn refind_all(
 
 /// Names `name` as `id` finds it in `snap`, where it is there; why,
 /// when `id` finds no single task.
-fn refind(
+fn refind<'s>(
     name: &mut errs::Name,
     id: &[u8],
-    snap: &Snapshot,
-) -> Result<(), errs::Error> {
+    snap: &'s Snapshot,
+) -> Result<&'s lsty_core::list::Task, errs::Error> {
     let task = snap.by_id(id)?;
     name.typed = task.handle();
     name.id = snap.found_id(task);
     name.source = task.source();
     name.place = Some(errs::Place::Written(task.nr()));
     name.shown = None;
-    Ok(())
+    Ok(task)
 }
 
 /// Whether the write `way` takes off the `dep:` a clause that it `waits`

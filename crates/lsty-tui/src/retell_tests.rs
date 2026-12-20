@@ -18,10 +18,16 @@ type Row = (&'static str, &'static [Step], &'static str);
 
 const WAITING: &str = "C dep:b started:2026-09-29T0800Z\nB\n";
 
+/// A task claimed by agent2 and two it can wait for; then the first done.
+const CLAIMED: &str =
+    "P id:p\nQ id:q\nG started:2026-09-29T0800Z owner:agent2\n";
+const DONE_P: &str =
+    "x 2026-09-29 P id:p\nQ id:q\nG started:2026-09-29T0800Z owner:agent2\n";
+
 /// A removed task is named by its id only where the list read finds it by
 /// that id at each undo or redo: another line may have taken the id since,
 /// and stand on its line, or have let it go again.
-const ROWS: [Row; 5] = [
+const ROWS: [Row; 7] = [
     (
         "A id:b\nB\n",
         &[
@@ -74,6 +80,18 @@ const ROWS: [Row; 5] = [
             Keys("<C-r>/zzz<CR>u"),
         ],
         "undid: id:b added as id:b: A",
+    ),
+    // a stop names only the blockers still open
+    (
+        CLAIMED,
+        &[Keys(":dep 3 on 1<CR>u"), Outside(DONE_P), Keys("<C-r>")],
+        "redid: 3 now waits for 1; 3 stopped (was claimed by agent2)",
+    ),
+    (
+        CLAIMED,
+        &[Keys(":dep 3 on 1 2<CR>u"), Outside(DONE_P), Keys("<C-r>")],
+        "redid: 3 now waits for 1; 3 now waits for 2; \
+             3 stopped: waits for 2 (was claimed by agent2)",
     ),
 ];
 
