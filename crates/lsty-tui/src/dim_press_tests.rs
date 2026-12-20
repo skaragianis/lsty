@@ -602,7 +602,7 @@ const UNSAID: [(Pair, &str); 1] = [(
 
 /// The seeds that, together, make each kind of `SEEDED` and judge each pair
 /// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
-const WITNESSES: [&str; 47] = [
+const WITNESSES: [&str; 48] = [
     "a-delete-of-the-prerequisite-of-a-line-of-only-tags-is-refused-as-would-be-empty",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
     "a-field-save-that-renews-a-twin-id-writes-each-line-that-waited-for-it",
@@ -619,6 +619,7 @@ const WITNESSES: [&str; 47] = [
     "a-redo-names-a-finished-move-where-its-task-is-now",
     "a-redo-of-an-archive-over-its-interrupted-copy-names-it-by-id-when-no-row-shows-it",
     "a-redo-says-no-claim-note-of-its-step-again",
+    "a-redo-stops-a-claim-only-on-blockers-still-open",
     "a-redo-that-would-link-a-twin-refuses",
     "a-refused-undo-of-the-cut-keeps-its-dependents",
     "a-repeated-tag-that-would-start-the-text-with-a-stamp-is-refused",
@@ -693,7 +694,7 @@ type Split = (Vec<PathBuf>, Vec<PathBuf>);
 
 fn split() -> io::Result<Split> {
     let (witnesses, rest): (Vec<_>, Vec<_>) =
-        (seeds("hints", 59)?).into_iter().partition(|file| {
+        (seeds("hints", 60)?).into_iter().partition(|file| {
             let name = file.file_name().and_then(OsStr::to_str);
             name.is_some_and(|n| WITNESSES.contains(&n))
         });

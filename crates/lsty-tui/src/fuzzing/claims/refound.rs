@@ -8,7 +8,8 @@ use lsty_core::{
 };
 
 use super::{
-    super::waits::holders, Files, Head, Kind, Link, Press, Spot, line_at,
+    super::{lines::done_of, waits::holders},
+    Files, Head, Kind, Link, Press, Spot, line_at,
 };
 
 /// Whether `h`, if a move finished, is said again by an undo or a redo that
@@ -77,6 +78,20 @@ pub(super) fn refind(h: &mut Head, files: &Files) {
                 .map_or_else(|| Some(l.clone()), found)
         })
         .collect();
+}
+
+/// Keeps of the tasks a stop `h` says its task waits for those still open in
+/// `files`, or that its id finds no single line of, which [`refind`] drops.
+pub(super) fn still_open(h: &mut Head, files: &Files) {
+    if !matches!(h.kind, Kind::Waits(_, Link::Stopped(_))) {
+        return;
+    }
+    h.linked.retain(|l| {
+        let held = l.strip_prefix(b"id:").map(|id| holders(files, id));
+        held.is_none_or(|at| {
+            at.len() != 1 || done_of(files, at[0]) == Some(false)
+        })
+    });
 }
 
 /// What the clause `h` that gives a `dep:` back says after it, as the

@@ -404,6 +404,7 @@ type Relinked = ([&'static str; 3], Vec<C>, Vec<(Vec<C>, bool)>);
 fn stops_refound() -> Vec<Relinked> {
     const ALONE: &str = "B id:b\nG dep:b\nC id:c";
     const SHARED: &str = "B id:b\nG dep:b\nC id:b";
+    const BOTH: &str = "B id:b\nG dep:b dep:c\nC id:c";
     let l = |n: u32| line(n, false);
     let stop = |on: &[u32]| {
         let on = on.iter().map(|n| l(*n)).collect();
@@ -443,6 +444,21 @@ fn stops_refound() -> Vec<Relinked> {
             [SHARED, "B id:b\nG\nC id:b", SHARED],
             stop(&[1]),
             vec![redone(&[1], true), redone(&[3], false), redone(&[], false)],
+        ),
+        // a blocker done by then is named no more
+        (
+            [ALONE, "x B id:b\nG\nC id:c", "x B id:b\nG dep:b\nC id:c"],
+            stop(&[1]),
+            vec![redone(&[], true), redone(&[1], false)],
+        ),
+        (
+            [
+                BOTH,
+                "x B id:b\nG\nC id:c",
+                "x B id:b\nG dep:b dep:c\nC id:c",
+            ],
+            stop(&[1, 3]),
+            vec![redone(&[3], true), redone(&[1, 3], false)],
         ),
     ]
 }

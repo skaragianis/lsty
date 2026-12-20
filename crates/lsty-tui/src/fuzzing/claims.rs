@@ -38,7 +38,7 @@ use crate::{
 
 mod refound;
 
-use refound::{found_after, refind, refound};
+use refound::{found_after, refind, refound, still_open};
 
 /// What a line holds of a claim, as the core reads it: whether it is done,
 /// has `started:`, and who its first `owner:` names, if anyone. A deleted
@@ -770,7 +770,12 @@ impl Counted {
             refind(&mut h, wrote);
             h
         };
-        told.into_iter().map(again).eq(key.map(again)) && wheres.len() <= lines
+        let open = |h: &Head| {
+            let mut h = h.clone();
+            still_open(&mut h, wrote);
+            again(&h)
+        };
+        told.into_iter().map(again).eq(key.map(open)) && wheres.len() <= lines
     }
 }
 
