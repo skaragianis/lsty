@@ -143,11 +143,13 @@ fn an_undo_takes_a_wont_do_back() {
 }
 
 /// A write, undone and redone: the lists before it, the write, the todo
-/// list after, and the loops the undo and the redo say.
+/// list after, the lines another writer adds below it before the undo, and
+/// the loops the undo and the redo say.
 type Redone = (
     &'static str,
     Option<&'static str>,
     Run,
+    &'static str,
     &'static str,
     [&'static [&'static str]; 2],
 );
@@ -156,13 +158,14 @@ type Redone = (
 /// An undo that brings back links on several loops says each, in any order
 /// of the lines; a move undone or redone keeps its task, so a loop it
 /// carries is said only when the task comes back open.
-const REDONE: [Redone; 10] = [
-    ("A\nB\n", None, pri_b, "A\n(A) B\n", [&[], &[]]),
+const REDONE: [Redone; 11] = [
+    ("A\nB\n", None, pri_b, "A\n(A) B\n", "", [&[], &[]]),
     (
         "A id:a\nB id:b started:2026-09-29T0800Z owner:agent1\n",
         None,
         |env| dep(env, &target("2"), &target("1"), None).expect("dep"),
         "A id:a\nB id:b dep:a\n",
+        "",
         [&[], &[]],
     ),
     (
@@ -170,6 +173,7 @@ const REDONE: [Redone; 10] = [
         None,
         two_undeps,
         "A id:a\nB id:b dep:c\nC id:c\nD id:d dep:c dep:a\n",
+        "",
         [&["1 → 2 → 3 → 4 → 1", "3 → 4 → 3"], &[]],
     ),
     (
@@ -177,6 +181,7 @@ const REDONE: [Redone; 10] = [
         None,
         two_undeps,
         "C id:c\nD id:d dep:c dep:a\nA id:a\nB id:b dep:c\n",
+        "",
         [&["1 → 2 → 1", "3 → 4 → 1 → 2 → 3"], &[]],
     ),
     (
@@ -184,6 +189,7 @@ const REDONE: [Redone; 10] = [
         None,
         |env| undep(env, &target("2,3,4"), &target("1,2")).expect("undep"),
         "A id:a dep:b dep:d\nB id:b dep:c\nC id:c\nD id:d\n",
+        "",
         [&["2 → 1 → 2", "3 → 1 → 2 → 3", "4 → 2 → 1 → 4"], &[]],
     ),
     (
@@ -191,26 +197,42 @@ const REDONE: [Redone; 10] = [
         None,
         |env| undep(env, &target("2,3,4"), &target("1,4")).expect("undep"),
         "A id:a dep:b dep:d\nC id:c\nD id:d\nB id:b dep:c\n",
+        "",
         [&["2 → 1 → 4 → 2", "3 → 4 → 1 → 3", "4 → 1 → 4"], &[]],
     ),
     // a done task blocks nothing: its wait goes and comes back as it was
     (
-        "x 2026-09-01 R id:p dep:p\n",
+        "x 2026-09-01 R id:p dep:p\nx 2026-09-01 S\n",
         None,
         |env| archive(env).expect("archive"),
         "",
+        "",
         [&[], &[]],
     ),
-    // back in the done file it waits as it did; the redo reopens it
+    // the loop another writer made through the archived task was there
+    (
+        "x 2026-09-01 R id:p dep:q\n",
+        None,
+        |env| archive(env).expect("archive"),
+        "",
+        "Q id:q dep:p\n",
+        [&[], &[]],
+    ),
+    // back in the done file each waits as it did, whatever the order of
+    // the lines reopened; the redo reopens them
     (
         "G\n",
-        Some("x 2026-09-01 R id:p dep:p\n"),
+        Some(
+            "x 2026-09-01 A id:a dep:a\nx 2026-09-01 B id:b dep:b\n\
+             x 2026-09-01 C id:c dep:c\n",
+        ),
         |env| {
-            reopen(env, &target("done:1"), ClaimOpts::default())
-                .expect("reopen")
+            let at = target("done:3,done:2,done:1");
+            reopen(env, &at, ClaimOpts::default()).expect("reopen")
         },
-        "G\nR id:p dep:p\n",
-        [&[], &["2 → 2"]],
+        "G\nC id:c dep:c\nB id:b dep:b\nA id:a dep:a\n",
+        "",
+        [&[], &["2 → 2", "3 → 3", "4 → 4"]],
     ),
     // the undo brings the blocker back; the redo takes it away again
     (
@@ -218,6 +240,7 @@ const REDONE: [Redone; 10] = [
         None,
         |env| wont(env, "2"),
         "G\n\n",
+        "",
         [&["2 → 2"], &[]],
     ),
     (
@@ -225,6 +248,7 @@ const REDONE: [Redone; 10] = [
         None,
         |env| wont(env, "1,2"),
         "\n\n",
+        "",
         [&["1 → 2 → 1"], &[]],
     ),
 ];
@@ -242,18 +266,22 @@ fn a_redo_does_the_action_again() {
     let done_file = |dir: &Dir| {
         fs::read_to_string(dir.dir().join("done.txt")).unwrap_or_default()
     };
-    for (before, done, write, after, [back_loops, again_loops]) in REDONE {
+    for (before, done, write, after, more, [back_loops, again_loops]) in REDONE
+    {
         let dir = folder(before, done);
         let rec = write(&dir.env()).take_undo().expect("record");
         assert_eq!(dir.todo(), after);
         let done_after = done_file(&dir);
+        if !more.is_empty() {
+            outside(&dir, &format!("{after}{more}"), "");
+        }
         let mut undone = undo(&dir.env(), &rec).expect("undo");
-        assert_eq!(dir.todo(), before);
+        assert_eq!(dir.todo(), format!("{before}{more}"));
         assert_eq!(done_file(&dir), done.unwrap_or_default());
         assert_eq!(loops(&undone), back_loops, "undo {before}");
         let back = undone.take_undo().expect("record");
         let again = redo(&dir.env(), &back).expect("redo");
-        assert_eq!(dir.todo(), after);
+        assert_eq!(dir.todo(), format!("{after}{more}"));
         assert_eq!(done_file(&dir), done_after);
         assert_eq!(loops(&again), again_loops, "redo {before}");
     }
