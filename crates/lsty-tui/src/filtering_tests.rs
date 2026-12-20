@@ -19,6 +19,7 @@ use crate::{
     hit::Kind,
     model::Model,
     msg::Msg,
+    press::Answer,
     sidebar::{CONTEXTS, FILTERS, PROJECTS},
     test_util::{
         NOW, above, alone, click, cursor_text, deps, expiry, instant, keys,
@@ -901,6 +902,7 @@ fn the_timer_hiding_a_task_of_the_range_refuses_the_line() {
     assert_eq!(nrs(&model), [1, 2, 3, 4, 5]);
     model.flush_refilter();
     assert_eq!(nrs(&model), [1, 3]);
+    assert_eq!(model.answers()(Action::Execute), Answer::Applies);
     keys(&mut model, "<CR>");
     assert_eq!(model.message.text(), Some(LIST_CHANGED));
     assert_eq!(todo_of(dir.path()), SPREAD);

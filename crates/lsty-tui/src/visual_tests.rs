@@ -8,7 +8,6 @@ use lsty_core::{
 };
 
 use crate::{
-    messages,
     model::Model,
     test_util::{
         above, alone, deps, keys, model_of, press, reload, screen, settled,
@@ -16,7 +15,7 @@ use crate::{
     },
 };
 
-const LIST: &str = "A\nB\nC\nD\nE\n";
+pub(crate) const LIST: &str = "A\nB\nC\nD\nE\n";
 
 /// The keys, the rows selected, as `(first, last)`.
 type Case = (&'static str, &'static str, Option<(usize, usize)>);
@@ -1848,41 +1847,5 @@ fn a_range_runs_the_command_on_the_selected_tasks() {
             press(&mut model, "u");
             assert_eq!(todo_of(dir.path()), list, "{name}: one undo step");
         }
-    }
-}
-
-/// The range of an open command line is the very lines it was typed over:
-/// the live selection or the one `'<,'>` names, any of its lines.
-#[test]
-fn a_range_after_an_outside_edit_says_the_list_changed() {
-    let rows = [
-        ("jvj:", "", "A\nC\nD\nE\n"),
-        ("jvjj:", "", "A\nB\nC more\nD\nE\n"),
-        ("jvjj:", "", "A\nB\nC\nD more\nE\n"),
-        // An older range does not stand for a live selection.
-        ("vj<Esc>jjvj:", "", "A\nB\nC\nD\nE more\n"),
-        ("jvjj<Esc>:", "'<,'>", "A\nB more\nC\nD\nE\n"),
-        ("jvjj<Esc>:", "'<,'>", "A\nB\nC more\nD\nE\n"),
-        ("jvjj<Esc>:", "'<,'>", "A\nB\nC\nD more\nE\n"),
-        // A line put between the last selection's tasks before `:`, or
-        // one of them taken.
-        ("jvj<Esc>", ":'<,'>", "A\nB\nX\nC\nD\nE\n"),
-        ("jvjj<Esc>", ":'<,'>", "A\nB\nD\nE\n"),
-    ];
-    for (open, range, text) in rows {
-        let dir = workdir(LIST);
-        let mut model = model_of(dir.path());
-        keys(&mut model, open);
-        fs::write(dir.path().join("todo.txt"), text)
-            .unwrap_or_else(|e| panic!("{e}"));
-        reload(&mut model);
-        press(&mut model, &format!("{range}append z"));
-        keys(&mut model, "<CR>");
-        assert_eq!(todo_of(dir.path()), text, "{open} {text:?}");
-        assert_eq!(model.message.text(), Some(LIST_CHANGED), "{text:?}");
-        assert_eq!(model.message.tone, messages::Tone::Alert, "{text:?}");
-        let kept = range == ":'<,'>";
-        assert_eq!(model.line.is_some(), kept, "{text:?}: the line kept");
-        assert_eq!(model.visual, None);
     }
 }

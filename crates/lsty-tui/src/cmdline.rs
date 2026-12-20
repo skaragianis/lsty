@@ -28,6 +28,14 @@ use crate::{
     words::split_words,
 };
 
+/// What a range names: rows, nothing because the list changed under it, or
+/// nothing for the reason `gv` is dim.
+pub(crate) enum NamedRows {
+    Rows(usize, usize),
+    Lost,
+    Refused(Refusal),
+}
+
 /// A command of the screen itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Own {
@@ -285,19 +293,35 @@ impl Model {
     /// list changed under the selection, or `gv` is dim, which says why
     /// over the line.
     fn range_rows(&mut self) -> Option<(usize, usize)> {
+        match self.named_rows() {
+            NamedRows::Rows(lo, hi) => Some((lo, hi)),
+            NamedRows::Lost => {
+                self.close_input();
+                self.say_changed();
+                None
+            }
+            NamedRows::Refused(why) => {
+                self.refuse(why, &[]);
+                None
+            }
+        }
+    }
+
+    /// What a range names now, which the hint of `<CR>` and the run both
+    /// read: the list changed under the selection; the selection; or the
+    /// last one as `gv` brings it back, with its ends in order, else why
+    /// not.
+    pub(crate) fn named_rows(&self) -> NamedRows {
         if !self.lost.is_none() {
-            self.close_input();
-            self.say_changed();
-            return None;
+            return NamedRows::Lost;
         }
-        if let Some(rows) = self.selected_rows() {
-            return Some(rows);
+        if let Some((lo, hi)) = self.selected_rows() {
+            return NamedRows::Rows(lo, hi);
         }
-        if self.refused(Action::ReselectVisual, 1) {
-            return None;
+        match self.last_visual_rows() {
+            Ok((a, c)) => NamedRows::Rows(a.min(c), a.max(c)),
+            Err(why) => NamedRows::Refused(why),
         }
-        let (a, c) = self.last_visual_rows().ok()?;
-        Some((a.min(c), a.max(c)))
     }
 
     /// Why the key `action` refuses the rows `lo..=hi`.
