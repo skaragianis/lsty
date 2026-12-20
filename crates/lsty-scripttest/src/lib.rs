@@ -98,7 +98,7 @@ impl Suite {
         }
     }
 
-    /// Runs only the transcripts of these folders, such as `00-harness`.
+    /// Runs only the transcripts of these folders, such as `harness`.
     #[must_use]
     pub fn only(mut self, folders: &[&str]) -> Self {
         self.only = folders.iter().map(|s| (*s).to_owned()).collect();
