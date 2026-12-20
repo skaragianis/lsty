@@ -623,20 +623,9 @@ impl Since {
 /// The rank of the dependent `stood` among the lines with its text that a
 /// key took out, as it read them in `read`: blanked or taken out of what it
 /// wrote (`wrote`, its lines where `moved` puts them).
-fn rank(
-    (row, line): &Stood,
-    (read, wrote): (&Files, &Files),
-    moved: &Moved,
-) -> usize {
-    let [r, w] = [read, wrote].map(|f| lines(&f[0]));
-    let out = |q: usize| {
-        at(moved, q)
-            .and_then(|to| w.get(to))
-            .is_none_or(|l| blank(l))
-    };
-    (0..row.unwrap_or(0))
-        .filter(|&q| r.get(q) == Some(&&line[..]) && out(q))
-        .count()
+fn rank((row, line): &Stood, files: (&Files, &Files), moved: &Moved) -> usize {
+    let above = |q: &usize| *q < row.unwrap_or(0);
+    taken_out(line, files, moved).take_while(above).count()
 }
 
 /// The row an undo or a redo that wrote `wrote` over `read` gives back the
@@ -735,14 +724,21 @@ fn take(rest: &mut Vec<&[u8]>, line: &[u8]) -> bool {
     at.map(|at| rest.swap_remove(at)).is_some()
 }
 
-/// How a write from `a` to `b` moved the line `line` with an id and the
-/// `dep:` tags on that id together: `Less` when it took out both, `Greater`
-/// when it put back both.
-fn linked(a: &Files, b: &Files, line: &[u8], id: &[u8]) -> Option<Ordering> {
-    let deps =
-        |f: &Files| twins(&f[0], |l| Line::parse(l).tags().deps.contains(&id));
-    let way = twins(&b[0], |l| l == line).cmp(&twins(&a[0], |l| l == line));
-    (way == deps(b).cmp(&deps(a))).then_some(way)
+/// The rows of `read` that hold `line` and that a key took out: blanked or
+/// taken out of what it wrote (`wrote`, its lines where `moved` puts them).
+fn taken_out<'a>(
+    line: &'a [u8],
+    (read, wrote): (&'a Files, &'a Files),
+    moved: &'a Moved,
+) -> impl Iterator<Item = usize> + 'a {
+    let [r, w] = [read, wrote].map(|f| lines(&f[0]));
+    (0..r.len()).filter(move |&q| {
+        let out = || {
+            let to = at(moved, q).and_then(|to| w.get(to));
+            to.is_none_or(|l| blank(l))
+        };
+        r[q] == line && out()
+    })
 }
 
 /// A line of todo.txt a write left the same but for its `dep:` tags: its
@@ -872,9 +868,7 @@ fn unlinks(
     gave: &[Gave],
 ) -> Option<Links> {
     let id = Line::parse(line).tags().id?.to_vec();
-    if linked(before, wrote, line, &id) != Some(Ordering::Less) {
-        return None;
-    }
+    taken_out(line, (before, wrote), moved).next()?;
     let has = |line: &[u8]| Line::parse(line).tags().deps.contains(&&id[..]);
     let unlinked = |was: &[u8], now: &[u8]| has(was) && !has(now);
     let pairs = Some(redepped(moved, (before, wrote), unlinked))
