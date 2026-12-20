@@ -84,10 +84,14 @@ pub enum Clause {
     IdLeftIn(String, usize, File),
     /// A dependent of this id that a paste did not put back.
     Unrestored(String),
-    /// A dependent no row shows changed since: the id it waits for.
-    DependentChanged(String),
-    /// A dependent no row shows is gone: the id it waited for.
-    DependentGone(String),
+    /// Dependents no row shows changed since: the id they waited for, and
+    /// how many.
+    DependentChanged(String, usize),
+    /// Dependents no row shows are gone: the id they waited for, and how
+    /// many.
+    DependentGone(String, usize),
+    /// Tasks changed since they were cut from.
+    ChangedSince(Vec<Name>),
     /// A count.
     Count(Count),
     /// Nothing was ready: how many tasks were skipped, and why.
@@ -187,8 +191,9 @@ impl Clause {
             // Only ever after the clause that says why, whose role is the
             // message's: a seed holds that one.
             | Self::Unrestored(_)
-            | Self::DependentChanged(_)
-            | Self::DependentGone(_)
+            | Self::DependentChanged(..)
+            | Self::DependentGone(..)
+            | Self::ChangedSince(_)
             | Self::NothingReady(_)
             | Self::Said(_)
             | Self::Hint(_)
@@ -286,7 +291,6 @@ impl Fixed {
             | Self::AlreadyAtTop
             | Self::AlreadyAtEnd
             | Self::NoPriority
-            | Self::ChangedSince
             | Self::NothingChanged
             | Self::NothingToArchive
             | Self::NoDuplicates
@@ -478,7 +482,6 @@ pub enum Fixed {
     AlreadyAtEnd,
     Deprioritized,
     NoPriority,
-    ChangedSince,
     NothingChanged,
     NothingToArchive,
     NoDuplicates,

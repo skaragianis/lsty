@@ -602,13 +602,16 @@ const UNSAID: [(Pair, &str); 1] = [(
 
 /// The seeds that, together, make each kind of `SEEDED` and judge each pair
 /// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
-const WITNESSES: [&str; 44] = [
+const WITNESSES: [&str; 47] = [
     "a-delete-of-the-prerequisite-of-a-line-of-only-tags-is-refused-as-would-be-empty",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
     "a-field-save-that-renews-a-twin-id-writes-each-line-that-waited-for-it",
     "a-key-twin-refusal-names-every-other-row",
     "a-loop-through-a-done-task-is-refused-and-said-when-it-comes-back",
     "a-paste-after-a-refused-redo-reads-the-dependent-as-the-undo-left-it",
+    "a-paste-counts-no-dependent-it-put-back-as-lost",
+    "a-paste-counts-the-dependents-changed-behind-the-list",
+    "a-paste-counts-the-dependents-taken-out-behind-the-list",
     "a-paste-over-a-dependent-the-list-archived-behind-a-line-taken-out-says-it-gone",
     "a-paste-undone-and-pasted-again-relinks-a-dependent-of-two-copies-on-ids-held",
     "a-prompt-after-an-outside-edit-writes-only-its-own-tasks-and-a-dep-on-a-twin-names-the-id-it-gave",
@@ -690,7 +693,7 @@ type Split = (Vec<PathBuf>, Vec<PathBuf>);
 
 fn split() -> io::Result<Split> {
     let (witnesses, rest): (Vec<_>, Vec<_>) =
-        (seeds("hints", 56)?).into_iter().partition(|file| {
+        (seeds("hints", 59)?).into_iter().partition(|file| {
             let name = file.file_name().and_then(OsStr::to_str);
             name.is_some_and(|n| WITNESSES.contains(&n))
         });

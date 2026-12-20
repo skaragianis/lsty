@@ -204,12 +204,13 @@ fn said(clause: &Clause) -> W<'_> {
         )),
         Clause::NoTask(typed) => w.t(format!("no task {typed}")),
         Clause::Unrestored(id) => w.t(format!("dep:{id} not restored")),
-        Clause::DependentChanged(id) => {
-            w.t(format!("a dependent of {id} changed since"))
+        Clause::DependentChanged(id, n) => {
+            w.t(dependents(id, *n, ["changed since"; 2]))
         }
-        Clause::DependentGone(id) => {
-            w.t(format!("a dependent of {id} is gone"))
+        Clause::DependentGone(id, n) => {
+            w.t(dependents(id, *n, ["is gone", "are gone"]))
         }
+        Clause::ChangedSince(names) => w.list(names).t(" changed since"),
         Clause::Count(count) => w.t(counting(count)),
         Clause::Logged(text) | Clause::Command(text) => w.t(text),
         Clause::Pending(files, settle) => w.t(pending(files, *settle)),
@@ -478,7 +479,6 @@ const fn fixed_words(fixed: Fixed) -> &'static str {
         Fixed::AlreadyAtEnd => " is already at the end",
         Fixed::Deprioritized => " deprioritized",
         Fixed::NoPriority => " has no priority",
-        Fixed::ChangedSince => " changed since",
         Fixed::NothingChanged => "nothing changed",
         Fixed::NothingToArchive => "nothing to archive",
         Fixed::NoDuplicates => "no duplicates",
@@ -545,6 +545,16 @@ pub(crate) const fn tasks_word(what: Tasks) -> &'static str {
 #[must_use]
 pub fn counted(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// What became of `n` of the dependents of `id`, in the words for `one` and
+/// for `more`: `a dependent of a is gone`, `2 dependents of a are gone`.
+fn dependents(id: &str, n: usize, [one, more]: [&str; 2]) -> String {
+    if n == 1 {
+        format!("a dependent of {id} {one}")
+    } else {
+        format!("{n} dependents of {id} {more}")
+    }
 }
 
 /// What a count of the tasks passed over says of them.
@@ -1226,7 +1236,7 @@ mod tests {
                 "id:k is in todo.txt and done.txt; using the todo.txt copy",
             ),
             (
-                Msg::from(Clause::DependentChanged("k".into()))
+                Msg::from(Clause::DependentChanged("k".into(), 1))
                     .with(Clause::Unrestored("k".into())),
                 "a dependent of k changed since; dep:k not restored",
             ),
@@ -1478,6 +1488,22 @@ mod tests {
     /// Rows of [`each_clause_says_its_words`], part 8: a write that stopped.
     fn rows_8() -> Vec<(Msg, &'static str)> {
         vec![
+            (
+                Clause::DependentChanged("k".into(), 2).into(),
+                "2 dependents of k changed since",
+            ),
+            (
+                Clause::DependentGone("k".into(), 1).into(),
+                "a dependent of k is gone",
+            ),
+            (
+                Clause::DependentGone("k".into(), 2).into(),
+                "2 dependents of k are gone",
+            ),
+            (
+                Clause::ChangedSince(vec![n("2"), n("3")]).into(),
+                "2, 3 changed since",
+            ),
             (
                 Clause::Pending(vec!["todo.txt".into()], Settle::Failed)
                     .into(),

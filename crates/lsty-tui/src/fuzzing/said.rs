@@ -557,13 +557,14 @@ pub(super) enum Kind {
     /// `dep:b not restored`: a dependent a paste did not put back, by the
     /// id it waited for.
     Unrestored(String),
-    /// `a dependent of b is gone`: one it did not put back as another
-    /// program took it out.
-    Gone(String),
-    /// `a dependent of b changed since`: a dependent the clipboard holds of
-    /// the id it waited for, whose line moved since the reading the paste
-    /// was aimed from; it comes with [`Kind::Unrestored`] on the id.
-    ChangedSince(String),
+    /// `2 dependents of b are gone`: so many it did not put back as another
+    /// program took them out.
+    Gone(String, usize),
+    /// `a dependent of b changed since`: so many dependents the clipboard
+    /// holds of the id they waited for, whose lines moved since the reading
+    /// the paste was aimed from; it comes with [`Kind::Unrestored`] on the
+    /// id.
+    ChangedSince(String, usize),
     /// What follows a task and no clause above says: an edit, the task's
     /// line as written, which the checks find on the row it names.
     Edited(Vec<u8>),
@@ -676,7 +677,7 @@ impl Kind {
             | Self::Renew(_)
             | Self::InBoth => By::Twins,
             Self::Count(..) => By::Count,
-            Self::Unrestored(_) | Self::Gone(_) | Self::ChangedSince(_) => {
+            Self::Unrestored(_) | Self::Gone(..) | Self::ChangedSince(..) => {
                 By::Clip
             }
             Self::Echo(_)
@@ -770,8 +771,8 @@ impl Kind {
             | Self::Unselectable(_)
             | Self::Emptied
             | Self::Unrestored(_)
-            | Self::Gone(_)
-            | Self::ChangedSince(_)
+            | Self::Gone(..)
+            | Self::ChangedSince(..)
             | Self::Edited(_) => None,
         };
         (self.into(), sub)
@@ -880,8 +881,8 @@ impl Kind {
             | Self::Count(..)
             | Self::Closed(..)
             | Self::Unrestored(_)
-            | Self::Gone(_)
-            | Self::ChangedSince(_)
+            | Self::Gone(..)
+            | Self::ChangedSince(..)
             | Self::Loop(_)
             | Self::Series(..)
             | Self::Edited(_) => Said::Changed,
@@ -1150,7 +1151,7 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         C::IdInBoth(i, todo, done) => (id(i), in_both(todo, done)),
         C::IdTaken(i, by) => taken(i, by),
         C::Unrestored(i) => (None, unrestored(i, out)),
-        C::DependentGone(i) => (None, Kind::Gone(i.clone())),
+        C::DependentGone(i, n) => (None, Kind::Gone(i.clone(), *n)),
         C::Count(count) => (None, Count::of(count)),
         C::TakesNoTasks(cmd) => (None, Kind::Unselectable(cmd.clone())),
         C::Screen(screen) => match on_screen(screen, out) {
@@ -1160,7 +1161,8 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         C::Tail(hint) => return tail((hint, role), out, selected),
         C::Hint(hint) => return hinted(hint, out, selected),
         C::Way(_, true) => return,
-        C::DependentChanged(i) => (None, Kind::ChangedSince(i.clone())),
+        C::DependentChanged(i, n) => (None, Kind::ChangedSince(i.clone(), *n)),
+        C::ChangedSince(names) => return left(names, role, out),
         C::IdLeftIn(..) | C::NothingReady(_) => (None, Kind::Unmade),
         C::Said(fixed) => (None, fixed_kind(*fixed)),
         C::Way(_, false) | C::Fail(_) | C::Logged(_) | C::Command(_) => {
@@ -1177,12 +1179,16 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
     out.push(Clause::new(name, kind, role));
 }
 
-/// A dependent `i` not restored, said of the `changed since` before it.
+/// The tasks `names` changed since, each a clause of its own.
+fn left(names: &[errs::Name], role: Role, out: &mut Vec<Clause>) {
+    let left = Name::list(names).into_iter();
+    out.extend(left.map(|n| Clause::new(Some(n), Kind::Left, role)));
+}
+
+/// A dependent `i` not restored, said of each `changed since` before it.
 fn unrestored(i: &str, out: &mut [Clause]) -> Kind {
-    if let Some(last) = out.last_mut()
-        && last.kind == Kind::Left
-    {
-        last.of = Some(i.to_owned());
+    for left in out.iter_mut().rev().take_while(|c| c.kind == Kind::Left) {
+        left.of = Some(i.to_owned());
     }
     Kind::Unrestored(i.to_owned())
 }
@@ -1442,7 +1448,6 @@ const fn fixed_kind(fixed: Fixed) -> Kind {
     match fixed {
         Fixed::Deleted => Kind::Deleted,
         Fixed::Stopped => Kind::Echo(Echo::Underway(false, None)),
-        Fixed::ChangedSince => Kind::Left,
         Fixed::WouldBeEmpty => Kind::Emptied,
         Fixed::Deprioritized => {
             Kind::Echo(Echo::Deprioritized { already: false })

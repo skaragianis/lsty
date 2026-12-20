@@ -29,8 +29,9 @@ fn relink(nr: u32, before: &str, after: &str) -> Relink {
     Relink {
         nr: Nr::new(nr),
         lost: false,
-        before: before.as_bytes().to_vec(),
-        after: after.as_bytes().to_vec(),
+        before: before.as_bytes().into(),
+        after: after.as_bytes().into(),
+        older: None,
     }
 }
 
@@ -441,11 +442,42 @@ fn a_dependent_that_is_gone_is_reported() {
     let out = paste_at(&dir, &[line], &Place::After(anchor("3"))).expect("p");
     assert_eq!(
         messages(&out),
+        ["moved 1 task", "3 dependents of a are gone"]
+    );
+}
+
+// For each id in the order of the lines: the gone, the changed the list
+// lost, the rows changed, and the `dep:` once.
+#[test]
+fn dependents_not_given_back_are_counted_by_id() {
+    let dir = folder("\nB +x\nC +x\nE\n", None);
+    let lost = |before| Relink {
+        lost: true,
+        ..relink(4, before, "E")
+    };
+    let a = vec![
+        relink(2, "B dep:a", "B"),
+        lost("E dep:a"),
+        relink(0, "Y dep:a", "Y"),
+        relink(3, "C dep:a dep:p", "C"),
+        lost("F dep:a"),
+        relink(9, "Z dep:a", "Z"),
+    ];
+    let p = vec![relink(3, "C dep:a dep:p", "C"), relink(0, "W dep:p", "W")];
+    let lines = [
+        own_with("A id:a", a),
+        own_with("P id:p", p),
+        own_with("A id:a", vec![]),
+    ];
+    let out = paste_at(&dir, &lines, &Place::End).expect("p");
+    assert_eq!(
+        messages(&out),
         [
-            "moved 1 task",
-            "a dependent of a is gone",
-            "a dependent of a is gone",
-            "a dependent of a is gone"
+            "pasted 3 tasks (2 tasks moved)",
+            "2 dependents of a are gone",
+            "2 dependents of a changed since; 2, 3 changed since; dep:a not restored",
+            "a dependent of p is gone",
+            "3 changed since; dep:p not restored",
         ]
     );
 }
@@ -497,7 +529,7 @@ fn a_link_that_closes_a_loop_is_written_and_said() {
             vec![unlinked_by("Z id:z", 4, "Y id:y dep:z"), copy(), moved()],
             Place::End,
             "A id:a\nB id:b dep:aaaa\nX id:x dep:m\nY id:y dep:z\nZ id:z\n2026-09-29 A dep:x id:aaaa\nM id:m dep:b\n",
-            "pasted 3 tasks (2 tasks moved); relinked 4, 2, 3; 2 → 6 → 3 → 7 → 2 is now a dependency cycle",
+            "pasted 3 tasks (2 tasks moved); relinked 2, 3, 4; 2 → 6 → 3 → 7 → 2 is now a dependency cycle",
         ),
         (
             "\n\nX id:x\nY id:y\n",
