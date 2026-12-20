@@ -37,7 +37,7 @@ pub(crate) struct Pair {
 
 /// Which write a step is, the same through its undos and redos; a later
 /// one is greater.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct StepId(u32);
 
 /// One recorded action.

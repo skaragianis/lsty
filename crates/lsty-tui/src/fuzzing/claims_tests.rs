@@ -616,7 +616,7 @@ fn places_hold_of_their_rows() {
     let by_line =
         || vec![C::Of(line(1, false), O::Pass(Pass::AlreadyDone, None))];
     let deleted = || vec![fixed(1, Fixed::Deleted)];
-    let since = fixed(1, Fixed::ChangedSince);
+    let since = C::ChangedSince(vec![row(1)]);
     let rows: [Seen; 15] = [
         (already(), second, &[(0, 1)], false),
         (already(), second, &[(0, 0)], true),
@@ -1027,7 +1027,7 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
             .collect();
         assert_eq!(said, want);
     };
-    let since = |n| fixed(n, Fixed::ChangedSince);
+    let since = |n| C::ChangedSince(vec![row(n)]);
     let both = vec![
         C::Count(Count::Pasted(2, 2, 0)),
         since(1),
@@ -1084,7 +1084,7 @@ fn changes_are_said() {
         (
             "B id:b\nH dep:b\nH dep:b\nX",
             &["dd", "+", "j", "+", "+", "p"],
-            "1 changed since; dep:b not restored; 2 changed since",
+            "1, 2 changed since; dep:b not restored",
         ),
         (
             "B id:b\nH dep:b\nX",
@@ -1253,19 +1253,20 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
         let said = [&[moved], said].concat();
         unrestored(cut, &read(said), &files(before)).len()
     };
-    let told = [fixed(1, Fixed::ChangedSince), C::Unrestored("b".into())];
+    let told = [C::ChangedSince(vec![row(1)]), C::Unrestored("b".into())];
     assert_eq!(missing(&[], b"H"), 0);
     assert_eq!(missing(&[], b"H +r"), 1);
     // an id the clipboard holds no dependent of is a lie
     let p = [C::Unrestored("p".into())];
     assert!(catch_unwind(AssertUnwindSafe(|| missing(&p, b"H +r"))).is_err());
     assert_eq!(missing(&told, b"H +r"), 0);
-    assert_eq!(missing(&[C::DependentGone("b".into())], b"A"), 0);
+    assert_eq!(missing(&[C::DependentGone("b".into(), 1)], b"A"), 0);
     // gone, it is said; waiting for the id again, it is not
     assert_eq!(missing(&[], b" "), 1);
-    assert_eq!(missing(&[C::DependentGone("b".into())], b" "), 0);
+    assert_eq!(missing(&[C::DependentGone("b".into(), 1)], b" "), 0);
     assert_eq!(missing(&[], b"H +r dep:b"), 0);
     gone::pastes_say_gone(cut, files);
+    gone::pastes_count(files);
     pastes_relink(cut, files);
     gone::pastes_link_to_tasks(cut, files);
     loops_said_are_read(files);

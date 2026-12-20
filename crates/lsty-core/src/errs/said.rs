@@ -16,7 +16,8 @@ use super::{
 /// write leaves, `Read` the list the operation read under the lock (a task
 /// the write removed, a refusal); a line that list does not have (one a
 /// refused write would only have added, an edit's task gone) has no place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Places of one list are in the order of its lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Place {
     /// The line in the list the write left.
     Written(Nr),
@@ -586,6 +587,7 @@ impl Clause {
             | Self::Mismatch(name, ..)
             | Self::FinishedMove(name, _) => each(name),
             Self::Relinked(names)
+            | Self::ChangedSince(names)
             | Self::Unblocked(names)
             | Self::Followed(names, _)
             | Self::Looped(names)
@@ -600,8 +602,8 @@ impl Clause {
             | Self::IdOnLinesOf(..)
             | Self::IdLeftIn(..)
             | Self::Unrestored(_)
-            | Self::DependentChanged(_)
-            | Self::DependentGone(_)
+            | Self::DependentChanged(..)
+            | Self::DependentGone(..)
             | Self::Count(_)
             | Self::NothingReady(_)
             | Self::Said(_)

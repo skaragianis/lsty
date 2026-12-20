@@ -1,6 +1,8 @@
 //! The checks of the `hints` property: what a paste says of a dependent a
 //! write behind the list took out.
 
+use Writer::{Key, Other, Undo};
+
 use super::*;
 use crate::fuzzing::clip::unowed;
 
@@ -152,7 +154,7 @@ pub(super) fn unlinks_go(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
             cut.behind(&files(before.as_bytes()));
         }
         let last = files(writes[writes.len() - 1].as_bytes());
-        assert_eq!(clip::gone(&cut, "b", &last), want, "{writes:?}");
+        assert_eq!(clip::gone(&cut, "b", &last) > 0, want, "{writes:?}");
     }
     // One of two twins that goes moved: never gone after.
     let twins = [files(b"B id:b\nH dep:b\nH"), files(b"H\nH")];
@@ -167,10 +169,10 @@ pub(super) fn unlinks_go(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     for write in ["H", " "] {
         twin.behind(&files(write.as_bytes()));
     }
-    assert!(!clip::gone(&twin, "b", &files(b" ")));
+    assert_eq!(clip::gone(&twin, "b", &files(b" ")), 0);
     let mut done = cut.clone();
     done.behind(&[b" ".to_vec(), b"X".to_vec()]);
-    assert!(!clip::gone(&done, "b", &files(b" ")));
+    assert_eq!(clip::gone(&done, "b", &files(b" ")), 0);
 }
 
 /// A write only took lines out when it added no task line, moved none and
@@ -228,26 +230,25 @@ type Gone<'a> = (&'a Clip, [&'a str; 2], &'a str, &'a [C], bool);
 /// only after such a write, unless it surely kept the dependent where it
 /// stands as the cut left it, or blank.
 pub(super) fn pastes_say_gone(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
-    let gone: &[C] = &[C::DependentGone("b".into())];
-    let changed =
-        &[C::DependentChanged("b".into()), C::Unrestored("b".into())];
+    let gone: &[C] = &[C::DependentGone("b".into(), 1)];
+    let changed = &[
+        C::DependentChanged("b".into(), 1),
+        C::Unrestored("b".into()),
+    ];
     let blanked = blanked(cut, files);
     // a write behind the list put two lines in done.txt
     let mut done_two = cut.clone();
     done_two.behind(&[b"H".to_vec(), b"A\nB".to_vec()]);
     // a write behind the list put a blank line and a task after it: a
     // blank line that moves is no reorder, but a row left blank makes it
-    // unsure
-    let mut wide = cut.clone();
-    wide.behind(&files(b"H\n \nX"));
-    // and one with two blank lines, a twin of which goes
-    let mut blanks = cut.clone();
-    blanks.behind(&files(b"H\n \n "));
-    // a write behind the list twinned it, and one that put a line after it
-    let mut twinned = cut.clone();
-    twinned.behind(&files(b"H\nA"));
-    let mut twice = cut.clone();
-    twice.behind(&files(b"H\nH"));
+    // unsure; one with two blank lines, a twin of which goes; one that put
+    // a line after it, and one that twinned it
+    let texts: [&[u8]; 4] = [b"H\n \nX", b"H\n \n ", b"H\nA", b"H\nH"];
+    let [wide, blanks, twinned, twice] = texts.map(|text| {
+        let mut clip = cut.clone();
+        clip.behind(&files(text));
+        clip
+    });
     let back =
         given_back(&blanked, files, (b" \nZ", b"H\nZ"), &[Some(0), Some(1)]);
     let [reopened, undone, first, both] = reopened(&blanked, files);
@@ -293,6 +294,261 @@ pub(super) fn pastes_say_gone(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
         let check = || clip::changed_since(&clip, &press, (&before, true));
         let held = catch_unwind(AssertUnwindSafe(check)).is_ok();
         assert_eq!(held, holds, "{todo:?} {done:?} {said:?}");
+    }
+}
+
+/// The clipboard cut, what the list's own key then left, then a write
+/// behind it, and the paste; what it says, and the checks that refuse it.
+type Counted = (&'static str, [&'static str; 3], Vec<C>, &'static str);
+
+/// The pastes [`pastes_count`] judges.
+fn counted() -> [Counted; 26] {
+    let gone = |id: &str, n| vec![C::DependentGone(id.into(), n)];
+    let not = |id: &str| C::Unrestored(id.into());
+    let lost = |id: &str, n| vec![C::DependentChanged(id.into(), n), not(id)];
+    let since =
+        |n: usize| vec![C::ChangedSince((1..=n).map(row).collect()), not("b")];
+    let (one, twins, two) = ("B id:b", "B id:b\nC id:b", "B id:b\nC id:c");
+    let both = "H dep:b\nK dep:b\nB id:b";
+    let (own, own_put) = ("H +r\nK", "H +r\nK dep:b\nB id:b");
+    let (copy, copied) =
+        ("H dep:b\nK\nB id:b", "H dep:b\nK dep:t1\nB id:b\nB id:t1");
+    let (out, out_put) = ("K", "K dep:b\nB id:b");
+    let (all, all_put) = ("H +r\nK +r", "H +r\nK +r\nB id:b");
+    [
+        (one, ["", "", both], vec![], ""),
+        (one, ["", "", both], lost("b", 1), "changed over"),
+        (one, ["", all, all_put], lost("b", 2), ""),
+        (one, ["", all, all_put], lost("b", 1), "missing"),
+        (one, ["", own, own_put], lost("b", 1), ""),
+        (one, ["", own, own_put], lost("b", 2), "changed over"),
+        // changed by the list's own key, said by row
+        (one, [own, "", own_put], since(1), ""),
+        (one, [own, "", own_put], since(2), "over"),
+        (one, [all, "", all_put], since(2), ""),
+        (one, [all, "", all_put], since(1), "missing"),
+        // one that holds the link again is left unsaid, but for one a write
+        // behind the list gave it
+        (one, [copy, "", copied], vec![], ""),
+        (one, [copy, "", copied], since(1), "over"),
+        (one, ["", "H dep:b\nK", both], lost("b", 1), ""),
+        // gone
+        (one, ["", out, out_put], gone("b", 1), ""),
+        (one, ["", out, out_put], gone("b", 2), "changed over"),
+        (one, ["", " ", " \nB id:b"], gone("b", 2), ""),
+        (one, ["", " ", " \nB id:b"], gone("b", 1), "changed missing"),
+        // twins of one id hold the same dependents
+        (twins, ["", all, all_put], lost("b", 2), ""),
+        (twins, ["", all, all_put], lost("b", 3), "changed over"),
+        (twins, ["", " ", " \nB id:b"], gone("b", 2), ""),
+        (twins, ["", " ", " \nB id:b"], gone("b", 3), "changed over"),
+        (twins, ["", own, own_put], lost("b", 1), ""),
+        // each of two ids by its own
+        (
+            two,
+            ["", all, all_put],
+            [lost("b", 1), lost("c", 1)].concat(),
+            "",
+        ),
+        (two, ["", all, all_put], lost("b", 1), "missing"),
+        (
+            two,
+            ["", " ", " \nB id:b"],
+            [gone("b", 1), gone("c", 1)].concat(),
+            "",
+        ),
+        (two, ["", " ", " \nB id:b"], gone("b", 1), "changed missing"),
+    ]
+}
+
+/// What a paste says of the dependents it did not put back is judged by
+/// how many of each id: no fewer than are surely lost, no more than are or
+/// than it left, and the dependents of twins once.
+pub(super) fn pastes_count(files: &impl Fn(&[u8]) -> Files) {
+    for (cut, writes, said, refused) in counted() {
+        // the last of the dependents waits for the last line cut
+        let last = &cut[cut.len() - 1..];
+        let was = files(format!("{cut}\nH dep:b\nK dep:{last}").as_bytes());
+        let mut now = files(b"H\nK");
+        let moved = recorded(&was, &now);
+        let step = (false, ([1, 0], None), &*moved);
+        let board = (cut.as_bytes(), 0);
+        let mut clip = clip_after(Clip::default(), step, (&was, &now), board);
+        let [key, behind, wrote] = writes.map(|f| files(f.as_bytes()));
+        if !writes[0].is_empty() {
+            let moved = recorded(&now, &key);
+            for links in &mut clip.links {
+                links.follow(&moved, (&now, &key), ([2, 0], None));
+            }
+            now = key;
+        }
+        if !writes[1].is_empty() {
+            clip.behind(&behind);
+            now = behind;
+        }
+        let got = refusals(&clip, [&now, &wrote], &said);
+        assert_eq!(got, refused, "{cut:?} {writes:?} {said:?}");
+    }
+    cuts_count(files);
+}
+
+/// The checks that refuse what a paste of `clip`, from the first files to
+/// the second, says (`said`) of the dependents it did not put back.
+fn refusals(clip: &Clip, [now, wrote]: [&Files; 2], said: &[C]) -> String {
+    let shown = HashMap::new();
+    let moved = recorded(now, wrote);
+    let mut press = press(&shown, &[]);
+    press.said = read([&[C::Count(Count::Pasted(1, 1, 0))], said].concat());
+    press.moved[0] = &moved;
+    let holds =
+        |check: &dyn Fn()| catch_unwind(AssertUnwindSafe(check)).is_ok();
+    let checks = [
+        (
+            "changed",
+            holds(&|| clip::changed_since(clip, &press, (now, true))),
+        ),
+        (
+            "over",
+            holds(&|| clip::not_over(clip, &press, [now, wrote])),
+        ),
+        ("missing", unrestored(clip, &press.said, now).is_empty()),
+    ];
+    let refused: Vec<_> =
+        checks.iter().filter(|c| !c.1).map(|c| c.0).collect();
+    refused.join(" ")
+}
+
+/// Who wrote the todo file, and what it then holds.
+type Step<'a> = (Writer, &'a str);
+
+#[derive(Clone, Copy, Debug)]
+enum Writer {
+    /// A key of the list.
+    Key,
+    /// The undo of the last key.
+    Undo,
+    /// Another program.
+    Other,
+}
+
+/// `clip` after a key of the list, which wrote `to` over `now` and left the
+/// undo and redo stacks `stacks`: it added or took out the last lines alone.
+fn keyed(
+    mut clip: Clip,
+    [now, to]: [&Files; 2],
+    stacks: ([usize; 2], Option<crate::history::Way>),
+) -> Clip {
+    let rows = lines(&to[0]).len();
+    let moved: Vec<_> = (0..lines(&now[0]).len())
+        .map(|row| Some(row).filter(|r| *r < rows))
+        .collect();
+    for links in &mut clip.links {
+        links.follow(&moved, (now, to), stacks);
+    }
+    let board = (&b"B id:b\nC id:b\nD id:d"[..], 0);
+    clip_after(clip, (false, stacks, &moved), (now, to), board)
+}
+
+// what is written between the cut that left `H` and `K`, its `B id:b` gone
+// with the `dep:b` of `H`, and the last write before the paste: the second
+// cut takes out `C id:b` or `D id:d`
+const OTHER: &[Step<'_>] = &[(Key, "H\nK dep:b\nC id:b"), (Key, "H\nK")];
+const SAME: &[Step<'_>] = &[(Key, "H dep:b\nK\nC id:b"), (Key, "H\nK")];
+const UNSURE: &[Step<'_>] = &[
+    (Other, "H +r\nK"),
+    (Key, "H +r dep:b\nK\nC id:b"),
+    (Key, "H +r\nK"),
+];
+const AGAIN: &[Step<'_>] = &[
+    (Other, "H +r\nK"),
+    (Key, "H +r dep:b\nK\nC id:b"),
+    (Key, "H +r\nK"),
+    (Key, "H +r dep:b\nK\nC id:b"),
+    (Key, "H +r\nK"),
+];
+const UNDONE: &[Step<'_>] = &[
+    (Undo, "H dep:b\nK\nB id:b"),
+    (Key, "H\nK dep:b\nC id:b"),
+    (Key, "H\nK"),
+];
+const TWO: &[Step<'_>] = &[(Key, "H +r dep:d\nK\nD id:d"), (Key, "H +r\nK")];
+const REWORDED: &[Step<'_>] = &[
+    (Key, "H +r\nK"),
+    (Key, "H +r dep:b\nK\nC id:b"),
+    (Key, "H +r\nK"),
+];
+
+/// The writes between the first cut and the last, the last, what the paste
+/// wrote and says, and the checks that refuse it.
+type Cuts = (
+    &'static [Step<'static>],
+    Step<'static>,
+    &'static str,
+    Vec<C>,
+    &'static str,
+);
+
+/// The pastes [`cuts_count`] judges.
+fn cuts() -> Vec<Cuts> {
+    let gone = |n| vec![C::DependentGone("b".into(), n)];
+    let not = || C::Unrestored("b".into());
+    let lost = |n| vec![C::DependentChanged("b".into(), n), not()];
+    let (all, all_put) = ((Other, "H +x\nK +x"), "H +x\nK +x\nB id:b");
+    let (none, none_put) = ((Other, " "), " \nB id:b");
+    let (first, first_put) = ((Key, "H\nK"), "H dep:b\nK\nB id:b");
+    let (held, held_put) = ((Key, "H +r\nK"), "H +r dep:b\nK\nB id:b");
+    vec![
+        (OTHER, all, all_put, lost(2), ""),
+        (OTHER, all, all_put, lost(1), "missing"),
+        (OTHER, none, none_put, gone(2), ""),
+        (OTHER, none, none_put, gone(1), "changed missing"),
+        (SAME, all, all_put, lost(1), ""),
+        (SAME, all, all_put, lost(2), "changed over"),
+        (SAME, none, none_put, gone(1), ""),
+        (SAME, none, none_put, gone(2), "changed over"),
+        (UNSURE, all, all_put, lost(1), ""),
+        (UNSURE, all, all_put, lost(2), ""),
+        (UNSURE, all, all_put, lost(3), "changed over"),
+        (UNSURE, all, all_put, vec![], "missing"),
+        (UNSURE, held, held_put, lost(1), ""),
+        (AGAIN, all, all_put, lost(1), ""),
+        (UNDONE, all, all_put, lost(1), ""),
+        (UNDONE, all, all_put, lost(2), "changed over"),
+        // as the cut of another id left it
+        (TWO, held, held_put, vec![], "missing"),
+        // back to the words the first cut left it
+        (REWORDED, first, first_put, vec![], ""),
+        (UNSURE, first, first_put, vec![], ""),
+    ]
+}
+
+/// Two cuts of lines with one id, each with the dependents it unlinked: the
+/// paste says each dependent once, also one both cuts unlinked, of which a
+/// write behind the list between them leaves it unsure.
+fn cuts_count(files: &impl Fn(&[u8]) -> Files) {
+    for (steps, last, wrote, said, refused) in cuts() {
+        let mut clip = Clip::default();
+        let mut now = files(b"H dep:b\nK\nB id:b");
+        let steps = [&[(Key, "H\nK")], steps, &[last]].concat();
+        let mut depth = 0;
+        for (by, to) in &steps {
+            let to = files(to.as_bytes());
+            match by {
+                Key => {
+                    depth += 1;
+                    clip = keyed(clip, [&now, &to], ([depth, 0], None));
+                }
+                Undo => {
+                    depth -= 1;
+                    let way = Some(crate::history::Way::Undo);
+                    clip = keyed(clip, [&now, &to], ([depth, 1], way));
+                }
+                Other => clip.behind(&to),
+            }
+            now = to;
+        }
+        let got = refusals(&clip, [&now, &files(wrote.as_bytes())], &said);
+        assert_eq!(got, refused, "{steps:?} {said:?}");
     }
 }
 

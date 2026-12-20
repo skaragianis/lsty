@@ -71,7 +71,6 @@ pub(crate) enum Lie {
     AlreadyThereAsAlreadyAtTop,
     StampByTextAsIsDone,
     WouldBeEmptyAsIsDone,
-    ChangedSinceAsDeleted,
     SeriesEndedAsBadRec,
     BadRecAsSeriesEnded,
     DeprioritizedAsNoPriority,
@@ -160,6 +159,8 @@ pub(crate) enum Lie {
     DependentChangedAsGone,
     DependentGoneAsChanged,
     DependentGoneId,
+    DependentChangedCount,
+    DependentGoneCount,
     TasksCount,
     TasksDidAs,
     TasksPassedAs,
@@ -775,7 +776,6 @@ const fn other_fixed(fixed: Fixed) -> &'static [(Lie, Fixed)] {
         }
         Fixed::StampByText => &[(Lie::StampByTextAsIsDone, Fixed::IsDone)],
         Fixed::WouldBeEmpty => &[(Lie::WouldBeEmptyAsIsDone, Fixed::IsDone)],
-        Fixed::ChangedSince => &[(Lie::ChangedSinceAsDeleted, Fixed::Deleted)],
         Fixed::SeriesEnded => &[(Lie::SeriesEndedAsBadRec, Fixed::BadRec)],
         Fixed::BadRec => &[(Lie::BadRecAsSeriesEnded, Fixed::SeriesEnded)],
         Fixed::Deprioritized => {
@@ -921,15 +921,16 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
         C::Cycle(path) => Some((Lie::CycleCut, C::Cycle(cut(path)))),
         C::Unrestored(id) => Some((
             Lie::UnrestoredAsDependentGone,
-            C::DependentGone(id.clone()),
+            C::DependentGone(id.clone(), 1),
         )),
-        C::DependentGone(id) => Some((
+        C::DependentGone(id, n) => Some((
             Lie::DependentGoneAsChanged,
-            C::DependentChanged(id.clone()),
+            C::DependentChanged(id.clone(), *n),
         )),
-        C::DependentChanged(id) => {
-            Some((Lie::DependentChangedAsGone, C::DependentGone(id.clone())))
-        }
+        C::DependentChanged(id, n) => Some((
+            Lie::DependentChangedAsGone,
+            C::DependentGone(id.clone(), *n),
+        )),
         // changed when a line is not as read, else moved (`prompt.rs`
         // `counted`)
         C::Count(Count::Tasks(n, Tasks::Moved)) => Some((
@@ -944,6 +945,7 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
         | C::Archived(..)
         | C::FinishedMove(..)
         | C::Followed(..)
+        | C::ChangedSince(_)
         | C::Blocked(..)
         | C::Mismatch(..)
         | C::Twins(..)

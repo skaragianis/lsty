@@ -102,6 +102,7 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
             vec![Part::Name(Slot::One(at)), Part::NotInWords(id)]
         }
         C::Relinked(names)
+        | C::ChangedSince(names)
         | C::Unblocked(names)
         | C::Looped(names)
         | C::Cycle(names) => named(names, []),
@@ -125,8 +126,8 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
             Part::File(file),
         ],
         C::Unrestored(id) => vec![Part::Id(Lie::UnrestoredId, id)],
-        C::DependentChanged(i) => vec![Part::Id(Lie::DependentChangedId, i)],
-        C::DependentGone(id) => vec![Part::Id(Lie::DependentGoneId, id)],
+        C::DependentChanged(id, n) => dependents(id, n, CHANGED),
+        C::DependentGone(id, n) => dependents(id, n, GONE),
         C::Count(count) => counted(count)?,
         C::Said(fixed) => vec![Part::Sibling(Leaf::Fixed(fixed))],
         C::Hint(hint) | C::Tail(hint) => hinted(hint)?,
@@ -152,6 +153,22 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
         C::Pending(files, how) => panic!("a write stopped: {files:?} {how:?}"),
         C::Stopped(w, l) => panic!("a write stopped: {w:?} {l:?}"),
     })
+}
+
+/// The lies of the id and of the count of dependents changed since.
+const CHANGED: [Lie; 2] =
+    [Lie::DependentChangedId, Lie::DependentChangedCount];
+
+/// The lies of the id and of the count of dependents gone.
+const GONE: [Lie; 2] = [Lie::DependentGoneId, Lie::DependentGoneCount];
+
+/// The parts of what a paste says of `n` dependents of `id`.
+fn dependents<'a>(
+    id: &'a mut String,
+    n: &'a mut usize,
+    [of_id, of_count]: [Lie; 2],
+) -> Vec<Part<'a>> {
+    vec![Part::Id(of_id, id), Part::Count(of_count, n)]
 }
 
 /// The parts of what a clause says of its task, `of`.

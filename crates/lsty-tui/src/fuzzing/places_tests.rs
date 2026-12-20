@@ -79,7 +79,7 @@ pub(super) fn places_say_what_their_clause_does() {
             [(1, Said::Already, At::After)].to_vec(),
         ),
         (
-            fixed(2, Fixed::ChangedSince),
+            C::ChangedSince(vec![row(2)]),
             [(2, Said::Left, At::After)].to_vec(),
         ),
         (

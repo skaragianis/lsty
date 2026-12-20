@@ -1,7 +1,7 @@
 //! The dependents the lines of the clipboard hold since the write that
 //! unlinked them, and the clauses a paste says of those it did not put back.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeSet};
 
 use lsty_core::{
     clip::Pasteboard,
@@ -13,7 +13,7 @@ use super::{
     Files, Press, Side, Spot, but_deps,
     claims::{lines, rows_kept, twins},
     line_at,
-    said::{By, Kind, Message},
+    said::{By, Clause, Kind, Message},
 };
 use crate::{history::Way, test_util::Board};
 
@@ -56,6 +56,46 @@ impl Clip {
         self.links.iter().filter(|l| !l.taken())
     }
 
+    /// The ids of the dependents a paste is given.
+    fn ids(&self) -> BTreeSet<&[u8]> {
+        self.usable().map(|l| &l.id[..]).collect()
+    }
+
+    /// The dependents of `id` a paste is given, each once ([`Since::who`]),
+    /// as the last cut of it left it.
+    fn dependents(&self, id: &[u8]) -> Vec<Dependent<'_>> {
+        let mut each: Vec<Dependent<'_>> = Vec::new();
+        let ours = self.links.iter().rev();
+        let ours = ours.filter(|l| !l.taken() && l.id == id);
+        for (links, since) in ours.flat_map(|l| l.free().map(move |s| (l, s)))
+        {
+            if each.iter().any(|d| d.since.who == since.who) {
+                continue;
+            }
+            let doubt = each.iter().any(|d| d.since.maybe == Some(since.who));
+            each.push(Dependent {
+                links,
+                since,
+                doubt,
+            });
+        }
+        each
+    }
+
+    /// Whether the line of `d` in `before` is as one of the cuts of it left
+    /// it, or waits for the id again.
+    fn keeps(&self, d: &Dependent<'_>, before: &Files) -> bool {
+        let Dependent { links, since, .. } = d;
+        let same = [Some(since.who), since.maybe];
+        links.line_in(since, before).is_some_and(|line| {
+            let cut =
+                |s: &Since| same.contains(&Some(s.who)) && s.left == line;
+            let left = |l: &Links| l.since.iter().any(cut);
+            let waits = Line::parse(line).tags().deps.contains(&&links.id[..]);
+            waits || self.links.iter().filter(|l| l.uncut()).any(left)
+        })
+    }
+
     /// Follows the dependents over a write behind the list, to `read`
     /// ([`Links::behind`]).
     pub(super) fn behind(&mut self, read: &Files) {
@@ -70,6 +110,15 @@ impl Clip {
         let id = id.map(str::as_bytes);
         self.usable().filter(move |l| Some(l.id.as_slice()) == id)
     }
+}
+
+/// A dependent of an id a paste is given, and the line whose cut left it.
+/// With `doubt` it may be one a later cut unlinked again: the list, which
+/// may have lost it behind its back by then, may count it as another.
+struct Dependent<'c> {
+    links: &'c Links,
+    since: &'c Since,
+    doubt: bool,
 }
 
 /// A line of the clipboard, its id, each dependent the write that unlinked
@@ -113,7 +162,9 @@ type Stood = (Option<usize>, Vec<u8>);
 /// it while it stood on a task line, and while a key of the list had its
 /// line out, blank, which the undo or redo that gives it back forgets; and
 /// the text and rank among the lines with that text of the line that key
-/// took out.
+/// took out; and which dependent it is (`who`), the same in each cut that
+/// unlinked it from the id, and the one it may be too (`maybe`), which a
+/// write behind the list may not have kept before the cut.
 #[derive(Clone)]
 pub(super) struct Since {
     pub(super) left: Vec<u8>,
@@ -126,6 +177,8 @@ pub(super) struct Since {
     brought: Vec<usize>,
     rank: usize,
     text: Vec<u8>,
+    who: usize,
+    maybe: Option<usize>,
     /// The key after the cut that gave it its `dep:` back, by the depth it
     /// left.
     back: Option<usize>,
@@ -145,12 +198,32 @@ struct Flags {
 }
 
 impl Links {
+    /// Tells which dependent each is, just cut: the one the last of the cuts
+    /// before it (`older`) unlinked from the id on its row, else a new one.
+    fn known(&mut self, older: &[Self]) {
+        let depth = self.stacks[0];
+        let held: usize = older.iter().map(|l| l.since.len()).sum();
+        for (n, since) in self.since.iter_mut().enumerate() {
+            let on = |s: &&Since| s.at(depth).0 == since.at(depth).0;
+            let older = older.iter().rev().filter(|l| l.id == self.id);
+            (since.who, since.maybe) =
+                match older.flat_map(|l| &l.since).find(on) {
+                    None => (held + n, None),
+                    Some(s) if s.did(|f| f.unsure) => (held + n, Some(s.who)),
+                    Some(s) => (s.who, s.maybe),
+                };
+        }
+    }
+
     /// Whether no paste is given the dependents: the cut does not stand,
     /// or a paste that took them does.
     fn taken(&self) -> bool {
-        !self.on(self.made)
-            || self.on(self.pasted)
-            || self.since.iter().all(|s| self.on(s.back))
+        !self.uncut() || self.since.iter().all(|s| self.on(s.back))
+    }
+
+    /// Whether the cut stands and no paste took it, whoever has the links.
+    fn uncut(&self) -> bool {
+        self.on(self.made) && !self.on(self.pasted)
     }
 
     /// Whether the step that left the undo stack `step` deep stands.
@@ -722,9 +795,10 @@ pub(super) fn clip_after(
         let at =
             |l: &Links| l.line == line && [l.made, l.pasted].contains(&step);
         if !links.iter().any(at)
-            && let Some(made) =
+            && let Some(mut made) =
                 unlinks(line, ((stacks, way), moved), (before, wrote), &gave)
         {
+            made.known(&links);
             links.push(made);
         }
     }
@@ -745,8 +819,7 @@ fn taken(
     (now, moved): (usize, &Moved),
 ) -> Vec<Gave> {
     let put = given(links, files, (now, moved));
-    let free = |l: &&mut Links| l.on(l.made) && !l.on(l.pasted);
-    for l in links.iter_mut().filter(free) {
+    for l in links.iter_mut().filter(|l| l.uncut()) {
         l.pasted = Some(now);
         let copies = put.iter().filter(|g| g.was.contains(&l.id));
         l.was.extend(copies.map(|g| g.id.clone()));
@@ -770,8 +843,7 @@ fn given(
         // this paste may have given the `dep:` back already
         let took = |l: &&Links| {
             let kept = |s: &Since| s.back.is_none_or(|d| d >= now);
-            let free = l.on(l.made) && !l.on(l.pasted);
-            l.line == line && free && l.since.iter().any(kept)
+            l.line == line && l.uncut() && l.since.iter().any(kept)
         };
         let ours: Vec<_> = links.iter().filter(took).collect();
         let ids = ours.iter().flat_map(|l| l.was.iter().chain([&l.id]));
@@ -826,6 +898,8 @@ fn unlinks(
             brought: Vec::new(),
             rank: 0,
             text: Vec::new(),
+            who: 0,
+            maybe: None,
             back: None,
         }
     };
@@ -855,47 +929,81 @@ pub(super) fn unrestored<'c>(
     said: &Message,
     before: &Files,
 ) -> Vec<&'c [u8]> {
-    let kept = |l: &Links, s: &Since| {
-        l.line_in(s, before).is_some_and(|line| {
-            let waits = Line::parse(line).tags().deps.contains(&&l.id[..]);
-            line == s.left || waits
-        })
-    };
-    let mut missing: Vec<&[u8]> = (clip.usable())
-        .flat_map(|l| {
-            let lost = l.free().filter(|s| !kept(l, s));
-            lost.map(|_| l.id.as_slice())
-        })
-        .collect();
+    let mut missing = Vec::new();
+    for id in clip.ids() {
+        let each = clip.dependents(id);
+        let lost = each.iter().filter(|d| !d.doubt && !clip.keeps(d, before));
+        missing.extend(lost.map(|_| id));
+    }
     for c in &said.clauses {
-        if let Kind::Unrestored(id) | Kind::Gone(id) = &c.kind {
+        if let Some((id, n)) = lost_by(c) {
             // one with nothing to put back may still be said, by its id
             let ours = clip.usable().any(|l| l.id == id.as_bytes());
             assert!(ours, "no dependent of {id} in the clipboard: {c:?}");
-            take(&mut missing, id.as_bytes());
-        } else if !matches!(c.kind, Kind::ChangedSince(_)) {
+            for _ in 0..n {
+                take(&mut missing, id.as_bytes());
+            }
+        } else {
             assert!(c.kind.by() != By::Clip, "{c:?}");
         }
     }
     missing
 }
 
+/// The id a clause says dependents of are not given back, and how many it
+/// counts; `dep:b not restored` counts none, as the clause before it does.
+fn lost_by(c: &Clause) -> Option<(&str, usize)> {
+    match (&c.kind, &c.of) {
+        (Kind::Gone(id, n) | Kind::ChangedSince(id, n), _) => {
+            Some((id.as_str(), *n))
+        }
+        (Kind::Unrestored(id), _) => Some((id.as_str(), 0)),
+        (Kind::Left, Some(id)) => Some((id.as_str(), 1)),
+        _ => None,
+    }
+}
+
+/// Checks that a paste counts no more dependents of an id lost than it
+/// left without saying why: not one whose `dep:` it gave back, nor one that
+/// held the link before it, but for one a write behind the list may not have
+/// kept, which it may say changed since whatever its line holds.
+pub(super) fn not_over(clip: &Clip, press: &Press<'_>, files: [&Files; 2]) {
+    for id in clip.ids() {
+        let left = |d: &&Dependent<'_>| {
+            let (l, s) = (d.links, d.since);
+            let had = l.line_in(s, files[0]).map_or_default(deps);
+            let row = s.at(l.stacks[0]).0.and_then(|r| at(press.moved[0], r));
+            let has = row.and_then(|r| line_at(files[1], (0, r))).map(deps);
+            let given =
+                has.is_some_and(|h| h.iter().any(|d| !had.contains(d)));
+            let held = had.iter().any(|h| h == id);
+            d.doubt || !given && (s.did(|f| f.unsure) || !held)
+        };
+        let left = clip.dependents(id).iter().filter(left).count();
+        let lost = press.said.clauses.iter().filter_map(lost_by);
+        let ours = lost.filter(|(i, _)| i.as_bytes() == id);
+        let said: usize = ours.map(|(_, n)| n).sum();
+        assert!(said <= left, "{said} lost of {left}: {}", press.name);
+    }
+}
+
 /// Checks that each dependent a paste that wrote (`pasted`) says changed
 /// since (`id`) is one a write behind the list may not have kept since the
 /// cut ([`Since`]), whether the list read it or not; that each it says is
-/// gone is
-/// ([`gone`]); and that it says gone of each surely gone ([`gone_said`]).
+/// gone is ([`gone`]); and that it says gone of each surely gone
+/// ([`gone_said`]).
 pub(super) fn changed_since(
     clip: &Clip,
     press: &Press<'_>,
     (before, pasted): (&Files, bool),
 ) {
     for c in &press.said.clauses {
-        let held = if let Kind::ChangedSince(id) = &c.kind {
-            clip.of(Some(id))
-                .any(|l| l.free().any(|s| s.did(|f| f.unsure)))
-        } else if let Kind::Gone(id) = &c.kind {
-            gone(clip, id, before)
+        let held = if let Kind::ChangedSince(id, n) = &c.kind {
+            let each = clip.dependents(id.as_bytes());
+            let unsure = |d: &&Dependent<'_>| d.since.did(|f| f.unsure);
+            each.iter().filter(unsure).count() >= *n
+        } else if let Kind::Gone(id, n) = &c.kind {
+            gone(clip, id, before) >= *n
         } else {
             true
         };
@@ -911,32 +1019,40 @@ pub(super) fn changed_since(
 /// write behind it made unsure, where no task line stands.
 fn gone_said(clip: &Clip, press: &Press<'_>, before: &Files) {
     let said = |id: &[u8]| {
-        let gone = |k: &Kind| matches!(k, Kind::Gone(i) if i.as_bytes() == id);
-        press.said.clauses.iter().any(|c| gone(&c.kind))
+        let gone = |c: &Clause| match lost_by(c) {
+            Some((i, n)) if i.as_bytes() == id => {
+                usize::from(matches!(c.kind, Kind::Gone(..))) * n
+            }
+            _ => 0,
+        };
+        press.said.clauses.iter().map(gone).sum::<usize>()
     };
-    for l in clip.usable() {
-        let blanked =
-            |s: &Since| !s.did(|f| f.unsure) && blank(s.line(l.stacks[0]));
-        let sure = l.free().any(|s| {
-            (s.did(|f| f.gone) || blanked(s)) && !l.stands(s, before)
-        });
-        assert!(!sure || said(&l.id), "gone unsaid: {}", press.name);
+    for id in clip.ids() {
+        let sure = |d: &&Dependent<'_>| {
+            let (l, s) = (d.links, d.since);
+            let blanked = !s.did(|f| f.unsure) && blank(s.line(l.stacks[0]));
+            (s.did(|f| f.gone) || blanked) && !l.stands(s, before)
+        };
+        let sure = clip.dependents(id).iter().filter(sure).count();
+        assert!(said(id) >= sure, "gone unsaid: {}", press.name);
     }
 }
 
-/// Whether a dependent of `id` the clipboard holds is gone from the todo
+/// How many dependents of `id` the clipboard holds are gone from the todo
 /// file of `before`: no write behind the list having moved or changed it,
 /// no task line stands where the list followed it and none holds its line;
 /// one a write behind the list surely took out ([`took_only`]) is so.
-pub(super) fn gone(clip: &Clip, id: &str, before: &Files) -> bool {
+pub(super) fn gone(clip: &Clip, id: &str, before: &Files) -> usize {
     let tasks = lines(&before[0]);
-    let gone = |l: &Links, s: &Since| {
+    let gone = |d: &&Dependent<'_>| {
+        let (l, s) = (d.links, d.since);
         let line = s.line(l.stacks[0]);
         !s.did(|f| f.lost)
             && !l.stands(s, before)
             && (s.did(|f| f.gone) || blank(line) || !tasks.contains(&line))
     };
-    clip.of(Some(id)).any(|l| l.free().any(|s| gone(l, s)))
+    let each = clip.dependents(id.as_bytes());
+    each.iter().filter(gone).count()
 }
 
 /// Whether `press` is a paste that wrote.
@@ -1049,6 +1165,7 @@ pub(super) fn unrestored_held(
     let missing = unrestored(clip, &press.said, files[0]);
     let pasted = pasted(press, files);
     changed_since(clip, press, (files[0], pasted));
+    not_over(clip, press, files);
     assert!(
         !pasted || missing.is_empty(),
         "not restored: {}",

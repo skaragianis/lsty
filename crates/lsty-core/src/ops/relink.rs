@@ -1,6 +1,10 @@
 //! Giving the dependents of a moved task their `dep:` back.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    iter,
+    sync::Arc,
+};
 
 use super::{
     cascade::follow,
@@ -9,7 +13,7 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Clause, Fixed, FoundId, Msg, Name, Nr, Of, lossy},
+    errs::{Clause, FoundId, Msg, Name, Nr, lossy},
     todotxt::Line,
 };
 
@@ -24,9 +28,12 @@ pub struct Relink {
     /// written on, whatever it reads.
     pub lost: bool,
     /// The line before the delete took `dep:` from it.
-    pub before: Vec<u8>,
+    pub before: Box<[u8]>,
     /// The line as the delete left it.
-    pub after: Vec<u8>,
+    pub after: Box<[u8]>,
+    /// The same, of the delete before it that unlinked the dependent from
+    /// the id, when no paste took that.
+    pub older: Option<Box<Self>>,
 }
 
 /// An own line that went in as a move, or as a copy.
@@ -35,37 +42,80 @@ pub(super) struct Moved<'a> {
     pub(super) id: Vec<u8>,
     /// The new id of a copy, which its dependents wait for instead.
     pub(super) copy: Option<FoundId>,
+    /// The dependents of the id, each once, on one line of the id alone.
     pub(super) relink: &'a [Relink],
 }
 
-/// What the restores of one paste share: for each id that went in only as
-/// a copy, the copy's id.
-struct Shared {
-    copies: HashMap<Vec<u8>, FoundId>,
+/// Why a dependent was not given its `dep:` back.
+enum Loss {
+    /// It is on no line.
+    Gone,
+    /// The list lost it: it names no row.
+    Lost,
+    /// Its row, which changed since.
+    Changed(Box<Name>),
+}
+
+/// The dependents of one pasted line not given back.
+#[derive(Default)]
+struct Losses {
+    gone: usize,
+    lost: usize,
+    changed: Vec<Name>,
+}
+
+impl Losses {
+    fn add(&mut self, loss: Loss) {
+        match loss {
+            Loss::Gone => self.gone += 1,
+            Loss::Lost => self.lost += 1,
+            Loss::Changed(name) => self.changed.push(*name),
+        }
+    }
+
+    /// Adds to `said` how many dependents of `id` are gone, then which
+    /// changed since, and that its `dep:` is not restored.
+    fn say(mut self, id: &[u8], said: &mut Vec<Msg>) {
+        if self.gone > 0 {
+            said.push(Clause::DependentGone(lossy(id), self.gone).into());
+        }
+        let mut since = Msg::default();
+        if self.lost > 0 {
+            since = since.with(Clause::DependentChanged(lossy(id), self.lost));
+        }
+        if !self.changed.is_empty() {
+            self.changed.sort_by_key(|n| n.place);
+            since = since.with(Clause::ChangedSince(self.changed));
+        }
+        if !since.clauses().is_empty() {
+            said.push(since.with(Clause::Unrestored(lossy(id))));
+        }
+    }
 }
 
 /// Restores the dependents of the pasted lines and says so.
 pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
-    let mut shared = Shared {
-        copies: copies_of(moved),
-    };
+    let copies = copies_of(moved);
     let mut nrs = Vec::new();
     let mut back = HashSet::new();
-    let mut warns = Vec::new();
+    let mut unrestored = Vec::new();
     for line in moved {
+        let mut losses = Losses::default();
         for dependent in line.relink {
-            match tx.restore(&mut shared, line, dependent) {
+            match tx.restore(&copies, line, dependent) {
                 Ok(Some(nr)) if back.insert(nr.row()) => nrs.push(nr),
                 Ok(_) => {}
-                Err(warning) => warns.push(warning),
+                Err(loss) => losses.add(loss),
             }
         }
+        losses.say(&line.id, &mut unrestored);
     }
     if !nrs.is_empty() {
+        nrs.sort_by_key(|n| n.place);
         tx.say(Clause::Relinked(nrs));
     }
-    for warning in warns {
-        tx.say(warning);
+    for said in unrestored {
+        tx.say(said);
     }
 }
 
@@ -81,44 +131,49 @@ fn copies_of(moved: &[Moved<'_>]) -> HashMap<Vec<u8>, FoundId> {
 }
 
 impl Tx {
-    /// Puts the dependent of `relink` back as it was, each `dep:` it lost on
-    /// an id copied made one on the copy: its number, or the warning why
-    /// not. A dependent that waits for the line's id again is left
-    /// as it is, unsaid; a loop a link closes is written, and the paste
-    /// says it with every loop it makes. A dependent several lines
-    /// unlinked is written once: each of its links holds it as the cut
-    /// found it, and gone, changed since and lost are of the dependent,
-    /// so its links agree; the first writes it with all of them back and
-    /// the rest find it written.
+    /// Puts the dependent of `relink` back as a cut that left it as it is
+    /// found it, each `dep:` it lost on an id copied made one on the copy:
+    /// its name, or why not. A dependent that waits for the line's id again
+    /// is left as it is, unsaid; a loop a link closes is written, and the
+    /// paste says it with every loop it makes. One another line of the paste
+    /// put back gets only the `dep:` it lacks.
     fn restore(
         &mut self,
-        shared: &mut Shared,
+        copies: &HashMap<Vec<u8>, FoundId>,
         line: &Moved<'_>,
         relink: &Relink,
-    ) -> Result<Option<Name>, Msg> {
-        let text = lossy(&line.id);
-        let gone = || Msg::from(Clause::DependentGone(text.clone()));
-        let index = self.dependent_of(relink, &text)?.ok_or_else(gone)?;
+    ) -> Result<Option<Name>, Loss> {
+        let index = self.dependent_of(relink)?;
         let at = self.todo.line_ref(index);
         let position = self.todo.position(index);
-        let name = Self::named_at(at, position).map_err(|_| gone())?;
+        let name = Self::named_at(at, position).map_err(|_| Loss::Gone)?;
         let row = &self.todo.rows()[index];
-        // whether it waits for `id` already: that link no cut took
-        let waits = |id: &[u8]| {
-            Line::parse_shared(&row.orig).deps().any(|dep| dep == id)
+        let waits = |text: &Arc<[u8]>, id: &[u8]| {
+            Line::parse_shared(text).tags().deps.contains(&id)
         };
-        if waits(&line.id) {
+        if waits(&row.orig, &line.id) {
             return Ok(None);
         }
-        let copy = |id: &[u8]| shared.copies.get(id).filter(|_| !waits(id));
-        let back = follow(copy, &Line::parse(&relink.before));
-        if back.as_ref().is_some_and(|b| *row.raw == *b.raw()) {
+        let written = !row.as_read();
+        let id = copies.get(&line.id).map_or(&line.id[..], FoundId::bytes);
+        if written && waits(&row.raw, id) {
             return Ok(Some(name));
         }
-        let unchanged = *row.orig == *relink.after;
-        let Some(back) = back.filter(|_| unchanged) else {
-            let said = name.of(Of::Fixed(Fixed::ChangedSince));
-            return Err(said.with(Clause::Unrestored(text)));
+        let cut = iter::successors(Some(relink), |r| r.older.as_deref())
+            .find(|r| *row.orig == *r.after);
+        let back = cut.and_then(|cut| {
+            if written {
+                let dep = [b"dep:", id].concat();
+                Line::parse_shared(&row.raw).append_token(&dep).ok()
+            } else {
+                // a `dep:` it still has, no cut took
+                let copy =
+                    |d: &[u8]| copies.get(d).filter(|_| !waits(&row.orig, d));
+                follow(copy, &Line::parse(&cut.before))
+            }
+        });
+        let Some(back) = back else {
+            return Err(Loss::Changed(Box::new(name)));
         };
         if let Some(row) = self.todo.row_mut(index) {
             row.raw = back.shared();
@@ -128,30 +183,22 @@ impl Tx {
         Ok(Some(name))
     }
 
-    /// The row the dependent of `relink` stands on, none when it is gone
-    /// (taken out, here or behind the action), or the warning that the
-    /// list lost it: moved, twinned or edited behind the action.
-    fn dependent_of(
-        &self,
-        relink: &Relink,
-        text: &str,
-    ) -> Result<Option<usize>, Msg> {
-        let lost = || {
-            let said = Msg::from(Clause::DependentChanged(text.to_owned()));
-            said.with(Clause::Unrestored(text.to_owned()))
-        };
+    /// The row the dependent of `relink` stands on, or whether it is gone
+    /// (taken out, here or behind the action) or the list lost it: moved,
+    /// twinned or edited behind the action.
+    fn dependent_of(&self, relink: &Relink) -> Result<usize, Loss> {
         if relink.lost {
-            return Err(lost());
+            return Err(Loss::Lost);
         }
         let index = match self.landing.stand(relink.nr.map(Nr::index)) {
             Stand::At(index) => index,
-            Stand::Gone => return Ok(None),
-            Stand::Lost => return Err(lost()),
+            Stand::Gone => return Err(Loss::Gone),
+            Stand::Lost => return Err(Loss::Lost),
         };
         let blank = |row: &Row| Line::is_blank_text(&row.orig);
         if self.todo.rows().get(index).is_none_or(blank) {
-            return Ok(None);
+            return Err(Loss::Gone);
         }
-        Ok(Some(index))
+        Ok(index)
     }
 }
