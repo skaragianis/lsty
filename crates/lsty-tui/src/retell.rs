@@ -4,6 +4,7 @@
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet, VecDeque},
+    hash::{BuildHasherDefault, Hasher},
     sync::Arc,
 };
 
@@ -248,24 +249,41 @@ impl<'a> Retelling<'a> {
 /// find no single task now, each id once.
 #[derive(Default)]
 pub(crate) struct Missing {
-    ids: HashSet<errs::FoundId>,
+    ids: HashSet<errs::FoundId, BuildHasherDefault<Fnv>>,
     said: Vec<Msg>,
+}
+
+/// FNV-1a, for the few bytes of an id: the standard hash would cost a redo
+/// of a `dep:` on thousands of missing ids more than the rest of what it
+/// says of them.
+#[derive(Default)]
+struct Fnv(u64);
+
+impl Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
 }
 
 impl Missing {
     /// Adds what an edit says of `id`, unless it is said: `e`, or the lines
     /// of `snap` that share it.
     fn add(&mut self, snap: &Snapshot, id: errs::FoundId, e: &errs::Error) {
-        if self.ids.contains(&id) {
+        let twins =
+            (e.code() != Code::NoTask).then(|| snap.first_with(id.bytes()));
+        if !self.ids.insert(id) {
             return;
         }
-        if e.code() == Code::NoTask {
-            self.said.push(e.said().clone());
-        } else {
-            self.said
-                .extend(snap.warnings_for(snap.first_with(id.bytes())));
+        match twins {
+            None => self.said.push(e.said().clone()),
+            Some(first) => self.said.extend(snap.warnings_for(first)),
         }
-        self.ids.insert(id);
     }
 
     /// What is said, in the order the ids came.
