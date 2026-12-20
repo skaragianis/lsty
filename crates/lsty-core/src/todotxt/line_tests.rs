@@ -464,6 +464,7 @@ fn cut_is_the_tokens_taken_one_by_one_from_the_last() {
         "a `b c` dep:x `d` dep:y",
         "\tdep:x dep:y",
         "dep:x",
+        "a\t@x b\t+y\t@z",
         "a dep:a  dep:b\tdep:c dep:d+p dep:e dep:f @c dep:g dep:h dep:i",
     ];
     for raw in lines {

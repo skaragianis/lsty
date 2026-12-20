@@ -15,6 +15,7 @@ use super::{
     tx::Tx,
     undep,
     undo_apply_tests::{outside, target, undo_it},
+    untag,
 };
 use crate::{
     errs::{Msg, Of, Result, Source},
@@ -527,6 +528,14 @@ fn on_many(
     })
 }
 
+/// One task with `n` names, each ending in a mark, untagged.
+fn untag_marked(n: usize) -> Counted {
+    let dir = folder(format!("W{}\n", " w @x;".repeat(n)), None);
+    counted(|| {
+        untag(&dir.env(), &target("1"), &["@x".to_owned()]).expect("untag");
+    })
+}
+
 /// The first of `n + 1` tasks that waits for the `n` after it, made to
 /// wait for none.
 fn undep_on_many(n: usize) -> Counted {
@@ -778,6 +787,7 @@ const GROWTH_ROWS: &[Growth] = &[
         waiting_on_many(n, false)
     }),
     ("undep of one on many", undep_on_many),
+    ("untag of many names with marks", untag_marked),
     ("ids given to chained twins", ids_of_chained_twins),
     ("ids given to plain lines between twins", ids_between_twins),
     ("many with ids removed", |n| {

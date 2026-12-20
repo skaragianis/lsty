@@ -50,10 +50,11 @@ impl Tx {
         line: &Line,
         matches: impl Fn(&TokenView<'_>) -> bool,
     ) -> Result<(Line, usize)> {
-        let cut = line.cut(&matches);
+        let cut = line.cut(matches);
         if !line.same_stamps(&cut) {
             return Err(self.stamp_word_refusal(id));
         }
-        Ok((cut, line.tokens().filter(matches).count()))
+        let removed = line.tokens().len() - cut.tokens().len();
+        Ok((cut, removed))
     }
 }

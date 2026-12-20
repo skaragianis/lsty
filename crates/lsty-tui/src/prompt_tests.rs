@@ -204,7 +204,7 @@ fn the_prompts_know_a_name_before_its_punctuation() {
     keys(&mut model, "gt+work<CR>");
     assert_eq!(todo_of(dir.path()), "Ship it for +work.\n");
     keys(&mut model, "gT+work<CR>");
-    assert_eq!(todo_of(dir.path()), "Ship it for\n");
+    assert_eq!(todo_of(dir.path()), "Ship it for.\n");
 }
 
 #[test]
