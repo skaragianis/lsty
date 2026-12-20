@@ -118,11 +118,14 @@ impl Model {
         });
     }
 
-    /// Puts the text cursor of the field at position `at`.
-    fn place_text(&mut self, at: Stop) {
+    /// Types the keys that wait in the field, then puts its text cursor at
+    /// `at`, a place in the text before them.
+    fn place_text(&mut self, mut at: Stop) {
         let held = self.waiting();
-        self.type_text(held.text);
         if let Some(draft) = &mut self.edit {
+            for stroke in held.text {
+                at = draft.field.typed_past(stroke, at);
+            }
             draft.field.place(at);
         }
         self.follow_word(false, false);

@@ -10,8 +10,8 @@ use crate::{
     msg::{Button, Gesture, Msg},
     segments::line_field,
     test_util::{
-        Between, NOW, alone, deps, gesture, instant, keys, press, reload,
-        started, todo_of, workdir,
+        Between, NOW, alone, click, deps, gesture, instant, keys, press,
+        reload, started, todo_of, workdir,
     },
 };
 
@@ -435,6 +435,38 @@ fn a_rebound_commit_key_saves_on_the_word_typed() {
             Some(saved),
             "{pressed}"
         );
+    }
+    // (line, cursor, the keys waiting there, cell clicked, saved line with
+    // `Z` typed after the click): the click lands on the text it was on.
+    for (line, cursor, waiting, cell, saved) in [
+        ("abcd", 0, "j", 2, "jabZcd"),
+        ("abcd", 3, "j", 1, "aZbcjd"),
+        ("abcd", 2, "jk", 2, "abjkZcd"),
+        ("abcd", 2, "\u{301}", 3, "ab\u{301}cZd"),
+        ("abcd", 1, "<Del>", 3, "acZd"),
+        ("abcd", 1, "<Del>", 1, "aZcd"),
+        ("abcd", 0, "<Del>", 0, "Zbcd"),
+        ("abcd", 2, "<BS>", 2, "aZcd"),
+        ("id:a bcd", 0, "j", 6, "j id:a bZcd"),
+        ("id:a bcd", 0, "j", 0, "j Z id:a bcd"),
+        ("ab id:a cd", 2, "<Space>", 9, "ab id:a cZd"),
+        ("ab id:a cd", 2, "<Space>", 2, "abZ id:a cd"),
+    ] {
+        let dir = workdir(format!("{line}\n"));
+        let toml = format!("[insert]\ndelete_to_start = [\"{waiting}x\"]\n");
+        fs::write(dir.path().join("keys.toml"), toml).unwrap();
+        let mut model = model_of(dir.path());
+        keys(&mut model, "a<Home>");
+        let (x, y) = model.field_cursor().unwrap();
+        keys(
+            &mut model,
+            &format!("{}{waiting}", "<Right>".repeat(cursor)),
+        );
+        assert_eq!(text_of(&model), line, "{waiting} waits");
+        click(&mut model, x + cell, y);
+        keys(&mut model, "Z<CR>");
+        let case = format!("{line} {cursor} {waiting} {cell}");
+        assert_eq!(todo_of(dir.path()).trim_end(), saved, "{case}");
     }
 }
 
