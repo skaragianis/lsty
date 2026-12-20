@@ -13,9 +13,11 @@ use lsty_core::{
 #[cfg(test)]
 use super::said::ClauseKind;
 use super::{
-    Files, Message, Rows, Spot,
+    At, Files, Message, Rows, Spot,
     claims::{lines, rows_moved, touched},
     clip::Moved,
+    line_at,
+    lines::unshown,
     said::{Name, Said},
 };
 use crate::{
@@ -77,7 +79,7 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-impl Press<'_> {
+impl<'a> Press<'a> {
     /// Adds each kind of clause the press said to [`SEEN`], with the class of
     /// its key ([`Press::class`]).
     #[cfg(test)]
@@ -113,9 +115,51 @@ impl Press<'_> {
         way_of(self.aim)
     }
 
+    /// The files and the line of them that the name `n` stands for, on its
+    /// clause's own side `at` of the key ([`super::places::own`]): before
+    /// it a row is one of the list the key read, a line or an id one of the
+    /// files on disk; after it each is of the list `now` and its files.
+    pub(super) fn spot(
+        &self,
+        n: &Name,
+        at: At,
+        now: &Rows,
+    ) -> (&'a Files, Spot) {
+        let none = Rows::new();
+        let (rows, files) = match (at, n.row()) {
+            (At::Before, Some(_)) => (self.was, self.listed),
+            (At::Before, None) => (&none, self.files[0]),
+            (At::After | At::Placed, _) => (now, self.files[1]),
+        };
+        (files, line_named(n, rows, files, self.name))
+    }
+
+    /// The text of the line [`Self::spot`] finds, when there is one.
+    pub(super) fn named(
+        &self,
+        n: &Name,
+        at: At,
+        now: &Rows,
+    ) -> Option<&'a [u8]> {
+        let (files, at) = self.spot(n, at, now);
+        line_at(files, at)
+    }
+
+    /// The line after the key that is `at` before it, followed as its file
+    /// moved: none when the key took it out.
+    pub(super) fn forth(&self, (file, at): Spot) -> Option<Spot> {
+        let to = self.moved[file].get(at).copied().flatten();
+        to.map(|to| (file, to))
+    }
+
     /// The line before the key that is `at` after it, followed as its file
-    /// moved.
+    /// moved: none when the key made it. One that wrote nothing leaves each
+    /// line its place, of a list that has not read the files too, which
+    /// [`Self::moved`] is not of.
     pub(super) fn back(&self, (file, at): Spot) -> Option<Spot> {
+        if self.files[0] == self.files[1] {
+            return Some((file, at));
+        }
         let was = self.moved[file].iter().position(|&to| to == Some(at));
         was.map(|was| (file, was))
     }
@@ -183,15 +227,33 @@ pub(super) const fn way_of(aim: Option<Action>) -> Option<Way> {
     }
 }
 
+/// The line of `files` that the name `n` in a message stands for, by the
+/// list `rows` that shows them: the row it is the place of, where a place
+/// that is no row fails, or the line of a task no row shows (`unshown`). A
+/// check with a press asks [`Press::spot`].
+pub(super) fn line_named(
+    n: &Name,
+    rows: &Rows,
+    files: &Files,
+    name: &str,
+) -> Spot {
+    if let Some(row) = n.row() {
+        let at = rows.get(&row);
+        return *at.unwrap_or_else(|| panic!("no row {row}: {name}"));
+    }
+    let shown: Vec<_> = rows.values().copied().collect();
+    unshown(n, &shown, files, name)
+}
+
 /// Where each line of the todo file, and of the done file, is after a
 /// write.
 pub(super) type Shift = [Vec<Option<usize>>; 2];
 
 /// Where each line of the files `read` is in `wrote` ([`rows_moved`]), and
 /// the lines the step of the press moved between them: the last step of
-/// the stack `top` names ([`super::claims::Steps::at`]), if its todo
-/// record is the write from `read` to `wrote`. The stack keeps a step
-/// facing the way it went.
+/// the stack `top` names ([`super::claims::Steps::at`]), each of its
+/// records only if it is the write from `read` to `wrote`. The stack keeps
+/// a step facing the way it went.
 pub(super) fn moved(
     hist: &History,
     top: Option<usize>,
@@ -199,13 +261,15 @@ pub(super) fn moved(
 ) -> (Shift, Vec<Pair>) {
     let is = |a: &[Arc<[u8]>], b: &[u8]| a.iter().map(|l| &**l).eq(lines(b));
     let top = top.and_then(|n| [&hist.undo, &hist.redo][n].last());
-    let step = (top.into_iter())
-        .flat_map(|s| s.rec.files.iter().map(move |rec| (s, rec)))
-        .find(|(_, rec)| {
-            rec.source == Source::Todo
-                && is(rec.pre(), &read[0])
-                && is(rec.post(), &wrote[0])
-        });
-    let pairs = step.map_or_else(Vec::new, |(s, _)| s.pairs().to_vec());
-    (rows_moved(step.map(|(_, rec)| rec), (read, wrote)), pairs)
+    let recs = [Source::Todo, Source::Done].map(|source| {
+        let f = usize::from(source == Source::Done);
+        top?.rec.files.iter().find(|rec| {
+            rec.source == source
+                && is(rec.pre(), &read[f])
+                && is(rec.post(), &wrote[f])
+        })
+    });
+    let pairs = top.filter(|_| recs[0].is_some());
+    let pairs = pairs.map_or_else(Vec::new, |s| s.pairs().to_vec());
+    (rows_moved(recs, (read, wrote)), pairs)
 }

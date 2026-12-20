@@ -802,13 +802,14 @@ impl Kind {
 
     /// Whether `line`, the line after the key of the task a note on a
     /// recurring task names, holds what it says: an open next occurrence
-    /// with its words; a valid `rec:` on a task now won't do; else one that is
-    /// not valid.
+    /// with its words, on a line the key made (`was` nothing before it), as
+    /// another task can have the same words; a valid `rec:` on a task now
+    /// won't do; else one that is not valid.
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "only the notes of a recurring task hold of its line"
     )]
-    pub(super) fn recurs(&self, line: &Line) -> bool {
+    pub(super) fn recurs(&self, line: &Line, was: &[u8]) -> bool {
         let rec = line.tags().rec.is_some();
         match self {
             // when it is due (core `spawn.rs` `say_nexts`): the fuzz has
@@ -816,7 +817,8 @@ impl Kind {
             Self::NextAdded(t, why) => {
                 let due = |due| *why == format!("due {due}");
                 let due = line.tags().due.is_some_and(due);
-                !line.is_done() && TaskWords::of(line) == *t && due
+                let made = was.is_empty() && !line.is_done();
+                made && TaskWords::of(line) == *t && due
             }
             Self::Series(Fixed::BadRec, _) => !rec,
             Self::Series(Fixed::SeriesEnded, _) => rec && line.has_wontdo(),

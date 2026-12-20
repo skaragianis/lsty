@@ -117,7 +117,8 @@ enum After {
 }
 
 use After::{Acted, Bare, Gc, NewDone, NewId, Of, Switch};
-use At::{D, L, R};
+
+use self::At::{D, L, R};
 
 /// A refusal: its id, its count of lines, the other lines it names, and
 /// what it says after.

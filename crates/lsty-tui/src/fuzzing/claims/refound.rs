@@ -3,12 +3,12 @@
 
 use lsty_core::{
     errs::{Role, lossy},
+    keys::Action,
     todotxt::Line,
 };
 
 use super::{
-    super::{clip::Moved, waits::holders},
-    Files, Head, Kind, Link, line_at,
+    super::waits::holders, Files, Head, Kind, Link, Press, Spot, line_at,
 };
 
 /// Whether `h`, if a move finished, is said again by an undo or a redo that
@@ -19,51 +19,47 @@ pub(super) fn found_after(h: &Head, files: &Files) -> bool {
         || id.is_some_and(|id| holders(files, id).len() == 1)
 }
 
-/// The clauses `heads` of a step or of its undo or redo (`redo`) from the
-/// files `before` it to those it `wrote`, as the undo or redo says them
-/// again: a task a `dep:` was given or taken for by its words on the one
-/// line its id finds in the files that hold the `dep:`, none when it finds
-/// no single line, and a clause left naming none is not said, but one that
-/// took its `dep:` off says the waiting line as it leaves it. After them
-/// all, `no task id:b` for each id that finds no line of a clause that gives
-/// the `dep:` back (what it says of an id on several lines no step keeps).
+/// The clauses `heads` of a step or of its undo or redo `press`, as the
+/// undo or redo says them again: a task a `dep:` was given or taken for by
+/// its words on the one line its id finds in the files that hold the `dep:`,
+/// none when it finds no single line, and a clause left naming none is not
+/// said, but one that took its `dep:` off says the waiting line as it leaves
+/// it. After them all, `no task id:b` for each id that finds no line of a
+/// clause that gives the `dep:` back (what it says of an id on several lines
+/// no step keeps). `after` is where the line a clause names is after the
+/// press.
 pub(super) fn refound(
     heads: &[Head],
-    redo: bool,
-    files: [&Files; 2],
-    moved: &Moved,
+    press: &Press<'_>,
+    after: impl Fn(Spot) -> Option<Spot>,
 ) -> Vec<Head> {
-    let mut lost = unlinked(files, moved);
+    let redo = press.aim == Some(Action::Redo);
     let kept = heads.iter().filter_map(|h| {
         let mut h = h.clone();
-        relinked(&mut h, redo, files, &mut lost).then_some(h)
+        let at = h.at.take();
+        relinked(&mut h, redo, press, || after(at?)).then_some(h)
     });
-    let gone = heads.iter().flat_map(|h| no_tasks(h, redo, files[1]));
+    let gone = heads.iter().flat_map(|h| no_tasks(h, redo, press.files[1]));
     kept.chain(gone).collect()
 }
 
-/// Whether the clause `h` is said again, with the tasks it names refound
-/// (see [`refound`]). One that says its waiting line takes it out of
-/// `lost`, the [`unlinked`] lines, so no two clauses say one line.
+/// Whether the clause `h`, of the task on the line `at` after the press, is
+/// said again, with the tasks it names refound (see [`refound`]).
 fn relinked(
     h: &mut Head,
     redo: bool,
-    [before, wrote]: [&Files; 2],
-    lost: &mut Vec<Unlinked>,
+    press: &Press<'_>,
+    at: impl FnOnce() -> Option<Spot>,
 ) -> bool {
     let Kind::Waits(_, Link::Waits { waits, had }) = h.kind else {
         return true;
     };
     let ids = h.linked.clone();
-    refind(h, if waits == redo { wrote } else { before });
+    refind(h, press.files[usize::from(waits == redo)]);
     if waits == had || !h.linked.is_empty() {
         return true;
     }
-    let left = lost.iter().position(|(line, id)| {
-        let words = Line::parse(line.as_slice()).text();
-        h.task.as_ref() == Some(&words) && ids.contains(id)
-    });
-    let left = left.map(|at| lost.remove(at).0);
+    let left = at().and_then(|at| unlinked(press, at, &ids));
     left.map(|line| h.kind = Kind::Edited(line)).is_some()
 }
 
@@ -97,32 +93,23 @@ fn no_tasks(h: &Head, redo: bool, wrote: &Files) -> Vec<Head> {
         kind: Kind::NoTask(lossy(id)),
         role: Role::Note,
         task: None,
+        at: None,
         linked: Vec::new(),
     };
     h.linked.iter().filter(lost).map(no_task).collect()
 }
 
-/// A line after the key and the `id:` of a `dep:` the key took off it.
-type Unlinked = (Vec<u8>, Vec<u8>);
-
-/// Each line of the todo file a key `wrote` that lost a `dep:` the line it
-/// was `before` held (`moved`), once for each `dep:` it lost: an archived
-/// task takes and loses none.
-fn unlinked([before, wrote]: [&Files; 2], moved: &Moved) -> Vec<Unlinked> {
-    let ids = |l: &[u8]| -> Vec<Vec<u8>> {
-        let line = Line::parse(l);
-        let deps = line.tags().distinct_deps().into_owned().into_iter();
-        deps.map(|id| [b"id:", id].concat()).collect()
+/// The line `at` after `press`, when it lost a `dep:` on one of `ids`
+/// (`id:b`) that it held before.
+fn unlinked(press: &Press<'_>, at: Spot, ids: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let [before, wrote] = press.files;
+    let (was, now) = (line_at(before, press.back(at)?)?, line_at(wrote, at)?);
+    let waits = |l: &[u8], id: &[u8]| {
+        Line::parse(l).tags().distinct_deps().contains(&id)
     };
-    let mut lost = Vec::new();
-    for (was, at) in moved.iter().enumerate() {
-        let now = at.and_then(|at| line_at(wrote, (0, at)));
-        let (Some(was), Some(now)) = (line_at(before, (0, was)), now) else {
-            continue;
-        };
-        let kept = ids(now);
-        let gone = ids(was).into_iter().filter(|id| !kept.contains(id));
-        lost.extend(gone.map(|id| (now.to_vec(), id)));
-    }
-    lost
+    let lost = |id: &Vec<u8>| {
+        let id = id.strip_prefix(b"id:");
+        id.is_some_and(|id| waits(was, id) && !waits(now, id))
+    };
+    ids.iter().any(lost).then(|| now.to_vec())
 }

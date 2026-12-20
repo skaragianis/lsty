@@ -31,13 +31,15 @@ pub(super) fn unselectable(rows: &Rows) {
 /// an undo's `id:b is now on` too; an undo or a redo refused names its way.
 pub(super) fn writes_nothing() {
     let rows: Rows = (1..=5).map(|n| (n, (0, n - 1))).collect();
+    // the list had not read the order the lines are in
+    let behind: Rows = (1..=5).map(|n| (n, (0, 5 - n))).collect();
     let lines: &[u8] = b"dep:b\nA x\n(A) a (B)\n+p dep:b\nE id:b";
     let files: Files = [lines.to_vec(), Vec::new()];
     let wrote: Files = [[lines, b"\nB"].concat(), Vec::new()];
     let now_on = vec![C::Tail(Hint::NowOn("b".into(), vec![row(5)]))];
     let one = |said| vec![said];
     let holds = |said: &[C], aim, after| {
-        let mut press = press(&rows, &[(0, 1)]);
+        let mut press = press(&behind, &[(0, 1)]);
         (press.files, press.aim) = ([&files, after], Some(aim));
         press.said = read(said.to_vec());
         let held = || echoes_held(&press, &rows, &Board::default());

@@ -18,7 +18,7 @@ use super::{
     clip::{Clip, Moved},
     done_held, done_of,
     hinted::hint_held,
-    line_at, line_named, line_of, own,
+    line_at, line_of, own,
     pressed::Shift,
     said::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
@@ -264,13 +264,13 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
     left_alone(press);
     for c in &press.said.clauses {
         assert!(hint_held(c, press, now), "hint: {c:?}: {}", press.name);
-        // The line of the task and the line at its place on the other side
-        // of the key, and whether it is a line of done.txt.
-        let lines = |task, after| {
-            let at = line_named(task, now, files[after], press.name);
-            let lines = [after, 1 - after]
-                .map(|f| line_at(files[f], at).unwrap_or_default());
-            (lines, at.0 == 1)
+        // The line of the task after the key and as it was before it, and
+        // whether it is a line of done.txt.
+        let lines = |task| {
+            let (wrote, at) = press.spot(task, At::After, now);
+            let was = press.back(at).and_then(|at| line_at(files[0], at));
+            let line = line_at(wrote, at).unwrap_or_default();
+            ([line, was.unwrap_or_default()], at.0 == 1)
         };
         let held = match (&c.name, &c.kind) {
             (Some(Name::Words(words)), Kind::Echo(echo)) => {
@@ -282,7 +282,7 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
             // An undo or redo that takes a `dep:` off, on an id that finds no
             // single task, says the waiting line as it leaves it.
             (Some(task), Kind::Edited(line)) => {
-                lines(task, usize::from(!undo)).0.contains(&line.as_slice())
+                lines(task).0.contains(&line.as_slice())
             }
             (Some(task), Kind::Echo(Echo::Done { state, text, .. }))
                 if c.kind.turned() && !undo =>
@@ -290,23 +290,30 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
                 archived_held(press, task, (*state, text))
             }
             (Some(task), Kind::Echo(echo)) => {
-                let (lines, kept) = lines(task, 1);
+                let (lines, kept) = lines(task);
                 let [line, was] = lines.map(Line::parse);
                 echo_held(echo, [&line, &was], undo, kept)
             }
             // The archived line's words are held by the done clause before.
             (Some(_), Kind::Series(_, Some(_))) => {
-                let held = |l: &Line| c.kind.recurs(l);
+                let held = |l: &Line| c.kind.recurs(l, b"");
                 archived(files, &press.said, held) > 0
             }
             (Some(task), Kind::Added { id, text }) => {
-                added_held(press, now, task, (id.as_deref(), text))
+                let line = press.named(task, own(&c.kind, undo), now);
+                let line = Line::parse(line.unwrap_or_default());
+                // a line the fuzz adds holds an id only of a line the
+                // clipboard holds that no line of todo.txt does (`retyped`),
+                // which then finds it
+                let id = id.as_deref().map(str::as_bytes);
+                TaskWords::of(&line) == *text && line.tags().id == id
             }
             (Some(task), Kind::NextAdded(..) | Kind::Series(..)) => {
-                c.kind.recurs(&Line::parse(lines(task, 1).0[0]))
+                let ([line, was], _) = lines(task);
+                c.kind.recurs(&Line::parse(line), was)
             }
             (Some(task), Kind::Is(fixed)) => {
-                let ([line, _], done_file) = lines(task, 1);
+                let ([line, _], done_file) = lines(task);
                 is_held(*fixed, &Line::parse(line), done_file)
             }
             (None, Kind::Unselectable(c)) => press.ranged == Some(c),
@@ -322,28 +329,6 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
     }
 }
 
-/// Whether the line `task` names holds the text and the `id:` it was added
-/// with: a line the fuzz adds holds an id only of a line the clipboard holds
-/// that no line of todo.txt does (`retyped`), which then finds it. An undo
-/// says the add of the line it takes out, a row of the list before it, as
-/// that list read the files.
-fn added_held(
-    press: &Press<'_>,
-    now: &Rows,
-    task: &Name,
-    (id, text): (Option<&str>, &TaskWords),
-) -> bool {
-    let undo = press.aim == Some(Action::Undo);
-    let (rows, files) = if undo {
-        (press.was, press.listed)
-    } else {
-        (now, press.files[1])
-    };
-    let at = line_named(task, rows, files, press.name);
-    let line = Line::parse(line_at(files, at).unwrap_or_default());
-    TaskWords::of(&line) == *text && line.tags().id == id.map(str::as_bytes)
-}
-
 /// Whether a clause that says why the key left the files as they were (a
 /// move already there, of a line it acts on, a stamp it would change, a
 /// task it would empty), why it refused the lines it is over (a dim key),
@@ -352,9 +337,11 @@ fn added_held(
 /// clause of another kind.
 fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
     let files = press.files;
-    let at = |task| line_named(task, now, files[1], press.name);
-    let line =
-        |task| Line::parse(line_at(files[1], at(task)).unwrap_or_default());
+    let at = |task| press.spot(task, At::After, now).1;
+    let line = |task| {
+        let line = press.named(task, At::After, now);
+        Line::parse(line.unwrap_or_default())
+    };
     Some(match (&c.name, &c.kind) {
         // each task of the block the move would have moved
         (task, Kind::Unwritten(Unwritten::AlreadyThere)) => {
@@ -639,12 +626,14 @@ type Step = (Counted, Files, bool);
 /// tasks it names ([`Kind::key`]), the words of the task it names, if it
 /// names one, and of each task it links: the `id:` of each a `dep:` was
 /// given or taken for or a stop waits for, where it found that task alone,
-/// that a retold clause finds again ([`refind`]).
+/// that a retold clause finds again ([`refind`]); and the line of the task
+/// in the files its key left, until [`refound()`] follows it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Head {
     kind: Kind,
     role: Role,
     task: Option<Vec<u8>>,
+    at: Option<Spot>,
     linked: Vec<Vec<u8>>,
 }
 
@@ -653,9 +642,11 @@ pub(super) struct Head {
 /// passed over; with the tasks it names by their lines, each once
 /// (`lines`, see [`lines_named`]), the state it says each task it counts
 /// or names is left in (`left`), and each clause it says, but a count
-/// ([`Head`]), apart from its notes ([`leads`]).
+/// ([`Head`]), apart from its notes ([`leads`]); and, of a step, the
+/// files its key left (`files`).
 #[derive(Debug, Default)]
 struct Counted {
+    files: Files,
     wrote: Vec<(usize, Count)>,
     tasks: usize,
     lines: usize,
@@ -717,20 +708,24 @@ impl Counted {
     /// did, the tasks it names by their lines, which count as many and say
     /// each task left in the state the key's count did; and its notes
     /// ([`Self::notes_retell`]).
-    fn retells(
-        &self,
-        step: &Self,
-        redo: bool,
-        (files, moved): ([&Files; 2], &Moved),
-    ) -> bool {
+    fn retells(&self, step: &Self, press: &Press<'_>) -> bool {
+        let (redo, files) = (press.aim == Some(Action::Redo), press.files);
         let counted = step.tasks > 0;
         let lines = usize::from(counted) * self.lines;
         let tasks = self.tasks + lines == step.tasks;
         let left = self.leaves(step);
         let unnamed = |h: &&Head| !counted || h.task.is_none();
         let found = |h: &&Head| found_after(h, files[1]);
-        let [said, key] =
-            [self, step].map(|c| refound(&c.heads[0], redo, files, moved));
+        // the files the step's key left are those an undo of it finds and a
+        // redo leaves, but for what another writer changed since
+        let after = |(file, at): Spot| {
+            let [old, new] = [&step.files, files[usize::from(redo)]]
+                .map(|f| self::lines(&f[file]));
+            let at = (file, lineid::follow(&old, &new, at)?);
+            if redo { Some(at) } else { press.forth(at) }
+        };
+        let said = refound(&self.heads[0], press, Some);
+        let key = refound(&step.heads[0], press, after);
         let key = key.iter().filter(found).filter(unnamed);
         let said = said.iter().filter(unnamed).eq(key);
         let notes = self.notes_retell(step, redo.then_some(lines), files[1]);
@@ -766,7 +761,10 @@ impl Counted {
         let key = step.heads[1].iter().filter(|h| !claimed(h));
         let key = key.filter(|h| found_after(h, wrote));
         let again = |h: &Head| {
-            let mut h = h.clone();
+            let mut h = Head {
+                at: None,
+                ..h.clone()
+            };
             refind(&mut h, wrote);
             h
         };
@@ -800,38 +798,33 @@ fn lines_named(said: &Message) -> usize {
 /// the task itself; nor does a task it left as it was, which a step does
 /// not keep (`said_again` in actions.rs). A move finished names its task by
 /// its id, which another writer's lines above it do not change.
-pub(super) fn heads(
-    press: &Press<'_>,
-    now: &Rows,
-    [before, after]: [&Files; 2],
-) -> [Vec<Head>; 2] {
+pub(super) fn heads(press: &Press<'_>, now: &Rows) -> [Vec<Head>; 2] {
     let undo = press.aim == Some(Action::Undo);
-    let no_rows = Rows::new();
-    // A row before the key is one of the list it read; a line, of the file.
     let words = |n: &Name, of: Option<&Clause>, by_id: bool| {
         let at = of.map_or(At::After, |c| own(&c.kind, undo));
-        let (rows, files) = match (at, n.row()) {
-            (At::Before, Some(_)) => (press.was, press.listed),
-            (At::Before, None) => (&no_rows, before),
-            (At::After | At::Placed, _) => (now, after),
-        };
         // a finished move names its line now (`name_finished`), a row's
         // too, by its id
-        let at = if of.and_then(|c| c.kind.finished()).is_some() {
-            n.line().unwrap_or_default()
+        let (files, at) = if of.and_then(|c| c.kind.finished()).is_some() {
+            (press.files[1], n.line().unwrap_or_default())
         } else {
-            line_named(n, rows, files, press.name)
+            press.spot(n, at, now)
         };
         // an edit's task by its line as the edit found it, which an undo
-        // puts back: the edit keeps its place
+        // puts back
         let edited = of.is_some_and(|c| matches!(c.kind, Kind::Edited(_)));
-        let files = if edited && !undo { before } else { files };
-        let line = Line::parse(line_at(files, at).unwrap_or_default());
+        let line = if edited && !undo {
+            let was = press.back(at);
+            was.and_then(|was| line_at(press.files[0], was))
+        } else {
+            line_at(files, at)
+        };
+        let line = Line::parse(line.unwrap_or_default());
         // a task linked by an id others share was named by its line alone,
         // which no id finds again; a move finished keeps its id
         let alone = |id: &&[u8]| of.is_some() || holders(files, id).len() == 1;
         let id = line.tags().id.filter(|_| by_id).filter(alone);
-        id.map_or_else(|| line.text(), |id| [b"id:", id].concat())
+        let words = id.map_or_else(|| line.text(), |id| [b"id:", id].concat());
+        (words, at)
     };
     heads_of(&press.said, undo, words)
 }
@@ -846,7 +839,7 @@ pub(super) fn heads(
 fn leads<'a>(
     c: &'a Clause,
     lead: &mut Option<&'a Clause>,
-    mut words: impl FnMut(&Name, Option<&Clause>, bool) -> Vec<u8>,
+    mut words: impl FnMut(&Name, Option<&Clause>, bool) -> (Vec<u8>, Spot),
 ) -> bool {
     let task = |c: &'a Clause| {
         let moved = if let Kind::Moved(m) = &c.kind {
@@ -860,7 +853,7 @@ fn leads<'a>(
     };
     let mut id = |c: &Clause| {
         let n = c.kind.finished().or(c.name.as_ref()).filter(|_| kept(c));
-        let w = words(n?, Some(c), true);
+        let (w, _) = words(n?, Some(c), true);
         Some(w.strip_prefix(b"id:").map(<[u8]>::to_vec).unwrap_or(w))
     };
     let on = |l: &'a Clause| {
@@ -886,12 +879,12 @@ fn kept(c: &Clause) -> bool {
 }
 
 /// The clauses of `said`, an undo's (`undo`) or not, as [`heads`] keeps
-/// them, the words of each task from `words`, given the clause whose first
-/// task it is, if it is one.
+/// them, the words and the line of each task from `words`, given the
+/// clause whose first task it is, if it is one.
 pub(super) fn heads_of(
     said: &Message,
     undo: bool,
-    mut words: impl FnMut(&Name, Option<&Clause>, bool) -> Vec<u8>,
+    mut words: impl FnMut(&Name, Option<&Clause>, bool) -> (Vec<u8>, Spot),
 ) -> [Vec<Head>; 2] {
     let mut heads = [Vec::new(), Vec::new()];
     let mut lead = None;
@@ -908,9 +901,10 @@ pub(super) fn heads_of(
         let task = finished
             .or(name)
             .map(|n| words(n, Some(c), finished.is_some()));
+        let (task, at) = task.unzip();
         let by_id = matches!(c.kind, Kind::Waits(..));
         let linked = c.kind.linked().iter();
-        let linked = linked.map(|n| words(n, None, by_id)).collect();
+        let linked = linked.map(|n| words(n, None, by_id).0).collect();
         let mut kind = c.kind.key(undo);
         if let Kind::Claim { how, .. } = &mut kind
             && !note
@@ -922,6 +916,7 @@ pub(super) fn heads_of(
             kind,
             role,
             task,
+            at,
             linked,
         });
     }
@@ -975,9 +970,7 @@ impl Steps {
             Went::Took { from, dropped } => {
                 let said = Counted::of(&press.said, heads());
                 let step = top.filter(|_| !dropped).map(|(step, ..)| step);
-                let files = ([before, wrote], press.moved[0]);
-                let held =
-                    step.is_none_or(|s| said.retells(s, from == 1, files));
+                let held = step.is_none_or(|s| said.retells(s, press));
                 assert!(held, "{said:?} not of {step:?}: {}", press.name);
                 let linked =
                     over.filter(|_| step.is_some()).is_none_or(unshared);
@@ -1018,7 +1011,12 @@ impl Steps {
         match went {
             Went::Put => {
                 let said = Counted::of(&press.said, heads());
-                self.0[0].push((said.kept(), before.clone(), true));
+                let files = wrote.clone();
+                let said = Counted {
+                    files,
+                    ..said.kept()
+                };
+                self.0[0].push((said, before.clone(), true));
                 self.0[1].clear();
             }
             Went::Took { from, dropped } => {
@@ -1136,10 +1134,11 @@ pub(super) const fn said_held(said: Said, moved: bool, outside: bool) -> bool {
     }
 }
 
-/// A clause that names a task no row shows, by its line as it stands now
-/// (`line N`) or by the id that finds its line before the key, says of it
-/// what [`said_held`] reads. Not by its id: the id a clause that says it
-/// left its task as it was speaks of (a twin's), which its own check reads.
+/// A clause that names a task no row shows, by its line (`line N`) or its
+/// id on the clause's own side of the key ([`own`]), says of the line
+/// before the key what [`said_held`] reads. Not by its id: the id a clause
+/// that says it left its task as it was speaks of (a twin's), which its own
+/// check reads.
 /// A clause its own arm checks alone ([`checked_alone`]) is not read here.
 pub(super) fn said_of_lines(
     press: &Press<'_>,
@@ -1149,20 +1148,18 @@ pub(super) fn said_of_lines(
 ) {
     for c in body.clauses.iter().filter(|c| !checked_alone(&c.kind)) {
         let said = c.kind.said();
-        let id = |n: &Name| matches!(n, Name::Id(_)) && said != Said::Already;
-        // a task named by its id was on a line before the key (one it took
-        // out too); one the key brought back is a row; one by its line is
-        // the line before the key that is that line now. Gap: no table row
-        // or seed names by id a task whose line the key moved, so reading
-        // the id's line through `press.back` fails no test.
-        let read = match &c.name {
-            Some(n) if id(n) => Some(line_named(n, now, before, press.name)),
-            Some(n) => match n.line() {
-                Some(at) => press.back(at),
-                None => continue,
-            },
-            None => continue,
+        let unshown = |n: &&Name| match n {
+            Name::Line(_) | Name::Done(_) => true,
+            Name::Id(_) => said != Said::Already,
+            Name::Row(_) | Name::Words(_) => false,
         };
+        let Some(n) = c.name.as_ref().filter(unshown) else {
+            continue;
+        };
+        let own = own(&c.kind, press.aim == Some(Action::Undo));
+        // a clause that names its task before the key says it changed it,
+        // which any line holds
+        let read = press.back(press.spot(n, own, now).1);
         let outside = clip
             .of(c.of.as_deref())
             .any(|l| read.is_some_and(|at| l.changed_since(at)));
@@ -1173,22 +1170,20 @@ pub(super) fn said_of_lines(
 }
 
 /// Where each line of the todo file and of the done file `read` is in
-/// `wrote`. The todo file's as `rec`, the record of the step the press
-/// made, undid or redid ([`moved`]), pairs them, so the line a key acted
-/// on keeps its place, never its twin's; the done file's, and the todo
-/// file's for a write the list did not record, as [`rows_kept`] says: no
-/// check reads a done line that the two place apart.
+/// `wrote`: as its record of the step the press made, undid or redid
+/// (`recs`, [`moved`]) pairs them, so the line a key acted on keeps its
+/// place, never its twin's, or the copy it wrote over; for a write the list
+/// did not record, as [`rows_kept`] says.
 ///
 /// [`moved`]: super::pressed::moved
 pub(super) fn rows_moved(
-    rec: Option<&FileRecord>,
+    recs: [Option<&FileRecord>; 2],
     (read, wrote): (&Files, &Files),
 ) -> Shift {
-    let kept = |f: usize| rows_kept((&read[f], &wrote[f]));
-    [
-        rec.map_or_else(|| kept(0), FileRecord::pre_to_post),
-        kept(1),
-    ]
+    [0, 1].map(|f| {
+        let kept = || rows_kept((&read[f], &wrote[f]));
+        recs[f].map_or_else(kept, FileRecord::pre_to_post)
+    })
 }
 
 /// Where each line of the text `read` of a file is in `wrote`, for a write

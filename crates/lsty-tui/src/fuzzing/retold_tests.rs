@@ -338,7 +338,7 @@ fn heads(press: &Press<'_>, words: Texts) -> [Vec<Head>; 2] {
     let mut words = words.iter().map(|w| w.as_bytes().to_vec());
     let undo = press.aim == Some(Action::Undo);
     heads_of(&press.said, undo, |_, _, _| {
-        words.next().unwrap_or_default()
+        (words.next().unwrap_or_default(), (0, 0))
     })
 }
 
@@ -402,12 +402,19 @@ fn stops_refound() -> Vec<Relinked> {
     };
     let redone = |on: &[u32], holds| (redid(&stop(on)), holds);
     let finish = |n| C::FinishedMove(l(n), b"b".to_vec());
+    let finished = |n| [C::Of(l(n), O::Started(None)), finish(n)];
     vec![
         // a move finished, its id shared then, is found again once it is not
         (
             [SHARED, "B id:b\nG\nC", "B id:b\nG dep:b\nC"],
             vec![finish(1)],
             vec![(redid(&[finish(1)]), true), (redid(&[]), false)],
+        ),
+        // and as a note on its task, on the line another writer moved it to
+        (
+            ["B id:b\nG", "N\nB id:b\nG", "N\nB id:b\nG z"],
+            finished(1).to_vec(),
+            vec![(redid(&finished(2)), true)],
         ),
         (
             [ALONE, "B id:b\nG\nC id:b", SHARED],
@@ -424,6 +431,57 @@ fn stops_refound() -> Vec<Relinked> {
             [SHARED, "B id:b\nG\nC id:b", SHARED],
             stop(&[1]),
             vec![redone(&[1], true), redone(&[3], false), redone(&[], false)],
+        ),
+    ]
+}
+
+/// Twins a `dep:` was taken off, each retold by its own line.
+fn twins_unlinked() -> Vec<Relinked> {
+    let l = |n: u32| line(n, false);
+    let waits = |n, on| C::Of(l(n), O::Waits(Waits::Now, vec![l(on)]));
+    let edited = |n, to: &str| C::Of(l(n), O::Line(to.into()));
+    let no_longer = || C::Of(l(2), O::Waits(Waits::NoLonger, vec![l(1)]));
+    vec![
+        // said in another order than their lines
+        (
+            [
+                "B id:b\nG dep:b k:1\nG dep:b",
+                "B\nG dep:b k:1\nG dep:b",
+                "B\nG k:1\nG",
+            ],
+            vec![waits(3, 1), waits(2, 1)],
+            vec![
+                (undid(&[edited(3, "G"), edited(2, "G k:1")]), true),
+                (undid(&[edited(3, "G k:1"), edited(2, "G")]), false),
+            ],
+        ),
+        // below a line another writer put in since
+        (
+            [
+                "B id:b\nG dep:b k:1\nG dep:b",
+                "N\nB\nG dep:b k:1\nG dep:b",
+                "N\nB\nG k:1\nG",
+            ],
+            vec![waits(3, 1), waits(2, 1)],
+            vec![(undid(&[edited(4, "G"), edited(3, "G k:1")]), true)],
+        ),
+        // one that keeps its `dep:`
+        (
+            ["B id:b\nG dep:b", "B\nG dep:b", "B z\nG dep:b"],
+            vec![waits(2, 1)],
+            vec![(undid(&[]), true), (undid(&[edited(2, "G dep:b")]), false)],
+        ),
+        // one that had lost it before
+        (
+            ["B id:b\nG", "B\nG", "B z\nG"],
+            vec![no_longer()],
+            vec![(redid(&[]), true), (redid(&[edited(2, "G")]), false)],
+        ),
+        // a redo that took out a line above, of a key that took the `dep:` off
+        (
+            ["B id:b\nG", "N\nB\nG dep:b", "B\nG"],
+            vec![no_longer()],
+            vec![(redid(&[edited(2, "G")]), true)],
         ),
     ]
 }
@@ -492,8 +550,17 @@ fn lines_unlinked() -> Vec<Relinked> {
 /// off by that very line, never by one with its words.
 pub(super) fn undos_find_links_by_id(files: &impl Fn(&[u8]) -> Files) {
     let rows = HashMap::new();
-    for (lists, key, retold) in
-        stops_refound().into_iter().chain(lines_unlinked())
+    // an edit names its task as the line was, above which the key took one
+    let mut edit = press(&rows, &[]);
+    let (was, now) = (files(b"N\nG"), files(b"G k:1"));
+    (edit.files, edit.moved[0]) = ([&was, &now], &[None, Some(0)]);
+    edit.said = read([C::Of(line(1, false), O::Line(b"G k:1".to_vec()))]);
+    let [named, _] = crate::fuzzing::claims::heads(&edit, &rows);
+    assert_eq!(named[0].task.as_deref(), Some(&b"G"[..]));
+    for (lists, key, retold) in stops_refound()
+        .into_iter()
+        .chain(lines_unlinked())
+        .chain(twins_unlinked())
     {
         let [left, before, after] = lists.map(|l| files(l.as_bytes()));
         // the first line goes where the undo leaves one less
@@ -504,23 +571,22 @@ pub(super) fn undos_find_links_by_id(files: &impl Fn(&[u8]) -> Files) {
             let mut press = press(&rows, &[]);
             press.moved = [&moved, &[]];
             press.said = read(key.clone());
+            press.files = [&NONE, &left];
             let mut steps = Steps::default();
-            let pushed = [&NONE, &left];
             let heads =
-                |p: &Press<'_>, f| crate::fuzzing::claims::heads(p, &rows, f);
-            steps.push(&press, ([1, 0], pushed), || heads(&press, pushed));
+                |p: &Press<'_>| crate::fuzzing::claims::heads(p, &rows);
+            steps.push(&press, ([1, 0], press.files), || heads(&press));
             let redo = said[0] == C::Way(Way::Redo, true);
             if redo {
                 steps.0.swap(0, 1);
             }
             press.said = read(said.clone());
             press.aim = Some(if redo { Action::Redo } else { Action::Undo });
-            let (stacks, now) = (
-                [1 - usize::from(!redo), usize::from(!redo)],
-                [&before, &after],
-            );
+            press.files = [&before, &after];
+            let stacks = [1 - usize::from(!redo), usize::from(!redo)];
             let held = || {
-                steps.held(&press, (stacks, now), || heads(&press, now));
+                let files = press.files;
+                steps.held(&press, (stacks, files), || heads(&press));
             };
             let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
             assert_eq!(held, holds, "{lists:?} {said:?}");
@@ -550,14 +616,19 @@ pub(super) fn undos_take_waits_off_loops(files: &impl Fn(&[u8]) -> Files) {
     else {
         panic!("{now:?} says no wait");
     };
-    // the files before the press and after it, whether it is an undo
+    let (below, shifted) =
+        (files(b"N\nA id:a dep:b\nB id:b"), [None, Some(0), Some(1)]);
+    // the files before the press and after it, where it put each line, and
+    // whether it is an undo
     let cases = [
-        ([&unlooped, &looped], None, false),
-        ([&looped, &unlooped], Some(Action::Undo), true),
+        ([&unlooped, &looped], &SAME[..], None, false),
+        ([&looped, &unlooped], &SAME, Some(Action::Undo), true),
+        ([&below, &unlooped], &shifted, Some(Action::Undo), true),
     ];
-    for (files, aim, holds) in cases {
+    for (files, moved, aim, holds) in cases {
         let mut press = press(&rows, &[]);
         (press.files, press.aim) = (files, aim);
+        press.moved[0] = moved;
         let held = || waits_on(&press, &rows, (task, names, link));
         let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
         assert_eq!(held, holds, "{aim:?}");

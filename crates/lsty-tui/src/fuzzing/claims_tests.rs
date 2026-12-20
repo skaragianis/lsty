@@ -9,8 +9,9 @@ use std::{
 use lsty_core::{
     dates::Date,
     errs::{
-        Back as Whose, Blocker, Clause as C, Count, Did, Fixed, Hint, Of as O,
-        Pass, Phrase, Screen, Shown, Source, Tasks, Token, Waits, Way, Words,
+        Added, Back as Whose, Blocker, Clause as C, Count, Did, Fixed, Hint,
+        Of as O, Pass, Phrase, Screen, Shown, Source, Tasks, Token, Waits,
+        Way, Words,
     },
 };
 
@@ -20,7 +21,7 @@ use crate::{
         At, Link, Said, Same, Side, Tagged, archived_as, asked,
         clip::{self, Clip, clip_after, unrelinked, unrestored},
         finished::{finished, name_finished},
-        follows, line_named,
+        follows,
         said::{
             Blocked, Count as Counted, Then, tag,
             typed::{
@@ -53,6 +54,10 @@ mod retold;
 /// Files that hold nothing.
 static NONE: Files = [Vec::new(), Vec::new()];
 
+/// Each line of a short file where it stood.
+static SAME: [Option<usize>; 6] =
+    [Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)];
+
 const CLAIM: &str = "G started:2026-09-29T0700Z owner:agent2";
 const TWO: &str = "G started:2026-09-29T0700Z owner:agent2 owner:agent3";
 
@@ -74,7 +79,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         today: Date::parse("2026-09-30").unwrap(),
         name: "",
         files: [&NONE; 2],
-        moved: [&[]; 2],
+        moved: [&SAME; 2],
         pairs: &[],
     }
 }
@@ -402,18 +407,7 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
             .to_vec(),
     ];
     let rows = HashMap::from([(1, (0, 0))]);
-    let lines = [
-        Name::Id("a".into()),
-        Name::Id("c".into()),
-        Name::Id("e".into()),
-        Name::Id("f".into()),
-        Name::Row(1),
-    ]
-    .map(|n| line_named(&n, &rows, &files, ""));
-    assert_eq!(lines, [(0, 0), (0, 2), (1, 1), (0, 3), (0, 0)]);
-    let id = Name::Id("h".into());
-    let twins = catch_unwind(|| line_named(&id, &rows, &files, ""));
-    assert!(twins.is_err());
+    places::names_are_read_on_their_own_side(&files);
     pastes_are_read();
     ids_are_given_as_put_id_gives_them();
     // A task no row shows is named by a line no row of the list read stands
@@ -428,6 +422,7 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
     assert_eq!(at(Name::Line(3)).unwrap(), (&files, (0, 2)));
     assert_eq!(at(Name::Row(1)).unwrap(), (&NONE, (0, 0)));
     edits_say_their_row(&files);
+    places::a_clause_says_what_its_key_did();
     counts_say_their_lines(&files);
     reopens_are_read_once();
     a_refusal_names_a_done_task_the_list_showed();
@@ -517,6 +512,7 @@ fn a_press_says_only_what_it_did() {
     retold::undos_count_what_their_key_did();
     places::places_say_what_their_clause_does();
     places::lines_are_named_on_the_list_their_clause_reads();
+    places::lines_follow_the_step_that_wrote_them();
     lost_rows_are_read_against_the_list();
     finished_moves_leave_one_copy_of_each_id();
     a_prompt_a_move_and_a_yank_count_what_they_did();
@@ -589,7 +585,7 @@ fn places_hold_of_their_rows() {
         || vec![C::Of(line(1, false), O::Pass(Pass::AlreadyDone, None))];
     let deleted = || vec![fixed(1, Fixed::Deleted)];
     let since = fixed(1, Fixed::ChangedSince);
-    let rows: [Seen; 14] = [
+    let rows: [Seen; 15] = [
         (already(), second, &[(0, 1)], false),
         (already(), second, &[(0, 0)], true),
         (edit(), second, &[], false),
@@ -612,6 +608,7 @@ fn places_hold_of_their_rows() {
         // a clause naming a line by its number is read on the line before the
         // key that is that line now: `A`, which a key on `X` left as it was
         (by_line(), gone, &[(0, 0)], true),
+        (by_line(), first, &[(0, 0)], false),
     ];
     let mut side = Side::new(b"A\nB", 9);
     // A cut unlinked `Z` from `b`, and a write behind the list made it
@@ -631,9 +628,9 @@ fn places_hold_of_their_rows() {
         let mut press = press(&was, seen);
         let moved = rows_kept((&before[0], &side.files()[0]));
         let named = said == by_line();
-        (press.said, press.listed, press.moved[0]) =
-            (read(said.clone()), &before, &moved);
         let (now, after) = (shown(&side.model), side.files());
+        (press.said, press.listed, press.moved[0], press.files) =
+            (read(said.clone()), &before, &moved, [&before, &after]);
         // no row of the list now shows the line the clause names
         let now = if named { Rows::new() } else { now };
         let named = || side.named(&press, &now, [&before, &after]);
@@ -850,7 +847,10 @@ fn reopens_are_read_once() {
 fn edits_say_their_row(files: &Files) {
     let rows = HashMap::from([(1, (0, 0))]);
     let todo = b"(A) A started:2026-09-29T0700Z\nB dep:a\nC id:c\nF id:f";
-    let before = [todo.to_vec(), files[1].clone()];
+    let before = [todo.to_vec(), b"\nx E id:e\n\nG id:f".to_vec()];
+    let did = |wontdo, words| {
+        C::Of(line(4, true), O::Done(wontdo, task_words(words)))
+    };
     let echo = |said: Vec<C>, files: [&Files; 2]| {
         let mut press = press(&rows, &[]);
         (press.said, press.files) = (read(said), files);
@@ -864,12 +864,12 @@ fn edits_say_their_row(files: &Files) {
     let has = |o: fn(Token) -> O, t: &[u8]| of(1, o(token(t)));
     let pass = |name, why| C::Of(name, O::Pass(why, None));
     // An echo says what the line of its task holds, and whether the key
-    // made it so (`(A) A started:…` before, `A id:a` after; `x E id:e` on
-    // both sides); a twin warning only tells; a key written twice is the
-    // first of two on the line.
+    // made it so (`(A) A started:…` before, `A id:a` after; `G id:f` before,
+    // `x G id:f` after; `x E id:e` on both sides); a twin warning only
+    // tells; a key written twice is the first of two on the line.
     let held = [
         line(b"A id:a"),
-        C::Of(id("e"), O::Done(false, task_words("E"))),
+        did(false, "G"),
         pass(id("e"), Pass::AlreadyDone),
         fixed(1, Fixed::Stopped),
         has(O::Tagged, b"id:a"),
@@ -883,8 +883,8 @@ fn edits_say_their_row(files: &Files) {
         line(b"id:a"),
         line(b"B dep:a"),
         line(b"A"),
-        C::Of(id("e"), O::Done(false, task_words("zz"))),
-        C::Of(id("e"), O::Done(true, task_words("E"))),
+        did(false, "zz"),
+        did(true, "G"),
         of(1, O::Started(None)),
         pass(row(1), Pass::NotUnderway),
         tag(O::Untagged, b"id:a"),

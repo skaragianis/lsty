@@ -3,9 +3,10 @@
 use lsty_core::{config::Hidden, dates::Date, errs::Id, todotxt::Line};
 
 use super::{
-    Files, Message, Press, Rows,
+    At, Files, Message, Press, Rows, Spot,
     claims::passed_over,
-    has_id, id_at, in_todo, line_at, line_named,
+    has_id, id_at, in_todo, line_at,
+    pressed::line_named,
     said::{By, Kind, Left, Name, Twins},
 };
 use crate::{rows::Shows, sidebar::TOGGLES};
@@ -14,22 +15,27 @@ use crate::{rows::Shows, sidebar::TOGGLES};
 /// files of the press and the switches `shows` after it.
 pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
     let (files, name) = (press.files[1], press.name);
+    let id_of = |n| {
+        let (files, at) = press.spot(n, At::After, rows);
+        id_at(files, at)
+    };
     for c in &press.said.clauses {
         match (&c.name, &c.kind) {
             (_, Kind::NowOn(id, names)) => {
                 // each line its hint names holds the id
-                let holds = |n| id_at(files, line_named(n, rows, files, name));
                 assert!(
                     !names.is_empty()
-                        && names.iter().all(|n| holds(n).as_ref() == Some(id)),
+                        && names.iter().all(|n| id_of(n).as_ref() == Some(id)),
                     "{name}"
                 );
             }
             (_, Kind::Renew(n)) => {
                 // the line it names holds an id lsty may not write: a twin's
                 // hint is the twin's own
-                let id = id_at(files, line_named(n, rows, files, name));
-                assert!(id.is_some_and(|id| Id::new(id).is_none()), "{name}");
+                assert!(
+                    id_of(n).is_some_and(|id| Id::new(id).is_none()),
+                    "{name}"
+                );
             }
             (Some(Name::Id(id)), Kind::InBoth) => {
                 let held = |f: &Vec<u8>| {
@@ -111,12 +117,7 @@ impl Refusal<'_> {
     /// pressed twin it leaves in place is checked by the command itself
     /// (`dep_held` for `:dep`).
     fn read(&self, twins: &Twins) {
-        let (rows, files, name) =
-            (self.rows, self.press.files[1], self.press.name);
-        let at = twins
-            .step
-            .as_ref()
-            .map(|s| line_named(s, rows, files, name));
+        let at = twins.step.as_ref().map(|s| self.line(s));
         match &twins.left {
             Left::Named(names) => self.named(twins.lines, names, at),
             Left::Hidden(switch, other) => {
@@ -128,6 +129,11 @@ impl Refusal<'_> {
             }
             Left::Bare(file) => self.bare(twins.lines, *file, at),
         }
+    }
+
+    /// The line the name `n` of the hint stands for, after the press.
+    fn line(&self, n: &Name) -> Spot {
+        self.press.spot(n, At::After, self.rows).1
     }
 
     /// Whether the command the key runs, if any, changes the line `at`.
@@ -167,9 +173,7 @@ impl Refusal<'_> {
 
     fn named(&self, lines: usize, names: &[Name], step: Step) {
         let name = self.press.name;
-        let at: Vec<_> = (names.iter())
-            .map(|n| line_named(n, self.rows, self.press.files[1], name))
-            .collect();
+        let at: Vec<_> = names.iter().map(|n| self.line(n)).collect();
         assert!(at.len() + 1 == lines, "{lines} lines: {names:?}: {name}");
         let mut once = at.clone();
         once.sort_unstable();

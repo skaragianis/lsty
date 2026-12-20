@@ -3,7 +3,7 @@
 use lsty_core::{errs::TaskWords, ops::Pass, todotxt::Line};
 
 use super::{
-    Files, Name, Of, Press, Rows, Side, Spot,
+    At, Files, Name, Of, Press, Rows, Side, Spot,
     claims::{archived, in_state},
     found_by,
 };
@@ -18,41 +18,24 @@ pub(super) fn line_of(name: &Name, rows: &Rows) -> Option<(usize, usize)> {
     }
 }
 
-/// The line of `rows` that the name `n` in a message is the place of; a
-/// place that is no row fails. A task no row shows is named by its line
-/// (`unshown`).
-pub(super) fn line_named(
-    n: &Name,
-    rows: &Rows,
-    files: &Files,
-    name: &str,
-) -> (usize, usize) {
-    if let Some(row) = n.row() {
-        let at = rows.get(&row);
-        return *at.unwrap_or_else(|| panic!("no row {row}: {name}"));
-    }
-    let shown: Vec<_> = rows.values().copied().collect();
-    unshown(n, &shown, files, name)
-}
-
 /// The line of a task no row of a list shows (`shown`, its lines): the line
-/// it is named by (`line N`, `done:N`), which no row may show, or the one of
-/// `files` that holds its `id:` (`with_id`). Any other name fails.
+/// it is named by (`line N`, `done:N`), or the one of `files` that holds its
+/// `id:` (`with_id`). Any other name fails, and so does a line a row shows,
+/// whose task is named by the row.
 pub(super) fn unshown(
     n: &Name,
     shown: &[(usize, usize)],
     files: &Files,
     name: &str,
 ) -> (usize, usize) {
-    if let Some(at) = n.line() {
-        assert!(!shown.contains(&at), "{n:?} is a row: {name}");
-        return at;
-    }
-    let Name::Id(id) = n else {
-        panic!("no line holds {n:?}: {name}");
+    let at = if let Name::Id(id) = n {
+        with_id(files, id, name)
+    } else {
+        n.line()
     };
-    let at = with_id(files, id, name);
-    at.unwrap_or_else(|| panic!("no line holds {n:?}: {name}"))
+    let at = at.unwrap_or_else(|| panic!("no line holds {n:?}: {name}"));
+    assert!(!shown.contains(&at), "{n:?} is a row: {name}");
+    at
 }
 
 /// The line of `files` that holds the task `id`, as the list names it:
@@ -122,14 +105,16 @@ impl Side {
 
 /// Whether the task of `line` is done as `(state, text)` says: named by
 /// `text` as core names it, by the line before the key (`was`; for an undo,
-/// which puts the line back, `line`), and (but for an undo) in `state`.
+/// which puts the line back, `line`), and (but for an undo) in `state`, as it
+/// was not before the key.
 pub(super) fn done_held(
     (state, text): (Pass, &TaskWords),
     [line, was]: [&Line; 2],
     undo: bool,
 ) -> bool {
     let named = if undo { line } else { was };
-    TaskWords::of(named) == *text && (undo || in_state(state, line, false, ""))
+    let done = |l: &Line| in_state(state, l, false, "");
+    TaskWords::of(named) == *text && (undo || done(line) && !done(was))
 }
 
 /// Whether the key archived a done line in `state` for the task `task`,
@@ -140,8 +125,8 @@ pub(super) fn archived_held(
     task: &Name,
     (state, text): (Pass, &TaskWords),
 ) -> bool {
-    let at = line_named(task, press.was, press.listed, press.name);
-    let was = Line::parse(line_at(press.listed, at).unwrap_or_default());
+    let was = press.named(task, At::Before, press.was);
+    let was = Line::parse(was.unwrap_or_default());
     let held = |l: &Line| done_held((state, text), [l, &was], false);
     archived(press.files, &press.said, held) > 0
 }

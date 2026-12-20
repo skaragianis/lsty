@@ -5,7 +5,7 @@ use lsty_core::errs::Clause;
 
 use super::{
     Files, Kind, Message, Name, Rows, Side, Spot, id_at, in_todo, keys, line,
-    line_named, shown, twins::dep_held,
+    pressed::line_named, shown, twins::dep_held,
 };
 
 /// A step byte in this range is a `:` command on one task, its low bits
