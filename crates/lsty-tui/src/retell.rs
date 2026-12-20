@@ -92,6 +92,26 @@ impl<'a> Retelling<'a> {
         });
     }
 
+    /// `msg`, said of the step, without the id of a task the undo or redo
+    /// removed unless the list read finds that very task by an id: another
+    /// line with the id may stand there in the list left. It is the copy
+    /// that is said that loses it; the step keeps its own, which a later
+    /// undo or redo asks again.
+    pub(crate) fn said_now(&self, mut msg: Msg) -> Msg {
+        let read = self.files.0;
+        msg.each_name(&mut |name| {
+            if let Some(errs::Place::Read(nr)) = name.place
+                && read
+                    .at(name.source, nr)
+                    .and_then(|task| read.found_text(task))
+                    .is_none()
+            {
+                name.id = None;
+            }
+        });
+        msg
+    }
+
     /// Where `place`, in the `source` file of the step, is in the list
     /// the undo or redo left, or, `held` or gone there, in the one it read.
     fn turned(
