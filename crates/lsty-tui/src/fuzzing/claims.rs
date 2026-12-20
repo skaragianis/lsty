@@ -628,16 +628,21 @@ type Step = (Counted, Files, bool);
 /// tasks it names ([`Kind::key`]), the words of the task it names, if it
 /// names one, and of each task it links: the `id:` of each a `dep:` was
 /// given or taken for or a stop waits for, where it found that task alone,
-/// that a retold clause finds again ([`refind`]); and the line of the task
-/// in the files its key left, until [`refound()`] follows it.
+/// that a retold clause finds again ([`refind`]); and the line of the task,
+/// and of each task it links, in the files its key left, until
+/// [`refound()`] or [`refind`] follows it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Head {
     kind: Kind,
     role: Role,
     task: Option<Vec<u8>>,
     at: Option<Spot>,
-    linked: Vec<Vec<u8>>,
+    linked: Vec<Linked>,
 }
+
+/// A task a [`Head`] links: its words, or `id:` and its id, and its line
+/// in the files its key left, until [`refind`] finds it again.
+pub(super) type Linked = (Vec<u8>, Option<Spot>);
 
 /// What a message counts: what a key did by count, and each other count
 /// as said: what a paste wrote, tasks a prompt changed or moved, tasks
@@ -730,7 +735,8 @@ impl Counted {
         let key = refound(&step.heads[0], press, after);
         let key = key.iter().filter(found).filter(unnamed);
         let said = said.iter().filter(unnamed).eq(key);
-        let notes = self.notes_retell(step, redo.then_some(lines), files[1]);
+        let notes =
+            self.notes_retell(step, redo.then_some(lines), (files[1], &after));
         self.wrote == step.wrote && tasks && left && said && notes
     }
 
@@ -742,12 +748,13 @@ impl Counted {
     /// claim a reopened task is back to, is its own, said as the files hold
     /// it after (`claims_held`), never the step's again. A stop is said
     /// again whatever its ids find in the files it `wrote`, with the tasks
-    /// they find there ([`refind`]).
+    /// they find there ([`refind`]), and those named by their lines where
+    /// `after` follows them there ([`still_open`]).
     fn notes_retell(
         &self,
         step: &Self,
         named: Option<usize>,
-        wrote: &Files,
+        (wrote, after): (&Files, impl Fn(Spot) -> Option<Spot>),
     ) -> bool {
         let claimed = |h: &&Head| {
             matches!(h.kind, Kind::Claim { .. } | Kind::Yours | Kind::Back(_))
@@ -772,7 +779,7 @@ impl Counted {
         };
         let open = |h: &Head| {
             let mut h = h.clone();
-            still_open(&mut h, wrote);
+            still_open(&mut h, wrote, &after);
             again(&h)
         };
         told.into_iter().map(again).eq(key.map(open)) && wheres.len() <= lines
@@ -911,7 +918,10 @@ pub(super) fn heads_of(
         let (task, at) = task.unzip();
         let by_id = matches!(c.kind, Kind::Waits(..));
         let linked = c.kind.linked().iter();
-        let linked = linked.map(|n| words(n, None, by_id).0).collect();
+        let linked = linked
+            .map(|n| words(n, None, by_id))
+            .map(|(w, at)| (w, Some(at)));
+        let linked = linked.collect();
         let mut kind = c.kind.key(undo);
         if let Kind::Claim { how, .. } = &mut kind
             && !note

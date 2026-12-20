@@ -400,20 +400,12 @@ fn a_write_undone_and_redone_is_remembered_once() {
 /// again.
 type Relinked = ([&'static str; 3], Vec<C>, Vec<(Vec<C>, bool)>);
 
-/// Stops, and a move finished, retold by the line the id finds.
-fn stops_refound() -> Vec<Relinked> {
-    const ALONE: &str = "B id:b\nG dep:b\nC id:c";
-    const SHARED: &str = "B id:b\nG dep:b\nC id:b";
-    const BOTH: &str = "B id:b\nG dep:b dep:c\nC id:c";
+/// A list where a task waits for one of two lines of the same id.
+const SHARED: &str = "B id:b\nG dep:b\nC id:b";
+
+/// A move finished, retold by the line the id finds.
+fn finishes_refound() -> Vec<Relinked> {
     let l = |n: u32| line(n, false);
-    let stop = |on: &[u32]| {
-        let on = on.iter().map(|n| l(*n)).collect();
-        vec![
-            C::Of(l(3), O::Started(None)),
-            C::Of(l(2), O::Stopped(on, None)),
-        ]
-    };
-    let redone = |on: &[u32], holds| (redid(&stop(on)), holds);
     let finish = |n| C::FinishedMove(l(n), b"b".to_vec());
     let finished = |n| [C::Of(l(n), O::Started(None)), finish(n)];
     vec![
@@ -429,6 +421,31 @@ fn stops_refound() -> Vec<Relinked> {
             finished(1).to_vec(),
             vec![(redid(&finished(2)), true)],
         ),
+    ]
+}
+
+/// A list where a task waits for the one line of an id.
+const ALONE: &str = "B id:b\nG dep:b\nC id:c";
+
+/// What a key says that started line 3 and stopped line 2 on the lines
+/// `on`.
+fn stop(on: &[u32]) -> Vec<C> {
+    let l = |n: u32| line(n, false);
+    let on = on.iter().map(|n| l(*n)).collect();
+    vec![
+        C::Of(l(3), O::Started(None)),
+        C::Of(l(2), O::Stopped(on, None)),
+    ]
+}
+
+/// A redo of [`stop`], and whether it says that key again.
+fn redone(on: &[u32], holds: bool) -> (Vec<C>, bool) {
+    (redid(&stop(on)), holds)
+}
+
+/// Stops, retold by the line the id finds, or by their own line.
+fn stops_refound() -> Vec<Relinked> {
+    vec![
         (
             [ALONE, "B id:b\nG\nC id:b", SHARED],
             stop(&[1]),
@@ -445,11 +462,43 @@ fn stops_refound() -> Vec<Relinked> {
             stop(&[1]),
             vec![redone(&[1], true), redone(&[3], false), redone(&[], false)],
         ),
-        // a blocker done by then is named no more
+    ]
+}
+
+/// Stops, retold of the blockers still open, followed to their lines.
+fn stops_done() -> Vec<Relinked> {
+    const BOTH: &str = "B id:b\nG dep:b dep:c\nC id:c";
+    vec![
+        // a blocker done by then is named no more, by its line too
+        (
+            [SHARED, "x B id:b\nG\nC id:b", "x B id:b\nG dep:b\nC id:b"],
+            stop(&[1]),
+            vec![redone(&[], true), redone(&[1], false)],
+        ),
         (
             [ALONE, "x B id:b\nG\nC id:c", "x B id:b\nG dep:b\nC id:c"],
             stop(&[1]),
             vec![redone(&[], true), redone(&[1], false)],
+        ),
+        // and an open one where its line went
+        (
+            [
+                SHARED,
+                "x N\nG\nC id:b\nB id:b",
+                "x N\nG dep:b\nC id:b\nB id:b",
+            ],
+            stop(&[1]),
+            vec![redone(&[4], true), redone(&[], false)],
+        ),
+        // one blocker named by its id, one by its line
+        (
+            [
+                "B id:b\nG dep:b dep:c\nC id:c\nD id:b",
+                "x B id:b\nG\nC id:c\nD id:b",
+                "x B id:b\nG dep:b dep:c\nC id:c\nD id:b",
+            ],
+            stop(&[1, 3]),
+            vec![redone(&[3], true), redone(&[1, 3], false)],
         ),
         (
             [
@@ -587,6 +636,8 @@ pub(super) fn undos_find_links_by_id(files: &impl Fn(&[u8]) -> Files) {
     assert_eq!(named[0].task.as_deref(), Some(&b"G"[..]));
     for (lists, key, retold) in stops_refound()
         .into_iter()
+        .chain(stops_done())
+        .chain(finishes_refound())
         .chain(lines_unlinked())
         .chain(twins_unlinked())
     {
