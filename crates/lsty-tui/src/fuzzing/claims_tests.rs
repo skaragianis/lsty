@@ -1101,6 +1101,45 @@ fn changes_are_said() {
     }
 }
 
+/// `is already done` of a line the key wrote is no claim that the line is
+/// unchanged where the key moved its task onto a copy an interrupted move
+/// left in the done file, and only for a name of the list after the key, and
+/// only for that clause: another kind of clause still counts the line as
+/// written.
+#[test]
+fn a_copy_passed_over_is_no_line_left_as_it_was() {
+    let before: Files = [b"B\n".to_vec(), b"x B\n".to_vec()];
+    let after: Files = [b"T\n".to_vec(), b"x B won't\nx C\n".to_vec()];
+    let pairs = [Pair {
+        todo: b"T".to_vec(),
+        done: b"x B won't".to_vec(),
+    }];
+    let rows = HashMap::new();
+    let mut press = press(&rows, &[]);
+    press.files = [&before, &after];
+    press.pairs = &pairs;
+    press.onto = &[(0, 0), (1, 0)];
+    // the copy, named by a row of the list after the key; the other line is
+    // a copy of nothing, a name of the list before has no line after it, and
+    // a line of the todo file is no copy
+    let onto = |at, was| press.onto_copy(at, was);
+    let said = [onto((1, 0), false), onto((1, 0), true)];
+    let others = [onto((1, 1), false), onto((0, 0), false)];
+    assert_eq!([said, others], [[true, false], [false, false]]);
+    let side = Side::new(b"T", 0);
+    let kind = |why| read([of(1, O::Pass(why, None))]).clauses.remove(0).kind;
+    let wrote = |why, at| {
+        let files = (&before, &after);
+        side.wrote_on(&press, files, (at, false, &kind(why)))
+    };
+    for why in [Pass::AlreadyDone, Pass::AlreadyWontdo] {
+        assert!(!wrote(why, (1, 0)) && wrote(why, (0, 0)), "{why:?}");
+    }
+    for why in [Pass::Underway, Pass::NotUnderway, Pass::AlreadyDue] {
+        assert!(wrote(why, (1, 0)), "{why:?}");
+    }
+}
+
 /// Each write: `+` a key, `u` an undo, `r` a redo, `U` and `R` the same
 /// refused, `b` a write behind the list, and the todo file read before it
 /// and written.

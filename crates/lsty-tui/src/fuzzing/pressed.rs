@@ -243,6 +243,14 @@ impl<'a> Press<'a> {
         lines.filter_map(|(at, _)| Some((at, self.back(at)?)))
     }
 
+    /// Whether the line `at` after the key is a copy an interrupted move
+    /// left in the done file, which the key moved its task onto (see
+    /// [`Self::joined`]): a name of the list before it (`was`) is of no line
+    /// after it.
+    pub(super) fn onto_copy(&self, at: Spot, was: bool) -> bool {
+        at.0 == 1 && !was && self.joined(at.0).any(|(to, _)| to == at)
+    }
+
     /// Whether the key did to the row `n` what a clause of `body` says of
     /// it (`said`): its line, on `rows`, changed (`moved`), or a paste left
     /// it (`changed since`). `named` checks the line of a task that moved

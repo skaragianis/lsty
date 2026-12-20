@@ -23,6 +23,8 @@ use crate::{
     },
 };
 
+mod after_a_copy;
+
 /// The tasks, in the order of the rows. The first stays in the list, since
 /// the second waits for it; the last three are archived, the last of them
 /// with nothing left to reopen.
@@ -1007,17 +1009,7 @@ fn a_message_names_tasks_by_their_place() {
             "undid: 2 deleted; unblocked 3, 4",
         ),
     ];
-    for (todo, outside, key, said) in rows {
-        let name = format!("{key} on {todo:?}");
-        let (dir, mut model, _opened) = watched((todo, ""), &Board::default());
-        let (first, rest) = key.split_once('|').unwrap_or(("", key));
-        keys(&mut model, first);
-        if !outside.is_empty() {
-            write(&dir, "todo.txt", outside);
-        }
-        keys(&mut model, rest);
-        assert_eq!(model.message.text(), Some(said), "{name}");
-    }
+    after_a_copy::says(rows);
 }
 
 /// A key with nothing to work on says nothing at all.
