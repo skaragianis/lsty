@@ -126,29 +126,41 @@ fn retold_pastes() -> Vec<Retold> {
     let moved = C::Count(Count::Pasted(1, 1, 0));
     let changed = fixed(1, Fixed::ChangedSince);
     let unrestored = C::Unrestored("b".into());
+    let key = vec![moved.clone(), relinked(&[2]), changed.clone(), unrestored];
     vec![
         (
-            vec![moved.clone(), changed.clone(), unrestored.clone()],
-            &["H"],
-            undid(std::slice::from_ref(&moved)),
-            &[],
+            key.clone(),
+            &["R", "H"],
+            undid(&[moved.clone(), relinked(&[2])]),
+            &["R"],
             ([0, 1], true),
         ),
+        // an undo says the links it took back, as the paste said them
         (
-            vec![moved.clone(), changed.clone(), unrestored],
-            &["H"],
-            undid(&[moved, changed]),
-            &["H"],
+            key.clone(),
+            &["R", "H"],
+            undid(std::slice::from_ref(&moved)),
+            &[],
+            ([0, 1], false),
+        ),
+        (
+            key,
+            &["R", "H"],
+            undid(&[moved, relinked(&[2]), changed]),
+            &["R", "H"],
             ([0, 1], false),
         ),
     ]
 }
 
+/// `relinked` of the rows `rows`.
+fn relinked(rows: &[usize]) -> C {
+    C::Relinked(rows.iter().map(|n| row(*n)).collect())
+}
+
 /// [`retold`] of keys that deleted.
 fn retold_deletes() -> Vec<Retold> {
     let was = claim(row(1), Phrase::Was, false);
-    let relinked =
-        |rows: &[usize]| C::Relinked(rows.iter().map(|n| row(*n)).collect());
     vec![
         (
             vec![deleted(1)],

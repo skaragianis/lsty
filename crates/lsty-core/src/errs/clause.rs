@@ -167,8 +167,7 @@ impl Clause {
         match self {
             Self::Of(_, of) => of.role(),
             Self::Archived(..)
-            | Self::FinishedMove(..)
-            | Self::Relinked(_) => Role::Redone,
+            | Self::FinishedMove(..) => Role::Redone,
             Self::Looped(_)
             | Self::IdInBoth(..)
             | Self::IdOnLinesOf(..)
@@ -205,6 +204,7 @@ impl Clause {
             // line, so no undo or redo holds a move as a note.
             Self::Moved { .. }
             | Self::Unblocked(_)
+            | Self::Relinked(_)
             | Self::Followed(..)
             | Self::Count(_) => Role::Line,
         }
