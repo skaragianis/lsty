@@ -22,6 +22,8 @@ use super::{
 };
 use crate::{
     history::{History, Pair, Way},
+    line::LineKind,
+    model::Model,
     press::Command,
 };
 
@@ -68,6 +70,12 @@ pub(super) struct Press<'a> {
     /// The lines after the key that its step wrote over with the bytes they
     /// held, as finishing an interrupted move can.
     pub(super) onto: &'a [Spot],
+    /// Whether the key committed a text write: a field, or a prompt on
+    /// tasks ([`typed`]).
+    pub(super) typed: bool,
+    /// The files the write of the key staged when it refused, as the core
+    /// handed them out: none when it did not refuse.
+    pub(super) staged: Option<&'a Files>,
 }
 
 /// Each kind of clause a check read and the class of the key that said it.
@@ -146,6 +154,23 @@ impl<'a> Press<'a> {
     ) -> Option<&'a [u8]> {
         let (files, at) = self.spot(n, at, now);
         line_at(files, at)
+    }
+
+    /// The files a refusal of the key is read against: those its write
+    /// staged when it refused, for a text write ([`typed`]), else the files
+    /// after it. A text write's refusal that handed out none, or files of
+    /// other line counts, fails.
+    pub(super) fn would(&self) -> &Files {
+        let files = self.files[1];
+        if !self.typed {
+            return files;
+        }
+        let key = self.name;
+        let staged =
+            self.staged.unwrap_or_else(|| panic!("no staging: {key}"));
+        let counts = |f: &Files| f.each_ref().map(|f| lines(f).len());
+        assert_eq!(counts(staged), counts(files), "staged lines: {key}");
+        staged
     }
 
     /// The line after the key that is `at` before it, followed as its file
@@ -301,6 +326,18 @@ pub(super) const fn way_of(aim: Option<Action>) -> Option<Way> {
         Some(Action::Undo) => Some(Way::Undo),
         Some(Action::Redo) => Some(Way::Redo),
         _ => None,
+    }
+}
+
+/// Whether `action` commits a text write: a field's text, or an open
+/// prompt on tasks.
+pub(super) fn typed(model: &Model, action: Action) -> bool {
+    match (action, &model.edit, &model.line) {
+        (Action::Commit | Action::Accept, Some(_), _) => true,
+        (Action::Execute, None, Some(l)) => {
+            matches!(l.kind, LineKind::Tasks(_))
+        }
+        _ => false,
     }
 }
 

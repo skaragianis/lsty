@@ -35,6 +35,8 @@ fn press<'a>(
         moved: [&[]; 2],
         pairs: &[],
         onto: &[],
+        typed: false,
+        staged: None,
     }
 }
 

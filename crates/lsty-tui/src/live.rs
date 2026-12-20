@@ -148,6 +148,9 @@ pub(crate) struct Live {
     /// The lists the core read when it refused a write, and the clock it
     /// read them by, shown once the input is over.
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
+    /// The files a refused write staged, for the checks to read it by.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub(crate) would: Cell<Option<[Vec<u8>; 2]>>,
     /// What a write of the input that stopped will have done once the next
     /// write finishes it, kept as a step once the input is over.
     pub(crate) stopped: Cell<Option<ops::Outcome>>,

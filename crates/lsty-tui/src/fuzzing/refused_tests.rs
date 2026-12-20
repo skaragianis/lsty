@@ -4,7 +4,9 @@
 use lsty_core::errs::{After, Call, Verb};
 
 use super::*;
-use crate::fuzzing::{PromptKind, START, wrote_each};
+use crate::fuzzing::{
+    PromptKind, START, said::Name, waits::cycle_in, wrote_each,
+};
 
 /// A refusal of the selection is of the command the range the `:` line ran
 /// with names, none with no range; a command of the list is named as
@@ -166,5 +168,51 @@ pub(super) fn closed_lines(shown: Option<Shown>) {
     for (name, at, after, said, held) in table {
         let s = said(Shown::Row(1));
         assert!(closed(name, at, after, said) == held, "{s:?} at {at:?}");
+    }
+}
+
+/// A cycle refused at a text write on the row `on` starts with a `dep:` the
+/// lines its write staged add to that line, which the todo file as read
+/// lacks; staged lines of another count are no reading of it, and a refusal
+/// that staged none fails.
+pub(super) fn cycles_start_at_the_text_typed(files: &impl Fn(&[u8]) -> Files) {
+    let ab = HashMap::from([(1, (0, 0)), (2, (0, 1))]);
+    let refused = |staged: Option<&[u8]>, todo: &[u8], on: Spot| {
+        let (staged, todo) = (staged.map(files), files(todo));
+        let seen = [on];
+        let mut press = press(&ab, &seen);
+        press.files = [&todo; 2];
+        (press.typed, press.staged) = (true, staged.as_ref());
+        let path = [2, 1, 2].map(Name::Row);
+        let held = || cycle_in(&press, &ab, &path);
+        let failed = catch_unwind(AssertUnwindSafe(held)).err();
+        failed.map(|e| e.downcast_ref::<String>().cloned().unwrap_or_default())
+    };
+    let looped: &[u8] = b"A id:a dep:b\nB id:b dep:a";
+    let read: &[u8] = b"A id:a dep:b\nB id:b";
+    let granted: &[u8] = b"A dep:b id:t1\nB id:b dep:t1";
+    let other: &[u8] = b"A id:a dep:b\nB id:b dep:c\nC id:c";
+    let third: &[u8] = b"A id:a dep:b\nB id:b dep:a\nC";
+    let cycles = [
+        (Some(looped), read, (0, 1), None),
+        (Some(granted), b"A dep:b\nB id:b", (0, 1), None),
+        (
+            Some(other),
+            b"A id:a dep:b\nB id:b\nC id:c",
+            (0, 1),
+            Some("asked"),
+        ),
+        (Some(looped), looped, (0, 1), Some("asked")),
+        (Some(third), read, (0, 1), Some("staged lines")),
+        (Some(looped), read, (0, 0), Some("asked")),
+        (None, read, (0, 1), Some("no staging")),
+    ];
+    for (staged, todo, on, want) in cycles {
+        let got = refused(staged, todo, on);
+        let held = match (&got, want) {
+            (Some(got), Some(want)) => got.contains(want),
+            (got, want) => got.is_none() && want.is_none(),
+        };
+        assert!(held, "{:?}: {got:?}", staged.map(String::from_utf8_lossy));
     }
 }

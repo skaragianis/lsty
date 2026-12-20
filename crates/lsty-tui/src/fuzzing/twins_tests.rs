@@ -308,6 +308,8 @@ fn passes(
             moved: [&[]; 2],
             pairs: &[],
             onto: &[],
+            typed: false,
+            staged: None,
         };
         held(&press, &rows, Shows::new(&config));
         if dep {

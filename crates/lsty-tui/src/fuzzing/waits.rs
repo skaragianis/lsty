@@ -226,7 +226,8 @@ fn called(now: &Rows, files: &Files, b: Spot) -> Name {
 }
 
 /// A task `task` said to be blocked names each open prerequisite of its
-/// line, in the order of its `dep:` tags, each by its row, else as
+/// line as the refused write staged it ([`Press::would`]), in the
+/// order of its `dep:` tags, each by its row, else as
 /// `called` has it, with its text; and whether the line is on a cycle. The
 /// hint of a do (`x`, `:do`) repeats it with `--ignore-blocked` over its
 /// targets, none in a selection; of a start (a field, a prompt, `t`, a `.`
@@ -240,7 +241,7 @@ pub(super) fn blocked(
     task: &Name,
     said: &Blocked,
 ) {
-    let (listed, key) = (press.files[1], press.name);
+    let (listed, key) = (press.would(), press.name);
     let at = press.spot(task, At::After, now).1;
     let name = |b: Spot| called(now, listed, b);
     let words = |b: Spot| {
@@ -301,17 +302,28 @@ fn told<'a>(
 
 /// A refusal that a `dep:` would close a cycle names a path of tasks that
 /// ends on the task it starts on, in which the first link is the `dep:`
-/// asked for (the two lines the key acted on) and each other link a `dep:`
-/// of the list shown, no path back shorter; it wrote nothing.
+/// asked for and each other link a `dep:` of the lines as the refused write
+/// staged them ([`Press::would`]), no path back shorter; it wrote nothing.
+/// The link asked for is from the first of the two lines the key acted on
+/// to the other, or, for a text write, a `dep:` its staged files add to a
+/// line it acts on.
 pub(super) fn cycle_in(press: &Press<'_>, now: &Rows, path: &[Name]) {
-    let ([before, listed], key, seen) = (press.files, press.name, press.seen);
-    assert_eq!(before, listed, "a refused cycle wrote: {key}");
+    let ([before, after], key, seen) = (press.files, press.name, press.seen);
+    assert_eq!(before, after, "a refused cycle wrote: {key}");
+    let listed = press.would();
     let at: Vec<_> = path
         .iter()
         .map(|n| press.spot(n, At::After, now).1)
         .collect();
     assert_eq!(at.first(), at.last(), "{path:?} is no cycle: {key}");
-    assert_eq!(seen, [at[0], at[1]], "{path:?} is not asked: {key}");
+    let id = id_at(listed, at[1]);
+    let adds = |files| waits_for(files, at[0], id.as_deref());
+    let asked = if press.typed {
+        seen.contains(&at[0]) && adds(listed) && !adds(after)
+    } else {
+        seen == [at[0], at[1]]
+    };
+    assert!(asked, "{path:?} is not asked: {key}");
     for (from, to) in at.iter().zip(&at[1..]).skip(1) {
         let id = id_at(listed, *to);
         assert!(waits_for(listed, *from, id.as_deref()), "{path:?}: {key}");
