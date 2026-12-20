@@ -557,7 +557,7 @@ const SEEDED: [(ClauseKind, &str); 48] = [
     ((K::Moved, None), "write undo redo"),
     ((K::Names, None), "write undo redo"),
     ((K::NextAdded, None), "write"),
-    ((K::NoTask, None), "refused undo"),
+    ((K::NoTask, None), "refused undo redo"),
     ((K::NowOn, None), "undo"),
     ((K::Over, Some(Sub::Over(Over::SomeDone))), "refused"),
     ((K::Over, Some(Sub::Over(Over::SomeArchived))), "refused"),
@@ -602,7 +602,7 @@ const UNSAID: [(Pair, &str); 1] = [(
 
 /// The seeds that, together, make each kind of `SEEDED` and judge each pair
 /// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
-const WITNESSES: [&str; 48] = [
+const WITNESSES: [&str; 50] = [
     "a-delete-of-the-prerequisite-of-a-line-of-only-tags-is-refused-as-would-be-empty",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
     "a-field-save-that-renews-a-twin-id-writes-each-line-that-waited-for-it",
@@ -617,6 +617,8 @@ const WITNESSES: [&str; 48] = [
     "a-prompt-after-an-outside-edit-writes-only-its-own-tasks-and-a-dep-on-a-twin-names-the-id-it-gave",
     "a-rec-typed-that-is-no-recurrence-is-said-not-valid",
     "a-redo-names-a-finished-move-where-its-task-is-now",
+    "a-redo-of-a-dep-of-two-says-no-task-for-its-id-once",
+    "a-redo-of-a-dep-of-two-says-the-twins-of-its-id-once",
     "a-redo-of-an-archive-over-its-interrupted-copy-names-it-by-id-when-no-row-shows-it",
     "a-redo-says-no-claim-note-of-its-step-again",
     "a-redo-stops-a-claim-only-on-blockers-still-open",
@@ -694,7 +696,7 @@ type Split = (Vec<PathBuf>, Vec<PathBuf>);
 
 fn split() -> io::Result<Split> {
     let (witnesses, rest): (Vec<_>, Vec<_>) =
-        (seeds("hints", 60)?).into_iter().partition(|file| {
+        (seeds("hints", 62)?).into_iter().partition(|file| {
             let name = file.file_name().and_then(OsStr::to_str);
             name.is_some_and(|n| WITNESSES.contains(&n))
         });

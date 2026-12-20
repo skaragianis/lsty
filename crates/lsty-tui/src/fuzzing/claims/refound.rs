@@ -40,7 +40,12 @@ pub(super) fn refound(
         let at = h.at.take();
         relinked(&mut h, redo, press, || after(at?)).then_some(h)
     });
-    let gone = heads.iter().flat_map(|h| no_tasks(h, redo, press.files[1]));
+    let mut gone: Vec<Head> = Vec::new();
+    for h in heads.iter().flat_map(|h| no_tasks(h, redo, press.files[1])) {
+        if !gone.contains(&h) {
+            gone.push(h);
+        }
+    }
     kept.chain(gone).collect()
 }
 

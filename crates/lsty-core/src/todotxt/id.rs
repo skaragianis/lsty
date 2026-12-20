@@ -51,7 +51,7 @@ impl fmt::Display for Id {
 
 /// An id that finds its task: lsty may write it and no other line has it
 /// (see `finds`). An id lsty links or names a task by is one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FoundId(Id);
 
 impl FoundId {

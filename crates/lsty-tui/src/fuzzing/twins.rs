@@ -19,7 +19,15 @@ pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
         let (files, at) = press.spot(n, At::After, rows);
         id_at(files, at)
     };
+    let mut told = Vec::new();
     for c in &press.said.clauses {
+        if press.history() && matches!(c.kind, Kind::Twins(_)) {
+            assert!(
+                !told.contains(&(&c.name, &c.kind)),
+                "{c:?} again: {name}"
+            );
+            told.push((&c.name, &c.kind));
+        }
         match (&c.name, &c.kind) {
             (_, Kind::NowOn(id, names)) => {
                 // each line its hint names holds the id

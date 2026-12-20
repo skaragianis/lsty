@@ -22,6 +22,12 @@ const DEP: std::ops::RangeInclusive<u8> = 0xDE..=0xDF;
 /// `DEP` picks them (see `link`). No seed held it before it.
 const PAIR: u8 = 0xCB;
 
+/// The step byte that runs `:dep` of two rows on a third, which the next
+/// three bytes pick (see `both`). No seed held it before it.
+const BOTH: u8 = 0x91;
+
+mod both;
+
 /// A `:` command on two tasks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Two {
@@ -35,7 +41,7 @@ enum Two {
 
 /// Whether the step byte `op` is a `:` command.
 pub(super) fn is(op: u8) -> bool {
-    COLON.contains(&op) || DEP.contains(&op) || op == PAIR
+    COLON.contains(&op) || DEP.contains(&op) || [PAIR, BOTH].contains(&op)
 }
 
 /// The `:` command the step byte `op` picks, with the bytes it takes.
@@ -49,6 +55,9 @@ pub(super) fn run(
     if COLON.contains(&op) {
         let how = usize::from(op - COLON.start());
         return colon(side, how, next(), trail);
+    }
+    if op == BOTH {
+        return both::both(side, [next(), next(), next()], trail);
     }
     let two = match op {
         PAIR => Two::Do,

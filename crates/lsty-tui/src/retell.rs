@@ -3,7 +3,7 @@
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 
@@ -169,34 +169,36 @@ impl<'a> Retelling<'a> {
     /// with whose claim it was, is said all the same, of the blockers still
     /// open in the list left. When the write gives the `dep:` back, what an
     /// edit says of such an id (`no task id:b`, or the lines that share it)
-    /// comes apart, to say after every clause, as an edit does; when it
-    /// takes the `dep:` off, the waiting line as it leaves it is said in its
-    /// place, as the undo of an edit says its line (`undid: 3 C`).
+    /// goes to `missing`, to say once after every clause, as an edit does;
+    /// when it takes the `dep:` off, the waiting line as it leaves it is
+    /// said in its place, as the undo of an edit says its line
+    /// (`undid: 3 C`).
     /// Any other message is said as it is, not copied.
     pub(crate) fn refound<'m>(
         &self,
         said: &'m Msg,
-    ) -> (Option<Cow<'m, Msg>>, Vec<Msg>) {
+        missing: &mut Missing,
+    ) -> Option<Cow<'m, Msg>> {
         match said.clause() {
             Some(Clause::FinishedMove(task, id)) => {
                 let mut task = task.clone();
                 let found = refind(&mut task, id, self.files.1).is_ok();
                 let msg = Clause::FinishedMove(task, id.clone()).into();
-                (found.then_some(Cow::Owned(msg)), Vec::new())
+                found.then_some(Cow::Owned(msg))
             }
             Some(Clause::Of(waiter, errs::Of::Stopped(names, holder))) => {
                 let mut names = names.clone();
                 names.retain_mut(|name| self.still_open(name));
                 let stopped = errs::Of::Stopped(names, holder.clone());
                 let msg = waiter.clone().of(stopped);
-                (Some(Cow::Owned(msg)), Vec::new())
+                Some(Cow::Owned(msg))
             }
             Some(Clause::Of(waiter, of @ errs::Of::Waits(..))) => {
                 let mut of = of.clone();
-                let (kept, gone) = self.relinked((waiter, &mut of));
-                (kept.then(|| Cow::Owned(waiter.clone().of(of))), gone)
+                let kept = self.relinked((waiter, &mut of), missing);
+                kept.then(|| Cow::Owned(waiter.clone().of(of)))
             }
-            _ => (Some(Cow::Borrowed(said)), Vec::new()),
+            _ => Some(Cow::Borrowed(said)),
         }
     }
 
@@ -213,55 +215,83 @@ impl<'a> Retelling<'a> {
     }
 
     /// Whether the clause `of` of what `waiter` waits for is still said
-    /// (see [`Self::refound`]), and what is said of each id it names that
-    /// finds no single task.
+    /// (see [`Self::refound`]); each id it names that finds no single task
+    /// goes to `missing`.
     fn relinked(
         &self,
         (waiter, of): (&errs::Name, &mut errs::Of),
-    ) -> (bool, Vec<Msg>) {
+        missing: &mut Missing,
+    ) -> bool {
         let (read, left) = self.files;
         let errs::Of::Waits(waits, names) = of else {
-            return (true, Vec::new());
+            return true;
         };
         let Some(taken) = takes(self.way, *waits) else {
-            return (true, Vec::new());
+            return true;
         };
         // a `dep:` edit moves no line: a task in the list read is on the
         // same line in the list left
         let snap = if taken { read } else { left };
-        let gone = refind_all(names, snap, !taken);
+        let mut missing = (!taken).then_some(missing);
+        names.retain_mut(|name| found_in(name, snap, missing.as_deref_mut()));
         if names.is_empty() {
             let Some(line) = line_in(left, waiter).filter(|_| taken) else {
-                return (false, gone);
+                return false;
             };
             *of = errs::Of::Line(line);
         }
-        (true, gone)
+        true
     }
 }
 
-/// Keeps each of `names` that its id finds as one task in `snap`, named as
-/// [`refind`] names it; for each other, what an edit says of its id, when
-/// `say`.
-fn refind_all(
-    names: &mut Vec<errs::Name>,
-    snap: &Snapshot,
-    say: bool,
-) -> Vec<Msg> {
-    let mut gone = Vec::new();
-    names.retain_mut(|name| {
-        let Some(id) = name.id.clone() else {
-            return true;
-        };
-        let Err(e) = refind(name, id.bytes(), snap).map(drop) else {
-            return true;
-        };
-        if say {
-            gone.extend(unfound(snap, id.bytes(), &e));
+/// What an edit says of the ids that the clauses of a step name and that
+/// find no single task now, each id once.
+#[derive(Default)]
+pub(crate) struct Missing {
+    ids: HashSet<errs::FoundId>,
+    said: Vec<Msg>,
+}
+
+impl Missing {
+    /// Adds what an edit says of `id`, unless it is said: `e`, or the lines
+    /// of `snap` that share it.
+    fn add(&mut self, snap: &Snapshot, id: errs::FoundId, e: &errs::Error) {
+        if self.ids.contains(&id) {
+            return;
         }
-        false
-    });
-    gone
+        if e.code() == Code::NoTask {
+            self.said.push(e.said().clone());
+        } else {
+            self.said
+                .extend(snap.warnings_for(snap.first_with(id.bytes())));
+        }
+        self.ids.insert(id);
+    }
+
+    /// What is said, in the order the ids came.
+    pub(crate) fn said(self) -> Vec<Msg> {
+        self.said
+    }
+}
+
+/// Names `name` as its id finds it in `snap`, and tells whether it does;
+/// when it does not, what an edit says of the id goes to `missing`, if
+/// there is one. A name without an id stays as it is.
+fn found_in(
+    name: &mut errs::Name,
+    snap: &Snapshot,
+    missing: Option<&mut Missing>,
+) -> bool {
+    let Some(id) = name.id.take() else {
+        return true;
+    };
+    let Err(e) = refind(name, id.bytes(), snap) else {
+        return true;
+    };
+    if let Some(missing) = missing {
+        missing.add(snap, id, &e);
+    }
+    false
 }
 
 /// Names `name` as `id` finds it in `snap`, where it is there; why,
@@ -301,15 +331,6 @@ fn line_in(snap: &Snapshot, name: &errs::Name) -> Option<Vec<u8>> {
         return None;
     };
     Some(snap.line(snap.at(name.source, nr)?).raw().to_vec())
-}
-
-/// What an edit that writes a `dep:` on `id` says when `id` finds no single
-/// task in `snap` (`e`): no task, or the lines that share it.
-fn unfound(snap: &Snapshot, id: &[u8], e: &errs::Error) -> Vec<Msg> {
-    if e.code() == Code::NoTask {
-        return vec![e.said().clone()];
-    }
-    snap.warnings_for(snap.first_with(id)).collect()
 }
 
 /// Refines where each line the record `rec` read is in the list its undo
