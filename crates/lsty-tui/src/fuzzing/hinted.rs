@@ -7,7 +7,7 @@ use lsty_core::{
 };
 
 use super::{
-    Press, Rows, line_named,
+    At, Press, Rows,
     said::{Clause, Echo, Hinted, Kind, Tagged, Unwritten},
 };
 
@@ -46,7 +46,7 @@ pub(super) fn hint_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
 /// none where the message is said over a selection (the list leaves its
 /// names out).
 fn reopen_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
-    let line = |n| line_named(n, now, press.files[1], press.name);
+    let line = |n| press.spot(n, At::After, now).1;
     let Some(Hinted::Run(Verb::Reopen, told, After::First)) = &c.hint else {
         return false;
     };

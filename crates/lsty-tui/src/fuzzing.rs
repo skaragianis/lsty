@@ -53,8 +53,7 @@ use clip::{Clip, RETYPE, clip_held, retyped};
 #[cfg(test)]
 pub(crate) use lies::{GATE, Gate, Lie, Pair};
 use lines::{
-    archived_held, done_held, done_of, line_at, line_named, line_of, unshown,
-    with_id,
+    archived_held, done_held, done_of, line_at, line_of, unshown, with_id,
 };
 use places::{checked_alone, named_lines, named_places, own};
 #[cfg(test)]
@@ -562,7 +561,7 @@ impl Side {
     fn hold(&mut self, press: &Press<'_>, now: &Rows, files: [&Files; 2]) {
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
-        let heads = || heads(press, now, press.files);
+        let heads = || heads(press, now);
         self.steps.push(press, (stacks, files), heads);
         let board = (&self.board, stacks);
         let [before, wrote] = files;
@@ -587,7 +586,7 @@ impl Side {
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
         self.steps
-            .held(press, (stacks, files), || heads(press, now, press.files));
+            .held(press, (stacks, files), || heads(press, now));
         clip::unrestored_held(&self.clip, press, files);
         archived_as(now, press, &seen);
         let [before, wrote] = files;
@@ -722,7 +721,7 @@ impl Side {
             earlier.iter().all(|n| self.acted_on(press, before, n)),
             "named a task the key did not act on: {name}"
         );
-        let at = |n| line_named(n, now, press.files[1], name);
+        let at = |n| press.spot(n, At::After, now).1;
         let cut = said.named(Of::Dependents).map(|n| (at(n), Same::Unblocked));
         let put = said.named(Of::Relinked).map(|n| (at(n), Same::Relinked));
         let all = cut.chain(put);
@@ -787,7 +786,7 @@ impl Side {
                 "{here:?}: {name}"
             );
             let (files, at) = self.stood(press, before, was);
-            let here = line_named(here, now, wrote, name);
+            let here = press.spot(here, At::After, now).1;
             assert!(
                 held_as(reopened, flip, [(files, at), (wrote, here)]),
                 "moved to a row of another line: {name}"
@@ -799,7 +798,7 @@ impl Side {
             went.push(here);
         }
         let archived = said.named(Of::ArchivedTo);
-        went.extend(archived.map(|n| line_named(n, now, wrote, name)));
+        went.extend(archived.map(|n| press.spot(n, At::After, now).1));
         let tasks = went.len();
         went.sort_unstable();
         went.dedup();
@@ -818,7 +817,7 @@ impl Side {
     ) -> (&'f Files, (usize, usize)) {
         let (was, name) = (press.was, press.name);
         if n.row().is_some() {
-            return (press.listed, line_named(n, was, press.listed, name));
+            return press.spot(n, At::Before, was);
         }
         let read: Vec<_> =
             was.values().flat_map(|&at| self.follow(at)).collect();
@@ -1386,10 +1385,7 @@ fn archived_as(now: &Rows, press: &Press<'_>, seen: &[(usize, usize)]) {
     let wrote_on = |at| press.rewrote(files, at) || seen.contains(&at);
     let said = press.name;
     for name in press.said.named(Of::ArchivedTo) {
-        let at = line_named(name, now, files.1, said);
-        let shown =
-            matches!(name, Name::Id(_)) && now.values().any(|r| *r == at);
-        assert!(!shown, "archived as {name:?}, a row: {said}");
+        let at = press.spot(name, At::After, now).1;
         assert!(
             at.0 == 1 && wrote_on(at),
             "{at:?} is not the line the key archived to: {said}"

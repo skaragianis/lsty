@@ -1,29 +1,33 @@
 //! The interrupted moves a key finished, read by the lines they name.
 
 use super::{
-    Files, Kind, Name, Press, Rows, Spot, has_id, id_at, line_at, line_named,
+    At, Clause, Files, Kind, Name, Press, Rows, Spot, has_id, id_at, line_at,
 };
 
 /// Names each task of a move `press` says it finished by the line it names
 /// `now`: its row, its line, or the one line of the files after the key
-/// its id finds (`line_named`), as an undo or a redo names it too
+/// its id finds ([`Press::spot`]), as an undo or a redo names it too
 /// (`refound` in retell.rs). That line holds the `id:` that paired the
 /// copies, which a key that is no undo or redo found on a line it acts on.
 pub(super) fn name_finished(press: &mut Press<'_>, now: &Rows) {
-    let ([before, files], name) = (press.files, press.name);
+    let (before, name) = (press.files[0], press.name);
     let (seen, history) = (press.seen, press.history());
     let acted = |id: &str| {
         let line = |at: &Spot| line_at(before, *at).unwrap_or_default();
         history || seen.iter().any(|at| has_id(line(at), id))
     };
-    for c in &mut press.said.clauses {
-        let Kind::Finished(n) = &mut c.kind else {
-            continue;
-        };
-        let (file, at) = line_named(n, now, files, name);
+    let now_at = |c: &Clause| {
+        let n = c.kind.finished()?;
+        let (files, (file, at)) = press.spot(n, At::After, now);
         let id = id_at(files, (file, at));
         assert!(id.is_some_and(|id| acted(&id)), "{n:?} finished: {name}");
-        *n = [Name::Line, Name::Done][file](at + 1);
+        Some([Name::Line, Name::Done][file](at + 1))
+    };
+    let names: Vec<_> = press.said.clauses.iter().map(now_at).collect();
+    for (c, named) in press.said.clauses.iter_mut().zip(names) {
+        if let (Kind::Finished(n), Some(named)) = (&mut c.kind, named) {
+            *n = named;
+        }
     }
 }
 

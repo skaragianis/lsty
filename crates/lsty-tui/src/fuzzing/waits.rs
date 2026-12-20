@@ -5,7 +5,7 @@
 use lsty_core::{errs::TaskWords, keys::Action, todotxt::Line};
 
 use super::{
-    Files, Link, Name, Press, Rows, Spot, done_of, id_at, line_at, line_named,
+    At, Files, Link, Name, Press, Rows, Spot, done_of, id_at, line_at,
     said::{Blocked, Then},
 };
 
@@ -145,30 +145,41 @@ pub(super) fn waits_on(
     now: &Rows,
     (task, names, link): (&Name, &[Name], &Link),
 ) {
-    let ([_, listed], key) = (press.files, press.name);
-    let place = |n: &Name| line_named(n, now, listed, key);
+    let (undo, key) = (press.aim == Some(Action::Undo), press.name);
+    let place = |n| press.spot(n, At::After, now).1;
+    // a line after the press, in the files the key's clause was true of and
+    // in those it was not yet
+    let sides = |at: Spot| {
+        let here = Some((press.files[1], at));
+        let there = press.back(at).map(|at| (press.files[0], at));
+        if undo { [there, here] } else { [here, there] }
+    };
     let at = place(task);
+    let [then, was] = sides(at);
     let (waits, had) = match link {
         Link::Stopped(_) => (true, None),
         Link::Waits { waits, had } => (*waits, Some(*had)),
     };
-    let undo = usize::from(press.aim == Some(Action::Undo));
-    let [before, after] = [press.files[undo], press.files[1 - undo]];
     for w in names {
         let on = place(w);
         // `does not wait for M` is true of any M with no id: M is the task
         // the step typed after `on`, which `link` opens last.
         let typed = press.rows.last() == Some(&on);
         assert!(waits || had != Some(false) || typed, "{w:?}: {key}");
-        let id = id_at(after, on);
+        let [to, _] = sides(on);
+        let id = to.and_then(|(files, on)| id_at(files, on));
         let id = id.as_deref();
-        assert_eq!(waits_for(after, at, id), waits, "{w:?} and {at:?}: {key}");
+        let held = |side: Option<(&Files, Spot)>| {
+            side.is_some_and(|(files, at)| waits_for(files, at, id))
+        };
+        assert_eq!(held(then), waits, "{w:?} and {at:?}: {key}");
         if let Some(had) = had {
-            let was = waits_for(before, at, id);
-            assert_eq!(was, had, "{w:?} before {at:?}: {key}");
+            assert_eq!(held(was), had, "{w:?} before {at:?}: {key}");
         }
-        if waits && had == Some(false) {
-            now_waits(after, (at, on), id, (press.history(), key));
+        if let (true, Some(false), Some((files, at)), Some((_, on))) =
+            (waits, had, then, to)
+        {
+            now_waits(files, (at, on), id, (press.history(), key));
         }
     }
 }
@@ -218,7 +229,7 @@ pub(super) fn blocked(
     said: &Blocked,
 ) {
     let (listed, key) = (press.files[1], press.name);
-    let at = line_named(task, now, listed, key);
+    let at = press.spot(task, At::After, now).1;
     let name = |b: Spot| called(now, listed, b);
     let words = |b: Spot| {
         TaskWords::of(&Line::parse(line_at(listed, b).unwrap_or_default()))
@@ -285,7 +296,7 @@ pub(super) fn cycle_in(press: &Press<'_>, now: &Rows, path: &[Name]) {
     assert_eq!(before, listed, "a refused cycle wrote: {key}");
     let at: Vec<_> = path
         .iter()
-        .map(|n| line_named(n, now, listed, key))
+        .map(|n| press.spot(n, At::After, now).1)
         .collect();
     assert_eq!(at.first(), at.last(), "{path:?} is no cycle: {key}");
     assert_eq!(seen, [at[0], at[1]], "{path:?} is not asked: {key}");
@@ -308,7 +319,7 @@ pub(super) fn loop_in(
     let (listed, key) = (press.files[1], press.name);
     let at: Vec<_> = path
         .iter()
-        .map(|n| line_named(n, now, listed, key))
+        .map(|n| press.spot(n, At::After, now).1)
         .collect();
     assert_eq!(at.first(), at.last(), "{path:?} is no loop: {key}");
     for (from, to) in at.iter().zip(&at[1..]) {
