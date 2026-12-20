@@ -27,6 +27,7 @@ pub(crate) use ids::{
     ambiguous, expect_arg, finds_among, no_task, twin_error, twin_of,
 };
 pub use load::load;
+pub(crate) use snapshot::TaskSet;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};
 pub(crate) use sort::Order;
 

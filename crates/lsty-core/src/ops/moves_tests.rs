@@ -13,6 +13,8 @@ use crate::{
     query::Query,
 };
 
+mod copy_rows;
+
 const B: &str = "x 2026-09-28 B";
 const C: &str = "x 2026-09-27 C";
 const Z: &str = "x 2026-09-01 Z";
@@ -505,7 +507,7 @@ const ARCHIVE_ROWS: &[Case] = &[
 
 #[test]
 fn archive_rows() {
-    for case in ARCHIVE_ROWS {
+    for case in ARCHIVE_ROWS.iter().chain(copy_rows::ARCHIVE) {
         check(case);
     }
 }
@@ -597,15 +599,11 @@ const DO_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on 1",
-            TWIN_HINT,
+            "use lsty id 2 --expect 'B' to give one a new id",
         )),
-        want_todo: "B id:2gx1\n\n",
-        want_done: Some("x 2026-09-29 B id:k\n"),
-        msgs: &[
-            "2 done: B",
-            "archived to done.txt as done:1",
-            "finished an interrupted move of id:k",
-        ],
+        want_todo: "B id:k\n\n",
+        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-29 B id:aaaa\n"),
+        msgs: &["2 done: B", "archived to done.txt as done:2"],
         ..BASE
     },
     Case {
@@ -713,7 +711,7 @@ const DO_ROWS: &[Case] = &[
 
 #[test]
 fn do_with_archive_rows() {
-    for case in DO_ROWS {
+    for case in DO_ROWS.iter().chain(copy_rows::DO) {
         check(case);
     }
 }
@@ -823,14 +821,14 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "2",
         op: Op::Reopen,
-        err: Some((
-            Code::Ambiguous,
-            "id:k is on 2 lines, also on done:2",
-            "use lsty id done:2 --expect 'B' to give one a new id",
-        )),
         want_todo: "A\nB id:k\n",
-        want_done: Some("\nx 2026-09-27 B id:aaaa\n"),
-        msgs: &["finished an interrupted move of id:k"],
+        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        msgs: &[
+            "2 is already open",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+            "id:k is on 2 lines of done.txt",
+        ],
+        no_op: true,
         ..BASE
     },
     Case {
@@ -839,13 +837,14 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "2,done:2",
         op: Op::Reopen,
-        want_todo: "A\nB id:k\nB id:k\n",
-        want_done: Some("\n\n"),
-        msgs: &[
-            "finished an interrupted move of 2",
-            "done:2 reopened as 3",
-            "id:k is on 2 lines of todo.txt",
-        ],
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:1",
+            "use lsty id done:1 --expect 'B' to give one a new id",
+        )),
+        want_todo: "A\nB id:k\n",
+        msgs: &["finished an interrupted move of id:k"],
+        want_done: Some("x 2026-09-28 B id:aaaa\n\n"),
         ..BASE
     },
     Case {
@@ -1162,8 +1161,50 @@ const RESTORE_ROWS: &[Case] = &[
 
 #[test]
 fn restore_rows() {
-    for case in RESTORE_ROWS {
+    for case in RESTORE_ROWS.iter().chain(copy_rows::RESTORE) {
         check(case);
+    }
+    // The line a restore gives, of whatever day, is the half that a later
+    // one of the same done line finds beside a line with a token more; and
+    // so is the one a takeover gives, whoever tries again and how.
+    for (done, given) in copy_rows::STAMP_TEXTS {
+        let dir = folder("", Some(&lines(&[done])));
+        repeat(&dir.env(), Op::Restore(false), "done:1", 1);
+        assert_eq!(dir.plain_todo(), lines(&[given]), "{done}");
+        let dir = folder("", Some(&lines(&[done])));
+        let mut env = dir.env();
+        env.actor = Actor::named("bob").expect("actor");
+        repeat(&env, Op::Restore(true), "done:1", 1);
+        let taken = dir.plain_todo();
+        let claim = " started:2026-09-29T0900Z owner:bob";
+        assert!(taken.contains(claim), "{done}: {taken}");
+        for given in [given, taken.trim_end()] {
+            finds_half(done, given);
+        }
+    }
+}
+
+/// Whatever takes `done` back finds `given`, written today or the day
+/// before, not the line with a token more.
+fn finds_half(done: &str, given: &str) {
+    for (day, actor, takeover) in [
+        ("2026-09-29", "bob", true),
+        ("2026-09-28", "al", true),
+        ("2026-09-28", "al", false),
+        ("2026-09-29", "", false),
+    ] {
+        let given = &given.replace("2026-09-29", day);
+        let todo = lines(&[&format!("{given} t:1"), given]);
+        for op in [restore, reopen] {
+            let dir = folder(&todo, Some(&lines(&[done])));
+            let mut env = dir.env();
+            env.actor = Actor::named(actor).expect("actor");
+            let refs = parse_refs("done:1").unwrap();
+            op(&env, &refs, ClaimOpts { takeover }).expect("operation");
+            let name = format!("{done}: {given}: {actor} {takeover}");
+            assert_eq!(dir.plain_todo(), todo, "{name}");
+            assert_eq!(read_done(&dir).as_deref(), Some("\n"), "{name}");
+        }
     }
 }
 

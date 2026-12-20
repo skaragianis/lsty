@@ -212,7 +212,10 @@ impl Snapshot {
     pub fn tasks_with_id<'a>(
         &'a self,
         id: &[u8],
-    ) -> impl ExactSizeIterator<Item = &'a Task> + use<'a> {
+    ) -> impl DoubleEndedIterator<Item = &'a Task>
+    + ExactSizeIterator
+    + Clone
+    + use<'a> {
         let found = self.with_id(id);
         found.iter().map(|&i| {
             looked();

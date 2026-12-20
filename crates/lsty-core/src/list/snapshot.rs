@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    hash::{BuildHasherDefault, Hasher},
     ops::Range,
     sync::{
         OnceLock,
@@ -90,6 +91,31 @@ impl TaskId {
     /// The index into [`Snapshot::tasks`].
     pub const fn index(self) -> usize {
         self.index as usize
+    }
+}
+
+/// Tasks of one list. No file chooses an index, so a lookup needs no keyed
+/// hash.
+pub(crate) type TaskSet = HashSet<TaskId, BuildHasherDefault<IndexHasher>>;
+
+/// The hasher of a [`TaskSet`].
+#[derive(Default)]
+pub(crate) struct IndexHasher(u64);
+
+impl Hasher for IndexHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u32(u32::from(*byte));
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        // 2^64 over the golden ratio: neighbours end up far apart
+        self.0 = (self.0 ^ u64::from(n)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
     }
 }
 

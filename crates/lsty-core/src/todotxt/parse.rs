@@ -136,6 +136,14 @@ pub(crate) fn exact(parts: &Parts<'_>) -> Option<Vec<u8>> {
     same_head(&read, parts).then_some(raw)
 }
 
+/// Whether the text of `open`, the parts of an open line, would read as
+/// stamps without the creation date in front of it.
+pub(crate) fn needs_date(open: &Parts<'_>) -> bool {
+    let text = open.description;
+    cut_date(text).is_some()
+        || (open.priority.is_none() && Head::of(text).desc_start > 0)
+}
+
 /// The stamps a typed text starts with, in the grammar of a line's head,
 /// and the text after them. A stamp may also end the text, a priority
 /// letter may be lower case, and blanks before a stamp after the first
