@@ -42,6 +42,8 @@ use crate::{
 mod archived;
 #[path = "counts_tests.rs"]
 mod counts;
+#[path = "finished_tests.rs"]
+mod finished;
 #[path = "gone_tests.rs"]
 mod gone;
 #[path = "places_tests.rs"]
@@ -81,7 +83,19 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         files: [&NONE; 2],
         moved: [&SAME; 2],
         pairs: &[],
+        onto: &[],
     }
+}
+
+/// The pairs of a step that moved every done line the key added.
+fn sent([before, after]: [&Files; 2]) -> Vec<Pair> {
+    let was = lines(&before[1]);
+    let added = lines(&after[1]).into_iter().filter(|l| !was.contains(l));
+    let pair = |l: &[u8]| Pair {
+        todo: Vec::new(),
+        done: l.to_vec(),
+    };
+    added.map(pair).collect()
 }
 
 /// The lines a key acted on, and whether it was an undo or a redo.
@@ -99,6 +113,14 @@ fn says(
     let rows = HashMap::from([(1, (0, 0))]);
     let mut press = press(&rows, seen);
     (press.listed, press.aim, press.pairs) = (files.0, way, pairs);
+    press.files = [files.0, files.1];
+    reads(side, &press, (note, yours))
+}
+
+/// Whether the note of a claim holds of the press, as the check reads it.
+fn reads(side: &Side, press: &Press<'_>, (note, yours): (C, bool)) -> bool {
+    let rows = HashMap::from([(1, (0, 0))]);
+    let files = (press.files[0], press.files[1]);
     let body = read([note]);
     let (Some(name), Kind::Claim { how, holder }) =
         (&body.clauses[0].name, &body.clauses[0].kind)
@@ -106,10 +128,10 @@ fn says(
         panic!("{body:?} is no note of a claim");
     };
     let mut claim =
-        Claim::of(&press, (&rows, files), &body, (name, *how, holder));
+        Claim::of(press, (&rows, files), &body, (name, *how, holder));
     claim.yours = yours;
-    Side::claim_held(&press, files, &claim)
-        && side.claim_acted(&press, files, &claim)
+    Side::claim_held(press, files, &claim)
+        && side.claim_acted(press, files, &claim)
 }
 
 const IS: Phrase = Phrase::Is;
@@ -225,17 +247,9 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
         let got = says(&side, (said, yours), files, (&[(0, 0)], None, &[]));
         assert_eq!(got, want, "{note:?} {yours}: {before} -> {after}");
     }
-    // A note that names its task by its `id:` is read where each set of files
-    // holds it, which differ when the key moved it to the done file.
-    let before = [format!("{CLAIM} id:g\nB").into_bytes(), Vec::new()];
-    let done = "x G started:2026-09-29T0700Z owner:agent3 id:g";
-    let after = [b"B".to_vec(), done.as_bytes().to_vec()];
-    let at = |seen| {
-        let note = claim(id("g"), WAS, false);
-        says(&side, (note, false), (&before, &after), (seen, None, &[]))
-    };
-    assert!(at(&[(0, 0)]) && !at(&[(0, 1)]) && !at(&[]));
+    notes_follow_the_line_the_step_moved(&side);
     archived::sent_notes(&side);
+    archived::took_out(&side);
     archived::archived_by_id();
     // An undo or a redo acted on a task whose line it wrote, and says a
     // claim only when it changed it; a move, on none whose claim it names.
@@ -308,6 +322,36 @@ fn a_task_back_from_the_done_file_is_open() {
         let reopened = m.via == Via::Reopened;
         let held = crate::fuzzing::held_as(reopened, undo, ends);
         assert_eq!(held, want, "{undo}: {was:?} -> {now:?}");
+    }
+}
+
+/// A note of a claim on a line a next task moved down is of the line the
+/// step left there: never the one that had its number, nor one that the
+/// step says it took out.
+fn notes_follow_the_line_the_step_moved(side: &Side) {
+    let files = |todo: String| [todo.into_bytes(), Vec::new()];
+    let before = files(format!("{CLAIM} id:g\n{CLAIM}"));
+    let done = "x G started:2026-09-29T0700Z id:g";
+    let after = files(format!("N\n{done}\n{CLAIM}"));
+    let rows = HashMap::from([(1, (0, 0))]);
+    let holds = |name, seen, moved: [Option<usize>; 2]| {
+        let mut press = press(&rows, seen);
+        (press.files, press.listed) = ([&before, &after], &before);
+        press.moved[0] = &moved;
+        reads(side, &press, (claim(name, WAS, false), false))
+    };
+    let (both, down) = (&[(0, 0), (0, 1)][..], [Some(1), Some(2)]);
+    let cases = [
+        (&both[..1], down, true),
+        (&both[1..], down, false),
+        (&[], down, false),
+        (both, [None, Some(2)], false),
+    ];
+    for (seen, moved, want) in cases {
+        for name in [id("g"), line(2, false)] {
+            let told = format!("{name:?} {seen:?} {moved:?}");
+            assert_eq!(holds(name, seen, moved), want, "{told}");
+        }
     }
 }
 
@@ -514,7 +558,7 @@ fn a_press_says_only_what_it_did() {
     places::lines_are_named_on_the_list_their_clause_reads();
     places::lines_follow_the_step_that_wrote_them();
     lost_rows_are_read_against_the_list();
-    finished_moves_leave_one_copy_of_each_id();
+    finished::finished_moves_leave_one_copy_of_each_id();
     a_prompt_a_move_and_a_yank_count_what_they_did();
     counts::a_paste_counts_the_lines_it_moved();
     counts::moved_tasks_count_by_their_text();
@@ -557,18 +601,6 @@ fn deleted(n: usize) -> C {
 /// A message, the file before its key, the lines the key acted on, and
 /// whether the message holds of them.
 type Seen = (Vec<C>, &'static [u8], &'static [(usize, usize)], bool);
-
-/// The todo file before a finish, the copies the done file held before and
-/// holds after, the lines acted on, the undo or redo it is, and whether the
-/// finish holds.
-type Finish = (
-    &'static [u8],
-    usize,
-    &'static [(usize, usize)],
-    usize,
-    Option<Action>,
-    bool,
-);
 
 /// Each clause says what it does to the check of a press on the lines `seen`
 /// of a file that is `A\nB` now and was `before`: a row the key did not act
@@ -669,79 +701,6 @@ fn lost_rows_are_read_against_the_list() {
         let held = catch_unwind(AssertUnwindSafe(named)).is_ok();
         assert_eq!(held, holds, "{before:?} -> {after:?}");
     }
-}
-
-/// A key that finishes an interrupted move writes, and leaves no more done
-/// lines with its id than it acted on, or than the done file held before,
-/// or one; an undo or a redo gives the files back whatever ids they share,
-/// and writes too: the todo file before the key, the copies the done file
-/// held before and holds after, the lines acted on, the undo or redo.
-fn finished_moves_leave_one_copy_of_each_id() {
-    let copies = |n: usize| b"x 2026-09-01 Kept id:o\n".repeat(n);
-    let rows: [Finish; 8] = [
-        (b"B", 2, &[], 2, None, true),
-        (b"A", 1, &[], 1, None, false),
-        (b"A", 1, &[], 1, Some(Action::Redo), false),
-        (b"A", 0, &[], 2, None, false),
-        (b"A", 0, &[], 2, Some(Action::Undo), true),
-        (b"A id:o\nB id:o", 0, &[(0, 0), (0, 1)], 2, None, true),
-        (b"A id:o\nB", 0, &[(0, 0), (0, 1)], 2, None, false),
-        (b"A", 0, &[], 1, None, true),
-    ];
-    let shown = HashMap::new();
-    for (todo, was, seen, now, aim, holds) in rows {
-        let mut press = press(&shown, seen);
-        press.aim = aim;
-        press.said = read([C::FinishedMove(line(1, true), b"o".to_vec())]);
-        let before = [todo.to_vec(), copies(was)];
-        let after = [b"A".to_vec(), copies(now)];
-        let finish = || finished(&press, [&before, &after]);
-        let held = catch_unwind(AssertUnwindSafe(finish)).is_ok();
-        assert_eq!(held, holds, "{todo:?} {was} {seen:?} {now} {aim:?}");
-    }
-    finished_moves_are_named(&copies(1));
-    // The copy a finish wrote over is archived; one of another id, or with
-    // no finish said, is not.
-    let done = |text: &[u8]| [Vec::new(), text.to_vec()];
-    let other = [&copies(1)[..], b"x 2026-09-01 K id:p"].concat();
-    let (copy, both) = (done(&copies(1)), done(&other));
-    let finish = read([C::FinishedMove(line(1, true), b"o".to_vec())]);
-    let all = |_: &Line| true;
-    assert_eq!(archived([&copy, &copy], &finish, all), 1);
-    assert_eq!(archived([&both, &both], &finish, all), 1);
-    assert_eq!(
-        archived([&copy, &copy], &read([fixed(1, Fixed::Deleted)]), all),
-        0
-    );
-}
-
-/// A finished move is named by the line it names: the row of a step and
-/// the line its undo retells are one; an id names the one line that
-/// holds it. That line holds an id a line the key acted on holds, or the
-/// key is an undo or a redo.
-fn finished_moves_are_named(copies: &[u8]) {
-    let shown = HashMap::new();
-    let files = [b"Blocker id:b\nC id:c\n".to_vec(), copies.to_vec()];
-    let named = |n, rows: &Rows, aim| {
-        let mut press = press(rows, &[(0, 0), (1, 0)]);
-        (press.said, press.files) =
-            (read([C::FinishedMove(n, Vec::new())]), [&files; 2]);
-        press.aim = aim;
-        let name = || name_finished(&mut press, rows);
-        catch_unwind(AssertUnwindSafe(name)).ok()?;
-        Some(press.said.clauses.swap_remove(0).kind)
-    };
-    let rows = HashMap::from([(1, (0, 0)), (2, (0, 1))]);
-    let step = named(row(1), &rows, None);
-    assert_eq!(step, Some(Kind::Finished(Name::Line(1))));
-    assert_eq!(named(id("b"), &shown, None), step);
-    assert_eq!(named(line(1, false), &shown, None), step);
-    let done = Some(Kind::Finished(Name::Done(1)));
-    assert_eq!(named(id("o"), &shown, None), done);
-    assert_eq!(named(row(2), &rows, None), None);
-    assert_eq!(named(id("c"), &shown, None), None);
-    let undone = Some(Kind::Finished(Name::Line(2)));
-    assert_eq!(named(id("c"), &shown, Some(Action::Undo)), undone);
 }
 
 /// Each way a message says a task waits for others or not, read once.
@@ -852,9 +811,10 @@ fn edits_say_their_row(files: &Files) {
         C::Of(line(4, true), O::Done(wontdo, task_words(words)))
     };
     let echo = |said: Vec<C>, files: [&Files; 2]| {
+        let pairs = sent(files);
         let mut press = press(&rows, &[]);
         (press.said, press.files) = (read(said), files);
-        press.listed = files[0];
+        (press.listed, press.pairs) = (files[0], &pairs);
         let held = || echoes_held(&press, &rows, &Board::default());
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
@@ -946,7 +906,8 @@ fn counts_say_their_lines(files: &Files) {
         press.said = read(said.to_vec());
         let [before, mut after] = todo.map(|t| [t.to_vec(), files[1].clone()]);
         after[1].extend_from_slice(archive);
-        press.files = [&before, &after];
+        let pairs = sent([&before, &after]);
+        (press.files, press.pairs) = ([&before, &after], &pairs);
         press.runs = Some(runs);
         let held = || counts_held(&press, &board, &Clip::default());
         catch_unwind(AssertUnwindSafe(held)).is_ok()

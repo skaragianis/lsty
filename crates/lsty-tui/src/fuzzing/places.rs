@@ -29,8 +29,10 @@ fn places(c: &Clause, undo: bool) -> Vec<(usize, &Clause, At)> {
     rows.collect()
 }
 
-/// The lines `named_lines` finds in a clause.
-fn lines_of(c: &Clause, undo: bool) -> Vec<(Spot, At)> {
+/// The lines the clause `c` names by a line of a file (`line N`, `done:N`),
+/// as `named_places` finds the rows it names, each with the list the clause
+/// reads its names on: no row of it may show the line.
+pub(super) fn named_lines(c: &Clause, undo: bool) -> Vec<(Spot, At)> {
     let mut names = names_at(c, undo);
     // the names of a hint's tail, read on the list after the key
     let tail = if let Kind::Twins(t) = &c.kind {
@@ -67,16 +69,6 @@ fn names_at(c: &Clause, undo: bool) -> Vec<(&Name, At)> {
     let (rest, list) = listed(&c.kind, side).unwrap_or((Vec::new(), own));
     let rest = rest.into_iter().map(|n| (n, list));
     rest.chain(c.name.as_ref().map(|n| (n, own))).collect()
-}
-
-/// The lines the clauses of `body` name by a line of a file (`line N`,
-/// `done:N`), as `named_places` finds the rows they name, each with the list
-/// that clause reads its names on: no row of it may show the line.
-pub(super) fn named_lines(body: &Message, undo: bool) -> Vec<(Spot, At)> {
-    body.clauses
-        .iter()
-        .flat_map(|c| lines_of(c, undo))
-        .collect()
 }
 
 /// Whether a clause of `kind` is checked by its own arm alone, and by no

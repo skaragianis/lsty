@@ -24,7 +24,7 @@ pub(super) fn lines_follow_the_step_that_wrote_them() {
                 nr_before: nr(from),
                 nr_after: nr(to),
                 own: true,
-                over: false,
+                over: kind == ChangeKind::Changed,
             };
             let [pre, post] = [pre, post]
                 .map(|f| lines(f).into_iter().map(Into::into).collect());
@@ -60,11 +60,13 @@ pub(super) fn lines_follow_the_step_that_wrote_them() {
         (Some(0), (&other, &wrote), (kept, Some(0)), false),
         (Some(0), (&read, &other), (kept, None), false),
     ] {
-        let (shift, moved) = pressed::moved(&hist, top, files);
+        let (shift, moved, onto) = pressed::moved(&hist, top, files);
         let got = (&shift[0][..], shift[1][0]);
         assert_eq!(got, (&want.0[..], want.1), "{top:?} {files:?}");
         let pairs = if paired { &pairs[..] } else { &[] };
         assert_eq!(moved, pairs, "{top:?} {files:?}");
+        let over = if paired { &[(1, 0)][..] } else { &[] };
+        assert_eq!(onto, over, "{top:?} {files:?}");
     }
 }
 
@@ -169,7 +171,8 @@ pub(super) fn lines_are_named_on_the_list_their_clause_reads() {
     ];
     for (said, undo, want) in rows {
         let body = read(said);
-        assert_eq!(named_lines(&body, undo), want, "{body:?}");
+        let named = body.clauses.iter().flat_map(|c| named_lines(c, undo));
+        assert!(named.eq(want), "{body:?}");
     }
 }
 
@@ -210,10 +213,16 @@ pub(super) fn names_are_read_on_their_own_side(after: &Files) {
         let at = catch_unwind(AssertUnwindSafe(at)).ok();
         assert_eq!(at, want.map(|at| (files, at)), "{name:?} {side:?}");
     }
+    press.moved = [&[None, Some(2)], &[]];
+    assert_eq!(
+        [press.left((0, 0)), press.left((0, 1))],
+        [&b""[..], b"C id:c"]
+    );
     // a key that wrote nothing took no line away, whatever the list holds
     press.files = [&listed; 2];
     press.moved = [&[]; 2];
     assert_eq!(press.back((0, 0)), Some((0, 0)));
+    assert_eq!(press.left((0, 0)), b"A id:a");
 }
 
 /// A clause says what its key did to the line it names: an undo of an add,
@@ -254,10 +263,12 @@ pub(super) fn a_clause_says_what_its_key_did() {
     ] {
         let files = files.map(texts);
         let told = format!("{said:?}");
+        let pairs = super::sent([&files[0], &files[1]]);
         let mut press = press(&rows, &[]);
         (press.said, press.aim) = (said, aim);
         press.files = [&files[0], &files[1]];
         press.listed = &files[0];
+        press.pairs = &pairs;
         press.moved = [moved, &[]];
         let held = || echoes_held(&press, now, &Board::default());
         let held = catch_unwind(AssertUnwindSafe(held)).is_ok();

@@ -98,8 +98,8 @@ pub(super) struct Claim<'a> {
     /// redo, which runs the key again. An undo names it as the earlier key
     /// did, so it is not this.
     pub(super) gone: bool,
-    /// The name is the done line the task was archived to, which the key
-    /// wrote: no line it read.
+    /// The name is the line the task was moved to from the other file, which
+    /// the key wrote: no line it read.
     pub(super) sent: Option<Vec<Held>>,
     /// The body says the task left its line, as a key or as an undo or redo.
     pub(super) left: bool,
@@ -120,26 +120,36 @@ impl<'a> Claim<'a> {
         let gone = press.aim != Some(Action::Undo)
             && (press.aim == Some(Action::Delete) || deleted)
             && row.is_some();
-        // A task named by its `id:` is where each file set holds it.
-        let by_id = |files| match name {
-            Name::Id(id) => with_id(files, id, press.name),
-            Name::Row(_) | Name::Line(_) | Name::Done(_) | Name::Words(_) => {
-                line_of(name, now)
-            }
-        };
-        let after = by_id(files.1);
-        let sent =
-            after.and_then(|to| archived::sent_from(press, files.1, to));
+        let took = press.took(name);
+        let after = Self::stands(press, now, name);
+        let sent = after.and_then(|to| archived::sent_from(press, to));
+        // no task is on a blank line, but a row may be what is left of one
+        let task = |at| row.is_some() || line_at(files.1, at) != Some(b"");
+        let kept = after.filter(|&at| sent.is_none() && task(at));
         Self {
             holder,
             row,
-            before: by_id(files.0).filter(|_| sent.is_none()),
+            before: took.or_else(|| kept.and_then(|at| press.back(at))),
             after,
             note,
             yours: false,
             gone,
             sent,
             left,
+        }
+    }
+
+    /// The line after the key that `name` stands for: none for a task the
+    /// key took out ([`Press::took`]), whose line may be another's now.
+    fn stands(press: &Press<'_>, now: &Rows, name: &Name) -> Option<Spot> {
+        if press.took(name).is_some() {
+            return None;
+        }
+        match name {
+            Name::Id(id) => with_id(press.files[1], id, press.name),
+            Name::Row(_) | Name::Line(_) | Name::Done(_) | Name::Words(_) => {
+                line_of(name, now)
+            }
         }
     }
 
@@ -297,7 +307,7 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
             // The archived line's words are held by the done clause before.
             (Some(_), Kind::Series(_, Some(_))) => {
                 let held = |l: &Line| c.kind.recurs(l, b"");
-                archived(files, &press.said, held) > 0
+                archived(press, held) > 0
             }
             (Some(task), Kind::Added { id, text }) => {
                 let line = press.named(task, own(&c.kind, undo), now);
@@ -578,16 +588,8 @@ fn changed(press: &Press<'_>, files: [&Files; 2]) -> [usize; 2] {
 /// also be a note on a counted task).
 fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
     let (today, runs) = (press.today.to_string(), press.runs);
-    // Each seen line before and after the key, and whether it is of done.txt.
-    let mut lines: Vec<_> = press
-        .seen
-        .iter()
-        .filter_map(|&at| {
-            let [was, line] = files.map(|f| line_at(f, at));
-            Some((was?, line?, at.0 == 1))
-        })
-        .collect();
-    drop_unarchived(&mut lines, (files, &press.said), runs);
+    let mut lines = seen_lines(press);
+    drop_unarchived(&mut lines, press, runs);
     let changed = changed(press, files);
     let mut tasks = 0;
     for (c, n, count) in counts(press) {
@@ -1225,7 +1227,7 @@ fn moved(files: [&Files; 2]) -> bool {
 /// them by are held against the line before the key ([`done_held`]).
 fn drop_unarchived(
     lines: &mut Vec<Seen<'_>>,
-    (files, said): ([&Files; 2], &Message),
+    press: &Press<'_>,
     runs: Option<Command>,
 ) {
     let emptied = |(was, line, _): &Seen<'_>| line.is_empty() && was != line;
@@ -1236,7 +1238,7 @@ fn drop_unarchived(
     let held = |l: &Line, state| {
         words.contains(&l.text()) && in_state(state, l, false, "")
     };
-    let mut spare = state.map_or(0, |s| archived(files, said, |l| held(l, s)));
+    let mut spare = state.map_or(0, |s| archived(press, |l| held(l, s)));
     lines.retain(|l| {
         !emptied(l) || spare.checked_sub(1).inspect(|s| spare = *s).is_some()
     });
@@ -1355,31 +1357,42 @@ pub(super) fn passed_over(
     })
 }
 
-/// The done lines of `files`.
-fn done_lines(files: &[Vec<u8>]) -> impl Iterator<Item = Line> {
-    let lines = files.iter().flat_map(|f| f.split(|b| *b == b'\n'));
-    lines.map(Line::parse).filter(Line::is_done)
-}
-
-/// How many done lines of done.txt that hold `held` the key archived: those
-/// more after it than before, and each copy an interrupted move left that
-/// finishing it (as `said` tells) wrote over.
+/// How many done lines of done.txt that hold `held` the key archived.
 pub(super) fn archived(
-    files: [&Files; 2],
-    said: &Message,
+    press: &Press<'_>,
     held: impl Fn(&Line) -> bool,
 ) -> usize {
-    let [then, now] = files;
-    let ids = said.finished(now);
-    let finished = |l: &Line| {
-        let id = l.tags().id.map(lossy);
-        ids.iter().any(|f| Some(f) == id.as_ref())
-    };
-    let count = |f: &Files, over: bool| {
-        let lines = done_lines(&f[1..]);
-        lines.filter(|l| held(l) && finished(l) == over).count()
-    };
-    count(now, false).saturating_sub(count(then, false)) + count(now, true)
+    let lines = press.landed(1).map(|(_, l)| Line::parse(l));
+    lines.filter(|l| l.is_done() && held(l)).count()
+}
+
+/// Each seen line as the key found it and left it, and whether it is of
+/// done.txt. A copy an interrupted move left, which the key finished the
+/// move of a task onto, is left as it was when the key reached it before
+/// that task, and is that task, not seen again, after it.
+fn seen_lines<'a>(press: &Press<'a>) -> Vec<Seen<'a>> {
+    // each copy a move went over, its line before, the first in the file
+    // the first taken
+    let mut over: Vec<_> = press.joined(1).collect();
+    let mut taken = Vec::new();
+    let mut seen = Vec::new();
+    for &at in press.seen {
+        let Some(was) = line_at(press.files[0], at) else {
+            continue;
+        };
+        if taken.contains(&at) {
+            continue;
+        }
+        let copy = over.iter().any(|o| o.1 == at);
+        seen.push((was, if copy { was } else { press.left(at) }, at.0 == 1));
+        let from = |o: &(Spot, Spot)| press.sent(o.0).any(|l| l == was);
+        if at.0 == 0
+            && let Some(i) = over.iter().position(from)
+        {
+            taken.push(over.remove(i).1);
+        }
+    }
+    seen
 }
 
 /// The lines of the clipboard `text` a paste joins into one task: one past

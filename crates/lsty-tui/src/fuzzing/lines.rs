@@ -128,5 +128,5 @@ pub(super) fn archived_held(
     let was = press.named(task, At::Before, press.was);
     let was = Line::parse(was.unwrap_or_default());
     let held = |l: &Line| done_held((state, text), [l, &was], false);
-    archived(press.files, &press.said, held) > 0
+    archived(press, held) > 0
 }
