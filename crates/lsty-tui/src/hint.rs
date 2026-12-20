@@ -7,18 +7,23 @@ use lsty_core::{
 };
 
 /// What follows a refusal on the status line: the hint of the core, or for
-/// a twin the lines it is on, or the line of a task whose own id finds
-/// none, named once the list they were read from shows.
+/// a twin the line acted on, none when its id was looked up, and the lines
+/// it is on in file order, or the line of a task whose own id finds none,
+/// named once the list they were read from shows. Each line of a twin is
+/// a twin, so `:id` may change it.
 pub(crate) enum Hint {
     Said(errs::Msg),
-    Twin(Vec<errs::At>),
+    Twin {
+        acted: Option<errs::At>,
+        lines: Vec<errs::At>,
+    },
     Renew(errs::At),
 }
 
 impl Hint {
-    /// The hint of `e`, which the tail words as the TUI does. For a twin,
-    /// the line the hint names first comes first, then every line of the
-    /// id, by its place in the list the core read.
+    /// The hint of `e`, which the tail words as the TUI does, its lines by
+    /// their places in the list the core read. A refusal that names the
+    /// other lines of a twin is of a task acted on, the one its hint names.
     pub(crate) fn of(e: &errs::Error) -> Option<Self> {
         let hint = e.hint_said()?;
         let at = |n: &errs::Name| match n.place {
@@ -45,35 +50,30 @@ impl Hint {
             source: r.source,
             nr: r.nr,
         });
-        let named = errs::Msg::first_name(hint).and_then(|n| at(&n));
-        Some(Self::Twin(named.into_iter().chain(lines).collect()))
-    }
-
-    /// The hint with only the lines of a twin that `renames`, those whose
-    /// id may change.
-    pub(crate) fn renaming(self, renames: impl Fn(&errs::At) -> bool) -> Self {
-        match self {
-            Self::Twin(lines) => Self::Twin(
-                lines.into_iter().filter(|at| renames(at)).collect(),
-            ),
-            Self::Said(_) | Self::Renew(_) => self,
-        }
+        let others =
+            |c: &Clause| matches!(c, Clause::Twins(_, _, x) if !x.is_empty());
+        let acted = e.said().clauses().iter().any(others);
+        let acted = acted.then(|| errs::Msg::first_name(hint)).flatten();
+        Some(Self::Twin {
+            acted: acted.and_then(|n| at(&n)),
+            lines: lines.collect(),
+        })
     }
 
     /// What follows the message, a hint placed by `said`. `:id` takes the
-    /// twin the hint names first (the line acted on) by its row in
-    /// `places`, else by its line of the done file; never another twin. A
-    /// twin of todo.txt no row shows is first brought into view: by the
-    /// switch `hiding` names for it, else by clearing the filter, and it
-    /// says so when another twin is a row. A renewal
-    /// names its line by its row, else by its line.
+    /// line acted on, never another twin, or the first line of an id looked
+    /// up that it can take: by its row in `places`, else by its line of the
+    /// done file. A line of todo.txt no row shows is first brought into
+    /// view: by the switch `hiding` names for it, else by clearing the
+    /// filter, and it says so when another twin is a row. A renewal names
+    /// its line by its row, else by its line.
     pub(crate) fn tail(
         &self,
         places: &Places,
         hiding: impl Fn(&errs::At) -> Option<Hidden>,
         said: impl Fn(&errs::Msg) -> errs::Msg,
     ) -> errs::Msg {
-        let lines = match self {
+        let (acted, lines) = match self {
             Self::Said(hint) => {
                 let mut said = said(hint);
                 if let Some(first) = said.clauses_mut().first_mut()
@@ -83,7 +83,7 @@ impl Hint {
                 }
                 return said;
             }
-            Self::Twin(lines) => lines,
+            Self::Twin { acted, lines } => (acted.as_ref(), lines),
             Self::Renew(at) => {
                 let row = places.get(at).map(|&row| Shown::Row(row));
                 let shown =
@@ -95,11 +95,13 @@ impl Hint {
         let done = |at: &errs::At| {
             (at.source == errs::Source::Done).then_some(Shown::Done(at.nr))
         };
-        let first = lines.first();
-        if let Some(at) = first.and_then(|at| row(at).or_else(|| done(at))) {
+        let typed = |at: &errs::At| row(at).or_else(|| done(at));
+        let named = acted.map_or_else(|| lines.iter().find_map(typed), typed);
+        if let Some(at) = named {
             return Clause::Screen(Screen::NewId(at)).into();
         }
         let other = lines.iter().any(|at| places.get(at).is_some());
-        Clause::Screen(Screen::Hidden(first.and_then(hiding), other)).into()
+        let hidden = acted.or_else(|| lines.first()).and_then(hiding);
+        Clause::Screen(Screen::Hidden(hidden, other)).into()
     }
 }

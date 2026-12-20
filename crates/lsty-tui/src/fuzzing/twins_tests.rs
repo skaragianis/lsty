@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use lsty_core::{
     config::Config,
     dates::Date,
-    errs::{Clause as C, Nr, Screen, Shown as Place, Source},
+    errs::{Clause as C, Screen, Shown as Place, Source},
 };
 
 use super::*;
@@ -51,8 +51,11 @@ type Shown = (Lines, Lines, Option<Command>);
 /// and copied in done.txt, which it passes over; with the command each key
 /// runs, none for a `:` command; then line 0 alone pressed and hidden,
 /// beside a row that is not a twin, then beside a twin; then line 3 alone
-/// pressed, beside the row of line 0, its first twin.
-const SHOWN: [Shown; 17] = [
+/// pressed, beside the row of line 0, its first twin; line 7 of done.txt
+/// alone; then the todo line and the done copy of `m` pressed, the key
+/// running `reopen`, and a `:` command over the done copy of `m` and a todo
+/// line of another id.
+const SHOWN: [Shown; 21] = [
     (&[(0, 0)], &[(0, 0), (0, 2), (0, 3)], None),
     (&[(0, 0)], &[(0, 0)], None),
     (&[], &[(0, 0), (0, 2), (0, 3)], None),
@@ -70,6 +73,14 @@ const SHOWN: [Shown; 17] = [
     (&[(0, 0)], &[(0, 2)], None),
     (&[(0, 21)], &[(0, 22)], None),
     (&[(0, 3)], &[(0, 0)], None),
+    (&[(0, 11), (1, 0)], &[(0, 11), (0, 12), (1, 0)], None),
+    (&[], &[(1, 7)], None),
+    (
+        &[(0, 11), (1, 0)],
+        &[(0, 11), (0, 12), (1, 0)],
+        Some(Command::Reopen),
+    ),
+    (&[(0, 1), (1, 0)], &[(0, 11), (0, 12), (1, 0)], None),
 ];
 
 /// Every switch off.
@@ -109,14 +120,14 @@ enum At {
 enum After {
     Bare,
     NewId(usize),
-    NewDone(u32),
+    NewIdDone(u32),
     Gc,
     Switch(Hidden),
     Acted(Option<Hidden>),
     Of(Source),
 }
 
-use After::{Acted, Bare, Gc, NewDone, NewId, Of, Switch};
+use After::{Acted, Bare, Gc, NewId, NewIdDone, Of, Switch};
 
 use self::At::{D, L, R};
 
@@ -135,10 +146,10 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
     let then = match after {
         Bare => None,
         NewId(n) => Some(C::Screen(Screen::NewId(Place::Row(n)))),
-        NewDone(n) => {
-            let line = Place::Done(Nr::new(n).unwrap());
-            Some(C::Screen(Screen::NewId(line)))
-        }
+        NewIdDone(n) => Some(C::Screen(Screen::NewId(Place::unrowed(
+            Source::Done,
+            lsty_core::todotxt::Nr::new(n).unwrap(),
+        )))),
         Gc => Some(C::Screen(Screen::Hidden(None, false))),
         Switch(what) => Some(C::Screen(Screen::Hidden(Some(what), false))),
         Acted(what) => Some(C::Screen(Screen::Hidden(what, true))),
@@ -151,7 +162,7 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
 }
 
 #[rustfmt::skip]
-const CASES: [Case; 74] = [
+const CASES: [Case; 82] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
     (0, OFF, "b", 3, &[R(2), R(3)], NewId(2), false),
@@ -212,7 +223,7 @@ const CASES: [Case; 74] = [
     // it is the line pressed, not the first twin, that is hidden
     (16, OFF, "b", 3, &[R(1), L(3)], Acted(None), true),
     (16, OFF, "b", 3, &[R(1), L(3)], Gc, false),
-    (10, OFF, "b", 3, &[], Acted(None), true),
+    (10, OFF, "b", 3, &[], Acted(None), false),
     (10, OFF, "b", 3, &[], Gc, false),
     // and when the line acted on is a row, nothing is none shown
     (1, OFF, "b", 3, &[L(3), L(4)], Gc, false),
@@ -231,11 +242,27 @@ const CASES: [Case; 74] = [
     (5, OFF, "m", 5, &[R(1), R(2), D(5), D(6)], NewId(3), true),
     (5, OFF, "m", 5, &[R(1), R(2), D(5), D(6)], NewId(1), false),
     // a move of line done:1, whose copy is on 12: the first twin named
-    (5, OFF, "m", 3, &[D(5), D(6)], NewDone(5), true),
-    (5, OFF, "m", 3, &[D(5), D(6)], NewDone(6), false),
+    (5, OFF, "m", 3, &[D(5), D(6)], NewIdDone(5), true),
+    (5, OFF, "m", 3, &[D(5), D(6)], NewIdDone(6), false),
     // line done:8 has no copy: only its own new id
     (7, OFF, "u", 2, &[R(1)], NewId(1), false),
     (7, OFF, "u", 2, &[R(1)], NewId(2), true),
+    // a done twin pressed beside the one that leaves todo.txt is passed over
+    (17, OFF, "m", 2, &[R(2)], NewId(1), true),
+    (17, OFF, "m", 3, &[R(1), R(2)], NewId(3), false),
+    // a `:` command's step is the done copy it passes over: the twin in
+    // todo.txt that refused the move goes unnamed
+    (17, OFF, "m", 3, &[D(5), D(6)], NewId(3), false),
+    // and when it acted on no line of the id in todo.txt, those twins are
+    // not its to name: the done copies alone refuse the move
+    (5, OFF, "m", 3, &[D(5), D(6)], NewId(3), true),
+    // only a `:` command judges the done copy by todo.txt too, and only
+    // by the lines of the id it acted on there
+    (19, OFF, "m", 3, &[D(5), D(6)], NewId(3), true),
+    (20, OFF, "m", 3, &[D(5), D(6)], NewId(3), true),
+    // a line of done.txt is named by its line, so the first always is
+    (18, OFF, "u", 2, &[], NewIdDone(7), true),
+    (18, OFF, "u", 2, &[], NewId(1), false),
     // `x` moves the open twin only: the done one it passes over stays
     (11, OFF, "e", 2, &[R(1)], NewId(2), true),
     (11, OFF, "e", 2, &[R(2)], NewId(1), false),
@@ -273,7 +300,7 @@ fn passes(
             seen,
             aim: None,
             runs,
-            colon: false,
+            colon: runs.is_none(),
             ranged: None,
             today: Date::parse("2026-09-30").unwrap(),
             name: &name,
