@@ -27,7 +27,7 @@ const DONE_P: &str =
 /// A removed task is named by its id only where the list read finds it by
 /// that id at each undo or redo: another line may have taken the id since,
 /// and stand on its line, or have let it go again.
-const ROWS: [Row; 7] = [
+const ROWS: [Row; 9] = [
     (
         "A id:b\nB\n",
         &[
@@ -80,6 +80,26 @@ const ROWS: [Row; 7] = [
             Keys("<C-r>/zzz<CR>u"),
         ],
         "undid: id:b added as id:b: A",
+    ),
+    // an id that finds no single task is said once, however many tasks the
+    // step linked to it
+    (
+        "P id:p\nQ\nR\nS\n",
+        &[
+            Keys(":dep 2 3 4 on 1<CR>u"),
+            Append("T id:p\n"),
+            Keys("<C-r>"),
+        ],
+        "redid: id:p is on 2 lines of todo.txt",
+    ),
+    (
+        "P id:p\nQ\nR\nS\n",
+        &[
+            Keys(":dep 2 3 4 on 1<CR>u"),
+            Outside("Q\nR\nS\n"),
+            Keys("<C-r>"),
+        ],
+        "redid: no task id:p",
     ),
     // a stop names only the blockers still open
     (

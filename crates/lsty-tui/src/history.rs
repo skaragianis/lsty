@@ -22,7 +22,7 @@ use crate::{
     model::{MESSAGE_LIFE, Model},
     msg::Cmd,
     prompt::Kind as PromptKind,
-    retell::Retelling,
+    retell::{Missing, Retelling},
     rows::Row,
     track::{Place, Remap, Stepped, Touched, Wrote},
     yank::Given,
@@ -295,18 +295,14 @@ impl Model {
         for heard in &mut said {
             retelling.turn(&mut heard.msg);
         }
-        let mut gone = Vec::new();
+        let mut missing = Missing::default();
         let mut told: Vec<Cow<'_, Msg>> = (said.iter())
             .filter(|h| way == Way::Redo || !h.redo_only)
-            .filter_map(|h| {
-                let (kept, unfound) = retelling.refound(&h.msg);
-                gone.extend(unfound);
-                kept
-            })
+            .filter_map(|h| retelling.refound(&h.msg, &mut missing))
             .map(|msg| retelling.claim_now(msg).into_owned())
             .map(|msg| Cow::Owned(retelling.said_now(msg)))
             .collect();
-        told.extend(gone.into_iter().chain(own).map(Cow::Owned));
+        told.extend(missing.said().into_iter().chain(own).map(Cow::Owned));
         let snap = outcome.into_after();
         let wrote = Wrote {
             record: &record,
