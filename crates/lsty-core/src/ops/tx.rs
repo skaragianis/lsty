@@ -29,7 +29,7 @@ use crate::{
         Result, Source, Staged, StagedRow, Verb, Words,
     },
     fsio,
-    list::{FoundId, Snapshot, State, Task, TaskId},
+    list::{FoundId, Snapshot, State, Task, TaskId, TaskSet},
     todotxt::{Line, share},
 };
 
@@ -108,7 +108,7 @@ pub(super) struct Tx {
     pub(super) renamed: HashMap<Vec<u8>, FoundId>,
     /// Both lines of each pair: a task and the copy of it in the other
     /// file. Neither can be paired again.
-    pub(super) paired: HashSet<TaskId>,
+    pub(super) paired: TaskSet,
     /// The moved tasks, and the copies they were paired with, whose id is
     /// on yet another line.
     pub(super) crowded: Vec<TaskId>,
@@ -198,7 +198,7 @@ impl Tx {
             passes: Vec::new(),
             lost: Vec::new(),
             renamed: HashMap::new(),
-            paired: HashSet::new(),
+            paired: TaskSet::default(),
             crowded: Vec::new(),
             sent: None,
             log: None,

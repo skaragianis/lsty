@@ -17,8 +17,8 @@ use crate::{
 
 /// Moves every done line of the todo file to the done file, in file
 /// order, and removes the blank lines of the todo file; the done file only
-/// gains lines, so its `done:N` numbers hold. A line whose `id:`
-/// is already on a line of the done file goes over that line.
+/// gains lines, so its `done:N` numbers hold. A line may go
+/// over a copy of it there (see `Tx::copy_in`).
 ///
 /// # Errors
 ///
@@ -78,7 +78,7 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
         tx.did(Count::Blanks(blanks));
     }
     for (at, key) in finished {
-        tx.say_interrupted(at, &key)?;
+        tx.say_interrupted(at, key)?;
     }
     Ok(())
 }
