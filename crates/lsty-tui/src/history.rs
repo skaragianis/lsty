@@ -303,7 +303,8 @@ impl Model {
                 gone.extend(unfound);
                 kept
             })
-            .map(|msg| retelling.claim_now(msg))
+            .map(|msg| retelling.claim_now(msg).into_owned())
+            .map(|msg| Cow::Owned(retelling.said_now(msg)))
             .collect();
         told.extend(gone.into_iter().chain(own).map(Cow::Owned));
         let snap = outcome.into_after();
