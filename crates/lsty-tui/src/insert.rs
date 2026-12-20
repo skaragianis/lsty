@@ -5,7 +5,7 @@
 use lsty_core::{
     dates::Clock,
     errs::{self, Code, Source},
-    keys::{Action, Fed, Mods, Named, Outcome as Pressed, Stroke},
+    keys::{Action, Mods, Named, Stroke},
     list::{Snapshot, Task},
     ops::{self, AddParams, Landing, Outcome, Place as Where, Seen, Target},
     todotxt::Kind,
@@ -578,10 +578,10 @@ impl Model {
     /// Puts pasted text into the input that has the keys, as typing it
     /// would; a list or a popup of choices has no place for it.
     pub(crate) fn paste(&mut self, text: &str) {
+        let held = self.waiting();
         match self.keys_to() {
             Keys::Field => {
-                let held = self.waiting();
-                self.type_text(held);
+                self.type_text(held.text);
                 if let Some(draft) = &mut self.edit {
                     draft.field.paste(text);
                     self.follow_word(true, false);
@@ -589,15 +589,17 @@ impl Model {
                 }
             }
             Keys::Line => {
-                let held = self.waiting();
-                drop(self.prompt_keys(Fed {
-                    outcome: Pressed::NoMatch,
-                    text: held,
-                }));
+                drop(self.prompt_keys(held));
                 self.paste_line(text);
             }
-            Keys::Output => self.paste_help(text),
-            Keys::Theme => self.paste_theme(text),
+            Keys::Output => {
+                self.output_keys(&held);
+                self.paste_help(text);
+            }
+            Keys::Theme => {
+                self.theme_keys(&held);
+                self.paste_theme(text);
+            }
             Keys::Picker | Keys::List => {}
         }
     }

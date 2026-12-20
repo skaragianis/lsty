@@ -206,15 +206,27 @@ fn a_paste_goes_into_the_open_input_only() {
     model.update(Msg::Paste("+a\n+b".to_owned()));
     keys(&mut model, "<CR>");
     assert_eq!(todo_of(dir.path()), "Buy one two +a +b\nCall\n");
-    // the filters of the help, of the theme chooser and of `/` take it too
-    for (open, typed, want) in [
-        ("?/", "x\r\nz", "x z"),
-        (":theme<CR>/", "y\tz", "y z"),
-        ("/", "Ca\tl", "Ca l"),
+    // the filters of the help, of the theme chooser and of `/` take it too,
+    // after a key that waits in them; a key that waits in the popup itself
+    // is typed nowhere and goes on waiting
+    let toml = "[command]\ncancel = [\"jk\"]\n\
+                [help]\nsearch = [\"/\", \"gs\"]\n\
+                [picker]\nsearch = [\"/\", \"gs\"]\n";
+    fs::write(dir.path().join("keys.toml"), toml).unwrap();
+    for (open, typed, after, want) in [
+        ("?/", "x\r\nz", "", "x z"),
+        (":theme<CR>/", "y\tz", "", "y z"),
+        ("/", "Ca\tl", "", "Ca l"),
+        ("?/j", "X", "z", "jXz"),
+        (":theme<CR>/j", "X", "z", "jXz"),
+        ("/j", "X", "z", "jXz"),
+        ("?g", "X", "sz", "z"),
+        (":theme<CR>g", "X", "sz", "z"),
     ] {
         let mut model = model_of(dir.path());
         keys(&mut model, open);
         model.update(Msg::Paste(typed.to_owned()));
+        keys(&mut model, after);
         let text = model.line.as_ref().map(|l| l.field.text());
         let text = text
             .or_else(|| model.help_field().map(Field::text))

@@ -120,8 +120,8 @@ impl Model {
 
     /// Puts the text cursor of the field at position `at`.
     fn place_text(&mut self, at: Stop) {
-        let text = self.waiting();
-        self.type_text(text);
+        let held = self.waiting();
+        self.type_text(held.text);
         if let Some(draft) = &mut self.edit {
             draft.field.place(at);
         }
