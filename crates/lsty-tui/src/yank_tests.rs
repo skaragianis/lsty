@@ -817,6 +817,12 @@ const KEPT_PASTES: &[(&str, &str, &str)] = &[
     ),
     ("Gpup", LINKED, "moved 1 task; relinked 1"),
     ("Gpupup", LINKED, "moved 1 task; relinked 1"),
+    // an undo says the links it took back, as the paste said them
+    (
+        "Go2026-09-29 A id:a<CR><Esc>pu",
+        "\nB\nC\n2026-09-29 A id:a\n",
+        "undid: pasted 1 task; relinked 1",
+    ),
     // a paste after the one that took them does not take them
     (
         "GpGpuGp",

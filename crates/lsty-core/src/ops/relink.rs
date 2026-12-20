@@ -83,7 +83,7 @@ fn copies_of(moved: &[Moved<'_>]) -> HashMap<Vec<u8>, FoundId> {
 impl Tx {
     /// Puts the dependent of `relink` back as it was, each `dep:` it lost on
     /// an id copied made one on the copy: its number, or the warning why
-    /// not. A copy's dependent that waits for the line's id again is left
+    /// not. A dependent that waits for the line's id again is left
     /// as it is, unsaid; a loop a link closes is written, and the paste
     /// says it with every loop it makes. A dependent several lines
     /// unlinked is written once: each of its links holds it as the cut
@@ -107,7 +107,7 @@ impl Tx {
         let waits = |id: &[u8]| {
             Line::parse_shared(&row.orig).deps().any(|dep| dep == id)
         };
-        if line.copy.is_some() && waits(&line.id) {
+        if waits(&line.id) {
             return Ok(None);
         }
         let copy = |id: &[u8]| shared.copies.get(id).filter(|_| !waits(id));

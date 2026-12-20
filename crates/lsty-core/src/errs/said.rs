@@ -1,6 +1,10 @@
 //! A message as data: its clauses and the tasks they name.
 
-use std::{borrow::Borrow, ops::Deref, sync::Arc};
+use std::{
+    borrow::{Borrow, Cow},
+    ops::Deref,
+    sync::Arc,
+};
 
 use super::{
     FoundId, Nr, Source,
@@ -258,11 +262,11 @@ pub(crate) struct LineRef {
 
 /// A piece of a message as [`super::words`] gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Part {
+pub(crate) enum Part<'a> {
     /// Text, which may be the text of a task and is never read again.
-    Text(Vec<u8>),
+    Text(Cow<'a, [u8]>),
     /// A task.
-    Name(Name),
+    Name(&'a Name),
     /// How a command a message names starts: the program, then the
     /// options of the call that choose its list and its actor.
     Lsty,
@@ -300,18 +304,18 @@ impl Lsty {
     }
 }
 
-impl Part {
+impl Part<'_> {
     /// The bytes of the part, as [`Msg::parts`] gives them.
-    fn said(
-        self,
+    fn say(
+        &self,
         name: &impl Fn(&Name) -> String,
         lsty: &impl Deref<Target: Borrow<Lsty>>,
         selected: bool,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<Cow<'_, [u8]>> {
         Some(match self {
-            Self::Text(text) => text,
-            Self::Name(n) => n.said(name, selected)?.into_bytes(),
-            Self::Lsty => (**lsty).borrow().bytes(),
+            Self::Text(text) => Cow::Borrowed(&**text),
+            Self::Name(n) => n.said(name, selected)?.into_bytes().into(),
+            Self::Lsty => (**lsty).borrow().bytes().into(),
         })
     }
 }
@@ -461,7 +465,7 @@ impl Msg {
             let set = prev.map_or("", |p| words::between(p, clause));
             out.extend_from_slice(set.as_bytes());
             for part in words::parts(clause) {
-                append(&mut out, part.said(name, lsty, selected)?);
+                out.extend_from_slice(&part.say(name, lsty, selected)?);
             }
         }
         Some(out)

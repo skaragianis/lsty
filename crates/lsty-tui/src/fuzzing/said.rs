@@ -430,7 +430,7 @@ pub(super) enum Of {
     ArchivedTo,
     /// `unblocked N`.
     Dependents,
-    /// `relinked N`, a note a redo says again.
+    /// `relinked N`, a line an undo or a redo says again.
     Relinked,
 }
 

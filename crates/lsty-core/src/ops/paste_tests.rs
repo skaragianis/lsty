@@ -405,7 +405,7 @@ fn a_move_gives_its_dependents_their_link_back() {
 
 #[test]
 fn a_dependent_of_two_moves_is_named_once() {
-    let dir = folder("\n\nC dep:a dep:b\n", None);
+    let dir = folder("\n\nC\n", None);
     let relinks = || vec![relink(3, "C dep:a dep:b", "C")];
     let lines = [own_with("A id:a", relinks()), own_with("B id:b", relinks())];
     let out = paste_at(&dir, &lines, &Place::After(anchor("3"))).expect("p");
@@ -423,11 +423,7 @@ fn a_dependent_that_changed_is_left_alone() {
     assert_eq!(dir.todo(), "\nB +y\nC dep:a +x\nA id:a\n");
     assert_eq!(
         messages(&out),
-        [
-            "moved 1 task",
-            "relinked 3",
-            "2 changed since; dep:a not restored"
-        ]
+        ["moved 1 task", "2 changed since; dep:a not restored"]
     );
 }
 

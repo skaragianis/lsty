@@ -2,7 +2,7 @@
 
 mod fail;
 
-use std::fmt;
+use std::{borrow::Cow, fmt};
 
 use super::{
     Name, Source,
@@ -49,35 +49,35 @@ macro_rules! id_kept {
 }
 
 /// Text a message is given: owned text is kept as it is, borrowed text
-/// copied.
-trait Text {
-    fn bytes(self) -> Vec<u8>;
+/// borrowed.
+trait Text<'a> {
+    fn bytes(self) -> Cow<'a, [u8]>;
 }
 
-impl<T: AsRef<[u8]> + ?Sized> Text for &T {
-    fn bytes(self) -> Vec<u8> {
-        self.as_ref().to_vec()
+impl<'a, T: AsRef<[u8]> + ?Sized> Text<'a> for &'a T {
+    fn bytes(self) -> Cow<'a, [u8]> {
+        Cow::Borrowed(self.as_ref())
     }
 }
 
-impl Text for String {
-    fn bytes(self) -> Vec<u8> {
-        self.into_bytes()
+impl<'a> Text<'a> for String {
+    fn bytes(self) -> Cow<'a, [u8]> {
+        Cow::Owned(self.into_bytes())
     }
 }
 
-impl Text for Vec<u8> {
-    fn bytes(self) -> Vec<u8> {
-        self
+impl<'a> Text<'a> for Vec<u8> {
+    fn bytes(self) -> Cow<'a, [u8]> {
+        Cow::Owned(self)
     }
 }
 
 /// The text and the names of a message, built in order.
 #[derive(Default)]
-struct W(Vec<Part>);
+struct W<'a>(Vec<Part<'a>>);
 
-impl W {
-    fn t(mut self, text: impl Text) -> Self {
+impl<'a> W<'a> {
+    fn t(mut self, text: impl Text<'a>) -> Self {
         let text = text.bytes();
         if !text.is_empty() {
             self.0.push(Part::Text(text));
@@ -85,8 +85,8 @@ impl W {
         self
     }
 
-    fn n(mut self, name: &Name) -> Self {
-        self.0.push(Part::Name(name.clone()));
+    fn n(mut self, name: &'a Name) -> Self {
+        self.0.push(Part::Name(name));
         self
     }
 
@@ -96,7 +96,7 @@ impl W {
         self
     }
 
-    fn list<'a>(mut self, names: impl IntoIterator<Item = &'a Name>) -> Self {
+    fn list(mut self, names: impl IntoIterator<Item = &'a Name>) -> Self {
         for (i, name) in names.into_iter().enumerate() {
             if i > 0 {
                 self = self.t(", ");
@@ -106,7 +106,7 @@ impl W {
         self
     }
 
-    fn blockers(mut self, blockers: &[Blocker]) -> Self {
+    fn blockers(mut self, blockers: &'a [Blocker]) -> Self {
         for (i, Blocker(name, text)) in blockers.iter().enumerate() {
             if i > 0 {
                 self = self.t(", ");
@@ -117,7 +117,7 @@ impl W {
     }
 
     /// ` is blocked by` the blockers, on a cycle when `cycle`.
-    fn blocked(self, blockers: &[Blocker], cycle: bool) -> Self {
+    fn blocked(self, blockers: &'a [Blocker], cycle: bool) -> Self {
         self.t(" is blocked by ").blockers(blockers).t(if cycle {
             " (dependency cycle)"
         } else {
@@ -137,7 +137,7 @@ impl W {
         }
     }
 
-    fn arrows(mut self, names: &[Name]) -> Self {
+    fn arrows(mut self, names: &'a [Name]) -> Self {
         for (i, name) in names.iter().enumerate() {
             if i > 0 {
                 self = self.t(" → ");
@@ -154,12 +154,12 @@ impl W {
 }
 
 /// The parts of `clause`.
-pub(super) fn parts(clause: &Clause) -> Vec<Part> {
+pub(super) fn parts(clause: &Clause) -> Vec<Part<'_>> {
     said(clause).0
 }
 
 #[expect(clippy::too_many_lines, reason = "every clause is listed")]
-fn said(clause: &Clause) -> W {
+fn said(clause: &Clause) -> W<'_> {
     let w = W::default();
     match clause {
         Clause::Of(name, of) => of_task(w.n(name), of),
@@ -260,7 +260,7 @@ fn stopped(written: &[String], left: &[String]) -> String {
 }
 
 /// ` moved` (`back` or not) of a task, then where to, or back from.
-fn moved(w: W, second: Option<&Name>, back: bool) -> W {
+fn moved<'a>(w: W<'a>, second: Option<&'a Name>, back: bool) -> W<'a> {
     w.t(if back { " moved back" } else { " moved" })
         .opt(second, |w, second| {
             w.t(if back { " from " } else { " to " }).n(second)
@@ -281,7 +281,7 @@ const fn way_words(
 
 /// The dependents of one file whose `dep:` followed a task to the id
 /// `now`. An archived task waits for nothing: its line only names the id.
-fn followed(w: W, names: &[Name], now: &str) -> W {
+fn followed<'a>(w: W<'a>, names: &'a [Name], now: &'a str) -> W<'a> {
     let done = names.first().is_some_and(|n| n.source == Source::Done);
     let verb = match (done, names.len()) {
         (false, 1) => "waits for",
@@ -294,7 +294,11 @@ fn followed(w: W, names: &[Name], now: &str) -> W {
 
 /// A stop, what the task waits for when a task is named, and whose claim
 /// it took.
-fn task_stopped(w: W, names: &[Name], holder: Option<&Vec<u8>>) -> W {
+fn task_stopped<'a>(
+    w: W<'a>,
+    names: &'a [Name],
+    holder: Option<&'a Vec<u8>>,
+) -> W<'a> {
     w.t(if names.is_empty() {
         " stopped"
     } else {
@@ -304,7 +308,7 @@ fn task_stopped(w: W, names: &[Name], holder: Option<&Vec<u8>>) -> W {
     .opt(holder, |w, h| w.t(" (was claimed by ").t(h).t(")"))
 }
 
-fn of_task(w: W, of: &Of) -> W {
+fn of_task<'a>(w: W<'a>, of: &'a Of) -> W<'a> {
     match of {
         Of::Fixed(fixed) => w.t(fixed_words(*fixed)),
         Of::Started(by) => w
@@ -366,7 +370,7 @@ fn of_task(w: W, of: &Of) -> W {
 
 /// The values `bad` a task has, which are not dates when `dates`, or else
 /// not valid.
-fn not_kept(w: W, dates: bool, bad: &[Vec<u8>]) -> W {
+fn not_kept<'a>(w: W<'a>, dates: bool, bad: &'a [Vec<u8>]) -> W<'a> {
     let tail = match (dates, bad.len()) {
         (true, 1) => "is not a date",
         (true, _) => "are not dates",
@@ -378,7 +382,7 @@ fn not_kept(w: W, dates: bool, bad: &[Vec<u8>]) -> W {
 
 /// ` already has` the tag of each key that counted, then that the first
 /// one counts, or which tags put before it come first now.
-fn first_counts(w: W, firsts: &[First]) -> W {
+fn first_counts<'a>(w: W<'a>, firsts: &'a [First]) -> W<'a> {
     let had: fn(&First) -> &[u8] = |f| f.was.as_deref().unwrap_or(&f.tag.text);
     let ahead = firsts.iter().filter(|f| f.was.is_some());
     let ahead: Vec<_> = ahead.map(|f| &f.tag.text[..]).collect();
@@ -396,7 +400,11 @@ fn first_counts(w: W, firsts: &[First]) -> W {
 
 /// ` reopened`, as the row `at` when it moved, and whose claim it is back
 /// to.
-fn reopened(w: W, at: Option<&Name>, back: Option<&Back>) -> W {
+fn reopened<'a>(
+    w: W<'a>,
+    at: Option<&'a Name>,
+    back: Option<&'a Back>,
+) -> W<'a> {
     let w = match at {
         Some(at) => w.t(" reopened as ").n(at),
         None => w.t(" reopened"),
@@ -571,7 +579,7 @@ fn nothing_ready(skips: &[(usize, Skip)]) -> String {
     }
 }
 
-fn hinted(w: W, hint: &Hint) -> W {
+fn hinted<'a>(w: W<'a>, hint: &'a Hint) -> W<'a> {
     match hint {
         Hint::Run(call) => ran(w.t("use ").lsty(), call),
         Hint::Undep(task, on) => {
@@ -617,7 +625,7 @@ fn hinted(w: W, hint: &Hint) -> W {
 
 /// The words of `call`: its command, the tasks it names, their guards and
 /// the words after.
-fn ran(w: W, call: &Call) -> W {
+fn ran<'a>(w: W<'a>, call: &'a Call) -> W<'a> {
     let w = call.names().iter().fold(w.t(call.verb().name()), W::n);
     let w = call.guards().iter().fold(w, |w, g| w.t(format!(" {g}")));
     match call.after() {
@@ -629,7 +637,7 @@ fn ran(w: W, call: &Call) -> W {
 }
 
 /// A hint that names tasks by id in place of their numbers.
-fn by_id(w: W, by: &ById) -> W {
+fn by_id<'a>(w: W<'a>, by: &'a ById) -> W<'a> {
     match by {
         ById::Use(verb, handle, expect) => w
             .t("use id: \u{2014} ")
@@ -654,7 +662,7 @@ fn by_id(w: W, by: &ById) -> W {
     }
 }
 
-fn hint_words(words: Words) -> W {
+fn hint_words<'a>(words: Words) -> W<'a> {
     let w = W::default();
     let run = |verb| W::default().t("use ").lsty().t(verb);
     match words {
@@ -741,7 +749,7 @@ fn hidden(switch: Option<Hidden>, other: bool) -> String {
     }
 }
 
-fn on_screen(w: W, screen: &Screen) -> W {
+fn on_screen<'a>(w: W<'a>, screen: &'a Screen) -> W<'a> {
     let words = match screen {
         Screen::Notice(notice) => notice.words().to_owned(),
         Screen::Busy(file) => fail::busy(file),
