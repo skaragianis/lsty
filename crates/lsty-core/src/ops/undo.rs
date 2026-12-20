@@ -232,11 +232,12 @@ impl StagedFile {
                 own: own.binary_search(&i).is_ok(),
                 // only a line written over is changed with its bytes
                 over: kind == ChangeKind::Changed && row.as_read(),
-                // only a line that waits can bring a loop back
+                // a move is from the other file; only a line that waits
+                // can bring a loop back
                 from: row
                     .origin
                     .and_then(|o| before.task(o))
-                    .filter(|t| t.source() != self.source && t.names_deps())
+                    .filter(|t| t.names_deps())
                     .map(Task::nr),
             };
             let read = row.task.and_then(|t| before.task(t));
