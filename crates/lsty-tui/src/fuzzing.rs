@@ -58,7 +58,7 @@ use lines::{
 use places::{checked_alone, named_lines, named_places, own};
 #[cfg(test)]
 pub(crate) use pressed::{Kinds, SEEN};
-use pressed::{Press, way_of};
+use pressed::{Press, typed, way_of};
 use said::{
     By, Clause, Echo, Kind, Link, Message, Name, Of, Said, Tagged, Via,
 };
@@ -497,12 +497,12 @@ impl Side {
         // count among them covers the rows of the key.
         let at = last_stroke(key).unwrap_or(0);
         keys(&mut self.model, &key[..at]);
+        let typed = asked.is_some_and(|(a, _)| typed(&self.model, a));
         let (rows, runs) = (self.rows(&key[at..]), self.runs(asked));
         let made = self.made(&before.0[0]);
         let (was, listed) = (shown(&self.model), files_read(&self.model));
         let (closed, over) = claims::over(&self.model, asked.map(|(a, _)| a));
-        self.board.take(&keys(&mut self.model, &key[at..]));
-        screen(&self.model, self.model.width, self.model.height);
+        let staged = self.stroke(&key[at..]);
         self.open(&rows);
         let said = self.model.message.text();
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
@@ -530,24 +530,24 @@ impl Side {
             moved: shift.each_ref().map(Vec::as_slice),
             pairs: &pairs,
             onto: &onto,
+            typed,
+            staged: staged.as_ref(),
         };
         let now = shown(&self.model);
         finished::name_finished(&mut press, &now);
-        let files = [&before.0, &wrote];
         #[cfg(test)]
         press.seen();
-        self.judge(&press, &now, files);
+        self.judge(&press, &now, [&before.0, &wrote]);
         #[cfg(test)]
-        lies::gate(self, &press, (&now, files), key);
+        lies::gate(self, &press, (&now, [&before.0, &wrote]), key);
         match asked {
             Some((_, answer)) if dim(answer) => {
                 let kept = self.dim_kept(&before, sticky, day);
                 assert_eq!(kept, before, "dim {name}");
             }
             Some(_) if writes && !self.typing() => {
-                let message = &self.model.message;
-                let alert =
-                    message.tone == Tone::Alert && message.text().is_some();
+                let m = &self.model.message;
+                let alert = m.tone == Tone::Alert && m.text().is_some();
                 assert!(alert || wrote != before.0, "lit {name}");
             }
             _ => {}
@@ -1129,6 +1129,15 @@ impl Side {
     /// pane focused.
     fn list(&self) -> bool {
         matches!(self.model.key_mode(), Mode::Normal | Mode::Visual)
+    }
+
+    /// Presses the last stroke of a key and draws the screen: the files its
+    /// write staged, when it refused. Each press takes them, so none are left
+    /// from an earlier one.
+    fn stroke(&mut self, key: &str) -> Option<Files> {
+        self.board.take(&keys(&mut self.model, key));
+        screen(&self.model, self.model.width, self.model.height);
+        self.model.live.would.take()
     }
 
     /// A field the key left open keeps the lines the key was to write on.

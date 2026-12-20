@@ -309,6 +309,10 @@ impl Model {
         let read = Cell::new(None);
         env.read_back = Some(&read);
         env.stopped = Some(&self.live.stopped);
+        #[cfg(any(test, feature = "fuzzing"))]
+        {
+            env.would_back = Some(&self.live.would);
+        }
         #[cfg(test)]
         if let Some(hooks) = self.live.hooks {
             env.hooks = hooks;

@@ -84,6 +84,8 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         moved: [&SAME; 2],
         pairs: &[],
         onto: &[],
+        typed: false,
+        staged: None,
     }
 }
 
@@ -1328,6 +1330,7 @@ fn loops_said_are_read(files: &impl Fn(&[u8]) -> Files) {
         let got = said(before, after, &paths);
         assert_eq!(got, want, "{}", String::from_utf8_lossy(after));
     }
+    refused::cycles_start_at_the_text_typed(files);
     retold::undos_take_waits_off_loops(files);
     retold::undos_find_links_by_id(files);
 }
