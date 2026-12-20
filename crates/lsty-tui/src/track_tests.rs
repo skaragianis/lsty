@@ -408,6 +408,7 @@ fn change(
         nr_after: after.and_then(Nr::new),
         own: true,
         over: false,
+        from: None,
     }
 }
 

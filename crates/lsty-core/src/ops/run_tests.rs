@@ -165,8 +165,7 @@ fn undo_record_of_a_change() {
     let out = pri(&dir.env(), &[pair(1, Priority::new(b'B'))]).unwrap();
     assert_outcome_lines(&out);
     let undo = out.undo().expect("an undo record");
-    assert_eq!(undo.action, "pri");
-    assert_eq!(undo.files.len(), 1);
+    assert_eq!((undo.action.as_str(), undo.files.len()), ("pri", 1));
     let file = &undo.files[0];
     assert_eq!(file.source, Source::Todo);
     assert_eq!(file.pre(), shared(&["(A) Buy", "", "Call"]));
@@ -181,6 +180,7 @@ fn undo_record_of_a_change() {
             nr_after: Nr::new(1),
             own: true,
             over: false,
+            from: None,
         }]
     );
 }

@@ -25,6 +25,7 @@ pub(super) fn lines_follow_the_step_that_wrote_them() {
                 nr_after: nr(to),
                 own: true,
                 over: kind == ChangeKind::Changed,
+                from: None,
             };
             let [pre, post] = [pre, post]
                 .map(|f| lines(f).into_iter().map(Into::into).collect());
