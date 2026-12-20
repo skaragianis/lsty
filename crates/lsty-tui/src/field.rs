@@ -521,6 +521,20 @@ impl Field {
         }
     }
 
+    /// Types `stroke` at the cursor, and gives the place `at` after it: one
+    /// before the cursor stays, any other keeps the text after it.
+    pub(crate) fn typed_past(&mut self, stroke: Stroke, at: Stop) -> Stop {
+        let was = self.cursor;
+        let left = self.text.len() - self.byte(at);
+        self.typed(stroke);
+        if at < was {
+            return at;
+        }
+        let byte = self.text.len().saturating_sub(left);
+        // The key may have taken text after the place.
+        self.byte_stop(byte).max(was.min(self.cursor))
+    }
+
     /// Puts pasted text in, with every line break, Unicode's too, and tab
     /// as a space.
     pub(crate) fn paste(&mut self, text: &str) {
