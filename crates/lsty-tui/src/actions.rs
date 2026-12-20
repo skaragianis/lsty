@@ -523,7 +523,7 @@ impl Model {
             || self.message.said().to_vec(),
             |said| self.placed([said], &places),
         );
-        said.extend(hint.map(|hint| self.hint_tail(hint, &places)));
+        said.extend(hint.map(|hint| self.hint_tail(&hint, &places)));
         // A `:` line typed without the range does not run over the tasks
         // selected, so its hint is not aimed at them.
         let selected = self.visual.is_some() && !self.live.unranged;
@@ -730,11 +730,9 @@ impl Model {
 
     /// What follows the message of a refusal: `hint`, its twins whose id
     /// may change named by `places` or by what keeps them out of the list.
-    pub(crate) fn hint_tail(&self, hint: Hint, places: &Places) -> Msg {
+    pub(crate) fn hint_tail(&self, hint: &Hint, places: &Places) -> Msg {
         let scope = self.scope();
         let task = |at: &errs::At| self.snap.at(at.source, at.nr);
-        let renames = |t| self.snap.found_text(t).is_none();
-        let hint = hint.renaming(|at| task(at).is_some_and(renames));
         let said = |msg: &Msg| {
             let mut named = self.placed([msg.clone()], places);
             named.pop().unwrap_or_default()
