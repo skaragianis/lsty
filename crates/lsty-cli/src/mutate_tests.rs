@@ -1,5 +1,7 @@
 //! The mutation commands through the command line.
 
+use std::fs;
+
 use lsty_core::ops::LIST_CHANGED;
 use serde_json::{Value, json};
 
@@ -295,6 +297,41 @@ fn after_a_stop(content: &str, args: &[&str], reads: Reads) {
         let notes = [&text, &quiet].map(|said| said.matches(note).count());
         assert_eq!(notes, [1, 1], "{args:?}: {text}{quiet}");
         assert!(text.starts_with(note), "{args:?}: {text}");
+    }
+}
+
+/// A write that finishes a stopped one and then fails says both, the
+/// finish first: a folder is at the name of its temp. One given up, as the
+/// list changed since, is said with any refusal, and by no later command.
+#[test]
+fn a_write_that_fails_says_what_became_of_a_stopped_one() {
+    let failed = |args: &[&str]| {
+        let fake = fake(FIXTURE);
+        stop(&fake.path(), "Stopped\n");
+        let temp = format!(".todo.txt.lsty-{}.tmp", std::process::id());
+        fs::create_dir(fake.path().join(temp)).unwrap();
+        let ran = fake.run(args);
+        assert_eq!(ran.code, 1, "{args:?}: {}{}", ran.out, ran.err);
+        ran
+    };
+    let note = "finished the write that stopped: todo.txt";
+    let ran = failed(&with_flags(&["add", "Y"]));
+    let got: Value = serde_json::from_str(&ran.out).unwrap();
+    assert_eq!(got["error"]["messages"], json!([note]));
+    let ran = failed(&["add", "Y", "--human", "--no-config"]);
+    let lines = format!("{note}\nlsty: write ");
+    assert!(ran.err.starts_with(&lines), "{}", ran.err);
+
+    let fake = fake(FIXTURE);
+    stop(&fake.path(), "Stopped\n");
+    fs::write(fake.path().join("todo.txt"), "Other\n").unwrap();
+    let note = "did not finish the write that stopped: todo.txt changed since";
+    for said in [json!([note]), Value::Null] {
+        let ran = fake.run(&with_flags(&["do", "id:zz"]));
+        let got: Value = serde_json::from_str(&ran.out).unwrap();
+        let error = &got["error"];
+        assert_eq!((ran.code, &error["messages"]), (3, &said), "{error}");
+        assert_eq!(error["message"], "no task id:zz");
     }
 }
 

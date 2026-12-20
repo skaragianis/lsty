@@ -1,7 +1,7 @@
 use std::{fs, sync::Arc, time::Duration};
 
 use super::{
-    Change, ChangeKind, Env, Outcome, Target, pri,
+    Change, ChangeKind, Env, Outcome, Target, parse_refs, pri,
     run::run,
     staged::{Path, Row},
     test_util::{Order, folder, pair, said, shared},
@@ -63,6 +63,17 @@ fn renumbered_after_an_insert() {
         assert_eq!(tasks.len(), 1, "{name}");
         assert_eq!(tasks[0].nr().get(), *nr, "{name}");
         assert!(out.before().is_empty(), "{name}");
+    }
+    // One line has another number: the one the write is about, or not.
+    for (about, want) in [(Source::Todo, false), (Source::Done, true)] {
+        let dir = folder("a\nb\nc\n", Some("x a\nx b\nx c\n"));
+        let out = run(&dir.env(), "add", false, |tx| {
+            tx.insert(Source::Todo, 2, *b"new", Path::Action);
+            let third = tx.line_ref(id(tx, about, 3))?;
+            tx.push_primary(third);
+            Ok(())
+        });
+        assert_eq!(out.unwrap().renumbered(), want, "{about:?}");
     }
 }
 
@@ -409,7 +420,8 @@ const SHARED_DONE: &[fn(&mut Tx)] = &[
 ];
 
 /// A plan that stages the done file under a shared lock runs again with
-/// the done file locked for writing, and only that run writes.
+/// the done file locked for writing, and only that run writes. A number
+/// names its line in both.
 #[test]
 fn the_done_file_is_staged_only_under_its_write_lock() {
     for (stage, done) in SHARED_DONE.iter().zip(["B\n", "b\n"]) {
@@ -418,7 +430,7 @@ fn the_done_file_is_staged_only_under_its_write_lock() {
         run(&dir.env(), "move", false, |tx| {
             runs += 1;
             stage(tx);
-            let a = id(tx, Source::Todo, 1);
+            let a = tx.pick(&parse_refs("1")?[0])?.expect("task");
             tx.set(a, "A", Path::Action);
             Ok(())
         })
@@ -480,6 +492,35 @@ fn the_list_after_is_rebuilt_only_when_something_staged_changes() {
         Ok(())
     })
     .unwrap();
+    // The list a plan that staged nothing leaves is the one it read, but
+    // not a reading shown before or one of a file that was not there.
+    let shown = run(&env, "x", false, |_| Ok(())).unwrap();
+    let mut dry = dir.env();
+    (dry.dry, dry.aim) = (true, Some(shown.read()));
+    let empty = folder("", None);
+    fs::remove_file(&empty.found.todo).unwrap();
+    let mut new = empty.env();
+    new.create = true;
+    let rows = [
+        ("nothing", &env, false),
+        ("a line", &env, true),
+        ("nothing, on a reading shown", &dry, true),
+        ("nothing, of a new file", &new, true),
+    ];
+    for (staged, env, built) in rows {
+        let out = run(env, "x", false, |tx: &mut Tx| {
+            if staged == "a line" {
+                tx.append(Source::Todo, *b"d", Path::Action);
+            }
+            Ok(())
+        });
+        let out = out.unwrap();
+        let anew = out.after().serial() != out.read().serial();
+        assert_eq!(anew, built, "{staged}");
+        // It is moved out, not copied.
+        let at = out.after().todo().lines.as_ptr();
+        assert_eq!(out.into_after().todo().lines.as_ptr(), at, "{staged}");
+    }
 }
 
 #[test]

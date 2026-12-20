@@ -254,7 +254,8 @@ fn without_tmpdir_the_temp_file_is_in_tmp() {
 /// Name, the other writer's file (left by a write that stopped when the
 /// name says so, and then also written when the name goes on), what the
 /// editor writes, the exit code, a part of stderr, the file after. Only a
-/// refusal of a line a finish changed says the finish.
+/// refusal of a line a finish changed says the finish; every one says a
+/// write given up.
 type Failure = (
     &'static str,
     &'static str,
@@ -286,7 +287,8 @@ const FAILURES: [Failure; 9] = [
         "Phone client\nBuy milk\n",
         "Ring client\n",
         3,
-        "lsty: 1 changed while it was being edited",
+        "did not finish the write that stopped: todo.txt changed since\nlsty: \
+         1 changed while",
         "Phone client\nBuy milk\n",
     ),
     (

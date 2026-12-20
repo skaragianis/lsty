@@ -2,7 +2,7 @@ use std::{fs, sync::Arc, time::Duration};
 
 use lsty_core::{
     config::{Config, Hidden},
-    errs::{Notice, Nr, Source},
+    errs::{Clause, Code, Error, Fail, Msg, Notice, Nr, Settle, Source},
     ops::{FileRecord, LIST_CHANGED},
     todotxt::Priority,
 };
@@ -514,6 +514,31 @@ fn a_refused_write_changes_nothing_and_records_nothing() {
     assert_eq!(model.hist.undo.len(), 0);
     press(&mut model, "k");
     assert_eq!(model.message.tone, Tone::Notice, "a key clears the tone");
+}
+
+/// A write that stopped between its files says so before why, and names no
+/// task: the message is not read as one that names lines of the list.
+#[test]
+fn a_stopped_write_is_a_failure_that_names_no_task() {
+    let rows = [
+        (
+            Clause::Stopped(vec!["done.txt".into()], vec!["todo.txt".into()]),
+            "done.txt was written, todo.txt was not; boom",
+        ),
+        (
+            Clause::Pending(vec!["todo.txt".into()], Settle::Failed),
+            "did not finish the write that stopped: todo.txt; boom",
+        ),
+    ];
+    for (lead, want) in rows {
+        let dir = workdir("A\n");
+        let mut model = model_of(dir.path());
+        let why = Fail::of(&std::io::Error::other("boom"));
+        let said = Msg::default().with(lead).with(Clause::Fail(why));
+        model.fail(&Error::new(Code::Io, said));
+        assert_eq!(model.message.text(), Some(want));
+        assert!(model.live.refused.0.is_none(), "{want}");
+    }
 }
 
 #[test]

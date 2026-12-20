@@ -17,7 +17,7 @@ use rustix::io::Errno;
 use super::{Flock, Held, Mode, folders::Folder, wait::Waiter};
 use crate::{
     errs::{self, Op},
-    fsio::base_name,
+    fsio::{base_name, base_name_text},
 };
 
 /// The mode of a new sidecar before the umask.
@@ -56,9 +56,8 @@ fn lock_one<F: Flock + ?Sized>(
     let side = path(file);
     let handle = open(&side)
         .map_err(|e| errs::io_at((Op::Lock, &side), (Op::Open, &side), e))?;
-    wait.lock(flock, &handle, *mode).map_err(|f| {
-        f.into_error(&side, &errs::lossy_path(base_name(file)))
-    })?;
+    wait.lock(flock, &handle, *mode)
+        .map_err(|f| f.into_error(&side, &base_name_text(file)))?;
     held.locks.push((handle, side));
     Ok(())
 }

@@ -17,7 +17,7 @@ const ONE_SECOND: Duration = Duration::from_secs(1);
 
 /// A wait that a loaded machine may stretch.
 #[cfg(target_os = "linux")]
-const LOADED: Duration = Duration::from_secs(5);
+pub(crate) const LOADED: Duration = Duration::from_secs(5);
 
 fn root(dirs: &[&str]) -> (tempfile::TempDir, PathBuf) {
     let (tmp, real) = crate::fsio::test_util::dir();
@@ -135,7 +135,7 @@ fn a_busy_folder_is_a_lock_timeout() {
 
 /// How many waiters the system holds in its queue for the lock of `dir`.
 #[cfg(target_os = "linux")]
-fn queued(dir: &Path) -> usize {
+pub(crate) fn queued(dir: &Path) -> usize {
     let tail = format!(":{} 0 EOF", ino(dir));
     let locks = fs::read_to_string("/proc/locks").expect("locks");
     locks
@@ -356,10 +356,7 @@ fn a_missing_folder_is_an_io_error() {
     assert_eq!(err.code(), Code::Io);
     assert_eq!(
         err.message(),
-        format!(
-            "lock {0}: open {0}: no such file or directory",
-            dir.display()
-        )
+        format!("lock {}: no such file or directory", dir.display())
     );
 }
 
@@ -504,8 +501,7 @@ fn a_sidecar_that_is_a_folder_is_an_io_error() {
         &Cancel::new(),
     )
     .expect_err("folder");
-    let expected =
-        format!("lock {0}: open {0}: is a directory", side.display());
+    let expected = format!("lock {}: is a directory", side.display());
     assert_eq!(err.message(), expected);
 }
 

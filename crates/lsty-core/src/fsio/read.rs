@@ -1,11 +1,13 @@
 use std::{
     fs::File,
     io::{self, Read},
+    os::fd::BorrowedFd,
     path::Path,
 };
 
-use rustix::fs::{Mode, Stat, fstat};
+use rustix::fs::{Mode, OFlags, Stat, fstat, openat, stat};
 
+use super::base_name;
 use crate::{
     errs,
     errs::{Op, io_at},
@@ -53,8 +55,7 @@ pub struct Fetched {
 }
 
 /// What a file is, short of its bytes: the device and inode, the length and
-/// the time of its last change. A rename keeps it, a write of the file
-/// changes it.
+/// a time that a write of the file changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     pub(super) dev: i64,
@@ -71,8 +72,25 @@ pub(super) fn fit(n: impl TryInto<i64>) -> i64 {
 }
 
 impl Stamp {
-    /// The stamp of the file `stat` describes.
+    /// The stamp of the file `path`, as [`read`] gives it; none when it
+    /// cannot be had, which such a read then tells.
+    pub(crate) fn at(path: &Path) -> Option<Self> {
+        stat(path).ok().as_ref().map(Self::of)
+    }
+
+    /// The stamp of a file that stays at its name, with the time of its
+    /// last status change, which no program can set back.
     pub(super) fn of(stat: &Stat) -> Self {
+        Self {
+            secs: fit(stat.st_ctime),
+            nanos: fit(stat.st_ctime_nsec),
+            ..Self::of_temp(stat)
+        }
+    }
+
+    /// The stamp of a temp, with the time of its last write: its rename
+    /// keeps that one and changes the other.
+    pub(super) fn of_temp(stat: &Stat) -> Self {
         Self {
             dev: fit(stat.st_dev),
             ino: stat.st_ino,
@@ -85,7 +103,26 @@ impl Stamp {
 
 /// `read`, refusing a file over `max` bytes.
 pub(super) fn read_within(path: &Path, max: u64) -> errs::Result<Fetched> {
-    let file = match File::open(path) {
+    whole(File::open(path), path, max)
+}
+
+/// `read` of the file of `path` in its folder `dir`, held open.
+pub(super) fn read_at(
+    dir: BorrowedFd<'_>,
+    path: &Path,
+) -> errs::Result<Fetched> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC;
+    let opened = openat(dir, base_name(path), flags, Mode::empty());
+    whole(opened.map(File::from).map_err(Into::into), path, MAX_LEN)
+}
+
+/// All of `opened`, the file `path`, when it is no more than `max` bytes.
+fn whole(
+    opened: io::Result<File>,
+    path: &Path,
+    max: u64,
+) -> errs::Result<Fetched> {
+    let file = match opened {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Ok(Fetched::default());

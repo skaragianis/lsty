@@ -25,7 +25,7 @@ use crate::{
     discover::FileState,
     errs::{
         After, Code, Error, Field, Fixed, Hint, Msg, Name, Nr, Of, Place,
-        Result, Settle, Source, Staged, StagedRow, Verb, Words,
+        Result, Source, Staged, StagedRow, Verb, Words,
     },
     fsio,
     list::{FoundId, Snapshot, State, Task, TaskId, TaskSet},
@@ -51,8 +51,6 @@ pub(super) struct Read {
 /// A write that stopped, settled before the files were read.
 #[derive(Debug)]
 pub(super) struct Finished {
-    /// Whether it was finished or given up.
-    pub(super) settle: Settle,
     /// The lists it renamed: a number the person read in one names no
     /// line now. None when it was given up.
     pub(super) sources: Vec<Source>,
@@ -83,7 +81,7 @@ pub(super) struct Primary {
 /// operation has planned and the rules have passed.
 #[derive(Debug)]
 pub(super) struct Tx {
-    pub(super) snap: Snapshot,
+    pub(super) snap: Arc<Snapshot>,
     /// How the reading the action was aimed from stands in `snap`: the
     /// only way a line number the person gave reaches it.
     pub(super) landing: Landing,
@@ -169,8 +167,14 @@ struct Rebuilt {
 
 impl Tx {
     /// The list the staged lines leave now, built once and kept for as
-    /// long as neither file has changed.
+    /// long as neither file has changed. While nothing is staged it is the
+    /// list read.
     pub(super) fn snapshot_after(&mut self, env: &Env<'_>) -> Arc<Snapshot> {
+        // Read here, so by this clock, and from a todo file that is there.
+        let read = self.reads.0.mode.is_some();
+        if read && self.todo.writes() + self.done.writes() == 0 {
+            return Arc::clone(&self.snap);
+        }
         let (todo, done) = (self.todo.state(), self.done.state());
         if let Some(kept) = self
             .after
@@ -203,7 +207,7 @@ impl Tx {
         Self {
             todo: StagedFile::new(Source::Todo, &snap, create),
             done: StagedFile::new(Source::Done, &snap, false),
-            snap,
+            snap: Arc::new(snap),
             landing: Landing::same(),
             dest: None,
             primary: Vec::new(),
@@ -325,7 +329,7 @@ impl Tx {
     }
 
     /// The lists as read under the lock.
-    pub(super) const fn snapshot(&self) -> &Snapshot {
+    pub(super) fn snapshot(&self) -> &Snapshot {
         &self.snap
     }
 

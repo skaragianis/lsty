@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, os::unix::ffi::OsStrExt, path::PathBuf};
 
 use super::{Mode, Want};
-use crate::fsio::{base_name, folder_of};
+use crate::fsio::{base_name_text, folder_of};
 
 /// The wants that fall in one folder.
 pub(super) struct Folder {
@@ -25,7 +25,7 @@ impl Folder {
     /// The base name of the first file asked for, named when the folder
     /// is busy.
     pub(super) fn first_name(&self) -> String {
-        crate::errs::lossy_path(base_name(&self.files[0].0))
+        base_name_text(&self.files[0].0)
     }
 }
 

@@ -1,15 +1,19 @@
 use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 
+use rustix::io::Errno;
+
 use super::{
     Actor, AddParams, ClaimOpts, DoOpts, Env, LIST_CHANGED, NextParams,
-    Outcome, Toggle, add, archive, archive_named, del, finish, id, next_start,
-    parse_refs, reopen, report, restore,
-    run::run,
+    Outcome, Toggle, add, archive, archive_named, del, finish, id,
+    landing::list_changed,
+    next_start, parse_refs, reopen, report, restore,
+    run::{self, run},
     test_util::{Dir, Order, folder, lines, parts, said},
-    tx::Tx,
+    tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Field, Lsty, Msg, Result, Source},
+    discover::Found,
+    errs::{self, Code, Field, Lsty, Msg, Result, Source},
     fsio::{self, Hooks},
     list::SortField,
     lock::{Mode, tests::held_lock},
@@ -17,6 +21,7 @@ use crate::{
 };
 
 mod copy_rows;
+mod settled_elsewhere;
 
 const B: &str = "x 2026-09-28 B";
 const C: &str = "x 2026-09-27 C";
@@ -1928,6 +1933,21 @@ fn quiet_retry(row: &CrashRow, out: &Outcome) {
     assert_eq!(out.renumbered(), list, "{}: renumbered", row.name);
 }
 
+/// The hint is there when the crash left some files written and some not:
+/// the retry of the row finishes them.
+fn says_the_next_write_finishes(row: &CrashRow, err: &errs::Error) {
+    let renamed = match row.at {
+        Crash::BeforeFirst => 0,
+        Crash::AfterFirst => 1,
+        Crash::AfterSecond => 2,
+    };
+    let count = 2 + usize::from(row.report.is_some());
+    let hint = err.hint(&Lsty::CLI);
+    let want = (0 < renamed && renamed < count)
+        .then_some("the next write finishes it");
+    assert_eq!(hint.as_deref(), want, "{}: hint", row.name);
+}
+
 #[test]
 fn a_crash_after_a_rename_then_a_retry() {
     for row in CRASH_ROWS {
@@ -1938,6 +1958,7 @@ fn a_crash_after_a_rename_then_a_retry() {
         env.hooks = &hooks;
         let err = apply(&env, row.op, row.refs).unwrap_err();
         assert!(fsio::is_crash(&err), "{}: {err}", row.name);
+        says_the_next_write_finishes(row, &err);
         expect_files(&dir, row.after, row.name);
         env.hooks = &fsio::OsHooks;
         // A dry run takes no part in it.
@@ -1967,14 +1988,20 @@ fn a_crash_after_a_rename_then_a_retry() {
     }
 }
 
-/// An archive that stopped between its files, then another command's
-/// write, with or without an edit of the file still to rename: it finishes
-/// the stop first, or drops it when that file changed since, and then
-/// removes the stale temps the record kept.
+/// The row of an archive that stopped between its files.
+fn stopped_archive() -> &'static CrashRow {
+    let name = "archive, crash after the first";
+    CRASH_ROWS.iter().find(|r| r.name == name).unwrap()
+}
+
 /// The list of `stop` after its write stopped, with the todo file then
 /// written as `edit` when given.
 fn stopped(stop: &CrashRow, edit: Option<&str>) -> Dir {
-    let dir = crash_dir(stop);
+    stopped_in(crash_dir(stop), stop, edit)
+}
+
+/// [`stopped`] of the list `dir`.
+fn stopped_in(dir: Dir, stop: &CrashRow, edit: Option<&str>) -> Dir {
     let hooks = Crashing::new(stop.at);
     let mut env = dir.env();
     env.hooks = &hooks;
@@ -1985,12 +2012,111 @@ fn stopped(stop: &CrashRow, edit: Option<&str>) -> Dir {
     dir
 }
 
+/// Runs `fault` on the list once the finish renamed its file, and fails
+/// the sync of every new temp.
+struct Failing<'a> {
+    found: &'a Found,
+    fault: fn(&Found) -> io::Result<()>,
+}
+
+impl Hooks for Failing<'_> {
+    fn after_dir_sync(&self, _: &FsPath) -> io::Result<()> {
+        (self.fault)(self.found)
+    }
+
+    fn sync_file(&self, _: &fs::File) -> io::Result<()> {
+        Err(io::Error::other("no sync"))
+    }
+}
+
+fn folder_at(path: &FsPath) -> io::Result<()> {
+    fs::remove_file(path)?;
+    fs::create_dir(path)
+}
+
+/// A write that finishes a stopped one and then fails, in the last step of
+/// the finish or at each later call that can: its error says the finish,
+/// or that the stopped one was given up, apart from why it failed, and
+/// the next write does not.
+#[test]
+fn a_write_that_fails_after_a_finish_says_the_finish() {
+    type Row = (&'static str, fn(&Found) -> io::Result<()>);
+    let rows: [Row; 7] = [
+        ("the finish", |_| Err(io::Error::other("no sync"))),
+        ("read todo.txt", |f| folder_at(&f.todo)),
+        ("read done.txt", |f| folder_at(&f.done)),
+        ("the folder of done.txt", |f| {
+            fs::remove_dir_all(f.done.parent().unwrap())
+        }),
+        ("the folder of todo.txt", |f| {
+            fs::remove_dir_all(f.todo.parent().unwrap())
+        }),
+        ("the write", |_| Ok(())),
+        ("the write after one given up", |_| Ok(())),
+    ];
+    let finished = "finished the write that stopped: todo.txt";
+    let given_up =
+        "did not finish the write that stopped: todo.txt changed since";
+    let stop = stopped_archive();
+    let params = AddParams {
+        texts: vec!["Y".into()],
+        date: Toggle::Off,
+        ..AddParams::default()
+    };
+    for (name, fault) in rows {
+        let mut dir = crash_dir(stop);
+        dir.found.done = dir.dir().join("sub/done.txt");
+        fs::create_dir(dir.dir().join("sub")).unwrap();
+        let (edit, note, next) = match name {
+            "the finish" => (None, finished, Some("aaaa")),
+            "the write" => (None, finished, Some("bbbb")),
+            "the write after one given up" => {
+                (Some(""), given_up, Some("bbbb"))
+            }
+            _ => (None, finished, None),
+        };
+        let dir = stopped_in(dir, stop, edit);
+        let found = &dir.found;
+        let hooks = Failing { found, fault };
+        let mut env = dir.env();
+        env.hooks = &hooks;
+        let err = add(&env, &params).unwrap_err();
+        assert_eq!(err.code(), Code::Io, "{name}: {err}");
+        let first = err.note().map(Msg::text);
+        assert_eq!(first.as_deref(), Some(note), "{name}: {err}");
+        assert!(!err.message().contains(note), "{name}: {err}");
+        if let Some(id) = next {
+            env.hooks = &fsio::OsHooks;
+            let out = add(&env, &params).unwrap();
+            let want = said(&[&format!("1 added as id:{id}: Y")]);
+            assert_eq!(out.messages(), want, "{name}: said once");
+        }
+    }
+}
+
+/// The report file of the list cannot be told: for want of a descriptor
+/// the finish waits for the next write, else it goes on without that file.
+#[test]
+fn a_finish_waits_when_the_report_file_cannot_be_told_for_now() {
+    for (errno, waits) in [(Errno::MFILE, true), (Errno::ACCESS, false)] {
+        let dir = stopped(stopped_archive(), None);
+        let at = dir.found.todo.with_file_name("report.txt");
+        let report = errs::io(errs::Op::Read, &at, errno.into());
+        let got = run::finish(&dir.env(), Err(report));
+        assert_eq!(got.is_err(), waits, "{errno:?}");
+        let record = dir.found.todo.with_file_name(".todo.txt.lsty-pending");
+        assert_eq!(record.is_file(), waits, "{errno:?}");
+        assert_eq!(dir.todo().is_empty(), !waits, "{errno:?}");
+    }
+}
+
+/// An archive that stopped between its files, then another command's
+/// write, with or without an edit of the file still to rename: it finishes
+/// the stop first, or drops it when that file changed since, and then
+/// removes the stale temps the record kept.
 #[test]
 fn a_stopped_archive_then_an_add() {
-    let stop = CRASH_ROWS
-        .iter()
-        .find(|r| r.name == "archive, crash after the first")
-        .unwrap();
+    let stop = stopped_archive();
     let edited = "x 2026-09-28 B id:k\nx 2026-09-27 C\nE\n";
     let rows = [
         (None, "Y\n", "finished the write that stopped: todo.txt"),
@@ -2005,6 +2131,23 @@ fn a_stopped_archive_then_an_add() {
         let dir = stopped(stop, edit);
         let out = run(&dir.env(), "x", false, |_: &mut Tx| Ok(())).unwrap();
         assert_eq!(out.messages(), said(&[note]), "{note}");
+        // Every refusal says one given up; only one of what the person read
+        // says a finish. No later write says either.
+        let refusals = [(list_changed(), true), (gone(), edit.is_some())];
+        for (refusal, says) in refusals {
+            let dir = stopped(stop, edit);
+            let mut refusal = Some(refusal);
+            let refuse = |_: &mut Tx| Err(refusal.take().expect("one plan"));
+            let err = run(&dir.env(), "x", false, refuse).unwrap_err();
+            let want = says.then(|| note.to_owned());
+            assert_eq!(err.note().map(Msg::text), want, "{note}: {err}");
+            let out = run(&dir.env(), "x", false, |_: &mut Tx| Ok(()));
+            assert_eq!(
+                out.unwrap().messages(),
+                said(&["nothing changed"]),
+                "{note}: {err}"
+            );
+        }
         let dir = stopped(stop, edit);
         let env = dir.env();
         // A stale temp of another process, which the record keeps.

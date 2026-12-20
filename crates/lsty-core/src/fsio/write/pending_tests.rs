@@ -1,18 +1,24 @@
 use std::{
+    cell::RefCell,
+    collections::BTreeSet,
     ffi::OsStr,
-    fs, io,
+    fs::{self, File},
+    io, iter,
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
-        fs::symlink,
+        fs::{MetadataExt, symlink},
     },
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
+use rustix::io::Errno;
+
 use super::{
+    base_name_text,
     pending::{
-        Entry, Pending, Settled, finish_pending, parse_stamp, pending_name,
-        put_stamp,
+        Entry, Look, Pending, Settled, finish_looking, parse_stamp,
+        pending_name, put_stamp,
     },
     temp_name, write_all,
     write_tests::{
@@ -21,20 +27,86 @@ use super::{
 };
 use crate::{
     errs,
-    errs::{Code, Settle},
+    errs::{Clause, Code, Field, Lsty, Msg, Settle, lossy_path},
     fsio::{
         Hooks, OsHooks, Stamp, clean_orphans, is_crash, read,
+        read::MAX_LEN,
         test_util::{dir, put, temps, text},
     },
 };
 
+type Got = errs::Result<Option<Settled>>;
+
 /// `finish_pending` of a list whose files are `paths`, the todo file first.
-fn finish(
-    paths: &[PathBuf],
-    hooks: &dyn Hooks,
-) -> errs::Result<Option<Settled>> {
+fn finish(paths: &[PathBuf], hooks: &dyn Hooks) -> Got {
+    finish_with(paths, hooks, &|_| Ok(()))
+}
+
+/// [`finish`] with `look` before each look.
+fn finish_with(paths: &[PathBuf], hooks: &dyn Hooks, look: Look<'_>) -> Got {
     let others: Vec<&Path> = paths[1..].iter().map(PathBuf::as_path).collect();
-    finish_pending(&paths[0], &others, hooks)
+    finish_looking(&paths[0], &others, hooks, look)
+}
+
+/// Hooks that write down each folder sync and rename, and fail the sync
+/// `fault` counts to.
+struct Steps {
+    /// The folder `sub`, when there is one.
+    sub: Option<u64>,
+    fault: Option<(usize, Errno)>,
+    calls: RefCell<Vec<String>>,
+}
+
+impl Steps {
+    fn new(d: &Path, fault: Option<(usize, Errno)>) -> Self {
+        Self {
+            sub: fs::metadata(d.join("sub")).ok().map(|m| m.ino()),
+            fault,
+            calls: RefCell::default(),
+        }
+    }
+}
+
+impl Hooks for Steps {
+    fn before_rename(&self, target: &Path) -> io::Result<()> {
+        let call = format!("rename {}", base_name_text(target));
+        self.calls.borrow_mut().push(call);
+        Ok(())
+    }
+
+    fn sync_dir(&self, dir: &File) -> io::Result<()> {
+        let sub = Some(dir.metadata()?.ino()) == self.sub;
+        let mut calls = self.calls.borrow_mut();
+        let nth = calls.iter().filter(|c| c.starts_with("sync")).count();
+        calls.push(if sub { "sync sub" } else { "sync ." }.into());
+        match self.fault {
+            Some((at, errno)) if at == nth => Err(errno.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn steps(calls: &[&str]) -> Vec<String> {
+    calls.iter().map(ToString::to_string).collect()
+}
+
+/// The looks of a finish of three files in one folder: the record, the
+/// folder of each file, then the two names of each.
+const LOOKS: usize = 10;
+
+/// [`finish`] with `act` before the look `nth`, and the paths looked at.
+fn finish_at_look(
+    paths: &[PathBuf],
+    nth: usize,
+    act: &dyn Fn() -> io::Result<()>,
+) -> (Vec<PathBuf>, Got) {
+    let looks = RefCell::new(Vec::new());
+    let got = finish_with(paths, &OsHooks, &|at| {
+        looks.borrow_mut().push(at.to_owned());
+        let now = looks.borrow().len() == nth + 1;
+        if now { act() } else { Ok(()) }
+    });
+    (looks.into_inner(), got)
 }
 
 /// The field of `stamp`, without its NUL.
@@ -75,6 +147,30 @@ const STOPS: [Stop; 10] = [
     ("after folder sync", 2, 3, true),
 ];
 
+/// What the error of a write of `paths` that stopped after `renamed` of
+/// them says: which were written, as a field too, and that the next write
+/// finishes it, only when some and not all were, and the record is there.
+fn stop_says(
+    err: &errs::Error,
+    paths: &[PathBuf],
+    renamed: usize,
+    record: bool,
+) {
+    let names = |ps: &[PathBuf]| -> Vec<String> {
+        ps.iter().map(|p| base_name_text(p)).collect()
+    };
+    let some = 0 < renamed && renamed < paths.len();
+    let first = err.said().clauses().first();
+    let (written, left) = paths.split_at(renamed);
+    let clause = Clause::Stopped(names(written), names(left));
+    assert_eq!(first == Some(&clause), some, "{err}");
+    let field = Field::Strs(written.iter().map(lossy_path).collect());
+    assert_eq!(err.field("written"), some.then_some(&field), "{err}");
+    let hint = err.hint(&Lsty::CLI);
+    let want = (some && record).then_some("the next write finishes it");
+    assert_eq!(hint.as_deref(), want, "{err}");
+}
+
 /// A one-file write has no record, and a stop at a call it does not make
 /// is not a stop.
 #[test]
@@ -90,6 +186,7 @@ fn a_stop_leaves_the_temps_and_the_record_of_the_rest() {
             let err =
                 write_new(&paths, &crash_at_nth(point, skip)).unwrap_err();
             assert!(is_crash(&err), "{point} {skip}");
+            stop_says(&err, &paths, renamed, record);
             let mut want: Vec<_> = paths
                 .iter()
                 .skip(renamed)
@@ -150,9 +247,31 @@ fn stopped(
     point: &'static str,
     skip: usize,
 ) -> Vec<PathBuf> {
-    let paths = old_files(d, count);
+    stopped_in(d, (count, false), point, skip)
+}
+
+/// [`stopped`], with the second file in the folder `sub` when `apart`.
+fn stopped_in(
+    d: &Path,
+    (count, apart): (usize, bool),
+    point: &'static str,
+    skip: usize,
+) -> Vec<PathBuf> {
+    let mut paths = old_files(d, count);
+    if apart {
+        fs::create_dir(d.join("sub")).unwrap();
+        let to = d.join("sub/done.txt");
+        fs::rename(&paths[1], &to).unwrap();
+        paths[1] = to;
+    }
     write_new(&paths, &crash_at_nth(point, skip)).unwrap_err();
     paths
+}
+
+/// The temps and records in the folders of `paths`.
+fn all_temps(paths: &[PathBuf]) -> Vec<String> {
+    let folders: BTreeSet<_> = paths.iter().map(|p| p.parent()).collect();
+    folders.iter().flat_map(|d| temps(d.unwrap())).collect()
 }
 
 /// The temp of `path`, as the process that stopped named it.
@@ -165,17 +284,38 @@ enum Said {
     Nothing,
     Finished(&'static [usize]),
     Changed(&'static [usize]),
+    Failed(&'static [usize]),
 }
 
 struct Finish {
     name: &'static str,
     count: usize,
+    /// Whether the second file is in another folder, `sub`.
+    apart: bool,
     point: &'static str,
     skip: usize,
     edit: fn(&[PathBuf]),
+    /// The folder sync of the finish that fails for good.
+    fault: Option<usize>,
     said: Said,
+    /// The folder syncs and the renames of the finish.
+    steps: &'static [&'static str],
     texts: &'static [&'static str],
 }
+
+/// Two files in a folder, stopped after the first is renamed and synced.
+const FINISH: Finish = Finish {
+    name: "",
+    count: 2,
+    apart: false,
+    point: "after folder sync",
+    skip: 0,
+    edit: |_| {},
+    fault: None,
+    said: Said::Nothing,
+    steps: &["sync ."],
+    texts: &["new", "old"],
+};
 
 impl Said {
     fn settled(&self, paths: &[PathBuf]) -> Option<Settled> {
@@ -187,21 +327,30 @@ impl Said {
             Self::Changed(at) => {
                 Some(Settled(Settle::Changed, pick(paths, at)))
             }
+            Self::Failed(at) => Some(Settled(Settle::Failed, pick(paths, at))),
         }
     }
 }
 
 const EDITED: &str = "edited by hand";
 
-/// Sets the time of the last change of `path`.
+/// Sets the time of the last write of `path`, again until its status time
+/// is a new one: the system's clock for it moves in steps.
 fn set_time(path: &Path, time: SystemTime) {
-    let file = fs::File::options().write(true).open(path).unwrap();
-    file.set_modified(time).unwrap();
+    let file = File::options().write(true).open(path).unwrap();
+    let status = || {
+        let now = file.metadata().unwrap();
+        (now.ctime(), now.ctime_nsec())
+    };
+    let was = status();
+    while status() == was {
+        file.set_modified(time).unwrap();
+    }
 }
 
 /// Writes `text` over `path` in place, as an editor does, and moves the
 /// time of the file on by `later`, so a text as long as the old one is told
-/// by its time.
+/// by its time; by none, only its status time tells.
 fn edit(path: &Path, text: &str, later: Duration) {
     let was = fs::metadata(path).unwrap().modified().unwrap();
     fs::write(path, text).unwrap();
@@ -210,6 +359,10 @@ fn edit(path: &Path, text: &str, later: Duration) {
 
 const SECONDS: Duration = Duration::from_secs(2);
 const NANOSECOND: Duration = Duration::from_nanos(1);
+
+fn remove_temp(path: &Path) {
+    fs::remove_file(temp_of(path)).unwrap();
+}
 
 /// Replaces `path` with a file of the same bytes, the same time and another
 /// inode.
@@ -221,96 +374,209 @@ fn replace_alike(path: &Path) {
     fs::rename(&side, path).unwrap();
 }
 
-const FINISHES: [Finish; 10] = [
+const FINISHES: [Finish; 23] = [
     Finish {
         name: "all renamed",
-        count: 2,
-        point: "after folder sync",
         skip: 1,
-        edit: |_| {},
-        said: Said::Nothing,
+        steps: &["sync .", "sync ."],
         texts: &["new", "new"],
+        ..FINISH
     },
     Finish {
         name: "none renamed",
-        count: 2,
         point: "before rename",
-        skip: 0,
-        edit: |_| {},
-        said: Said::Nothing,
+        steps: &[],
         texts: &["old", "old"],
+        ..FINISH
     },
     Finish {
-        name: "a prefix renamed",
+        name: "a prefix renamed, which set a new status time",
         count: 3,
-        point: "after folder sync",
-        skip: 0,
-        edit: |_| {},
+        edit: |p| edit(&p[0], "new", Duration::ZERO),
         said: Said::Finished(&[1, 2]),
+        steps: &[
+            "sync .",
+            "rename done.txt",
+            "sync .",
+            "rename more.txt",
+            "sync .",
+        ],
         texts: &["new", "new", "new"],
+        ..FINISH
     },
     Finish {
-        name: "a renamed file edited",
+        name: "two renamed files edited",
         count: 3,
-        point: "after folder sync",
-        skip: 0,
-        edit: |p| edit(&p[0], "NEW", SECONDS),
-        said: Said::Changed(&[0]),
-        texts: &["NEW", "old", "old"],
+        skip: 1,
+        edit: |p| {
+            edit(&p[0], "NEW", SECONDS);
+            edit(&p[1], "NEW", NANOSECOND);
+        },
+        said: Said::Changed(&[0, 1]),
+        steps: &["sync .", "sync ."],
+        texts: &["NEW", "NEW", "old"],
+        ..FINISH
     },
     Finish {
-        name: "an unrenamed target edited",
+        name: "an unrenamed target edited and its time set back",
         count: 3,
-        point: "after folder sync",
-        skip: 0,
-        edit: |p| edit(&p[2], "OLD", NANOSECOND),
+        edit: |p| edit(&p[2], "OLD", Duration::ZERO),
         said: Said::Changed(&[2]),
         texts: &["new", "old", "OLD"],
+        ..FINISH
     },
     Finish {
         name: "an unrenamed target replaced by a file alike",
-        count: 2,
-        point: "after folder sync",
-        skip: 0,
         edit: |p| replace_alike(&p[1]),
         said: Said::Changed(&[1]),
-        texts: &["new", "old"],
+        ..FINISH
     },
     Finish {
         name: "an unrenamed target emptied",
-        count: 2,
-        point: "after folder sync",
-        skip: 0,
         edit: |p| put(&p[1], "", 0o644),
         said: Said::Changed(&[1]),
         texts: &["new", ""],
+        ..FINISH
     },
     Finish {
         name: "an unrenamed temp edited",
-        count: 2,
-        point: "after folder sync",
-        skip: 0,
         edit: |p| put(&temp_of(&p[1]), EDITED, 0o644),
         said: Said::Changed(&[1]),
-        texts: &["new", "old"],
+        ..FINISH
     },
     Finish {
         name: "none renamed and a later temp gone",
         count: 3,
         point: "before rename",
-        skip: 0,
-        edit: |p| fs::remove_file(temp_of(&p[1])).unwrap(),
-        said: Said::Nothing,
+        edit: |p| remove_temp(&p[1]),
+        steps: &[],
         texts: &["old", "old", "old"],
+        ..FINISH
     },
     Finish {
         name: "an unrenamed target removed",
         count: 3,
-        point: "after folder sync",
         skip: 1,
         edit: |p| fs::remove_file(&p[2]).unwrap(),
         said: Said::Changed(&[2]),
+        steps: &["sync .", "sync ."],
         texts: &["new", "new", "<gone>"],
+        ..FINISH
+    },
+    Finish {
+        name: "all renamed and the last edited",
+        skip: 1,
+        edit: |p| edit(&p[1], EDITED, SECONDS),
+        steps: &["sync .", "sync ."],
+        texts: &["new", EDITED],
+        ..FINISH
+    },
+    Finish {
+        name: "none renamed, a later temp gone and its target edited",
+        point: "before rename",
+        edit: |p| {
+            remove_temp(&p[1]);
+            edit(&p[1], EDITED, SECONDS);
+        },
+        texts: &["old", EDITED],
+        ..FINISH
+    },
+    Finish {
+        name: "the last temp gone",
+        edit: |p| remove_temp(&p[1]),
+        said: Said::Failed(&[1]),
+        ..FINISH
+    },
+    Finish {
+        name: "a middle temp gone",
+        count: 3,
+        edit: |p| remove_temp(&p[1]),
+        said: Said::Failed(&[1, 2]),
+        texts: &["new", "old", "old"],
+        ..FINISH
+    },
+    Finish {
+        name: "a middle temp gone and the last target edited",
+        count: 3,
+        edit: |p| {
+            remove_temp(&p[1]);
+            edit(&p[2], EDITED, SECONDS);
+        },
+        said: Said::Changed(&[2]),
+        texts: &["new", "old", EDITED],
+        ..FINISH
+    },
+    Finish {
+        name: "the last temp put over its target by hand",
+        count: 3,
+        edit: |p| fs::rename(temp_of(&p[2]), &p[2]).unwrap(),
+        said: Said::Finished(&[1]),
+        steps: &["sync .", "sync .", "rename done.txt", "sync ."],
+        texts: &["new", "new", "new"],
+        ..FINISH
+    },
+    Finish {
+        name: "two folders, stopped before the sync of the first",
+        apart: true,
+        point: "after rename",
+        said: Said::Finished(&[1]),
+        steps: &["sync .", "rename done.txt", "sync sub"],
+        texts: &["new", "new"],
+        ..FINISH
+    },
+    Finish {
+        name: "two folders, stopped before the sync of the second",
+        count: 3,
+        apart: true,
+        point: "after rename",
+        skip: 1,
+        said: Said::Finished(&[2]),
+        steps: &["sync .", "sync sub", "rename more.txt", "sync ."],
+        texts: &["new", "new", "new"],
+        ..FINISH
+    },
+    Finish {
+        name: "two folders, all renamed",
+        apart: true,
+        point: "after rename",
+        skip: 1,
+        steps: &["sync .", "sync sub"],
+        texts: &["new", "new"],
+        ..FINISH
+    },
+    Finish {
+        name: "a folder that cannot be synced",
+        fault: Some(0),
+        said: Said::Failed(&[1]),
+        ..FINISH
+    },
+    Finish {
+        name: "two folders, the first cannot be synced",
+        count: 3,
+        apart: true,
+        point: "after rename",
+        skip: 1,
+        fault: Some(0),
+        said: Said::Failed(&[2]),
+        steps: &["sync .", "sync sub"],
+        texts: &["new", "new", "old"],
+        ..FINISH
+    },
+    Finish {
+        name: "a folder that cannot be synced and a target edited",
+        edit: |p| edit(&p[1], EDITED, SECONDS),
+        fault: Some(0),
+        said: Said::Changed(&[1]),
+        texts: &["new", EDITED],
+        ..FINISH
+    },
+    Finish {
+        name: "all renamed, in a folder that cannot be synced",
+        skip: 1,
+        fault: Some(1),
+        steps: &["sync .", "sync ."],
+        texts: &["new", "new"],
+        ..FINISH
     },
 ];
 
@@ -318,25 +584,34 @@ const FINISHES: [Finish; 10] = [
 fn finishing_a_stopped_write() {
     for row in FINISHES {
         let (_tmp, d) = dir();
-        let paths = stopped(&d, row.count, row.point, row.skip);
+        let files = (row.count, row.apart);
+        let paths = stopped_in(&d, files, row.point, row.skip);
         (row.edit)(&paths);
-        let want = row.said.settled(&paths);
-        let got = finish(&paths, &OsHooks).unwrap();
+        let want = (row.said.settled(&paths), steps(row.steps));
+        let hooks = Steps::new(&d, row.fault.map(|nth| (nth, Errno::IO)));
+        let said = finish(&paths, &hooks).unwrap();
+        let got = (said, hooks.calls.into_inner());
         assert_eq!(got, want, "{}", row.name);
         assert!(!recorded(&paths[0]), "{}", row.name);
-        if matches!(row.said, Said::Changed(_)) {
-            assert_eq!(temps(&d), Vec::<String>::new(), "{}", row.name);
+        if matches!(row.said, Said::Changed(_) | Said::Failed(_)) {
+            assert_eq!(
+                all_temps(&paths),
+                Vec::<String>::new(),
+                "{}",
+                row.name
+            );
         }
-        let got: Vec<_> = paths
-            .iter()
-            .map(|p| fs::read_to_string(p).unwrap_or_else(|_| "<gone>".into()))
-            .collect();
-        assert_eq!(got, row.texts, "{}", row.name);
+        assert_eq!(texts_or_gone(&paths), row.texts, "{}", row.name);
         for p in &paths {
             clean_orphans(p).unwrap();
         }
-        assert_eq!(temps(&d), Vec::<String>::new(), "{}", row.name);
+        assert_eq!(all_temps(&paths), Vec::<String>::new(), "{}", row.name);
     }
+}
+
+fn texts_or_gone(paths: &[PathBuf]) -> Vec<String> {
+    let text = |p| fs::read_to_string(p).unwrap_or_else(|_| "<gone>".into());
+    paths.iter().map(text).collect()
 }
 
 fn pick(paths: &[PathBuf], at: &[usize]) -> Vec<PathBuf> {
@@ -419,8 +694,16 @@ fn garbage() -> Vec<(String, Edit)> {
         (format!("{row:?}"), edit)
     });
     // The records that are not one part wrong.
-    let whole: [(&str, Edit); 3] = [
+    let whole: [(&str, Edit); 5] = [
         ("a target of no list", Box::new(|d, f| foreign(d, f))),
+        (
+            "the record of a list copied here",
+            Box::new(|d, f| copied(d, f, &[(1, "todo.txt"), (5, "done.txt")])),
+        ),
+        (
+            "that of one which shares the done file",
+            Box::new(|d, f| copied(d, f, &[(1, "todo.txt")])),
+        ),
         ("empty", Box::new(|_, f| f.clear())),
         (
             "the tag alone",
@@ -476,6 +759,14 @@ fn foreign(d: &Path, f: &mut [Vec<u8>]) {
     f[6] = temp.into();
 }
 
+/// Names `files`, each by its field, in another folder, as the record in a
+/// copy of a list does.
+fn copied(d: &Path, f: &mut [Vec<u8>], files: &[(usize, &str)]) {
+    for (at, name) in files {
+        f[*at] = d.join("first").join(name).into_os_string().into_vec();
+    }
+}
+
 #[test]
 fn a_record_that_does_not_parse_is_dropped_unsaid() {
     for (name, edit) in garbage() {
@@ -491,11 +782,45 @@ fn a_record_that_does_not_parse_is_dropped_unsaid() {
         fs::write(&record, fields.join(&0)).unwrap();
         let mut left = temps(&d);
         left.retain(|t| *t != pending_file(&d));
-        assert_eq!(finish(&paths, &OsHooks).unwrap(), None, "{name}");
+        // A whole record of this list is said, but nothing outside the list
+        // is touched.
+        let said = (name == "a target of no list")
+            .then(|| Settled(Settle::Failed, vec![d.join("other.txt")]));
+        assert_eq!(finish(&paths, &OsHooks).unwrap(), said, "{name}");
         assert!(!recorded(&paths[0]), "{name}");
         assert_eq!(texts(&paths), ["new", "old"], "{name}");
         assert_eq!(temps(&d), left, "{name}: nothing else touched");
     }
+}
+
+#[test]
+fn a_temp_another_list_needs_stays_until_that_list_is_written() {
+    let (_tmp, d) = dir();
+    let paths = stopped(&d, 2, "after folder sync", 0);
+    // No record: a file of another name, a link to it and a file too large
+    // to read.
+    let orphan = ".done.txt.lsty-1.tmp";
+    let entries = vec![Entry {
+        target: &paths[1],
+        temp: orphan.into(),
+        read: None,
+        temp_stamp: read(&paths[1]).unwrap().stamp.unwrap(),
+    }];
+    let copy = d.join("copy");
+    fs::write(&copy, Pending { entries }.bytes()).unwrap();
+    symlink(&copy, d.join(".link.lsty-pending")).unwrap();
+    let large = File::create(d.join(".large.lsty-pending")).unwrap();
+    large.set_len(MAX_LEN + 1).unwrap();
+    let left = temps(&d);
+    // done.txt as the list: its own orphan goes, the temp the record of
+    // todo.txt names stays.
+    put(&d.join(orphan), "", 0o644);
+    assert!(!clean_orphans(&paths[1]).unwrap());
+    assert_eq!(temps(&d), left);
+    edit(&paths[1], "more", Duration::from_secs(5));
+    let got = finish(&paths, &OsHooks).unwrap();
+    assert_eq!(got, Some(Settled(Settle::Changed, pick(&paths, &[1]))));
+    assert_eq!(temps(&d), [".large.lsty-pending", ".link.lsty-pending"]);
 }
 
 #[test]
@@ -542,6 +867,19 @@ fn a_non_file_at_the_record_name_is_no_record() {
         assert_eq!(texts(&paths), ["new", "new"], "{name}");
         assert!(kept(&record), "{name}");
         assert_eq!(finish(&paths, &OsHooks).unwrap(), None, "{name}");
+        // A write that stops after the first file says so, and promises
+        // nothing: no record is there for the next write to finish. (The
+        // finish above took a link away.)
+        if fs::symlink_metadata(&record).is_err() {
+            make(&record, &paths[0]).unwrap();
+        }
+        let hooks = crash_at("after rename");
+        let err = write_new(&paths, &hooks).unwrap_err();
+        let first = err.said().clauses().first();
+        let want =
+            Clause::Stopped(vec!["todo.txt".into()], vec!["done.txt".into()]);
+        assert_eq!(first, Some(&want), "{name}");
+        assert_eq!(err.hint(&Lsty::CLI), None, "{name}");
     }
 }
 
@@ -551,43 +889,141 @@ fn a_name_that_cannot_be_looked_at_proves_nothing() {
     let paths = old_files(&d, 1);
     // The temp of this name is too long for the system.
     let long = d.join("x".repeat(250));
-    let stamp = read(&paths[0]).unwrap().stamp.unwrap();
+    let stamp = Stamp::of_temp(&rustix::fs::stat(&paths[0]).unwrap());
     let temp = temp_name(long.file_name().unwrap());
-    let entry = |target: &Path, temp: &OsStr| Entry {
-        target: target.to_owned(),
-        temp: temp.to_owned(),
+    let entry = |target, temp| Entry {
+        target,
+        temp,
         read: None,
         temp_stamp: stamp,
     };
-    let entries = vec![
-        entry(&paths[0], &temp_name(paths[0].file_name().unwrap())),
-        entry(&long, &temp),
-    ];
+    let first = temp_name(paths[0].file_name().unwrap());
+    let entries = vec![entry(&paths[0], first), entry(&long, temp)];
     fs::write(d.join(pending_file(&d)), Pending { entries }.bytes()).unwrap();
     let got = finish(&[paths[0].clone(), long.clone()], &OsHooks).unwrap();
     assert_eq!(got, Some(Settled(Settle::Changed, vec![long])));
 }
 
+/// A look, or after them the sync of the file renamed, that is interrupted,
+/// or fails for want of a descriptor or of memory, refuses the write, and
+/// the next finishes the stopped one.
+#[test]
+fn a_look_or_sync_that_fails_for_now_leaves_the_stopped_write_to_the_next() {
+    for errno in [Errno::INTR, Errno::MFILE, Errno::NFILE, Errno::NOMEM] {
+        for nth in 0..=LOOKS {
+            let row = format!("{errno:?} at look {nth}");
+            let (_tmp, d) = dir();
+            let paths = stopped(&d, 3, "after folder sync", 0);
+            let left = temps(&d);
+            let (looks, got) = if nth < LOOKS {
+                finish_at_look(&paths, nth, &|| Err(errno.into()))
+            } else {
+                let hooks = Steps::new(&d, Some((0, errno)));
+                (vec![d.clone(); nth + 1], finish(&paths, &hooks))
+            };
+            let err = got.unwrap_err();
+            assert_eq!(err.code(), Code::Io, "{row}");
+            let at = looks[nth].to_str().unwrap();
+            assert!(err.message().contains(at), "{row}: {err}");
+            assert_eq!(texts(&paths), ["new", "old", "old"], "{row}");
+            assert_eq!(temps(&d), left, "{row}");
+            let want = Settled(Settle::Finished, pick(&paths, &[1, 2]));
+            let next = finish(&paths, &OsHooks).unwrap();
+            assert_eq!(next, Some(want), "{row}");
+            assert_eq!(texts(&paths), ["new"; 3], "{row}");
+        }
+    }
+}
+
+/// Any other failure of a look is there to stay: a record that cannot be
+/// read is dropped, and a file that cannot be looked at proves nothing.
+#[test]
+fn a_look_that_fails_for_good_gives_the_stopped_write_up() {
+    // The file each look after the record's is at.
+    let files = [0, 1, 2, 0, 0, 1, 1, 2, 2];
+    let at = iter::once(None).chain(files.map(Some));
+    for errno in [Errno::IO, Errno::ACCESS] {
+        for (nth, file) in at.clone().enumerate() {
+            let row = format!("{errno:?} at look {nth}");
+            let (_tmp, d) = dir();
+            let paths = stopped(&d, 3, "after folder sync", 0);
+            let (_, got) = finish_at_look(&paths, nth, &|| Err(errno.into()));
+            let changed = |i| Settled(Settle::Changed, pick(&paths, &[i]));
+            assert_eq!(got.unwrap(), file.map(changed), "{row}");
+            assert_eq!(texts(&paths), ["new", "old", "old"], "{row}");
+            assert!(!recorded(&paths[0]), "{row}");
+        }
+    }
+}
+
+/// The folder of the list is put away at any look and that of another
+/// stopped list put in its place: the finish is of the first alone, and the
+/// record of the other is there for its own.
+#[test]
+fn a_finish_leaves_the_record_of_a_list_put_in_its_place() {
+    for nth in 0..LOOKS {
+        let (_tmp, d) = dir();
+        let [list, was, other] = ["list", "was", "other"].map(|n| d.join(n));
+        fs::create_dir(&list).unwrap();
+        stopped(&list, 3, "after folder sync", 0);
+        fs::rename(&list, &other).unwrap();
+        fs::create_dir(&list).unwrap();
+        let paths = stopped(&list, 3, "after folder sync", 0);
+        let swap = || {
+            fs::rename(&list, &was)?;
+            fs::rename(&other, &list)
+        };
+        let finished = |texts: [&str; 3]| {
+            let settled = Settled(Settle::Finished, pick(&paths, &[1, 2]));
+            (Some(settled), texts.map(String::from).to_vec())
+        };
+        let (looks, got) = finish_at_look(&paths, nth, &swap);
+        assert_eq!(looks.len(), LOOKS, "look {nth}");
+        let first = (got.unwrap(), texts(&paths));
+        assert_eq!(first, finished(["new", "old", "old"]), "look {nth}");
+        assert_eq!(temps(&was), Vec::<String>::new(), "look {nth}");
+        let then = (finish(&paths, &OsHooks).unwrap(), texts(&paths));
+        assert_eq!(then, finished(["new"; 3]), "look {nth}");
+    }
+}
+
+/// Two files that were not there, stopped after the first rename: absent
+/// is as read, so a file whose temp is gone too was not renamed.
 #[test]
 fn files_that_were_not_there_are_finished_and_a_file_made_since_is_not() {
-    for made in [false, true] {
+    type Row = (&'static str, fn(&[PathBuf; 2]), Said, [&'static str; 2]);
+    let rows: [Row; 4] = [
+        ("as left", |_| {}, Said::Finished(&[1]), ["new", "new"]),
+        (
+            "made since",
+            |p| put(&p[1], EDITED, 0o644),
+            Said::Changed(&[1]),
+            ["new", EDITED],
+        ),
+        (
+            "its temp gone",
+            |p| remove_temp(&p[1]),
+            Said::Failed(&[1]),
+            ["new", "<gone>"],
+        ),
+        (
+            "the renamed one removed",
+            |p| fs::remove_file(&p[0]).unwrap(),
+            Said::Nothing,
+            ["<gone>", "<gone>"],
+        ),
+    ];
+    for (name, change, said, want) in rows {
         let (_tmp, d) = dir();
         let paths = [d.join("todo.txt"), d.join("done.txt")];
         let new = |p| planned(p, b"new");
         let files = [new(&paths[0]), new(&paths[1])];
         let hooks = crash_at("after folder sync");
         write_all(&paths[0], &files, &hooks).unwrap_err();
-        if made {
-            put(&paths[1], EDITED, 0o644);
-        }
+        change(&paths);
         let got = finish(&paths, &OsHooks).unwrap();
-        let (want, second) = if made {
-            (Settled(Settle::Changed, pick(&paths, &[1])), EDITED)
-        } else {
-            (Settled(Settle::Finished, pick(&paths, &[1])), "new")
-        };
-        assert_eq!(got, Some(want), "{made}");
-        assert_eq!(texts(&paths), ["new", second], "{made}");
+        assert_eq!(got, said.settled(&paths), "{name}");
+        assert_eq!(texts_or_gone(&paths), want, "{name}");
     }
 }
 
@@ -599,18 +1035,51 @@ fn no_record_finishes_nothing() {
     assert_eq!(finish(&paths, &OsHooks).unwrap(), None);
 }
 
+/// A finish that stops says the files it renamed, apart, then names those
+/// left in its message, either only when there are some; the next finish
+/// says only what it renames itself.
 #[test]
 fn a_stop_inside_a_finish_is_finished_by_the_next() {
-    let (_tmp, d) = dir();
-    let paths = stopped(&d, 3, "after folder sync", 0);
-    let err = finish(&paths, &crash_at("after rename")).unwrap_err();
-    assert!(is_crash(&err));
-    assert_eq!(texts(&paths), ["new", "new", "old"]);
-    assert!(recorded(&paths[0]));
-    let got = finish(&paths, &OsHooks).unwrap();
-    assert_eq!(got, Some(Settled(Settle::Finished, pick(&paths, &[2]))));
-    assert_eq!(texts(&paths), ["new", "new", "new"]);
-    assert_eq!(temps(&d), Vec::<String>::new());
+    let both = "did not finish the write that stopped: done.txt, more.txt; ";
+    let last = "did not finish the write that stopped: more.txt; ";
+    let done = Some("finished the write that stopped: done.txt");
+    let all = Some("finished the write that stopped: done.txt, more.txt");
+    // Where it stops, at which call, its note, what leads its message, and
+    // the files the next finish renames.
+    let rows: [(_, _, _, _, &[usize]); 6] = [
+        ("before rename", 0, None, both, &[1, 2]),
+        ("after rename", 0, done, last, &[2]),
+        ("after folder sync", 0, done, last, &[2]),
+        ("before rename", 1, done, last, &[2]),
+        ("after rename", 1, all, "", &[]),
+        ("after folder sync", 1, all, "", &[]),
+    ];
+    for (point, nth, note, lead, rest) in rows {
+        let row = format!("{point} {nth}");
+        let (_tmp, d) = dir();
+        let paths = stopped(&d, 3, "after folder sync", 0);
+        let err = finish(&paths, &crash_at_nth(point, nth)).unwrap_err();
+        assert!(is_crash(&err), "{row}");
+        assert_eq!(err.note().map(Msg::text).as_deref(), note, "{row}");
+        let why = err.said().clauses().last().unwrap().clone();
+        let want = format!("{lead}{}", Msg::from(why).text());
+        assert_eq!(err.message(), want, "{row}");
+        let now =
+            [0, 1, 2].map(|i| ["new", "old"][usize::from(rest.contains(&i))]);
+        assert_eq!(texts(&paths), now, "{row}");
+        assert!(recorded(&paths[0]), "{row}");
+        let hooks = Steps::new(&d, None);
+        let next = finish(&paths, &hooks).unwrap();
+        // It syncs the files renamed before it renames the rest.
+        let mut calls = vec!["sync ."; 3 - rest.len()];
+        let renames = ["", "rename done.txt", "rename more.txt"];
+        calls.extend(rest.iter().flat_map(|&i| [renames[i], "sync ."]));
+        let settled = Settled(Settle::Finished, pick(&paths, rest));
+        let want = ((!rest.is_empty()).then_some(settled), steps(&calls));
+        assert_eq!((next, hooks.calls.into_inner()), want, "{row}");
+        assert_eq!(texts(&paths), ["new"; 3], "{row}");
+        assert_eq!(temps(&d), Vec::<String>::new(), "{row}");
+    }
 }
 
 #[test]
