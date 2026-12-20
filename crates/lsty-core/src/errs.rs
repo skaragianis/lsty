@@ -324,7 +324,7 @@ struct Inner {
     /// The message as data.
     said: Msg,
     /// What the command did before it was refused: of a write that
-    /// stopped, which it finished first.
+    /// stopped, which it finished or gave up first.
     note: Option<Msg>,
     /// The hint as data, for a caller that words commands its own way.
     hinted: Option<Msg>,
@@ -393,19 +393,33 @@ impl Error {
         self
     }
 
+    /// Puts `clause` before the message, which is made again; the error's
+    /// source stays.
+    #[must_use]
+    pub(crate) fn led_by(mut self, clause: Clause) -> Self {
+        self.0.said.clauses_mut().insert(0, clause);
+        self.0.message = self.0.said.text();
+        self
+    }
+
     /// Sets what the command did before it was refused: of a write that
-    /// stopped, which it finished first.
+    /// stopped, which it finished or gave up first.
     #[must_use]
     pub(crate) fn with_note(mut self, note: Msg) -> Self {
         self.0.note = Some(note);
         self
     }
 
-    /// What the refusal says before its message: what the command did
-    /// before it, when the refusal is of what the person read, which that
-    /// may have changed.
+    /// What the error says before its message: what the command did before
+    /// it. A write it finished is said only when the error refuses what
+    /// the person read, which that may have changed, or when a file could
+    /// not be read or written.
     pub fn note(&self) -> Option<&Msg> {
-        self.0.note.as_ref().filter(|_| self.0.code.stale())
+        let says = self.0.code.stale() || self.0.code == Code::Io;
+        self.0
+            .note
+            .as_ref()
+            .filter(|note| says || !note.says_finish())
     }
 
     /// Takes out what the command did before it was refused, said or not
@@ -545,24 +559,18 @@ pub fn io(op: Op, path: &Path, err: io::Error) -> Error {
 }
 
 /// An `io` error with two layers, worded
-/// `read /x/todo.txt: open /x/todo.txt: permission denied`: the step
-/// `op path` that failed, and the system call `inner_op inner_path` under
-/// it.
+/// `write /x/todo.txt: rename /x/.todo.txt.tmp: permission denied`: the
+/// step `op path` that failed, and the system call `inner_op inner_path`
+/// under it, left out when it is on the same path.
 pub(crate) fn io_at(
     (op, path): (Op, &Path),
     (inner_op, inner_path): (Op, &Path),
     err: io::Error,
 ) -> Error {
-    let at =
-        Box::new((path.to_owned(), Some((inner_op, inner_path.to_owned()))));
+    let under =
+        (inner_path != path).then(|| (inner_op, inner_path.to_owned()));
+    let at = Box::new((path.to_owned(), under));
     with_source(Fail::Io(op, at, (&err).into()), err)
-}
-
-/// An `io` error for a failed rename of `from` to `to`, worded
-/// `rename a: rename a b: file exists`.
-pub(crate) fn io_rename(from: &Path, to: &Path, err: io::Error) -> Error {
-    let failed = Fail::Rename(from.to_owned(), to.to_owned(), (&err).into());
-    with_source(failed, err)
 }
 
 fn with_source(failed: Fail, err: io::Error) -> Error {
@@ -638,18 +646,24 @@ mod tests {
         let err = io::Error::from(Errno::ACCESS);
         let t = Path::new("/x/t.txt");
         let at = io_at((Op::Read, t), (Op::Open, t), err);
-        assert_eq!(
-            at.message(),
-            "read /x/t.txt: open /x/t.txt: permission denied"
-        );
+        assert_eq!(at.message(), "read /x/t.txt: permission denied");
         assert_eq!(at.code(), Code::Io);
         assert!(std::error::Error::source(&at).is_some());
         let err = io::Error::from(Errno::EXIST);
-        let rn = io_rename(Path::new("/x/.t"), Path::new("/x/t"), err);
+        let temp = Path::new("/x/.t.txt.tmp");
+        let rn = io_at((Op::Write, t), (Op::Rename, temp), err);
         assert_eq!(
             rn.message(),
-            "rename /x/.t: rename /x/.t /x/t: file exists"
+            "write /x/t.txt: rename /x/.t.txt.tmp: file exists"
         );
+        let led =
+            rn.led_by(Clause::Stopped(vec!["a".into()], vec!["t".into()]));
+        assert_eq!(
+            led.message(),
+            "a was written, t was not; \
+             write /x/t.txt: rename /x/.t.txt.tmp: file exists"
+        );
+        assert!(std::error::Error::source(&led).is_some());
     }
 
     #[test]

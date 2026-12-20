@@ -1,6 +1,10 @@
 //! The steps of an operation: lock, read, plan, check, write, report.
 
-use std::{iter, path::Path};
+use std::{
+    iter,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use super::{
     env::Env,
@@ -11,7 +15,7 @@ use super::{
 };
 use crate::{
     discover::{self, FileState},
-    errs::{Clause, Error, Result, Settle, Source, lossy_path},
+    errs::{Error, Result, Settle, Source},
     fsio,
     list::Snapshot,
     lock::{self, Mode, Want},
@@ -45,6 +49,18 @@ pub(super) enum Rules {
     WarnCycles,
 }
 
+/// The stamps of the todo file and the done file.
+type Stood = [Option<fsio::Stamp>; 2];
+
+/// How a pass of [`run_with`] goes.
+struct Pass {
+    /// How it holds the done file.
+    done: Mode,
+    /// How both files stood when the pass before it saw a stopped write,
+    /// which another command may have settled since.
+    saw: Option<Stood>,
+}
+
 /// Like [`run`], with a choice of rules. A plan that turns out to write
 /// the done file while it is locked only for reading (an id renewed that a
 /// done task waits for) runs again with it locked for writing, as `id`
@@ -61,10 +77,13 @@ where
 {
     // A dry run on the reading shown takes no lock.
     let unlocked = env.dry && env.aim.is_some();
-    let mut done_mode = if writes_done || unlocked {
-        Mode::Exclusive
-    } else {
-        Mode::Shared
+    let mut pass = Pass {
+        done: if writes_done || unlocked {
+            Mode::Exclusive
+        } else {
+            Mode::Shared
+        },
+        saw: None,
     };
     loop {
         let wants = [
@@ -74,7 +93,7 @@ where
             },
             Want {
                 file: env.found.done.clone(),
-                mode: done_mode,
+                mode: pass.done,
             },
         ];
         let mut held = if unlocked {
@@ -82,22 +101,22 @@ where
         } else {
             Some(lock::acquire(&wants, env.timeout, &env.cancel)?)
         };
-        let result = run_locked(env, action, done_mode, rules, &mut plan);
+        let result = run_locked(env, action, &mut pass, rules, &mut plan);
         let released = held.as_mut().map_or(Ok(()), lock::Held::release);
         match (result, released) {
             (Ok(Some(outcome)), Ok(())) => return Ok(outcome),
-            (Ok(None), Ok(())) => done_mode = Mode::Exclusive,
+            (Ok(None), Ok(())) => pass.done = Mode::Exclusive,
             (Err(e), _) | (_, Err(e)) => return Err(e),
         }
     }
 }
 
-/// Runs `plan` with the lock held, `done_mode` on the done file; `None`
-/// when it stages the done file and holds it only for reading.
+/// Runs `plan` with the lock held as `pass` says; `None` when it stages
+/// the done file and holds it only for reading.
 fn run_locked<F>(
     env: &Env<'_>,
     action: &str,
-    done_mode: Mode,
+    pass: &mut Pass,
     rules: Rules,
     plan: F,
 ) -> Result<Option<Outcome>>
@@ -105,7 +124,7 @@ where
     F: FnOnce(&mut Tx) -> Result<()>,
 {
     let held = env.aim.filter(|_| env.dry);
-    let Some(mut tx) = begin(env, done_mode, held)? else {
+    let Some(mut tx) = begin(env, pass, held)? else {
         return Ok(None);
     };
     tx.actor = env.actor.clone();
@@ -115,18 +134,19 @@ where
         // Only a reading made here is worth showing: it says what is there.
         // The names in the error are lines of it.
         if held.is_none() {
-            env.give_back(tx.snap);
+            env.give_back(Arc::unwrap_or_clone(tx.snap));
         }
         return Err(told(e, tx.finished.as_ref()));
     }
     let sealed = tx.seal();
-    if done_mode == Mode::Shared && sealed.stages_done() {
+    if pass.done == Mode::Shared && sealed.stages_done() {
         return Ok(None);
     }
     let written = if env.dry {
         Vec::new()
     } else {
-        sealed.write(env)?
+        let written = sealed.write(env);
+        written.map_err(|e| told(e, sealed.tx.finished.as_ref()))?
     };
     Ok(Some(sealed.report(env, action, &written)))
 }
@@ -164,10 +184,11 @@ where
 
 /// The transaction of the reading `held` for a dry run, else of the files
 /// read again; none when a write that stopped between its files is to be
-/// finished first, which needs both files held for writing.
+/// finished first, which needs both files held for writing: `pass` then
+/// tells the next one.
 fn begin(
     env: &Env<'_>,
-    done_mode: Mode,
+    pass: &mut Pass,
     held: Option<&Snapshot>,
 ) -> Result<Option<Tx>> {
     if let Some(snap) = held {
@@ -175,16 +196,38 @@ fn begin(
     }
     // A dry run writes nothing, so it neither cleans nor finishes.
     let pending = !env.dry && fsio::clean_orphans(&env.found.todo)?;
-    if pending && done_mode == Mode::Shared {
+    if pending && pass.done == Mode::Shared {
+        pass.saw = Some(stood(env));
         return Ok(None);
     }
-    open(env, done_mode, pending).map(Some)
+    // Asked before the finish, which changes them.
+    let elsewhere = pass.saw.is_some_and(|saw| saw != stood(env));
+    let mut tx = open(env, pass.done, pending)?;
+    tx.landing = landing(env, &tx, elsewhere);
+    Ok(Some(tx))
 }
 
-/// Finishes the write that stopped when one is `pending`, then reads both
-/// files again and builds the snapshot the plan sees.
+/// How both files stand now.
+fn stood(env: &Env<'_>) -> Stood {
+    [&env.found.todo, &env.found.done].map(|path| fsio::Stamp::at(path))
+}
+
+/// Finishes the write that stopped when one is `pending`, then opens the
+/// list.
 fn open(env: &Env<'_>, done_mode: Mode, pending: bool) -> Result<Tx> {
-    let settled = if pending { finish(env)? } else { None };
+    let finished = if pending {
+        finish(env, discover::report_file(env.found))?
+    } else {
+        None
+    };
+    let mut tx =
+        read(env, done_mode).map_err(|e| told(e, finished.as_ref()))?;
+    tx.finished = finished;
+    Ok(tx)
+}
+
+/// Reads both files again and builds the snapshot the plan sees.
+fn read(env: &Env<'_>, done_mode: Mode) -> Result<Tx> {
     let (todo, todo_read) = read_file(&env.found.todo)?;
     let todo_exists = todo_read.mode.is_some();
     if !todo_exists && !env.create {
@@ -204,60 +247,63 @@ fn open(env: &Env<'_>, done_mode: Mode, pending: bool) -> Result<Tx> {
     let snap = Snapshot::build(found, todo, done, &env.params());
     let mut tx = Tx::new(snap, !todo_exists);
     tx.reads = (todo_read, done_read);
-    if let Some(settled) = settled {
-        note_settled(env, &mut tx, settled);
-    }
-    tx.landing = landing(env, &tx);
     Ok(tx)
 }
 
 /// How the reading the action was aimed from stands in `tx`, the finish
 /// included; with none, a number in a file the finish renamed names no
-/// line.
-fn landing(env: &Env<'_>, tx: &Tx) -> Landing {
+/// line, nor one in either file when another command wrote one since the
+/// stopped write was seen (`elsewhere`).
+fn landing(env: &Env<'_>, tx: &Tx, elsewhere: bool) -> Landing {
     match env.aim {
         Some(from) => Landing::of(from, &tx.snap),
+        None if elsewhere => Landing::unread(&[Source::Todo, Source::Done]),
         None => {
             Landing::unread(tx.finished.as_ref().map_or(&[], |f| &f.sources))
         }
     }
 }
 
-/// `e`, which holds the note of the finish: it says it only when it
-/// refuses what the person read, which the finish may have changed.
+/// `e` with what was said of a write that stopped. One given up is said
+/// with every error, as a task may now stand in both files; one finished
+/// left them right, so [`Error::note`] says it only where it explains `e`.
 fn told(e: Error, finished: Option<&Finished>) -> Error {
     match finished {
-        Some(f) if f.settle == Settle::Finished => e.with_note(f.said.clone()),
-        _ => e,
+        Some(f) => e.with_note(f.said.clone()),
+        None => e,
     }
 }
 
-/// Keeps what a finish did, to say first, and the files it renamed.
-fn note_settled(env: &Env<'_>, tx: &mut Tx, settled: fsio::Settled) {
+/// What a finish did, to say first, and the files it renamed.
+fn finished(env: &Env<'_>, settled: fsio::Settled) -> Finished {
+    let said = settled.said().into();
     let fsio::Settled(settle, files) = settled;
     let renamed = |&s: &Source| {
         settle == Settle::Finished
             && files.iter().any(|f| f == env.found.path(s))
     };
     let sources = [Source::Todo, Source::Done];
-    let names = files.iter().map(|f| lossy_path(fsio::base_name(f)));
-    tx.finished = Some(Finished {
-        settle,
+    Finished {
         sources: sources.into_iter().filter(renamed).collect(),
-        said: Clause::Pending(names.collect(), settle).into(),
-    });
+        said,
+    }
 }
 
 /// Finishes the write that stopped, of the files this list writes: the
-/// todo file, the done file and the report file.
-fn finish(env: &Env<'_>) -> Result<Option<fsio::Settled>> {
-    let report = discover::report_file(env.found).ok();
+/// todo file, the done file and the `report` file.
+pub(super) fn finish(
+    env: &Env<'_>,
+    report: Result<PathBuf>,
+) -> Result<Option<Finished>> {
+    let report = fsio::known(report)?;
     let others: Vec<&Path> = iter::once(env.found.done.as_path())
         .chain(report.as_deref())
         .collect();
     let settled = fsio::finish_pending(&env.found.todo, &others, env.hooks)?;
+    let settled = settled.map(|settled| finished(env, settled));
     // The record kept every temp: those of no file it named go now.
-    fsio::clean_orphans(&env.found.todo)?;
+    fsio::clean_orphans(&env.found.todo)
+        .map_err(|e| told(e, settled.as_ref()))?;
     Ok(settled)
 }
 

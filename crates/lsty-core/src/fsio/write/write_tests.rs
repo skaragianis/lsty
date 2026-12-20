@@ -7,6 +7,7 @@ use std::{
         unix::fs::{OpenOptionsExt, symlink},
     },
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use super::{
@@ -58,7 +59,10 @@ impl Hooks for Spy {
     fn after_dir_sync(&self, _: &Path) -> io::Result<()> {
         self.at("after folder sync")
     }
-    fn sync_file(&self, _: &File) -> io::Result<()> {
+    /// Sets the time of the temp's last write apart from its status time,
+    /// as a rename does later, so a stamp shows which of them it holds.
+    fn sync_file(&self, temp: &File) -> io::Result<()> {
+        temp.set_modified(SystemTime::UNIX_EPOCH)?;
         if self.fail_sync_file {
             self.calls.borrow_mut().push("temp sync");
             return Err(io::Error::other("sync failed"));
@@ -189,7 +193,7 @@ fn last_over_the_limit(count: usize) {
         .collect();
     let err = write_all_within(&paths[0], &files, &OsHooks, 10).unwrap_err();
     assert_eq!(err.code(), Code::Io, "{count}");
-    let want = format!("write {0}: write {0}: file too large", big.display());
+    let want = format!("write {}: file too large", big.display());
     assert_eq!(err.message(), want, "{count}");
     assert_eq!(texts(&paths), vec!["old"; count]);
     assert_eq!(temps(&d), Vec::<String>::new(), "{count}");
@@ -550,23 +554,20 @@ fn a_write_over_a_folder_names_both_paths_of_the_rename() {
     let err = write(new_file(&path), b"x", &OsHooks).unwrap_err();
     let temp = temp_path(&path);
     let want = format!(
-        "rename {0}: rename {0} {1}: file exists",
-        temp.display(),
-        path.display()
+        "write {}: rename {}: file exists",
+        path.display(),
+        temp.display()
     );
     assert_eq!(err.message(), want);
     assert_eq!(temps(&d), Vec::<String>::new());
 }
 
 #[test]
-fn clean_orphans_in_a_missing_folder_names_both_layers() {
+fn clean_orphans_in_a_missing_folder_names_it_once() {
     let (_tmp, d) = dir();
     let gone = d.join("gone");
     let err = clean_orphans(&gone.join("todo.txt")).unwrap_err();
-    let want = format!(
-        "read {0}: open {0}: no such file or directory",
-        gone.display()
-    );
+    let want = format!("read {}: no such file or directory", gone.display());
     assert_eq!(err.message(), want);
 }
 

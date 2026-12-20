@@ -634,7 +634,12 @@ impl Model {
         }
         // Its names are lines of the list the core refused against, which
         // `show_read` names them by once it is shown; a failure names none.
-        let failure = |c: &Clause| matches!(c, Clause::Fail(_));
+        let failure = |c: &Clause| {
+            matches!(
+                c,
+                Clause::Fail(_) | Clause::Stopped(..) | Clause::Pending(..)
+            )
+        };
         let named = !e.said().clauses().iter().all(failure);
         let said = named.then(|| (e.said().clone(), self.message.count()));
         self.live.refused = (said, Hint::of(e));

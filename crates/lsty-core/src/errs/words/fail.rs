@@ -93,9 +93,6 @@ pub(in super::super) fn words(fail: &Fail) -> String {
             });
             format!("{}: {under}{why}", step(*op, path))
         }
-        Fail::Rename(from, to, why) => {
-            format!("rename {0}: rename {0} {1}: {why}", p(from), p(to))
-        }
         Fail::At(what, why) => format!("{what}: {why}"),
         Fail::Flag(name, why) => format!("--{name}: {why}"),
         Fail::In(path, why) => format!("{}: {why}", p(path)),

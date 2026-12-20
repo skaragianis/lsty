@@ -169,11 +169,14 @@ fn an_unsearchable_folder_names_the_failing_prefix() {
         let err = resolve(&path).unwrap_err();
         assert_eq!(err.code(), Code::Io, "{name}");
         assert!(!is_no_dir(&err), "{name}");
-        let want = format!(
-            "resolve {}: lstat {}: permission denied",
-            path.display(),
-            prefix.display()
-        );
+        // The step under it is said when it is on another path.
+        let under = if prefix == path {
+            String::new()
+        } else {
+            format!("lstat {}: ", prefix.display())
+        };
+        let want =
+            format!("resolve {}: {under}permission denied", path.display());
         assert_eq!(err.message(), want, "{name}");
     }
 }

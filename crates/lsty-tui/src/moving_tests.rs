@@ -2,10 +2,10 @@ use std::{fs, io, path::Path, time::SystemTime};
 
 use lsty_core::{
     config::{Config, Filter, Hidden},
-    errs::Source,
+    errs::{self, Source},
     fsio::Hooks,
     list::SortField,
-    ops::{Env, LIST_CHANGED, archive},
+    ops::{Env, IdSource, LIST_CHANGED, archive},
     theme::Slot,
 };
 use tempfile::TempDir;
@@ -1138,6 +1138,127 @@ const AFTER_A_STOP: [[&str; 6]; 15] = [
         "",
     ],
 ];
+
+/// A press that finishes a stopped archive and then cannot write says the
+/// finish before why. The stop is made that of another process, and a
+/// folder is at the name of the temp of the press.
+#[test]
+fn a_press_that_fails_after_a_finish_says_both() {
+    let config = || Config {
+        auto_archive: true,
+        ..alone()
+    };
+    let list = "x 2026-09-29 C\nD\n";
+    let (dir, mut model, _) = stopped_under(list, "", config);
+    let ours = format!(".lsty-{}.tmp", std::process::id());
+    let record = dir.path().join(".todo.txt.lsty-pending");
+    let temp = dir.path().join(format!(".todo.txt{ours}"));
+    let other =
+        fs::read_to_string(&record).map(|r| r.replace(&ours, ".lsty-1.tmp"));
+    other
+        .and_then(|text| fs::write(&record, text))
+        .and_then(|()| {
+            fs::rename(&temp, dir.path().join(".todo.txt.lsty-1.tmp"))
+        })
+        .and_then(|()| fs::create_dir(&temp))
+        .unwrap_or_else(|e| panic!("{e}"));
+    keys(&mut model, "jx");
+    let said = model.message.text().unwrap_or_default();
+    let want = "finished the write that stopped: todo.txt; write ";
+    assert!(said.starts_with(want), "{said}");
+    assert_eq!(todo_of(dir.path()), "D\n");
+}
+
+/// Draws no id.
+struct NoIds;
+
+impl IdSource for NoIds {
+    fn next(&self, _: usize) -> errs::Result<String> {
+        Err(io::Error::other("no ids").into())
+    }
+}
+
+/// A list and keys as in [`AFTER_A_STOP`]; what another writer makes of
+/// the todo file after the stop, which gives it up; whether no id can be
+/// drawn; what the last key says; and the row that says it, of 80 cells.
+type Told = (
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    bool,
+    &'static str,
+    &'static str,
+);
+
+const TOLD: [Told; 4] = [
+    (
+        "x 2026-09-29 C\nD\n",
+        ":reorder id:zz 1<CR>",
+        Some("x 2026-09-29 C\nD\nZ\n"),
+        false,
+        "no task id:zz; did not finish the write that stopped: todo.txt \
+         changed since",
+        "no task id:zz; did not finish the write that stopped: todo.txt \
+         changed since",
+    ),
+    (
+        "x 2026-09-29 C\nD\n",
+        "j|x",
+        Some("x 2026-09-29 C\nD2\n"),
+        false,
+        "the list changed — look again; did not finish the write that \
+         stopped: todo.txt changed since",
+        " N  the list changed — look again; did not finish the write that \
+         stopped: todo.…",
+    ),
+    (
+        "Alpha\nBravo\n|x 2026-09-29 C id:t001\nAlpha\nBravo\n",
+        "jccMine dep:Alp<Tab>|<CR>",
+        Some("x 2026-09-29 C id:t001\nAlpha\nBravo\nZ\n"),
+        false,
+        "did not finish the write that stopped: todo.txt changed \
+         since; 3 Mine dep:t002; 2 is id:t002",
+        " N  sort(manual)  did not finish the write that stopped: \
+         todo.txt changed since;",
+    ),
+    (
+        "Alpha\nBravo\n|x 2026-09-29 C id:t001\nAlpha\nBravo\n",
+        "jccMine dep:Alp<Tab>|<CR>",
+        None,
+        true,
+        "finished the write that stopped: todo.txt; no ids",
+        " I  finished the write that stopped: todo.txt; no ids  sort(manual)",
+    ),
+];
+
+/// A press that gives up a stopped archive says so whatever it is refused
+/// for, after why, which 80 columns then show; a field whose id was taken
+/// tries again and says it once, and the next press says nothing of it. A
+/// finish that such a field made is said too when it can draw no new id.
+#[test]
+fn a_refused_press_says_what_became_of_the_stop() {
+    for (list, key, after, no_ids, said, row) in TOLD {
+        let (before, key) = key.split_once('|').unwrap_or(("", key));
+        let (dir, mut model, _) = stopped_under(list, before, alone);
+        if let Some(after) = after {
+            fs::write(dir.path().join("todo.txt"), after)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        if no_ids {
+            model.deps.ids = Box::new(NoIds);
+        }
+        keys(&mut model, key);
+        let mut rows = screen(&model, 80, 24).into_iter();
+        let drawn = rows.find(|r| r.contains("the write that"));
+        let got = (model.message.text(), drawn.as_deref());
+        assert_eq!(got, (Some(said), Some(row)), "{key}");
+        if no_ids {
+            continue; // the field is still open
+        }
+        keys(&mut model, "<Esc>:reorder id:zz 1<CR>");
+        assert_eq!(model.message.text(), Some("no task id:zz"), "{key}");
+    }
+}
 
 // A press after an archive that stopped between the files finishes it
 // first and says so once, first: on the task it moved, the list changed,

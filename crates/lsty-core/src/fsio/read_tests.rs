@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, os::unix::fs::MetadataExt, time::SystemTime};
 
 use super::{
     Fetched, read,
@@ -15,7 +15,12 @@ fn read_keeps_every_byte() {
     let (_tmp, d) = dir();
     let path = d.join("todo.txt");
     fs::write(&path, RAW).unwrap();
-    assert_eq!(read(&path).unwrap().data, RAW);
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    let got = read(&path).unwrap();
+    assert_eq!(got.data, RAW);
+    let (stamp, is) = (got.stamp.unwrap(), fs::metadata(&path).unwrap());
+    assert_eq!((stamp.secs, stamp.nanos), (is.ctime(), is.ctime_nsec()));
 }
 
 #[test]
@@ -29,7 +34,7 @@ fn read_of_a_folder() {
     let (_tmp, d) = dir();
     let err = read(&d).unwrap_err();
     assert_eq!(err.code(), Code::Io);
-    let want = format!("read {0}: read {0}: is a directory", d.display());
+    let want = format!("read {}: is a directory", d.display());
     assert_eq!(err.message(), want);
 }
 
@@ -41,7 +46,7 @@ fn read_of_a_file_over_4_gib_is_refused() {
     file.set_len(u64::from(u32::MAX) + 1).unwrap();
     let err = read(&path).unwrap_err();
     assert_eq!(err.code(), Code::Io);
-    let want = format!("read {0}: read {0}: file too large", path.display());
+    let want = format!("read {}: file too large", path.display());
     assert_eq!(err.message(), want);
 }
 
@@ -56,8 +61,7 @@ fn a_file_over_the_limit_is_refused_by_its_size_or_by_its_bytes() {
     // The second has no size to refuse it by.
     for file in [path.as_path(), std::path::Path::new("/dev/zero")] {
         let err = read_within(file, 10).unwrap_err();
-        let want =
-            format!("read {0}: read {0}: file too large", file.display());
+        let want = format!("read {}: file too large", file.display());
         assert_eq!(err.message(), want);
     }
 }
@@ -72,8 +76,7 @@ fn read_of_an_unreadable_file() {
     }
     let err = read(&path).unwrap_err();
     assert_eq!(err.code(), Code::Io);
-    let want =
-        format!("read {0}: open {0}: permission denied", path.display());
+    let want = format!("read {}: permission denied", path.display());
     assert_eq!(err.message(), want);
 }
 
@@ -83,7 +86,7 @@ fn read_through_a_regular_file_is_an_error() {
     put(&d.join("f"), "", 0o644);
     let path = d.join("f").join("todo.txt");
     let err = read(&path).unwrap_err();
-    let want = format!("read {0}: open {0}: not a directory", path.display());
+    let want = format!("read {}: not a directory", path.display());
     assert_eq!(err.message(), want);
 }
 

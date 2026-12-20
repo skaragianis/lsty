@@ -146,7 +146,7 @@ pub(crate) struct Live {
     /// read them by, shown once the input is over.
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
     /// What a write of the input said first, of a write that stopped
-    /// before it, put first on the status line once the input is over.
+    /// before it, put on the status line once the input is over.
     pub(crate) lead: Cell<Option<errs::Msg>>,
     /// The message of the last refusal, with the count of the status
     /// message that said it, to name by places once they are shown while
@@ -332,7 +332,7 @@ impl Model {
         self.name_refusal();
     }
 
-    /// Puts what a write said first, of a write that stopped, in front of
+    /// Puts what a write said first, of a write that stopped, beside
     /// the message the input left, said or not.
     pub(crate) fn show_lead(&mut self) {
         if let Some(lead) = self.live.lead.take() {
