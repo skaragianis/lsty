@@ -319,12 +319,13 @@ impl Tx {
     /// The task as a message names it: by its row when the write read it,
     /// else by its number and `id:`.
     pub(super) fn name_written(&self, after: &Snapshot, task: &Task) -> Name {
-        let (source, typed) = (task.source(), task.nr().to_string());
+        let source = task.source();
         let row = self.file(source).order().get(task.nr().index());
         if let Some(&index) = row {
             return self.row_name(LineRef { source, index });
         }
-        Name::new(typed, source, None).by_found(after.found_id(task))
+        Name::new(task.nr().to_string(), source, None)
+            .by_found(after.found_id(task))
     }
 }
 

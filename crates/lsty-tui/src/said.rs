@@ -1,6 +1,8 @@
 //! The message in the status line: what it says, its tone, and the count
 //! that lets a timer clear only the message it was set for.
 
+use std::io::Write as _;
+
 use lsty_core::errs::{Lsty, Msg, Name, render_all};
 
 use crate::messages::Tone;
@@ -130,8 +132,10 @@ impl Said {
 
 /// How the status line names a task: as the list shows it, once the
 /// message is placed, else as the command line does.
-pub(crate) fn shown(name: &Name) -> String {
-    name.shown
-        .as_ref()
-        .map_or_else(|| name.cli(), ToString::to_string)
+pub(crate) fn shown(name: &Name, out: &mut Vec<u8>) {
+    match &name.shown {
+        // a write to memory does not fail
+        Some(shown) => drop(write!(out, "{shown}")),
+        None => name.cli(out),
+    }
 }

@@ -1532,10 +1532,7 @@ mod tests {
             // each name it says is one a write that moves names reaches
             let said = std::cell::Cell::new(0);
             let lsty = &crate::errs::Lsty::TUI;
-            let count = |_: &Name| {
-                said.set(said.get() + 1);
-                String::new()
-            };
+            let count = |_: &Name, _: &mut Vec<u8>| said.set(said.get() + 1);
             render_all(&[msg.clone()], count, lsty, false);
             assert!(msg.names_mut().len() >= said.get(), "{want}");
         }
@@ -1545,7 +1542,7 @@ mod tests {
         let alone = alone(Verb::Del, "2");
         let said = of("1", Of::Fixed(Fixed::Deleted));
         let msgs = [said, Hint::Run(called).into(), Hint::Run(alone).into()];
-        let row = |_: &Name| "9".to_owned();
+        let row = |_: &Name, out: &mut Vec<u8>| out.push(b'9');
         let shown = |sel| {
             String::from_utf8(render_all(
                 &msgs,

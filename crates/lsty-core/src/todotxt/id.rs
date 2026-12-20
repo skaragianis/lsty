@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, str};
 
 /// The characters of a generated id: lowercase Crockford base32, which has
 /// no `i`, `l`, `o` or `u`.
@@ -12,7 +12,7 @@ const MAX_CHOSEN_LEN: usize = 64;
 /// An id written by another tool may break the rule; it stays a plain
 /// byte string in the tags of its line and cannot become an `Id`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Id(String);
+pub struct Id(Box<str>);
 
 impl Id {
     /// Whether lsty may write `s` as an id. Does not allocate.
@@ -31,7 +31,7 @@ impl Id {
     pub fn new(s: impl AsRef<[u8]>) -> Option<Self> {
         let bytes = s.as_ref();
         if Self::is_valid(bytes) {
-            String::from_utf8(bytes.to_vec()).ok().map(Self)
+            str::from_utf8(bytes).ok().map(|s| Self(s.into()))
         } else {
             None
         }
@@ -88,7 +88,7 @@ impl FoundId {
 
     /// The id as owned text.
     pub fn text(self) -> String {
-        self.0.0
+        self.0.0.into()
     }
 }
 

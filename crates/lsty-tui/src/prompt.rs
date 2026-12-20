@@ -589,9 +589,9 @@ impl Model {
                 // No model shows the list yet, so a hint that named a task
                 // would name it by the wrong number: it names none.
                 let words = messages::hinted(error).render(
-                    |name| {
+                    |name, out| {
                         debug_assert!(false, "a query hint names a task");
-                        name.cli()
+                        name.cli(out);
                     },
                     &Lsty::TUI,
                     false,

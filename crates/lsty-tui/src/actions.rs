@@ -801,7 +801,7 @@ fn unshown(snap: &Snapshot, name: &errs::Name, by_id: bool) -> Shown {
     let added = name.added().map(Line::parse);
     snap.unplaced(name.source, nr, name.id.as_ref().filter(|_| by_id))
         .or_else(|| Some(Shown::Words(messages::words_of(&added?))))
-        .unwrap_or_else(|| Shown::Typed(name.cli()))
+        .unwrap_or_else(|| Shown::Typed(name.typed.clone()))
 }
 
 /// The priority after `cur` in the cycle none, `last`, … A, none when

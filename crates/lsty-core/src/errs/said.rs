@@ -99,9 +99,9 @@ pub(crate) enum StagedRow {
 }
 
 impl Name {
-    /// How the command line names the task.
-    pub fn cli(&self) -> String {
-        self.typed.clone()
+    /// Writes how the command line names the task.
+    pub fn cli(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.typed.as_bytes());
     }
 
     /// The staged row it is, while the operation runs.
@@ -165,25 +165,31 @@ impl Name {
         }
     }
 
-    /// What a message says for this name, `name` writing a task: a target
-    /// of a call is left out where a task is `selected`, a task a command
-    /// is for alone leaves the whole message out (`None`), and the task of
-    /// another command than the refused one is named.
-    fn said(
+    /// Puts after `out` what a message says for this name, `name` writing
+    /// a task: a target of a call is left out where a task is `selected`,
+    /// a task a command is for alone leaves the whole message out
+    /// (`None`), and the task of another command than the refused one is
+    /// named.
+    fn say(
         &self,
-        name: &impl Fn(&Self) -> String,
+        out: &mut Vec<u8>,
+        name: &impl Fn(&Self, &mut Vec<u8>),
         selected: bool,
-    ) -> Option<String> {
+    ) -> Option<()> {
         if self.role == Role::Plain {
-            return Some(name(self));
+            name(self, out);
+            return Some(());
         }
-        let out = self.left_out(selected);
-        let text = if out { String::new() } else { name(self) };
-        match (self.role, text.is_empty()) {
-            (Role::Alone, true) => None,
-            (_, true) => Some(text),
-            _ => Some(format!(" {text}")),
+        let start = out.len();
+        if !self.left_out(selected) {
+            out.push(b' ');
+            name(self, out);
         }
+        if out.len() > start + 1 {
+            return Some(());
+        }
+        out.truncate(start);
+        (self.role != Role::Alone).then_some(())
     }
 
     /// Whether a message leaves the name out where tasks are `selected`:
@@ -305,18 +311,19 @@ impl Lsty {
 }
 
 impl Part<'_> {
-    /// The bytes of the part, as [`Msg::parts`] gives them.
+    /// Puts the bytes of the part after `out`, as [`Msg::parts`] gives them.
     fn say(
-        &self,
-        name: &impl Fn(&Name) -> String,
-        lsty: &impl Deref<Target: Borrow<Lsty>>,
-        selected: bool,
-    ) -> Option<Cow<'_, [u8]>> {
-        Some(match self {
-            Self::Text(text) => Cow::Borrowed(&**text),
-            Self::Name(n) => n.said(name, selected)?.into_bytes().into(),
-            Self::Lsty => (**lsty).borrow().bytes().into(),
-        })
+        self,
+        out: &mut Vec<u8>,
+        name: &impl Fn(&Name, &mut Vec<u8>),
+        (lsty, selected): (&impl Deref<Target: Borrow<Lsty>>, bool),
+    ) -> Option<()> {
+        match self {
+            Self::Text(text) => append(out, text),
+            Self::Name(n) => n.say(out, name, selected)?,
+            Self::Lsty => append(out, (**lsty).borrow().bytes().into()),
+        }
+        Some(())
     }
 }
 
@@ -433,7 +440,7 @@ impl Msg {
     /// are left out, and a message for one task alone says nothing.
     pub fn render(
         &self,
-        name: impl Fn(&Name) -> String,
+        name: impl Fn(&Name, &mut Vec<u8>),
         lsty: impl Deref<Target: Borrow<Lsty>>,
         selected: bool,
     ) -> Vec<u8> {
@@ -455,7 +462,7 @@ impl Msg {
     /// are `selected`.
     fn parts(
         &self,
-        name: &impl Fn(&Name) -> String,
+        name: &impl Fn(&Name, &mut Vec<u8>),
         lsty: &impl Deref<Target: Borrow<Lsty>>,
         selected: bool,
     ) -> Option<Vec<u8>> {
@@ -465,19 +472,22 @@ impl Msg {
             let set = prev.map_or("", |p| words::between(p, clause));
             out.extend_from_slice(set.as_bytes());
             for part in words::parts(clause) {
-                out.extend_from_slice(&part.say(name, lsty, selected)?);
+                part.say(&mut out, name, (lsty, selected))?;
             }
         }
         Some(out)
     }
 }
 
-/// Puts `bytes` after `out`, taking them as they are when `out` is empty.
-fn append(out: &mut Vec<u8>, bytes: Vec<u8>) {
-    if out.is_empty() {
+/// Puts `bytes` after `out`, taking owned ones as they are when `out` is
+/// empty.
+fn append(out: &mut Vec<u8>, bytes: Cow<'_, [u8]>) {
+    if out.is_empty()
+        && let Cow::Owned(bytes) = bytes
+    {
         *out = bytes;
     } else {
-        out.extend(bytes);
+        out.extend_from_slice(&bytes);
     }
 }
 
@@ -485,7 +495,7 @@ fn append(out: &mut Vec<u8>, bytes: Vec<u8>) {
 /// nothing left out, set apart as the clauses of one message are.
 pub fn render_all(
     msgs: &[Msg],
-    name: impl Fn(&Name) -> String,
+    name: impl Fn(&Name, &mut Vec<u8>),
     lsty: impl Deref<Target: Borrow<Lsty>>,
     selected: bool,
 ) -> Vec<u8> {
@@ -504,7 +514,7 @@ pub fn render_all(
         if let Some(p) = prev {
             out.extend_from_slice(words::between(p, first).as_bytes());
         }
-        append(&mut out, said);
+        append(&mut out, said.into());
         prev = Some(last);
     }
     out
