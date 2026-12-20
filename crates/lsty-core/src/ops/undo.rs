@@ -189,6 +189,10 @@ pub struct Change {
     /// `Changed` line whose text stays, which must still stand for an
     /// undo or redo.
     pub over: bool,
+    /// For a line a move brought from the other file that names a `dep:`,
+    /// the line it was there before the write: an undo or redo gives the
+    /// line it puts back there the task this one is then.
+    pub from: Option<Nr>,
 }
 
 fn shared_lines(file: &File) -> Vec<Arc<[u8]>> {
@@ -228,6 +232,12 @@ impl StagedFile {
                 own: own.binary_search(&i).is_ok(),
                 // only a line written over is changed with its bytes
                 over: kind == ChangeKind::Changed && row.as_read(),
+                // only a line that waits can bring a loop back
+                from: row
+                    .origin
+                    .and_then(|o| before.task(o))
+                    .filter(|t| t.source() != self.source && t.names_deps())
+                    .map(Task::nr),
             };
             let read = row.task.and_then(|t| before.task(t));
             let back = read.and_then(|read| {

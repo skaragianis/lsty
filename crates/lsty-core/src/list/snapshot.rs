@@ -273,6 +273,11 @@ impl Task {
         self.dangling.start < self.dangling.end
     }
 
+    /// Whether a `dep:` names an id, found or not.
+    pub(crate) const fn names_deps(&self) -> bool {
+        self.links.waits > 0 || self.has_dangling()
+    }
+
     /// Whether another line of either file has the task's id.
     pub(crate) fn shares_id(&self) -> bool {
         self.twins != Twins::None
