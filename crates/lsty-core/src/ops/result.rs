@@ -204,6 +204,14 @@ impl Outcome {
         self.undo.take()
     }
 
+    /// The outcome of a write that stopped between its files.
+    pub(super) fn stopped(mut self) -> Self {
+        if let Some(rec) = &mut self.undo {
+            rec.stopped = true;
+        }
+        self
+    }
+
     /// The lists as the operation left them, moved out of the outcome.
     pub fn into_after(self) -> Snapshot {
         // The same list when nothing was staged: it is moved then too.
@@ -447,6 +455,7 @@ impl Tx {
         UndoRecord {
             action: action.to_owned(),
             files,
+            stopped: false,
         }
     }
 }

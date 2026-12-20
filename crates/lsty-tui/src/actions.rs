@@ -210,6 +210,7 @@ impl Model {
             }
             Ok(outcome)
         });
+        self.shape_stopped(selected.then_some(tasks.len()));
         // A completion goes on below its press, not to a task it passed over.
         let cursor = self.cursor;
         if !left.why.is_empty()
@@ -307,6 +308,11 @@ impl Model {
         env.aim = Some(&self.snap);
         let read = Cell::new(None);
         env.read_back = Some(&read);
+        env.stopped = Some(&self.live.stopped);
+        #[cfg(test)]
+        if let Some(hooks) = self.live.hooks {
+            env.hooks = hooks;
+        }
         let mut ran = run(&env);
         if let Some(snap) = read.take() {
             self.live.read.set(Some((snap, clock.clone())));
@@ -386,34 +392,59 @@ impl Model {
             return said;
         }
         let touched = touched(&outcome);
-        let pairs = pairs_of(&touched, [outcome.read(), outcome.after()]);
-        let record = outcome.take_undo();
-        let kept = record.as_ref().map(|_| said_again(&outcome));
+        let step = self.hist.new_step();
+        let made = step_of(&mut outcome, step, &touched);
+        let record = made.as_ref().map(|made| &made.rec);
         let msgs = outcome.take_said();
         let snap = outcome.into_after();
-        let step = self.hist.new_step();
-        let wrote = record.as_ref().map(|record| Wrote {
+        let wrote = record.map(|record| Wrote {
             record,
             touched: &touched,
             step: Stepped::New(step),
         });
         let from = self.cursor_place();
         let landed = self.install(snap, clock, wrote.as_ref());
-        if let Some(record) = &record {
+        if let Some(record) = record {
             self.keep_links(record, Stepped::New(step));
         }
-        then(self, record.as_ref().map(|record| (record, step)));
+        then(self, record.map(|record| (record, step)));
         let said = self.put_said(msgs, &was, keep);
         if !landed {
             self.stick_cursor(&touched, from);
         }
         self.keep_sticky(&touched);
-        // Any write empties redo, one with nothing to undo too.
-        self.hist.redo.clear();
-        if let Some((record, kept)) = record.zip(kept) {
-            self.hist.undo.push(Step::new(step, record, kept, pairs));
-        }
+        self.hist.record(made);
         said
+    }
+
+    /// Has the step of a write that stopped say what it would have said:
+    /// nothing of the tasks passed over, and a count of those `selected`.
+    pub(crate) fn shape_stopped(&mut self, selected: Option<usize>) {
+        if let Some(outcome) = self.live.stopped.get_mut() {
+            Left::of(outcome);
+            summarize(outcome, selected.unwrap_or_default());
+        }
+    }
+
+    /// Takes what a write of the input that stopped will have done. The
+    /// draft kept goes, as with any write. Its reading may be the only one
+    /// that shows a write it finished as that one left the files.
+    pub(crate) fn take_stopped(&mut self) -> Option<Outcome> {
+        let outcome = self.live.stopped.take()?;
+        self.hist.seen(outcome.read());
+        self.kept = None;
+        Some(outcome)
+    }
+
+    /// Keeps the step of a write that stopped, which the next write
+    /// finishes: the list shown stays the files as they are read.
+    pub(crate) fn keep_stopped(&mut self) {
+        let Some(mut outcome) = self.take_stopped() else {
+            return;
+        };
+        let id = self.hist.new_step();
+        let touched = touched(&outcome);
+        self.hist.record(step_of(&mut outcome, id, &touched));
     }
 
     /// Puts up `msgs` as `placed` says them, a warning about the text a
@@ -763,6 +794,18 @@ struct Moved<'a> {
     /// The task as the message names it before the write.
     from: (Source, errs::Place),
     to: &'a errs::Name,
+}
+
+/// The step `id` of the write `outcome`, about the lines `touched`; none
+/// when it has nothing to undo.
+fn step_of(
+    outcome: &mut Outcome,
+    id: StepId,
+    touched: &[Touched],
+) -> Option<Step> {
+    let record = outcome.take_undo()?;
+    let pairs = pairs_of(touched, [outcome.read(), outcome.after()]);
+    Some(Step::new(id, record, said_again(outcome), pairs))
 }
 
 /// What a step says again of what `outcome` said, by the role of each

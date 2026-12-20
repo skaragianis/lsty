@@ -5,6 +5,7 @@ use std::{cell::Cell, sync::Arc, time::Duration};
 use super::{
     ids::{IdSource, OsIds},
     refs::Target,
+    result::Outcome,
 };
 use crate::{
     config::Config,
@@ -144,6 +145,9 @@ pub struct Env<'a> {
     /// Where a refusal leaves the lists it read under the lock, so that
     /// the caller can show them and name its tasks by them.
     pub read_back: Option<&'a Cell<Option<Snapshot>>>,
+    /// Where a write that stopped between its files, and that the next
+    /// write finishes, leaves what it will then have done.
+    pub stopped: Option<&'a Cell<Option<Outcome>>>,
 }
 
 impl<'a> Env<'a> {
@@ -192,6 +196,7 @@ impl<'a> Env<'a> {
             dry: false,
             unmarked: Unmarked::Complete,
             read_back: None,
+            stopped: None,
         }
     }
 }

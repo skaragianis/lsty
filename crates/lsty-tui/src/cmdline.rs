@@ -407,6 +407,7 @@ impl Model {
         });
         match result {
             Err(e) => {
+                self.shape_stopped(range.map(|r| r.chosen.len()));
                 self.fail_line(&e);
                 false
             }

@@ -143,13 +143,7 @@ where
     if pass.done == Mode::Shared && sealed.stages_done() {
         return Ok(None);
     }
-    let written = if env.dry {
-        Vec::new()
-    } else {
-        let written = sealed.write(env);
-        written.map_err(|e| told(e, sealed.tx.finished.as_ref()))?
-    };
-    Ok(Some(sealed.report(env, action, &written)))
+    sealed.write(env, action).map(Some)
 }
 
 /// Checks that the lines the action was aimed at are there, lets `plan`
@@ -351,9 +345,9 @@ impl Sealed {
         self.done.changed || self.tx.dest == Some(Source::Done)
     }
 
-    /// Writes each file that changed, the destination first. Returns
-    /// the files written, in order.
-    fn write(&self, env: &Env<'_>) -> Result<Vec<Source>> {
+    /// The files that changed, in the order they are written: the
+    /// destination first.
+    fn order(&self) -> Vec<Source> {
         let mut order: Vec<Source> = [Source::Todo, Source::Done]
             .into_iter()
             .filter(|&s| self.file(s).writes)
@@ -361,6 +355,31 @@ impl Sealed {
         if order.len() == 2 && Some(Source::Done) == self.tx.dest {
             order.reverse();
         }
+        order
+    }
+
+    /// Writes the files, none of them on a dry run, and tells what that
+    /// did. What a write that stopped will have done, when the next write
+    /// finishes it, goes to [`Env::stopped`].
+    fn write(self, env: &Env<'_>, action: &str) -> Result<Outcome> {
+        if env.dry {
+            return Ok(self.report(env, action, &[]));
+        }
+        let order = self.order();
+        let Err(e) = self.write_files(env, &order) else {
+            return Ok(self.report(env, action, &order));
+        };
+        let e = told(e, self.tx.finished.as_ref());
+        if let Some(slot) = env.stopped
+            && e.finishes()
+        {
+            slot.set(Some(self.report(env, action, &order).stopped()));
+        }
+        Err(e)
+    }
+
+    /// Writes the files of `order`, then the report file.
+    fn write_files(&self, env: &Env<'_>, order: &[Source]) -> Result<()> {
         let (todo, done) = self.tx.reads;
         let log = self.tx.log.iter();
         let files: Vec<_> = order
@@ -389,7 +408,6 @@ impl Sealed {
                 }
             }))
             .collect();
-        fsio::write_all(&env.found.todo, &files, env.hooks)?;
-        Ok(order)
+        fsio::write_all(&env.found.todo, &files, env.hooks)
     }
 }
