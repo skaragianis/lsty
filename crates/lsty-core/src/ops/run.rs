@@ -132,6 +132,10 @@ where
     tx.records = env.record_undo && !env.dry;
     if let Err(mut e) = planned(env, &mut tx, rules, plan) {
         e.names_mut().for_each(|name| tx.as_read(name));
+        #[cfg(feature = "fuzzing")]
+        if let Some(slot) = env.would_back {
+            slot.set(Some([tx.todo.build(), tx.done.build()]));
+        }
         // Only a reading made here is worth showing: it says what is there.
         // The names in the error are lines of it.
         if held.is_none() {

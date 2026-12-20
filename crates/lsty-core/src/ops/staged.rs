@@ -754,7 +754,7 @@ impl StagedFile {
         as_read || self.reopen.is_some_and(|r| self.order.last() == Some(&r))
     }
 
-    fn build(&self) -> Vec<u8> {
+    pub(super) fn build(&self) -> Vec<u8> {
         let mut out = if self.bom { BOM.to_vec() } else { Vec::new() };
         let keeps_open_end = self.keeps_open_end();
         for (at, &i) in self.order.iter().enumerate() {
