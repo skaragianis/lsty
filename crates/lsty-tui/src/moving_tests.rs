@@ -1310,3 +1310,392 @@ fn a_press_after_a_stopped_archive_finishes_it_first() {
         assert_eq!(model.message.text(), Some(redid), "{key}");
     }
 }
+
+/// A file that no press can put in place, by its name.
+struct Held(&'static str);
+
+impl Hooks for Held {
+    fn before_rename(&self, target: &Path) -> io::Result<()> {
+        if target.ends_with(self.0) {
+            return Err(io::Error::other("held"));
+        }
+        Ok(())
+    }
+}
+
+const TODO_HELD: &str = "done.txt was written, todo.txt was not; held — the \
+                         next write finishes it";
+const DONE_HELD: &str = "todo.txt was written, done.txt was not; held — the \
+                         next write finishes it";
+const NO_RECORD: &str = "done.txt was written, todo.txt was not; held";
+const FINISHED: &str = "finished the write that stopped: todo.txt; undid: 1 \
+                        done: A";
+const REDONE: &str = "redid: 1 done: A; archived to done.txt; hides at the \
+                      next key or in 2 seconds";
+const DONE: &str = "1 done: A; archived to done.txt; hides at the next key \
+                    or in 2 seconds";
+const CANNOT: &str = "can't undo: the list changed — look again";
+
+/// What happens in a row of [`a_stopped_press_is_a_step`].
+enum Do {
+    /// This file cannot be replaced from here on.
+    Hold(Option<&'static Held>),
+    /// The todo file is written from outside.
+    Write(&'static str),
+    /// Nothing can be kept to finish a write by.
+    NoRecord,
+    /// Keys, what is said then, and how many steps undo and redo hold.
+    Keys(&'static str, &'static str, (usize, usize)),
+}
+
+use Do::{Hold, Keys, NoRecord, Write};
+
+/// The todo file, what happens, and the todo and the done file then.
+type Stops = (&'static str, &'static [Do], [&'static str; 2]);
+
+const STOPS: &[Stops] = &[
+    // The next write finishes it, so `u` undoes it, and `<C-r>` redoes it.
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys("u", FINISHED, (0, 1)),
+            Keys("<C-r>", REDONE, (1, 0)),
+            Keys("u", "undid: 1 done: A", (0, 1)),
+        ],
+        ["A\nB\n", ""],
+    ),
+    // `u` while it cannot be finished yet keeps the step.
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", TODO_HELD, (1, 0)),
+            Keys(
+                "u",
+                "did not finish the write that stopped: todo.txt; held",
+                (1, 0),
+            ),
+            Hold(None),
+            Keys("u", FINISHED, (0, 1)),
+        ],
+        ["A\nB\n", ""],
+    ),
+    // The same key again is of a task that moved; the step stays.
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "x",
+                "finished the write that stopped: todo.txt; the list \
+                 changed — look again",
+                (1, 0),
+            ),
+            Keys("u", "undid: 1 done: A", (0, 1)),
+        ],
+        ["A\nB\n", ""],
+    ),
+    // A press on another task is a step over it; an edit from outside
+    // elsewhere then keeps neither from its undo.
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "jt",
+                "finished the write that stopped: todo.txt; 1 started",
+                (2, 0),
+            ),
+            Write("\nB started:2026-09-29T0900Z\nZ\n"),
+            Keys("u", "undid: 1 started", (1, 1)),
+            Keys("u", "undid: 1 done: A", (0, 2)),
+        ],
+        ["A\nB\nZ\n", ""],
+    ),
+    // Given up, as the list was changed from outside: nothing is undone.
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", TODO_HELD, (1, 0)),
+            Hold(None),
+            Write("A more\nB\n"),
+            Keys("u", CANNOT, (0, 0)),
+        ],
+        ["A more\nB\n", "x 2026-09-29 A\n"],
+    ),
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", TODO_HELD, (1, 0)),
+            Hold(None),
+            Write("A more\nB\n"),
+            Keys(
+                "jt",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; 2 started",
+                (2, 0),
+            ),
+            Keys("u", "undid: 2 started", (1, 1)),
+            Keys("u", CANNOT, (0, 1)),
+        ],
+        ["A more\nB\n", "x 2026-09-29 A\n"],
+    ),
+    // Each of two presses that stop, one finishing the other, is undone
+    // after an edit from outside elsewhere.
+    (
+        "A\nB\nC\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("jx", TODO_HELD, (2, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys(":reopen done:1<CR>", DONE_HELD, (3, 0)),
+            Hold(None),
+            Keys(
+                "<Esc><Esc>ggt",
+                "finished the write that stopped: done.txt; 1 started",
+                (4, 0),
+            ),
+            Write("\nB started:2026-09-29T0900Z\n\nA\nZ\n"),
+            Keys("u", "undid: 1 started", (3, 1)),
+            Keys(
+                "u",
+                "undid: 2 reopened as 2; hides at the next key or in 2 \
+                 seconds",
+                (2, 2),
+            ),
+            Keys("u", "undid: 2 done: C", (1, 3)),
+        ],
+        ["\nB\nC\nZ\n", "x 2026-09-29 A\n"],
+    ),
+    // A field whose write stopped stays open, and adds its task once.
+    (
+        "A\nCat id:old/key\nx 2026-09-01 Q dep:old/key\n",
+        &[
+            Keys(
+                ":archive<CR>",
+                "archived 1 task to done.txt; hides at the next key or in \
+                 2 seconds",
+                (1, 0),
+            ),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("<Esc><Esc>ggoX dep:Cat<Tab><CR>", TODO_HELD, (2, 0)),
+            Hold(None),
+            Keys(
+                "<CR>",
+                "finished the write that stopped: todo.txt; the list \
+                 changed — <Esc> drops it, or delete the dep:",
+                (2, 0),
+            ),
+            Keys(
+                "<Esc><Esc>u",
+                "undid: 2 is now id:t001 (was id:old/key); 3 now links to \
+                 id:t001; 2 added as id:t003: X; hides at the next key or \
+                 in 2 seconds",
+                (1, 1),
+            ),
+        ],
+        ["A\nCat id:old/key\n", "x 2026-09-01 Q dep:old/key\n"],
+    ),
+    // The files a redo that stopped leaves are the list shown all along.
+    (
+        "A\nB\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_HELD, (0, 1)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("<C-r>", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "jt",
+                "finished the write that stopped: todo.txt; 1 started",
+                (2, 0),
+            ),
+            Write("\nB started:2026-09-29T0900Z\nZ\n"),
+            Keys("u", "undid: 1 started", (1, 1)),
+            Keys("u", "undid: 1 done: A", (0, 2)),
+        ],
+        ["A\nB\nZ\n", ""],
+    ),
+    // What no later write finishes is no step.
+    (
+        "A\nB\n",
+        &[
+            NoRecord,
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", NO_RECORD, (0, 0)),
+            Hold(None),
+            Keys("u", "nothing to undo", (0, 0)),
+        ],
+        ["A\nB\n", "x 2026-09-29 A\n"],
+    ),
+    // Stopped before its first file it wrote nothing, and redo stays; past
+    // it, it empties redo, as any write.
+    (
+        "A\nB\n",
+        &[
+            Keys("t", "1 started", (1, 0)),
+            Keys("u", "undid: 1 started", (0, 1)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("x", "held", (0, 1)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys("<C-r>", "nothing to redo", (1, 0)),
+        ],
+        ["A\nB\n", "x 2026-09-29 A\n"],
+    ),
+    // An undo or a redo that stops is undone and redone as one that ran.
+    (
+        "A\nB\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_HELD, (0, 1)),
+            Hold(None),
+            Keys(
+                "<C-r>",
+                "finished the write that stopped: done.txt; redid: line 1 \
+                 done: A; archived to done.txt as 1; hides at the next key \
+                 or in 2 seconds",
+                (1, 0),
+            ),
+            Keys("u", "undid: 1 done: A", (0, 1)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("<C-r>", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys("u", FINISHED, (0, 1)),
+        ],
+        ["A\nB\n", ""],
+    ),
+    // An undo that another command finished is redone after an edit from
+    // outside elsewhere, as one that ran.
+    (
+        "A\nB\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_HELD, (0, 1)),
+            Hold(None),
+            Keys(
+                ":do done:1<CR>",
+                "finished the write that stopped: done.txt; the list \
+                 changed — look again",
+                (0, 1),
+            ),
+            Write("A\nB\nZ\n"),
+            Keys("<Esc><Esc><C-r>", REDONE, (1, 0)),
+        ],
+        ["\nB\nZ\n", "x 2026-09-29 A\n"],
+    ),
+    // The undo that finishes one stop stops too.
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", TODO_HELD, (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_HELD, (0, 1)),
+            Hold(None),
+            Keys(
+                "<C-r>",
+                "finished the write that stopped: done.txt; redid: 1 done: \
+                 A; archived to done.txt; hides at the next key or in 2 \
+                 seconds",
+                (1, 0),
+            ),
+        ],
+        ["\nB\n", "x 2026-09-29 A\n"],
+    ),
+    // `.` and a count; the draft kept before goes with the press.
+    (
+        "A\nB\nC\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            Keys("AB<C-g>", "edit discarded — u restores", (1, 0)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("2.", TODO_HELD, (2, 0)),
+            Hold(None),
+            Keys(
+                "u",
+                "finished the write that stopped: todo.txt; undid: 1 done: \
+                 B; 2 done: C",
+                (1, 1),
+            ),
+            Keys("u", "undid: 1 done: A", (0, 2)),
+        ],
+        ["A\nB\nC\n", ""],
+    ),
+    // A selection counts what it did, of a key or a command.
+    (
+        "x 2026-09-01 A\nB\nC\n",
+        &[
+            Hold(Some(&Held("todo.txt"))),
+            Keys("VGx", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc>u",
+                "finished the write that stopped: todo.txt; undid: 2 tasks \
+                 changed",
+                (0, 1),
+            ),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("ggVG:do<CR>", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc><Esc>u",
+                "finished the write that stopped: todo.txt; undid: 2 tasks \
+                 changed",
+                (0, 1),
+            ),
+        ],
+        ["x 2026-09-01 A\nB\nC\n", ""],
+    ),
+];
+
+// A press that stops between the files, in the model that goes on, is a
+// step like one that ran when the next write finishes it.
+#[test]
+fn a_stopped_press_is_a_step() {
+    for (row, (list, script, want)) in STOPS.iter().enumerate() {
+        let dir = workdir(list);
+        let config = Config {
+            auto_archive: true,
+            ..alone()
+        };
+        let mut model = model_with(dir.path(), config);
+        for step in *script {
+            match step {
+                Hold(held) => {
+                    model.live.hooks = held.map(|held| held as &dyn Hooks);
+                }
+                Write(text) => fs::write(dir.path().join("todo.txt"), text)
+                    .unwrap_or_else(|e| panic!("{e}")),
+                NoRecord => {
+                    fs::create_dir(dir.path().join(".todo.txt.lsty-pending"))
+                        .unwrap_or_else(|e| panic!("{e}"));
+                }
+                Keys(typed, said, steps) => {
+                    keys(&mut model, typed);
+                    let name = format!("row {row}: {typed}");
+                    assert_eq!(model.message.text(), Some(*said), "{name}");
+                    let hist = &model.hist;
+                    let held = (hist.undo.len(), hist.redo.len());
+                    assert_eq!(held, *steps, "{name}");
+                }
+            }
+        }
+        let want = want.map(|f| f.as_bytes().to_vec());
+        assert_eq!(files(dir.path()), want, "row {row}");
+    }
+}

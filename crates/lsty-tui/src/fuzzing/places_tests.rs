@@ -41,6 +41,7 @@ pub(super) fn lines_follow_the_step_that_wrote_them() {
             file(Source::Todo, sides(0), ChangeKind::Moved, [1, 3]),
             file(Source::Done, sides(1), ChangeKind::Changed, [1, 1]),
         ],
+        stopped: false,
     };
     let pairs = vec![Pair::of("A", "x Z")];
     let mut hist = History::default();

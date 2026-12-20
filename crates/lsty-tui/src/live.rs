@@ -13,7 +13,7 @@ use lsty_core::{
     errs::{self, Clause, Code, Fail, Failed, Nr, Screen, Status},
     list::{self, Params, Snapshot},
     lock::Cancel,
-    ops::{Change, UndoRecord},
+    ops::{self, Change, UndoRecord},
     todotxt::File,
 };
 
@@ -148,6 +148,9 @@ pub(crate) struct Live {
     /// The lists the core read when it refused a write, and the clock it
     /// read them by, shown once the input is over.
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
+    /// What a write of the input that stopped will have done once the next
+    /// write finishes it, kept as a step once the input is over.
+    pub(crate) stopped: Cell<Option<ops::Outcome>>,
     /// What a write of the input said first, of a write that stopped
     /// before it, put on the status line once the input is over.
     pub(crate) lead: Cell<Option<errs::Msg>>,
@@ -171,6 +174,9 @@ pub(crate) struct Live {
     /// Whether the input being handled is a `:` line typed without the
     /// range, which does not run over the tasks selected.
     pub(crate) unranged: bool,
+    /// What fails in the writes of a test.
+    #[cfg(test)]
+    pub(crate) hooks: Option<&'static dyn lsty_core::fsio::Hooks>,
 }
 
 /// Reads both files under shared locks. A folder that is missing has
@@ -314,9 +320,11 @@ impl Model {
     }
 
     /// Shows a reading: of the watch, or the one an operation made under
-    /// the lock, so that its write lands as on that reading.
+    /// the lock, so that its write lands as on that reading. One that finds
+    /// what is shown may still be the first to show a stopped write whole.
     pub(crate) fn accept(&mut self, snap: Snapshot, clock: Clock) {
         self.live.shown.busy = false;
+        self.hist.seen(&snap);
         if !same_state(&snap, &self.snap) {
             self.install(snap, clock, None);
         }
@@ -324,8 +332,10 @@ impl Model {
 
     /// Shows the lists the core read when it refused a write, as a reading of
     /// the watch would be, before the next input reads the list; then names
-    /// the tasks of the refusal by their places in it.
+    /// the tasks of the refusal by their places in it. A write that stopped
+    /// is kept as a step.
     pub(crate) fn show_read(&mut self) {
+        self.keep_stopped();
         if let Some((snap, clock)) = self.live.read.take() {
             self.unseen = true;
             self.accept(snap, clock);

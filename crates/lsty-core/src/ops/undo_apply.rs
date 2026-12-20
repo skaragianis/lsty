@@ -55,8 +55,23 @@ pub fn redo(env: &Env<'_>, rec: &UndoRecord) -> Result<Outcome> {
 pub fn lands(rec: &UndoRecord, snap: &Snapshot) -> bool {
     rec.files.iter().all(|f| {
         let now = &snap.file(f.source).lines;
-        !f.stale(now, kept_in(f.post(), now).map(|k| k.lines).as_deref())
+        let kept = kept_in(f.post(), now).map(|k| k.lines);
+        !rec.stale(f, now, kept.as_deref())
     })
+}
+
+impl UndoRecord {
+    /// Whether `file`, one of its files, no longer stands in `now` as
+    /// [`FileRecord::stale`] asks. A write that stopped may have been given
+    /// up, so it stands only where every line is as it left it.
+    fn stale(
+        &self,
+        file: &FileRecord,
+        now: &[Line],
+        kept: Option<&[Option<usize>]>,
+    ) -> bool {
+        (self.stopped && kept.is_some()) || file.stale(now, kept)
+    }
 }
 
 impl FileRecord {
@@ -130,8 +145,8 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
         let plans: Vec<Plan<'_>> =
             rec.files.iter().map(|f| Plan::new(tx, f)).collect();
         if plans.iter().any(|p| {
-            p.rec
-                .stale(&tx.snap.file(p.rec.source).lines, p.kept.as_deref())
+            let now = &tx.snap.file(p.rec.source).lines;
+            rec.stale(p.rec, now, p.kept.as_deref())
         }) {
             return Err(refused());
         }

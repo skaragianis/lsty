@@ -6,14 +6,14 @@ use super::{
     Actor, AddParams, ClaimOpts, DoOpts, Env, LIST_CHANGED, NextParams,
     Outcome, Toggle, add, archive, archive_named, del, finish, id,
     landing::list_changed,
-    next_start, parse_refs, reopen, report, restore,
+    lands, next_start, parse_refs, reopen, report, restore,
     run::{self, run},
     test_util::{Dir, Order, folder, lines, parts, said},
     tx::{Tx, gone},
 };
 use crate::{
     discover::Found,
-    errs::{self, Code, Field, Lsty, Msg, Result, Source},
+    errs::{self, Code, Error, Field, Lsty, Msg, Result, Source},
     fsio::{self, Hooks},
     list::SortField,
     lock::{Mode, tests::held_lock},
@@ -1985,7 +1985,7 @@ fn quiet_retry(row: &CrashRow, out: &Outcome) {
 
 /// The hint is there when the crash left some files written and some not:
 /// the retry of the row finishes them.
-fn says_the_next_write_finishes(row: &CrashRow, err: &errs::Error) {
+fn says_the_next_write_finishes(row: &CrashRow, err: &Error) {
     let renamed = match row.at {
         Crash::BeforeFirst => 0,
         Crash::AfterFirst => 1,
@@ -1998,6 +1998,24 @@ fn says_the_next_write_finishes(row: &CrashRow, err: &errs::Error) {
     assert_eq!(hint.as_deref(), want, "{}: hint", row.name);
 }
 
+/// `done`, what the write that stopped with `err` will have done, is given
+/// where its hint is; its undo lands only where the lists are as it leaves
+/// them.
+fn leaves_its_step(
+    env: &Env<'_>,
+    row: &CrashRow,
+    err: &Error,
+    done: Option<Outcome>,
+) {
+    let hinted = err.hint(&Lsty::CLI).is_some();
+    assert_eq!(done.is_some(), hinted, "{}", row.name);
+    if let Some(rec) = done.and_then(|mut done| done.take_undo()) {
+        let whole = matches!(row.at, Crash::AfterSecond);
+        let now = env.load().unwrap();
+        assert_eq!(lands(&rec, &now), whole, "{}", row.name);
+    }
+}
+
 #[test]
 fn a_crash_after_a_rename_then_a_retry() {
     for row in CRASH_ROWS {
@@ -2006,9 +2024,13 @@ fn a_crash_after_a_rename_then_a_retry() {
         let mut env = dir.env();
         env.actor = Actor::named(row.agent).unwrap();
         env.hooks = &hooks;
+        let stopped = Cell::new(None);
+        env.stopped = Some(&stopped);
         let err = apply(&env, row.op, row.refs).unwrap_err();
         assert!(fsio::is_crash(&err), "{}: {err}", row.name);
         says_the_next_write_finishes(row, &err);
+        leaves_its_step(&env, row, &err, stopped.take());
+        env.stopped = None;
         expect_files(&dir, row.after, row.name);
         env.hooks = &fsio::OsHooks;
         // A dry run takes no part in it.

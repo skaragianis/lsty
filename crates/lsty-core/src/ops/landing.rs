@@ -24,7 +24,7 @@ pub(super) fn kept_in<A: AsRef<[u8]>>(
 }
 
 /// Whether `old` and `new` are the same lines.
-fn same<A: AsRef<[u8]>>(old: &[A], new: &[Line]) -> bool {
+pub(super) fn same<A: AsRef<[u8]>>(old: &[A], new: &[Line]) -> bool {
     old.iter().map(AsRef::as_ref).eq(new.iter().map(Line::raw))
 }
 

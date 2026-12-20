@@ -5,7 +5,10 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use super::staged::{ChangeKind, StagedFile};
+use super::{
+    landing::same,
+    staged::{ChangeKind, StagedFile},
+};
 use crate::{
     errs::{Nr, Source},
     lineid,
@@ -21,6 +24,22 @@ pub struct UndoRecord {
     /// The files the operation wrote, in the order it wrote them, then a
     /// file it wrote a line over in without changing its bytes.
     pub files: Vec<FileRecord>,
+    /// Whether the write stopped between its files and no reading showed
+    /// yet that it was finished ([`UndoRecord::seen`]): one given up left
+    /// lines of it unwritten, which nothing in the files tells.
+    pub stopped: bool,
+}
+
+impl UndoRecord {
+    /// Notes that the files were read as `snap`: the write is whole when
+    /// they hold every line as it left them.
+    pub fn seen(&mut self, snap: &Snapshot) {
+        self.stopped = self.stopped
+            && !self
+                .files
+                .iter()
+                .all(|f| same(&f.post, &snap.file(f.source).lines));
+    }
 }
 
 /// The id the undo of `c`, a change of the file `source`, gives back to

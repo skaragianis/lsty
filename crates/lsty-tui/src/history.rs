@@ -169,6 +169,21 @@ impl History {
         at.for_each(|at| *at = moved.place(*at));
     }
 
+    /// Keeps the step a new write made, if it has one to undo. Any write
+    /// empties redo, one with nothing to undo too.
+    pub(crate) fn record(&mut self, step: Option<Step>) {
+        self.redo.clear();
+        self.undo.extend(step);
+    }
+
+    /// Notes that the files were read as `snap`, for the steps whose write
+    /// stopped ([`UndoRecord::seen`]).
+    pub(crate) fn seen(&mut self, snap: &Snapshot) {
+        for step in self.undo.iter_mut().chain(&mut self.redo) {
+            step.rec.seen(snap);
+        }
+    }
+
     const fn stack(&mut self, way: Way) -> &mut Vec<Step> {
         match way {
             Way::Undo => &mut self.undo,
@@ -282,10 +297,31 @@ impl Model {
                 if e.code() == Code::ExpectMismatch && !taken {
                     self.hist.stack(way).pop();
                 }
+                self.turned(way);
                 self.fail(&e);
                 e.code() == Code::LockTimeout
             }
         }
+    }
+
+    /// Moves the step an undo or redo that stopped was of to the other
+    /// stack, as one that ran does: the next write finishes it.
+    fn turned(&mut self, way: Way) {
+        let Some(mut outcome) = self.take_stopped() else {
+            return;
+        };
+        let step = self.hist.stack(way).pop();
+        let (Some(record), Some(mut step)) = (outcome.take_undo(), step)
+        else {
+            return;
+        };
+        let files = (outcome.read(), outcome.after());
+        let retelling = Retelling::new(way, &step.rec, &record, files);
+        for heard in &mut step.said {
+            retelling.turn(&mut heard.msg);
+        }
+        let next = Step::new(step.id, record, step.said, step.pairs);
+        self.hist.stack(way.back()).push(next);
     }
 
     /// Shows the files an undo or redo wrote and keeps its record on

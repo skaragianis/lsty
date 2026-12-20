@@ -429,6 +429,12 @@ impl Error {
         self.0.note.take()
     }
 
+    /// Whether the next write finishes the one that failed, as its hint
+    /// promises.
+    pub(crate) fn finishes(&self) -> bool {
+        self.0.hinted == Some(Words::NextWrite.into())
+    }
+
     /// Marks the message as several lines of lsty's own, which a person
     /// is shown one by one. Text from outside that is in the message
     /// must hold no line break.
