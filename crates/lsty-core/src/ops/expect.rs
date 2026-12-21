@@ -54,17 +54,18 @@ pub fn id_hint(
             return Ok(Hint::ById(ById::Use(verb, handle, expect)).into());
         }
     };
-    let by = match (plain, &ids[..]) {
-        (Some(rest), [id]) => {
-            ById::Call(id.clone(), command.to_owned(), rest.to_vec())
+    if let (Some(rest), [id]) = (plain, &ids[..]) {
+        let call = ById::Call(id.clone(), command.to_owned(), rest.to_vec());
+        return Ok(Hint::ById(call).into());
+    }
+    // A number given twice is named once.
+    let mut each = Vec::new();
+    for pair in ids.into_iter().zip(targets.iter().map(|t| t.handle())) {
+        if !each.contains(&pair) {
+            each.push(pair);
         }
-        _ => ById::Each(
-            ids.into_iter()
-                .zip(targets.iter().map(|t| t.handle()))
-                .collect(),
-        ),
-    };
-    Ok(Hint::ById(by).into())
+    }
+    Ok(Hint::ById(ById::Each(each)).into())
 }
 
 /// The text a caller expects a task to have, and how strictly.
