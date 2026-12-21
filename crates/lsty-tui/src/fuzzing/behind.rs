@@ -280,6 +280,7 @@ fn tasks([before, after]: [&[String]; 2], op: u8, at: usize) -> Vec<Task> {
         match (op, i.cmp(&at)) {
             _ if now > 0 && now != count(before, &before[i]) => Task::Twin,
             (6, _) if after.get(i) != Some(&before[i]) => Task::Edited(i),
+            (0, Ordering::Equal) if count(after, &after[i]) > 1 => Task::Twin,
             (0, Ordering::Equal) => Task::Edited(i),
             (1, Ordering::Equal) => Task::Gone,
             (1, Ordering::Greater) => Task::At(i - 1),
