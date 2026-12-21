@@ -7,7 +7,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::{
     cycle, ids,
     snapshot::{
-        Claim, Linked, Params, Snapshot, State, Task, TaskId, Twins,
+        Claim, Linked, Params, Snapshot, Span, State, Task, TaskId, Twins,
         next_serial,
     },
 };
@@ -38,6 +38,8 @@ struct Lines<'a> {
     deps: Vec<&'a [u8]>,
     /// The values of second and later `id:` tags.
     extra_ids: Vec<Vec<u8>>,
+    /// Where the open tasks an agent claims are.
+    agents: Span,
 }
 
 /// The clock readings a task's own flags are worked out against.
@@ -66,6 +68,7 @@ impl<'a> Lines<'a> {
             ids: Vec::with_capacity(n),
             deps: Vec::new(),
             extra_ids: Vec::new(),
+            agents: Span::NONE,
         }
     }
 
@@ -101,7 +104,7 @@ impl<'a> Lines<'a> {
         for id in &tags.extra_ids {
             self.extra_ids.push(id.to_vec());
         }
-        let task = task(line, &tags, at, when);
+        let task = task(line, &tags, at, (when, &mut self.agents));
         let open = task.is_open();
         self.tasks.push(task);
         self.ids.push(tags.id.unwrap_or_default());
@@ -150,6 +153,7 @@ struct Derived {
     links: Vec<TaskId>,
     dangling: Vec<Range<usize>>,
     todo_tasks: usize,
+    agents: Span,
     by_id: Vec<usize>,
     extra_ids: Vec<Vec<u8>>,
     warned: Vec<ids::Warned>,
@@ -174,7 +178,8 @@ impl Snapshot {
             tasks: derived.tasks,
             links: derived.links,
             dangling: derived.dangling,
-            todo_tasks: derived.todo_tasks,
+            todo_tasks: u32::try_from(derived.todo_tasks).unwrap_or(u32::MAX),
+            agents: derived.agents,
             by_id: derived.by_id,
             extra_ids: derived.extra_ids,
             warned: derived.warned,
@@ -206,6 +211,7 @@ fn derive(todo: &File, done: &File, params: &Params, serial: u32) -> Derived {
         links: store,
         dangling,
         todo_tasks,
+        agents: lines.agents,
         by_id,
         extra_ids: lines.extra_ids,
         warned,
@@ -214,7 +220,12 @@ fn derive(todo: &File, done: &File, params: &Params, serial: u32) -> Derived {
 
 /// A task with what one line alone says; every line of the done file is
 /// done, with its mark or without.
-fn task(line: &Line, tags: &Tags<'_>, at: &Place, when: &When) -> Task {
+fn task(
+    line: &Line,
+    tags: &Tags<'_>,
+    at: &Place,
+    (when, agents): (&When, &mut Span),
+) -> Task {
     let state = if line.is_done() || at.source == Source::Done {
         State::Done
     } else if tags.underway {
@@ -223,7 +234,7 @@ fn task(line: &Line, tags: &Tags<'_>, at: &Place, when: &When) -> Task {
         State::Todo
     };
     let open = state != State::Done;
-    let claim = claim(tags);
+    let claim = claim(tags, at, open, agents);
     Task {
         nr: at.nr,
         source: at.source,
@@ -243,10 +254,14 @@ fn task(line: &Line, tags: &Tags<'_>, at: &Place, when: &When) -> Task {
     }
 }
 
-fn claim(tags: &Tags<'_>) -> Claim {
+/// The claim of a task; an open one an agent holds widens `agents`.
+fn claim(tags: &Tags<'_>, at: &Place, open: bool, agents: &mut Span) -> Claim {
     if !tags.underway {
         Claim::None
     } else if tags.owner.is_some() {
+        if open {
+            agents.widen(at.key);
+        }
         Claim::Agent
     } else {
         Claim::Human
