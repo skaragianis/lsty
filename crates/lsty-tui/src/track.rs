@@ -11,7 +11,7 @@ pub(crate) use lsty_core::errs::At as Place;
 use lsty_core::{
     errs::{Nr, Source},
     lineid,
-    list::{Snapshot, Task},
+    list::{Snapshot, Task, finds_among},
     ops::{ChangeKind, Compared, FileRecord, Landing, UndoRecord},
     todotxt::{File, Line},
 };
@@ -270,7 +270,7 @@ fn pair(readings: &Readings<'_>, source: Source) -> Vec<Went> {
     for &(_, j) in &unchanged {
         taken[j] = true;
     }
-    for (i, j) in same_id(old, new, source, &went) {
+    for (i, j) in same_id(readings, source, &went, &taken) {
         (went[i], taken[j]) = (Went::To(j), true);
     }
     let runs = Runs {
@@ -397,22 +397,79 @@ impl Runs<'_, '_> {
 }
 
 /// The old lines that have no pair yet, with the line of the same `id:`
-/// when each side has one line with it in this file.
+/// among the lines the landing did not keep (see [`unkept_twin`]).
 fn same_id(
-    old: &Snapshot,
-    new: &Snapshot,
+    readings: &Readings<'_>,
     source: Source,
     went: &[Went],
+    taken: &[bool],
 ) -> Vec<(usize, usize)> {
     (0..went.len())
         .filter(|&i| went[i] == Went::Unknown)
         .filter_map(|i| {
-            let id = id_at(old, source, i)?;
-            let (a, b) = (old.by_id(id).ok()?, new.by_id(id).ok()?);
-            let both = a.source() == source && b.source() == source;
-            both.then(|| (i, b.nr().index()))
+            let id = id_at(readings.old, source, i)?;
+            Some((i, unkept_twin(readings, (source, i), id, taken)?))
         })
         .collect()
+}
+
+/// The new line of the `source` file that carries `id` like the old line
+/// `i`, when each side has exactly one such line among those the landing
+/// did not keep; a kept line is its own task. With one line with the id on
+/// each side, that line.
+fn unkept_twin(
+    readings: &Readings<'_>,
+    own: (Source, usize),
+    id: &[u8],
+    taken: &[bool],
+) -> Option<usize> {
+    let source = own.0;
+    let (was, now) = (
+        readings.old.tasks_with_id(id),
+        readings.new.tasks_with_id(id),
+    );
+    if was.len() == 1 && now.len() == 1 {
+        let task = now.clone().next()?;
+        return (task.source() == source).then(|| task.nr().index());
+    }
+    let (mut kept, mut unkept) = (0, [0; 2]);
+    for t in was.filter(|t| (t.source(), t.nr().index()) != own) {
+        let (s, at) = (t.source(), t.nr().index());
+        if readings.landing.line(s, at).is_none() {
+            unkept[s.pick(0, 1)] += 1;
+        } else if s == Source::Todo {
+            kept += 1;
+        }
+        if !finds_among(source, unkept) {
+            return None;
+        }
+    }
+    // The new lines of the todo file are the kept ones, which are their own
+    // task, and the line itself when it is there. Of the done file, only
+    // the one line `new_lines` finds can be unkept.
+    let (todo, to) = new_lines(now, source, taken)?;
+    (todo == kept + usize::from(source == Source::Todo)).then_some(to)
+}
+
+/// How many of `now` stand in the todo file, and the one line of `source`
+/// that is not `taken`; none when it is not one.
+fn new_lines<'a>(
+    now: impl Iterator<Item = &'a Task>,
+    source: Source,
+    taken: &[bool],
+) -> Option<(usize, usize)> {
+    let (mut todo, mut to) = (0, None);
+    for t in now {
+        let at = t.nr().index();
+        todo += usize::from(t.source() == Source::Todo);
+        if t.source() != source || taken[at] {
+            continue;
+        }
+        if to.replace(at).is_some() {
+            return None;
+        }
+    }
+    Some((todo, to?))
 }
 
 pub(crate) fn blank(line: &[u8]) -> bool {
