@@ -419,8 +419,7 @@ impl Side {
         };
         let (written, now) =
             (self.named(&press, &before.0), shown(&self.model));
-        let finished = self.finished(&press, &before.0, &now);
-        let seen = [&seen, &finished[..]].concat();
+        let seen = self.finished(&press, &before.0, &now);
         self.told(&press, &now, runs);
         archived_as(&now, &press, &seen);
         let kept = || kept_lines(&before.0, &wrote, &seen, &written, !moves);
@@ -501,7 +500,7 @@ impl Side {
     /// move finished: the copy an interrupted move left there, which
     /// finishing it writes over: the key wrote, and after, no more lines
     /// carry each id than the lines the key acted on (`seen`) did, or than
-    /// carried it before.
+    /// carried it before. Gives the lines the key acted on (`seen`) and those.
     fn finished(
         &self,
         press: &Press<'_>,
@@ -520,10 +519,15 @@ impl Side {
             .said
             .clauses
             .iter()
-            .filter_map(|c| match &c.kind {
-                Kind::Finished(Name::Id(id)) => Some(id.clone()),
-                Kind::Finished(n) => id_of(n),
-                _ => None,
+            .filter_map(|c| {
+                let Kind::Finished(n) = &c.kind else {
+                    return None;
+                };
+                if let Name::Id(id) = n {
+                    Some(id.clone())
+                } else {
+                    id_of(n)
+                }
             })
             .collect();
         let done = |files: &Files, id: &str| -> Vec<(usize, usize)> {
@@ -535,7 +539,7 @@ impl Side {
         };
         let line =
             |at: &(usize, usize)| line_at(before, *at).unwrap_or_default();
-        let (mut had, after) = (Vec::new(), self.files());
+        let (mut had, after) = (press.seen.to_vec(), self.files());
         for id in &ids {
             let seen = press.seen;
             let acted = seen.iter().filter(|at| has_id(line(at), id)).count();
