@@ -525,11 +525,9 @@ fn set_text(file: &mut StagedFile, index: usize, text: &[u8]) {
 /// (`as_left`) loses it too; another writer's change since keeps the blank
 /// in its place (`trim_done_end` removes those at the end).
 fn unadd(file: &mut StagedFile, index: usize, as_left: bool) {
-    if file.source == Source::Done {
+    if file.source == Source::Done && !as_left {
         set_text(file, index, &[]);
-        if !as_left {
-            return;
-        }
+        return;
     }
     if let Some(row) = file.row_mut(index) {
         row.removed = true;
