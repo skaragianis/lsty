@@ -41,7 +41,9 @@ mod twins;
 mod waits;
 
 use archived::claimed_by;
-use behind::{bare_behind, followed, rewrites, rewriting, tag_behind, tag_of};
+use behind::{
+    bare_behind, followed, rewrites, rewriting, tag_behind, tag_of, unfollowed,
+};
 use claims::{
     Claim, Held, Reopen, back_to, echoes_held, heads, said_held,
     said_of_lines, touched,
@@ -414,19 +416,25 @@ impl Side {
         trail: &[String],
     ) {
         self.model.flush_refilter();
-        let held: Vec<Place> = (self.model.rows.iter())
+        let held: Vec<Vec<Place>> = (self.model.rows.iter())
             .filter(|r| r.sticky)
-            .flat_map(|r| followed(r.place(), kept))
+            .map(|r| followed(r.place(), kept))
             .collect();
         read(&mut self.model);
         let m = &self.model;
         let scope = m.scope();
-        for row in m.rows.iter().filter(|r| r.sticky) {
-            assert!(
-                held.contains(&row.place()),
-                "sticky row {:?} was not sticky before the reading: {trail:?}",
-                row.place()
+        let rows = || m.rows.iter().filter(|r| r.sticky);
+        let now: Vec<Place> = rows().map(Row::place).collect();
+        if let Some(i) = unfollowed(&held, &now) {
+            panic!(
+                "sticky row {:?} was not sticky before the reading ({} rows \
+                 sticky, {} before): {trail:?}",
+                now[i],
+                now.len(),
+                held.len()
             );
+        }
+        for row in rows() {
             let task = m.snap.task(row.id);
             assert!(
                 task.is_some_and(|t| !scope.holds(&m.snap, t)),
