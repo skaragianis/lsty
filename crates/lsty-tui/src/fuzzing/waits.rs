@@ -60,7 +60,13 @@ fn linked(files: &Files, id: &[u8]) -> Option<Spot> {
 /// The prerequisites of the line `at`, open or done, in the order of its
 /// `dep:` tags: for each, the line it is `linked` to.
 fn prereqs(files: &Files, at: Spot) -> Vec<Spot> {
-    let line = Line::parse(line_at(files, at).unwrap_or_default());
+    prereqs_of(files, line_at(files, at).unwrap_or_default())
+}
+
+/// The prerequisites a task with the text `line` has in `files`, as
+/// [`prereqs`] gives them.
+fn prereqs_of(files: &Files, line: &[u8]) -> Vec<Spot> {
+    let line = Line::parse(line);
     let tags = line.tags();
     let deps = tags.distinct_deps().into_owned().into_iter();
     deps.filter_map(|id| linked(files, id)).collect()
@@ -74,10 +80,16 @@ fn open(files: &Files, at: Spot) -> bool {
 /// The prerequisites of the open line `at` that block it: those open; none
 /// for a done line, which nothing blocks.
 fn open_blockers(files: &Files, at: Spot) -> Vec<Spot> {
-    if !open(files, at) {
-        return Vec::new();
+    match line_at(files, at) {
+        Some(line) if open(files, at) => open_blockers_of(files, line),
+        _ => Vec::new(),
     }
-    let mut blockers = prereqs(files, at);
+}
+
+/// The prerequisites an open task with the text `line` waits for in
+/// `files`: the first line of each of its `dep:`s that is open.
+pub(super) fn open_blockers_of(files: &Files, line: &[u8]) -> Vec<Spot> {
+    let mut blockers = prereqs_of(files, line);
     blockers.retain(|&b| open(files, b));
     blockers
 }
