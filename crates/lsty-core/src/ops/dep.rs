@@ -51,9 +51,9 @@ pub fn dep(
 }
 
 /// Refuses to make a waiting task wait for a prerequisite that is it or
-/// waits for it, before any link reads an id: no new id lifts it. A
-/// prerequisite it waits for already is no new link. Its tasks are named
-/// for the `human` or the agent who acts.
+/// waits for it, before any link reads an id: no new id lifts it, and a
+/// link it holds already is no less a loop. Its tasks are named for the
+/// `human` or the agent who acts.
 fn no_loop(
     tx: &mut Tx,
     waiting: &[Target],
@@ -61,199 +61,22 @@ fn no_loop(
     human: bool,
 ) -> Result<()> {
     // The links are not in the list yet: a loop closes through a task only
-    // when a prerequisite it does not hold is it or leads to it. The first
-    // task is walked to from those alone. Then one walk from them all, in
-    // order, finds the tasks after it that can close one: a task first
-    // reached from one it does not hold closes one and ends the search; a
-    // task first reached from one it holds is walked to again from those
-    // it lacks.
-    let mut held = Held::new(&tx.snap, pres);
-    let mut all = Walk::new(std::iter::empty(), Snapshot::waits);
-    let mut read = false;
-    let mut first = None;
-    for (at, target) in waiting.iter().enumerate() {
-        let Some(task) = tx.accepted(target) else {
+    // when a prerequisite is it or leads to it. Of loops as short, the one
+    // through open prerequisites is named: they start the walk.
+    let open = |&p: &TaskId| tx.snap.task(p).is_some_and(Task::is_open);
+    let starts = pres.iter().copied().filter(open);
+    let starts = starts.chain(pres.iter().copied().filter(|p| !open(p)));
+    let mut leads = Walk::new(starts, Snapshot::waits);
+    for target in waiting {
+        let Ok(Picked::Task(task)) = tx.target(target) else {
             continue;
         };
-        let snap = &tx.snap;
-        let waits = snap.task(task).map_or(&[][..], |t| snap.waits(t));
-        if read {
-            if !all.reaches(snap, task, |_| true) {
-                continue;
-            }
-            if all.reached_first_from(task, waits) {
-                held.push(waits, task, waiting.len() - at);
-                continue;
-            }
-        }
-        all.restart(held.pres.iter().copied().filter(|p| !waits.contains(p)));
-        first = all.loop_to(snap, task, |_| true);
-        if first.is_some() {
-            break;
-        }
-        read = true;
-        all.restart_rooted(held.pres.iter().copied());
-    }
-    let path = held.first_loop(&mut all, &tx.snap).or(first);
-    path.map_or(Ok(()), |path| Err(tx.cycle_error(&tx.snap, &path, human)))
-}
-
-/// The waiting tasks the prerequisites `pres` reach that already hold
-/// some of them, in order, with which they hold, as `words` words of bits
-/// each in `bits`.
-struct Held {
-    /// The prerequisites, the open ones first: of loops as short, the one
-    /// through an open prerequisite is named.
-    pres: Vec<TaskId>,
-    /// Each prerequisite with its place in `pres`, by task.
-    by_task: Vec<(TaskId, usize)>,
-    words: usize,
-    rows: Vec<TaskId>,
-    bits: Vec<u64>,
-}
-
-/// The places in `pres` of the prerequisites in `waits`.
-fn held_of<'a>(
-    by_task: &'a [(TaskId, usize)],
-    waits: &'a [TaskId],
-) -> impl Iterator<Item = usize> + 'a {
-    let at = |w| by_task.binary_search_by_key(w, |&(p, _)| p).ok();
-    waits
-        .iter()
-        .filter_map(move |w| at(w).map(|i| by_task[i].1))
-}
-
-impl Held {
-    fn new(snap: &Snapshot, given: &[TaskId]) -> Self {
-        let open = |p: &&TaskId| snap.task(**p).is_some_and(Task::is_open);
-        let mut pres = Vec::with_capacity(given.len());
-        pres.extend(given.iter().filter(open));
-        pres.extend(given.iter().filter(|p| !open(p)));
-        Self::new_in_order(pres)
-    }
-
-    /// Of the prerequisites `pres`, in the order given.
-    fn new_in_order(pres: Vec<TaskId>) -> Self {
-        let mut by_task: Vec<_> = pres.iter().copied().zip(0..).collect();
-        by_task.sort_unstable();
-        Self {
-            words: pres.len().div_ceil(64),
-            pres,
-            by_task,
-            rows: Vec::new(),
-            bits: Vec::new(),
+        if let Some(path) = leads.loop_to(&tx.snap, task, |_| true) {
+            drop(leads); // not held while the message is built
+            return Err(tx.cycle_error(&tx.snap, &path, human));
         }
     }
-
-    /// Adds `task`, which holds the prerequisites in `waits`; `left`
-    /// tasks, it among them, are still to come.
-    fn push(&mut self, waits: &[TaskId], task: TaskId, left: usize) {
-        if self.rows.is_empty() {
-            self.rows.reserve_exact(left);
-            self.bits.reserve_exact(left * self.words);
-        }
-        let at = self.bits.len();
-        self.bits.resize(at + self.words, 0);
-        for j in held_of(&self.by_task, waits) {
-            self.bits[at + j / 64] |= 1 << (j % 64);
-        }
-        self.rows.push(task);
-    }
-
-    /// Whether the task in `row` holds the `j`th prerequisite.
-    fn has(&self, row: usize, j: usize) -> bool {
-        self.set(row)[j / 64] >> (j % 64) & 1 == 1
-    }
-
-    /// The prerequisites the task in `row` holds, a word at a time.
-    fn set(&self, row: usize) -> &[u64] {
-        &self.bits[row * self.words..(row + 1) * self.words]
-    }
-
-    /// The prerequisites the task in `row` does not hold.
-    fn lacks(&self, row: usize) -> impl Iterator<Item = TaskId> {
-        let new = self
-            .pres
-            .iter()
-            .enumerate()
-            .filter(move |&(j, _)| !self.has(row, j));
-        new.map(|(_, &p)| p)
-    }
-
-    /// How many prerequisites some task lacks.
-    fn lacked(&self) -> usize {
-        let rows = 0..self.rows.len();
-        let held_by_all: u32 = (0..self.words)
-            .map(|k| rows.clone().fold(!0, |and, row| and & self.set(row)[k]))
-            .map(u64::count_ones)
-            .sum();
-        self.pres.len().saturating_sub(held_by_all as usize)
-    }
-
-    /// The shortest loop of the first task a prerequisite it does not
-    /// hold reaches. It walks once for each prerequisite some task lacks,
-    /// or once for each set of them the tasks lack, whichever is fewer,
-    /// over the tasks before the first found.
-    fn first_loop(
-        &self,
-        all: &mut Walk,
-        snap: &Snapshot,
-    ) -> Option<Vec<TaskId>> {
-        let lacked = self.lacked();
-        let mut order: Vec<usize> = (0..self.rows.len()).collect();
-        order.sort_unstable_by(|&a, &b| {
-            self.set(a).cmp(self.set(b)).then(a.cmp(&b))
-        });
-        let sets = order.chunk_by(|&a, &b| self.set(a) == self.set(b));
-        let looped = if (1..lacked).contains(&sets.clone().count()) {
-            self.by_set(all, snap, sets)
-        } else {
-            drop(order);
-            self.by_prerequisite(all, snap)
-        };
-        let &task = self.rows.get(looped)?;
-        all.restart(self.lacks(looped));
-        all.loop_to(snap, task, |_| true)
-    }
-
-    /// The first row a prerequisite it lacks reaches, or past the last:
-    /// one walk for each prerequisite.
-    fn by_prerequisite(&self, all: &mut Walk, snap: &Snapshot) -> usize {
-        let mut looped = self.rows.len();
-        for (j, &p) in self.pres.iter().enumerate() {
-            let mut todo = (0..looped).filter(|&row| !self.has(row, j));
-            all.restart(std::iter::once(p));
-            if let Some(row) =
-                todo.find(|&row| all.reaches(snap, self.rows[row], |_| true))
-            {
-                looped = row;
-            }
-        }
-        looped
-    }
-
-    /// The first row a prerequisite it lacks reaches, or past the last:
-    /// one walk for each set, from the first task holding it. A walk that
-    /// reaches a later task of the set goes on, through a prerequisite
-    /// they all hold, to the first.
-    fn by_set<'o>(
-        &self,
-        all: &mut Walk,
-        snap: &Snapshot,
-        sets: impl Iterator<Item = &'o [usize]>,
-    ) -> usize {
-        let mut looped = self.rows.len();
-        for &first in sets.filter_map(<[usize]>::first) {
-            if first >= looped {
-                continue;
-            }
-            all.restart(self.lacks(first));
-            if all.reaches(snap, self.rows[first], |_| true) {
-                looped = first;
-            }
-        }
-        looped
-    }
+    Ok(())
 }
 
 /// The tasks the prerequisite targets name, once each. A prerequisite
@@ -467,39 +290,4 @@ fn drop_many(
     }
     tx.set_line_filed(task, cut, Path::Action);
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Held;
-    use crate::list::TaskId;
-
-    /// Prerequisites, the ones each task holds, how many some task lacks.
-    type Row = (usize, &'static [&'static [usize]], usize);
-
-    /// Prerequisites, and the ones each task holds, to how many some task
-    /// lacks: a prerequisite held by all, in any word of the bits, is not.
-    #[test]
-    fn a_prerequisite_held_by_every_task_is_not_lacked() {
-        let rows: &[Row] = &[
-            (3, &[&[0], &[0, 2]], 2),
-            (64, &[&[0, 63], &[63]], 63),
-            (65, &[&[64], &[0, 64]], 64),
-            (130, &[&[1, 64, 129], &[64, 129]], 128),
-            (
-                130,
-                &[&[64, 65, 128], &[64, 65, 128], &[0, 64, 65, 128]],
-                127,
-            ),
-        ];
-        for &(n, tasks, lacked) in rows {
-            let pres: Vec<_> = (0..n).map(TaskId::at).collect();
-            let mut held = Held::new_in_order(pres.clone());
-            for (i, task) in tasks.iter().enumerate() {
-                let waits: Vec<_> = task.iter().map(|&j| pres[j]).collect();
-                held.push(&waits, TaskId::at(n + i), tasks.len() - i);
-            }
-            assert_eq!(held.lacked(), lacked, "{n} {tasks:?}");
-        }
-    }
 }

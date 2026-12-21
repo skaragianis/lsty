@@ -250,10 +250,6 @@ pub(crate) struct Walk {
     links: Links,
     came: Came,
     queue: VecDeque<u32>,
-    /// Whether `came` keeps the start each task was first reached from,
-    /// not the task before it: a rooted walk answers `reaches` and
-    /// `reached_first_from`, and has no path for `loop_to`.
-    rooted: bool,
 }
 
 impl Walk {
@@ -265,51 +261,11 @@ impl Walk {
             links,
             came: Came::default(),
             queue: VecDeque::new(),
-            rooted: false,
         };
         for start in starts {
             walk.reach(slot(start), NONE);
         }
         walk
-    }
-
-    /// Starts again from `starts`, keeping what the walk has allocated.
-    pub(crate) fn restart(&mut self, starts: impl Iterator<Item = TaskId>) {
-        self.rooted = false;
-        self.came.clear();
-        self.queue.clear();
-        for start in starts {
-            self.reach(slot(start), NONE);
-        }
-    }
-
-    /// Starts again from `starts` as a rooted walk.
-    pub(crate) fn restart_rooted(
-        &mut self,
-        starts: impl Iterator<Item = TaskId>,
-    ) {
-        self.restart(starts);
-        self.rooted = true;
-    }
-
-    /// Whether the start a rooted walk first reached `task` from is one of
-    /// `starts`.
-    pub(crate) fn reached_first_from(
-        &self,
-        task: TaskId,
-        starts: &[TaskId],
-    ) -> bool {
-        let root = self.root(slot(task));
-        starts.iter().any(|&s| slot(s) == root)
-    }
-
-    /// The start a rooted walk first reached `at` from.
-    fn root(&self, at: u32) -> u32 {
-        self.came
-            .get(&at)
-            .copied()
-            .filter(|&r| r != NONE)
-            .unwrap_or(at)
     }
 
     /// The loop a link from `task` to one of the starts closes through
@@ -335,38 +291,23 @@ impl Walk {
         to: TaskId,
         within: impl Fn(TaskId) -> bool,
     ) -> Option<Vec<TaskId>> {
-        self.reaches(snap, to, within)
-            .then(|| path_back(snap, &self.came, slot(to)))
-    }
-
-    /// Whether a start leads to `to` through tasks `within` only, walking
-    /// on until it does or there is nowhere left to go.
-    pub(crate) fn reaches(
-        &mut self,
-        snap: &Snapshot,
-        to: TaskId,
-        within: impl Fn(TaskId) -> bool,
-    ) -> bool {
         let goal = slot(to);
         let mut found = self.came.contains_key(&goal);
         while !found {
-            let Some(at) = self.queue.pop_front() else {
-                return false;
-            };
+            let at = self.queue.pop_front()?;
             let next = snap
                 .tasks
                 .get(at as usize)
                 .map_or(&[][..], |t| (self.links)(snap, t));
             // one growth for a task with many links, not one per doubling
             self.queue.reserve(next.len());
-            let from = if self.rooted { self.root(at) } else { at };
             for &next in next.iter().filter(|&&n| within(n)) {
                 let n = slot(next);
-                self.reach(n, from);
+                self.reach(n, at);
                 found |= n == goal;
             }
         }
-        true
+        Some(path_back(snap, &self.came, goal))
     }
 
     /// Reaches `at` from `from`, unless the walk reached it already.
