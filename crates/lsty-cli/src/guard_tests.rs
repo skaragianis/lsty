@@ -59,6 +59,13 @@ const REFUSED: &[Refused] = &[
         "lsty: 4: a text edit can't change a stamp\n\
          hint: finish what it waits for first\n",
     ),
+    // the whole call is named only when nothing waits outside it
+    (
+        &["--human", "prepend", "4,1", "x"],
+        3,
+        "lsty: 1: a text edit can't change a stamp\n\
+         hint: use lsty --human do 1\n",
+    ),
     // a priority goes with each task named: the refused one, once
     (
         &["--human", "append", "1,1", "pri:b"],
