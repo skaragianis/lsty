@@ -59,6 +59,32 @@ const REFUSED: &[Refused] = &[
         "lsty: 4: a text edit can't change a stamp\n\
          hint: finish what it waits for first\n",
     ),
+    // a priority goes with each task named: the refused one, once
+    (
+        &["--human", "append", "1,1", "pri:b"],
+        3,
+        "lsty: 1: a priority isn't set by tag\n\
+         hint: use lsty --human pri 1 B\n",
+    ),
+    (
+        &["--human", "append", "2,id:k3f9", "pri:b"],
+        3,
+        "lsty: 2: a priority isn't set by tag\n\
+         hint: use lsty --human pri 2 B\n",
+    ),
+    (
+        &["append", "id:k3f9,id:k3f9", "pri:b"],
+        3,
+        "lsty: k3f9: a priority isn't set by tag\n\
+         hint: use lsty pri id:k3f9 B\n",
+    ),
+    // twins are two tasks: the refused one is named
+    (
+        &["--human", "append", "8,9", "pri:b"],
+        3,
+        "lsty: 8: a priority isn't set by tag\n\
+         hint: use lsty --human pri 8 B\n",
+    ),
     (
         &["prepend", "id:k3f9", "x"],
         3,
