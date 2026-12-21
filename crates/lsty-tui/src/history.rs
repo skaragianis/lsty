@@ -2,7 +2,6 @@
 //! `<C-r>` can put it back, and `.` can do the last change again.
 
 use std::{
-    borrow::Cow,
     cell::Cell,
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -10,13 +9,14 @@ use std::{
 
 use jiff::Timestamp;
 use lsty_core::{
-    errs::{self, Clause, Code, Hint, Msg, Notice, Source},
+    errs::{self, Clause, Code, Hint, Msg, Notice, Nr, Source},
     keys::{Action, Outcome},
     list::Snapshot,
     ops::{self, FileRecord, UndoRecord},
 };
 
 use crate::{
+    claimed,
     hints::dim,
     messages::notice,
     model::{MESSAGE_LIFE, Model},
@@ -31,8 +31,23 @@ use crate::{
 /// A todo line and the done line it moved to or came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Pair {
-    pub(crate) todo: Vec<u8>,
-    pub(crate) done: Vec<u8>,
+    pub(crate) todo: Box<[u8]>,
+    pub(crate) done: Box<[u8]>,
+    /// The numbers of the todo line and of the done line, each in the
+    /// list that held it.
+    pub(crate) lines: Option<(Nr, Nr)>,
+}
+
+#[cfg(test)]
+impl Pair {
+    /// A todo line and a done line, wherever they stood.
+    pub(crate) fn of(todo: impl AsRef<[u8]>, done: impl AsRef<[u8]>) -> Self {
+        Self {
+            todo: todo.as_ref().into(),
+            done: done.as_ref().into(),
+            lines: None,
+        }
+    }
 }
 
 /// Which write a step is, the same through its undos and redos; a later
@@ -295,14 +310,17 @@ impl Model {
         for heard in &mut said {
             retelling.turn(&mut heard.msg);
         }
+        let notes = claimed::changed(&record, &step.pairs, files);
         let mut missing = Missing::default();
-        let mut told: Vec<Cow<'_, Msg>> = (said.iter())
-            .filter(|h| way == Way::Redo || !h.redo_only)
-            .filter_map(|h| retelling.refound(&h.msg, &mut missing))
-            .map(|msg| retelling.claim_now(msg).into_owned())
-            .map(|msg| Cow::Owned(retelling.said_now(msg)))
-            .collect();
-        told.extend(missing.said().into_iter().chain(own).map(Cow::Owned));
+        let mut told = Vec::with_capacity(said.len() + notes.len());
+        told.extend(
+            (said.iter())
+                .filter(|h| way == Way::Redo || !h.redo_only)
+                .filter_map(|h| retelling.refound(&h.msg, &mut missing))
+                .map(|msg| {
+                    retelling.said_now(retelling.claim_now(msg).into_owned())
+                }),
+        );
         let snap = outcome.into_after();
         let wrote = Wrote {
             record: &record,
@@ -310,8 +328,14 @@ impl Model {
             step: Stepped::Rewound(step.id, way),
         };
         self.install(snap, clock, Some(&wrote));
+        let namer = self.namer(&was);
+        let mut told: Vec<_> =
+            told.into_iter().map(|m| namer.msg(m)).collect();
+        claimed::place(&mut told, notes, |name| namer.name(name, true));
+        let then = missing.said().into_iter().chain(own);
+        told.extend(then.map(|m| namer.msg(m)));
         let mut shown = vec![Clause::Way(way.said(), true).into()];
-        shown.extend(self.placed(told.into_iter().map(Cow::into_owned), &was));
+        shown.extend(told);
         self.message.put(shown, self.visual.is_some());
         self.keep_sticky(&touched);
         self.keep_links(&record, Stepped::Rewound(step.id, way));
@@ -459,9 +483,11 @@ pub(crate) fn pairs_of(
             let was = t.was.filter(|w| w.source != t.now.source)?;
             let (now, before) = (text(after, t.now), text(read, was));
             let (todo, done) = t.now.source.pick((now, before), (before, now));
+            let (at, from) = (t.now.nr, was.nr);
             Some(Pair {
-                todo: todo.to_vec(),
-                done: done.to_vec(),
+                todo: todo.into(),
+                done: done.into(),
+                lines: Some(t.now.source.pick((at, from), (from, at))),
             })
         })
         .collect()
@@ -499,7 +525,7 @@ impl<'a> Origins<'a> {
     fn new(rec: &'a UndoRecord, pairs: &'a [Pair]) -> Self {
         let mut todo_of: HashMap<&[u8], Texts<'_>> = HashMap::new();
         for pair in pairs {
-            todo_of.entry(&pair.done).or_default().push(&pair.todo);
+            todo_of.entry(&*pair.done).or_default().push(&*pair.todo);
         }
         let mut emptied: HashMap<&[u8], VecDeque<Place>> = HashMap::new();
         let todo = rec.files.iter().find(|f| f.source == Source::Todo);

@@ -80,7 +80,7 @@ fn retold_counts() -> Vec<Retold> {
             &[],
             undid(&[did(2), claim(row(1), Phrase::Is, false)]),
             &[],
-            ([0, 1], false),
+            ([0, 1], true),
         ),
         (
             counted(),
@@ -319,7 +319,7 @@ fn retold_others() -> Vec<Retold> {
             &["A", "G"],
             undid(&[of(1, O::Started(None))]),
             &["A"],
-            ([0, 1], false),
+            ([0, 1], true),
         ),
         (
             vec![did(1), twins.clone()],

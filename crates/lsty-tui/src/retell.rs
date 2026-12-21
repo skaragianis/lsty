@@ -138,9 +138,9 @@ impl<'a> Retelling<'a> {
         })
     }
 
-    /// `msg`, a clause of the step said again (its names turned), with a
-    /// note of a claim said as its task's line in the list left says it
-    /// ([`ops::claim_after`]).
+    /// `msg`, a clause of the step said again (its names turned), with
+    /// whose claim a reopened task is back to said as its task's line in
+    /// the list left says it ([`ops::claim_after`]).
     pub(crate) fn claim_now<'m>(&self, msg: Cow<'m, Msg>) -> Cow<'m, Msg> {
         let Some((name, place)) = msg.claimed() else {
             return msg;

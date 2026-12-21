@@ -739,8 +739,8 @@ impl Counted {
     /// their lines when `step` counted, `named`) say those of `step` again:
     /// a redo's are the step's, but that of a counted key it may say where
     /// it archived each task it names by its line, which the count did not;
-    /// of an undo's only `now yours`. A redo's note of a claim, and whose
-    /// claim a reopened task is back to, is its own, said as the files hold
+    /// an undo says none but of claims, which [`heads_of`] leaves out. Whose
+    /// claim a reopened task is back to is its own, said as the files hold
     /// it after (`claims_held`), never the step's again. A stop is said
     /// again whatever its ids find in the files it `wrote`, naming what its
     /// line as the step left it waits for there ([`blocking`]), never the
@@ -751,11 +751,9 @@ impl Counted {
         named: Option<usize>,
         wrote: &Files,
     ) -> bool {
-        let claimed = |h: &&Head| {
-            matches!(h.kind, Kind::Claim { .. } | Kind::Yours | Kind::Back(_))
-        };
+        let claimed = |h: &&Head| matches!(h.kind, Kind::Back(_));
         let Some(lines) = named else {
-            return self.heads[1].iter().all(|h| h.kind == Kind::Yours);
+            return self.heads[1].is_empty();
         };
         let notes = self.heads[1].iter().filter(|h| !claimed(h));
         let archived = |h: &&Head| {
@@ -840,37 +838,22 @@ pub(super) fn heads(press: &Press<'_>, now: &Rows) -> [Vec<Head>; 2] {
 
 /// Whether the clause `c` is a note on the line `lead`, the last one before
 /// it (`said_again` in actions.rs): a clause an undo drops and a redo says
-/// again ([`Role::Redone`]) after a line, a claim only on that line's task
-/// (where a move went, else the first task it names), a move finished only
-/// on its id (from `words`). A stop is one with no line before it too: a
-/// redo may say the line that stopped it no more. Any other is a line, the
-/// first of its task.
+/// again ([`Role::Redone`]) after a line, a move finished only on its id
+/// (from `words`). A stop is one with no line before it too: a redo may say
+/// the line that stopped it no more. Any other is a line, the first of its
+/// task.
 fn leads<'a>(
     c: &'a Clause,
     lead: &mut Option<&'a Clause>,
     mut words: impl FnMut(&Name, Option<&Clause>, bool) -> (Vec<u8>, Spot),
 ) -> bool {
-    let task = |c: &'a Clause| {
-        let moved = if let Kind::Moved(m) = &c.kind {
-            m.named()
-        } else {
-            None
-        };
-        moved
-            .or(c.name.as_ref())
-            .filter(|_| !archived::archives(&c.kind))
-    };
     let mut id = |c: &Clause| {
         let n = c.kind.finished().or(c.name.as_ref()).filter(|_| kept(c));
         let (w, _) = words(n?, Some(c), true);
         Some(w.strip_prefix(b"id:").map(<[u8]>::to_vec).unwrap_or(w))
     };
     let on = |l: &'a Clause| {
-        if c.kind.finished().is_some() {
-            return id(l).is_none_or(|of| id(c) == Some(of));
-        }
-        let claim = matches!(c.kind, Kind::Claim { .. });
-        !claim || task(l).is_none_or(|of| task(c) == Some(of))
+        c.kind.finished().is_none() || id(l).is_none_or(|of| id(c) == Some(of))
     };
     let stop = matches!(c.kind, Kind::Waits(_, Link::Stopped(_)));
     let note = c.role == Role::Redone && lead.map_or(stop, on);
@@ -898,6 +881,11 @@ pub(super) fn heads_of(
     let mut heads = [Vec::new(), Vec::new()];
     let mut lead = None;
     for c in &said.clauses {
+        // a claim is said as the files hold it on each side
+        // (`claims_told`), never as a step said it, wherever its task is
+        if matches!(c.kind, Kind::Claim { .. } | Kind::Yours) {
+            continue;
+        }
         let note = leads(c, &mut lead, &mut words);
         if !kept(c) {
             continue;
@@ -919,15 +907,9 @@ pub(super) fn heads_of(
         let by_id = matches!(c.kind, Kind::Waits(..));
         let linked = c.kind.linked().iter();
         let linked = linked.map(|n| words(n, None, by_id).0).collect();
-        let mut kind = c.kind.key(undo);
-        if let Kind::Claim { how, .. } = &mut kind
-            && !note
-        {
-            *how = Note::Is; // as the line holds it then: `claims_held`
-        }
         let role = c.role;
         heads[usize::from(note)].push(Head {
-            kind,
+            kind: c.kind.key(undo),
             role,
             task,
             at,

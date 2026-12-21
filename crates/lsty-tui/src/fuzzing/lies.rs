@@ -17,7 +17,7 @@ use lsty_core::{
         Tasks, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
-    todotxt::{Line, Nr, Tags, TokenView},
+    todotxt::{Holder, Line, Nr, Tags, TokenView},
 };
 
 use super::{
@@ -478,6 +478,12 @@ impl Put for String {
 impl Put for Vec<u8> {
     fn put(&mut self, value: &str) {
         *self = value.into();
+    }
+}
+
+impl Put for Holder {
+    fn put(&mut self, value: &str) {
+        *self = value.as_bytes().into();
     }
 }
 

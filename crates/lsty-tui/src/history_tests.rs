@@ -289,9 +289,11 @@ const OUTSIDE_EDITS: &[OutsideEdit] = &[
 ];
 
 /// A list of the todo file `start` (with the done file after a `|`) after
-/// the keys `first`, its todo file then edited to `edit` outside and, for
-/// `read`, read again. In the `gap` the file is put back as the keys left
-/// it, not read.
+/// the keys `first`, its todo file then edited to `edit` outside (an edit
+/// that starts with `|` leaves it and adds the rest to the done file, one
+/// that starts with `||` makes the rest the done file) and,
+/// for `read`, read again. In the `gap` the file is put back as the keys
+/// left it, not read.
 fn edited_after(
     (start, first): (&str, &str),
     edit: &str,
@@ -305,8 +307,18 @@ fn edited_after(
     let mut model = model_of(dir.path());
     keys(&mut model, first);
     let stood = todo_of(dir.path());
-    fs::write(dir.path().join("todo.txt"), edit)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let (file, edit) = match (edit.strip_prefix("||"), edit.strip_prefix('|'))
+    {
+        (Some(whole), _) => ("done.txt", whole.to_owned()),
+        (None, Some(added)) => (
+            "done.txt",
+            fs::read_to_string(dir.path().join("done.txt"))
+                .unwrap_or_default()
+                + added,
+        ),
+        (None, None) => ("todo.txt", edit.to_owned()),
+    };
+    fs::write(dir.path().join(file), edit).unwrap_or_else(|e| panic!("{e}"));
     if read {
         reload(&mut model);
     }
@@ -558,7 +570,195 @@ const RETOLD: &[Retold] = &[
         "<C-r>",
         "redid: 1 reopened; 1 stopped",
     ],
+    // a claim the undo gives back, after the clause of its task
+    [
+        "A\nB started:2026-09-29T0700Z owner:agent3\n",
+        "jx",
+        "|",
+        "u",
+        "undid: 2 done: B; 2 is claimed by agent3",
+    ],
+    [
+        CLAIMED,
+        "3x",
+        "|",
+        "u",
+        "undid: 1 done: A; 1 is claimed by agent2; 2 done: B; \
+         2 is claimed by agent2; 3 done: C; 3 is claimed by agent3",
+    ],
+    // from the done line, whatever another program added after it
+    [
+        "A started:2026-09-29T0700Z owner:agent2\nB\n",
+        ":set auto_archive<CR>x",
+        "|x 2026-09-28 Z\n",
+        "u",
+        "undid: 1 done: A; 1 is claimed by agent2",
+    ],
+    // a line with an owner and no start holds no claim
+    [
+        "A owner:agent2\n",
+        "ccA started:2026-09-29T0700Z owner:agent2<Esc>",
+        "|",
+        "u",
+        "undid: 1 A started:2026-09-29T0700Z owner:agent2 owner:agent2; \
+         1 was claimed by agent2",
+    ],
+    // in file order: a line that gained a claim before one that changed it
+    [
+        "A started:2026-09-29T0700Z owner:agent2\n\
+         B started:2026-09-29T0700Z owner:agent2 owner:agent3\n",
+        "Vj:untag owner:agent2<CR>",
+        "|",
+        "u",
+        "undid: 2 tasks changed; 1 is claimed by agent2; \
+         2 was claimed by agent3; 2 is claimed by agent2",
+    ],
+    // a done line between held ones holds none: given back an owner
+    [
+        DONE_BETWEEN,
+        ":untag 2 owner:agent2<CR>",
+        "|",
+        "u",
+        "undid: 2 untagged owner:agent2",
+    ],
+    // nor loses one
+    [
+        DONE_BETWEEN,
+        ":untag 2 owner:agent2<CR>u",
+        "|",
+        "<C-r>",
+        "redid: 2 untagged owner:agent2",
+    ],
+    // twins taken back from the done file, each from a line of its own
+    [
+        "A started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n",
+        ":set auto_archive<CR>Vjx",
+        "|",
+        "u",
+        "undid: 2 tasks changed; 1 is claimed by agent2; \
+         2 is claimed by agent2",
+    ],
+    // before the notice its own write finds
+    [
+        "A id:b\nB\n",
+        "ccA started:2026-09-29T0700Z owner:agent2<Esc>",
+        "A started:2026-09-29T0700Z owner:agent2 id:b\nB\nC id:b\n",
+        "u",
+        "undid: 1 A started:2026-09-29T0700Z owner:agent2 id:b; \
+         1 was claimed by agent2; id:b is on 2 lines of todo.txt",
+    ],
+    // after a clause that names a task no row shows
+    [
+        "Ant started:2026-09-29T0700Z owner:agent2 id:a\n\
+         Bee started:2026-09-29T0700Z owner:agent3\n",
+        ":set auto_archive<CR>xu/Bee<CR>",
+        "|",
+        "<C-r>",
+        "redid: line 1 done: Ant; archived to done.txt as 1; \
+         1 was claimed by agent2; hides at the next key or in 2 seconds",
+    ],
+    // twins another writer moved down, or up, each from a line of its own
+    [
+        "A started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n\
+         B started:2026-09-29T0700Z owner:agent3\n",
+        ":set auto_archive<CR>ggVjjxu",
+        "Z\nA started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n\
+         B started:2026-09-29T0700Z owner:agent3\n",
+        "<C-r>",
+        "redid: 3 tasks changed; 2 was claimed by agent2; \
+         3 was claimed by agent2; 4 was claimed by agent3; hides at the next \
+         key or in 2 seconds",
+    ],
+    [
+        "Z\nA started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n\
+         B started:2026-09-29T0700Z owner:agent3\n",
+        ":set auto_archive<CR>jVjjxu",
+        "A started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n\
+         B started:2026-09-29T0700Z owner:agent3\n",
+        "<C-r>",
+        "redid: 3 tasks changed; 1 was claimed by agent2; \
+         2 was claimed by agent2; 3 was claimed by agent3; hides at the next \
+         key or in 2 seconds",
+    ],
+    // twins another writer split, each from the line of its own number
+    [
+        "A started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n",
+        ":set auto_archive<CR>ggVjjxu",
+        "A started:2026-09-29T0700Z owner:agent2\nZ\n\
+         A started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n",
+        "<C-r>",
+        "redid: 3 tasks changed; 1 was claimed by agent2; \
+         3 was claimed by agent2; 4 was claimed by agent2; hides at the next \
+         key or in 2 seconds",
+    ],
+    // twins whose done lines another writer moved up, each from its own
+    [
+        "A started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n\
+         A started:2026-09-29T0700Z owner:agent2\n\
+         B0 started:2026-09-29T0700Z owner:agent2\n\
+         |x 2026-09-01 old\nx 2026-09-01 old\n",
+        ":set auto_archive<CR>ggVGx",
+        "||x 2026-09-29 A started:2026-09-29T0700Z ended:2026-09-29T0900Z\n\
+         x 2026-09-29 A started:2026-09-29T0700Z ended:2026-09-29T0900Z\n\
+         x 2026-09-29 A started:2026-09-29T0700Z ended:2026-09-29T0900Z\n\
+         x 2026-09-29 B0 started:2026-09-29T0700Z ended:2026-09-29T0900Z\n",
+        "u",
+        "undid: 4 tasks changed; 1 is claimed by agent2; \
+         2 is claimed by agent2; 3 is claimed by agent2; \
+         4 is claimed by agent2",
+    ],
+    // a task no row shows after those that are, named by its id
+    [
+        "Ant started:2026-09-29T0700Z owner:agent2 id:a\n\
+         Bee started:2026-09-29T0700Z owner:agent2\n",
+        "Vjdu/Bee<CR>",
+        "|",
+        "<C-r>",
+        "redid: 2 tasks changed; 1 was claimed by agent2; \
+         id:a was claimed by agent2",
+    ],
+    // in a sorted view, in the order of the rows, both ways
+    [
+        SORTED,
+        ":sort priority<CR>:set auto_archive<CR>ggVjx",
+        "|",
+        "u",
+        "undid: 2 tasks changed; 1 is claimed by agent2; \
+         2 is claimed by agent2",
+    ],
+    [
+        SORTED,
+        ":sort priority<CR>:set auto_archive<CR>ggVjxu",
+        "|",
+        "<C-r>",
+        "redid: 2 tasks changed; 1 was claimed by agent2; \
+         2 was claimed by agent2; hides at the next key or in 2 seconds",
+    ],
 ];
+
+/// Two tasks an agent holds, the second first by priority.
+const SORTED: &str = "B started:2026-09-29T0700Z owner:agent2\n\
+                      (A) A started:2026-09-29T0700Z owner:agent2\n";
+
+/// A done line an agent held, between two open lines it holds.
+const DONE_BETWEEN: &str = "A started:2026-09-29T0700Z owner:agent2
+x 2026-09-28 B started:2026-09-29T0700Z owner:agent2
+C started:2026-09-29T0700Z owner:agent2
+";
+
+/// Three tasks two agents hold.
+const CLAIMED: &str = "A started:2026-09-29T0700Z owner:agent2\n\
+                       B started:2026-09-29T0700Z owner:agent2\n\
+                       C started:2026-09-29T0700Z owner:agent3\n";
 
 /// An undo or a redo says nothing of its step that is no longer true. A
 /// `dep:` it gives back or takes names the task the id finds now in the
@@ -1009,9 +1209,10 @@ type Walk = (
     fn(usize) -> String,
 );
 
-/// Steps that say one clause per row, each told again: a claim of each row
-/// a redo takes, from rows it takes out or keeps (`claim_now`), and what
-/// each row now waits for an undo gives back (`relinked`).
+/// Steps that say a clause or two per row, each told again: a claim of each
+/// row a redo takes, from rows it takes out or keeps, or an undo gives back
+/// or changes (`claimed::changed`), and what each row now waits for an undo
+/// gives back (`relinked`).
 const WALKS: &[Walk] = &[
     (
         " started:2026-12-01T1000Z owner:agent2",
@@ -1033,6 +1234,34 @@ const WALKS: &[Walk] = &[
         |_| "VGtu".to_owned(),
         "<C-r>",
         |n| format!("; {n} was claimed by agent2"),
+    ),
+    (
+        " started:2026-12-01T1000Z owner:agent2",
+        |_| "VGx".to_owned(),
+        "u",
+        |n| format!("; {n} is claimed by agent2"),
+    ),
+    // every odd row agent3's after agent2's: two notes each, in order
+    (
+        " started:2026-12-01T1000Z owner:agent2",
+        |n| {
+            let odd: Vec<String> =
+                (1..=n).step_by(2).map(|i| i.to_string()).collect();
+            format!(
+                ":tag {} owner:agent3<CR>ggVG:untag owner:agent2<CR>",
+                odd.join(",")
+            )
+        },
+        "u",
+        |n| {
+            let note = |i: usize| match i % 2 {
+                1 => format!(
+                    "; {i} was claimed by agent3; {i} is claimed by agent2"
+                ),
+                _ => format!("; {i} is claimed by agent2"),
+            };
+            (1..=n).map(note).collect()
+        },
     ),
 ];
 

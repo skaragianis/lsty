@@ -1,7 +1,7 @@
 //! What a note says of a task archived: the done line it went to, which the
 //! key wrote, and the line of the todo file it left.
 
-use super::{Echo, Files, Held, Kind, Press, Spot, line_at};
+use super::{Files, Held, Press, Spot, line_at};
 
 /// Whether a stop names the claim of `was`, the line it read: its first
 /// owner, none for the person's own (core `other_holder`). Only a started
@@ -10,18 +10,12 @@ pub(super) fn claimed_by(holder: Option<&str>, was: &[u8]) -> bool {
     Held::of(was).owner.as_deref() == holder
 }
 
-/// Whether `kind` echoes a line that archived its task: it says its claim
-/// by the line it went to, which the clause that follows names.
-pub(super) const fn archives(kind: &Kind) -> bool {
-    matches!(kind, Kind::Echo(Echo::Done { archived: true, .. }))
-}
-
 /// Whether the press sent the line `at` of the files `before` it to the
 /// other file: its step paired the line's bytes with a line there. Its task
 /// is then named by the line it went to, never by its row before (106).
 pub(super) fn sent(press: &Press<'_>, before: &Files, at: Spot) -> bool {
     let line = line_at(before, at);
-    line.is_some_and(|l| press.pairs.iter().any(|p| p.todo == l))
+    line.is_some_and(|l| press.pairs.iter().any(|p| *p.todo == *l))
 }
 
 /// The claims of the lines of the other file the press's step paired with

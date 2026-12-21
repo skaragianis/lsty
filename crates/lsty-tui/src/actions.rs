@@ -1,7 +1,7 @@
 //! The keys that write: each one runs the single command it resolves to,
 //! as the human.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 
 use lsty_cli::{Inline, Places};
 use lsty_core::{
@@ -27,6 +27,81 @@ use crate::{
     prompt::summarize,
     track::{Moves, Place, Stepped, Touched, Wrote, place_of},
 };
+
+/// Names a task by its place in the list shown, or in `was` when the write
+/// removed it; a task with no row by its `id:`, else its line, and by its
+/// line in a clause that says its id. The clause that says where a task
+/// went (archived or moved) is left out when it shows at the row it had.
+pub(crate) struct Namer<'a> {
+    model: &'a Model,
+    /// The row shown of each task of the list, read once a name asks for
+    /// one.
+    now: OnceCell<Vec<usize>>,
+    was: &'a Places,
+}
+
+impl Namer<'_> {
+    /// The row a task of `source` at `place` is shown at.
+    fn row(
+        &self,
+        source: Source,
+        place: Option<errs::Place>,
+    ) -> Option<usize> {
+        match place? {
+            errs::Place::Written(nr) => {
+                let model = self.model;
+                let now = self.now.get_or_init(|| rows_by_task(model));
+                let task = model.snap.at(source, nr)?;
+                let i = *now.get(task.task_id().index())?;
+                model.rows.get(i).map(|_| model.place(i))
+            }
+            errs::Place::Read(nr) => {
+                self.was.get(&Place { source, nr }).copied()
+            }
+        }
+    }
+
+    /// Names the task of `name` (by its id only `by_id`).
+    pub(crate) fn name(&self, name: &mut errs::Name, by_id: bool) {
+        let model = self.model;
+        // A task the write only adds is the field open for it.
+        let shown = match name.place {
+            None if model.new_field() => Shown::Row(model.field_at() + 1),
+            place => self
+                .row(name.source, place)
+                .map_or_else(|| unshown(&model.snap, name, by_id), Shown::Row),
+        };
+        name.shown = Some(shown);
+    }
+
+    /// `msg` with each task named.
+    pub(crate) fn msg(&self, mut msg: Msg) -> Msg {
+        // a task that shows at the row it had did not go anywhere
+        let stays = |m: Moved<'_>| {
+            let from = self.row(m.from.0, Some(m.from.1));
+            from.is_some() && from == self.row(m.to.source, m.to.place)
+        };
+        if moved(&msg).is_some_and(stays) {
+            msg.unmove();
+        }
+        // `id:t001 is id:t001` would not say which task it is
+        let by_id = !matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(..))));
+        msg.each_name(&mut |name| self.name(name, by_id));
+        msg
+    }
+}
+
+/// The row `model` shows each task of its list at, past the rows for
+/// none.
+fn rows_by_task(model: &Model) -> Vec<usize> {
+    let mut now = vec![usize::MAX; model.snap.tasks().len()];
+    for (i, row) in model.rows.iter().enumerate() {
+        if let Some(at) = now.get_mut(row.id.index()) {
+            *at = i;
+        }
+    }
+    now
+}
 
 /// A task an action is about, as the list showed it.
 #[derive(Clone)]
@@ -444,47 +519,24 @@ impl Model {
     }
 
     /// `msgs` with each task named by its place in the list shown, or in
-    /// `was` when the write removed it; a task with no row by its `id:`,
-    /// else its line, and by its line in a clause that says its id. The
-    /// clause that says where a task went (archived or moved) is left out
-    /// when it shows at the row it had.
+    /// `was` when the write removed it ([`Namer`]).
     pub(crate) fn placed(
         &self,
         msgs: impl IntoIterator<Item = Msg>,
         was: &Places,
     ) -> Vec<Msg> {
-        let now = self.lines();
-        let row = |source, place| match place? {
-            errs::Place::Written(nr) => now.get(&Place { source, nr }),
-            errs::Place::Read(nr) => was.get(&Place { source, nr }),
-        };
-        // A task the write only adds is the field open for it.
-        let shown = |name: &errs::Name, by_id| match name.place {
-            None if self.new_field() => Shown::Row(self.field_at() + 1),
-            place => row(name.source, place).map_or_else(
-                || unshown(&self.snap, name, by_id),
-                |&at| Shown::Row(at),
-            ),
-        };
-        // a task that shows at the row it had did not go anywhere
-        let stays = |m: Moved<'_>| {
-            let from = row(m.from.0, Some(m.from.1));
-            from.is_some() && from == row(m.to.source, m.to.place)
-        };
-        msgs.into_iter()
-            .map(|mut msg| {
-                if moved(&msg).is_some_and(stays) {
-                    msg.unmove();
-                }
-                // `id:t001 is id:t001` would not say which task it is
-                let by_id =
-                    !matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(..))));
-                msg.each_name(&mut |name| {
-                    name.shown = Some(shown(name, by_id));
-                });
-                msg
-            })
-            .collect()
+        let namer = self.namer(was);
+        msgs.into_iter().map(|msg| namer.msg(msg)).collect()
+    }
+
+    /// Names tasks by their places in the list shown, or in `was` when the
+    /// write removed them.
+    pub(crate) fn namer<'a>(&'a self, was: &'a Places) -> Namer<'a> {
+        Namer {
+            model: self,
+            now: OnceCell::new(),
+            was,
+        }
     }
 
     /// Whether the rule refuses `action` over the tasks of `count`, having
@@ -717,7 +769,8 @@ struct Moved<'a> {
 /// message ([`Msg::role`]): each change, and each note on one, which a
 /// redo alone says again unless it is a head (the first message of a task
 /// the write ran on, the first of all when it did not run on them one by
-/// one). No other note: not one of a task the write passed over.
+/// one). No other note: not one of a task the write passed over, nor one
+/// of a claim.
 fn said_again(outcome: &Outcome) -> Vec<Heard> {
     let heads = outcome
         .heads()
@@ -728,7 +781,7 @@ fn said_again(outcome: &Outcome) -> Vec<Heard> {
         let head = heads.binary_search(&at).is_ok();
         let (kept, redo_only) = match msg.role() {
             Role::Line => (true, false),
-            Role::Redone => (true, !head),
+            Role::Redone => (!is_claim(msg), !head),
             Role::Note | Role::Renewed => (false, false),
         };
         if kept {
@@ -739,6 +792,12 @@ fn said_again(outcome: &Outcome) -> Vec<Heard> {
         }
     }
     said
+}
+
+/// Whether `msg` is a note of a claim, which an undo or a redo says as
+/// its own write changed it (`claimed::changed`), never from its step.
+fn is_claim(msg: &Msg) -> bool {
+    matches!(msg.clause(), Some(Clause::Of(_, Of::Claim(..))))
 }
 
 /// What a message that says where a task went names: an archived task, or a

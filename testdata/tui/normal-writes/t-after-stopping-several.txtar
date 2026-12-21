@@ -67,7 +67,7 @@ Mail started:2026-09-29T0700Z owner:agent2
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 2 doing  undid: 2 tasks changed  n new  x done  t stop  T wont       1|2  9.9.9
+ N  sort(manual)  ▶ 2 doing  undid: 2 tasks changed; 1 is claimed by agent1; 2 is claimed by agent2
 -- selection-then-selection --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ▷ Call                                                                                     0m │
@@ -91,7 +91,7 @@ Mail started:2026-09-29T0700Z owner:agent2
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  undid: put back as it was  n new  x done  t start  T wont  gD today    1|2  9.9.9
+ N  sort(manual)  undid: put back as it was; 1 was claimed by agent1; 2 was claimed by agent2
 -- t-then-count-of-one --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ▶ Call                                                                                     1h │
