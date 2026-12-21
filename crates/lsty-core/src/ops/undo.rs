@@ -84,6 +84,24 @@ impl FileRecord {
         }
     }
 
+    /// The index into `changes` of the change that read line `nr`, if
+    /// any: they stand in the order of the lines read, those the step
+    /// added last.
+    #[must_use]
+    pub fn read_change(&self, nr: Nr) -> Option<usize> {
+        let read = self.changes.partition_point(|c| c.nr_before.is_some());
+        let rows = self.changes.get(..read)?;
+        rows.binary_search_by_key(&Some(nr), |c| c.nr_before).ok()
+    }
+
+    /// The first and last line numbers the changes read.
+    #[must_use]
+    pub fn read_range(&self) -> Option<(Nr, Nr)> {
+        let first = self.changes.first()?.nr_before?;
+        let read = self.changes.partition_point(|c| c.nr_before.is_some());
+        Some((first, self.changes.get(read.checked_sub(1)?)?.nr_before?))
+    }
+
     /// Every line before, without its ending.
     #[must_use]
     pub fn pre(&self) -> &[Arc<[u8]>] {
@@ -203,6 +221,9 @@ impl StagedFile {
             elsewhere |= back.is_some_and(|id| before.shared_in(id, other));
             changes.push(c);
         }
+        debug_assert!(
+            changes.is_sorted_by_key(|c| (c.nr_before.is_none(), c.nr_before))
+        );
         let mut rec = FileRecord::new(
             self.source,
             shared_lines(before.file(self.source)),

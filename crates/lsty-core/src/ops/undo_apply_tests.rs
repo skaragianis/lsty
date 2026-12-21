@@ -974,9 +974,17 @@ fn a_duplicate_of_the_old_last_line_appended_later_keeps_its_newline() {
 fn a_redo_after_such_an_undo_archives_again() {
     let (dir, back) = undone("A\nx 2026-09-01 D1\n", "x 2026-08-01 Old", "");
     assert_eq!(dir.done(), "x 2026-08-01 Old");
-    redo(&dir.env(), &back).expect("redo");
-    assert_eq!(dir.done(), "x 2026-08-01 Old\nx 2026-09-01 D1\n");
+    outside(&dir, "", "x 2026-08-01 Old\nx 2026-09-02 Twin\n");
+    let mut again = redo(&dir.env(), &back).expect("redo");
+    assert_eq!(
+        dir.done(),
+        "x 2026-08-01 Old\nx 2026-09-01 D1\nx 2026-09-02 Twin\n"
+    );
     assert_eq!(dir.todo(), "A\n");
+    // the file is as the redo left it: the undo leaves no blank line
+    let rec = again.take_undo().expect("record");
+    undo_it(&dir.env(), &rec).expect("undo");
+    assert_eq!(dir.done(), "x 2026-08-01 Old\nx 2026-09-02 Twin\n");
 }
 
 #[test]
@@ -1023,8 +1031,19 @@ fn a_moved_block_leaves_the_unstaged_lines_paired() {
 }
 
 /// The own changes of a record as `source kind text`, then the number
-/// of changes that are not.
+/// of changes that are not. Each change that read a line is found by it.
 fn owned(rec: &UndoRecord) -> (Vec<String>, usize) {
+    for f in &rec.files {
+        let read: Vec<Nr> =
+            f.changes.iter().filter_map(|c| c.nr_before).collect();
+        for (i, c) in f.changes.iter().enumerate() {
+            let found = c.nr_before.map(|nr| f.read_change(nr));
+            assert_eq!(found, c.nr_before.map(|_| Some(i)), "{f:?}");
+        }
+        assert_eq!(f.read_change(Nr::new(u32::MAX).expect("nr")), None);
+        let ends = read.iter().min().zip(read.iter().max());
+        assert_eq!(f.read_range(), ends.map(|(&a, &b)| (a, b)), "{f:?}");
+    }
     let all = rec.files.iter().flat_map(|f| {
         f.changes.iter().map(move |c| {
             let text = if c.after.is_empty() {
