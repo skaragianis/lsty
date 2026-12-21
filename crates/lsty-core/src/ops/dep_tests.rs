@@ -214,11 +214,38 @@ const DEP_ROWS: &[Case] = &[
     },
     Case {
         name: "dep again on a cycle is a no-op",
-        todo: "A id:a dep:b\nB id:b dep:a\n",
+        todo: "A id:a dep:b\nB id:b dep:a\nC id:c dep:a\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Dep("1", "2,3", None),
+                cycle("1 → 3 → 1 would be a dependency cycle", &[1, 3, 1]),
+            ),
+            step(
+                Call::Dep("1", "2", None),
+                no_op(
+                    "A id:a dep:b\nB id:b dep:a\nC id:c dep:a\n",
+                    &["1 already waits for 2"],
+                ),
+            ),
+        ],
+    },
+    Case {
+        name: "a loop beside a held dep is said before the twin",
+        todo: "A id:a dep:b\nB id:b dep:c\nC id:c\nD id:a\n",
         done: None,
         steps: &[step(
-            Call::Dep("1", "2", None),
-            no_op("A id:a dep:b\nB id:b dep:a\n", &["1 already waits for 2"]),
+            Call::Dep("2", "3,1", None),
+            cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+        )],
+    },
+    Case {
+        name: "dep on itself again is a no-op",
+        todo: "A id:a dep:a\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1", "1", None),
+            no_op("A id:a dep:a\n", &["1 already waits for 1"]),
         )],
     },
     Case {
