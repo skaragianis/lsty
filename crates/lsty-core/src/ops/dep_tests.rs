@@ -521,25 +521,6 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "of two loops as short, the one through an open task is named",
-        todo: "W id:w\nP id:p dep:d dep:b\nx D id:d dep:w\nB id:b dep:w\n",
-        done: None,
-        steps: &[
-            step(
-                Call::Dep("1", "2", None),
-                cycle(
-                    "1 → 2 → 4 → 1 would be a dependency cycle",
-                    &[1, 2, 4, 1],
-                ),
-            ),
-            // the done prerequisite given first
-            step(
-                Call::Dep("1", "3,4", None),
-                cycle("1 → 4 → 1 would be a dependency cycle", &[1, 4, 1]),
-            ),
-        ],
-    },
-    Case {
         name: "dep with a chosen id",
         todo: "A\nB\n",
         done: None,

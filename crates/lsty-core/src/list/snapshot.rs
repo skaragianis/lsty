@@ -397,7 +397,8 @@ impl Params {
 }
 
 /// Where a task's links sit in the store of every task's: its
-/// prerequisites, its blockers first.
+/// prerequisites, the open ones first, which are its blockers when it is
+/// open; a done task has none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Linked {
     pub(super) start: u32,
@@ -500,8 +501,8 @@ impl Snapshot {
             .unwrap_or_default()
     }
 
-    /// The prerequisites of `task`, open or done: the blockers, then the
-    /// rest, each in the order of the `dep:` tokens.
+    /// The prerequisites of `task`, the open ones first, then the done
+    /// ones, each in the order of the `dep:` tokens.
     pub(crate) fn waits(&self, task: &Task) -> &[TaskId] {
         let start = index(task.links.start);
         let all = start..start + index(task.links.waits);

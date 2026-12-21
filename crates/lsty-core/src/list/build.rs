@@ -286,7 +286,8 @@ fn link(
 ) -> (Vec<TaskId>, Vec<Range<usize>>) {
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
     let open = |r: &Row<'_>| r.open;
-    // A task's prerequisites, one per `dep:`, its blockers first.
+    // A task's prerequisites, one per `dep:`, the open ones first: its
+    // blockers, when it is open too.
     let mut store = Vec::with_capacity(lines.deps.len());
     let (mut rest, mut dangling) = (Vec::new(), Vec::new());
     let tasks = lines.tasks.iter_mut().zip(&lines.rows);
@@ -297,13 +298,13 @@ fn link(
                 dangling.extend(tag_value(row.line, b"dep", dep));
                 continue;
             };
-            if open(row) && lines.rows.get(pre).is_some_and(open) {
+            if lines.rows.get(pre).is_some_and(open) {
                 store.push(TaskId::new(pre, serial));
             } else {
                 rest.push(TaskId::new(pre, serial));
             }
         }
-        let blockers = at(&store) - start;
+        let blockers = if open(row) { at(&store) - start } else { 0 };
         store.append(&mut rest);
         task.links = Linked {
             start,
