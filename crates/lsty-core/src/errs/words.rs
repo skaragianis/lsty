@@ -705,8 +705,6 @@ fn hint_words<'a>(words: Words) -> W<'a> {
         }
         Words::NoRefs => w.t("leave out the task numbers or ids"),
         Words::AfterId => w.t("use --after id:\u{2026}"),
-        Words::CompletionStamped => w.t("the completion date is stamped"),
-        Words::CreationStamped => w.t("the creation date is stamped"),
         Words::OneId => w.t("a task has one id"),
         Words::IdKept => w.t(id_kept!()),
         Words::Bar => w.t("write a|b, without spaces around the bar"),

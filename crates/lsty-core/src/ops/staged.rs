@@ -22,10 +22,14 @@ use crate::{
 pub(super) enum Path {
     /// One of lsty's own actions; its text is not checked for stamps.
     Action,
-    /// Text a person typed that may give the dates: the done mark and the
-    /// `id` must be left alone, the dates are text.
-    Typed,
-    /// Text a person typed; stamps must be left alone.
+    /// Stamps a person typed as stamps (`prepend`, `replace`): each may
+    /// change, as the op already read them.
+    Head,
+    /// A whole line a person typed: a stamp word typed is a stamp, but a
+    /// word of the task's own text may not become one.
+    Line,
+    /// Text a person typed (`append`, `tag`, `due`, `untag`, `del`): no
+    /// stamp may change.
     Text,
 }
 

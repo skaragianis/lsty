@@ -57,18 +57,26 @@ pub(super) fn edit_line(
 /// `text` with every `due:` and `t:` written as an ISO date and its first
 /// `rec:` checked.
 pub(super) fn resolve_line(text: &[u8], today: Date) -> Result<Vec<u8>> {
-    let expanded = expand(text, today, true)?;
-    check_rec(&Line::parse(&expanded))?;
+    let line = Line::parse(text);
+    let expanded = expand(&line, text, today, true)?;
+    // a date written over a `due:` or `t:` moves no other token
+    check_rec(&line)?;
     Ok(expanded)
 }
 
 /// `body` with the first `due:` and the first `t:` written as ISO dates.
 pub(super) fn expand_first(body: &[u8], today: Date) -> Result<Vec<u8>> {
-    expand(body, today, false)
+    expand(&Line::parse(body), body, today, false)
 }
 
-fn expand(body: &[u8], today: Date, all: bool) -> Result<Vec<u8>> {
-    let line = Line::parse(body);
+/// `body`, read as `line`, with the first `due:` and `t:`, or `all` of
+/// them, written as ISO dates.
+fn expand(
+    line: &Line,
+    body: &[u8],
+    today: Date,
+    all: bool,
+) -> Result<Vec<u8>> {
     let mut seen = [false; 2];
     let mut out = Vec::with_capacity(body.len());
     let mut last = 0;

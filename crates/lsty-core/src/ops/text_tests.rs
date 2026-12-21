@@ -318,14 +318,7 @@ const APPEND: &[Case] = &[
                     &["1 (A) 2026-01-01 note Call"],
                 ),
             ),
-            (
-                "2",
-                Op::Append("2026-01-01 note"),
-                Want::Done(
-                    "(A) 2026-01-01 note Call\n(B) 2026-01-01 note\n",
-                    &["2 (B) 2026-01-01 note"],
-                ),
-            ),
+            ("2", Op::Append("2026-01-01 note"), STAMP_2),
         ],
     ),
     (

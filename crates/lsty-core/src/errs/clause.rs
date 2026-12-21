@@ -827,8 +827,6 @@ pub enum Words {
     AgentIds,
     NoRefs,
     AfterId,
-    CompletionStamped,
-    CreationStamped,
     OneId,
     IdKept,
     Bar,

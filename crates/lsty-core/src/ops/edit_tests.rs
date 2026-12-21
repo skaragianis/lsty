@@ -12,13 +12,14 @@ use crate::{
 };
 
 /// Name, file when picked, file when saved, typed text, and the result:
-/// the file and the messages, or the code of the refusal.
+/// the file and the messages, or the code and, unless empty, the hint of
+/// the refusal.
 type Row = (
     &'static str,
     &'static str,
     &'static str,
     &'static str,
-    Result<(&'static str, &'static str), Code>,
+    Result<(&'static str, &'static str), (Code, &'static str)>,
 );
 
 const ROWS: &[Row] = &[
@@ -41,21 +42,21 @@ const ROWS: &[Row] = &[
         "Call client\nBuy\n",
         "Phone client\nBuy\n",
         "Ring client",
-        Err(Code::EditConflict),
+        Err((Code::EditConflict, "")),
     ),
     (
         "deleted meanwhile",
         "Call client\nBuy\n",
         "Buy\n",
         "Ring client",
-        Err(Code::EditConflict),
+        Err((Code::EditConflict, "")),
     ),
     (
         "stamp",
         "Call client\n",
         "Call client\n",
         "x 2026-09-29 Call client",
-        Err(Code::WrongState),
+        Err((Code::WrongState, "")),
     ),
     (
         "a date changed",
@@ -93,7 +94,7 @@ const ROWS: &[Row] = &[
         "Call id:k3f9\n",
         "Call id:k3f9\n",
         "Call id:zzzz",
-        Err(Code::WrongState),
+        Err((Code::WrongState, "")),
     ),
     (
         "relative dates",
@@ -128,14 +129,24 @@ const ROWS: &[Row] = &[
         "owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
         "owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
         "owner:agent1 2026-01-01 A",
-        Err(Code::WrongState),
+        Err((Code::WrongState, "")),
     ),
     (
         "a line cleared meanwhile",
         "Call client\nBuy\n",
         "\nBuy\n",
         "Ring client",
-        Err(Code::EditConflict),
+        Err((Code::EditConflict, "")),
+    ),
+    (
+        "an own date that only tags follow",
+        "2026-12-01\n",
+        "2026-12-01\n",
+        "2026-12-01 +a",
+        Err((
+            Code::WrongState,
+            "the text would start with a stamp-like word; reword it first",
+        )),
     ),
 ];
 
@@ -171,11 +182,14 @@ fn follows_the_task_through_the_editor_session() {
                 let said = said(&message.split('\n').collect::<Vec<_>>());
                 assert_eq!(outcome.messages(), said, "{name}");
             }
-            (Err(err), Err(code)) => {
+            (Err(err), Err((code, hint))) => {
                 assert_eq!(err.code(), *code, "{name}: {}", err.message());
+                if !hint.is_empty() {
+                    assert_eq!(parts(&err).2, *hint, "{name}");
+                }
                 assert_eq!(dir.todo(), *saved, "{name}");
             }
-            (Ok(_), Err(code)) => panic!("{name}: wanted {code:?}"),
+            (Ok(_), Err((code, _))) => panic!("{name}: wanted {code:?}"),
             (Err(err), Ok(_)) => panic!("{name}: {}", err.message()),
         }
     }

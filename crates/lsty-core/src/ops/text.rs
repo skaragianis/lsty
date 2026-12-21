@@ -4,7 +4,7 @@
 use super::{
     claim::{ClaimMode, Guard},
     env::Env,
-    lifecycle::{ClaimOpts, hollowed},
+    lifecycle::ClaimOpts,
     newline::refuse_break,
     refs::Target,
     result::Outcome,
@@ -44,10 +44,7 @@ pub fn append(
         tx.each_edit(targets, &env.actor, |tx, id| {
             let old = tx.line_of(id)?;
             let raw = appended(old, text.as_bytes());
-            if turns_to_stamps(old, &raw) {
-                return Err(tx.stamp_word_refusal(id));
-            }
-            write_typed(tx, env, id, raw)
+            write_typed(tx, env, id, (raw, Path::Text))
         })
     })
 }
@@ -73,18 +70,18 @@ pub fn prepend(
             let words = [typed.description, b" ", old.description()];
             let raw = restamped(old, &typed, trim(&words.concat()))
                 .ok_or_else(|| tx.stamp_word_refusal(id))?;
-            write_typed(tx, env, id, raw)
+            write_typed(tx, env, id, (raw, Path::Head))
         })
     })
 }
 
-/// Writes `raw` as the typed new line of task `id`, or says it is
-/// unchanged.
+/// Writes `raw` as the new line of task `id` a person typed on `path`, or
+/// says it is unchanged.
 pub(super) fn write_typed(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
-    raw: Vec<u8>,
+    (raw, path): (Vec<u8>, Path),
 ) -> Result<()> {
     let old = tx.line_of(id)?.clone();
     let name = tx.name(id);
@@ -92,31 +89,10 @@ pub(super) fn write_typed(
         tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
-    let new = tx.set_edited_on(env, id, Line::parse(raw), Path::Typed)?;
+    let new = tx.set_edited_on(env, id, Line::parse(raw), path)?;
     tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
     tx.say_repeats(&name, &old, &new);
     Ok(())
-}
-
-/// Whether `raw` (`old` with a text appended) is refused: `old` held its
-/// one word and the line now reads it as a stamp, so it holds less. A line
-/// of more words keeps one, so it is not parsed; a line with no word (a
-/// date alone) has none to lose, so a text added to it is written.
-fn turns_to_stamps(old: &Line, raw: &[u8]) -> bool {
-    if !lone_word(old) {
-        return false;
-    }
-    let new = Line::parse(raw);
-    hollowed(old, &new) && !old.same_stamps(&new)
-}
-
-/// Whether the line has one plain word at most: the only line an appended
-/// text can leave with none, when that word reads back as a stamp.
-fn lone_word(line: &Line) -> bool {
-    line.tokens()
-        .filter(|t| t.kind == Kind::Word)
-        .nth(1)
-        .is_none()
 }
 
 /// The text goes after the line, or before the `id:` that ends it, which
@@ -164,7 +140,7 @@ pub fn replace(
             let old = tx.line_of(id)?;
             let raw = replaced(old, &typed)
                 .ok_or_else(|| tx.stamp_word_refusal(id))?;
-            write_typed(tx, env, id, raw)
+            write_typed(tx, env, id, (raw, Path::Head))
         })
     })
 }

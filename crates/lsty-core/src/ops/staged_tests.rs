@@ -508,7 +508,8 @@ type Edited = (Path, &'static [u8], bool, bool);
 
 const EDITED: &[Edited] = &[
     (Path::Text, b"a", false, true),
-    (Path::Typed, b"a", false, true),
+    (Path::Line, b"a", false, true),
+    (Path::Head, b"a", false, true),
     (Path::Action, b"a", false, false),
     (Path::Text, b"a", true, false),
     (Path::Text, b"", false, false),
