@@ -49,15 +49,17 @@ pub fn dep(
 }
 
 /// Refuses to make a waiting task wait for a prerequisite that is it or
-/// waits for it, before any link reads an id: no new id lifts it.
+/// waits for it, before any link reads an id: no new id lifts it. A
+/// prerequisite it waits for already is no new link.
 fn no_loop(tx: &mut Tx, waiting: &[Target], pres: &[TaskId]) -> Result<()> {
     for target in waiting {
         let Ok(Picked::Task(task)) = tx.target(target) else {
             continue;
         };
         let snap = &tx.snap;
-        let pres = pres.iter().copied();
-        if let Some(path) = snap.loop_through(task, pres, Task::waits) {
+        let held = snap.task(task).map_or(&[][..], Task::waits);
+        let new = pres.iter().copied().filter(|p| !held.contains(p));
+        if let Some(path) = snap.loop_through(task, new, Task::waits) {
             return Err(tx.cycle_error(snap, &path));
         }
     }

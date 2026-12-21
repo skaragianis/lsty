@@ -213,6 +213,15 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
+        name: "dep again on a cycle is a no-op",
+        todo: "A id:a dep:b\nB id:b dep:a\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("1", "2", None),
+            no_op("A id:a dep:b\nB id:b dep:a\n", &["1 already waits for 2"]),
+        )],
+    },
+    Case {
         name: "dep again is a no-op",
         todo: "A id:parser\nB dep:parser\n",
         done: None,
