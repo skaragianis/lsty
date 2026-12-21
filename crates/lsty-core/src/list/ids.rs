@@ -362,7 +362,7 @@ pub(super) fn finds<T: Copy + PartialEq>(
 /// `finds` by counts: whether the id finds `own`, a line of `source`,
 /// when `others` is how many other lines of each file carry it, the todo
 /// file's first.
-pub(crate) const fn finds_among(source: Source, others: [usize; 2]) -> bool {
+pub const fn finds_among(source: Source, others: [usize; 2]) -> bool {
     others[0] == 0 && (matches!(source, Source::Todo) || others[1] == 0)
 }
 

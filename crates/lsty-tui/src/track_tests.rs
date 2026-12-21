@@ -71,7 +71,7 @@ type Pairing = (
     Went,
 );
 
-const PAIRING: [Pairing; 50] = [
+const PAIRING: [Pairing; 57] = [
     // An unchanged line, beside lines that came, changed or went.
     ("A\nB\nC\n", "", "A\nB\nC\n", "", 2, Went::To(1)),
     ("A\nB\nC\n", "", "X\nA\nB\nC\n", "", 2, Went::To(2)),
@@ -284,6 +284,64 @@ const PAIRING: [Pairing; 50] = [
         1,
         Went::Near(0),
     ),
+    // A line kept unchanged is its own task, so its id finds the twin that
+    // changed, on its line or moved; never when more than one stays untold.
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "A2 id:b\nB id:b\n",
+        "",
+        1,
+        Went::To(0),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "A id:b\nB2 id:b\n",
+        "",
+        2,
+        Went::To(1),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "B id:b\nA2 id:b\n",
+        "",
+        1,
+        Went::To(1),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "x C id:b\n",
+        "A2 id:b\nB id:b\n",
+        "x C id:b\n",
+        1,
+        Went::To(0),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "A2 id:b\nB id:b\nZ id:b\n",
+        "",
+        1,
+        Went::Near(0),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "A2 id:b\nB2 id:b\n",
+        "",
+        1,
+        Went::Near(0),
+    ),
+    (
+        "A id:b\nB id:b\nC\n",
+        "",
+        "A2 id:b\nC\n",
+        "",
+        1,
+        Went::Near(0),
+    ),
 ];
 
 #[test]
@@ -314,6 +372,23 @@ fn a_task_is_paired_after_an_outside_edit() {
     let snap = snapshot("A\nB\n", "x C\n", NOW);
     let moves = Moves::new(&snap, &snap, None);
     assert_eq!(moves.follow(at(Source::Todo, 2)), Some(at(Source::Todo, 2)));
+    // A done line follows its id only while no other line carries it that
+    // the edit changed, in either file: (old todo, old done, new todo, new
+    // done, where done line 1 went).
+    let done = Some(at(Source::Done, 1));
+    let table = [
+        ("", "x A id:b\n", "", "x A2 id:b\n", done),
+        ("", "x A id:b\n", "C id:b\n", "x A2 id:b\n", None),
+        ("C id:b\n", "x A id:b\n", "C id:b\n", "x A2 id:b\n", done),
+        ("", "x A id:b\n", "", "x A2 id:b\nx Z id:b\n", None),
+        ("", "x A id:b\nx B id:b\n", "", "x A2 id:b\n", None),
+    ];
+    for (old_todo, old_done, todo, new_done, to) in table {
+        let old = snapshot(old_todo, old_done, NOW);
+        let new = snapshot(todo, new_done, NOW);
+        let moves = Moves::new(&old, &new, None);
+        assert_eq!(moves.follow(at(Source::Done, 1)), to, "{new_done:?}");
+    }
 }
 
 fn lines(text: &str) -> Vec<Arc<[u8]>> {
