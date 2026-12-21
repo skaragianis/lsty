@@ -1,10 +1,7 @@
 //! `archive`: move the done lines of the todo file to the done file and
 //! remove the blank lines of the todo file.
 
-use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{
     env::Env, moves::FEW, refs::Target, result::Outcome, run::run,
@@ -151,9 +148,9 @@ impl Tx {
             done = std::mem::take(&mut left);
         }
         let mut finished = Vec::new();
-        for &(id, ref raw) in &done {
-            let (line, over) =
-                self.stage_in(Source::Done, id, Arc::clone(raw))?;
+        let count = done.len();
+        for (id, raw) in done {
+            let (line, over) = self.stage_in(Source::Done, id, raw)?;
             self.push_primary(line);
             if let Some(key) = over {
                 finished.push((line, key));
@@ -161,7 +158,7 @@ impl Tx {
         }
         self.write_over(finished.iter().map(|&(line, _)| line));
         Ok(Moved {
-            count: done.len(),
+            count,
             finished,
             left: left.into_iter().map(|(id, _)| id).collect(),
         })
@@ -177,14 +174,15 @@ impl Tx {
         named: Option<&HashSet<TaskId>>,
         known: &mut HashMap<TaskId, bool>,
     ) -> bool {
-        let Some(key) = self.id_text(id) else {
+        let task = self.snap.task(id).filter(|task| task.shares_id());
+        let Some(key) = task.and_then(|task| self.snap.id_text(task)) else {
             return true;
         };
         let moves = |task: &Task| {
             task.state() == State::Done
                 && named.is_none_or(|n| n.contains(&task.task_id()))
         };
-        let twins = self.snap.tasks_with_id(&key);
+        let twins = self.snap.tasks_with_id(key);
         let mut twins = twins.take_while(|t| t.source() == Source::Todo);
         twins.by_ref().take(FEW).all(moves)
             && twins.next().is_none_or(|next| {

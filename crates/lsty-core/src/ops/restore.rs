@@ -117,7 +117,7 @@ fn half_of(tx: &mut Tx, all: Sharers<'_>) -> Option<usize> {
             return tx.free_of(all.of(there, ask), same);
         };
         let id = all.snap.sharer(done)?.0.task_id();
-        if !tx.paired.contains(&id) {
+        if !tx.paired.contains(id) {
             return Some(done);
         }
     }
