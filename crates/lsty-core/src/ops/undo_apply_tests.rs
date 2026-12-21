@@ -1031,16 +1031,11 @@ fn a_moved_block_leaves_the_unstaged_lines_paired() {
 }
 
 /// The own changes of a record as `source kind text`, then the number
-/// of changes that are not. Each change that read a line is found by it.
+/// of changes that are not.
 fn owned(rec: &UndoRecord) -> (Vec<String>, usize) {
     for f in &rec.files {
         let read: Vec<Nr> =
             f.changes.iter().filter_map(|c| c.nr_before).collect();
-        for (i, c) in f.changes.iter().enumerate() {
-            let found = c.nr_before.map(|nr| f.read_change(nr));
-            assert_eq!(found, c.nr_before.map(|_| Some(i)), "{f:?}");
-        }
-        assert_eq!(f.read_change(Nr::new(u32::MAX).expect("nr")), None);
         let ends = read.iter().min().zip(read.iter().max());
         assert_eq!(f.read_range(), ends.map(|(&a, &b)| (a, b)), "{f:?}");
     }

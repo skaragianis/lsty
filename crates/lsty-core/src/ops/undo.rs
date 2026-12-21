@@ -91,14 +91,6 @@ impl FileRecord {
         &self.changes[..read]
     }
 
-    /// The index into `changes` of the change that read line `nr`, if
-    /// any.
-    #[must_use]
-    pub fn read_change(&self, nr: Nr) -> Option<usize> {
-        let rows = self.read();
-        rows.binary_search_by_key(&Some(nr), |c| c.nr_before).ok()
-    }
-
     /// The first and last line numbers the changes read.
     #[must_use]
     pub fn read_range(&self) -> Option<(Nr, Nr)> {
