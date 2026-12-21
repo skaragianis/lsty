@@ -429,7 +429,7 @@ impl<'a> Plan<'a> {
                 return Some(i);
             }
             (ChangeKind::Added, Some(i)) => {
-                unadd(file, i);
+                unadd(file, i, self.kept.is_none());
                 return Some(i);
             }
             (ChangeKind::Moved, Some(i)) => {
@@ -520,13 +520,16 @@ fn set_text(file: &mut StagedFile, index: usize, text: &[u8]) {
     }
 }
 
-/// Takes out a line the operation added: the done file keeps a blank
-/// line in its place (`trim_done_end` removes those at its end), the todo
-/// file loses the line.
-fn unadd(file: &mut StagedFile, index: usize) {
+/// Takes out a line the operation added: the todo file loses the line.
+/// The done file blanks it, and when the file is as the operation left it
+/// (`as_left`) loses it too; another writer's change since keeps the blank
+/// in its place (`trim_done_end` removes those at the end).
+fn unadd(file: &mut StagedFile, index: usize, as_left: bool) {
     if file.source == Source::Done {
         set_text(file, index, &[]);
-        return;
+        if !as_left {
+            return;
+        }
     }
     if let Some(row) = file.row_mut(index) {
         row.removed = true;
