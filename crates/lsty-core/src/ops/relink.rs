@@ -146,7 +146,8 @@ impl Tx {
         let index = self.dependent_of(relink)?;
         let at = self.todo.line_ref(index);
         let position = self.todo.position(index);
-        let name = Self::named_at(at, position).map_err(|_| Loss::Gone)?;
+        let name =
+            Self::named_at(at, position, None).map_err(|_| Loss::Gone)?;
         let row = &self.todo.rows()[index];
         let waits = |text: &Arc<[u8]>, id: &[u8]| {
             Line::parse_shared(text).tags().deps.contains(&id)

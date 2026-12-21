@@ -98,18 +98,18 @@ fn finish_task(
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
     let source = task.source();
-    let line = tx.snapshot().line(task).clone();
+    let line = tx.snapshot().line(task);
     // The mark, not the state: a call completes an open line of the done
     // file, and a press on tasks leaves it be.
     let left_be = source == Source::Done && env.unmarked == Unmarked::PassOver;
     if line.is_done() || left_be {
-        let (why, hint) = already_done(tx, id, &line, opts.wontdo);
+        let (why, hint) = already_done(tx, id, line, opts.wontdo);
         tx.pass(id, (why, None), hint);
         return Ok(());
     }
     refuse_unready(tx, &env.actor, task, fin)?;
-    let done = completion(env, &line, opts.wontdo);
-    tx.did(name.of(Of::Done(opts.wontdo, TaskWords::of(&line))));
+    let done = completion(env, line, opts.wontdo);
+    tx.did(name.of(Of::Done(opts.wontdo, TaskWords::of(line))));
     let wontdo = done.has_wontdo();
     if fin.archive && source == Source::Todo {
         archive_done(tx, id, done.shared())?;

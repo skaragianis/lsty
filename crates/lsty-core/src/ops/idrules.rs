@@ -116,7 +116,7 @@ impl Tx {
     ) -> Error {
         let mut refs = vec![self.snap.ref_of(task)];
         refs.extend(others.iter().filter_map(|&at| self.row_ref(at)));
-        if self.paired.contains(&task.task_id()) {
+        if self.paired.contains(task.task_id()) {
             refs.rotate_left(1);
         }
         let text = lossy(id);

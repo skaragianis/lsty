@@ -463,12 +463,14 @@ impl Tx {
             let mut copies = files.into_iter().flat_map(two).flatten();
             let (only, more) = (copies.next()?, copies.next());
             let (only, _) = snap.sharer(only)?;
-            let free = !self.paired.contains(&only.task_id());
+            let free = !self.paired.contains(only.task_id());
             (more.is_none() && only.source() == source && free).then_some(only)
         });
         let found = found.map(Task::task_id);
         if let Some(copy) = found {
-            self.paired.extend([id, copy]);
+            let tasks = self.snap.tasks().len();
+            self.paired.insert(id, tasks);
+            self.paired.insert(copy, tasks);
         }
         if lines > 1 + usize::from(found.is_some()) {
             self.crowded.push(id);
@@ -508,7 +510,7 @@ impl Tx {
         let is = |at| lines.get(at).is_some_and(|line| is(line.1));
         let taken = |at| {
             lines.get(at).is_some_and(|line| {
-                self.paired.contains(&line.0.task_id())
+                self.paired.contains(line.0.task_id())
                     || !lines.ask.by(line).may_fit()
             })
         };
@@ -534,10 +536,9 @@ impl Tx {
         line: LineRef,
         id: Vec<u8>,
     ) -> Result<()> {
-        let mut at = self.written_name(line)?;
-        if let Some(id) = Id::new(&id) {
-            at.typed = ["id:", id.as_str()].concat();
-        }
+        let typed = Id::new(&id).map(|id| ["id:", id.as_str()].concat());
+        let pos = self.file(line.source).position(line.index);
+        let at = Self::named_at(line, pos, typed)?;
         self.note(Clause::FinishedMove(at, id));
         self.did_last();
         Ok(())
@@ -616,14 +617,19 @@ impl Tx {
     /// file as it will be written.
     pub(super) fn written_name(&self, line: LineRef) -> Result<Name> {
         let at = self.file(line.source).position(line.index);
-        Self::named_at(line, at)
+        Self::named_at(line, at, None)
     }
 
     /// The line `line` named as [`Tx::written_name`] does, from its
-    /// position `at` in the file as it will be written.
-    pub(super) fn named_at(line: LineRef, at: Option<usize>) -> Result<Name> {
+    /// position `at` in the file as it will be written, typed as `typed`
+    /// or else by that line.
+    pub(super) fn named_at(
+        line: LineRef,
+        at: Option<usize>,
+        typed: Option<String>,
+    ) -> Result<Name> {
         let nr = at.and_then(Nr::from_index).ok_or_else(gone)?;
-        let typed = line.source.numbered(nr);
+        let typed = typed.unwrap_or_else(|| line.source.numbered(nr));
         let name = Name::staged(typed, line.source, None);
         Ok(name.written(nr, line))
     }

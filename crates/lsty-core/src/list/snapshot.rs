@@ -1,6 +1,5 @@
 use std::{
     collections::HashSet,
-    hash::{BuildHasherDefault, Hasher},
     ops::Range,
     sync::{
         OnceLock,
@@ -94,28 +93,31 @@ impl TaskId {
     }
 }
 
-/// Tasks of one list. No file chooses an index, so a lookup needs no keyed
-/// hash.
-pub(crate) type TaskSet = HashSet<TaskId, BuildHasherDefault<IndexHasher>>;
+/// Tasks of one list: a bit per index into [`Snapshot::tasks`]. Nothing
+/// is allocated before the first task goes in.
+#[derive(Debug, Default)]
+pub(crate) struct TaskSet(Vec<u64>);
 
-/// The hasher of a [`TaskSet`].
-#[derive(Default)]
-pub(crate) struct IndexHasher(u64);
+impl TaskSet {
+    /// Whether `id` is in the set.
+    #[inline]
+    pub(crate) fn contains(&self, id: TaskId) -> bool {
+        let (word, bit) = (id.index() / 64, id.index() % 64);
+        self.0.get(word).is_some_and(|w| w >> bit & 1 == 1)
+    }
 
-impl Hasher for IndexHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u32(u32::from(*byte));
+    /// Puts `id` in the set, of a list of `tasks` tasks, and says whether
+    /// it was not in it yet. The first sizes the set for them all.
+    pub(crate) fn insert(&mut self, id: TaskId, tasks: usize) -> bool {
+        let (word, bit) = (id.index() / 64, id.index() % 64);
+        if word >= self.0.len() {
+            self.0.resize(word.max(tasks / 64) + 1, 0);
         }
-    }
-
-    fn write_u32(&mut self, n: u32) {
-        // 2^64 over the golden ratio: neighbours end up far apart
-        self.0 = (self.0 ^ u64::from(n)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
+        self.0.get_mut(word).is_some_and(|w| {
+            let fresh = *w >> bit & 1 == 0;
+            *w |= 1 << bit;
+            fresh
+        })
     }
 }
 

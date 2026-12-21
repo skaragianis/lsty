@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::Arc,
 };
@@ -615,14 +615,15 @@ impl Tx {
     where
         F: FnMut(&mut Self, TaskId) -> Result<()>,
     {
-        let mut seen = HashSet::new();
+        let mut seen = TaskSet::default();
+        let tasks = self.snap.tasks().len();
         self.call_on(targets);
         for target in targets {
             let Some(id) = self.pick(target)? else {
                 continue;
             };
             // The other half of a task a move paired is the same task.
-            if seen.insert(id) && !self.paired.contains(&id) {
+            if seen.insert(id, tasks) && !self.paired.contains(id) {
                 self.mark_primary(id)?;
                 each(self, id)?;
             }
