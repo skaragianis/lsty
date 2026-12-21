@@ -524,6 +524,37 @@ fn later_overdue_stale_claim() {
     }
 }
 
+/// `agents_in` holds the tasks from the first open one an agent claims
+/// to the last, and none for a done line or a human claim.
+#[test]
+fn agents_in_spans_the_open_claims_of_agents() {
+    let held = "started:2026-09-29T0800Z owner:agent2";
+    let todo = [
+        format!("A {held}"),
+        "B".to_owned(),
+        format!("C {held}"),
+        format!("x 2026-09-29 D {held}"),
+        "E started:2026-09-29T0800Z".to_owned(),
+    ];
+    let done = [format!("x 2026-09-01 F {held}")];
+    // the todo lines and the done lines kept, and the lengths wanted
+    let table = [
+        (0..5, 0..1, 3),
+        (1..2, 0..1, 0),
+        (3..5, 0..1, 0),
+        (0..1, 0..0, 1),
+    ];
+    for (todo_at, done_at, want) in table {
+        let todo: Vec<&str> =
+            todo[todo_at].iter().map(String::as_str).collect();
+        let done: Vec<&str> =
+            done[done_at].iter().map(String::as_str).collect();
+        let snap = snapshot(&todo, &done);
+        let got = snap.agents_in().len();
+        assert_eq!(got, want, "{todo:?} {done:?}");
+    }
+}
+
 struct ElapsedRow {
     name: &'static str,
     line: &'static str,

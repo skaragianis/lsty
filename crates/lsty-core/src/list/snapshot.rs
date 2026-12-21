@@ -93,6 +93,28 @@ impl TaskId {
     }
 }
 
+/// The first and last index into [`Snapshot::tasks`] of the tasks that
+/// satisfy a condition, none when `first` is past `last`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Span {
+    first: u32,
+    last: u32,
+}
+
+impl Span {
+    /// No index.
+    pub(super) const NONE: Self = Self {
+        first: u32::MAX,
+        last: 0,
+    };
+
+    /// Takes in the task at `at`, after every task taken in so far.
+    pub(super) fn widen(&mut self, at: TaskId) {
+        self.first = self.first.min(at.index);
+        self.last = at.index;
+    }
+}
+
 /// Tasks of one list: a bit per index into [`Snapshot::tasks`]. Nothing
 /// is allocated before the first task goes in.
 #[derive(Debug, Default)]
@@ -404,7 +426,9 @@ pub struct Snapshot {
     pub(super) links: Vec<TaskId>,
     /// The places in its line of every `dep:` id found in neither file.
     pub(super) dangling: Vec<Range<usize>>,
-    pub(super) todo_tasks: usize,
+    pub(super) todo_tasks: u32,
+    /// The open tasks an agent claims.
+    pub(super) agents: Span,
     pub(super) by_id: Vec<usize>,
     /// The values of second and later `id:` tags on a line, sorted.
     pub(super) extra_ids: Vec<Vec<u8>>,
@@ -516,9 +540,18 @@ impl Snapshot {
     pub fn in_source(&self, source: Source) -> &[Task] {
         let (todo, done) = self
             .tasks
-            .split_at_checked(self.todo_tasks)
+            .split_at_checked(index(self.todo_tasks))
             .unwrap_or((&self.tasks, &[]));
         source.pick(todo, done)
+    }
+
+    /// The tasks of the todo file from the first open one an agent claims
+    /// to the last: those between may be any task. Empty when no agent
+    /// claims an open task (no line of the done file is open).
+    pub fn agents_in(&self) -> &[Task] {
+        let lo = index(self.agents.first);
+        let hi = index(self.agents.last).saturating_add(1);
+        self.tasks.get(lo..hi).unwrap_or_default()
     }
 
     /// The file of `source`.
