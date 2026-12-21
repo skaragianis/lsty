@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::{
     build::{Parts, build, same_head},
     file::File,
-    line::{Eol, Kind, Line, Priority, Stamp, is_stamp, starts_key},
+    line::{Day, Eol, Kind, Line, Priority, Stamp, is_stamp, starts_key},
     name::trim_name,
     share,
     tokens::{Builder, Token, Tokens},
@@ -53,6 +53,12 @@ pub(super) fn parse_line(raw: &Arc<[u8]>) -> Line {
     let head = Head::of(raw);
     let tokens = Tokens::alone(quoting_words(raw, head.desc_start));
     head.line(Arc::clone(raw), Eol::None, tokens)
+}
+
+/// The day `raw`, a done line, records, as [`Line::day`], from its head
+/// alone.
+pub(crate) fn day_of(raw: &Arc<[u8]>) -> Day {
+    Day(Head::of(raw).completed)
 }
 
 /// The own id of `raw`, its first `id:` tag, read as [`parse_line`] reads

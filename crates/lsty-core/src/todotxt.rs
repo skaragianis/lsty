@@ -32,12 +32,14 @@ pub(crate) use filelink::clean;
 pub(crate) use id::ID_ALPHABET;
 pub use id::{FoundId, Id};
 pub(crate) use keys::ByKey;
-pub(crate) use line::{Eol, Holds, Stamp, is_stamp, is_wontdo};
+pub(crate) use line::{Day, Eol, Holds, Stamp, is_stamp, is_wontdo};
 pub use line::{Kind, Line, Priority, TokenView, starts_key};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};
 pub(crate) use name::{holds_name, name_has_prefix, trim_name};
 pub use nr::Nr;
-pub(crate) use parse::{BOM, exact, is_date, needs_date, raw_id, typed_parts};
+pub(crate) use parse::{
+    BOM, day_of, exact, is_date, needs_date, raw_id, typed_parts,
+};
 pub use parse::{inside_span, is_gap};
 pub(crate) use tags::{
     FEW, RecUnit, compared, first_of_each, is_single_valued, parse_stamp, scan,

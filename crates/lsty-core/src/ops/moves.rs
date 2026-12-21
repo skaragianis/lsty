@@ -2,7 +2,11 @@
 //! a moved line with the copy an interrupted move left behind, and
 //! putting a line into the done file.
 
-use std::{mem, sync::Arc};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    mem,
+    sync::Arc,
+};
 
 use super::{
     reopen::kept,
@@ -12,8 +16,11 @@ use super::{
 use crate::{
     errs::{Clause, File, Name, Nr, Result, Source},
     fsio,
-    list::{Snapshot, Task, TaskId},
-    todotxt::{Id, Kind, Line, is_claim_key, is_stamp},
+    list::{Snapshot, State, Task, TaskId},
+    todotxt::{
+        Day, Id, Kind, Line, Priority, day_of, is_claim_key, is_stamp,
+        needs_date,
+    },
 };
 
 /// The id that paired a staged line with the copy it went over, if it
@@ -33,6 +40,12 @@ thread_local! {
     /// How many lines were compared token by token, so that a test can hold
     /// a line that only shares an id to less.
     pub(super) static COMPARED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// How many texts were hashed to file lines or look them up.
+    pub(super) static HASHED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// How many lines were asked while none was filed.
+    pub(super) static UNFILED: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
 }
 
@@ -60,6 +73,15 @@ impl Fit {
                 _ => return false,
             }
         }
+    }
+
+    /// The texts it compares of some tokens, each its kind and text.
+    fn texts<'a>(
+        self,
+        tokens: impl Iterator<Item = (Kind, &'a [u8])>,
+    ) -> impl Iterator<Item = &'a [u8]> {
+        let compared = move |t: &_| self == Self::Whole || !is_claim(t);
+        tokens.filter(compared).map(|t| t.1)
     }
 }
 
@@ -96,17 +118,33 @@ pub(super) struct Lines<'a> {
 
 impl<'a> Lines<'a> {
     fn get(self, at: usize) -> Option<(&'a Task, &'a Line)> {
+        #[cfg(test)]
+        crate::list::LOOKED.set(crate::list::LOOKED.get() + 1);
         self.snap.sharer(*self.at.get(at)?)
     }
 
     fn filed_by(self) -> FiledBy {
         let by = match self.ask {
             Ask::Bytes(_) => By::Bytes,
-            Ask::Words(_) => By::Words,
+            Ask::Words(..) => By::Words,
+            Ask::Fit(fit, _, line) if any_day(line) => By::AnyDay(fit),
             Ask::Fit(fit, ..) => By::Fit(fit),
         };
-        (self.at.first().copied(), by)
+        (self.at.first().map_or(0, |at| *at), by)
     }
+}
+
+/// Whether the open `line` may be one that a reopen gave its creation date:
+/// it has none, or its text needs one in front.
+fn of_any_day(line: &Line) -> bool {
+    line.created_day() == 0 || needs_date(&line.parts())
+}
+
+/// Whether reopening the done `line` may have given it its creation date, as
+/// its text needs one in front.
+fn any_day(line: &Line) -> bool {
+    let mut words = kept(line).filter(|t| !is_claim(t));
+    line.created_day() == 0 && words.next().is_some_and(|t| is_stamp(t.1))
 }
 
 /// What the lines of an id in a file are filed by (see [`Ask`]).
@@ -115,90 +153,75 @@ pub(super) enum By {
     Bytes,
     Words,
     Fit(Fit),
+    /// A fit with a line that a reopen may have given its creation date: the
+    /// open lines it may have, whatever their date.
+    AnyDay(Fit),
 }
 
 /// The first line of an id in a file, and what its lines there are filed by.
-pub(super) type FiledBy = (Option<usize>, By);
+pub(super) type FiledBy = (usize, By);
 
 /// Which lines of an id are asked for: those with some bytes, those that may
 /// be a copy of a line, or those that may have a fit with the line of a task.
 #[derive(Clone, Copy)]
 pub(super) enum Ask<'a> {
     Bytes(&'a [u8]),
-    Words(&'a Line),
+    /// A record of another day than the one given is no copy.
+    Words(&'a Line, Option<Day>),
     Fit(Fit, &'a Task, &'a Line),
 }
 
-impl<'a> Ask<'a> {
-    /// The same question of another line.
-    fn by(self, (task, line): (&'a Task, &'a Line)) -> Self {
-        match self {
-            Self::Bytes(_) => Self::Bytes(line.raw()),
-            Self::Words(_) => Self::Words(line),
-            Self::Fit(fit, ..) => Self::Fit(fit, task, line),
-        }
+impl Ask<'_> {
+    /// Whether `other` may have the fit: no takeover gave a line that no claim
+    /// started, and one with the same bytes has the whole fit.
+    fn may_fit(self, other: &Line) -> bool {
+        !matches!(self, Self::Fit(Fit::ButClaims, ..))
+            || other.tokens().any(|t| t.is_tag(b"started"))
     }
 
-    /// What tells most lines apart for little: the length and the first
-    /// date, or the creation date, and the start where the claim counts.
-    fn mark(self) -> u64 {
-        match self {
-            Self::Bytes(raw) => {
-                let date = raw.get(5..).and_then(<[u8]>::first_chunk);
-                let date = date.map_or(0, |b| u64::from_le_bytes(*b));
-                date ^ raw.len() as u64
-            }
-            Self::Words(_) => 0,
-            Self::Fit(fit, task, line) => {
-                let day = add(0, line.created_day());
-                let start = task.started().filter(|_| fit == Fit::Whole);
-                start.map_or(day, |at| add(day, at.as_second().unsigned_abs()))
-            }
-        }
+    /// Whether `other` may answer, by its day alone.
+    fn of_day(self, other: &Line) -> bool {
+        !matches!(self, Self::Words(_, day) if other.of_other_day(day))
     }
+}
 
-    /// Whether the mark tells nothing: of the words of a line, and of a line
-    /// that a reopen may have given its date, as its text needs one.
-    fn unmarked(self) -> bool {
-        let line = match self {
-            Self::Bytes(_) => return false,
-            Self::Words(_) => return true,
-            Self::Fit(_, _, line) => line,
-        };
-        let word = kept(line).find(|t| !is_claim(t));
-        word.is_some_and(|t| is_stamp(t.1))
+/// The priority that `word` is written as.
+fn priority_of(word: &[u8]) -> Option<Priority> {
+    match word {
+        [b'(', letter, b')'] => Priority::new(*letter),
+        _ => None,
     }
+}
 
-    /// Whether its line may have the fit: no takeover gave an open line that
-    /// no claim started.
-    fn may_fit(self) -> bool {
-        let Self::Fit(Fit::ButClaims, task, line) = self else {
-            return true;
-        };
-        task.source() == Source::Done
-            || line.tokens().any(|t| t.is_tag(b"started"))
-    }
+/// A hash of some texts and, when the first is written as a priority, that
+/// and the hash of those after it.
+type Hashes = (u64, Option<(Priority, u64)>);
 
-    /// A hash of all that is compared of a line.
-    fn hash(self) -> u64 {
-        let (fit, line) = match self {
-            Self::Bytes(raw) => return hash(0, raw),
-            Self::Words(line) => return line.copy_words().fold(0, hash),
-            Self::Fit(fit, _, line) => (fit, line),
-        };
-        let of = |to, t: (Kind, &[u8])| hash(to, t.1);
-        let day = if self.unmarked() {
-            0
-        } else {
-            line.created_day()
-        };
-        // A line may have the priority of the other as its first word.
-        let head = line.restored_priority().map(|p| [b'(', p.letter(), b')']);
-        let head = head.iter().fold(add(0, day), |to, head| hash(to, head));
-        let words = kept(line).filter(|t| !is_claim(t)).fold(head, of);
-        let claims = kept(line).filter(|t| fit == Fit::Whole && is_claim(t));
-        claims.fold(words, of)
-    }
+fn hashes<'a>(mut texts: impl Iterator<Item = &'a [u8]>) -> Hashes {
+    let Some(first) = texts.next() else {
+        return (0, None);
+    };
+    let all = hash(0, first);
+    let Some(word) = priority_of(first) else {
+        return (texts.fold(all, hash), None);
+    };
+    let both = |(all, rest), text| (hash(all, text), hash(rest, text));
+    let (all, rest) = texts.fold((all, 0), both);
+    (all, Some((word, rest)))
+}
+
+/// What tells most open lines apart for little: the day `task` was created,
+/// and its start where the claim counts.
+fn mark(fit: Fit, task: &Task, day: u64) -> u64 {
+    let start = task.started().filter(|_| fit == Fit::Whole);
+    let day = add(0, day);
+    start.map_or(day, |at| add(day, at.as_second().unsigned_abs()))
+}
+
+/// The key of the open lines with a hash of their `texts`, a day and a
+/// priority.
+fn open_key(texts: u64, day: u64, priority: Option<Priority>) -> u64 {
+    add(add(texts, day), priority.map_or(0, |p| p.letter().into()))
 }
 
 /// The hash `to` with `word` added.
@@ -208,6 +231,8 @@ const fn add(to: u64, word: u64) -> u64 {
 
 /// The hash `to` with `text` added.
 fn hash(to: u64, text: &[u8]) -> u64 {
+    #[cfg(test)]
+    HASHED.set(HASHED.get() + 1);
     // The last eight bytes, which the words before them may hold in part; a
     // shorter text in two halves that may overlap, or byte by byte.
     let end = if let Some(end) = text.last_chunk() {
@@ -226,13 +251,15 @@ fn hash(to: u64, text: &[u8]) -> u64 {
 
 /// The lines of an id in one file, filed when the command first asks which
 /// of them answer: each later question reads only those that may.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Filed {
+    by: By,
     /// How many lines from the first are taken.
     gone: usize,
     /// How many lines were read in vain.
     vain: usize,
-    /// Whether they are filed by their hash, and not by their mark.
+    /// Whether they are filed by a hash of all that is compared of them, and
+    /// not by what tells most lines apart for little.
     hashed: bool,
     runs: Vec<Run>,
     /// The first run of each row: the runs of one key are in one row, in the
@@ -258,20 +285,96 @@ struct Run {
 pub(super) const FEW: usize = 6;
 
 impl Filed {
+    fn new(&(_, by): &FiledBy) -> Self {
+        Self {
+            by,
+            gone: 0,
+            vain: 0,
+            hashed: matches!(by, By::AnyDay(_)),
+            runs: Vec::new(),
+            rows: Vec::new(),
+            free: Vec::new(),
+        }
+    }
+
+    /// The key of the lines with the bytes `raw`: the length and the first
+    /// date, or their hash.
+    fn bytes(&self, raw: &[u8]) -> u64 {
+        if self.hashed {
+            return hash(0, raw);
+        }
+        let date = raw.get(4..).and_then(<[u8]>::first_chunk);
+        let date = date.map_or(0, |b| u64::from_le_bytes(*b));
+        date ^ raw.len() as u64
+    }
+
+    /// The key a line is filed by. No reopen gave a done line: that answers
+    /// by its bytes, and so does one that gets no date from a reopen, where
+    /// that is asked for.
+    fn key(&self, (task, line): (&Task, &Line)) -> u64 {
+        let day = line.created_day();
+        let (fit, day) = match self.by {
+            By::Words => return line.words().fold(0, hash),
+            By::Fit(fit) if !line.is_done() => (fit, day),
+            By::AnyDay(fit) if !line.is_done() && of_any_day(line) => {
+                (fit, u64::from(day != 0))
+            }
+            By::Bytes | By::Fit(_) | By::AnyDay(_) => {
+                return self.bytes(line.raw());
+            }
+        };
+        if !self.hashed {
+            return mark(fit, task, day);
+        }
+        let texts = fit.texts(line.texts()).fold(0, hash);
+        open_key(texts, day, line.priority())
+    }
+
+    /// The keys of the lines that may answer. A first word `(B)` may be the
+    /// priority of the other line.
+    fn keys(&self, ask: Ask<'_>) -> [Option<u64>; 4] {
+        let (fit, task, line) = match ask {
+            Ask::Bytes(raw) => {
+                return [Some(self.bytes(raw)), None, None, None];
+            }
+            Ask::Words(line, _) => {
+                let (all, rest) = hashes(line.words());
+                let other = match line.priority() {
+                    Some(p) => {
+                        let word = hash(0, &[b'(', p.letter(), b')']);
+                        Some(line.words().fold(word, hash))
+                    }
+                    None => rest.map(|(_, rest)| rest),
+                };
+                return [Some(all), other, None, None];
+            }
+            Ask::Fit(fit, task, line) => (fit, task, line),
+        };
+        let bytes = Some(self.bytes(line.raw()));
+        let day = line.created_day();
+        if !self.hashed {
+            return [bytes, Some(mark(fit, task, day)), None, None];
+        }
+        let (own, (texts, rest)) =
+            (line.restored_priority(), hashes(fit.texts(kept(line))));
+        let of_day = |day| Some(open_key(texts, day, own));
+        if !matches!(self.by, By::AnyDay(_)) {
+            return [bytes, of_day(day), None, None];
+        }
+        let word = rest.filter(|_| own.is_none());
+        let word = word.map(|(p, rest)| open_key(rest, 0, Some(p)));
+        [bytes, of_day(0), of_day(1), word]
+    }
+
     /// Files the lines from the last on, so that each row is in the order of
     /// the file.
     fn file(&mut self, lines: Lines<'_>) {
-        let ask = lines.ask;
         let many = lines.at.len().next_power_of_two();
         let mut rows = vec![usize::MAX; many];
         let mut runs: Vec<Run> = Vec::with_capacity(lines.at.len());
         for at in (0..lines.at.len()).rev() {
             let Some(line) = lines.get(at) else { continue };
-            let key = if self.hashed {
-                ask.by(line).hash()
-            } else {
-                ask.by(line).mark()
-            };
+            let key = self.key(line);
             if let Some(run) = runs.last_mut().filter(|run| run.key == key) {
                 (run.at, run.len) = (at, run.len + 1);
                 continue;
@@ -289,19 +392,20 @@ impl Filed {
         (self.runs, self.rows) = (runs, rows);
     }
 
-    /// The key of the lines that may answer, and the first of them.
-    fn first(&mut self, lines: Lines<'_>) -> (u64, Place) {
-        let ask = lines.ask;
-        // As many lines as there are were read in vain.
-        let vain = self.vain > lines.at.len();
-        let hash = self.hashed || vain || ask.unmarked();
+    /// Files the lines, or files them again by their hash, once as many as
+    /// there are were read in vain.
+    fn ready(&mut self, lines: Lines<'_>) {
+        let hash = self.hashed || self.vain > lines.at.len();
         if self.runs.is_empty() || hash != self.hashed {
             self.hashed = hash;
             self.file(lines);
         }
-        let key = if self.hashed { ask.hash() } else { ask.mark() };
+    }
+
+    /// The first line with `key`.
+    fn first(&self, key: u64) -> Place {
         let row = self.rows.get(row(key, self.rows.len()));
-        (key, self.with(key, row.map_or(usize::MAX, |&n| n)))
+        self.with(key, row.map_or(usize::MAX, |&n| n))
     }
 
     /// The first line with `key` from the run `n` of its row on.
@@ -314,29 +418,71 @@ impl Filed {
         (n, self.runs.get(n).map_or(0, |run| run.at))
     }
 
+    /// The first two lines that `is` accepts when none need be filed for
+    /// them: they are among the first few lines of the day, or it has no
+    /// more. That is asked till the lines were passed over for three
+    /// questions.
+    fn unfiled(
+        &mut self,
+        lines: Lines<'_>,
+        is: &impl Fn(usize) -> bool,
+    ) -> Option<[Option<usize>; 2]> {
+        let all = lines.at.len();
+        if !self.runs.is_empty() || self.vain > 2 * all {
+            return None;
+        }
+        let of_day = |line: (_, &Line)| lines.ask.of_day(line.1);
+        let mut few = (0..all).filter(|&at| lines.get(at).is_some_and(of_day));
+        let asked = |&at: &usize| {
+            #[cfg(test)]
+            UNFILED.set(UNFILED.get() + 1);
+            is(at)
+        };
+        let mut first = few.by_ref().take(FEW).filter(asked);
+        let two = [first.next(), first.next()];
+        let next = two[1].or_else(|| few.next());
+        self.vain += next.map_or(all, |at| at.saturating_sub(FEW));
+        (next == two[1]).then_some(two)
+    }
+
     /// The first two lines that `is` accepts.
     fn two(
         &mut self,
         lines: Lines<'_>,
         is: impl Fn(usize) -> bool,
     ) -> [Option<usize>; 2] {
-        // Often the first lines are the ones: none is filed then.
-        let few = if self.runs.is_empty() { FEW } else { 0 };
-        let mut few = (0..few).filter(|&at| is(at));
-        if let two @ [_, Some(_)] = [few.next(), few.next()] {
+        if let Some(two) = self.unfiled(lines, &is) {
             return two;
         }
-        let (key, mut place) = self.first(lines);
-        let mut two = [None; 2];
-        while place.0 < self.runs.len() && two[1].is_none() {
-            if is(place.1) {
-                two[usize::from(two[0].is_some())] = Some(place.1);
-            } else {
-                self.vain += 1;
+        self.ready(lines);
+        let mut two = [None, None];
+        for key in self.keys(lines.ask).into_iter().flatten() {
+            two = self.two_by(key, two[0], &is);
+            if two[1].is_some() {
+                break;
             }
-            place = self.after(key, place);
         }
         two
+    }
+
+    /// The line `one`, if any, and those with `key` that `is` accepts: the
+    /// first two of them.
+    fn two_by(
+        &self,
+        key: u64,
+        mut one: Option<usize>,
+        is: impl Fn(usize) -> bool,
+    ) -> [Option<usize>; 2] {
+        let mut place = self.first(key);
+        while place.0 < self.runs.len() {
+            let found = is(place.1).then_some(place.1);
+            if one.is_some() && found.is_some() {
+                return [one, found];
+            }
+            one = one.or(found);
+            place = self.after(key, place);
+        }
+        [one, None]
     }
 
     /// The first line that `is` accepts and that is not `taken`.
@@ -356,17 +502,29 @@ impl Filed {
         if is(self.gone) {
             return Some(self.gone);
         }
-        let (key, first) = self.first(lines);
+        self.ready(lines);
+        let keys = self.keys(lines.ask).into_iter().flatten();
+        keys.filter_map(|key| self.free_by(key, &is, &taken)).min()
+    }
+
+    /// The first line with `key` that `is` accepts and that is not `taken`.
+    fn free_by(
+        &mut self,
+        key: u64,
+        is: impl Fn(usize) -> bool,
+        taken: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        let first = self.first(key);
         let known = *self.free.get(first.0)?;
         let place = if known == (0, 0) { first } else { known };
         let mut place = self.untaken(key, place, &taken);
         *self.free.get_mut(first.0)? = place;
         while place.0 < self.runs.len() {
-            if is(place.1) {
+            if !taken(place.1) && is(place.1) {
                 return Some(place.1);
             }
             self.vain += 1;
-            place = self.untaken(key, self.after(key, place), &taken);
+            place = self.after(key, place);
         }
         None
     }
@@ -408,6 +566,13 @@ fn is_claim(&(kind, text): &(Kind, &[u8])) -> bool {
     kind == Kind::Tag && key.is_some_and(is_claim_key)
 }
 
+/// What a move writes: the line of the task in the file it goes to.
+#[derive(Clone, Copy)]
+pub(super) struct Sent<'a> {
+    dest: Source,
+    raw: &'a Arc<[u8]>,
+}
+
 impl Tx {
     /// The file of `source`, named without its folder.
     pub(super) fn file_of(&self, source: Source) -> File {
@@ -420,28 +585,41 @@ impl Tx {
         self.snap.id_text(task).map(<[u8]>::to_vec)
     }
 
-    /// The other half of the task `id` in `source`, what a move that
-    /// stopped between the files leaves, now taken, and the id that paired
-    /// them: the `proven` one, the first free line that is the line as the
-    /// move writes it, or else the only other copy of the task in the two
-    /// files.
+    /// The other half of the task `id`, what a move that stopped between
+    /// the files leaves, now taken, and the id that paired them: the
+    /// `proven` one, the first free line that is the line as the move
+    /// writes it, or else the only other copy of the task in the two
+    /// files. A line of the file it goes `to` that was done on another day
+    /// than the move's is no copy. Without `to` it is a move back, and the
+    /// half is in the other file: an open task of the todo file has none, as
+    /// nothing tells a done line of its words from a record of an earlier
+    /// day.
     /// A line without an id has no copy, and nor has a line that only
     /// shares the id. When yet another line has the id, `check_ids` looks
     /// for it in the file the move leaves.
     pub(super) fn copy_in(
         &mut self,
-        source: Source,
         id: TaskId,
+        to: Option<Sent<'_>>,
         proven: impl FnOnce(&mut Self, Sharers<'_>) -> Option<usize>,
     ) -> Option<(TaskId, Vec<u8>)> {
+        // Asked before the list is held, as most lines share no id.
+        if !self.snap.task(id)?.shares_id() {
+            return None;
+        }
         let snap = Arc::clone(&self.snap);
-        let task = snap.task(id).filter(|task| task.shares_id())?;
+        let task = snap.task(id)?;
+        if to.is_none() && task.state() != State::Done {
+            return None;
+        }
         let key = snap.id_text(task)?;
+        let other = task.source().pick(Source::Done, Source::Todo);
+        let source = to.map_or(other, |sent| sent.dest);
         let (todo, done) = snap.sharers(key);
         let lines = todo.len() + done.len();
         // With no line in `source`, no copy elsewhere is asked for.
         if source.pick(todo, done).is_empty() {
-            self.crowded.extend((lines > 1).then_some(id));
+            self.crowded.extend((lines > 1).then_some((id, None)));
             return None;
         }
         let line = snap.line(task);
@@ -455,45 +633,65 @@ impl Tx {
         let proven = (lines > 2).then(|| proven(self, all)).flatten();
         let proven = proven.and_then(|i| snap.sharer(i)).map(|(task, _)| task);
         let found = proven.or_else(|| {
-            let is = |other: &Line| {
-                !std::ptr::eq(other, line) && other.copy_of(line)
-            };
-            let two = |of| self.two_of(all.of(of, Ask::Words(line)), is);
-            let files = [Source::Todo, Source::Done];
-            let mut copies = files.into_iter().flat_map(two).flatten();
-            let (only, more) = (copies.next()?, copies.next());
-            let (only, _) = snap.sharer(only)?;
-            let free = !self.paired.contains(only.task_id());
-            (more.is_none() && only.source() == source && free).then_some(only)
+            let day = line.day().or_else(|| to.map(|sent| day_of(sent.raw)));
+            self.only_copy(all, source, day)
         });
         let found = found.map(Task::task_id);
-        if let Some(copy) = found {
-            let tasks = self.snap.tasks().len();
-            self.paired.insert(id, tasks);
-            self.paired.insert(copy, tasks);
-        }
+        self.paired.pair(id, found, snap.tasks().len());
         if lines > 1 + usize::from(found.is_some()) {
-            self.crowded.push(id);
-            self.crowded.extend(found);
+            // The identical half of a move back may be no twin.
+            let half = |of: Option<TaskId>| of.filter(|_| to.is_none());
+            self.crowded.push((id, half(found)));
+            self.crowded
+                .extend(found.map(|copy| (copy, half(Some(id)))));
         }
         Some((found?, key.to_vec()))
     }
 
+    /// The only other copy of the task in the two files, when it is a free
+    /// line of `source`. A line there that was done on another day than
+    /// `day` is a record of its own; in the other file it counts, as the
+    /// half stays unproven.
+    fn only_copy<'a>(
+        &mut self,
+        all: Sharers<'a>,
+        source: Source,
+        day: Option<Day>,
+    ) -> Option<&'a Task> {
+        let line = all.line;
+        let two = |of| {
+            let day = day.filter(|_| of == source);
+            let is = |other: &Line| {
+                !std::ptr::eq(other, line) && other.copy_of(line)
+            };
+            self.two_of(all.of(of, Ask::Words(line, day)), is)
+        };
+        // Two copies in the other file spare the records of `source`.
+        let files = [source.pick(Source::Done, Source::Todo), source];
+        let mut copies = files.into_iter().flat_map(two).flatten();
+        let (only, more) = (copies.next()?, copies.next());
+        let (only, _) = all.snap.sharer(only)?;
+        let free = !self.paired.contains(only.task_id());
+        (more.is_none() && only.source() == source && free).then_some(only)
+    }
+
     /// The first two of the lines that `is` accepts, all of which answer
     /// what is asked, by their index in the list.
-    pub(super) fn two_of(
+    fn two_of(
         &mut self,
         lines: Lines<'_>,
         is: impl Fn(&Line) -> bool,
     ) -> [Option<usize>; 2] {
-        let is = |at| lines.get(at).is_some_and(|line| is(line.1));
-        let two = if !lines.ask.may_fit() {
-            [None; 2]
-        } else if lines.at.len() <= FEW {
+        let is = |at| {
+            let line = lines.get(at).map(|line| line.1);
+            line.is_some_and(|line| lines.ask.of_day(line) && is(line))
+        };
+        let two = if lines.at.len() <= FEW {
             let mut all = (0..lines.at.len()).filter(|&at| is(at));
             [all.next(), all.next()]
         } else {
-            let filed = self.filed.entry(lines.filed_by()).or_default();
+            let filed = self.filed.entry(lines.filed_by());
+            let filed = filed.or_insert_with_key(Filed::new);
             filed.two(lines, is)
         };
         two.map(|at| lines.at.get(at?).copied())
@@ -511,16 +709,15 @@ impl Tx {
         let taken = |at| {
             lines.get(at).is_some_and(|line| {
                 self.paired.contains(line.0.task_id())
-                    || !lines.ask.by(line).may_fit()
+                    || !lines.ask.may_fit(line.1)
             })
         };
         let mut all = 0..lines.at.len();
-        let at = if !lines.ask.may_fit() {
-            None
-        } else if all.len() <= FEW {
+        let at = if all.len() <= FEW {
             all.find(|&at| !taken(at) && is(at))
         } else {
-            let filed = self.filed.entry(lines.filed_by()).or_default();
+            let filed = self.filed.entry(lines.filed_by());
+            let filed = filed.or_insert_with_key(Filed::new);
             filed.free(lines, is, taken)
         };
         lines.at.get(at?).copied()
@@ -568,15 +765,17 @@ impl Tx {
         id: TaskId,
         raw: Arc<[u8]>,
     ) -> Result<(LineRef, Over)> {
-        let half = self.copy_in(dest, id, |tx, all| {
-            let mine = all.line.raw();
-            let bytes = [Some(mine), Some(&*raw).filter(|raw| *raw != mine)];
-            let first = bytes.into_iter().flatten().filter_map(|bytes| {
-                let is = |line: &Line| line.raw() == bytes;
-                tx.free_of(all.of(dest, Ask::Bytes(bytes)), is)
+        let half =
+            self.copy_in(id, Some(Sent { dest, raw: &raw }), |tx, all| {
+                let mine = all.line.raw();
+                let bytes =
+                    [Some(mine), Some(&*raw).filter(|raw| *raw != mine)];
+                let first = bytes.into_iter().flatten().filter_map(|bytes| {
+                    let is = |line: &Line| line.raw() == bytes;
+                    tx.free_of(all.of(dest, Ask::Bytes(bytes)), is)
+                });
+                first.min()
             });
-            first.min()
-        });
         let (line, over) = match half {
             Some((copy, key)) => {
                 self.set(copy, &raw, Path::Action);
@@ -632,5 +831,49 @@ impl Tx {
         let typed = typed.unwrap_or_else(|| line.source.numbered(nr));
         let name = Name::staged(typed, line.source, None);
         Ok(name.written(nr, line))
+    }
+}
+
+/// The days the lines of each id record, in order (see
+/// [`Line::completed_day`]): none yet for an id asked about once.
+#[derive(Default)]
+pub(super) struct Days<'a>(HashMap<&'a [u8], Vec<u64>>);
+
+impl<'a> Days<'a> {
+    /// Whether `copy`, the half of `task` moving back, whose id is `key`,
+    /// holds its very bytes, and every other line of the id is a record of
+    /// another day than `task`'s (see [`Line::of_other_day`]): no twin.
+    pub(super) fn whole_half(
+        &mut self,
+        snap: &'a Snapshot,
+        key: &'a [u8],
+        [task, copy]: [&Task; 2],
+    ) -> bool {
+        let line = snap.line(task);
+        if line.raw() != snap.line(copy).raw() {
+            return false;
+        }
+        let lines = || snap.tasks_with_id(key).map(|task| snap.line(task));
+        let days = match self.0.entry(key) {
+            Entry::Vacant(new) => {
+                new.insert(Vec::new());
+                let of_day = |of: &&Line| !of.of_other_day(line.day());
+                return lines().filter(of_day).nth(2).is_none();
+            }
+            Entry::Occupied(days) => days.into_mut(),
+        };
+        if days.is_empty() {
+            days.extend(lines().map(Line::completed_day));
+            #[expect(
+                clippy::stable_sort_primitive,
+                reason = "it merges runs, and each file is one as a rule"
+            )]
+            days.sort();
+        }
+        // No line of the id is open, or the first task asked would have been
+        // the last. The two halves are the first two lines of their day.
+        let day = line.completed_day();
+        let at = days.partition_point(|&of| of < day);
+        days.get(at + 2) != Some(&day)
     }
 }

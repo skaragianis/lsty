@@ -6,7 +6,9 @@ use super::{
     claim::ByRow,
     del, dep,
     env::Env,
-    finish, id, parse_refs, reopen, reorder,
+    finish, id,
+    moves::{HASHED, UNFILED},
+    parse_refs, reopen, reorder, restore,
     staged::LineRef,
     start,
     test_util::{Counted, Dir, counted, folder, grows_linearly, snapshot},
@@ -62,6 +64,16 @@ fn looked_at(n: usize) -> Counted {
     })
 }
 
+/// A list of the `n` lines `todo` gives and the `n` that `done` does.
+fn listed(
+    n: usize,
+    todo: impl Fn(usize) -> String,
+    done: impl Fn(usize) -> String,
+) -> Dir {
+    let todo: String = (1..=n).map(todo).collect();
+    folder(todo, Some(&(1..=n).map(done).collect::<String>()))
+}
+
 /// The open tasks `refs` reopened, in a list of the `n` lines `todo` gives
 /// and the `n` that `done` does.
 fn reopened(
@@ -70,12 +82,68 @@ fn reopened(
     done: fn(usize) -> String,
     refs: &str,
 ) -> Counted {
-    let text = |line| (1..=n).map(line).collect::<String>();
-    let dir = folder(text(todo), Some(&text(done)));
+    let dir = listed(n, todo, done);
     counted(|| {
         let opts = ClaimOpts::default();
         reopen(&dir.env(), &target(refs), opts).expect("reopen");
     })
+}
+
+/// The first `named` tasks done and archived, in a list of `n` lines, of
+/// which the first `open` share an id and their words with as many of `n`
+/// records of another day.
+fn archived(n: usize, open: usize, named: usize) -> Counted {
+    let line = |i| match i {
+        _ if i <= open => format!("A{i} id:k\n"),
+        _ => "B\n".into(),
+    };
+    let done = |i| format!("x 2026-09-01 A{i} id:k\n");
+    let dir = listed(n, line, done);
+    let all = target(&nrs(1..=named));
+    let opts = DoOpts {
+        archive: Toggle::On,
+        ..DoOpts::default()
+    };
+    counted(|| {
+        finish(&dir.env(), &all, opts).expect("do");
+    })
+}
+
+/// `n` lines archived by one command, in a list of the lines `todo` gives
+/// for each and those that `done` does.
+fn all_archived(
+    n: usize,
+    todo: impl Fn(usize) -> String,
+    done: impl Fn(usize) -> String,
+) -> Counted {
+    let dir = listed(n, todo, done);
+    counted(|| {
+        archive_named(&dir.env(), &target(&nrs(1..=n))).expect("archive");
+    })
+}
+
+/// The first `n` lines of `done` restored by one command.
+fn restored(n: usize, todo: &str, done: &str) -> Counted {
+    let dir = folder(todo, Some(done));
+    let refs = numbers(1..=n).replace(',', ",done:");
+    counted(|| {
+        let opts = ClaimOpts::default();
+        let refs = target(&format!("done:{refs}"));
+        restore(&dir.env(), &refs, opts).expect("restore");
+    })
+}
+
+/// `n` lines `done` of an id restored by one command, beside `n` lines
+/// `open` of it that none of them is a half of.
+fn strangers(n: usize, open: &str, done: &str) -> Counted {
+    let lines = |line: &str| format!("{line} id:k\n").repeat(n);
+    restored(n, &lines(open), &lines(done))
+}
+
+/// The start of `n` lines, each with other letters in front.
+fn lettered(i: usize) -> String {
+    let letter = |i| ('A'..='Z').cycle().nth(i).expect("a letter");
+    format!("x 2026-09-28 ({}) ({}) A id:k\n", letter(i), letter(i / 26))
 }
 
 /// A chain of `n` tasks, each `dep` on the one before, all deleted and put
@@ -578,13 +646,6 @@ type Flat = (&'static str, fn(usize) -> usize);
 /// and a loop is looked for in the class of a link, not in the list.
 const GROWTH_ROWS: &[Growth] = &[
     ("one id on many lines", looked_at),
-    ("lines reopened beside done ones of other claims", |n| {
-        let open = |i| format!("A{} id:k\n", claim(i, 7));
-        let done = |_| {
-            "x 2026-09-28 A started:2026-09-27T0800Z owner:al id:k\n".into()
-        };
-        reopened(n, open, done, &numbers(1..=n))
-    }),
     (
         "done lines reopened beside open ones, some with no claim",
         |n| {
@@ -595,6 +656,9 @@ const GROWTH_ROWS: &[Growth] = &[
             reopened(n, open, shut, &format!("done:{refs}"))
         },
     ),
+    ("tasks archived beside the records of other days", |n| {
+        archived(n, n, n)
+    }),
     ("lines archived beside the copies of their words", |n| {
         let text = |tag: &str| -> String {
             let line = |i| format!("x 2026-09-28 A{i} id:k{tag}\n");
@@ -605,6 +669,116 @@ const GROWTH_ROWS: &[Growth] = &[
             archive_named(&dir.env(), &target(&numbers(1..=n)))
                 .expect("archive");
         })
+    }),
+    ("lines archived beside two copies, all of their day", |n| {
+        let line = |i: usize, tag: &str| {
+            let (month, day) = (i / 28 + 1, i % 28 + 1);
+            format!("x 2026-{month:02}-{day:02} A{i} id:k{tag}\n")
+        };
+        let two = |i| line(i, " t:1") + &line(i, " t:2");
+        all_archived(n, |i| line(i, ""), two)
+    }),
+    (
+        "lines archived over their halves behind one of no line",
+        |n| {
+            let line = |i| format!("x 2026-09-28 A{i:03} id:k\n");
+            all_archived(n, line, |i| line(i - 1))
+        },
+    ),
+    (
+        "done lines restored beside the records of other days",
+        |n| {
+            restored(
+                n,
+                &"x 2026-09-01 A id:k t:1\nx 2026-09-01 A id:k\n"
+                    .repeat(n / 2),
+                &"x 2026-09-28 A id:k\n".repeat(n),
+            )
+        },
+    ),
+    ("halves of one id moved back, each of its own day", |n| {
+        let days = (1..=n).map(|i| (i / 28 + 1, i % 28 + 1));
+        let each: Vec<_> = days
+            .map(|(m, d)| format!("x 2026-{m:02}-{d:02} A id:k\n"))
+            .collect();
+        restored(n, &each.concat(), &each.concat())
+    }),
+    ("restored beside lines with a tag it drops", |n| {
+        strangers(n, "A ended:2026-09-28T0800Z", "x 2026-09-28 A")
+    }),
+    ("restored beside lines with their priority as a tag", |n| {
+        strangers(n, "A pri:B", "x 2026-09-28 A pri:B")
+    }),
+    ("restored beside lines of another priority", |n| {
+        strangers(n, "(C) A", "x 2026-09-28 A pri:B")
+    }),
+    (
+        "restored beside lines with its word as their priority",
+        |n| strangers(n, "(B) A", "x 2026-09-28 (B) A pri:C"),
+    ),
+    ("restored beside lines of another first date", |n| {
+        strangers(
+            n,
+            "2026-08-01 2026-01-01 A",
+            "x 2026-09-28 2026-09-01 2026-01-01 A",
+        )
+    }),
+    ("restored beside lines of another century", |n| {
+        strangers(n, "1926-09-01 A", "x 2026-09-28 2026-09-01 A")
+    }),
+    (
+        "restored beside lines of another claim and first date",
+        |n| {
+            let (open, shut) = (
+                "2026-08-01 2026-01-01 A",
+                "x 2026-09-28 2026-09-01 2026-01-01 A",
+            );
+            strangers(
+                n,
+                &format!("{open}{}", claim(1, 5)),
+                &format!("{shut}{}", claim(3, 5)),
+            )
+        },
+    ),
+    ("restored beside lines dated for their text", |n| {
+        strangers(n, "(A) 2026-09-01 x foo", "x 2026-09-28 x foo pri:A")
+    }),
+    ("restored beside lines dated for no text", |n| {
+        strangers(n, "2026-09-01 (B) A", "x 2026-09-28 A pri:B")
+    }),
+    ("restored beside lines dated before a word", |n| {
+        strangers(n, "2026-08-01 (B) (C) A", "x 2026-09-28 (C) A pri:B")
+    }),
+    ("restored beside lines dated after a word", |n| {
+        strangers(
+            n,
+            "(B) 2026-08-01 2026-01-01 A",
+            "x 2026-09-28 (B) 2026-01-01 A",
+        )
+    }),
+    ("lines with no mark restored", |n| {
+        strangers(n, "A  pri:B", "A pri:B")
+    }),
+    ("restored beside lines of other days, filed by hash", |n| {
+        let day =
+            |i| format!("2026-{:02}-{:02} A id:k\n", i / 28 + 1, i % 28 + 1);
+        let todo: String = (0..n / 2).map(day).collect();
+        let done =
+            (0..n / 2).rev().map(|i| format!("x 2026-09-28 {}", day(i)));
+        let done = done.collect::<String>();
+        let (open, shut) = ("B id:k\n", "x 2026-09-28 C id:k\n");
+        restored(
+            n / 2 * 2,
+            &(open.repeat(n / 2) + &todo),
+            &(shut.repeat(n / 2) + &done),
+        )
+    }),
+    ("archived with other letters in front", |n| {
+        all_archived(n, lettered, |_| "x 2026-09-28 Q id:k\n".into())
+    }),
+    ("restored with other letters in front", |n| {
+        let done: String = (1..=n).map(lettered).collect();
+        restored(n, &"Q id:k\n".repeat(n), &done)
     }),
     ("a chain deleted and undone", chain_undone),
     ("tasks sharing two ids deleted", |n| {
@@ -664,7 +838,9 @@ const LINEAR_ROWS: &[Flat] =
 /// undo record of a delete looks at for each task that shares one id, and
 /// those that a `reopen` does for each open task whose id no other has; the
 /// lines a `reopen` compares token by token with the one it is about, and
-/// what it asks of a whole line to tell the tags it takes off.
+/// what it asks of a whole line to tell the tags it takes off; the lines a
+/// `do --archive` or `reopen` hashes, and those one asks before it files
+/// them.
 const FLAT_ROWS: &[Flat] = &[
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered
@@ -706,20 +882,79 @@ const FLAT_ROWS: &[Flat] = &[
         },
     ),
     (
-        "a line reopened beside done ones of other words: compared",
+        "a done line reopened beside open ones of other words: compared",
         |n| {
-            let done = |i| format!("x 2026-09-28 B{i} id:k\n");
-            reopened(n, |i| format!("A{i} id:k\n"), done, "1").compared
+            let open = |i| format!("B{i} id:k\n");
+            let done = |i| match i {
+                1 => "x 2026-09-28 A id:k\n".into(),
+                _ => "x B\n".into(),
+            };
+            reopened(n, open, done, "done:1").compared
         },
     ),
-    ("a line reopened beside its copies: compared", |n| {
-        let open = |_| "A started:2026-09-28T0800Z owner:bo id:k\n".into();
-        let done = |i| match i {
-            1 => "x 2026-09-28 A started:2026-09-27T0800Z id:k\n".into(),
-            _ => "x B\n".into(),
+    (
+        "a task archived beside records of other days: hashed",
+        |n| {
+            HASHED.set(0);
+            archived(n, 1, 1);
+            HASHED.get()
+        },
+    ),
+    ("lines reopened behind twins among the first: hashed", |n| {
+        let shut = |i| match i {
+            ..4 => format!("x 2026-09-28 B{i} id:k\n"),
+            _ => "x 2026-09-28 A id:k\n".into(),
         };
-        reopened(n, open, done, "1").compared
+        let done = |_| "x 2026-09-28 A id:k t:1\n".into();
+        HASHED.set(0);
+        reopened(n, shut, done, &nrs(4..=n));
+        HASHED.get()
     }),
+    ("halves of days ten years apart restored: hashed", |n| {
+        let line = |i| format!("x {}-09-28 A id:k\n", 1900 + i);
+        let done: String = (1..=n).map(line).collect();
+        let todo: String = (1..=n).rev().map(line).collect();
+        HASHED.set(0);
+        restored(n, &todo, &done);
+        HASHED.get()
+    }),
+    ("halves with starts of their own restored: hashed", |n| {
+        let line = |i| {
+            format!("A started:2026-09-27T{:02}{:02}Z id:k\n", i / 60, i % 60)
+        };
+        let todo: String = (1..=n).rev().map(line).collect();
+        let done = (1..=n).map(|i| format!("x 2026-09-28 {}", line(i)));
+        HASHED.set(0);
+        restored(n, &todo, &done.collect::<String>());
+        HASHED.get()
+    }),
+    // Those open lines have the length and the date of the bytes of the done
+    // ones, which are asked for only of a line with no mark.
+    (
+        "lines restored beside others of their length: hashed",
+        |n| {
+            let done = |i| {
+                let at = format!("{:02}{:02}Z", i / 60, i % 60);
+                format!("x 2026-09-28 B started:2026-09-27T{at} id:k\n")
+            };
+            let open = format!("A 2026-09-28 {} id:k\n", "B".repeat(26));
+            HASHED.set(0);
+            let done = (1..=n).map(done).collect::<String>();
+            restored(n, &open.repeat(n), &done);
+            HASHED.get()
+        },
+    ),
+    (
+        "lines reopened beside open lines of their id: asked unfiled",
+        |n| {
+            let open = |i| format!("2026-09-01 A{i} id:k\n");
+            let done = |i| format!("x 2026-09-28 2026-08-01 A{i} id:k\n");
+            let refs = nrs(1..=n).replace(',', ",done:");
+            UNFILED.set(0);
+            reopened(n, open, done, &format!("done:{refs}"));
+            UNFILED.get()
+        },
+    ),
     ("a line of many owners reopened: facts asked", |n| {
         let done = |i| match i {
             1 => "x 2026-09-28 A wontdo:true".into(),

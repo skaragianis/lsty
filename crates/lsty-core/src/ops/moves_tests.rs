@@ -243,14 +243,16 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "over an interrupted line",
+        name: "a record of another day is kept",
         todo: "x 2026-09-28 B id:k\n",
         done: Some("x 2026-09-27 B id:k\nx 2026-09-01 Z\n"),
         want_todo: "",
-        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-01 Z\n"),
+        want_done: Some(
+            "x 2026-09-27 B id:k\nx 2026-09-01 Z\nx 2026-09-28 B id:k\n",
+        ),
         msgs: &[
             "archived 1 task to done.txt",
-            "finished an interrupted move of id:k",
+            "id:k is on 2 lines of done.txt",
         ],
         ..BASE
     },
@@ -838,24 +840,8 @@ const RESTORE_ROWS: &[Case] = &[
             "use lsty id done:1 --expect 'B' to give one a new id",
         )),
         want_todo: "A\nB id:k\n",
-        msgs: &["finished an interrupted move of id:k"],
+        msgs: &["2 is already open", "finished an interrupted move of id:k"],
         want_done: Some("x 2026-09-28 B id:aaaa\n\n"),
-        ..BASE
-    },
-    Case {
-        name: "reopen of the done copy of an interrupted move",
-        todo: "A\nx 2026-09-28 B id:k\n",
-        done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
-        refs: "2",
-        op: Op::Reopen,
-        err: Some((
-            Code::Ambiguous,
-            "id:k is on 2 lines, also on done:2",
-            "use lsty id done:2 --expect 'B' to give one a new id",
-        )),
-        want_todo: "A\nB id:k\n",
-        want_done: Some("\nx 2026-09-27 B id:aaaa\n"),
-        msgs: &["finished an interrupted move of id:k", "2 reopened"],
         ..BASE
     },
     Case {
@@ -958,19 +944,12 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 Fix id:k\n"),
         refs: "id:k",
         want_todo: "Fix id:k\n",
-        want_done: Some("\n"),
-        msgs: &["finished an interrupted move of id:k"],
-        op: Op::Restore(false),
-        ..BASE
-    },
-    Case {
-        name: "in both files, the priority word written as the priority",
-        todo: "(B) Fix id:k\n",
-        done: Some("x 2026-09-28 (B) Fix id:k\n"),
-        refs: "id:k",
-        want_todo: "(B) Fix id:k\n",
-        want_done: Some("\n"),
-        msgs: &["finished an interrupted move of id:k"],
+        want_done: Some("x 2026-09-28 Fix id:k\n"),
+        msgs: &[
+            "k is already in todo.txt",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        no_op: true,
         op: Op::Restore(false),
         ..BASE
     },
@@ -1177,6 +1156,8 @@ fn restore_rows() {
             finds_half(done, given);
         }
     }
+    // The line as it is, when a done line lost its mark.
+    finds_half("Fix pri:B id:k", "Fix pri:B id:k");
     // The line a move once gave, its first word as the priority.
     finds_half("x 2026-09-28 (B) Fix id:k", "(B) Fix id:k");
     // The line a takeover gave, whose claim is another one.
@@ -1435,10 +1416,11 @@ fn moved_lines_sharing_an_id_are_all_kept() {
     // Each of many goes over its own copy: the first line it gives, or else
     // the only one with its words.
     let line = |head: &str, nr: usize, tag: &str| {
-        let words = if nr == 39 {
-            "(A) (B) N39"
-        } else {
-            &format!("N{nr}")
+        let words = match nr {
+            39 => "(A) (B) N39",
+            37 if head.is_empty() => "2026-01-01 (A) N37",
+            37 => return "x (A) 2026-09-28 N37 id:k t:1\n".into(),
+            _ => &format!("N{nr}"),
         };
         format!("{head}{words} id:k{}\n", if nr % 2 == 1 { tag } else { "" })
     };
