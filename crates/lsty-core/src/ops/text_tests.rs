@@ -1024,7 +1024,7 @@ const TAG: &[Case] = &[
         "Fix\nMore\n",
         "",
         &[
-            ("1,2", Op::Tag(&["pri:b"]), PRI_TAG),
+            ("1,2,1", Op::Tag(&["pri:b"]), PRI_TAG),
             ("1", Op::Tag(&["pri:zz"]), NO_LETTER),
         ],
     ),
