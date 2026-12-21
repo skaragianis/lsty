@@ -303,7 +303,7 @@ fn stage(
             if let (Some(waiting), Some(id)) = (waiting, &id) {
                 wait_for(tx, env, waiting, id)?;
             }
-            let line = tx.insert(Source::Todo, after, raw, Path::Typed);
+            let line = tx.insert(Source::Todo, after, raw, Path::Line);
             open.enter(tx, line.index);
             Placed {
                 line,

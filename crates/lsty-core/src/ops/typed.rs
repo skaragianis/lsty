@@ -68,13 +68,15 @@ fn stage_typed(
     let task = tx.task(id).ok_or_else(gone)?;
     let old = tx.snapshot().line(task).clone();
     let name = tx.name(id);
-    let parsed = Line::parse(draft);
-    if parsed.holds() == Holds::Nothing {
-        return Err(no_text(tx, id, &parsed));
-    }
     let typed = trim_end(draft);
-    let (text, warning) = soft_tags(typed, &old, env.clock.today());
-    let new = tx.without_claim(env, id, Line::parse(text))?;
+    let (line, warning) = soft_line(typed, &old, env.clock.today());
+    // a gap at the end can make a done mark of a lone `x`
+    let bare = (typed.len() < draft.len()).then(|| Line::parse(draft));
+    let parsed = bare.as_ref().unwrap_or(&line);
+    if parsed.holds() == Holds::Nothing {
+        return Err(no_text(tx, id, parsed));
+    }
+    let new = tx.without_claim(env, id, line)?;
     if new.holds() < old.holds() {
         return Err(no_text(tx, id, &new));
     }
@@ -82,7 +84,7 @@ fn stage_typed(
         tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
-    tx.set_line(id, new.clone(), Path::Typed);
+    tx.set_line(id, new.clone(), Path::Line);
     tx.say(name.clone().of(Of::Line(new.raw().to_vec())));
     tx.say_not_valid(&name, warning);
     tx.say_repeats(&name, &old, &new);
@@ -95,7 +97,7 @@ fn no_text(tx: &Tx, id: TaskId, cur: &Line) -> Error {
     let (Some(task), Some(old)) = (tx.task(id), tx.line(id)) else {
         return gone();
     };
-    if word_read(old, cur) {
+    if word_read(old, cur, Path::Line) {
         return tx.stamp_word_refusal(id);
     }
     let said = Fixed::EmptyTask.into();
@@ -139,40 +141,65 @@ pub(super) fn soft_tags(
     old: &Line,
     today: Date,
 ) -> (Vec<u8>, Warning) {
+    let (out, warning) = soft_dates(&Line::parse(text), text, old, today);
+    (out.unwrap_or_else(|| text.to_vec()), warning)
+}
+
+/// [`soft_tags`] as the line it parses to, `text` parsed once when no date
+/// is written out.
+fn soft_line(text: &[u8], old: &Line, today: Date) -> (Line, Warning) {
     let line = Line::parse(text);
-    let mut out = Vec::with_capacity(text.len());
+    let (out, warning) = soft_dates(&line, text, old, today);
+    (out.map_or(line, Line::parse), warning)
+}
+
+/// [`soft_tags`] of `text`, read as `line`: `None` for the text when no
+/// date was written out.
+fn soft_dates(
+    line: &Line,
+    text: &[u8],
+    old: &Line,
+    today: Date,
+) -> (Option<Vec<u8>>, Warning) {
+    let mut out = Vec::new();
     let (mut bad, mut dates) = (Vec::new(), true);
     let mut last = 0;
-    for tok in typed_tags(&line, old) {
-        let date = if tok.is_tag(b"rec") {
-            if Rec::parse(tok.value).is_some() {
-                continue;
+    for tok in typed_tags(line, old) {
+        match soft_value(&tok, today) {
+            Ok(Some(date)) => {
+                out.extend_from_slice(
+                    text.get(last..tok.start).unwrap_or_default(),
+                );
+                out.extend_from_slice(tok.key);
+                write!(out, ":{date}").ok();
+                last = tok.start + tok.text.len();
             }
-            false
-        } else if tok.is_tag(b"due") || tok.is_tag(b"t") {
-            let value = lossy(tok.value);
-            match dates::resolve(&value, today) {
-                Ok(Some(date)) => {
-                    out.extend_from_slice(
-                        text.get(last..tok.start).unwrap_or_default(),
-                    );
-                    out.extend_from_slice(tok.key);
-                    write!(out, ":{date}").ok();
-                    last = tok.start + tok.text.len();
-                    continue;
-                }
-                Ok(_) => continue,
-                Err(_) => true,
+            Ok(None) => {}
+            Err(date) => {
+                dates &= date;
+                bad.push(tok.text.to_vec());
             }
-        } else {
-            continue;
-        };
-        dates &= date;
-        bad.push(tok.text.to_vec());
+        }
     }
+    let respelled = last > 0;
     out.extend_from_slice(text.get(last..).unwrap_or_default());
     let of = if dates { Of::NotDates } else { Of::NotValid };
-    (out, (!bad.is_empty()).then(|| of(bad)))
+    (respelled.then_some(out), (!bad.is_empty()).then(|| of(bad)))
+}
+
+/// What a typed tag gives: the date a fuzzy `due:` or `t:` is written as,
+/// if any, or, for a value that is not valid, whether it should be a date.
+fn soft_value(
+    tok: &TokenView<'_>,
+    today: Date,
+) -> std::result::Result<Option<Date>, bool> {
+    if tok.is_tag(b"rec") {
+        return Rec::parse(tok.value).map(|_| None).ok_or(false);
+    }
+    if !(tok.is_tag(b"due") || tok.is_tag(b"t")) {
+        return Ok(None);
+    }
+    dates::resolve(&lossy(tok.value), today).map_err(|_| true)
 }
 
 impl Tx {

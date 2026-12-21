@@ -31,17 +31,23 @@ impl Tx {
     }
 
     /// Refuses a task that keeps its line but loses its text, whatever
-    /// wrote it: only a delete may empty a task.
+    /// wrote it: only a delete may empty a task. A word of its text that
+    /// became a stamp is said as such.
     fn check_emptied(&self, row: &Row) -> Result<()> {
         let Some(id) = row.task.filter(|_| !row.blanked && row.edited())
         else {
             return Ok(());
         };
         let task = self.snap.task(id).ok_or_else(gone)?;
-        if hollowed(self.snap.line(task), &row.line()) {
-            return Err(emptied(self, id));
+        let (old, cur) = (self.snap.line(task), row.line());
+        if !hollowed(old, &cur) {
+            return Ok(());
         }
-        Ok(())
+        Err(if word_read(old, &cur, row.path) {
+            self.stamp_word_refusal(id)
+        } else {
+            emptied(self, id)
+        })
     }
 
     fn check_row(&self, row: &Row) -> Result<()> {
@@ -67,8 +73,11 @@ impl Tx {
         let handle = self.handle(id);
         let task = self.snap.task(id).ok_or_else(gone)?;
         let old = self.snap.line(task);
-        if let Some(hint) = self.life_hint(cur, id, path == Path::Typed) {
+        if let Some(hint) = self.life_hint(cur, id, path) {
             return Err(stamped(&self.snap, id, &handle, hint));
+        }
+        if word_read(old, cur, path) {
+            return Err(self.stamp_word_refusal(id));
         }
         if self.id_fixed(task, cur) {
             let said = (Fixed::IdNeverChanged, Msg::default());
@@ -83,49 +92,45 @@ impl Tx {
     }
 }
 
-/// The first word of the head of `line`, empty without a head.
-fn first_word(line: &Line) -> &[u8] {
-    line.head()
-        .split(|b| is_gap(*b))
-        .find(|w| !w.is_empty())
-        .unwrap_or_default()
+/// The words of the head of `line`: its done mark, priority and dates.
+fn head_words(line: &Line) -> impl Iterator<Item = &[u8]> {
+    line.head().split(|b| is_gap(*b)).filter(|w| !w.is_empty())
 }
 
-/// Whether the stamp `cur` starts with is new and was a word of the text of
-/// `old`: it is not the first word of `old`'s head, and `old` reads it at
-/// least as often as all of `cur`, so a word typed in front of an equal one
-/// is not.
-pub(super) fn word_read(old: &Line, cur: &Line) -> bool {
-    let count = |text: &[u8], word: &[u8]| {
-        text.split(|b| is_gap(*b)).filter(|w| *w == word).count()
-    };
-    let word = first_word(cur);
-    !word.is_empty()
-        && word != first_word(old)
-        && count(old.description(), word) >= count(cur.raw(), word)
-}
-
-/// The hint for a change of a date.
-fn date_hint(old: &Line, cur: &Line) -> Option<Hint> {
-    if old.completed() != cur.completed() {
-        Some(Hint::Words(Words::CompletionStamped))
-    } else if old.created() != cur.created() {
-        Some(Hint::Words(Words::CreationStamped))
-    } else {
-        None
+/// Whether the head word `word` of `cur` was a word of the text of `old`
+/// on `path`: a text edit (`Text`) or a typed line (`Line`) that puts it in
+/// front, where `old`'s head did not have it, and `old`'s text holds it at
+/// least as often as all of `cur` does, so a word typed in front of an
+/// equal one is not. A stamp typed as one (`Head`) never is.
+fn own(old: &Line, cur: &Line, path: Path, word: &[u8]) -> bool {
+    let count = |line: &Line| line.tokens().filter(|t| t.text == word).count();
+    if !matches!(path, Path::Text | Path::Line)
+        || head_words(old).any(|w| w == word)
+    {
+        return false;
     }
+    count(old) >= count(cur) + head_words(cur).filter(|w| *w == word).count()
+}
+
+/// Whether `cur` changes the stamps of `old` in a way a write on `path`
+/// reads a word of the text as: any change on `Text`, one with a word of
+/// the task's own text in front on `Line`.
+pub(super) fn word_read(old: &Line, cur: &Line, path: Path) -> bool {
+    !old.same_stamps(cur)
+        && (path == Path::Text
+            || head_words(cur).any(|w| own(old, cur, path, w)))
 }
 
 impl Tx {
-    /// The hint for a change of the done mark or, unless the dates are
-    /// `typed` text, of a date, if there is one.
-    fn life_hint(&self, cur: &Line, id: TaskId, typed: bool) -> Option<Hint> {
+    /// The hint for a change of the done mark, if there is one: a done
+    /// mark that was a word of the text is the stamp word.
+    fn life_hint(&self, cur: &Line, id: TaskId, path: Path) -> Option<Hint> {
         let old = self.line(id)?;
         let task = self.task(id)?;
         let run =
             |verb| self.call_step(verb, (task, self.typed(id)), After::None);
         if !old.is_done() && cur.is_done() {
-            Some(if word_read(old, cur) {
+            Some(if own(old, cur, path, b"x") {
                 Hint::Words(Words::StampWord)
             } else {
                 run(Verb::Do)
@@ -133,7 +138,7 @@ impl Tx {
         } else if old.is_done() && !cur.is_done() {
             Some(run(Verb::Reopen))
         } else {
-            date_hint(old, cur).filter(|_| !typed)
+            None
         }
     }
 

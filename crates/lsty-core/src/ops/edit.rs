@@ -10,6 +10,7 @@ use super::{
     result::Outcome,
     rules::edit_line,
     run::run,
+    staged::Path,
     step::step_of,
     text::write_typed,
     tx::{Picked, Tx, closed},
@@ -142,7 +143,9 @@ pub fn edit(
             mode: ClaimMode::Guarded,
             opts,
         };
-        tx.guarded(guard, id, |tx| write_typed(tx, env, id, text.clone()))
+        tx.guarded(guard, id, |tx| {
+            write_typed(tx, env, id, (text.clone(), Path::Line))
+        })
     })
 }
 

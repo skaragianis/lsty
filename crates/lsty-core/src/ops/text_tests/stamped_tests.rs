@@ -8,6 +8,8 @@ const NEEDS_TEXT: Want = Want::Refused(Code::Usage, "replace needs text", "");
 const EMPTY_1: Want = Want::Refused(WS, "1 would be empty", "use lsty del 1");
 const DO_1: Want =
     Want::Refused(WS, "1: a text edit can't change a stamp", "use lsty do 1");
+const DO_2: Want =
+    Want::Refused(WS, "2: a text edit can't change a stamp", "use lsty do 2");
 
 pub(super) const STAMPED: &[Case] = &[
     (
@@ -33,6 +35,43 @@ pub(super) const STAMPED: &[Case] = &[
         "2026-12-01\n",
         "",
         &[("1", Op::Append("+a"), STAMP_1)],
+    ),
+    (
+        "append to a priority alone",
+        "(B)\n",
+        "",
+        &[("1", Op::Append("(B)"), STAMP_1)],
+    ),
+    (
+        "append to a done mark and a date alone",
+        "x 2026-01-01\n",
+        "",
+        &[("1", Op::Append("2026-01-01"), STAMP_1)],
+    ),
+    (
+        "append of a date to an id alone",
+        "id:k\n",
+        "",
+        &[("1", Op::Append("2026-01-01 note"), STAMP_1)],
+    ),
+    (
+        "append to a done mark and a priority alone",
+        "x (B)\n",
+        "",
+        &[("1", Op::Append("more"), STAMP_1)],
+    ),
+    (
+        "replace that moves a word in front sets it as typed",
+        "Pay (B)\nPay x\n",
+        "",
+        &[
+            (
+                "1",
+                Op::Replace("(B) Pay"),
+                Want::Done("(B) Pay\nPay x\n", &["1 (B) Pay"]),
+            ),
+            ("2", Op::Replace("x Pay"), DO_2),
+        ],
     ),
     (
         "replace that leaves tags alone over words",
