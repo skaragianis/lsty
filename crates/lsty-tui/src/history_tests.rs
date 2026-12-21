@@ -526,22 +526,37 @@ const RETOLD: &[Retold] = &[
         "<C-r>",
         "redid: 3 G dep:b; 3 stopped: waits for 2",
     ],
-    // it names none when its id finds two tasks, but still says the stop,
-    // and whose claim it ended
+    // the first line of an id two tasks share, and whose claim it ended
     [
         "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\n",
         "xu",
         "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\nA2 id:a\n",
         "<C-r>",
-        "redid: 1 reopened; 2 stopped; id:a is on 2 lines of todo.txt",
+        "redid: 1 reopened; 2 stopped: waits for 1; id:a is on 2 lines of todo.txt",
     ],
     [
         "Blocker id:b\nG started:2026-09-29T0700Z owner:agent2\n",
         ":dep 2 on 1<CR>u",
         "Blocker id:b\nG started:2026-09-29T0700Z owner:agent2\nB id:b\n",
         "<C-r>",
-        "redid: 2 stopped (was claimed by agent2); id:b is on 2 lines of \
-         todo.txt",
+        "redid: 2 stopped: waits for 1 (was claimed by agent2); id:b is on 2 \
+         lines of todo.txt",
+    ],
+    // the first line of a shared id, whichever line the step named
+    [
+        "B id:b\nC id:b\nx 2026-09-28 G dep:b started:2026-09-29T0700Z\n",
+        "jjxu",
+        "A id:b\nB id:b\nC id:b\nx 2026-09-28 G dep:b started:2026-09-29T0700Z\n",
+        "<C-r>",
+        "redid: 4 reopened; 4 stopped: waits for 1",
+    ],
+    // and none when no line holds the id
+    [
+        "B id:b\nC id:b\nx 2026-09-28 G dep:b started:2026-09-29T0700Z\n",
+        "jjxu",
+        "x 2026-09-28 G dep:b started:2026-09-29T0700Z\n",
+        "<C-r>",
+        "redid: 1 reopened; 1 stopped",
     ],
 ];
 

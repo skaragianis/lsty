@@ -167,13 +167,13 @@ impl<'a> Retelling<'a> {
     /// one read, tracked to its line in the list left as [`Self::turn`]
     /// does. A task its id finds no single task for is left out, and a
     /// clause left naming none is said no more, but that a task stopped,
-    /// with whose claim it was, is said all the same, of the blockers still
-    /// open in the list left. When the write gives the `dep:` back, what an
-    /// edit says of such an id (`no task id:b`, or the lines that share it)
-    /// goes to `missing`, to say once after every clause, as an edit does;
-    /// when it takes the `dep:` off, the waiting line as it leaves it is
-    /// said in its place, as the undo of an edit says its line
-    /// (`undid: 3 C`).
+    /// with whose claim it was, is said all the same, naming what its line
+    /// waits for in the list left ([`Self::blockers`]). When the write
+    /// gives the `dep:` back, what an edit says of such an id (`no task
+    /// id:b`, or the lines that share it) goes to `missing`, to say once
+    /// after every clause, as an edit does; when it takes the `dep:` off,
+    /// the waiting line as it leaves it is said in its place, as the undo
+    /// of an edit says its line (`undid: 3 C`).
     /// Any other message is said as it is, not copied.
     pub(crate) fn refound<'m>(
         &self,
@@ -187,9 +187,8 @@ impl<'a> Retelling<'a> {
                 let msg = Clause::FinishedMove(task, id.clone()).into();
                 found.then_some(Cow::Owned(msg))
             }
-            Some(Clause::Of(waiter, errs::Of::Stopped(names, holder))) => {
-                let mut names = names.clone();
-                names.retain_mut(|name| self.still_open(name));
+            Some(Clause::Of(waiter, errs::Of::Stopped(_, holder))) => {
+                let names = self.blockers(waiter);
                 let stopped = errs::Of::Stopped(names, holder.clone());
                 let msg = waiter.clone().of(stopped);
                 Some(Cow::Owned(msg))
@@ -203,16 +202,24 @@ impl<'a> Retelling<'a> {
         }
     }
 
-    /// Whether the task `name` stands open in the list left, where its id
-    /// names it now: one done by then, by another writer, blocks no task.
-    fn still_open(&self, name: &mut errs::Name) -> bool {
+    /// The tasks that block `waiter` in the list left, each named there:
+    /// what its `dep:`s find open, the first line of an id two share.
+    fn blockers(&self, waiter: &errs::Name) -> Vec<errs::Name> {
         let left = self.files.1;
-        let task = match (name.id.take(), name.place) {
-            (Some(id), _) => refind(name, id.bytes(), left).ok(),
-            (None, Some(errs::Place::Written(nr))) => left.at(name.source, nr),
-            (None, _) => None,
+        let Some(errs::Place::Written(nr)) = waiter.place else {
+            return Vec::new();
         };
-        task.is_some_and(lsty_core::list::Task::is_open)
+        let Some(task) = left.at(waiter.source, nr) else {
+            return Vec::new();
+        };
+        let name = |b: &lsty_core::list::Task| {
+            let mut name = left.name(b, b.handle());
+            name.place = Some(errs::Place::Written(b.nr()));
+            name
+        };
+        let mut names = Vec::with_capacity(left.blockers(task).len());
+        names.extend(left.blockers_of(task).map(name));
+        names
     }
 
     /// Whether the clause `of` of what `waiter` waits for is still said

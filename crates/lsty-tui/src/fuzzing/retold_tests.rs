@@ -415,9 +415,14 @@ fn finishes_refound() -> Vec<Relinked> {
             vec![finish(1)],
             vec![(redid(&[finish(1)]), true), (redid(&[]), false)],
         ),
-        // and as a note on its task, on the line another writer moved it to
+        // and as a note on its task, on the line another writer moved it
+        // to, which names no task it waits for
         (
-            ["B id:b\nG", "N\nB id:b\nG", "N\nB id:b\nG z"],
+            [
+                "B id:b dep:g\nG id:g",
+                "N\nB id:b dep:g\nG id:g",
+                "N\nB id:b dep:g\nG id:g z",
+            ],
             finished(1).to_vec(),
             vec![(redid(&finished(2)), true)],
         ),
@@ -449,7 +454,7 @@ fn stops_refound() -> Vec<Relinked> {
         (
             [ALONE, "B id:b\nG\nC id:b", SHARED],
             stop(&[1]),
-            vec![redone(&[], true), redone(&[1], false), redone(&[3], false)],
+            vec![redone(&[1], true), redone(&[], false), redone(&[3], false)],
         ),
         (
             [ALONE, "B\nG\nC id:b", "B\nG dep:b\nC id:b"],
@@ -488,7 +493,19 @@ fn stops_done() -> Vec<Relinked> {
                 "x N\nG dep:b\nC id:b\nB id:b",
             ],
             stop(&[1]),
-            vec![redone(&[4], true), redone(&[], false)],
+            vec![redone(&[3], true), redone(&[4], false), redone(&[], false)],
+        ),
+        // the line an id finds first, whatever another writer made of it
+        (
+            [SHARED, "B id:b +p\nG\nC id:b", "B id:b +p\nG dep:b\nC id:b"],
+            stop(&[1]),
+            vec![redone(&[1], true), redone(&[], false)],
+        ),
+        // and none where no line holds the id
+        (
+            [SHARED, "N\nG\nC", "N\nG dep:b\nC"],
+            stop(&[1]),
+            vec![redone(&[], true), redone(&[1], false), redone(&[3], false)],
         ),
         // one blocker named by its id, one by its line
         (

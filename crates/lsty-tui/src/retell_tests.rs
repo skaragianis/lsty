@@ -46,7 +46,7 @@ const ROWS: [Row; 9] = [
         ],
         "redid: id:b deleted",
     ),
-    // the redo of an add does not say a blocker its id finds on two lines
+    // the redo of an add names the first line of an id two lines share
     (
         WAITING,
         &[
@@ -55,7 +55,7 @@ const ROWS: [Row; 9] = [
             Keys("u"),
             Keys("<C-r>"),
         ],
-        "redid: 1 added as id:b: A; 2 stopped; \
+        "redid: 1 added as id:b: A; 2 stopped: waits for 1; \
              id:b is on 2 lines of todo.txt",
     ),
     // the id that came back to a line and went again
