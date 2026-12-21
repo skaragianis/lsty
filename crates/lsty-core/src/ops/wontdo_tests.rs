@@ -364,7 +364,7 @@ const DONE_FILE: &[Case] = &[
     Case {
         name: "a copy passed over keeps its place when its open twin goes over it",
         todo: "A id:a\n",
-        done: "x 2026-09-28 A id:a\n",
+        done: "x 2026-09-29 A id:a\n",
         refs: "done:1,1",
         op: Op::Do,
         auto_archive: true,

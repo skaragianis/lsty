@@ -106,6 +106,20 @@ impl TaskSet {
         self.0.get(word).is_some_and(|w| w >> bit & 1 == 1)
     }
 
+    /// Puts `id` and `copy`, if any, in the set, of a list of `tasks`
+    /// tasks: a move that went over that copy.
+    pub(crate) fn pair(
+        &mut self,
+        id: TaskId,
+        copy: Option<TaskId>,
+        tasks: usize,
+    ) {
+        if let Some(copy) = copy {
+            self.insert(id, tasks);
+            self.insert(copy, tasks);
+        }
+    }
+
     /// Puts `id` in the set, of a list of `tasks` tasks, and says whether
     /// it was not in it yet. The first sizes the set for them all.
     pub(crate) fn insert(&mut self, id: TaskId, tasks: usize) -> bool {

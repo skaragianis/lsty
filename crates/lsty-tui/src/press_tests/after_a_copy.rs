@@ -65,7 +65,7 @@ const AFTER_A_COPY: [Row; 6] = [
 ];
 const STOPS: &str = "x 2026-09-01 B wontdo:true id:b\n\
     x 2026-09-01 H dep:b started:2026-09-28T0900Z\nx 2026-09-01 Z pri:A\n";
-const PASSED: &str = "x 2026-09-01 Z\nx 2026-09-01 W id:b\nx 2026-09-01 Y\n";
+const PASSED: &str = "x 2026-09-01 Z\nx 2026-09-29 W id:b\nx 2026-09-01 Y\n";
 
 /// The rows of `a_message_names_tasks_by_their_place` (no done.txt) and
 /// these: press the keys, write what another program writes to todo.txt

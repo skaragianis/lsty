@@ -129,8 +129,8 @@ pub(super) struct Tx {
     /// file. Neither can be paired again.
     pub(super) paired: TaskSet,
     /// The moved tasks, and the copies they were paired with, whose id is
-    /// on yet another line.
-    pub(super) crowded: Vec<TaskId>,
+    /// on yet another line, each with the other half of a move back.
+    pub(super) crowded: Vec<(TaskId, Option<TaskId>)>,
     /// The lines of each id that many lines of a file share, filed by what
     /// was asked of them, while the plan pairs lines.
     pub(super) filed: HashMap<FiledBy, Filed>,

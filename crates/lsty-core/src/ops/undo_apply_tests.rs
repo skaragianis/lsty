@@ -252,7 +252,12 @@ fn a_line_written_over_must_stand() {
             finished,
             Source::Done,
         ),
-        ("B id:b\n", "x 2026-09-01 B id:b\n", finished, Source::Done),
+        (
+            "B id:b\n",
+            "x 2026-09-29 B id:b k:1\n",
+            finished,
+            Source::Done,
+        ),
         (same, same, |e| archive(e).expect("archive"), Source::Done),
         // the todo copy kept, the done line blanked
         (

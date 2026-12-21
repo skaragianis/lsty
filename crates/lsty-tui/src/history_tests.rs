@@ -447,7 +447,7 @@ const RETOLD: &[Retold] = &[
     // the undo left as it was
     [
         "B id:b\nA\n|x 2026-09-29 B id:b\n",
-        ":reopen id:b<CR>",
+        ":reopen done:1<CR>",
         "Z\nB id:b\nA\n",
         "u",
         "undid: finished an interrupted move of 2; id:b is in todo.txt and \
@@ -457,7 +457,7 @@ const RETOLD: &[Retold] = &[
     // the copy the step kept is its line: gone, the undo is refused
     [
         "Z\nB id:b\nA\n|x 2026-09-29 B id:b\n",
-        ":reopen id:b<CR>",
+        ":reopen done:1<CR>",
         "Z\nA\n",
         "u",
         "can't undo: the list changed — look again",
@@ -474,7 +474,7 @@ const RETOLD: &[Retold] = &[
     // found by its id after on the line the undo put back
     [
         "Z\nB id:b\nA\n|x 2026-09-29 B id:b\n",
-        ":reopen id:b<CR>",
+        ":reopen done:1<CR>",
         "Z\nB id:b\nA id:b\n",
         "u",
         "undid: id:b is in todo.txt and done.txt; using the todo.txt copy; \
@@ -486,7 +486,7 @@ const RETOLD: &[Retold] = &[
     // share it
     [
         "Z\nB id:b!\nA\n|x 2026-09-29 B id:b!\n",
-        ":reopen 2<CR>",
+        ":reopen done:1<CR>",
         "Y\nZ\nB id:b!\nA\n",
         "u",
         "undid: finished an interrupted move of 3; id:b! is in todo.txt and \
@@ -495,7 +495,7 @@ const RETOLD: &[Retold] = &[
     ],
     [
         "Z\nB id:b!\nA\n|x 2026-09-29 B id:b!\n",
-        ":reopen 2<CR>",
+        ":reopen done:1<CR>",
         "Z\nB id:b!\nA\n",
         "u",
         "undid: finished an interrupted move of 2; id:b! is in todo.txt and \
@@ -504,14 +504,14 @@ const RETOLD: &[Retold] = &[
     ],
     [
         "Z\nB id:b!\nA\n|x 2026-09-29 B id:b!\n",
-        ":reopen 2<CR>u",
+        ":reopen done:1<CR>u",
         "Z\nB id:b!\nA\n",
         "<C-r>",
         "redid: finished an interrupted move of 2",
     ],
     [
         "Z\nB id:b!\nA\n|x 2026-09-29 B id:b!\n",
-        ":reopen 2<CR>",
+        ":reopen done:1<CR>",
         "Z\nB id:b!\nA id:b!\n",
         "u",
         "undid: id:b! is in todo.txt and done.txt; using the todo.txt copy; \

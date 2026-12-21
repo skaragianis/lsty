@@ -70,6 +70,11 @@ impl Eol {
     }
 }
 
+/// The day a done line records: its completion date, or none written. A
+/// line that is not done records none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Day(pub(super) Option<Stamp>);
+
 /// A calendar date as written, `YYYY-MM-DD`; always ten ASCII bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Stamp(pub(super) [u8; 10]);
@@ -83,6 +88,12 @@ impl Stamp {
 
     pub(super) fn as_str(&self) -> &str {
         std::str::from_utf8(&self.0).unwrap_or_default()
+    }
+
+    /// The date as a number: its digits, so that its order is the dates'.
+    const fn number(self) -> u64 {
+        let Self([y1, y2, y3, y4, _, m1, m2, _, d1, d2]) = self;
+        u64::from_be_bytes([y1, y2, y3, y4, m1, m2, d1, d2])
     }
 }
 
@@ -219,6 +230,22 @@ impl Line {
         self.done
     }
 
+    /// Whether the line is a done record of another day than `day`: its
+    /// own record, never a copy of a line of that day.
+    #[inline]
+    pub(crate) fn of_other_day(&self, day: Option<Day>) -> bool {
+        self.done && day.is_some_and(|day| day.0 != self.completed)
+    }
+
+    /// The day it records, when it is done.
+    pub(crate) const fn day(&self) -> Option<Day> {
+        if self.done {
+            Some(Day(self.completed))
+        } else {
+            None
+        }
+    }
+
     /// The priority, if the line has one. A done line may have one.
     pub const fn priority(&self) -> Option<Priority> {
         self.priority
@@ -234,10 +261,14 @@ impl Line {
         self.created.as_ref().map(Stamp::as_str)
     }
 
-    /// The creation date as a number, its century aside, 0 for none.
+    /// The creation date as a number, 0 for none.
     pub(crate) fn created_day(&self) -> u64 {
-        let day = self.created.map(|Stamp([_, _, day @ ..])| day);
-        day.map_or(0, u64::from_be_bytes)
+        self.created.map_or(0, Stamp::number)
+    }
+
+    /// The completion date as a number, 0 for none: its order is theirs.
+    pub(crate) fn completed_day(&self) -> u64 {
+        self.completed.map_or(0, Stamp::number)
     }
 
     /// Everything before the description: the done mark, priority and
@@ -354,13 +385,6 @@ impl Line {
             || as_word(other, self)
     }
 
-    /// Words that every copy of this task has (see [`Line::copy_of`]): all
-    /// but the first ones that may stand for a priority.
-    pub(crate) fn copy_words(&self) -> impl Iterator<Item = &[u8]> {
-        let is_priority = |w: &&[u8]| matches!(w, [b'(', b'A'..=b'Z', b')']);
-        self.words().skip_while(is_priority)
-    }
-
     /// The kind and text of each token, in order.
     pub(crate) fn texts(
         &self,
@@ -377,7 +401,7 @@ impl Line {
     }
 
     /// The text of each token that is no tag.
-    fn words(&self) -> impl Iterator<Item = &[u8]> {
+    pub(crate) fn words(&self) -> impl Iterator<Item = &[u8]> {
         let words = self.texts().filter(|(kind, _)| *kind != Kind::Tag);
         words.map(|(_, text)| text)
     }

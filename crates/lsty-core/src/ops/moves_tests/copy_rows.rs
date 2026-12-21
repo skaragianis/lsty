@@ -79,6 +79,51 @@ pub(super) const ARCHIVE: &[Case] = &[
         ],
         ..BASE
     },
+    Case {
+        name: "an undated done line is no copy of a dated record",
+        todo: "x B id:k\n",
+        done: Some("x 2026-09-27 B id:k\n"),
+        want_todo: "",
+        want_done: Some("x 2026-09-27 B id:k\nx B id:k\n"),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "a record left in todo.txt beside the line that goes over its copy",
+        todo: "x 2026-09-27 B id:k\nx 2026-09-28 B id:k\n",
+        done: Some("x 2026-09-28 B id:k\n"),
+        want_todo: "",
+        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        msgs: &[
+            "archived 2 tasks to done.txt",
+            "finished an interrupted move of done:1",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "a named archive of the identical half beside a record is \
+               refused",
+        todo: "x 2026-09-27 B id:k\nx 2026-09-28 B id:k\n",
+        done: Some("x 2026-09-28 B id:k\n"),
+        op: Op::ArchiveNamed,
+        refs: "2",
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on 1",
+            "use lsty id 1 --expect 'B' to give one a new id",
+        )),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "finished an interrupted move of id:k",
+        ],
+        want_todo: "x 2026-09-27 B id:2gx1\n\n",
+        want_done: Some("x 2026-09-28 B id:k\n"),
+        ..BASE
+    },
 ];
 
 pub(super) const DO: &[Case] = &[
@@ -149,6 +194,21 @@ pub(super) const DO: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "auto-archive keeps a record of another day",
+        todo: "B id:k\n",
+        done: Some("x 2026-09-27 B id:k\n"),
+        op: Op::Do(Toggle::Config),
+        auto: true,
+        want_todo: "\n",
+        want_done: Some("x 2026-09-27 B id:k\nx 2026-09-29 B id:k\n"),
+        msgs: &[
+            "1 done: B",
+            "archived to done.txt as done:2",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
         name: "auto-archive finds the done line behind many of the id",
         todo: "B id:k\n",
         done: Some(TWENTY_ONE),
@@ -165,6 +225,16 @@ pub(super) const DO: &[Case] = &[
         ..BASE
     },
 ];
+
+/// Seven lines of the id, one more than are read for each question.
+macro_rules! behind_seven {
+    ($($line:literal)*) => {
+        concat!(
+            "Z id:k\nZ id:k\nZ id:k\nZ id:k\nZ id:k\nZ id:k\nZ id:k\n",
+            $($line, "\n"),*
+        )
+    };
+}
 
 /// A done line behind twenty others of the id.
 const TWENTY_ONE: &str = concat!(
@@ -183,6 +253,75 @@ const TWENTY_ONE: &str = concat!(
 
 pub(super) const RESTORE: &[Case] = &[
     Case {
+        name: "the same done lines behind many of the id",
+        todo: behind_seven!(
+            "A started:2026-09-28T0800Z id:k"
+            "x 2026-09-28 A id:k" "x 2026-09-28 A id:k t:1"
+            "x 2026-09-28 (B) A pri:C id:k" "x 2026-09-28 (B) A pri:C id:k t:1"
+        ),
+        done: Some(concat!(
+            "x 2026-09-28 Q id:k\nx 2026-09-28 R id:k\nx 2026-09-28 S id:k\n",
+            "x 2026-09-28 A id:k\nx 2026-09-28 (B) A pri:C id:k\n",
+        )),
+        refs: "done:1,done:2,done:3,done:4,done:5",
+        want_todo: behind_seven!(
+            "A started:2026-09-28T0800Z id:k"
+            "x 2026-09-28 A id:k" "x 2026-09-28 A id:k t:1"
+            "x 2026-09-28 (B) A pri:C id:k" "x 2026-09-28 (B) A pri:C id:k t:1"
+            "Q id:k" "R id:k" "S id:k"
+        ),
+        want_done: Some("\n\n\n\n\n"),
+        msgs: &[
+            "done:1 reopened as 13",
+            "done:2 reopened as 14",
+            "done:3 reopened as 15",
+            "finished an interrupted move of 9",
+            "finished an interrupted move of 11",
+            "id:k is on 15 lines of todo.txt",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "lines with no mark, one with its priority before its bytes",
+        todo: behind_seven!(
+            "(B) A id:k" "A pri:B id:k" "(D) C started:2026-09-28T0800Z id:k"
+            "C pri:D id:k" "C pri:D id:k t:1"
+        ),
+        done: Some(concat!(
+            "x 2026-09-28 Q id:k\nx 2026-09-28 R id:k\nx 2026-09-28 S id:k\n",
+            "A pri:B id:k\nC pri:D id:k\n",
+        )),
+        refs: "done:1,done:2,done:3,done:4,done:5",
+        want_todo: behind_seven!(
+            "(B) A id:k" "A pri:B id:k" "(D) C started:2026-09-28T0800Z id:k"
+            "C pri:D id:k" "C pri:D id:k t:1"
+            "Q id:k" "R id:k" "S id:k"
+        ),
+        want_done: Some("\n\n\n\n\n"),
+        msgs: &[
+            "done:1 reopened as 13",
+            "done:2 reopened as 14",
+            "done:3 reopened as 15",
+            "finished an interrupted move of 8",
+            "finished an interrupted move of 11",
+            "id:k is on 15 lines of todo.txt",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "a line with two copies behind many of the id",
+        todo: behind_seven!("A id:k t:1" "A id:k t:2"),
+        done: Some("x 2026-09-28 A id:k\n"),
+        refs: "done:1",
+        want_todo: behind_seven!("A id:k t:1" "A id:k t:2" "A id:k"),
+        want_done: Some("\n"),
+        msgs: &["done:1 reopened as 10", "id:k is on 10 lines of todo.txt"],
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
         name: "a line no claim started is no half of one with a claim first",
         todo: "Fix id:k\nFix id:k\n",
         done: Some(
@@ -199,19 +338,18 @@ pub(super) const RESTORE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "reopen of a done line and of its done copy, over another copy",
+        name: "reopen of a done line and of its done copy, beside a record",
         todo: "x 2026-09-28 B id:k\n",
         done: Some("x 2026-09-27 B id:k\nx 2026-09-28 B id:k\n"),
         refs: "1,done:2",
         op: Op::Reopen,
-        err: Some((
-            Code::Ambiguous,
-            "id:k is on 2 lines, also on done:1",
-            "use lsty id done:1 --expect 'B' to give one a new id",
-        )),
         want_todo: "B id:k\n",
-        msgs: &["finished an interrupted move of id:k", "1 reopened"],
-        want_done: Some("x 2026-09-27 B id:aaaa\n\n"),
+        want_done: Some("x 2026-09-27 B id:k\n\n"),
+        msgs: &[
+            "finished an interrupted move of id:k",
+            "1 reopened",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
         ..BASE
     },
     Case {
@@ -275,14 +413,18 @@ pub(super) const RESTORE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "reopen of an open line finishes the move of its only done copy",
+        name: "reopen of an open line leaves its only done copy",
         todo: "A\nB id:k t:1\n",
         done: Some("x 2026-09-28 B id:k\n"),
         refs: "2",
         op: Op::Reopen,
         want_todo: "A\nB id:k t:1\n",
-        want_done: Some("\n"),
-        msgs: &["finished an interrupted move of id:k"],
+        want_done: Some("x 2026-09-28 B id:k\n"),
+        msgs: &[
+            "2 is already open",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        no_op: true,
         ..BASE
     },
     Case {
@@ -321,17 +463,6 @@ pub(super) const RESTORE: &[Case] = &[
         done: Some("x 2026-09-28 (B) Fix id:k\n"),
         refs: "done:1",
         op: Op::Restore(false),
-        want_todo: "(B) Fix id:k\n",
-        want_done: Some("\n"),
-        msgs: &["finished an interrupted move of id:k"],
-        ..BASE
-    },
-    Case {
-        name: "reopen of a line with the priority, over its done word",
-        todo: "(B) Fix id:k\n",
-        done: Some("x 2026-09-28 (B) Fix id:k\n"),
-        refs: "1",
-        op: Op::Reopen,
         want_todo: "(B) Fix id:k\n",
         want_done: Some("\n"),
         msgs: &["finished an interrupted move of id:k"],
@@ -573,11 +704,11 @@ pub(super) const RESTORE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "reopen of the open half finishes the move, beside another \
-               line of the same words",
+        name: "reopen of a done line finishes the move of its half, beside \
+               another line of the same words",
         todo: "2026-09-05 B id:k\n2026-09-01 B id:k\n",
         done: Some("x 2026-09-28 2026-09-01 B id:k\n"),
-        refs: "2",
+        refs: "done:1",
         op: Op::Reopen,
         want_todo: "2026-09-05 B id:k\n2026-09-01 B id:k\n",
         want_done: Some("\n"),
@@ -588,96 +719,29 @@ pub(super) const RESTORE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "reopen of two lines with one half gives it to the first",
-        todo: "B id:k\nB id:k\n",
-        done: Some("x 2026-09-28 B id:k\n"),
-        refs: "1,2",
-        op: Op::Reopen,
-        want_todo: "B id:k\nB id:k\n",
-        want_done: Some("\n"),
-        msgs: &[
-            "finished an interrupted move of 1",
-            "2 is already open",
-            "id:k is on 2 lines of todo.txt",
-        ],
-        ..BASE
-    },
-    Case {
-        name: "reopen of that other line finishes nothing",
-        todo: "2026-09-05 B id:k\n2026-09-01 B id:k\n",
-        done: Some("x 2026-09-28 2026-09-01 B id:k\n"),
-        refs: "1",
-        op: Op::Reopen,
-        want_todo: "2026-09-05 B id:k\n2026-09-01 B id:k\n",
-        want_done: Some("x 2026-09-28 2026-09-01 B id:k\n"),
-        msgs: &[
-            "1 is already open",
-            "id:k is in todo.txt and done.txt; using the todo.txt copy",
-            "id:k is on 2 lines of todo.txt",
-        ],
-        no_op: true,
-        ..BASE
-    },
-    Case {
-        name: "nor does reopen of a started line, beside the one that fits \
-               with its claim",
-        todo: "Fix it started:2026-09-29T0001Z owner:bob id:k\nFix it id:k\n",
-        done: Some("x 2026-09-28 Fix it id:k\n"),
-        refs: "1",
-        op: Op::Reopen,
-        want_todo: "\
-                    Fix it started:2026-09-29T0001Z owner:bob id:k\nFix it id:k\n",
-        want_done: Some("x 2026-09-28 Fix it id:k\n"),
-        msgs: &[
-            "1 is already open",
-            "id:k is in todo.txt and done.txt; using the todo.txt copy",
-            "id:k is on 2 lines of todo.txt",
-        ],
-        no_op: true,
-        ..BASE
-    },
-    Case {
-        name: "reopen of the line of a takeover finishes its move",
-        todo: "Fix t:1 id:k\nFix started:2026-09-29T0001Z owner:bob id:k\n",
+        name: "reopen of a started line leaves its only done copy",
+        todo: "Fix started:2026-09-29T0001Z owner:bob id:k\n",
         done: Some("x 2026-09-28 Fix id:k\n"),
-        refs: "2",
-        op: Op::Reopen,
-        want_todo: "Fix t:1 id:k\nFix started:2026-09-29T0001Z owner:bob id:k\n",
-        want_done: Some("\n"),
-        msgs: &[
-            "finished an interrupted move of 2",
-            "id:k is on 2 lines of todo.txt",
-        ],
-        ..BASE
-    },
-    Case {
-        name: "and so beside a line that another claim keeps from being \
-               the half",
-        todo: "Fix started:2026-09-29T0001Z owner:bob id:k\n\
-               Fix started:2026-09-29T0002Z owner:al id:k\n",
-        done: Some(
-            "x 2026-09-28 Fix started:2026-09-28T0800Z owner:al id:k\n",
-        ),
         refs: "1",
         op: Op::Reopen,
-        want_todo: "Fix started:2026-09-29T0001Z owner:bob id:k\n\
-                    Fix started:2026-09-29T0002Z owner:al id:k\n",
-        want_done: Some("\n"),
+        want_todo: "Fix started:2026-09-29T0001Z owner:bob id:k\n",
+        want_done: Some("x 2026-09-28 Fix id:k\n"),
         msgs: &[
-            "finished an interrupted move of 1",
-            "id:k is on 2 lines of todo.txt",
+            "1 is already open",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
         ],
+        no_op: true,
         ..BASE
     },
     Case {
-        name: "reopen of a started line finishes the move of the done line \
-               with its claim",
+        name: "reopen of the done line with the claim of a started line \
+               finishes its move, beside a record",
         todo: "Fix started:2026-09-28T0800Z owner:al id:k\n",
         done: Some(
             "x 2026-09-27 Fix id:k\n\
              x 2026-09-28 Fix started:2026-09-28T0800Z owner:al id:k\n",
         ),
-        refs: "1",
+        refs: "done:2",
         op: Op::Reopen,
         err: Some((
             Code::Ambiguous,
@@ -690,84 +754,241 @@ pub(super) const RESTORE: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "but not when two done lines have its claim, whatever else \
-               stands between them",
-        todo: "Fix started:2026-09-28T0800Z owner:al id:k\n",
-        done: Some(
-            "x 2026-09-26 Fix started:2026-09-28T0800Z owner:al id:k\n\
-             x 2026-09-27 Fix id:k\n\
-             x 2026-09-28 Fix started:2026-09-28T0800Z owner:al id:k\n",
-        ),
-        refs: "1",
-        op: Op::Reopen,
-        want_todo: "Fix started:2026-09-28T0800Z owner:al id:k\n",
-        want_done: Some(
-            "x 2026-09-26 Fix started:2026-09-28T0800Z owner:al id:k\n\
-             x 2026-09-27 Fix id:k\n\
-             x 2026-09-28 Fix started:2026-09-28T0800Z owner:al id:k\n",
-        ),
-        msgs: &[
-            "1 is already open",
-            "id:k is in todo.txt and done.txt; using the todo.txt copy",
-            "id:k is on 3 lines of done.txt",
-        ],
-        no_op: true,
-        ..BASE
-    },
-    Case {
-        name: "nor when one of the two that fit but for their claims has \
-               another open line as its half",
-        todo: "Fix started:2026-09-29T0001Z owner:bob id:k\nFix id:k\n",
-        done: Some(
-            "x 2026-09-27 Fix id:k\n\
-             x 2026-09-28 Fix started:2026-09-28T0800Z owner:al id:k\n",
-        ),
-        refs: "1",
-        op: Op::Reopen,
-        want_todo: "Fix started:2026-09-29T0001Z owner:bob id:k\nFix id:k\n",
-        want_done: Some(
-            "x 2026-09-27 Fix id:k\n\
-             x 2026-09-28 Fix started:2026-09-28T0800Z owner:al id:k\n",
-        ),
-        msgs: &[
-            "1 is already open",
-            "id:k is in todo.txt and done.txt; using the todo.txt copy",
-            "id:k is on 2 lines of todo.txt",
-            "id:k is on 2 lines of done.txt",
-        ],
-        no_op: true,
-        ..BASE
-    },
-    Case {
-        name: "nor when two done lines fit but for their claims",
-        todo: "Fix started:2026-09-29T0001Z owner:bob id:k\n",
-        done: Some("x 2026-09-27 Fix id:k\nx 2026-09-28 Fix id:k\n"),
-        refs: "1",
-        op: Op::Reopen,
-        want_todo: "Fix started:2026-09-29T0001Z owner:bob id:k\n",
-        want_done: Some("x 2026-09-27 Fix id:k\nx 2026-09-28 Fix id:k\n"),
-        msgs: &[
-            "1 is already open",
-            "id:k is in todo.txt and done.txt; using the todo.txt copy",
-            "id:k is on 2 lines of done.txt",
-        ],
-        no_op: true,
-        ..BASE
-    },
-    Case {
-        name: "nor when its half is another line, too short to have a claim",
+        name: "reopen of a done line too short to have a claim is not of a \
+               started line",
         todo: "(B) started:2026-09-29T0001Z owner:bob id:k\n(B) id:k\n",
         done: Some("x 2026-09-28 (B) id:k\n"),
-        refs: "1",
+        refs: "done:1",
         op: Op::Reopen,
         want_todo: "(B) started:2026-09-29T0001Z owner:bob id:k\n(B) id:k\n",
-        want_done: Some("x 2026-09-28 (B) id:k\n"),
+        want_done: Some("\n"),
+        msgs: &[
+            "finished an interrupted move of 2",
+            "id:k is on 2 lines of todo.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "reopen of the done copy of an interrupted move keeps a record",
+        todo: "A\nx 2026-09-28 B id:k\n",
+        done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        refs: "2",
+        op: Op::Reopen,
+        want_todo: "A\nB id:k\n",
+        want_done: Some("\nx 2026-09-27 B id:k\n"),
+        msgs: &[
+            "finished an interrupted move of id:k",
+            "2 reopened",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "reopen beside a record of another day keeps it",
+        todo: "x 2026-09-28 B id:k\n",
+        done: Some("x 2026-09-27 B id:k\n"),
+        op: Op::Reopen,
+        want_todo: "B id:k\n",
+        want_done: Some("x 2026-09-27 B id:k\n"),
+        msgs: &[
+            "1 reopened",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "reopen again beside a record of another day keeps it",
+        todo: "x 2026-09-29 B id:k\n",
+        done: Some("x 2026-09-27 B id:k\n"),
+        times: 2,
+        op: Op::Reopen,
+        want_todo: "B id:k\n",
+        want_done: Some("x 2026-09-27 B id:k\n"),
         msgs: &[
             "1 is already open",
             "id:k is in todo.txt and done.txt; using the todo.txt copy",
-            "id:k is on 2 lines of todo.txt",
         ],
         no_op: true,
+        ..BASE
+    },
+    Case {
+        name: "reopen again takes the identical half and keeps the record",
+        todo: "x 2026-09-29 B id:k\n",
+        done: Some("x 2026-09-27 B id:k\nx 2026-09-29 B id:k\n"),
+        times: 2,
+        op: Op::Reopen,
+        want_todo: "B id:k\n",
+        want_done: Some("x 2026-09-27 B id:k\n\n"),
+        msgs: &[
+            "1 is already open",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        no_op: true,
+        ..BASE
+    },
+    Case {
+        name: "restore beside a record of another day keeps it",
+        todo: "x 2026-09-27 B id:k\n",
+        done: Some("x 2026-09-28 B id:k\n"),
+        refs: "done:1",
+        op: Op::Restore(false),
+        want_todo: "x 2026-09-27 B id:k\nB id:k\n",
+        want_done: Some("\n"),
+        msgs: &["done:1 reopened as 2", "id:k is on 2 lines of todo.txt"],
+        ..BASE
+    },
+    Case {
+        name: "reopen takes the identical half beside two records",
+        todo: "x 2026-09-28 B id:k\n",
+        done: Some(
+            "x 2026-09-27 B id:k\nx 2026-09-28 B id:k\nx 2026-09-26 B id:k\n",
+        ),
+        op: Op::Reopen,
+        want_todo: "B id:k\n",
+        want_done: Some("x 2026-09-27 B id:k\n\nx 2026-09-26 B id:k\n"),
+        msgs: &[
+            "finished an interrupted move of id:k",
+            "1 reopened",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "restore of the identical half beside a record",
+        todo: "x 2026-09-28 B id:k\n",
+        done: Some("x 2026-09-27 B id:k\nx 2026-09-28 B id:k\n"),
+        refs: "done:2",
+        op: Op::Restore(false),
+        want_todo: "x 2026-09-28 B id:k\n",
+        want_done: Some("x 2026-09-27 B id:k\n\n"),
+        msgs: &[
+            "finished an interrupted move of id:k",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "restore of a line both open and done among many takes the \
+               first, the open one",
+        todo: concat!(
+            "Z id:k\nZ id:k\nZ id:k\n",
+            "Z id:k\nZ id:k\nZ id:k\n",
+            "B id:k\nx 2026-09-28 B id:k\n"
+        ),
+        done: Some("x 2026-09-28 B id:k\n"),
+        refs: "done:1",
+        op: Op::Restore(false),
+        want_todo: concat!(
+            "Z id:k\nZ id:k\nZ id:k\n",
+            "Z id:k\nZ id:k\nZ id:k\n",
+            "B id:k\nx 2026-09-28 B id:k\n"
+        ),
+        want_done: Some("\n"),
+        msgs: &[
+            "finished an interrupted move of 7",
+            "id:k is on 8 lines of todo.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "and the done one when that is first",
+        todo: concat!(
+            "Z id:k\nZ id:k\nZ id:k\n",
+            "Z id:k\nZ id:k\nZ id:k\n",
+            "x 2026-09-28 B id:k\nB id:k\n"
+        ),
+        done: Some("x 2026-09-28 B id:k\n"),
+        refs: "done:1",
+        op: Op::Restore(false),
+        want_todo: concat!(
+            "Z id:k\nZ id:k\nZ id:k\n",
+            "Z id:k\nZ id:k\nZ id:k\n",
+            "x 2026-09-28 B id:k\nB id:k\n"
+        ),
+        want_done: Some("\n"),
+        msgs: &[
+            "finished an interrupted move of 7",
+            "id:k is on 8 lines of todo.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "restore of the identical half without a date beside a record",
+        todo: "x B id:k\n",
+        done: Some("x 2026-09-27 B id:k\nx B id:k\n"),
+        refs: "done:2",
+        op: Op::Restore(false),
+        want_todo: "x B id:k\n",
+        want_done: Some("x 2026-09-27 B id:k\n\n"),
+        msgs: &[
+            "finished an interrupted move of id:k",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "two identical halves beside a record are twins",
+        todo: "x 2026-09-28 B id:k\n",
+        done: Some(
+            "x 2026-09-27 B id:k\nx 2026-09-28 B id:k\nx 2026-09-28 B id:k\n",
+        ),
+        op: Op::Reopen,
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 3 lines, also on done:1, done:3",
+            "use lsty id done:1 --expect 'B' to give one a new id",
+        )),
+        ..BASE
+    },
+    Case {
+        name: "the second of two halves of their own days is on a third line",
+        todo: "x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n",
+        done: Some(
+            "x 2026-09-28 B id:k\nx 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+        ),
+        refs: "done:1,done:2",
+        op: Op::Restore(false),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:3",
+            "use lsty id done:3 --expect 'B' to give one a new id",
+        )),
+        ..BASE
+    },
+    Case {
+        name: "the identical half beside an open twin is refused",
+        todo: "x 2026-09-28 B id:k\nB id:k\n",
+        done: Some("x 2026-09-27 B id:k\nx 2026-09-28 B id:k\n"),
+        op: Op::Reopen,
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:1",
+            "use lsty id done:1 --expect 'B' to give one a new id",
+        )),
+        msgs: &[
+            "finished an interrupted move of 1",
+            "1 reopened",
+            "id:k is on 2 lines of todo.txt",
+        ],
+        want_todo: "B id:k\nB id:k\n",
+        want_done: Some("x 2026-09-27 B id:aaaa\n\n"),
+        ..BASE
+    },
+    Case {
+        name: "a half of the same day with other bytes beside a record is \
+               refused",
+        todo: "x 2026-09-28 B id:k\n",
+        done: Some("x 2026-09-27 B id:k\nx 2026-09-28 B id:k k:1\n"),
+        op: Op::Reopen,
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:1",
+            "use lsty id done:1 --expect 'B' to give one a new id",
+        )),
+        want_todo: "B id:k\n",
+        want_done: Some("x 2026-09-27 B id:aaaa\n\n"),
+        msgs: &["finished an interrupted move of id:k", "1 reopened"],
         ..BASE
     },
 ];
