@@ -37,7 +37,7 @@ Other
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  ▶ 1 doing  undid: 1 stopped  n new  x done  t stop  T wont  gD today   1|2  9.9.9
+ N  sort(manual)  ▶ 1 doing  undid: 1 stopped; 1 is claimed by agent1  n new  x done     1|2  9.9.9
 -- claim-file --
 Call started:2026-09-29T0800Z owner:agent1
 Other

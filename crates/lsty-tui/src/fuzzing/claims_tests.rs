@@ -91,10 +91,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
 fn sent([before, after]: [&Files; 2]) -> Vec<Pair> {
     let was = lines(&before[1]);
     let added = lines(&after[1]).into_iter().filter(|l| !was.contains(l));
-    let pair = |l: &[u8]| Pair {
-        todo: Vec::new(),
-        done: l.to_vec(),
-    };
+    let pair = |l: &[u8]| Pair::of([], l);
     added.map(pair).collect()
 }
 
@@ -1110,10 +1107,7 @@ fn changes_are_said() {
 fn a_copy_passed_over_is_no_line_left_as_it_was() {
     let before: Files = [b"B\n".to_vec(), b"x B\n".to_vec()];
     let after: Files = [b"T\n".to_vec(), b"x B won't\nx C\n".to_vec()];
-    let pairs = [Pair {
-        todo: b"T".to_vec(),
-        done: b"x B won't".to_vec(),
-    }];
+    let pairs = [Pair::of("T", "x B won't")];
     let rows = HashMap::new();
     let mut press = press(&rows, &[]);
     press.files = [&before, &after];

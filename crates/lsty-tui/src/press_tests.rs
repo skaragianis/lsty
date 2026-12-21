@@ -869,7 +869,7 @@ fn a_message_names_tasks_by_their_place() {
             "A id:a\nB started:2026-09-29T0800Z owner:agent2\n",
             "",
             "jA dep:a<CR>u",
-            "undid: 2 B dep:a",
+            "undid: 2 B dep:a; 2 is claimed by agent2",
         ),
         (
             "A id:a\nB started:2026-09-29T0800Z owner:agent2\n",

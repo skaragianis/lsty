@@ -156,8 +156,7 @@ impl Tx {
         if line.as_ref().and_then(|l| other_holder(l, actor)) == Some(holder) {
             return;
         }
-        let claim =
-            Of::Claim(claim_phrase(actor), holder.to_vec(), false, None);
+        let claim = Of::Claim(claim_phrase(actor), holder.into(), false, None);
         self.note(name.of(claim));
     }
 
@@ -395,7 +394,8 @@ fn claimed_error(snap: &Snapshot, task: &Task, handle: &str) -> Error {
     let since = task.started();
     let started = since.map_or(Field::Null, |at| Field::Str(at.to_string()));
     let since = since.map(|at| at.strftime("%Y-%m-%dT%H:%MZ").to_string());
-    let claim = Of::Claim(Phrase::Is, lossy(holder).into(), false, since);
+    let claim =
+        Of::Claim(Phrase::Is, lossy(holder).as_bytes().into(), false, since);
     Error::new(Code::Claimed, snap.name(task, handle.to_owned()).of(claim))
         .with_hint(Words::Claimed)
         .with_field("owner", owner)

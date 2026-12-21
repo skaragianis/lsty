@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use super::{
     Parts, is_gap,
@@ -112,6 +112,75 @@ pub struct TokenView<'a> {
     pub start: usize,
     /// Whether backticks quote the word; it is then a plain word.
     pub quoted: bool,
+}
+
+/// Who holds a claim: an `owner:` value, which shares the bytes of the
+/// line it is on.
+#[derive(Clone)]
+pub struct Holder {
+    line: Arc<[u8]>,
+    at: Range<usize>,
+}
+
+impl std::ops::Deref for Holder {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.line.get(self.at.clone()).unwrap_or_default()
+    }
+}
+
+impl AsRef<[u8]> for Holder {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+impl From<&[u8]> for Holder {
+    fn from(name: &[u8]) -> Self {
+        Self {
+            line: name.into(),
+            at: 0..name.len(),
+        }
+    }
+}
+
+impl PartialEq for Holder {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for Holder {}
+
+impl std::fmt::Debug for Holder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+/// The `owner:` value of a line, borrowed from it.
+pub struct Owner<'a> {
+    line: &'a Line,
+    at: Range<usize>,
+}
+
+impl std::ops::Deref for Owner<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.line.raw.get(self.at.clone()).unwrap_or_default()
+    }
+}
+
+impl Owner<'_> {
+    /// The holder, sharing the line's bytes.
+    pub fn keep(&self) -> Holder {
+        Holder {
+            line: self.line.shared(),
+            at: self.at.clone(),
+        }
+    }
 }
 
 /// Whether the word is the tag `wontdo:true`.
@@ -309,6 +378,17 @@ impl Line {
     /// The `i`-th token of the description.
     pub(crate) fn token(&self, i: usize) -> Option<TokenView<'_>> {
         self.tokens.get(i).map(|t| self.view(t))
+    }
+
+    /// The first `owner:` value.
+    pub fn holder(&self) -> Option<Owner<'_>> {
+        let key = |t: &Token| self.raw.get(t.start..t.colon);
+        let tag = (self.tokens.iter())
+            .find(|t| t.kind == Kind::Tag && key(t) == Some(b"owner"))?;
+        Some(Owner {
+            line: self,
+            at: tag.colon + 1..tag.end,
+        })
     }
 
     /// The tokens of the description, in order.

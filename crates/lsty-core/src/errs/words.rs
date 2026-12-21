@@ -1152,7 +1152,7 @@ mod tests {
                 "1 next: t (due 2026-01-02)",
             ),
             (
-                of("1", Of::Claim(Phrase::Was, b"a1".to_vec(), true, None)),
+                of("1", Of::Claim(Phrase::Was, b"a1"[..].into(), true, None)),
                 "1 was claimed by a1; now yours",
             ),
             (
@@ -1160,7 +1160,7 @@ mod tests {
                     "1",
                     Of::Claim(
                         Phrase::Is,
-                        b"a1".to_vec(),
+                        b"a1"[..].into(),
                         false,
                         Some("t0".into()),
                     ),

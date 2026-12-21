@@ -101,7 +101,7 @@ fn opened_copies_stay() {
     let shown = HashMap::new();
     let (copy, open) = (&b"x 2026-09-29 A id:o"[..], &b"A id:o"[..]);
     let (todo, done) = (open.to_vec(), copy.to_vec());
-    let pairs = [Pair { todo, done }];
+    let pairs = [Pair::of(todo, done)];
     let holds = |was: &[u8], left: &[u8], to, pairs: &[Pair]| {
         let before = [was.to_vec(), copy.to_vec()];
         let after = [open.to_vec(), left.to_vec()];
@@ -125,10 +125,7 @@ fn opened_copies_stay() {
 /// other task, and of none for a done line that holds the task's bytes.
 fn copies_are_seen_with_their_task() {
     let shown = HashMap::new();
-    let pair = |todo: &[u8], done: &[u8]| Pair {
-        todo: todo.to_vec(),
-        done: done.to_vec(),
-    };
+    let pair = |todo: &[u8], done: &[u8]| Pair::of(todo, done);
     let seen = |before: [&[u8]; 2], done: &[u8], pairs: &[Pair], at| {
         let (before, after) =
             (before.map(<[u8]>::to_vec), [Vec::new(), done.to_vec()]);

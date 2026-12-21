@@ -9,6 +9,7 @@ use lsty_core::{
         Screen, Shown, TaskWords, Tasks, Token, Verb, Waits, Way, Words,
     },
     priority::Priority,
+    todotxt::Holder,
 };
 
 use super::{Lie, Put, unchecked};
@@ -481,7 +482,7 @@ fn added<'a>(
 /// since `since`.
 fn claimed<'a>(
     how: &'a mut Phrase,
-    holder: &'a mut Vec<u8>,
+    holder: &'a mut Holder,
     yours: &'a mut bool,
     since: &'a mut Option<String>,
 ) -> Vec<Part<'a>> {

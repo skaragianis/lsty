@@ -40,10 +40,7 @@ pub(super) fn echoes_say_the_line_before(
 /// of their bytes, true when any holds: no file tells apart the lines
 /// a completing made the same. A todo line of those bytes is no move.
 pub(super) fn sent_notes(side: &Side) {
-    let pair = |todo: &str, done: &str| Pair {
-        todo: todo.into(),
-        done: done.into(),
-    };
+    let pair = |todo: &str, done: &str| Pair::of(todo, done);
     let done = "x 2026-09-29 G started:2026-09-29T0700Z id:g";
     let pairs = [
         pair(&format!("{CLAIM} id:g"), done),
@@ -160,10 +157,7 @@ pub(super) fn took_out(side: &Side) {
     // line it left names it no more
     let before = [CLAIM.into(), b"x 2026-09-01 A".to_vec()];
     let after = [Vec::new(), b"x 2026-09-29 G".to_vec()];
-    let pairs = [Pair {
-        todo: CLAIM.into(),
-        done: after[1].clone(),
-    }];
+    let pairs = [Pair::of(CLAIM, &after[1])];
     let none = HashMap::new();
     let mut press = press(&none, &[]);
     (press.files, press.pairs) = ([&before, &after], &pairs);

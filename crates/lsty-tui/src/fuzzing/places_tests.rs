@@ -42,10 +42,7 @@ pub(super) fn lines_follow_the_step_that_wrote_them() {
             file(Source::Done, sides(1), ChangeKind::Changed, [1, 1]),
         ],
     };
-    let pairs = vec![Pair {
-        todo: b"A".to_vec(),
-        done: b"x Z".to_vec(),
-    }];
+    let pairs = vec![Pair::of("A", "x Z")];
     let mut hist = History::default();
     let id = hist.new_step();
     hist.undo

@@ -12,7 +12,7 @@ use jiff::civil::Date;
 use super::{Msg, Name, Nr, Source, lossy};
 use crate::{
     priority::Priority,
-    todotxt::{Kind, Line, is_claim_key},
+    todotxt::{Holder, Kind, Line, is_claim_key},
 };
 
 /// Why an operation left a task as it was.
@@ -447,7 +447,7 @@ pub enum Of {
     NextAdded(TaskWords, String),
     /// Its claim: how it was touched, who has it, whether it is the
     /// human's now, since when it is held.
-    Claim(Phrase, Vec<u8>, bool, Option<String>),
+    Claim(Phrase, Holder, bool, Option<String>),
 }
 
 /// The words a clause says of its task, or, from `NothingChanged` on,

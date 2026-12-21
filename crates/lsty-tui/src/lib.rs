@@ -18,6 +18,7 @@
 mod actions;
 mod candidates;
 mod chips;
+mod claimed;
 mod cmdline;
 mod cmdpool;
 mod columns;

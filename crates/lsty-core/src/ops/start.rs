@@ -14,7 +14,7 @@ use super::{
 use crate::{
     errs::{After, Of, Result, Verb},
     list::{State, TaskId},
-    todotxt::Line,
+    todotxt::{Holder, Line},
 };
 
 /// Marks each target as underway, with the time of the clock.
@@ -76,7 +76,7 @@ fn restart_task(
         tx.pass(id, (Pass::Underway, None), None);
         return Ok(());
     };
-    let holder = holder.to_vec();
+    let holder = Holder::from(holder);
     check_task_claim(snap, &env.actor, task, &name.typed, opts)?;
     let human = env.actor.is_human();
     let start = || tx.step(task, Verb::Start, After::None);

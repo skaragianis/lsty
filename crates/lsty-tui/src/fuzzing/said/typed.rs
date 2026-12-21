@@ -98,7 +98,7 @@ pub(in crate::fuzzing) fn claim(
     how: Phrase,
     yours: bool,
 ) -> C {
-    C::Of(name, O::Claim(how, b"agent2".to_vec(), yours, None))
+    C::Of(name, O::Claim(how, b"agent2"[..].into(), yours, None))
 }
 
 /// The message of `clauses`, read where no task is selected.
