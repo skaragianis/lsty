@@ -21,8 +21,9 @@ use super::{
 /// [`Reid`] says, when it can (else it gets more text). Tells where each
 /// line went: none when it
 /// changed, went or got a twin, or a twin of it went; where a row held
-/// there goes, as the diff has it, an edited line in its place, which is
-/// how the list itself follows a sticky row, not a rule of its own; what
+/// there may go, as the list itself follows a sticky row, not a rule of
+/// its own: the line the diff puts it on (an edited line in its place),
+/// any line with its very bytes, or the line that took its `id:`; what
 /// became of each task, as the edit made it; and the lines before the edit
 /// and after it. A `DONE_SHIFT` byte moves the `id:` so in the done file,
 /// else gives the line a twin at its end, so that no done line moves, and
@@ -112,9 +113,10 @@ fn went([before, after]: [&[String]; 2], op: u8, at: usize) -> Wents {
     (0..before.len()).map(went).collect()
 }
 
-/// Where a row held on each line of `before` goes, as the diff to `after`
-/// has it: an edited line in its place, or the line its `id:` went to, as
-/// the list follows a task by its id.
+/// Where a row held on each line of `before` may go, as the list follows
+/// a line: where the diff to `after` puts it (an edited line in its
+/// place), any line with its very bytes (a twin cannot be told from it),
+/// or the line that took its `id:` when it lost it.
 fn held(before: &[String], after: &[String], op: u8) -> Wents {
     let first = before.iter().zip(after).take_while(|(b, a)| b == a);
     let first = first.count();
@@ -128,13 +130,22 @@ fn held(before: &[String], after: &[String], op: u8) -> Wents {
     let went = |i: usize| {
         let id = id_word(&before[i]).filter(|_| op == 6)?;
         let lost = after.get(i).and_then(|l| id_word(l)) != Some(id);
-        after
-            .iter()
-            .position(|l| id_word(l) == Some(id))
-            .filter(|_| lost)
+        let gained = |&j: &usize| {
+            id_word(&after[j]) == Some(id)
+                && before.get(j).and_then(|l| id_word(l)) != Some(id)
+        };
+        (0..after.len()).find(gained).filter(|_| lost)
     };
+    let copies =
+        |i: usize| (0..after.len()).filter(move |&j| after[j] == before[i]);
     (0..before.len())
-        .map(|i| held(i).into_iter().chain(went(i)).collect())
+        .map(|i| {
+            held(i)
+                .into_iter()
+                .chain(went(i))
+                .chain(copies(i))
+                .collect()
+        })
         .collect()
 }
 
@@ -379,6 +390,19 @@ pub(super) fn followed(at: Place, kept: Option<&Helds>) -> Vec<Place> {
             .collect(),
         _ => vec![at],
     }
+}
+
+/// Which of the rows sticky `now`, after a reading, no row sticky before
+/// it may be: the first that none of `was`, where each of those may go,
+/// holds, or the first past their count, as one row is not on two lines.
+/// One row on two lines while another sticky row went passes (fp4y).
+pub(super) fn unfollowed<T: PartialEq>(
+    was: &[Vec<T>],
+    now: &[T],
+) -> Option<usize> {
+    let held = |p: &T| was.iter().flatten().any(|w| w == p);
+    (now.iter().position(|p| !held(p)))
+        .or_else(|| (now.len() > was.len()).then_some(was.len()))
 }
 
 /// Another writer changes the file between the count and the key, and the
@@ -673,3 +697,7 @@ pub(super) fn rewriting(
     let between = between.map(|edit| Amid { edit, covered });
     fill(side, then, (refuses, between), trail);
 }
+
+#[cfg(test)]
+#[path = "behind_tests.rs"]
+mod tests;
