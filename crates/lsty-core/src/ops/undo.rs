@@ -84,22 +84,26 @@ impl FileRecord {
         }
     }
 
+    /// The changes of the lines read, in their order: those the step
+    /// added stand last.
+    fn read(&self) -> &[Change] {
+        let read = self.changes.partition_point(|c| c.nr_before.is_some());
+        &self.changes[..read]
+    }
+
     /// The index into `changes` of the change that read line `nr`, if
-    /// any: they stand in the order of the lines read, those the step
-    /// added last.
+    /// any.
     #[must_use]
     pub fn read_change(&self, nr: Nr) -> Option<usize> {
-        let read = self.changes.partition_point(|c| c.nr_before.is_some());
-        let rows = self.changes.get(..read)?;
+        let rows = self.read();
         rows.binary_search_by_key(&Some(nr), |c| c.nr_before).ok()
     }
 
     /// The first and last line numbers the changes read.
     #[must_use]
     pub fn read_range(&self) -> Option<(Nr, Nr)> {
-        let first = self.changes.first()?.nr_before?;
-        let read = self.changes.partition_point(|c| c.nr_before.is_some());
-        Some((first, self.changes.get(read.checked_sub(1)?)?.nr_before?))
+        let r = self.read();
+        Some((r.first()?.nr_before?, r.last()?.nr_before?))
     }
 
     /// Every line before, without its ending.
