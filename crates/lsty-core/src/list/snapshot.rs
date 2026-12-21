@@ -81,12 +81,6 @@ impl TaskId {
         Self { index, serial }
     }
 
-    /// A task id of no list, for a test of what only orders ids.
-    #[cfg(test)]
-    pub(crate) fn at(index: usize) -> Self {
-        Self::new(index, 0)
-    }
-
     /// The index into [`Snapshot::tasks`].
     pub const fn index(self) -> usize {
         self.index as usize

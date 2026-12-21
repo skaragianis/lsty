@@ -474,7 +474,7 @@ impl Tx {
             let name = Name::new(handle, source, place.map(Place::Read));
             return Ok(Picked::Gone(name.of(Of::Fixed(Fixed::AlreadyGone))));
         };
-        if !target.accepts(task) {
+        if task.source() == Source::Done && !target.archived {
             let name = self.snap.name(task, handle);
             let typed = target.naming(name.clone());
             let hint =
@@ -490,13 +490,6 @@ impl Tx {
             row.id_typed = target.is_id_typed();
         }
         Ok(Picked::Task(id))
-    }
-
-    /// The task `target` names, as `target` finds it, and `None` where it
-    /// finds none or refuses one; how it was named is not kept.
-    pub(super) fn accepted(&self, target: &Target) -> Option<TaskId> {
-        let task = self.task_of(target)?;
-        target.accepts(task).then(|| task.task_id())
     }
 
     /// Finds the task `target` names. A blank line is said to be gone and

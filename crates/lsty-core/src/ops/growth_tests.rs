@@ -125,7 +125,7 @@ fn all_archived(
 /// The first `n` lines of `done` restored by one command.
 fn restored(n: usize, todo: &str, done: &str) -> Counted {
     let dir = folder(todo, Some(done));
-    let refs = numbers(1..=n).replace(',', ",done:");
+    let refs = nrs(1..=n).replace(',', ",done:");
     counted(|| {
         let opts = ClaimOpts::default();
         let refs = target(&format!("done:{refs}"));
@@ -152,9 +152,8 @@ fn lettered(i: usize) -> String {
 fn chain_undone(n: usize) -> Counted {
     let todo = chain(n);
     let dir = folder(&todo, None);
-    let mut gone =
-        del(&dir.env(), &target(&numbers(1..=n)), ClaimOpts::default())
-            .expect("del");
+    let mut gone = del(&dir.env(), &target(&nrs(1..=n)), ClaimOpts::default())
+        .expect("del");
     let rec = gone.take_undo().expect("record");
     counted(|| undo_it(&dir.env(), &rec).expect("undo"))
 }
@@ -162,45 +161,43 @@ fn chain_undone(n: usize) -> Counted {
 /// `n` tasks `dep` on the last of a chain of `n`.
 fn chain_depended_on(n: usize) -> Counted {
     let dir = folder(chain(n) + &plain(n), None);
-    let waiting = target(&numbers(n + 1..=2 * n));
+    let waiting = target(&nrs(n + 1..=2 * n));
     let prereq = target(&n.to_string());
     counted(|| {
         dep(&dir.env(), &waiting, &prereq, None).expect("dep");
     })
 }
 
-/// `n` tasks that wait for `X`, which leads to them through `M`, made to
-/// wait for `X` and `Y`, where `Y` waits for the end of a chain of `n`: one
-/// walk of the chain for all.
+/// `n` tasks that wait for `X` made to wait for `X` and `Y`, where `Y`
+/// waits for the end of a chain of `n`: one walk of the chain for all.
 fn held_beside_a_chain(n: usize) -> Counted {
-    let head = format!("X id:x dep:m\nY id:y dep:c{}\n", n - 1);
-    let m = x_before(n).replacen("X id:x", "M id:m", 1);
-    let each = (0..n).map(|i| format!("T{i} id:t{i} dep:x\n"));
-    let dir = folder(head + &m + &chain(n) + &each.collect::<String>(), None);
-    let (waiting, pres) = (target(&numbers(n + 4..=2 * n + 3)), target("1,2"));
+    let head = format!("X id:x\nY id:y dep:c{}\n", n - 1);
+    let each = "T dep:x\n".repeat(n);
+    let dir = folder(head + &chain(n) + &each, None);
+    let (waiting, pres) = (target(&nrs(n + 3..=2 * n + 2)), target("1,2"));
     counted(|| {
         dep(&dir.env(), &waiting, &pres, None).expect("dep");
     })
 }
 
-/// `n` tasks that each hold `P1`, which leads to them, and a set of eleven
-/// more for each two, made to wait for all twelve; `P0` waits for the end
-/// of a chain of `n`: a walk for each set would walk the chain for each.
+/// `n` tasks that each hold `P1` and a set of eleven more for each two,
+/// made to wait for all twelve; `P0` waits for the end of a chain of `n`:
+/// a walk for each set would walk the chain for each.
 fn spread_beside_a_chain(n: usize) -> Counted {
-    let pres = (2..12).map(|j| format!("P{j} id:p{j}\n"));
+    let pres = (1..12).map(|j| format!("P{j} id:p{j}\n"));
     let waits = (0..n).map(|i| {
         let bits = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].into_iter();
         let held = bits.enumerate().filter(|&(k, _)| (i / 2) >> k & 1 == 1);
         let held: Vec<_> = held.map(|(_, j)| format!(" dep:p{j}")).collect();
         format!("T{i} id:t{i} dep:p1{}\n", held.concat())
     });
-    let todo = [format!("P0 id:p0 dep:c{}\nP1 id:p1 dep:x\n", n - 1)]
+    let todo = [format!("P0 id:p0 dep:c{}\n", n - 1)]
         .into_iter()
         .chain(pres)
-        .chain([x_before(n), chain(n)])
+        .chain([chain(n)])
         .chain(waits);
     let dir = folder(todo.collect::<Vec<_>>().concat(), None);
-    let (waiting, pres) = (numbers(n + 14..=2 * n + 13), numbers(1..=12));
+    let (waiting, pres) = (nrs(n + 13..=2 * n + 12), nrs(1..=12));
     let counts = counted(|| {
         dep(&dir.env(), &target(&waiting), &target(&pres), None).expect("dep");
     });
@@ -208,10 +205,10 @@ fn spread_beside_a_chain(n: usize) -> Counted {
     Counted { words: 0, ..counts }
 }
 
-/// `n` tasks that each hold `P0`, which leads to them, and the half of `n`
-/// more by turns, made to wait for the `n` and it, last, each of the `n`
-/// at the end of one chain of `n`: a walk for each prerequisite, or for
-/// each run of tasks holding the same, would walk the chain for each.
+/// `n` tasks that each hold `P0` and the half of `n` more by turns, made
+/// to wait for the `n` and it, last, each of the `n` at the end of one
+/// chain of `n`: a walk for each prerequisite, or for each run of tasks
+/// holding the same, would walk the chain for each.
 fn fan_beside_a_chain(n: usize) -> Counted {
     let pres = (1..=n).map(|j| format!("P{j} id:p{j} dep:c{}\n", n - 1));
     let waits = (0..n).map(|i| {
@@ -219,15 +216,14 @@ fn fan_beside_a_chain(n: usize) -> Counted {
         let half: Vec<_> = half.map(|j| format!(" dep:p{j}")).collect();
         format!("T{i} id:t{i} dep:p0{}\n", half.concat())
     });
-    let todo = ["P0 id:p0 dep:x\n".to_owned()]
+    let todo = ["P0 id:p0\n".to_owned()]
         .into_iter()
         .chain(pres)
-        .chain([x_before(n), chain(n)])
+        .chain([chain(n)])
         .chain(waits);
     let dir = folder(todo.collect::<Vec<_>>().concat(), None);
-    // the one held last, past the first 64 for the larger
-    let pres = numbers(2..=n + 1) + ",1";
-    let waiting = numbers(2 * n + 3..=3 * n + 2);
+    let pres = nrs(2..=n + 1) + ",1";
+    let waiting = nrs(2 * n + 2..=3 * n + 1);
     let counts = counted(|| {
         dep(&dir.env(), &target(&waiting), &target(&pres), None).expect("dep");
     });
@@ -244,17 +240,6 @@ fn claim(i: usize, n: usize) -> String {
     let hour = i % n;
     let claim = format!(" started:2026-09-27T0{hour}00Z owner:o{hour}");
     if i % 2 == 1 { claim } else { String::new() }
-}
-
-/// `X`, which waits for the `n` tasks `t0` on.
-fn x_before(n: usize) -> String {
-    let deps: Vec<_> = (0..n).map(|i| format!(" dep:t{i}")).collect();
-    format!("X id:x{}\n", deps.concat())
-}
-
-/// The line numbers in `lines`, joined by commas.
-fn numbers(lines: std::ops::RangeInclusive<usize>) -> String {
-    lines.map(|nr| nr.to_string()).collect::<Vec<_>>().join(",")
 }
 
 /// `n` plain tasks, the first two `dep` on the third: a write that asks
@@ -288,23 +273,6 @@ fn refused_on_a_fan(n: usize) -> Counted {
     })
 }
 
-/// `T0`, which holds `P0` and `P2`, then `n` tasks that hold `P0`, all
-/// reached from `P2` through `X`, refused a `dep` on `P0`, `P1` and `P2`:
-/// `T1`, reached first from `P1`, closes a loop and ends the walk.
-fn refused_past_a_held_task(n: usize) -> Counted {
-    let head = "P0 id:p0\nP1 id:p1 dep:t1\nP2 id:p2 dep:x\n";
-    let each = (1..=n).map(|i| format!("T{i} id:t{i} dep:p0\n"));
-    let todo = [head.to_owned(), x_before(n + 1)]
-        .into_iter()
-        .chain(["T0 id:t0 dep:p0 dep:p2\n".to_owned()])
-        .chain(each);
-    let dir = folder(todo.collect::<Vec<_>>().concat(), None);
-    let waiting = target(&numbers(5..=n + 5));
-    counted(|| {
-        dep(&dir.env(), &waiting, &target("1,2,3"), None).expect_err("a loop");
-    })
-}
-
 /// `n` tasks that share `ids` in turn, all deleted, `recorded` for an undo
 /// or not: the record of what an undo gives back asks which files held the
 /// id of each.
@@ -314,7 +282,7 @@ fn shared_ids_deleted(n: usize, ids: &[&str], recorded: bool) -> Counted {
     let dir = folder(each.collect::<String>(), Some("x D id:d\n"));
     let mut env = dir.env();
     env.record_undo = recorded;
-    let all = target(&numbers(1..=n));
+    let all = target(&nrs(1..=n));
     counted(|| {
         let gone = del(&env, &all, ClaimOpts::default());
         let rec = gone.expect("del").take_undo();
@@ -652,7 +620,7 @@ const GROWTH_ROWS: &[Growth] = &[
             let open = |i| format!("A{} id:k\n", claim(i, 7));
             let shut =
                 |i| format!("x 2026-09-28 A{} id:k\n", claim(2 * i + 1, 5));
-            let refs = numbers(1..=n).replace(',', ",done:");
+            let refs = nrs(1..=n).replace(',', ",done:");
             reopened(n, open, shut, &format!("done:{refs}"))
         },
     ),
@@ -666,8 +634,7 @@ const GROWTH_ROWS: &[Growth] = &[
         };
         let dir = folder(text(""), Some(&text(" t:1")));
         counted(|| {
-            archive_named(&dir.env(), &target(&numbers(1..=n)))
-                .expect("archive");
+            archive_named(&dir.env(), &target(&nrs(1..=n))).expect("archive");
         })
     }),
     ("lines archived beside two copies, all of their day", |n| {
@@ -851,9 +818,6 @@ const FLAT_ROWS: &[Flat] = &[
     ("a dep refused before a chain: reached", |n| {
         refused_on_a_fan(n).reached
     }),
-    ("a dep refused past a held task: reached", |n| {
-        refused_past_a_held_task(n).reached
-    }),
     (
         "blockers named to an agent: calls past a person's",
         blockers_named_to_an_agent,
@@ -878,7 +842,7 @@ const FLAT_ROWS: &[Flat] = &[
             let looked = |refs: &str| {
                 reopened(n, open, |_| "x B\n".into(), refs).looked
             };
-            (looked(&numbers(1..=n)) - looked("1")) / (n - 1)
+            (looked(&nrs(1..=n)) - looked("1")) / (n - 1)
         },
     ),
     (
@@ -966,7 +930,7 @@ const FLAT_ROWS: &[Flat] = &[
         "lines without a tag it decides reopened: facts asked",
         |n| {
             let done = |i| format!("x 2026-09-28 B{i} pri:B\n");
-            let refs = numbers(1..=n).replace(',', ",done:");
+            let refs = nrs(1..=n).replace(',', ",done:");
             reopened(n, |_| String::new(), done, &format!("done:{refs}")).asked
         },
     ),

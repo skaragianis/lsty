@@ -129,12 +129,6 @@ impl Target {
         }
     }
 
-    /// Whether the target may name `task`: one of the done file only
-    /// when it accepts the done file.
-    pub(super) fn accepts(&self, task: &Task) -> bool {
-        task.source() != Source::Done || self.archived
-    }
-
     /// The target as it stands after `landing`: the same line at its number
     /// now; as it is when the action was aimed from no reading.
     ///
