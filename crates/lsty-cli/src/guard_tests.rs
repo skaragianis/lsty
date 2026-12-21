@@ -130,9 +130,10 @@ const REFUSED: &[Refused] = &[
          hint: use id: \u{2014} lsty id 3 --expect 'Write docs'\n",
     ),
     (
-        &["pri", "id:k3f9", "A", "2", "B"],
+        // a number given twice is named once
+        &["pri", "id:k3f9", "A", "2", "B", "4", "C", "2", "D"],
         2,
-        "lsty: agents name tasks by id\nhint: use id:k3f9 for 2\n",
+        "lsty: agents name tasks by id\nhint: use id:k3f9 for 2, id:b for 4\n",
     ),
     (
         &["pri", "2", "A", "--expect", "Add CLI ls"],
