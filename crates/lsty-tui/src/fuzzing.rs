@@ -38,6 +38,7 @@ mod pressed;
 mod remembered;
 mod said;
 mod same;
+mod told;
 mod twins;
 mod waits;
 
@@ -1008,8 +1009,10 @@ impl Side {
     /// is one the key acted on. The product names a task the write deleted
     /// by its row before the key (the line it stood on, followed), any other
     /// by its row now; a task no row shows is named by its line (`line N`).
-    /// `now yours` follows a note of a claim and nothing else.
+    /// `now yours` follows a note of a claim and nothing else. An undo or
+    /// a redo says each claim its write changed ([`told::claims_told`]).
     fn claims_held(&self, press: &Press<'_>, now: &Rows, body: &Message) {
+        told::claims_told(press, body);
         let files = (press.files[0], press.files[1]);
         let mut notes = body.clauses.iter().peekable();
         while let Some(clause) = notes.next() {
@@ -1032,8 +1035,7 @@ impl Side {
                 Claim::of(press, (now, files), body, (task, *how, holder));
             claim.yours =
                 notes.next_if(|c| matches!(c.kind, Kind::Yours)).is_some();
-            claim.gone = claim.gone || self.left_blank(press, &claim);
-            let held = claim.held(press, files);
+            let held = self.named_held(press, files, &mut claim);
             assert!(held, "{kind:?} not held: {name}");
             let acted = self.claim_acted(press, files, &claim);
             assert!(acted, "{kind:?} not acted on: {name}");
@@ -1060,17 +1062,29 @@ impl Side {
         assert_eq!(said.as_ref(), reopen.back, "{task:?} reopened: {name}");
     }
 
-    /// Whether the line the task of `claim` stood on before the key is blank
-    /// after it, for a key that is no undo, or for one whose body
-    /// says that task deleted or archived: a task that left is named by that
-    /// row, whatever the message says of the others.
-    fn left_blank(&self, press: &Press<'_>, claim: &Claim<'_>) -> bool {
+    /// Whether the note of `claim` holds ([`Claim::held`]). A task whose
+    /// line before the key is blank after it is named by its row before the
+    /// key, whatever the message says of the others; by an undo, which may
+    /// name a row as the earlier key did, when the note holds of no row shown
+    /// now (a task it took out: `claimed::changed`).
+    fn named_held(
+        &self,
+        press: &Press<'_>,
+        files: (&Files, &Files),
+        claim: &mut Claim<'_>,
+    ) -> bool {
         let was = claim.row.and_then(|n| press.was.get(&n));
         let to = was.map_or_else(Vec::new, |&at| self.follow(at));
         let blank = |&at: &Spot| press.left(at).is_empty();
-        let named = press.aim != Some(Action::Undo) || claim.left;
         let sent = |&at: &Spot| archived::sent(press, press.files[0], at);
-        named && !to.is_empty() && to.iter().all(blank) && !to.iter().any(sent)
+        let out =
+            !to.is_empty() && to.iter().all(blank) && !to.iter().any(sent);
+        claim.gone |= out && press.aim != Some(Action::Undo);
+        if claim.held(press, files) {
+            return true;
+        }
+        claim.gone |= out;
+        claim.held(press, files)
     }
 
     /// Whether the task of `claim` is one the key acted on: a task the key
