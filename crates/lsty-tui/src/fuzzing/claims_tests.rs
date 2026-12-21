@@ -52,6 +52,8 @@ mod places;
 mod refused;
 #[path = "retold_tests.rs"]
 mod retold;
+#[path = "told_tests.rs"]
+mod told;
 
 /// Files that hold nothing.
 static NONE: Files = [Vec::new(), Vec::new()];

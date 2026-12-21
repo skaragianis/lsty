@@ -438,8 +438,6 @@ pub(super) enum Back {
 pub(super) enum Of {
     /// `N deleted`.
     Deleted,
-    /// `N done: text` of a task archived.
-    Archived,
     /// `archived to done.txt as N`.
     ArchivedTo,
     /// `unblocked N`.
@@ -1117,9 +1115,6 @@ impl Message {
         self.clauses.iter().flat_map(move |c| match (&c.kind, of) {
             (Kind::Names(o, names), _) if *o == of => names.as_slice(),
             (Kind::Deleted, Of::Deleted) => c.name.as_slice(),
-            (Kind::Echo(Echo::Done { archived: true, .. }), Of::Archived) => {
-                c.name.as_slice()
-            }
             _ => &[],
         })
     }

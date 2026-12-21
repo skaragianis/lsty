@@ -102,8 +102,6 @@ pub(super) struct Claim<'a> {
     /// The name is the line the task was moved to from the other file, which
     /// the key wrote: no line it read.
     pub(super) sent: Option<Vec<Held>>,
-    /// The body says the task left its line, as a key or as an undo or redo.
-    pub(super) left: bool,
 }
 
 impl<'a> Claim<'a> {
@@ -116,8 +114,6 @@ impl<'a> Claim<'a> {
         let row = name.row();
         // A count in place of `N deleted` leaves the notes.
         let deleted = body.named(Of::Deleted).any(|n| n == name);
-        let left = row.is_some()
-            && (deleted || body.named(Of::Archived).any(|n| n == name));
         let gone = press.aim != Some(Action::Undo)
             && (press.aim == Some(Action::Delete) || deleted)
             && row.is_some();
@@ -136,7 +132,6 @@ impl<'a> Claim<'a> {
             yours: false,
             gone,
             sent,
-            left,
         }
     }
 
