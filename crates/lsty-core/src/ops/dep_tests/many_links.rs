@@ -1,4 +1,5 @@
-//! The rows of a task with many links, which are read once for a call.
+//! The rows of a task with many links, which are read once for a call, and
+//! of the loop named when several are as short.
 
 use super::{Call, Case, SELF_WAIT, cycle, ok, said_ok, step};
 
@@ -94,6 +95,55 @@ J dep:a dep:b dep:aaaa dep:bbbb dep:cccc dep:dddd dep:eeee dep:ffff dep:gggg
                 "A1 id:exb0 dep:w\nB1 id:x1\nA2 id:es5s dep:w\nB2 id:x2\nA3 id:c8hq dep:w\nB3 id:x3\nA4 id:d8qg dep:w\nB4 id:x4\nA5 id:d3yp dep:w\nB5 id:x5\nA6 id:zsg1 dep:w\nB6 id:x6\nA7 id:3f47 dep:w\nB7 id:x7\nA8 id:3b5z dep:w\nB8 id:x8\nA9 id:7bgj dep:w\nB9 id:x9\nW id:w dep:exb0 dep:es5s dep:c8hq dep:d8qg dep:d3yp dep:zsg1 dep:3f47 dep:3b5z dep:7bgj\n",
             ),
         )],
+    },
+    Case {
+        name: "of two loops as short, a typed line names the one through open tasks",
+        todo: "x 2026-01-01 W id:w\nx 2026-01-01 D id:d dep:w\nB id:b dep:w\n",
+        done: None,
+        steps: &[
+            step(
+                Call::Append("1", "dep:d dep:b"),
+                cycle("1 → 3 → 1 would be a dependency cycle", &[1, 3, 1]),
+            ),
+            // as a dep says it
+            step(
+                Call::Dep("1", "2,3", None),
+                cycle("1 → 3 → 1 would be a dependency cycle", &[1, 3, 1]),
+            ),
+        ],
+    },
+    Case {
+        name: "of two loops as short, the one through open tasks is named",
+        todo: "W id:w\nP id:p dep:d dep:b\nx 2026-01-01 D id:d dep:w\nB id:b dep:w\nT id:d\nx 2026-01-01 Q id:q dep:z dep:y\nx 2026-01-01 Z id:z dep:w\nY id:y dep:w\n",
+        done: None,
+        steps: &[
+            // a done one is walked from too, before its twin is said
+            step(
+                Call::Dep("1", "3", None),
+                cycle("1 → 3 → 1 would be a dependency cycle", &[1, 3, 1]),
+            ),
+            // at the first step
+            step(
+                Call::Dep("1", "3,4", None),
+                cycle("1 → 4 → 1 would be a dependency cycle", &[1, 4, 1]),
+            ),
+            // and past it
+            step(
+                Call::Dep("1", "2", None),
+                cycle(
+                    "1 → 2 → 4 → 1 would be a dependency cycle",
+                    &[1, 2, 4, 1],
+                ),
+            ),
+            // and past a done task
+            step(
+                Call::Dep("1", "6", None),
+                cycle(
+                    "1 → 6 → 8 → 1 would be a dependency cycle",
+                    &[1, 6, 8, 1],
+                ),
+            ),
+        ],
     },
 ];
 
