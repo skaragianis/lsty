@@ -26,7 +26,8 @@ use crate::{
 /// What the refusal of the blocked `task` tells to do.
 fn do_blocked_hint(tx: &Tx, task: &Task) -> Msg {
     let id = task.task_id();
-    let again = tx.call_hint("do", (id, tx.typed(id)), " --ignore-blocked");
+    let again = (id, tx.typed(id));
+    let again = tx.call_hint(("do", &|_| true), again, " --ignore-blocked");
     // Nothing on a cycle can be finished first.
     if task.cycle() {
         return again;

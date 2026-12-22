@@ -1567,15 +1567,18 @@ fn more_rows() {
 #[test]
 fn every_operation_refuses_an_archived_task() {
     for op in ARCHIVED_OPS {
-        let dir = folder("A\n", Some("x 2026-09-28 B\n"));
+        let dir =
+            folder("A\n", Some("x 2026-09-28 B\nx 2026-09-28 wontdo:true\n"));
         let env = dir.env();
-        let err = call(&env, "done:1", op).expect_err("refused");
-        assert_eq!(
-            parts(&err),
-            (WS, ARCHIVED_MSG, ARCHIVED),
-            "{}",
-            op_name(op)
-        );
+        for target in ["done:1", "done:1,done:2"] {
+            let err = call(&env, target, op).expect_err("refused");
+            assert_eq!(
+                parts(&err),
+                (WS, ARCHIVED_MSG, ARCHIVED),
+                "{} {target}",
+                op_name(op)
+            );
+        }
     }
 }
 
