@@ -1,4 +1,4 @@
-use super::{name_has_prefix, name_parent};
+use super::{name::name_has_prefix, name_parent};
 use crate::todotxt::{Kind, Line};
 
 #[test]

@@ -9,7 +9,7 @@ use crate::{
     dates::{Date, Fuzzy},
     errs::Fail,
     list::{Snapshot, State, Task},
-    todotxt::{Kind, Line, is_single_valued, name_has_prefix},
+    todotxt::{Line, is_single_valued},
 };
 
 /// What an alternative reads: the snapshot, the task and the context.
@@ -89,7 +89,7 @@ impl Alt {
     fn matches(&self, subject: &Subject<'_>) -> bool {
         let line = subject.snap.line(subject.task);
         match &self.test {
-            Test::Token { kind, name } => has_token(line, *kind, name),
+            Test::Token { kind, name } => line.carries(*kind, name),
             Test::Word(word) => word.found_in(line.description()),
             Test::Tag { key, value } => has_tag(line, key, value),
             Test::State(state) => state_holds(*state, subject),
@@ -100,12 +100,6 @@ impl Alt {
             }
         }
     }
-}
-
-fn has_token(line: &Line, kind: Kind, name: &[u8]) -> bool {
-    line.tokens().any(|t| {
-        t.kind == kind && (name.is_empty() || name_has_prefix(t.value, name))
-    })
 }
 
 /// A tag with `key` and, unless `value` is empty, exactly `value`. Only

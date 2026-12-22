@@ -19,13 +19,14 @@ const TODO: [&str; 13] = [
     "Plain task",
 ];
 
-const DONE: [&str; 6] = [
+const DONE: [&str; 7] = [
     "x 2026-09-01 One +work @phone",
     "x 2026-09-02 Two +work @phone",
     "x 2026-09-03 Three +work",
     "x 2026-09-04 Four +work",
     "x 2026-09-05 Five +gone",
     "x 2026-09-06 Six @gone",
+    "x 2026-09-07 Seven @gone.far.",
 ];
 
 fn count(open: usize, total: usize) -> Count {
@@ -86,6 +87,16 @@ fn a_name_only_in_the_done_file_is_not_listed() {
     let snap = fixture();
     assert_eq!(of(&snap, Kind::Project, "gone"), None);
     assert_eq!(of(&snap, Kind::Context, "gone"), None);
+    for (kind, name, total) in [
+        (Kind::Project, "gone", 1),
+        (Kind::Context, "gone", 2),
+        (Kind::Context, "gone.far", 1),
+        (Kind::Context, "go", 0),
+        (Kind::Project, "nowhere", 0),
+    ] {
+        let done = snap.done_count(kind, name.as_bytes());
+        assert_eq!(done, count(0, total), "{name}");
+    }
 }
 
 #[test]
