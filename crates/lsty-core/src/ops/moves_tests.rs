@@ -2,7 +2,7 @@ use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 
 use super::{
     Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, archive, archive_named,
-    del, finish, parse_refs, reopen, restore,
+    del, finish, id, parse_refs, reopen, restore,
     test_util::{Dir, Order, folder, lines, parts, said},
 };
 use crate::{
@@ -72,7 +72,9 @@ struct Case {
     want_todo: &'static str,
     want_done: Option<&'static str>,
     msgs: &'static [&'static str],
-    /// The refusal of the operation, which writes nothing.
+    /// The refusal of the operation, which writes nothing. With `msgs`,
+    /// its hint is then run as printed, and the operation again, which
+    /// leaves `want_todo` and `want_done` and says `msgs`.
     err: Option<(Code, &'static str, &'static str)>,
     no_op: bool,
     renumbered: bool,
@@ -112,6 +114,17 @@ fn check_refused(
     assert_eq!(read_done(dir).as_deref(), case.done, "{name}: done");
 }
 
+/// Runs `hint`, `use lsty id REF --expect 'TEXT' to give one a new id`.
+fn follow(env: &Env<'_>, hint: &str) {
+    let args = hint.strip_prefix("use lsty id ");
+    let args = args.and_then(|h| h.strip_suffix(" to give one a new id"));
+    let (at, text) =
+        args.and_then(|a| a.split_once(" --expect '")).expect(hint);
+    let mut targets = parse_refs(at).expect(hint);
+    targets[0].set_expect(text.strip_suffix('\'').expect(hint), false);
+    id(env, &targets, None).expect(hint);
+}
+
 fn check(case: &Case) {
     let mut dir = folder(case.todo, case.done);
     dir.config.auto_archive = case.auto;
@@ -119,7 +132,11 @@ fn check(case: &Case) {
     env.actor = Actor::named(case.agent).expect("actor");
     let name = case.name;
     if let Some(want) = case.err {
-        return check_refused(case, &dir, &env, want);
+        check_refused(case, &dir, &env, want);
+        if case.msgs.is_empty() {
+            return;
+        }
+        follow(&env, want.2);
     }
     let out = repeat(&env, case.op, case.refs, case.times);
     assert_eq!(dir.plain_todo(), case.want_todo, "{name}: todo");
@@ -339,8 +356,14 @@ const ARCHIVE_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on 2",
-            TWIN_HINT,
+            "use lsty id 2 --expect 'B' to give one a new id",
         )),
+        want_todo: "\nB\n",
+        want_done: Some("x 2026-09-28 B id:k\n"),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "finished an interrupted move of id:k",
+        ],
         ..BASE
     },
     Case {
@@ -538,8 +561,15 @@ const DO_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on 1",
-            "use lsty id 2 --expect 'B' to give one a new id",
+            TWIN_HINT,
         )),
+        want_todo: "B\n\n",
+        want_done: Some("x 2026-09-29 B id:k\n"),
+        msgs: &[
+            "2 done: B",
+            "archived to done.txt as done:1",
+            "finished an interrupted move of id:k",
+        ],
         ..BASE
     },
     Case {
@@ -552,8 +582,15 @@ const DO_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on 1",
-            "use lsty id 2 --expect 'B' to give one a new id",
+            TWIN_HINT,
         )),
+        want_todo: "B\n\n",
+        want_done: Some("x 2026-09-29 B id:k\n"),
+        msgs: &[
+            "2 done: B",
+            "archived to done.txt as done:1",
+            "finished an interrupted move of id:k",
+        ],
         ..BASE
     },
     Case {
@@ -728,6 +765,9 @@ const RESTORE_ROWS: &[Case] = &[
             "id:k is on 2 lines, also on done:1",
             "use lsty id done:2 --expect 'B' to give one a new id",
         )),
+        want_todo: "A id:k\nZ dep:k\nB\n",
+        want_done: Some("x 2026-09-28 B id:k\n\n"),
+        msgs: &["done:2 reopened as 3"],
         ..BASE
     },
     Case {
@@ -739,8 +779,11 @@ const RESTORE_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on done:1",
-            "use lsty id done:2 --expect 'B' to give one a new id",
+            TWIN_DONE_HINT,
         )),
+        want_todo: "A\nB id:k\n",
+        want_done: Some("x 2026-09-28 B id:aaaa\n\n"),
+        msgs: &["finished an interrupted move of id:k"],
         ..BASE
     },
     Case {
@@ -752,8 +795,11 @@ const RESTORE_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on done:2",
-            TWIN_DONE_HINT,
+            "use lsty id done:2 --expect 'B' to give one a new id",
         )),
+        want_todo: "A\nB id:k\n",
+        want_done: Some("\nx 2026-09-27 B id:aaaa\n"),
+        msgs: &["finished an interrupted move of id:k"],
         ..BASE
     },
     Case {
@@ -765,8 +811,11 @@ const RESTORE_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on done:2",
-            TWIN_DONE_HINT,
+            "use lsty id done:2 --expect 'B' to give one a new id",
         )),
+        want_todo: "A\nB id:k\n",
+        want_done: Some("\nx 2026-09-27 B id:aaaa\n"),
+        msgs: &["finished an interrupted move of id:k"],
         ..BASE
     },
     Case {
@@ -793,8 +842,11 @@ const RESTORE_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on done:2",
-            TWIN_DONE_HINT,
+            "use lsty id done:2 --expect 'B' to give one a new id",
         )),
+        want_todo: "A\nB id:k\n",
+        want_done: Some("\nx 2026-09-27 B id:aaaa\n"),
+        msgs: &["finished an interrupted move of id:k", "2 reopened"],
         ..BASE
     },
     Case {
@@ -973,9 +1025,12 @@ const RESTORE_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on done:2",
-            "use lsty id done:1 --expect 'Fix' to give one a new id",
+            "use lsty id done:2 --expect 'Other' to give one a new id",
         )),
         op: Op::Restore(false),
+        want_todo: "A\nFix id:k\n",
+        want_done: Some("\nx 2026-09-28 Other id:aaaa\n"),
+        msgs: &["finished an interrupted move of id:k"],
         ..BASE
     },
     Case {

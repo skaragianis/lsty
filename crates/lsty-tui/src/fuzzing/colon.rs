@@ -4,8 +4,8 @@
 use lsty_core::list::NO_TASK;
 
 use super::{
-    Kind, Message, Name, Side, id_at, in_todo, keys, line, line_named,
-    said::Left, shown,
+    Kind, Message, Name, Side, id_at, in_todo, keys, line, shown,
+    twins::dep_held,
 };
 
 /// A step byte in this range is a `:` command on one task, its low bits
@@ -137,29 +137,20 @@ fn link(side: &mut Side, op: u8, at: [u8; 2], trail: &mut Vec<String>) {
         .iter()
         .filter_map(|p| rows.get(p).copied())
         .collect();
-    // the waiting line on disk, where another writer may have moved it
-    let line = rows.get(&waits).map(|&r| side.follow(r));
+    // the two lines on disk, where another writer may have moved them
+    let lines = [waits, on].map(|p| {
+        match rows.get(&p).map(|&r| side.follow(r)).as_deref() {
+            Some(&[line]) => Some(line),
+            _ => None,
+        }
+    });
     side.checked("<CR>", trail);
-    // a twin refusal of the prerequisite's id names the waiting line when
-    // it holds that id too: a new id for it clears nothing
-    let (Some(&[line]), true) = (line.as_deref(), waits != on) else {
+    if waits == on {
         return;
-    };
+    }
     let (files, now) = (side.files(), shown(&side.model));
     let said = Message::of(side.model.message.text().unwrap_or_default());
-    let held = id_at(&files, line);
-    for c in said.clauses {
-        let (Kind::Twins(twins), Some(Name::Id(id))) = (c.kind, c.name) else {
-            continue;
-        };
-        if let Left::Named(names) = twins.left
-            && held.as_deref() == Some(id.as_str())
-        {
-            let name = format!("{trail:?}");
-            let at = |n| line_named(n, &now, &files, &name);
-            assert!(names.iter().any(|n| at(n) == line), "{name}");
-        }
-    }
+    dep_held(&said, lines, (&files, &now), &format!("{trail:?}"));
 }
 
 #[cfg(test)]
