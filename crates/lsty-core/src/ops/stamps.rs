@@ -135,7 +135,7 @@ impl Tx {
     /// Refuses a `dep:` that names no task and a `pri:` tag, when the
     /// text of `row`, now `cur`, brought it.
     fn check_written_tags(&self, row: &Row, cur: &Line) -> Result<()> {
-        for dep in self.new_deps(row) {
+        for dep in self.new_deps(row, cur) {
             self.check_dep_target(&dep)?;
         }
         let old = Line::parse_shared(&row.orig);
