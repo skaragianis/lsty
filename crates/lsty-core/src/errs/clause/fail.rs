@@ -459,7 +459,6 @@ pub enum Usage {
     TuiNeedsTerminal,
     AgentsById,
     OnlySelected,
-    ExpectNeedsText,
     /// The count of `--expect`, then of line references.
     ExpectCount(usize, usize),
     AgentNoCommand,

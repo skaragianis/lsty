@@ -14,6 +14,7 @@ use super::{
     env::{Actor, Env},
     holders::Holders,
     landing::{Landing, list_changed},
+    moves::{Filed, FiledBy},
     refs::{Landed, Target, find, no_task},
     reopen::reopens_empty,
     result::Passed,
@@ -130,6 +131,9 @@ pub(super) struct Tx {
     /// The moved tasks, and the copies they were paired with, whose id is
     /// on yet another line.
     pub(super) crowded: Vec<TaskId>,
+    /// The lines of each id that many lines of a file share, filed by what
+    /// was asked of them, while the plan pairs lines.
+    pub(super) filed: HashMap<FiledBy, Filed>,
     /// The task the last move took out of its file and the row it went to
     /// in the other ([`Tx::moved_to`]). A note about a task moved follows
     /// its move at once, before any other move.
@@ -225,6 +229,7 @@ impl Tx {
             renamed: HashMap::new(),
             paired: TaskSet::default(),
             crowded: Vec::new(),
+            filed: HashMap::new(),
             sent: None,
             log: None,
             reads: (Read::default(), Read::default()),

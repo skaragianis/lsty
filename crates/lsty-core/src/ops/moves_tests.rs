@@ -407,21 +407,6 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "named: twins that all move leave none behind",
-        todo: "x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n",
-        done: Some("x 2026-09-28 B id:k\n"),
-        op: Op::ArchiveNamed,
-        refs: "1,2",
-        want_todo: "\n\n",
-        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
-        msgs: &[
-            "archived 2 tasks to done.txt",
-            "finished an interrupted move of done:1",
-            "id:k is on 2 lines of done.txt",
-        ],
-        ..BASE
-    },
-    Case {
         name: "a twin is left beside the copy of an interrupted move",
         todo: "x 2026-09-28 B id:k\nB id:k\nx 2026-09-27 C\n",
         done: Some("x 2026-09-28 B id:k\n"),
@@ -1192,19 +1177,28 @@ fn restore_rows() {
             finds_half(done, given);
         }
     }
+    // The line a move once gave, its first word as the priority.
+    finds_half("x 2026-09-28 (B) Fix id:k", "(B) Fix id:k");
+    // The line a takeover gave, whose claim is another one.
+    finds_half(
+        "x 2026-09-28 Fix started:2026-09-27T0800Z owner:al id:k",
+        "Fix started:2026-09-29T0900Z owner:bob id:k",
+    );
 }
 
 /// Whatever takes `done` back finds `given`, written today or the day
-/// before, not the line with a token more.
+/// before, not the line with a token more, however many share the id.
 fn finds_half(done: &str, given: &str) {
-    for (day, actor, takeover) in [
-        ("2026-09-29", "bob", true),
-        ("2026-09-28", "al", true),
-        ("2026-09-28", "al", false),
-        ("2026-09-29", "", false),
+    for (day, actor, takeover, others) in [
+        ("2026-09-29", "bob", true, 0),
+        ("2026-09-28", "al", true, 20),
+        ("2026-09-28", "al", false, 0),
+        ("2026-09-29", "", false, 20),
     ] {
         let given = &given.replace("2026-09-29", day);
-        let todo = lines(&[&format!("{given} t:1"), given]);
+        let more = format!("{given} t:1\n").repeat(1 + others);
+        // Twice, so that no line is the only copy.
+        let todo = more + &lines(&[given, given]);
         for op in [restore, reopen] {
             let dir = folder(&todo, Some(&lines(&[done])));
             let mut env = dir.env();
@@ -1437,6 +1431,80 @@ fn moved_lines_sharing_an_id_are_all_kept() {
     restore(&dir.env(), &targets, ClaimOpts::default()).unwrap();
     assert_eq!(dir.todo(), lines(&["Fix id:k", "B id:k", "C id:k"]));
     assert_eq!(dir.done(), "\n\n");
+
+    // Each of many goes over its own copy: the first line it gives, or else
+    // the only one with its words.
+    let line = |head: &str, nr: usize, tag: &str| {
+        let words = if nr == 39 {
+            "(A) (B) N39"
+        } else {
+            &format!("N{nr}")
+        };
+        format!("{head}{words} id:k{}\n", if nr % 2 == 1 { tag } else { "" })
+    };
+    let todo: String = (2..=40).rev().map(|nr| line("", nr, "")).collect();
+    let todo = todo + "N2  id:k\n" + &line("", 1, "");
+    let done: String = (1..=40)
+        .map(|nr| line("x 2026-09-28 ", nr, " t:1"))
+        .collect();
+    let dir = folder(&todo, Some(&done));
+    let out = restore_forty(&dir);
+    let mut want: Vec<_> = [41]
+        .into_iter()
+        .chain((1..=39).rev())
+        .map(|nr| format!("finished an interrupted move of {nr}"))
+        .collect();
+    want.push("id:k is on 41 lines of todo.txt".into());
+    let want: Vec<_> = want.iter().map(String::as_str).collect();
+    assert_eq!(out.messages(), said(&want));
+    assert_eq!(dir.todo(), todo);
+    assert_eq!(dir.done(), "\n".repeat(40));
+}
+
+/// Restores the first forty lines of the done file.
+fn restore_forty(dir: &Dir) -> Outcome {
+    let targets: Vec<_> = (1..=40).map(|nr| format!("done:{nr}")).collect();
+    let targets = parse_refs(&targets.join(",")).unwrap();
+    restore(&dir.env(), &targets, ClaimOpts::default()).unwrap()
+}
+
+#[test]
+fn many_lines_of_an_id_beyond_their_halves_are_all_kept() {
+    // Whether the halves are the first lines, taken out of order, or stand
+    // behind others.
+    let open = |head: &str, nr| format!("{head} id:k\n").repeat(nr);
+    let shut = |head: &str, nr| open(&format!("x 2026-09-28 {head}"), nr);
+    let (a, e) = ("2026-09-01 A", "2026-09-02 E");
+    for (todo, done, more) in [
+        (
+            open("B", 1) + &open("A", 37),
+            shut("A", 1) + &shut("B", 1) + &shut("A", 37) + &shut("B", 1),
+            open("A", 1) + &open("B", 1),
+        ),
+        (
+            open("C", 1)
+                + &open("2026-09-01 D", 1)
+                + &open(a, 18)
+                + &open(e, 19),
+            shut(a, 20) + &shut(e, 20),
+            open(a, 2) + &open(e, 1),
+        ),
+    ] {
+        let dir = folder(&todo, Some(&done));
+        restore_forty(&dir);
+        assert_eq!(dir.todo(), todo + &more);
+        assert_eq!(dir.done(), "\n".repeat(40));
+    }
+
+    // All lines of one id are done, but one of each other's is not: the
+    // last, or the first past those read for each line.
+    let gone = shut("A", 20);
+    let few = shut("A", super::moves::FEW) + &open("A", 1) + &shut("A", 3);
+    let kept = (gone.clone() + &open("A", 1)).replace("id:k", "id:j")
+        + &few.replace("id:k", "id:i");
+    let dir = folder(&(gone.clone() + &kept), None);
+    archive(&dir.env()).unwrap();
+    assert_eq!((dir.todo(), dir.done()), (kept, gone));
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

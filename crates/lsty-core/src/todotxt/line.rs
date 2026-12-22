@@ -107,6 +107,12 @@ pub(crate) fn is_wontdo(tok: &TokenView<'_>) -> bool {
     tok.is_tag(b"wontdo") && tok.value == b"true"
 }
 
+/// Whether `word`, the first of a text, reads as a stamp at the start of a
+/// line.
+pub(crate) fn is_stamp(word: &[u8]) -> bool {
+    matches!(word, b"x" | [b'(', b'A'..=b'Z', b')']) || parse::is_date(word)
+}
+
 impl<'a> TokenView<'a> {
     /// Whether the tag is one of the `repeats` of its line, which do not
     /// count and which `show` and the detail panel list apart.
@@ -227,6 +233,12 @@ impl Line {
         self.created.as_ref().map(Stamp::as_str)
     }
 
+    /// The creation date as a number, its century aside, 0 for none.
+    pub(crate) fn created_day(&self) -> u64 {
+        let day = self.created.map(|Stamp([_, _, day @ ..])| day);
+        day.map_or(0, u64::from_be_bytes)
+    }
+
     /// Everything before the description: the done mark, priority and
     /// dates, as stored.
     pub fn head(&self) -> &[u8] {
@@ -341,8 +353,17 @@ impl Line {
             || as_word(other, self)
     }
 
+    /// Words that every copy of this task has (see [`Line::copy_of`]): all
+    /// but the first ones that may stand for a priority.
+    pub(crate) fn copy_words(&self) -> impl Iterator<Item = &[u8]> {
+        let is_priority = |w: &&[u8]| matches!(w, [b'(', b'A'..=b'Z', b')']);
+        self.words().skip_while(is_priority)
+    }
+
     /// The kind and text of each token, in order.
-    pub(crate) fn texts(&self) -> impl Iterator<Item = (Kind, &[u8])> {
+    pub(crate) fn texts(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (Kind, &[u8])> {
         let text = |t: Token| self.raw.get(t.start..t.end);
         let tokens = self.tokens.iter();
         tokens.map(move |t| (t.kind, text(t).unwrap_or_default()))
@@ -352,12 +373,6 @@ impl Line {
     pub(crate) fn first_word(&self) -> Option<&[u8]> {
         let first = self.texts().next();
         first.filter(|t| t.0 == Kind::Word).map(|t| t.1)
-    }
-
-    /// The text of the token that `after` others come after.
-    pub(crate) fn text_before(&self, after: usize) -> Option<&[u8]> {
-        let t = self.tokens.iter().nth_back(after)?;
-        self.raw.get(t.start..t.end)
     }
 
     /// The text of each token that is no tag.

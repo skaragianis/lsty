@@ -1,7 +1,12 @@
+# A guard with nothing to see is for a task with no text, so on any other
+# task it is a mismatch.
 env TODO_FILE=$WORK/todo.txt
 cp todo.txt before
-exit 2 lsty pri 1 A --human --expect '' --no-config
-stderr '^lsty: '
+exit 3 lsty pri 1 A --human --expect '' --no-config
+stderr 'expected ""'
+cmp todo.txt before
+exit 3 lsty pri 1 A --human --expect '   ' --no-config
+stderr 'expected "   "'
 cmp todo.txt before
 
 -- todo.txt --

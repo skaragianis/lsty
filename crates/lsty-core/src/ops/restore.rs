@@ -3,16 +3,16 @@
 use super::{
     env::Env,
     lifecycle::ClaimOpts,
-    moves::Fit,
+    moves::{Ask, Fit, Sharers},
     refs::Target,
-    reopen::{kept, reopens_to, unfinished},
+    reopen::{reopens_to, unfinished},
     result::Outcome,
     run::run,
     tx::{Picked, Tx, gone, wrong_state},
 };
 use crate::{
     errs::{After, Fixed, Msg, Of, Result, Source, Verb},
-    list::{Snapshot, State, Task, TaskId},
+    list::{State, Task, TaskId},
     todotxt::Line,
 };
 
@@ -91,18 +91,8 @@ pub(super) fn finish_move_back(
         return Ok(None);
     }
     let source = task.source();
-    let half = match source {
-        Source::Done => tx.copy_in(Source::Todo, id, |done, open| {
-            reopens_to(done, open, Fit::ButClaims)
-        }),
-        Source::Todo => {
-            let told = is_half(tx.snapshot(), task);
-            tx.copy_in(Source::Done, id, |open, done| {
-                told.then(|| reopens_to(done, open, Fit::ButClaims))
-                    .flatten()
-            })
-        }
-    };
+    let half =
+        tx.copy_in(source.pick(Source::Done, Source::Todo), id, half_of);
     let Some((half, key)) = half else {
         return Ok(None);
     };
@@ -111,51 +101,58 @@ pub(super) fn finish_move_back(
     Ok(Some(todo))
 }
 
-/// Whether one line of the done file has the open line `open` as its half,
-/// and has it better than the others: where the same task was done more
-/// than once, nothing tells which of its lines the move left. Nor does a
-/// done line that fits but for its claim, when another open line fits it
-/// whole.
-fn is_half(snap: &Snapshot, open: &Task) -> bool {
-    let same = snap.tasks_with_id(snap.id_text(open).unwrap_or_default());
-    let open = snap.line(open);
-    // The done lines are the last of the id: the open ones are not walked.
-    let of_done = |t: &&Task| t.source() == Source::Done;
-    let (mut whole, mut but_claims, mut near) = (0, 0, None);
-    for done in same.clone().rev().take_while(of_done) {
-        let done = snap.line(done);
-        // Beside two that fit but for their claims only a whole one tells.
-        let least = if but_claims < 2 {
-            Fit::ButClaims
-        } else {
-            Fit::Whole
+/// The first free line of the other file that is the other half of the task:
+/// whole, or else but for its claim.
+fn half_of(tx: &mut Tx, all: Sharers<'_>) -> Option<usize> {
+    let (task, line) = (all.task, all.line);
+    let source = task.source();
+    let there = source.pick(Source::Done, Source::Todo);
+    let same = |other: &Line| other.raw() == line.raw();
+    if source == Source::Todo {
+        // A done line is the half of no other one.
+        let open = task.state() != State::Done;
+        let Some(done) = open.then(|| done_of(tx, all)).flatten() else {
+            // Only the bytes it has tell then.
+            let ask = Ask::Bytes(line.raw());
+            return tx.free_of(all.of(there, ask), same);
         };
-        match reopens_to(done, open, least) {
-            Some(Fit::Whole) => whole += 1,
-            Some(Fit::ButClaims) => {
-                but_claims += 1;
-                near = Some(done);
-            }
-            None => {}
+        let id = all.snap.sharer(done)?.0.task_id();
+        if !tx.paired.contains(&id) {
+            return Some(done);
         }
     }
-    let Some(done) = near.filter(|_| (whole, but_claims) == (0, 1)) else {
-        return whole == 1;
+    [Fit::Whole, Fit::ButClaims].into_iter().find_map(|fit| {
+        let is = |other: &Line| {
+            let (done, open) = source.pick((other, line), (line, other));
+            same(other) || reopens_to(done, open, fit)
+        };
+        tx.free_of(all.of(there, Ask::Fit(fit, task, line)), is)
+    })
+}
+
+/// The line of the done file that has the open line of the task as its
+/// half, and has it better than the others: where the same task was done
+/// more than once, nothing tells which of its lines the move left. Nor does
+/// a done line that fits but for its claim, when another open line fits it
+/// whole.
+fn done_of(tx: &mut Tx, all: Sharers<'_>) -> Option<usize> {
+    let mut dones = |fit| {
+        let is = |done: &Line| reopens_to(done, all.line, fit);
+        let ask = Ask::Fit(fit, all.task, all.line);
+        tx.two_of(all.of(Source::Done, ask), is)
     };
-    // From the end, the first token of `done` that `open` has not: a line
-    // with another there is no whole fit, and is compared no further.
-    let kept: Vec<_> = kept(done).map(|t| t.1).collect();
-    let mut from_end = kept.into_iter().rev().enumerate();
-    let own = from_end.find(|&(i, text)| open.text_before(i) != Some(text));
-    let may_fit = |o: &&Line| {
-        own.is_none_or(|(i, text)| {
-            o.text_before(i).is_none_or(|is| is == text)
-        })
+    let [whole, more] = dones(Fit::Whole);
+    if whole.is_some() {
+        return whole.filter(|_| more.is_none());
+    }
+    let [Some(found), None] = dones(Fit::ButClaims) else {
+        return None;
     };
-    let others = same.take_while(|t| !of_done(t)).map(|t| snap.line(t));
-    !others
-        .filter(may_fit)
-        .any(|o| reopens_to(done, o, Fit::Whole).is_some())
+    let (task, done) = all.snap.sharer(found)?;
+    let is = |open: &Line| reopens_to(done, open, Fit::Whole);
+    let ask = Ask::Fit(Fit::Whole, task, done);
+    let [other, _] = tx.two_of(all.of(Source::Todo, ask), is);
+    other.is_none().then_some(found)
 }
 
 /// Blanks the done-file line `left`, which a crash left behind, and makes

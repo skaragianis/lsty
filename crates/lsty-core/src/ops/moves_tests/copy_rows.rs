@@ -4,6 +4,23 @@ use super::{BASE, Case, Code, Op, Toggle};
 
 pub(super) const ARCHIVE: &[Case] = &[
     Case {
+        name: "named: twins that all move leave none behind",
+        todo: "x 2026-09-28 B id:k\nx 2026-09-27 B id:k\nx 2026-09-27 C\n",
+        done: Some("x 2026-09-28 B id:k\n"),
+        op: Op::ArchiveNamed,
+        refs: "1,2,3",
+        want_todo: "\n\n\n",
+        want_done: Some(
+            "x 2026-09-28 B id:k\nx 2026-09-27 B id:k\nx 2026-09-27 C\n",
+        ),
+        msgs: &[
+            "archived 3 tasks to done.txt",
+            "finished an interrupted move of done:1",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
         name: "over the copy with the same bytes, not the first",
         todo: "x 2026-09-28 B id:k\n",
         done: Some("x 2026-09-27 B id:k\nx 2026-09-28 B id:k\n"),
@@ -82,6 +99,23 @@ pub(super) const DO: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "auto-archive over the first copy, the line as it was, before \
+               the line written",
+        todo: "B id:k\n",
+        done: Some("B id:k\nx 2026-09-29 B id:k\n"),
+        op: Op::Do(Toggle::Config),
+        auto: true,
+        want_todo: "\n",
+        want_done: Some("x 2026-09-29 B id:k\nx 2026-09-29 B id:k\n"),
+        msgs: &[
+            "1 done: B",
+            "archived to done.txt as done:1",
+            "finished an interrupted move of done:1",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
         name: "auto-archive keeps two older records of the id",
         todo: "B id:k\n",
         done: Some("x 2026-09-27 B id:k\nx 2026-09-28 B id:k\n"),
@@ -98,9 +132,72 @@ pub(super) const DO: &[Case] = &[
         ],
         ..BASE
     },
+    Case {
+        name: "auto-archive takes the first of the line and the done line",
+        todo: "B id:k\n",
+        done: Some("x 2026-09-29 B id:k\nB id:k\n"),
+        op: Op::Do(Toggle::Config),
+        auto: true,
+        want_todo: "\n",
+        want_done: Some("x 2026-09-29 B id:k\nB id:k\n"),
+        msgs: &[
+            "1 done: B",
+            "archived to done.txt as done:1",
+            "finished an interrupted move of done:1",
+            "id:k is on 2 lines of done.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "auto-archive finds the done line behind many of the id",
+        todo: "B id:k\n",
+        done: Some(TWENTY_ONE),
+        op: Op::Do(Toggle::Config),
+        auto: true,
+        want_todo: "\n",
+        want_done: Some(TWENTY_ONE),
+        msgs: &[
+            "1 done: B",
+            "archived to done.txt as done:21",
+            "finished an interrupted move of done:21",
+            "id:k is on 21 lines of done.txt",
+        ],
+        ..BASE
+    },
 ];
 
+/// A done line behind twenty others of the id.
+const TWENTY_ONE: &str = concat!(
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-27 B id:k\nx 2026-09-27 B id:k\n",
+    "x 2026-09-29 B id:k\n",
+);
+
 pub(super) const RESTORE: &[Case] = &[
+    Case {
+        name: "a line no claim started is no half of one with a claim first",
+        todo: "Fix id:k\nFix id:k\n",
+        done: Some(
+            "x 2026-09-28 started:2026-09-27T0800Z owner:al Fix id:k\n",
+        ),
+        refs: "done:1",
+        want_todo: "Fix id:k\nFix id:k\nstarted:2026-09-27T0800Z owner:al Fix id:k\n",
+        want_done: Some("\n"),
+        msgs: &[
+            "done:1 reopened as 3; back to al",
+            "id:k is on 3 lines of todo.txt",
+        ],
+        op: Op::Restore(false),
+        ..BASE
+    },
     Case {
         name: "reopen of a done line and of its done copy, over another copy",
         todo: "x 2026-09-28 B id:k\n",
@@ -486,6 +583,21 @@ pub(super) const RESTORE: &[Case] = &[
         want_done: Some("\n"),
         msgs: &[
             "finished an interrupted move of 2",
+            "id:k is on 2 lines of todo.txt",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "reopen of two lines with one half gives it to the first",
+        todo: "B id:k\nB id:k\n",
+        done: Some("x 2026-09-28 B id:k\n"),
+        refs: "1,2",
+        op: Op::Reopen,
+        want_todo: "B id:k\nB id:k\n",
+        want_done: Some("\n"),
+        msgs: &[
+            "finished an interrupted move of 1",
+            "2 is already open",
             "id:k is on 2 lines of todo.txt",
         ],
         ..BASE

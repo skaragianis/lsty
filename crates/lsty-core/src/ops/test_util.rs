@@ -283,6 +283,7 @@ pub(super) fn grows_linearly(at: &str, size: impl Fn(usize) -> Counted) {
         ("entered", small.entered, large.entered),
         ("sought", small.sought, large.sought),
         ("scanned", small.scanned, large.scanned),
+        ("compared", small.compared, large.compared),
     ];
     for (what, small, large) in counts {
         assert!(

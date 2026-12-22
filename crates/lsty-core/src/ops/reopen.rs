@@ -102,35 +102,48 @@ pub fn reopens_empty(line: &Line) -> bool {
 
 /// Whether `open` is the line that reopening `line` gives, on whatever day
 /// it was, spaces aside; or the one a move once gave for a line with no
-/// priority or creation date, its first word `(B)` as the priority. One
-/// that is started may be what a takeover gave. No fit worse than `least`
-/// is told.
-pub(super) fn reopens_to(line: &Line, open: &Line, least: Fit) -> Option<Fit> {
+/// priority or creation date, its first word `(B)` as the priority: whole,
+/// or as `fit` asks. Whether a claim started one that is so but for its claim
+/// is `Ask::may_fit`'s to ask.
+pub(super) fn reopens_to(line: &Line, open: &Line, fit: Fit) -> bool {
     let is = open.parts();
-    // Asked first, as it tells most lines apart for the least.
-    let mut words = line.first_word().into_iter().zip(open.first_word());
-    if is.priority.is_none() && words.any(|(a, b)| a != b) {
-        return None;
+    let own = line.parts().created;
+    // Asked first, as they tell most lines apart for the least.
+    let dated = own.is_none_or(|own| is.created == Some(own));
+    if is.done || !dated {
+        return false;
+    }
+    if !may_reopen_to(line, open, fit) {
+        return false;
     }
     let priority = line.restored_priority();
     let word = is
         .priority
         .filter(|_| priority.is_none() && is.created.is_none());
-    if is.done || priority.or(word) != is.priority {
-        return None;
-    }
-    if !reopens_dated(line.parts().created, &is) {
-        return None;
+    if priority.or(word) != is.priority || !reopens_dated(own, &is) {
+        return false;
     }
     let word = word.map(|p| [b'(', p.letter(), b')']);
     let word = word.iter().map(|w| (Kind::Word, &w[..]));
-    let fit = Fit::of(kept(line), word.chain(open.texts()), least)?;
-    let started = || open.tokens().any(|t| t.is_tag(b"started"));
-    (fit == Fit::Whole || started()).then_some(fit)
+    fit.of(kept(line), word.chain(open.texts()))
+}
+
+/// Whether the first words of the two lines and their ends let `open` be
+/// what reopening `line` gives, as `fit` asks.
+fn may_reopen_to(line: &Line, open: &Line, fit: Fit) -> bool {
+    let mut words = line.first_word().into_iter().zip(open.first_word());
+    if open.priority().is_none() && words.any(|(a, b)| a != b) {
+        return false;
+    }
+    // A claim ends most lines: another one shows at once from there.
+    let mut ends = kept(line).rev().zip(open.texts().rev());
+    fit == Fit::ButClaims || ends.all(|(a, b)| a.1 == b.1)
 }
 
 /// The kind and text of each token of `line` that reopening it keeps.
-pub(super) fn kept(line: &Line) -> impl Iterator<Item = (Kind, &[u8])> {
+pub(super) fn kept(
+    line: &Line,
+) -> impl DoubleEndedIterator<Item = (Kind, &[u8])> {
     let leaves = leaves(line);
     line.texts().filter(move |t| !leaves(t))
 }

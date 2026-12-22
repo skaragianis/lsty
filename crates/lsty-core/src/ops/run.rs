@@ -1,6 +1,7 @@
 //! The steps of an operation: lock, read, plan, check, write, report.
 
 use std::{
+    collections::HashMap,
     iter,
     path::{Path, PathBuf},
     sync::Arc,
@@ -161,6 +162,8 @@ where
         tx.land(target)?;
     }
     plan(tx)?;
+    // Nothing pairs lines after the plan.
+    tx.filed = HashMap::new();
     if rules != Rules::Skip {
         tx.cascade(env);
         let started = tx.check_claims(env)?;

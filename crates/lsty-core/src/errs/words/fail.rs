@@ -360,7 +360,6 @@ fn usage(fail: &Usage) -> String {
         Usage::TuiNeedsTerminal => "the TUI needs a terminal".into(),
         Usage::AgentsById => "agents name tasks by id".into(),
         Usage::OnlySelected => "the selected tasks are the only tasks".into(),
-        Usage::ExpectNeedsText => "--expect needs a text".into(),
         Usage::ExpectCount(expects, nrs) => {
             format!("{expects} --expect for {nrs} NR references")
         }

@@ -168,6 +168,13 @@ fn fan_beside_a_chain(n: usize) -> Counted {
     }
 }
 
+/// A claim, one of `n`, on each odd line.
+fn claim(i: usize, n: usize) -> String {
+    let hour = i % n;
+    let claim = format!(" started:2026-09-27T0{hour}00Z owner:o{hour}");
+    if i % 2 == 1 { claim } else { String::new() }
+}
+
 /// `X`, which waits for the `n` tasks `t0` on.
 fn x_before(n: usize) -> String {
     let deps: Vec<_> = (0..n).map(|i| format!(" dep:t{i}")).collect();
@@ -506,12 +513,33 @@ type Flat = (&'static str, fn(usize) -> usize);
 /// and a loop is looked for in the class of a link, not in the list.
 const GROWTH_ROWS: &[Growth] = &[
     ("one id on many lines", looked_at),
-    ("a line reopened beside done ones of other claims", |n| {
-        let open = |_| "A started:2026-09-28T0800Z owner:bo id:k\n".into();
+    ("lines reopened beside done ones of other claims", |n| {
+        let open = |i| format!("A{} id:k\n", claim(i, 7));
         let done = |_| {
             "x 2026-09-28 A started:2026-09-27T0800Z owner:al id:k\n".into()
         };
-        reopened(n, open, done, "1")
+        reopened(n, open, done, &numbers(1..=n))
+    }),
+    (
+        "done lines reopened beside open ones, some with no claim",
+        |n| {
+            let open = |i| format!("A{} id:k\n", claim(i, 7));
+            let shut =
+                |i| format!("x 2026-09-28 A{} id:k\n", claim(2 * i + 1, 5));
+            let refs = numbers(1..=n).replace(',', ",done:");
+            reopened(n, open, shut, &format!("done:{refs}"))
+        },
+    ),
+    ("lines archived beside the copies of their words", |n| {
+        let text = |tag: &str| -> String {
+            let line = |i| format!("x 2026-09-28 A{i} id:k{tag}\n");
+            (1..=n).map(line).collect()
+        };
+        let dir = folder(text(""), Some(&text(" t:1")));
+        counted(|| {
+            archive_named(&dir.env(), &target(&numbers(1..=n)))
+                .expect("archive");
+        })
     }),
     ("a chain deleted and undone", chain_undone),
     ("tasks sharing two ids deleted", |n| {
