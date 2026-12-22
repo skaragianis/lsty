@@ -130,7 +130,7 @@ where
         let started = tx.check_claims(env)?;
         // Ids first: a clash is told as one, not as a dep that names it.
         tx.check_ids()?;
-        tx.check_stamps()?;
+        tx.check_stamps(&env.actor)?;
         // A task that waits for itself is told as a loop, not as blocked.
         if rules == Rules::Apply {
             tx.check_cycles(env)?;
