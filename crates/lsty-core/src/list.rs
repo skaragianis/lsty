@@ -24,7 +24,9 @@ pub(crate) use cycle::{Links, Loops, Walk};
 #[cfg(test)]
 pub(crate) use ids::LOOKED;
 pub use ids::finds_among;
-pub(crate) use ids::{ambiguous, expect_arg, no_task, twin_error, twin_of};
+pub(crate) use ids::{
+    ambiguous, expect_arg, no_task, seen_text, twin_error, twin_of,
+};
 pub use load::load;
 pub(crate) use snapshot::TaskSet;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};

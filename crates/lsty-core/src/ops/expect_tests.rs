@@ -5,7 +5,8 @@ use super::{
     test_util::{folder, parts},
 };
 use crate::{
-    errs::{Code, Field, Source, squash_bytes},
+    errs::{Code, Field, Nr, Source, squash_bytes},
+    list::{expect_arg, seen_text},
     todotxt::Priority,
 };
 
@@ -45,6 +46,8 @@ const HOLDS: &[Row] = &[
     ("CLIENT", false, 1, false),
     ("invoice", false, 1, false),
     ("id:k3f9", false, 2, true),
+    ("", false, 1, false),
+    ("   ", false, 1, false),
     ("docs", false, 3, true),
 ];
 
@@ -168,12 +171,49 @@ fn an_id_reference_takes_no_guard() {
     assert_eq!(line.expect(), Some(&Expect::new("Add", true)));
 }
 
+/// Lines whose text a command line cannot carry as it is, or has none.
+const PRINTED: &[&[u8]] = &[
+    b"id:k",
+    b"+proj id:k",
+    b"due:2026-10-01 id:k",
+    b"caf\xe9 A id:k",
+    b"Call \x1b[31mred\x1b[0m now id:k",
+    b"a\0b id:k",
+    b"say 'so' id:k",
+    b"a\tb id:k",
+    "a\u{2028}b id:k".as_bytes(),
+];
+
 #[test]
-fn a_guard_holds_on_text_that_is_not_utf8() {
+fn the_guard_printed_for_a_task_holds_on_it() {
+    for raw in PRINTED {
+        let file = [*raw, b"\nB\n"].concat();
+        let dir = folder(&file, None);
+        let snap = dir.env().load().unwrap();
+        let task = snap.at(Source::Todo, Nr::new(1).unwrap()).unwrap();
+        let arg = expect_arg(&snap, task);
+        assert!(!arg.chars().any(char::is_control), "{arg:?}");
+        let quoted = arg.strip_prefix("--expect '").unwrap();
+        let printed = quoted.strip_suffix('\'').unwrap().replace("'\\''", "'");
+        // What an agent and a person read back, the true bytes of the
+        // text, and a fragment: the line as a person saw it, and its bytes.
+        let guards = [
+            (printed.clone().into_bytes(), true),
+            (printed.into_bytes(), false),
+            (snap.line(task).text(), true),
+            (seen_text(raw), false),
+            (raw.to_vec(), false),
+        ];
+        for (guard, exact) in guards {
+            let dir = folder(&file, None);
+            let mut line = Target::todo(1);
+            line.set_expect(guard.clone(), exact);
+            let got = pri(&dir.env(), &[set_a(line)]);
+            assert!(got.is_ok(), "{guard:?} {exact} on {raw:?}");
+        }
+    }
+    // A refusal keeps the true bytes.
     let dir = folder(b"caf\xe9 A\nB\n", None);
-    let mut line = Target::todo(1);
-    line.set_expect(&b"caf\xe9 A"[..], true);
-    assert!(pri(&dir.env(), &[set_a(line)]).is_ok());
     let mut stale = Target::todo(2);
     stale.set_expect(&b"caf\xe9 A"[..], true);
     let err = pri(&dir.env(), &[set_a(stale)]).unwrap_err();

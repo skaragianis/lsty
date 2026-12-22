@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::{
     build::{Parts, build, same_head},
     file::File,
-    line::{Eol, Kind, Line, Priority, Stamp, starts_key},
+    line::{Eol, Kind, Line, Priority, Stamp, is_stamp, starts_key},
     name::trim_name,
     share,
     tokens::{Builder, Token, Tokens},
@@ -140,8 +140,11 @@ pub(crate) fn exact(parts: &Parts<'_>) -> Option<Vec<u8>> {
 /// stamps without the creation date in front of it.
 pub(crate) fn needs_date(open: &Parts<'_>) -> bool {
     let text = open.description;
-    cut_date(text).is_some()
-        || (open.priority.is_none() && Head::of(text).desc_start > 0)
+    let end = text.iter().position(|b| *b == b' ');
+    let word = end.and_then(|end| text.get(..end));
+    word.is_some_and(|w| {
+        is_date(w) || (open.priority.is_none() && is_stamp(w))
+    })
 }
 
 /// The stamps a typed text starts with, in the grammar of a line's head,

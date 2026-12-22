@@ -2,16 +2,17 @@
 //! remove the blank lines of the todo file.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
 use super::{
-    env::Env, refs::Target, result::Outcome, run::run, staged::LineRef, tx::Tx,
+    env::Env, moves::FEW, refs::Target, result::Outcome, run::run,
+    staged::LineRef, tx::Tx,
 };
 use crate::{
     errs::{Clause, Count, Fixed, Result, Source, Tasks, lossy},
-    list::{State, TaskId},
+    list::{State, Task, TaskId},
     todotxt::Line,
 };
 
@@ -134,6 +135,7 @@ impl Tx {
         &mut self,
         named: Option<&HashSet<TaskId>>,
     ) -> Result<Moved> {
+        let mut known = HashMap::new();
         let (mut done, mut left): (Vec<_>, Vec<_>) = self
             .snap
             .in_source(Source::Todo)
@@ -141,7 +143,9 @@ impl Tx {
             .filter(|task| task.state() == State::Done)
             .filter(|task| named.is_none_or(|n| n.contains(&task.task_id())))
             .map(|task| (task.task_id(), self.snap.line(task).shared()))
-            .partition(|&(id, _)| self.moves_with_twins(id, named));
+            .partition(|&(id, _)| {
+                self.moves_with_twins(id, named, &mut known)
+            });
         // Named twins and nothing else: the move is refused, not passed over.
         if named.is_some() && done.is_empty() {
             done = std::mem::take(&mut left);
@@ -164,21 +168,28 @@ impl Tx {
     }
 
     /// Whether every line of the todo file with the id of `id` is done, and
-    /// among `named` when it names any.
+    /// among `named` when it names any. Past the first few, the lines of one
+    /// id are looked at once: `known` holds the answer, by the first of
+    /// those.
     fn moves_with_twins(
         &self,
         id: TaskId,
         named: Option<&HashSet<TaskId>>,
+        known: &mut HashMap<TaskId, bool>,
     ) -> bool {
         let Some(key) = self.id_text(id) else {
             return true;
         };
+        let moves = |task: &Task| {
+            task.state() == State::Done
+                && named.is_none_or(|n| n.contains(&task.task_id()))
+        };
         let twins = self.snap.tasks_with_id(&key);
-        twins
-            .filter(|task| task.source() == Source::Todo)
-            .all(|task| {
-                task.state() == State::Done
-                    && named.is_none_or(|n| n.contains(&task.task_id()))
+        let mut twins = twins.take_while(|t| t.source() == Source::Todo);
+        twins.by_ref().take(FEW).all(moves)
+            && twins.next().is_none_or(|next| {
+                let all = || moves(next) && twins.all(moves);
+                *known.entry(next.task_id()).or_insert_with(all)
             })
     }
 
