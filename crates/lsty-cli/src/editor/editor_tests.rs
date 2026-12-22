@@ -104,7 +104,7 @@ const CHANGES: [(&str, &str, Change); 24] = [
         (
             "Call id:ab\u{2028}cd\n",
             "Phone id:ab\u{2028}cd\n",
-            "1 Phone id:ab\u{2028}cd\n",
+            "1 Phone id:ab\u{fffd}cd\n",
         ),
     ),
     (
@@ -113,7 +113,7 @@ const CHANGES: [(&str, &str, Change); 24] = [
         (
             "Call me\u{2028}id:abcd\n",
             "Phone me\u{2028}id:abcd\n",
-            "1 Phone me\u{2028}id:abcd\n",
+            "1 Phone me\u{fffd}id:abcd\n",
         ),
     ),
     (
@@ -145,7 +145,7 @@ const CHANGES: [(&str, &str, Change); 24] = [
         (
             "Call x\u{2029}\n",
             "Phone x\u{2029}\n",
-            "1 Phone x\u{2029}\n",
+            "1 Phone x\u{fffd}\n",
         ),
     ),
     (

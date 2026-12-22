@@ -80,11 +80,10 @@ impl Expect {
     /// of the text. Both are compared as seen (`seen_text`). A guard with
     /// nothing to see is exact: it is for a task with no text.
     pub(crate) fn new(text: impl Into<Vec<u8>>, exact: bool) -> Self {
-        let text = text.into();
-        // `seen_text` draws each character and drops only white space.
-        let blank = |t: &str| t.trim().is_empty();
-        let exact = exact || str::from_utf8(&text).is_ok_and(blank);
-        Self { text, exact }
+        Self {
+            text: text.into(),
+            exact,
+        }
     }
 
     fn holds(&self, snap: &Snapshot, task: &Task) -> bool {
@@ -100,7 +99,7 @@ impl Expect {
         }
         let want = seen_text(&self.text);
         let text = seen_text(&line.text());
-        if self.exact {
+        if self.exact || want.is_empty() {
             return text == want;
         }
         contains(&seen_text(line.raw()), &want, <[u8]>::eq)

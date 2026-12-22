@@ -428,7 +428,7 @@ const ARCHIVE_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on 2",
-            "use lsty id 1 --expect 'B c d' to give one a new id",
+            "use lsty id 1 --expect 'B\u{fffd}c d' to give one a new id",
         )),
         ..BASE
     },
