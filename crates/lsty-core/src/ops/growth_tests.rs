@@ -986,6 +986,13 @@ fn the_passes_over_a_file_are_counted_row_by_row() {
         archive_named(env, &target("1"))
     });
     assert_eq!(twin, (false, 42), "archive a twin");
+    // the twin of an id that only one line holds is not looked for
+    let dir = ten("W dep:u\nU id:u\n");
+    let looked = counted(|| {
+        del(&dir.env(), &target("3,4,5"), ClaimOpts::default()).expect("del");
+    })
+    .looked;
+    assert_eq!(looked, 36, "del of three beside a link");
     let del = scans("", |env| del(env, &target("3"), ClaimOpts::default()));
     assert_eq!(del, (true, 64), "del");
 }

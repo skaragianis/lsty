@@ -181,11 +181,6 @@ impl Snapshot {
             .is_some_and(|w| w.held[source.pick(0, 1)] > 0)
     }
 
-    /// Whether an id is on several lines.
-    pub(crate) fn has_twins(&self) -> bool {
-        !self.warned.is_empty()
-    }
-
     /// The warnings about the ids that `tasks` carry, in warning order.
     pub fn warnings_for<'a>(
         &self,

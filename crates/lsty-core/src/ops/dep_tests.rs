@@ -1171,16 +1171,16 @@ const DEL_ROWS: &[Case] = &[
         steps: &[step(Call::Del("1", PLAIN), ok(""))],
     },
     Case {
-        name: "del cascades, keeping a tab, and a retry by id finds nothing",
-        todo: "A id:a\nB dep:a\tb\nC dep:a dep:x\n(A)\tdep:a W\n",
+        name: "del cascades, keeping white space, and a retry by id finds nothing",
+        todo: "A id:a\nB dep:a\tb\nC dep:a dep:x\n(A)\tdep:a W\n\u{3000} dep:a\n",
         done: None,
         steps: &[
             step(
                 Call::Del("1", PLAIN),
                 said_beside(
-                    &[2, 3, 4],
-                    "\nB\tb\nC dep:x\n(A)\tW\n",
-                    &["1 deleted; unblocked 2, 3, 4"],
+                    &[2, 3, 4, 5],
+                    "\nB\tb\nC dep:x\n(A)\tW\n\u{3000}\n",
+                    &["1 deleted; unblocked 2, 3, 4, 5"],
                 ),
             ),
             step(Call::Del("id:a", PLAIN), refused(Code::NoTask)),

@@ -439,7 +439,7 @@ impl<'a> Plan<'a> {
                 continue;
             };
             let text = share(&change.before);
-            let row = file.push_row(Row::added(text, Path::Rule, None));
+            let row = file.push_row(Row::added(text, Path::Action, None));
             if !self.from.is_empty() {
                 self.give_origin(file, change, row);
             }
@@ -460,8 +460,8 @@ impl<'a> Plan<'a> {
     }
 
     /// Makes `row`, which `change` put back, the task a move made of its
-    /// line, when one did: so a line put back as it was read is no write
-    /// that leaves a loop.
+    /// line, when one did: so the id and each `dep:` it was read with are
+    /// not new.
     #[cold]
     #[inline(never)]
     fn give_origin(&self, file: &mut StagedFile, change: &Change, row: usize) {

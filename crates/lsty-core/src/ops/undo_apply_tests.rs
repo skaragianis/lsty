@@ -158,7 +158,7 @@ type Redone = (
 /// An undo that would bring a loop back is refused and names it by the lines
 /// as they stand; a move undone or redone keeps its task, so a loop it
 /// carries refuses it only when the task would come back open.
-const REDONE: [Redone; 12] = [
+const REDONE: [Redone; 14] = [
     ("A\nB\n", None, pri_b, "A\n(A) B\n", "", ["", ""]),
     (
         "A id:a\nB id:b started:2026-09-29T0800Z owner:agent1\n",
@@ -242,6 +242,24 @@ const REDONE: [Redone; 12] = [
         "G\nC id:c dep:w\nB id:b dep:w\nA id:a dep:w\n",
         "W id:w dep:a dep:b dep:c\n",
         ["", "done:3 → 2 → done:3 is"],
+    ),
+    // R named its id in the done file too, before the twin beside it
+    (
+        "x 2026-09-01 R id:p dep:q\nQ id:q dep:p\nx 2026-09-01 T id:p\n",
+        None,
+        |env| archive(env).expect("archive"),
+        "Q id:q dep:p\n",
+        "",
+        ["", ""],
+    ),
+    // moving a task on a loop writes nothing of it
+    (
+        "A id:a dep:b\nB id:b dep:a\nC\n",
+        None,
+        |env| down(env, &target("1"), 1).expect("down"),
+        "B id:b dep:a\nA id:a dep:b\nC\n",
+        "",
+        ["", ""],
     ),
     // the undo brings the blocker back; the redo takes it away again
     (
@@ -517,7 +535,7 @@ type Outside = (
 
 const DONE_BD: &str = "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\n";
 
-fn outside_writes() -> [Outside; 12] {
+fn outside_writes() -> [Outside; 13] {
     let ab = "A id:a dep:b\nB id:b\n";
     let twins =
         "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\nx 2026-09-01 E id:x\n";
@@ -565,6 +583,14 @@ fn outside_writes() -> [Outside; 12] {
             "1",
             ["\nB dep:k\n", done_k],
             Some("k is now on done:3"),
+        ),
+        // E's link put back, on a loop another writer closed since
+        (
+            del,
+            "A id:a\nE id:e dep:a dep:f\nF id:f\n",
+            "1",
+            ["\nE id:e dep:f\nF id:f dep:e\n", ""],
+            None,
         ),
         // C's link put back, whatever holds the id now
         (id_c, "C dep:c\n", "1", ["C id:c\n", ""], None),
