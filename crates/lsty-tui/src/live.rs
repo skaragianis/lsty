@@ -377,7 +377,7 @@ impl Model {
         if let Some(w) = wrote {
             self.stick(&moves.remap, w.touched);
         }
-        self.drop_unnamed(wrote.is_some());
+        self.rebuild_panels();
         // An open field aims at its place. That is in the coordinates of
         // the reading before a write, which is right because the line the
         // write adds takes that index.
@@ -385,7 +385,6 @@ impl Model {
         let old_rows = std::mem::take(&mut self.rows);
         self.rebuild_rows();
         self.refresh_popup(&moves);
-        self.rebuild_panels();
         let aim = spot.or_else(|| {
             if moves.outside() {
                 return self.followed(&old_rows, self.cursor, &moves);

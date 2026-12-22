@@ -24,7 +24,7 @@ use crate::{
     layout::Size,
     model::Model,
     msg::{Gesture, Mouse, Msg},
-    sidebar::{CONTEXTS, panel_heights},
+    sidebar::panel_heights,
     test_util::{
         click, cursor_text, deps, expiry, keys, plain, press, reload, screen,
         started, todo_of, workdir, workdir_model,
@@ -949,19 +949,112 @@ fn a_name_with_no_use_left_leaves_its_panel() {
     }
 }
 
-// Another program rewriting the file. The gone name leaves the filter
-// text, and the rest of the text stays in the order it was typed.
+/// Another program takes the last task of a name out: the todo file before
+/// and after it, the done file after it, the filter text, the project and
+/// context rows then and how many tasks are listed.
+type Taken = (
+    [&'static str; 3],
+    &'static str,
+    [&'static [&'static str]; 2],
+    usize,
+);
+
+const TAKEN: [Taken; 8] = [
+    // `@solo`, which the text does not name, leaves.
+    (
+        ["A +solo @solo\nB +a +c @b\n", "B +a +c @b\n", ""],
+        "+c @b -is:later +a|+solo",
+        [&["&+a 1/1", "=+c 1/1", "|+solo 0/0"], &["=@b 1/1"]],
+        1,
+    ),
+    // The done file still counts, and does not list what is not named.
+    (
+        ["A @bug\nB @w\n", "B @w\n", "x A @bug @old\n"],
+        "@bug",
+        [&[], &["=@bug 0/1", "@w 1/1"]],
+        0,
+    ),
+    (
+        ["A @bug\nB @w\n", "B @w\n", ""],
+        "-@bug",
+        [&[], &["-@bug 0/0", "@w 1/1"]],
+        1,
+    ),
+    (
+        ["A @bug\nB @w\n", "B @w\n", ""],
+        "@bug|@w",
+        [&[], &["=@bug 0/0", "|@w 1/1"]],
+        1,
+    ),
+    (
+        ["A +a|b\nB\n", "B\n", ""],
+        "+\"a|b\"",
+        [&["=+a|b 0/0"], &[]],
+        0,
+    ),
+    // The level above is listed with it, unmarked.
+    (
+        ["A +w.acme\nB\n", "B\n", "x A +w.acme\nx C +w\n"],
+        "+w.acme",
+        [&["▾+w 0/2", "= .acme 0/1"], &[]],
+        0,
+    ),
+    // A term of two kinds marks no panel, so it lists no name.
+    (
+        ["A @bug\nB +w\n", "B +w\n", ""],
+        "@bug|+w",
+        [&["+w 1/1"], &[]],
+        1,
+    ),
+    // An entry of the Filters panel
+    (["A +x\nB\n", "B\n", ""], "is:doing", [&[], &[]], 0),
+];
+
+/// Another program writes both files.
+fn rewrite(m: &mut Model, dir: &TempDir, todo: &str, done: &str) {
+    for (name, text) in [("todo.txt", todo), ("done.txt", done)] {
+        fs::write(dir.path().join(name), text)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    reload(m);
+}
+
+// A name the filter text holds stays in it and in its panel, marked, when
+// its last task goes, comes back in place, and leaves only with the text;
+// entered when no task has it, it is listed the same. A search still open
+// marks nothing.
 #[test]
-fn a_rewrite_that_drops_the_last_use_drops_the_name() {
-    let (dir, mut m) =
-        model(plain(), (130, 30), "A +solo @solo\nB +a +c @b\n");
-    keys(&mut m, "/+c @b due:today +a|+solo<CR>");
-    fs::write(dir.path().join("todo.txt"), "B +a +c @b\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    reload(&mut m);
-    assert_eq!(shown(&m, 0), ["&+a 1/1", "=+c 1/1"]);
-    assert_eq!(shown(&m, 1), ["=@b 1/1"]);
-    assert_eq!(m.search.text(), "+c @b due:today +a");
+fn a_rewrite_that_takes_the_last_use_leaves_the_filter_text_alone() {
+    for ([before, after, done], typed, want, rows) in TAKEN {
+        let (dir, mut m) = model(plain(), (130, 30), before);
+        let panels = |m: &Model| [0, 1, 2].map(|p| shown(m, p));
+        let listed = panels(&m);
+        rewrite(&mut m, &dir, after, done);
+        let gone = panels(&m);
+        rewrite(&mut m, &dir, before, "");
+        keys(&mut m, &format!("/{typed}"));
+        rewrite(&mut m, &dir, after, done);
+        assert_eq!(panels(&m), gone, "{typed}: still typing");
+        rewrite(&mut m, &dir, before, "");
+        keys(&mut m, "<CR>");
+        let marked = (panels(&m), m.rows.len());
+        for _ in 0..2 {
+            rewrite(&mut m, &dir, after, done);
+            assert_eq!([shown(&m, 0), shown(&m, 1)], want, "{typed}");
+            assert_eq!((m.rows.len(), m.search.text()), (rows, typed));
+            rewrite(&mut m, &dir, before, "");
+            assert_eq!((panels(&m), m.rows.len()), marked, "{typed}: back");
+        }
+        keys(&mut m, "<Esc>");
+        assert_eq!(panels(&m), listed, "{typed}: back, then taken out");
+        keys(&mut m, &format!("/{typed}<CR>"));
+        rewrite(&mut m, &dir, after, done);
+        keys(&mut m, "<Esc>");
+        let out = (panels(&m), m.search.text());
+        assert_eq!(out, (gone, ""), "{typed}: gone, then taken out");
+        keys(&mut m, &format!("/{typed}<CR>"));
+        assert_eq!([shown(&m, 0), shown(&m, 1)], want, "{typed}: entered");
+    }
 }
 
 /// Clicks the show switch whose row of the screen holds `word`.
@@ -977,40 +1070,68 @@ fn click_switch(m: &mut Model, word: &str) {
 }
 
 /// A key that took the name off its last task, then the sticky row going
-/// by what `then` does.
-fn edited_name_goes(then: fn(&mut Model, &Path)) {
-    let (dir, mut m) = model(plain(), (130, 30), "A @bug\nB\n");
+/// by what `then` does: the entry stays until `x` steps it out.
+fn edited_name_stays(then: fn(&mut Model, &Path)) {
+    let (dir, mut m) = model(plain(), (130, 30), "A @bug\nB @z\n");
     keys(&mut m, "<C-w>4x<C-w>1A<C-w><CR>");
     assert!(!m.sticky.is_empty());
-    assert_eq!(m.panels[CONTEXTS].active.len(), 1);
+    assert_eq!(shown(&m, 1), ["=@bug 0/0", "@z 1/1"]);
     then(&mut m, dir.path());
-    assert_eq!(m.panels[CONTEXTS].active.len(), 0);
-    assert_eq!(shown(&m, 1), Vec::<String>::new());
-    assert_eq!(m.rows.len(), 2);
+    assert_eq!(shown(&m, 1), ["=@bug 0/0", "@z 1/1"]);
+    assert_eq!(m.rows.len(), 0);
+    keys(&mut m, "<C-w>4x");
+    assert_eq!(shown(&m, 1), ["-@bug 0/0", "@z 1/1"]);
+    keys(&mut m, "x");
+    assert_eq!(shown(&m, 1), ["@z 1/1"]);
+    keys(&mut m, "x");
+    assert_eq!(shown(&m, 1), ["=@z 1/1"], "the cursor is on its neighbour");
 }
 
-// A chosen name goes, with its filter, when no task has it any more: at
-// once when the key left no sticky row, else when its rows go.
-#[test]
-fn a_chosen_name_goes_when_no_task_has_it() {
+/// The person's own `key` takes the last task of a chosen name out, then
+/// `<C-r>` does, after `u`: `stuck` rows are held until the next key.
+fn own_key_keeps_the_name(key: &str, count: &str, stuck: usize) {
     let todo = "A +solo\nB keep +x\nC +x\n";
-    let (_dir, mut m) = model(plain(), (130, 30), todo);
-    keys(&mut m, "<C-w>3x<C-w>1dd");
-    assert_eq!(shown(&m, 0), ["+x 2/2"]);
-    assert_eq!(m.panels[0].active.len(), 0);
-    assert_eq!(m.rows.len(), 2);
-    // The next key; an outside change, which does not wait for the sticky
-    // rows; a click on a switch, which owes a refilter, then the timer or
-    // a key that lists the rows again.
+    let config = Config {
+        auto_archive: true,
+        ..plain()
+    };
+    let (_dir, mut m) = model(config, (130, 30), todo);
+    let solo = |count: &str| [format!("=+solo {count}"), "+x 2/2".into()];
+    keys(&mut m, "<C-w>3x<C-w>1");
+    for press in [key, "<C-r>"] {
+        keys(&mut m, press);
+        assert_eq!(shown(&m, 0), solo(count), "{key}, {press}");
+        assert_eq!(m.rows.len(), stuck, "{key}, {press}");
+        keys(&mut m, "j");
+        assert_eq!(shown(&m, 0), solo(count), "{key}, {press}, j");
+        assert_eq!(m.rows.len(), 0, "{key}, {press}, j");
+        keys(&mut m, "u");
+        assert_eq!(shown(&m, 0), solo("1/1"), "{key}, {press}, u");
+        assert_eq!(m.rows.len(), 1, "{key}, {press}, u");
+    }
+}
+
+// A chosen name stays, with its filter, when the person's own key leaves
+// it no task: at once when the key left no sticky row, else when its rows
+// go.
+#[test]
+fn a_chosen_name_stays_when_no_task_has_it() {
+    own_key_keeps_the_name("dd", "0/0", 0);
+    own_key_keeps_the_name("x", "0/1", 1);
+    own_key_keeps_the_name("gT+solo<CR>", "0/0", 1);
+    // The next key, alone or after an outside change; a click on a switch,
+    // which owes a refilter, then the timer or a key that lists the rows
+    // again.
     for then in [
         (|m, _| {
-            keys(m, "<Esc>");
+            keys(m, "j");
         }) as fn(&mut Model, &Path),
         |m, dir| {
-            fs::write(dir.join("todo.txt"), "A\nC\n")
+            fs::write(dir.join("todo.txt"), "A\nC @z\n")
                 .unwrap_or_else(|e| panic!("{e}"));
             reload(m);
-            assert!(m.sticky.is_empty(), "the view shows the task now");
+            assert_eq!(held(m), 1, "the row is held until the next key");
+            keys(m, "j");
         },
         |m, _| {
             click_switch(m, "Later");
@@ -1021,7 +1142,7 @@ fn a_chosen_name_goes_when_no_task_has_it() {
             keys(m, "s");
         },
     ] {
-        edited_name_goes(then);
+        edited_name_stays(then);
     }
 }
 

@@ -34,9 +34,9 @@ fn count(open: usize, total: usize) -> Count {
 }
 
 fn of(snap: &Snapshot, kind: Kind, name: &str) -> Option<Count> {
-    snap.rolled_counts(kind, |_| true)
+    snap.rolled_counts(kind, |_| true, &[])
         .get(name.as_bytes())
-        .copied()
+        .map(|n| n.count)
 }
 
 fn fixture() -> Snapshot {
@@ -44,9 +44,11 @@ fn fixture() -> Snapshot {
 }
 
 fn names(snap: &Snapshot, kind: Kind) -> BTreeMap<String, Count> {
-    snap.rolled_counts(kind, |_| true)
+    snap.rolled_counts(kind, |_| true, &[])
         .into_iter()
-        .map(|(name, c)| (String::from_utf8_lossy(&name).into_owned(), c))
+        .map(|(name, n)| {
+            (String::from_utf8_lossy(&name).into_owned(), n.count)
+        })
         .collect()
 }
 
@@ -83,10 +85,8 @@ fn rolled_counts_keep_the_exact_case() {
 }
 
 #[test]
-fn a_name_only_in_the_done_file_is_not_listed() {
+fn a_name_only_in_the_done_file_is_listed_when_it_is_kept() {
     let snap = fixture();
-    assert_eq!(of(&snap, Kind::Project, "gone"), None);
-    assert_eq!(of(&snap, Kind::Context, "gone"), None);
     for (kind, name, total) in [
         (Kind::Project, "gone", 1),
         (Kind::Context, "gone", 2),
@@ -94,9 +94,15 @@ fn a_name_only_in_the_done_file_is_not_listed() {
         (Kind::Context, "go", 0),
         (Kind::Project, "nowhere", 0),
     ] {
-        let done = snap.done_count(kind, name.as_bytes());
-        assert_eq!(done, count(0, total), "{name}");
+        assert_eq!(of(&snap, kind, name), None, "{name}");
+        let alone = snap.done_count(kind, name.as_bytes());
+        assert_eq!(alone.count, count(0, total), "{name}");
+        let mut kept = snap.rolled_counts(kind, |_| true, &[name.as_bytes()]);
+        assert_eq!(kept.remove(name.as_bytes()), Some(alone), "{name}");
+        assert_eq!(kept, snap.rolled_counts(kind, |_| true, &[]), "{name}");
     }
+    let of_work = |kept| snap.rolled_counts(Kind::Project, |_| true, kept);
+    assert_eq!(of_work(&[b"work"]), of_work(&[]), "it is listed anyway");
 }
 
 #[test]
@@ -140,15 +146,14 @@ fn a_task_under_two_levels_counts_once_in_the_parent() {
     let snap = snapshot(&["Twice +work +work +work/q3"], &[]);
     assert_eq!(of(&snap, Kind::Project, "work"), Some(count(1, 1)));
     // A task that is not shown is not open, and is still in the total.
-    let counts = snap.rolled_counts(Kind::Project, |_| false);
-    assert_eq!(counts[b"work".as_slice()], count(0, 1));
+    let counts = snap.rolled_counts(Kind::Project, |_| false, &[]);
+    assert_eq!(counts[b"work".as_slice()].count, count(0, 1));
 }
 
 #[test]
 fn a_parent_nobody_carries_is_listed_with_its_subtree() {
     let snap = snapshot(&["One +a.b.c"], &[]);
-    let counts = snap.rolled_counts(Kind::Project, |_| true);
-    let names: Vec<_> = counts.keys().map(Vec::as_slice).collect();
-    assert_eq!(names, [b"a".as_slice(), b"a.b", b"a.b.c"]);
-    assert!(counts.values().all(|c| *c == count(1, 1)));
+    let one = count(1, 1);
+    let want = map([("a", one), ("a.b", one), ("a.b.c", one)]);
+    assert_eq!(names(&snap, Kind::Project), want);
 }

@@ -103,27 +103,6 @@ fn edit_in_text(
     filter.splice(&positions, connective::terms(kind, &active))
 }
 
-/// `filter` without the names `stale` of `kind`, each taken out of the
-/// term that holds it, in place: a term left with no name goes, and
-/// every other term stays where it was typed.
-pub(crate) fn drop_in_place(
-    mut filter: Filter,
-    kind: Kind,
-    stale: &[Vec<u8>],
-) -> Filter {
-    for i in (0..filter.terms().len()).rev() {
-        let (_, mut names) = connective::written(&filter.terms()[i..=i], kind);
-        let held = names.len();
-        for name in stale {
-            connective::drop_name(&mut names, name);
-        }
-        if names.len() < held {
-            filter = filter.splice(&[i], connective::terms(kind, &names));
-        }
-    }
-    filter
-}
-
 /// Where `entry`'s own terms stand in `filter`, each matched once, in
 /// the order `entry` writes them, when every one of them does: compared
 /// as parsed terms, never as written text, so a phrase or a tab in a
@@ -341,13 +320,13 @@ impl Model {
     /// The projects or contexts of `kind` that the filter text holds
     /// now.
     pub(crate) fn derived_active(&self, kind: Kind) -> Vec<Term> {
-        connective::written(self.effective_filter().terms(), kind).1
+        connective::written(self.search.terms(), kind).1
     }
 
     /// The name of the Filters entry the filter text holds now, when one
     /// is.
     pub(crate) fn derived_filter_entry(&self) -> Option<&[u8]> {
-        active_entry(self.effective_filter(), &self.catalog)
+        active_entry(&self.search, &self.catalog)
             .map(|(e, _)| e.name.as_bytes())
     }
 }

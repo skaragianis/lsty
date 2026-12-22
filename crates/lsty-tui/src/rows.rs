@@ -219,7 +219,13 @@ pub(crate) fn build(
     sort: SortField,
     sticky: &Sticky,
 ) -> Vec<Row> {
-    let mut tasks: Vec<&Task> = snap.tasks().iter().collect();
+    // The done file is not walked while none of its tasks can be listed.
+    let from = if scope.lists_archived() || !sticky.is_empty() {
+        snap.tasks()
+    } else {
+        snap.in_source(Source::Todo)
+    };
+    let mut tasks: Vec<&Task> = from.iter().collect();
     if sort == SortField::File {
         tasks = sticky.placed(tasks);
     } else {
