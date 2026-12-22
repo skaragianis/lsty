@@ -28,11 +28,14 @@ use crate::{
     rows::Row,
     track::{Moves, Place, Went, Wrote},
     visual::Selected,
-    watch::{Notice, Sink, Watch, Watcher},
+    watch::{Notice, Watcher},
 };
 
 /// How long after the first event the reload runs.
 pub(crate) const DEBOUNCE: Duration = Duration::from_millis(50);
+
+/// The watch on the files, or why it could not start.
+pub(crate) type Watching = Result<Box<dyn Watcher>, Fail>;
 
 /// Where a reload is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -206,15 +209,13 @@ impl Model {
         clock_in(&self.deps.now, &self.deps.zone)
     }
 
-    /// Starts the watch on the files. When it cannot start the list is
+    /// Keeps the watch on the files. When it could not start the list is
     /// reloaded every minute instead.
-    pub(crate) fn start_watch(&mut self, watch: Option<Watch>, sink: Sink) {
-        let Some(start) = watch else {
-            return;
-        };
-        match start(self.snap.found(), sink) {
-            Ok(watcher) => self.live.watcher = Some(watcher),
-            Err(why) => self.unwatched_because(why),
+    pub(crate) fn keep_watch(&mut self, watch: Option<Watching>) {
+        match watch {
+            Some(Ok(watcher)) => self.live.watcher = Some(watcher),
+            Some(Err(why)) => self.unwatched_because(why),
+            None => {}
         }
     }
 

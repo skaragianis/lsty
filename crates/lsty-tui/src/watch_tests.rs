@@ -18,7 +18,8 @@ use notify::{
 };
 
 use crate::{
-    test_util::{found_at, start, workdir},
+    model::Model,
+    test_util::{alone, deps, found_at, start, workdir},
     watch::{
         FolderWatcher, Notice, Sink, Targets, Watcher, forward, reason,
         watch_folders,
@@ -94,9 +95,21 @@ fn an_atomic_write_of_the_todo_file_is_an_event_each_time() {
 #[test]
 fn a_file_with_another_name_is_no_event() {
     let dir = workdir("A\n");
-    let found = start(dir.path()).found;
-    let (_w, rx) = watch(&found);
-    settle(&rx);
+    // The watch as a launch starts it, before the files are read.
+    let mut launch = start(dir.path());
+    launch.watch = Some(Box::new(|found: &Found, sink| {
+        Ok(watch_folders(found, sink).unwrap_or_else(|e| panic!("{e}")))
+    }));
+    let found = launch.found.clone();
+    let (sink, rx) = sink();
+    let _model = Model::with_sink(launch, deps(dir.path(), alone()), sink)
+        .unwrap_or_else(|e| panic!("{}", e.message()));
+    // FSEvents can tell of the write made just before the watch.
+    if cfg!(target_os = "linux") {
+        assert!(!event_within(&rx, QUIET), "the launch's own reading");
+    } else {
+        settle(&rx);
+    }
     write_atomically(&found.todo.with_file_name("notes.txt"), "x\n");
     assert!(!event_within(&rx, QUIET));
 }
