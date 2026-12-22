@@ -137,7 +137,7 @@ impl Pressed<'_> {
     fn on_a_copy(&self, cmd: Command) -> (Ran, [Vec<u8>; 2]) {
         let (dir, twin, count) = begin(self.way, self.kinds);
         let tasks = twin.tasks_of(count);
-        (named(&twin, cmd, &twin.chosen(&tasks)), files(dir.path()))
+        (named(&twin, cmd, &tasks), files(dir.path()))
     }
 
     fn refused(&self) {
@@ -1134,7 +1134,7 @@ fn what_the_commands_do() {
     ];
     for (kind, command, code, says) in rows {
         let (_dir, model) = list(&[kind]);
-        let tasks = model.chosen(&model.tasks_of(1));
+        let tasks = model.tasks_of(1);
         match named(&model, command, &tasks) {
             Ok((outcome, _)) => {
                 assert_eq!(code, None, "{kind} {command:?}");
@@ -1152,7 +1152,7 @@ fn what_the_commands_do() {
 fn a_command_refused_on_one_task_writes_none() {
     let (dir, model) = list(&[1, 2]);
     let before = files(dir.path());
-    let tasks = model.chosen(&model.tasks_of(2));
+    let tasks = model.tasks_of(2);
     assert!(named(&model, Command::Do, &tasks).is_err());
     assert_eq!(files(dir.path()), before);
 }

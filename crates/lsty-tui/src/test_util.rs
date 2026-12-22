@@ -17,7 +17,7 @@ use lsty_core::{
     discover::{self, FileState, Found, FoundBy, Input},
     errs::{self, Code, Lsty, Nr, Source},
     keys::{self, Action, Keymap, Stroke, parse_keys},
-    list::{Params, Snapshot},
+    list::{Params, Snapshot, TaskId},
     lock,
     ops::{self, IdSource, Outcome},
     theme::{self, Profile, Theme},
@@ -32,7 +32,6 @@ use tempfile::TempDir;
 
 use crate::{
     Deps, Start,
-    actions::Chosen,
     hint::Hint,
     hints::dim,
     live::Load,
@@ -521,7 +520,7 @@ pub(crate) fn settled(model: &mut Model, notation: &str) {
 pub(crate) type Ran = errs::Result<(Outcome, Clock)>;
 
 /// Runs `command` over `tasks` of `model`, as a press does.
-pub(crate) fn named(model: &Model, command: Command, tasks: &[Chosen]) -> Ran {
+pub(crate) fn named(model: &Model, command: Command, tasks: &[TaskId]) -> Ran {
     model.attempt(|env| model.perform(env, command, tasks))
 }
 
