@@ -3,10 +3,13 @@
 
 use std::borrow::Cow;
 
-use lsty_core::{theme::Slot, visible::visible};
-use ratatui::buffer::Buffer;
+use lsty_core::{
+    theme::Slot,
+    visible::{is_raw, visible},
+};
+use ratatui::buffer::{Buffer, CellWidth as _};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use crate::{sizes::Sizes, styles::Styles};
 
@@ -209,19 +212,57 @@ pub(crate) fn put(
 /// whole-string width less).
 pub(crate) fn width_of(text: &str) -> usize {
     if text.is_ascii() {
-        return text.len();
+        text.len()
+    } else {
+        cells_of_clusters(text)
     }
+}
+
+/// Out of line, so that the callers hold only the check above.
+#[inline(never)]
+fn cells_of_clusters(text: &str) -> usize {
     text.graphemes(true).map(cells_of).sum()
 }
 
-/// The cells a grapheme cluster takes as drawn: each control character is
-/// drawn as a one-cell picture, so a CR LF takes two.
-fn cells_of(g: &str) -> usize {
-    if g.chars().any(char::is_control) {
-        g.chars().count()
+/// The cells the grapheme cluster `g` takes as drawn. A cluster of one
+/// character is measured by that character, which costs less than text.
+pub(crate) fn cells_of(g: &str) -> usize {
+    let mut rest = g.chars();
+    match (rest.next(), rest.as_str()) {
+        (None, _) => 0,
+        (Some(c), "") => cells_of_char(c),
+        // CR LF, two pictures, or a sound mark in a cell of its own
+        (Some(c), "\n" | "\u{ff9e}" | "\u{ff9f}") => cells_of_char(c) + 1,
+        (Some(c), rest) => cells_of_several(g, c, rest),
+    }
+}
+
+/// [`cells_of`] for the cluster `g` of `first` and `rest`. `cell_width`
+/// walks the characters again to count the sound marks, so only a cluster
+/// that has one pays for it. Out of line, so that the callers hold only the
+/// cheap cases.
+#[inline(never)]
+fn cells_of_several(g: &str, first: char, rest: &str) -> usize {
+    if is_sound_mark(first) || rest.contains(is_sound_mark) {
+        usize::from(g.cell_width())
     } else {
         g.width()
     }
+}
+
+/// The cells `c` takes as drawn: one for the picture of a raw character
+/// and for a half-width sound mark, which `width` leaves out.
+fn cells_of_char(c: char) -> usize {
+    if is_raw(c) || is_sound_mark(c) {
+        1
+    } else {
+        c.width().unwrap_or(0)
+    }
+}
+
+/// Whether `c` is a half-width sound mark.
+fn is_sound_mark(c: char) -> bool {
+    matches!(c, '\u{ff9e}' | '\u{ff9f}')
 }
 
 /// `left`, `title` cut to what fits, dashes up to `w` cells, `right`: the
