@@ -91,7 +91,9 @@ fn named<'s>(
 
 /// A fact as an indented line made of `parts`.
 fn fact(parts: &[&[u8]]) -> Vec<u8> {
-    let mut line = b"  ".to_vec();
+    let len: usize = parts.iter().map(|part| part.len()).sum();
+    let mut line = Vec::with_capacity(2 + len);
+    line.extend_from_slice(b"  ");
     for part in parts {
         line.extend_from_slice(part);
     }
@@ -244,8 +246,8 @@ fn tag_facts(snap: &Snapshot, task: &Task) -> Vec<Vec<u8>> {
     let done = task.state() == State::Done;
     let repeats = line.repeats();
     let mut facts: Vec<Vec<u8>> = line
-        .tokens()
-        .filter(|t| t.kind == Kind::Tag && !is_structural(t.key, done))
+        .of_kind(Kind::Tag)
+        .filter(|t| !is_structural(t.key, done))
         .filter(|t| !t.ignored(&repeats))
         .map(|t| fact(&[b"tag: ", t.text]))
         .collect();

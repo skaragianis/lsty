@@ -36,12 +36,13 @@ pub(crate) fn spawn(env: &Env<'_>, line: &Line) -> Line {
         ..Parts::default()
     };
     let anchor = line.parts().created.unwrap_or(today);
-    let wontdo = line.has_wontdo();
+    let wontdo = done && line.has_wontdo();
     anchored(&parts, anchor, |l| {
         l.cut(|t| {
             t.is_tag(b"id")
                 || is_claim_tag(t)
-                || (done && (t.is_tag(b"pri") || (wontdo && is_wontdo(t))))
+                || (done && t.is_tag(b"pri"))
+                || (wontdo && is_wontdo(t))
         })
     })
 }

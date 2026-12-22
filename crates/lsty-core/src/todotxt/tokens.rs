@@ -73,39 +73,15 @@ enum Shared {
 
 impl Shared {
     /// The `len` tokens from `first` on.
-    fn iter(&self, first: usize, len: usize) -> Iter<'_> {
+    fn range(&self, first: usize, len: usize) -> &[Narrow] {
         let range = first..first + len;
-        Iter(
-            match self {
-                Self::Line(all) => all.get(range),
-                Self::File(all) => all.get(range),
-            }
-            .unwrap_or_default()
-            .iter(),
-        )
+        match self {
+            Self::Line(all) => all.get(range),
+            Self::File(all) => all.get(range),
+        }
+        .unwrap_or_default()
     }
 }
-
-/// The tokens of a line, in order.
-pub(super) struct Iter<'a>(std::slice::Iter<'a, Narrow>);
-
-impl Iterator for Iter<'_> {
-    type Item = Token;
-
-    fn next(&mut self) -> Option<Token> {
-        self.nth(0)
-    }
-
-    fn nth(&mut self, n: usize) -> Option<Token> {
-        self.0.nth(n).copied().map(Narrow::widen)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
-    }
-}
-
-impl ExactSizeIterator for Iter<'_> {}
 
 /// Collects the tokens of lines as they are parsed.
 #[derive(Default)]
@@ -188,12 +164,19 @@ impl Tokens {
     }
 
     pub(super) fn get(&self, i: usize) -> Option<Token> {
-        self.iter().nth(i)
+        self.range().get(i).copied().map(Narrow::widen)
     }
 
     /// The tokens in order.
-    pub(super) fn iter(&self) -> Iter<'_> {
-        self.all.iter(self.first, self.len)
+    pub(super) fn iter(
+        &self,
+    ) -> impl ExactSizeIterator<Item = Token> + DoubleEndedIterator + Clone
+    {
+        self.range().iter().copied().map(Narrow::widen)
+    }
+
+    fn range(&self) -> &[Narrow] {
+        self.all.range(self.first, self.len)
     }
 }
 

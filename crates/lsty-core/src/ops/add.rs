@@ -395,7 +395,7 @@ fn announce(tx: &mut Tx, env: &Env<'_>, placed: &[Placed]) -> Result<()> {
         let said = message(one.how, &after, task, &name);
         tx.report(one.how != How::Found, said);
         if one.how == How::Added {
-            tx.say_repeats(&name, &Line::parse([]), after.line(task).raw());
+            tx.say_repeats(&name, &Line::parse([]), after.line(task));
         }
     }
     Ok(())

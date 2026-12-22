@@ -494,6 +494,11 @@ const REPEATS: &[Repeat] = &[
     ),
     ("a due:1 due:2", "a due:1 due:2", None),
     (
+        "a due:2 due:1",
+        "a due:1 due:2 due:1",
+        Some(" already has due:1; due:2 comes first and counts"),
+    ),
+    (
         "a due:1 due:2 due:3",
         "a due:1 due:2",
         Some(" already has due:1; the first one counts"),
@@ -552,7 +557,10 @@ const REPEATS: &[Repeat] = &[
 fn a_key_typed_twice_is_warned_about_once_for_the_first_value() {
     for &(typed, old, want) in REPEATS {
         let old = crate::todotxt::Line::parse(old);
-        let got = crate::ops::rules::repeated_keys(&old, typed.as_bytes());
+        let got = crate::ops::rules::repeated_keys(
+            &old,
+            &crate::todotxt::Line::parse(typed),
+        );
         let got = (!got.is_empty()).then(|| said(Of::FirstCounts(got)));
         assert_eq!(got.as_deref(), want, "{typed}");
     }

@@ -18,7 +18,9 @@ use crate::{
         Of, Piece, Ref, Refusal, Result, Token, Words, lossy,
     },
     list::{Snapshot, Task, TaskId},
-    todotxt::{Kind, Line, Rec, TokenView, anchored, trim},
+    todotxt::{
+        ByKey, Kind, Line, Rec, TokenView, anchored, is_single_valued, trim,
+    },
 };
 
 /// The keys `tag` sets in place.
@@ -136,42 +138,93 @@ pub(super) fn blocked_error(
 /// whose tag that counts it changes to another of its tags: the tag of
 /// each that counts, in the order of their first tags, with the one that
 /// counted in `old` when the write put another before it.
-pub(super) fn repeated_keys(old: &Line, new: &[u8]) -> Vec<First> {
-    let new = Line::parse(new);
-    let (before, now) = (old.repeats(), new.repeats());
-    let repeats = |extra: &[TokenView<'_>], key: &[u8]| {
-        extra.iter().filter(|t| t.key == key).count()
-    };
-    let first = |t: &TokenView<'_>| !t.ignored(&now);
-    let lost = |t: &TokenView<'_>| {
-        let had = old.tokens().find(|o| o.is_tag(t.key))?.text;
-        (had != t.text && now.iter().any(|e| e.text == had)).then_some(had)
-    };
-    let tags = new.tokens().filter(|t| t.kind == Kind::Tag && first(t));
-    tags.filter_map(|t| {
-        let was = lost(&t).map(<[u8]>::to_vec);
-        let more = repeats(&now, t.key) > repeats(&before, t.key);
+pub(super) fn repeated_keys(old: &Line, new: &Line) -> Vec<First> {
+    let (was, now) =
+        past_equal(old.of_kind(Kind::Tag), new.of_kind(Kind::Tag));
+    let (was, now) = past_equal(was.rev(), now.rev());
+    // A key none of whose tags changed is as it was.
+    let changed = was.chain(now).filter(|t| is_single_valued(t.key));
+    if changed.clone().next().is_none() || new.is_few_without_repeats() {
+        return Vec::new();
+    }
+    let mut keys: ByKey<'_, Seen<'_>> = ByKey::new(changed);
+    for tag in old.of_kind(Kind::Tag) {
+        if let Some(seen) = keys.get_mut(tag.key) {
+            seen.had.get_or_insert(tag.text);
+            seen.before += 1;
+        }
+    }
+    for tag in new.of_kind(Kind::Tag) {
+        let Some(seen) = keys.get_mut(tag.key) else {
+            continue;
+        };
+        if seen.first.is_some() {
+            seen.repeats += 1;
+            seen.kept |= seen.had == Some(tag.text);
+        } else {
+            seen.first = Some(tag);
+        }
+    }
+    let mut seen = keys.into_values();
+    seen.sort_unstable_by_key(|s| s.first.as_ref().map(|t| t.start));
+    seen.iter().filter_map(Seen::said).collect()
+}
+
+/// What [`repeated_keys`] sees of one key.
+#[derive(Default)]
+struct Seen<'a> {
+    /// The first tag of the key on the old line.
+    had: Option<&'a [u8]>,
+    /// How many the old line has.
+    before: usize,
+    /// The first on the new line.
+    first: Option<TokenView<'a>>,
+    /// How many the new line has after it.
+    repeats: usize,
+    /// Whether `had` is one of those.
+    kept: bool,
+}
+
+impl Seen<'_> {
+    /// The tag that counts, when the warning names the key.
+    fn said(&self) -> Option<First> {
+        let first = self.first.as_ref()?;
+        let was = self.had.filter(|&t| self.kept && t != first.text);
+        let more = self.repeats >= self.before.max(1);
         (was.is_some() || more).then(|| First {
             tag: Token {
-                key: t.key.to_vec(),
-                text: t.text.to_vec(),
+                key: first.key.to_vec(),
+                text: first.text.to_vec(),
             },
-            was,
+            was: was.map(<[u8]>::to_vec),
         })
-    })
-    .collect()
+    }
+}
+
+/// `was` and `now` from the first tag on that differs.
+fn past_equal<'a, I>(mut was: I, mut now: I) -> (I, I)
+where
+    I: Iterator<Item = TokenView<'a>> + Clone,
+{
+    loop {
+        let (mut old, mut new) = (was.clone(), now.clone());
+        match (old.next(), new.next()) {
+            (Some(a), Some(b)) if a.text == b.text => (was, now) = (old, new),
+            _ => return (was, now),
+        }
+    }
 }
 
 impl Tx {
     /// Says the warning of [`repeated_keys`] after `name`, if there is one.
-    pub(super) fn say_repeats(&mut self, name: &Name, old: &Line, new: &[u8]) {
+    pub(super) fn say_repeats(&mut self, name: &Name, old: &Line, new: &Line) {
         let firsts = repeated_keys(old, new);
         if !firsts.is_empty() {
             self.note(name.clone().of(Of::FirstCounts(firsts)));
         }
     }
 
-    /// Stages `raw` as the new text of a task on the text path. A human
+    /// Stages `edited` as the new text of a task on the text path. A human
     /// who ends the work also drops the owners; an edit that empties the
     /// task, or brings an agent's own id, is refused. Returns the line as
     /// staged.
@@ -179,9 +232,9 @@ impl Tx {
         &mut self,
         env: &Env<'_>,
         id: TaskId,
-        raw: Vec<u8>,
-    ) -> Result<Vec<u8>> {
-        self.set_edited_on(env, id, raw, Path::Text)
+        edited: &Line,
+    ) -> Result<Line> {
+        self.set_edited_on(env, id, edited, Path::Text)
     }
 
     /// [`Tx::set_edited`] on the given path. When the owner it drops gives
@@ -191,21 +244,20 @@ impl Tx {
         &mut self,
         env: &Env<'_>,
         id: TaskId,
-        raw: Vec<u8>,
+        edited: &Line,
         path: Path,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Line> {
         let old = self.line_of(id)?;
-        let edited = Line::parse(raw);
-        let new = without_claim(env, old, &edited);
+        let new = without_claim(env, old, edited);
         let path = if new.created() == edited.created() {
             path
         } else {
-            self.stamp_error((id, &env.actor), &edited, path)?;
+            self.stamp_error((id, &env.actor), edited, path)?;
             path.min(Path::Typed)
         };
         check_typed_ids(&env.actor, old, &new)?;
         self.set(id, new.raw(), path);
-        Ok(new.raw().to_vec())
+        Ok(new)
     }
 
     /// Checks the claim tokens of every edited line against the actor's

@@ -56,13 +56,21 @@ impl TaskJson<'_> {
     }
 
     fn write(&self, obj: &mut Obj<'_>, task: &Task) {
-        let tags = self.snap.line(task).tags();
-        self.identity(obj, task);
+        let line = self.snap.line(task);
+        // The repeats before the text grows, so that the table they are
+        // found with does not add to the peak.
+        let (tags, repeats) = (line.tags(), line.repeats());
+        self.identity(obj, task, repeats);
         self.dates_and_tags(obj, task, &tags);
         self.state(obj, task);
     }
 
-    fn identity(&self, obj: &mut Obj<'_>, task: &Task) {
+    fn identity(
+        &self,
+        obj: &mut Obj<'_>,
+        task: &Task,
+        repeats: Vec<TokenView<'_>>,
+    ) {
         let line = self.snap.line(task);
         let priority = line.effective_priority().map(|p| p.to_string());
         obj.int("nr", i64::from(task.nr().get()));
@@ -77,7 +85,7 @@ impl TaskJson<'_> {
         obj.bytes("text", &line.text());
         names(obj, "projects", line, Kind::Project);
         names(obj, "contexts", line, Kind::Context);
-        tag_pairs(obj, line);
+        tag_pairs(obj, line, repeats);
     }
 
     fn dates_and_tags(&self, obj: &mut Obj<'_>, task: &Task, tags: &Tags<'_>) {
@@ -150,18 +158,17 @@ pub(crate) fn rec_text<'a>(
 
 fn names(obj: &mut Obj<'_>, key: &str, line: &Line, kind: Kind) {
     obj.array(key, |arr| {
-        for token in line.tokens().filter(|t| t.kind == kind) {
+        for token in line.of_kind(kind) {
             arr.bytes(token.value);
         }
     });
 }
 
 /// Every tag of `line` as a key and value, under `tags`, and under
-/// `extra` the repeats of a key that do not count, the first one counting.
-fn tag_pairs(obj: &mut Obj<'_>, line: &Line) {
-    let tags = line.tokens().filter(|t| t.kind == Kind::Tag);
-    obj.array("tags", |arr| pairs(arr, tags));
-    obj.array("extra", |arr| pairs(arr, line.repeats()));
+/// `extra` its `repeats`, which do not count.
+fn tag_pairs(obj: &mut Obj<'_>, line: &Line, repeats: Vec<TokenView<'_>>) {
+    obj.array("tags", |arr| pairs(arr, line.of_kind(Kind::Tag)));
+    obj.array("extra", |arr| pairs(arr, repeats));
 }
 
 /// Each tag of `tags` as a key and value.

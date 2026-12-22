@@ -337,12 +337,22 @@ fn deps_and_id() {
 
 #[test]
 fn untyped_tags_stay_tokens() {
-    let line = Line::parse("Review color:red h:1 color:blue file:a file:b");
+    // `jfv` meets `color` where keys are looked up, and has an even hash.
+    let line = Line::parse("Review color:red jfv:1 color:blue file:a file:b");
     let got = line.tags();
     assert!(got.invalid.is_empty() && got.extra_ids.is_empty());
     let repeats: Vec<_> = line.repeats().iter().map(|t| t.text).collect();
     assert_eq!(repeats, [b"color:blue"]);
     assert_eq!(line.tokens().len(), 6);
+    // The same at any number of tags: each key once, then each again, and
+    // every key the start of the ones before it.
+    for n in [1, 16, 17, 70] {
+        let key = |i: usize| "k".repeat(n - i);
+        let tags = |v| (0..n).map(move |i| format!("{}:{v}", key(i)));
+        let raw = tags("a").chain(tags("b")).collect::<Vec<_>>().join(" ");
+        let got = texts(&Line::parse(raw).repeats());
+        assert!(got.into_iter().eq(tags("b")), "{n} keys");
+    }
 }
 
 #[test]
