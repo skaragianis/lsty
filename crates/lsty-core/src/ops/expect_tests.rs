@@ -5,9 +5,10 @@ use super::{
     test_util::{folder, parts},
 };
 use crate::{
-    errs::{Code, Field, Nr, Source, squash_bytes},
+    errs::{Code, Field, Nr, Source, lossy, squash_bytes},
     list::{expect_arg, seen_text},
     todotxt::Priority,
+    visible::visible_bytes,
 };
 
 const FILE: &str =
@@ -209,11 +210,15 @@ fn the_guard_printed_for_a_task_holds_on_it() {
         let quoted = arg.strip_prefix("--expect '").unwrap();
         let printed = quoted.strip_suffix('\'').unwrap().replace("'\\''", "'");
         // What an agent and a person read back, the true bytes of the
-        // text, and a fragment: the line as a person saw it, and its bytes.
+        // text, the text as the JSON and the list show it, and a fragment:
+        // the line as a person saw it, and its bytes.
+        let text = snap.line(task).text();
         let guards = [
+            (lossy(&text).into_bytes(), true),
+            (visible_bytes(&text).into_owned(), true),
             (printed.clone().into_bytes(), true),
             (printed.into_bytes(), false),
-            (snap.line(task).text(), true),
+            (text, true),
             (seen_text(raw), false),
             (raw.to_vec(), false),
         ];
