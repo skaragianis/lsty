@@ -14,7 +14,7 @@ use super::{
 use crate::{
     errs::{Code, Error, Field, Fixed, Invalid, Name, Of, Result},
     list::{State, TaskId},
-    todotxt::{Line, Priority},
+    todotxt::{Line, Parts, Priority, anchored},
 };
 
 /// A target and the priority to give it.
@@ -54,7 +54,9 @@ pub fn pri(env: &Env<'_>, pairs: &[PriPair]) -> Result<Outcome> {
 /// Removes the priority of each target.
 pub fn depri(env: &Env<'_>, targets: &[Target]) -> Result<Outcome> {
     run(env, "depri", false, |tx| {
-        tx.each_edit(targets, &env.actor, |tx, id| put_priority(tx, id, None))
+        tx.each_edit(targets, &env.actor, |tx, id| {
+            put_priority(tx, env, id, None)
+        })
     })
 }
 
@@ -66,7 +68,7 @@ fn edit_priority(
 ) -> Result<()> {
     tx.mark_primary(id)?;
     tx.guarded(Guard::edit(&env.actor), id, |tx| {
-        put_priority(tx, id, priority)
+        put_priority(tx, env, id, priority)
     })
 }
 
@@ -96,14 +98,17 @@ fn open_line(tx: &Tx, id: TaskId) -> Result<&Line> {
     tx.line_of(id)
 }
 
-/// Gives the open task the priority `want`, or none.
+/// Gives the open task the priority `want`, or none. A text that would
+/// read as a stamp without its priority gets today's creation date in
+/// front.
 fn put_priority(
     tx: &mut Tx,
+    env: &Env<'_>,
     id: TaskId,
     want: Option<Priority>,
 ) -> Result<()> {
     let line = open_line(tx, id)?;
-    let (cur, raw) = (line.priority(), line.shared());
+    let (cur, raw) = (line.priority(), line.raw());
     let name = tx.name(id);
     let (text, said) = match (cur, want) {
         (None, None) => (None, Of::Fixed(Fixed::NoPriority)),
@@ -111,7 +116,7 @@ fn put_priority(
             (None, Of::HasPriority(want))
         }
         (None, Some(want)) => (
-            Some([format!("({want}) ").as_bytes(), &raw].concat()),
+            Some([format!("({want}) ").as_bytes(), raw].concat()),
             Of::Prioritized(want),
         ),
         (Some(cur), Some(want)) => (
@@ -124,10 +129,27 @@ fn put_priority(
             ),
             Of::Reprioritized(cur, want),
         ),
-        (Some(_), None) => (
-            Some(raw.get(4..).unwrap_or_default().to_vec()),
-            Of::Fixed(Fixed::Deprioritized),
-        ),
+        (Some(_), None) => {
+            let cut = raw.get(4..).unwrap_or_default();
+            // Without its priority the line can read as a stamp only where
+            // the text is shaped like the done mark or a priority: a date
+            // there was read as the creation date with the priority on.
+            let shaped = matches!(
+                cut,
+                [b'x', b' ', ..] | [b'(', b'A'..=b'Z', b')', b' ', ..]
+            );
+            let bare = if shaped {
+                let parts = Parts {
+                    priority: None,
+                    ..line.parts()
+                };
+                let today = env.clock.today_stamp();
+                anchored(&parts, today, Line::clone).raw().to_vec()
+            } else {
+                cut.to_vec()
+            };
+            (Some(bare), Of::Fixed(Fixed::Deprioritized))
+        }
     };
     let changed = text.is_some();
     if let Some(text) = text {

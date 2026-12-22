@@ -132,6 +132,49 @@ const DEPRI: &[DepriRow] = &[
         false,
     ),
     ("none", "Buy\n", "Buy\n", "1 has no priority", true),
+    // text that would read as a stamp gets today in front and stays text
+    (
+        "x text",
+        "(A) x Fix\n",
+        "2026-09-29 x Fix\n",
+        "1 deprioritized",
+        false,
+    ),
+    (
+        "x and a tag only",
+        "(A) x +p\n",
+        "2026-09-29 x +p\n",
+        "1 deprioritized",
+        false,
+    ),
+    (
+        "second priority",
+        "(A) (A) Fix\n",
+        "2026-09-29 (A) Fix\n",
+        "1 deprioritized",
+        false,
+    ),
+    (
+        "second priority, the last letter",
+        "(A) (Z) Fix\n",
+        "2026-09-29 (Z) Fix\n",
+        "1 deprioritized",
+        false,
+    ),
+    (
+        "its own date stays the only one",
+        "(A) 2026-01-01 x Fix\n",
+        "2026-01-01 x Fix\n",
+        "1 deprioritized",
+        false,
+    ),
+    (
+        "spaces keep their bytes",
+        "(A)  Fix  two \n",
+        " Fix  two \n",
+        "1 deprioritized",
+        false,
+    ),
 ];
 
 #[test]
