@@ -122,8 +122,8 @@ fn tag_task(
         let said = name.clone().of(said);
         tx.report(changed, said);
     }
-    let raw = tx.set_edited(env, id, line.raw().to_vec())?;
-    tx.say_repeats(&name, &old, &raw);
+    let new = tx.set_edited(env, id, &line)?;
+    tx.say_repeats(&name, &old, &new);
     Ok(())
 }
 
@@ -234,6 +234,6 @@ fn untag_task(
         }
         tx.did(name.clone().of(Of::Untagged(removal.given.clone().into())));
     }
-    tx.set_edited(env, id, line.raw().to_vec())?;
+    tx.set_edited(env, id, &line)?;
     Ok(())
 }

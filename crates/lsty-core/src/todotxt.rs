@@ -12,6 +12,7 @@ mod file;
 mod filelink;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
+mod keys;
 mod line;
 mod name;
 mod parse;
@@ -24,6 +25,7 @@ pub(crate) use build::{Parts, anchored, build};
 pub use file::File;
 pub use filelink::FileLink;
 pub(crate) use filelink::clean;
+pub(crate) use keys::ByKey;
 pub(crate) use line::{Eol, Stamp, is_wontdo};
 pub use line::{Kind, Line, Priority, TokenView, starts_key};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};

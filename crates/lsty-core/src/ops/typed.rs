@@ -72,18 +72,18 @@ fn stage_typed(
     }
     let typed = trim_end(draft);
     let (text, warning) = soft_tags(typed, &old, env.clock.today());
-    let text = without_claim(env, &old, &Line::parse(&text)).raw().to_vec();
-    if !Line::parse(&text).has_text() {
+    let new = without_claim(env, &old, &Line::parse(&text));
+    if !new.has_text() {
         return Err(empty_task(tx.snapshot(), task));
     }
-    if text == old.raw() {
+    if new.raw() == old.raw() {
         tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
-    tx.set(id, &text, Path::Typed);
-    tx.say(name.clone().of(Of::Line(text.clone())));
+    tx.set(id, new.raw(), Path::Typed);
+    tx.say(name.clone().of(Of::Line(new.raw().to_vec())));
     tx.say_not_valid(&name, warning);
-    tx.say_repeats(&name, &old, &text);
+    tx.say_repeats(&name, &old, &new);
     Ok(())
 }
 

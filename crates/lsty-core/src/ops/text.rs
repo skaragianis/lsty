@@ -83,9 +83,14 @@ fn type_into(
 ) -> Result<()> {
     let old = tx.line_of(id)?.clone();
     let name = tx.name(id);
-    let raw = tx.set_edited_on(env, id, build(&old, typed), Path::Typed)?;
-    tx.did(name.clone().of(Of::Line(raw.clone())));
-    tx.say_repeats(&name, &old, &raw);
+    let new = tx.set_edited_on(
+        env,
+        id,
+        &Line::parse(build(&old, typed)),
+        Path::Typed,
+    )?;
+    tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
+    tx.say_repeats(&name, &old, &new);
     Ok(())
 }
 
@@ -143,9 +148,9 @@ fn replace_task(
         tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
-    let raw = tx.set_edited_on(env, id, raw, Path::Typed)?;
-    tx.did(name.clone().of(Of::Line(raw.clone())));
-    tx.say_repeats(&name, &old, &raw);
+    let new = tx.set_edited_on(env, id, &Line::parse(raw), Path::Typed)?;
+    tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
+    tx.say_repeats(&name, &old, &new);
     Ok(())
 }
 
@@ -246,11 +251,12 @@ fn delete_term(
         return Ok(());
     };
     let raw = [line.head(), lead, &kept].concat();
-    if !line.same_stamps(&Line::parse(&raw)) {
+    let edited = Line::parse(raw);
+    if !line.same_stamps(&edited) {
         return Err(tx.stamp_word_refusal(id));
     }
-    let raw = tx.set_edited(env, id, raw)?;
-    tx.did(name.of(Of::Line(raw)));
+    let new = tx.set_edited(env, id, &edited)?;
+    tx.did(name.of(Of::Line(new.raw().to_vec())));
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 use jiff::{Timestamp, civil::DateTime, tz::Offset};
 
 use super::{
+    keys,
     line::{Kind, Line, Priority, TokenView},
     parse::is_date,
 };
@@ -161,6 +162,10 @@ pub(crate) fn is_single_valued(key: &[u8]) -> bool {
     !LIST_KEYS.contains(&key)
 }
 
+/// As many tags as most lines have at most; [`Line::repeats`] looks at so
+/// few without an allocation.
+const FEW: usize = 32;
+
 /// The keys every tag of which on a line counts. Of any other key the
 /// first counts.
 pub(crate) const LIST_KEYS: [&[u8]; 2] = [b"dep", b"file"];
@@ -303,20 +308,29 @@ impl Line {
     }
 
     /// The tags that do not count: every tag of a key of which only the
-    /// first counts, after the first. For the few lines shown or warned
-    /// about.
+    /// first counts, after the first.
     pub fn repeats(&self) -> Vec<TokenView<'_>> {
-        let tags: Vec<_> =
-            self.tokens().filter(|t| t.kind == Kind::Tag).collect();
-        let again = |(i, t): &(usize, &TokenView<'_>)| {
-            is_single_valued(t.key)
-                && tags.iter().take(*i).any(|e| e.key == t.key)
+        let tags = || self.of_kind(Kind::Tag);
+        let room = keys::room(tags().count());
+        let (mut few, mut many) = ([keys::FREE; keys::room(FEW)], Vec::new());
+        let slots = if room > few.len() {
+            many.resize(room, keys::FREE);
+            many.as_mut_slice()
+        } else {
+            few.as_mut_slice()
         };
-        tags.iter()
-            .enumerate()
-            .filter(again)
-            .map(|(_, t)| *t)
+        tags()
+            .filter(|tag| {
+                !keys::is_new(&self.raw, slots, tag)
+                    && is_single_valued(tag.key)
+            })
             .collect()
+    }
+
+    /// Whether the line has few tags and [`Line::repeats`] none, which this
+    /// tells without an allocation.
+    pub(crate) fn is_few_without_repeats(&self) -> bool {
+        self.of_kind(Kind::Tag).nth(FEW).is_none() && self.repeats().is_empty()
     }
 
     /// The priority of the task whatever its state: the `(A)` field, or

@@ -2,7 +2,6 @@
 
 use std::{
     borrow::Borrow,
-    fmt::Write as _,
     io::{self, Write},
 };
 
@@ -216,6 +215,9 @@ impl Output {
 /// Writes `bytes` to `out` as a JSON string, one U+FFFD for each invalid
 /// byte.
 pub(crate) fn push_json_bytes(out: &mut String, bytes: &[u8]) {
+    if let Ok(text) = str::from_utf8(bytes) {
+        return push_json_string(out, text);
+    }
     out.push('"');
     for chunk in bytes.utf8_chunks() {
         push_escaped(out, chunk.valid());
@@ -227,23 +229,41 @@ pub(crate) fn push_json_bytes(out: &mut String, bytes: &[u8]) {
 /// Writes `text` to `out` as a JSON string.
 pub(crate) fn push_json_string(out: &mut String, text: &str) {
     out.push('"');
-    push_escaped(out, text);
+    // No early end, for the reason `may_escape` has no jumps.
+    if text.bytes().fold(false, |any, b| any | may_escape(b)) {
+        push_escaped(out, text);
+    } else {
+        out.push_str(text);
+    }
     out.push('"');
+}
+
+/// Whether `b` can start an escape: a control, a quote, a backslash, DEL,
+/// or the lead of U+0080..U+00BF or U+2000..U+2FFF.
+#[expect(
+    clippy::needless_bitwise_bool,
+    reason = "with no jumps the compiler tests many bytes at once"
+)]
+const fn may_escape(b: u8) -> bool {
+    (b < 0x20)
+        | (b == b'"')
+        | (b == b'\\')
+        | (b == 0x7f)
+        | (b == 0xc2)
+        | (b == 0xe2)
 }
 
 fn push_escaped(out: &mut String, text: &str) {
     let mut rest = text;
-    loop {
-        // A byte that can start an escape: a control, a quote, a
-        // backslash, DEL, or the lead of U+0080..U+00BF or U+2000..U+2FFF.
-        let at = rest.bytes().position(|b| {
-            matches!(b, 0..=0x1f | b'"' | b'\\' | 0x7f | 0xc2 | 0xe2)
-        });
-        let (clean, tail) = rest.split_at(at.unwrap_or(rest.len()));
+    while let Some(at) = rest.bytes().enumerate().position(|(at, b)| {
+        // Of the characters that start with 0xc2 or 0xe2, those escaped.
+        let real = |c| c <= '\u{9f}' || matches!(c, '\u{2028}' | '\u{2029}');
+        may_escape(b) && (b < 0x80 || rest[at..].starts_with(real))
+    }) {
+        let (clean, tail) = rest.split_at(at);
         out.push_str(clean);
         let mut chars = tail.chars();
-        let Some(c) = chars.next() else { break };
-        match c {
+        match chars.next().unwrap_or_default() {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
@@ -251,16 +271,17 @@ fn push_escaped(out: &mut String, text: &str) {
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            '\u{2028}'
-            | '\u{2029}'
-            | '\0'..='\u{1f}'
-            | '\u{7f}'..='\u{9f}' => {
-                write!(out, "\\u{:04x}", u32::from(c)).ok();
+            c => {
+                out.push_str("\\u");
+                for shift in [12, 8, 4, 0] {
+                    let digit = u32::from(c) >> shift & 0xf;
+                    out.extend(char::from_digit(digit, 16));
+                }
             }
-            c => out.push(c),
         }
         rest = chars.as_str();
     }
+    out.push_str(rest);
 }
 
 /// The fields written as one JSON object.

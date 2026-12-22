@@ -459,7 +459,7 @@ fn tag_fields<'a>(task: &Task, line: &'a Line) -> Vec<Field<'a>> {
         out.push(Field::new(key, plain(value)));
     }
     for tok in &repeats {
-        let text = format!("{} (ignored)", lossy(tok.text));
+        let text = [&*lossy(tok.text), " (ignored)"].concat();
         out.push(Field::new("extra", Span::new(text, Some(Slot::Warning))));
     }
     out

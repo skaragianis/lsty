@@ -85,7 +85,9 @@ impl<'a> TokenView<'a> {
     /// Whether the tag is one of the `repeats` of its line, which do not
     /// count and which `show` and the detail panel list apart.
     pub fn ignored(&self, repeats: &[Self]) -> bool {
-        repeats.iter().any(|e| e.start == self.start)
+        repeats
+            .binary_search_by_key(&self.start, |e| e.start)
+            .is_ok()
     }
 
     /// Whether the word is a tag with `key`.
@@ -244,7 +246,7 @@ impl Line {
         self.tokens.iter().map(|t| self.view(t))
     }
 
-    fn view(&self, t: Token) -> TokenView<'_> {
+    pub(super) fn view(&self, t: Token) -> TokenView<'_> {
         let slice = |from: usize, to: usize| -> &[u8] {
             self.raw.get(from..to).unwrap_or_default()
         };
@@ -265,11 +267,22 @@ impl Line {
         }
     }
 
+    /// The tokens of `kind`, in order; no other is looked at past its kind.
+    pub fn of_kind(
+        &self,
+        kind: Kind,
+    ) -> impl DoubleEndedIterator<Item = TokenView<'_>> + Clone {
+        let tokens = self.tokens.iter().filter(move |t| t.kind == kind);
+        tokens.map(|t| self.view(t))
+    }
+
     /// The description's plain words, without projects, contexts or tags,
     /// joined by single spaces.
     pub fn text(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        for tok in self.tokens().filter(|t| t.kind == Kind::Word) {
+        // Exactly as long as it gets: a list of blockers keeps the texts.
+        let len = self.of_kind(Kind::Word).map(|t| t.text.len() + 1).sum();
+        let mut out = Vec::with_capacity(usize::saturating_sub(len, 1));
+        for tok in self.of_kind(Kind::Word) {
             if !out.is_empty() {
                 out.push(b' ');
             }
