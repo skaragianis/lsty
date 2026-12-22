@@ -6,7 +6,7 @@ use super::{
     lifecycle::{emptied, hollowed},
     pri::parse_letter,
     staged::{Path, Row},
-    tx::{Tx, gone, stamped, wrong_state},
+    tx::{Tx, gone, run_hint, stamped, wrong_state},
 };
 use crate::{
     errs::{Code, Error, Field, Msg, Result, Source, lossy},
@@ -144,11 +144,10 @@ impl Tx {
         let Some(task) = self.snap.task(id) else {
             return gone();
         };
-        let hint = self.call_hint(
-            ("pri", &|_| true),
-            (id, self.typed(id)),
-            &format!(" {priority}"),
-        );
+        // `pri` gives one priority to each task named: the refused one, or
+        // under a selection every task of it
+        let name = self.typed(id).called();
+        let hint = run_hint("pri", [name], &format!(" {priority}"));
         let said = (": a priority isn't set by tag", hint);
         self.refused(task, self.handle(id), said)
     }
