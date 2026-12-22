@@ -1123,7 +1123,7 @@ const CLAIM_ROWS: &[Case] = &[
     },
     Case {
         name: "a replace that gives a blocked task a new claim is refused, \
-               one that keeps it is written",
+               one that keeps it or ends it is written",
         todo: "A id:a\nB dep:a started:2026-09-29T0800Z owner:agent2\n",
         done: None,
         steps: &[
@@ -1142,6 +1142,14 @@ const CLAIM_ROWS: &[Case] = &[
                 ),
                 BLOCKED_2,
             ),
+            // and its stamp.
+            step(
+                Call::Replace(
+                    "2",
+                    "B dep:a started:2026-09-29T0900Z owner:agent2",
+                ),
+                BLOCKED_2,
+            ),
             // The claim it keeps stays, as the line held it.
             step(
                 Call::Replace(
@@ -1153,6 +1161,23 @@ const CLAIM_ROWS: &[Case] = &[
                      started:2026-09-29T0800Z\n",
                     &[
                         "2 B more owner:agent2 dep:a started:2026-09-29T0800Z",
+                        "2 is claimed by agent2",
+                    ],
+                ),
+            ),
+            // An end starts nothing.
+            step(
+                Call::Replace(
+                    "2",
+                    "B more owner:agent2 dep:a started:2026-09-29T0800Z \
+                     ended:2026-09-29T0900Z",
+                ),
+                said_ok(
+                    "A id:a\nB more owner:agent2 dep:a \
+                     started:2026-09-29T0800Z ended:2026-09-29T0900Z\n",
+                    &[
+                        "2 B more owner:agent2 dep:a \
+                         started:2026-09-29T0800Z ended:2026-09-29T0900Z",
                         "2 is claimed by agent2",
                     ],
                 ),
