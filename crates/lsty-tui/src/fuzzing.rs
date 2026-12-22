@@ -711,7 +711,7 @@ impl Side {
                     waits_on(press, now, (t, n, l));
                 }
                 (Some(t), Kind::Blocked(by)) => blocked(press, now, t, by),
-                (_, Kind::Cycle(path)) => cycle_in(press, now, path),
+                (n, Kind::Cycle(p)) => cycle_in(press, now, (n.as_ref(), p)),
                 (_, Kind::Loop(path)) => {
                     paths.push(loop_in(press, now, path));
                 }

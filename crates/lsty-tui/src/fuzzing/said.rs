@@ -835,7 +835,8 @@ impl Kind {
             Self::Echo(Echo::Tag {
                 tag: Tagged::Taken(_),
                 ..
-            }) => Said::Kept,
+            })
+            | Self::Cycle(_) => Said::Kept,
             Self::Told
             | Self::Unwritten(_)
             | Self::Over(_)
@@ -851,7 +852,6 @@ impl Kind {
             | Self::Unselectable(_)
             | Self::Emptied
             | Self::Twins(_)
-            | Self::Cycle(_)
             | Self::Blocked(_)
             | Self::Echo(
                 Echo::Passed { .. }
