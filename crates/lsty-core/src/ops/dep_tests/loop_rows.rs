@@ -27,6 +27,15 @@ pub(super) const ROWS: &[Case] = &[
             step(Call::Run(|e| due(e, &parse_refs("1")?, "2026-10-01")), HELD),
             step(Call::Tag("1", "+p"), HELD),
             step(Call::Append("1", "more"), HELD),
+            as_agent(
+                "agent1",
+                Call::Append("1", "more"),
+                cut(
+                    "id:a → id:b → id:a is a dependency cycle",
+                    &[1, 2, 1],
+                    "use lsty undep id:a on id:b first",
+                ),
+            ),
             step(Call::Prepend("1", "more"), HELD),
             step(Call::Replace("1", "A more id:a dep:b"), HELD),
             step(
@@ -67,18 +76,37 @@ pub(super) const ROWS: &[Case] = &[
     // the list shows no cycle where a done task is on it
     Case {
         name: "a write to a task on a loop through a done one is written",
-        todo: "A id:a dep:b\nx 2026-09-28 B id:b dep:a\n",
+        todo: "A id:a dep:b\nx 2026-09-28 B id:b dep:a\nC id:c\n",
         done: None,
         steps: &[
             step(
                 Call::Append("1", "more"),
-                ok("A id:a dep:b more\nx 2026-09-28 B id:b dep:a\n"),
+                ok("A id:a dep:b more\nx 2026-09-28 B id:b dep:a\nC id:c\n"),
             ),
             step(
                 Call::Append("1", "dep:b"),
-                ok("A id:a dep:b more dep:b\nx 2026-09-28 B id:b dep:a\n"),
+                ok("A id:a dep:b more dep:b\nx 2026-09-28 B id:b dep:a\n\
+                    C id:c\n"),
+            ),
+            step(
+                Call::Append("1", "dep:c"),
+                ok("A id:a dep:b more dep:b dep:c\n\
+                    x 2026-09-28 B id:b dep:a\nC id:c\n"),
             ),
         ],
+    },
+    Case {
+        name: "an id that closes a loop through a done task is refused",
+        todo: "A id:a dep:b\nx 2026-09-28 B dep:a\n",
+        done: None,
+        steps: &[step(
+            Call::Append("2", "id:b"),
+            cut(
+                "2 → 1 → 2 would be a dependency cycle",
+                &[2, 1, 2],
+                "use lsty undep 2 on 1 first",
+            ),
+        )],
     },
     Case {
         name: "undep of one of two cycles is refused, its hint takes both apart",

@@ -53,8 +53,7 @@ pub enum PasteLine {
 /// A usage error when there are no lines, `invalid_value` for a copy
 /// that cannot be made or a foreign text with no description, `cycle` for
 /// a task it would leave on a loop, and `no_task` or `wrong_state` for the
-/// anchor of `place`. Nothing is
-/// written then.
+/// anchor of `place`. Nothing is written then.
 pub fn paste(
     env: &Env<'_>,
     lines: &[PasteLine],

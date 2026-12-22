@@ -281,7 +281,7 @@ pub(super) fn put_id(
         }
         NewId::Drawn(id) => with_drawn_id(&line, id, env.clock.today_stamp()),
     };
-    tx.set_line_filed(task, line, Path::Rule);
+    tx.set_line_filed(task, line, Path::Action);
     tx.say(tx.name(task).of(Of::IsId(id.id().to_string(), false)));
     Ok(())
 }

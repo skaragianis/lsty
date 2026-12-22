@@ -164,9 +164,9 @@ fn links_back(files: &Files, at: Spot) -> Vec<Spot> {
 /// redo, it closes no loop: no path of `dep:`s, through open or done tasks,
 /// leads from that line back: an undo or a redo reads it on files another
 /// writer may have put on a loop since, and [`no_loop_closed`] holds
-/// that it closes none. An undo says the key's clause again: of its lines after it
-/// and before it the other way round; its `now`, as a redo's, names the
-/// task the `dep:` finds in the files it wrote.
+/// that it closes none. An undo says the key's clause again: of its lines
+/// after it and before it the other way round; its `now`, as a redo's,
+/// names the task the `dep:` finds in the files it wrote.
 pub(super) fn waits_on(
     press: &Press<'_>,
     now: &Rows,

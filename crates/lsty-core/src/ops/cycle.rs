@@ -1,7 +1,7 @@
 //! The loop check of the rule layer: a write that would leave a task it
 //! wrote on a loop, or name one on a loop by its id, is refused.
 
-use std::{cell::LazyCell, sync::Arc};
+use std::cell::LazyCell;
 
 use super::{
     env::Env,
@@ -52,16 +52,8 @@ impl Tx {
         };
         // the positions are filled once a row asks for one
         let task_at = LazyCell::new(|| self.task_after(after));
-        // a row taken out matters only for the twin its id names now
-        let twins = self.snap.has_twins();
-        let mut rows = self.rows_where(|row| touched(row, twins));
-        rows.find_map(|(at, row)| {
-            let gone = row.is_gone();
-            if gone && !twins {
-                return None;
-            }
-            look.row(row, if gone { None } else { task_at(at) })
-        })
+        let mut rows = self.rows_where(|row| row.moved || row.changed());
+        rows.find_map(|(at, row)| look.row(row, task_at(at)))
     }
 
     /// Whether `task`, as read, was on a loop, through tasks open or done.
@@ -244,16 +236,6 @@ fn among(mut ids: Vec<&[u8]>) -> impl Fn(&[u8]) -> bool + '_ {
     }
 }
 
-/// Whether the write touched `row`, which one taken out of a list without
-/// `twins` need not say. The order of the tests is measured.
-fn touched(row: &Row, twins: bool) -> bool {
-    let placed = row.moved || row.origin.is_some();
-    if Arc::ptr_eq(&row.raw, &row.orig) && !row.removed {
-        return placed;
-    }
-    (twins || !row.raw.is_empty()) && (placed || row.changed())
-}
-
 /// The loops of the list `after` a write leaves, asked about row by row.
 struct Look<'a> {
     tx: &'a Tx,
@@ -306,9 +288,7 @@ impl Look<'_> {
             return found.filter(|path| !was(path));
         }
         // a text put back as it was read is no write
-        if row.as_read()
-            || read.is_some_and(|t| *tx.snap.line(t).raw() == *row.raw)
-        {
+        if read.is_some_and(|t| *tx.snap.line(t).raw() == *row.raw) {
             return None;
         }
         if named || task.cycle() {
