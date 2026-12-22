@@ -9,7 +9,6 @@ use lsty_core::{
     keys::{Action, Mods, Named, Stroke},
     theme::Parts,
     todotxt::Line,
-    visible::visible,
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -18,6 +17,7 @@ use super::{Field, Piece, Stop, is_sep, layout::Layout};
 use crate::{
     cmdpool::filter_span,
     complete::Candidate,
+    exact,
     line::after_range,
     prompt::Completion,
     search::alternative,
@@ -27,9 +27,8 @@ use crate::{
 
 /// The characters typed, mostly the hard cases. A byte picks one by its
 /// remainder of the length, which the type fixes: the saved seeds depend
-/// on it, so an entry is never added or moved here. No CR: CR LF reaches
-/// no field (a task line holds no line break, a key drops a control
-/// character, a paste makes CR LF one space).
+/// on it, so an entry is never added or moved here. No CR: a key drops a
+/// control character and a paste makes CR LF one space.
 const CHARS: [char; 20] = [
     'a',
     'b',
@@ -185,8 +184,8 @@ pub fn field_property(data: &[u8]) {
 }
 
 /// The text a field starts with: the `parts`, what the first byte `setup`
-/// puts before and after them, and no line break in a task line (a step
-/// may still put one in).
+/// puts before and after them, and no line feed in a task line, which is
+/// one line (a step may still put one in).
 fn start_text(parts: &[String], setup: u8) -> String {
     let mut text = parts.concat();
     if setup & 1 != 0 {
@@ -552,7 +551,7 @@ impl Run {
             let kept: String = on.iter().map(|c| c.text).collect();
             assert_eq!(
                 shown,
-                visible(kept.into()),
+                exact::drawn(kept, None).text,
                 "rule 4 text {row} {trail:?}"
             );
         }
@@ -646,7 +645,8 @@ struct Cluster<'a> {
 
 /// The cells `text` is drawn in: each cluster of it as shown, one by one.
 fn drawn(text: &str) -> usize {
-    visible(text.into())
+    exact::drawn(text.to_owned(), None)
+        .text
         .graphemes(true)
         .map(UnicodeWidthStr::width)
         .sum()

@@ -45,7 +45,7 @@ pub(crate) use tags::{
     FEW, RecUnit, compared, first_of_each, is_single_valued, parse_stamp, scan,
 };
 pub use tags::{Rec, Tags, is_claim_key, is_structural};
-pub use trim::{BREAKS, one_line, trim, trim_range, unbroken};
+pub use trim::{BREAKS, one_line, trim, trim_range};
 pub(crate) use trim::{trim_gaps, trim_gaps_end};
 pub(crate) use url::url_in;
 

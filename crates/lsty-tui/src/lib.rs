@@ -29,6 +29,7 @@ mod deps;
 mod detail;
 mod draw;
 mod editview;
+mod exact;
 mod field;
 mod filter;
 mod filters;

@@ -17,12 +17,7 @@ pub const BREAKS: [char; 7] = [
 pub fn one_line(text: &str) -> (String, usize) {
     let text = text.replace("\r\n", "\n");
     let breaks = text.matches(BREAKS).count();
-    (unbroken(&text).replace('\t', " "), breaks)
-}
-
-/// `text` with every line break a space.
-pub fn unbroken(text: &str) -> String {
-    text.replace(BREAKS, " ")
+    (text.replace(BREAKS, " ").replace('\t', " "), breaks)
 }
 
 /// `bytes` without the spaces and tabs around its words. A carriage

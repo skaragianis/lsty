@@ -10,11 +10,11 @@ use std::ops::Range;
 
 use lsty_core::{
     keys::{Action, Fed, Key, Mods, Named, Outcome, Stroke},
-    todotxt::{BREAKS, Line, is_gap, one_line},
+    todotxt::{Line, is_gap, one_line},
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::text::width_of;
+use crate::{exact::typable, text::width_of};
 
 /// Feeds `fed` to the prompt of a filter while it is open: the typed text,
 /// then the action. `Execute` closes the prompt and makes its text the
@@ -158,12 +158,6 @@ fn cut(token: &str, free: &str) -> Vec<Range<usize>> {
 /// Whether `c` is there and is no separator.
 fn runs_on(c: Option<char>) -> bool {
     c.is_some_and(|c| !is_sep(c))
-}
-
-/// Whether a typed character goes in the field: not a control, not a line
-/// break.
-fn typable(c: char) -> bool {
-    !c.is_control() && !BREAKS.contains(&c)
 }
 
 impl Field {
@@ -542,9 +536,9 @@ impl Field {
     }
 
     /// Puts pasted text in, with every line break, Unicode's too, and tab
-    /// as a space.
+    /// as a space; what cannot be typed is left out.
     pub(crate) fn paste(&mut self, text: &str) {
-        let kept = one_line(text).0.replace(char::is_control, "");
+        let kept = one_line(text).0.replace(|c| !typable(c), "");
         self.splice(self.cursor..self.cursor, &kept);
     }
 

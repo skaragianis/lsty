@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Field, Stop};
 use crate::{
+    exact::drawn,
     text::{Span, width_of},
     wrap::{Cell, place},
 };
@@ -91,7 +92,7 @@ impl Field {
         let mut byte = 0;
         // A cluster is drawn whole, in the style of its first character.
         let units = self.units().into_iter().zip(&layout.at);
-        let drawn: Vec<(usize, Slot, &str)> = units
+        let clusters: Vec<(usize, Slot, &str)> = units
             .map(|(u, cell)| {
                 let k = runs.partition_point(|r| r.1 <= byte);
                 let run = runs.get(k).filter(|r| r.0 <= byte).map(|r| r.2);
@@ -103,10 +104,10 @@ impl Field {
             .collect();
         let span = |run: &[(usize, Slot, &str)]| {
             let text: String = run.iter().map(|d| d.2).collect();
-            Span::new(text, run.first().map(|d| d.1))
+            drawn(text, run.first().map(|d| d.1))
         };
         let mut rows: Vec<Vec<Span<'static>>> = vec![Vec::new(); layout.rows];
-        for on in drawn.chunk_by(|a, b| a.0 == b.0) {
+        for on in clusters.chunk_by(|a, b| a.0 == b.0) {
             if let Some(row) = on.first().and_then(|d| rows.get_mut(d.0)) {
                 *row = on.chunk_by(|a, b| a.1 == b.1).map(span).collect();
             }

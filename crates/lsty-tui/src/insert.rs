@@ -8,13 +8,14 @@ use lsty_core::{
     keys::{Action, Mods, Named, Stroke},
     list::{Snapshot, Task},
     ops::{self, AddParams, Landing, Outcome, Place as Where, Seen, Target},
-    todotxt::{Kind, unbroken},
+    todotxt::Kind,
 };
 
 use crate::{
     actions::places,
     candidates::{tokens_of, word_of},
     complete::Completion,
+    exact::{raw_of, text_of},
     field::{Field, is_sep},
     focus::Keys,
     line::{Line, LineKind},
@@ -84,6 +85,16 @@ impl Draft {
         }
     }
 
+    /// `text` as the field holds it: that of a task holds the bytes of its
+    /// line, as `text_of` gives them.
+    pub(crate) fn as_held(&self, text: String) -> String {
+        if self.is_task() {
+            text_of(text.as_bytes())
+        } else {
+            text
+        }
+    }
+
     /// Whether a task is edited, and not a new task written.
     const fn is_task(&self) -> bool {
         matches!(self.subject, Subject::Task { .. })
@@ -147,7 +158,7 @@ impl Draft {
         let Subject::Task { raw, opened } = &self.subject else {
             return self.blank();
         };
-        let line = unbroken(&errs::lossy(raw));
+        let line = text_of(raw);
         let text = self.field.text();
         text == line || opened.as_deref() == Some(text)
     }
@@ -220,7 +231,7 @@ impl Model {
         };
         let raw = self.snap.line(task).raw().to_vec();
         let at = row.place();
-        let text = unbroken(&errs::lossy(&raw));
+        let text = text_of(&raw);
         let field = field_for(action, &text, !self.snap.twinned(task));
         let shown = field.text();
         let gapped = shown != text && words(shown).eq(words(&text));
@@ -415,7 +426,7 @@ impl Model {
         let target = Target::at(source, i64::from(nr.get()));
         let grants = draft.live_grants(text);
         let result = self.attempt(|env| {
-            ops::edit_typed(env, &target, text.as_bytes(), &grants)
+            ops::edit_typed(env, &target, &raw_of(text), &grants)
         });
         self.finish(result, false);
     }

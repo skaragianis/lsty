@@ -360,6 +360,7 @@ impl Model {
         let Some(draft) = &mut self.edit else {
             return;
         };
+        let text = draft.as_held(text);
         // Text that follows the word is not run into it.
         let folder = text.ends_with('/');
         let field = &mut draft.field;
