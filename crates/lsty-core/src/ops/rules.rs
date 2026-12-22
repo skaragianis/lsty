@@ -217,11 +217,12 @@ impl Tx {
         if was == now {
             return Ok(None);
         }
+        let ended = |t: &&Vec<u8>| t.starts_with(b"ended:");
         if actor.is_human() {
-            let new = now.iter().any(|t| !was.contains(t));
+            let mut claims = now.iter().filter(|t| !ended(t));
+            let new = claims.any(|t| !was.contains(t));
             return Ok(starts(task, old, &cur, new).then_some(id));
         }
-        let ended = |t: &&Vec<u8>| t.starts_with(b"ended:");
         let hint = if was.iter().filter(ended).ne(now.iter().filter(ended)) {
             Msg::from(ENDED_HINT)
         } else if now.len() > was.len() {
