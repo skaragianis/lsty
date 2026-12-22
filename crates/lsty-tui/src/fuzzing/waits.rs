@@ -10,7 +10,7 @@ use lsty_core::{
 
 use super::{
     At, Files, Link, Name, Press, Rows, Spot, done_of, id_at, line_at,
-    said::{Blocked, Then},
+    said::{Blocked, Cycle, Then},
 };
 
 /// The lines a line links to.
@@ -158,8 +158,8 @@ fn links_back(files: &Files, at: Spot) -> Vec<Spot> {
 /// the id are that task's line alone; and, for a key that is no undo or
 /// redo, it closes no loop: no path of `dep:`s, through open or done tasks,
 /// leads from that line back: an undo or a redo reads it on files another
-/// writer may have put on a loop since, and [`loops_said`] holds what it
-/// says of one. An undo says the key's clause again: of its lines after it
+/// writer may have put on a loop since, and [`no_loop_closed`] holds
+/// that it closes none. An undo says the key's clause again: of its lines after it
 /// and before it the other way round; its `now`, as a redo's, names the
 /// task the `dep:` finds in the files it wrote.
 pub(super) fn waits_on(
@@ -243,8 +243,9 @@ fn called(now: &Rows, files: &Files, b: Spot) -> Name {
 /// targets, none in a selection; of a start (a field, a prompt, `t`, a `.`
 /// of either of the last two), says to finish what it waits for first. On
 /// a cycle, where nothing can be finished
-/// first, a do's hint only repeats it, `t`'s takes off the `dep:` on each
-/// prerequisite that leads back, and a text's says to write it unstarted.
+/// first, a do's hint only repeats it, and `t`'s takes off the `dep:` on each
+/// prerequisite that leads back. A text that starts one is refused as the
+/// loop.
 pub(super) fn blocked(
     press: &Press<'_>,
     now: &Rows,
@@ -279,8 +280,7 @@ pub(super) fn blocked(
             let on = back.iter().map(|&b| name(b));
             Some(Then::Undep(name(at), on.collect()))
         }
-        (None, false) => Some(Then::Unstarted),
-        (None, true) => Some(Then::Finish(None)),
+        (None, _) => Some(Then::Finish(None)),
     };
     let then = typable(then, press.escapes);
     let want = Blocked {
@@ -358,10 +358,11 @@ pub(super) fn cycle_in(
     assert_eq!(before, after, "a refused cycle wrote: {key}");
     let ends = [path.first(), path.last()];
     assert_eq!(ends, [first; 2], "{path:?} is no cycle: {key}");
-    let spot = |n| press.spot(n, At::After, now).1;
-    let at: Vec<_> = path.iter().map(spot).collect();
-    if !asks_for(press, &at) {
-        return staged_loop(press, &at);
+    let spot = |n| read_at(press, now, n);
+    let read: Vec<_> = path.iter().map(spot).collect();
+    let at: Vec<_> = read.iter().copied().flatten().collect();
+    if at.len() < path.len() || !asks_for(press, &at) {
+        return staged_loop(press, path, &read);
     }
     let mut links = at[1..].windows(2);
     let held = links.all(|l| prereqs(before, l[0]).contains(&l[1]));
@@ -370,18 +371,79 @@ pub(super) fn cycle_in(
     assert_eq!(Some(at.len()), size, "{path:?} is not shortest: {key}");
 }
 
+/// What a refusal says of the loop `said` past its path: that it is there
+/// when the files hold each of its links, and the step that opens it: the
+/// first task of the todo file to hold its link, off each task it waits for
+/// that leads back to it. A paste takes any link they hold, another write
+/// only one with each link before it held; a `:dep`, an undo and a redo say
+/// none.
+pub(super) fn cycle_opens(press: &Press<'_>, now: &Rows, said: &Cycle) {
+    let (files, key) = (press.files[0], press.name);
+    let spot = |n| read_at(press, now, n);
+    let at: Vec<_> = said.path.iter().map(spot).collect();
+    // the links of the path the files hold, each to the line its id leads
+    // to there, which a twin on the path may take over from
+    let held = |l: &[Option<Spot>]| {
+        let (from, to) = l[0].zip(l[1])?;
+        let to = linked(files, id_at(files, to)?.as_bytes())?;
+        prereqs(files, from).contains(&to).then_some((from, to))
+    };
+    let links = at.windows(2).map(held);
+    let mut ends = links.clone().zip(&at[1..]);
+    let there = ends.all(|(l, &end)| l.is_some_and(|(_, to)| Some(to) == end));
+    assert_eq!(said.there, there, "{said:?}: {key}");
+    let in_todo = |l: &(Spot, Spot)| l.0.0 == 0;
+    let read: Vec<_> = at.iter().copied().flatten().collect();
+    let link = if press.history() || asks_for(press, &read) {
+        None
+    } else if pastes(press) {
+        links.flatten().find(in_todo)
+    } else {
+        links.map_while(|l| l).find(in_todo)
+    };
+    let name = |b: Spot| called(now, files, b);
+    let then = link.map(|(from, to)| {
+        let mut on = links_back(files, from);
+        if !on.contains(&to) {
+            on.push(to);
+        }
+        Then::Undep(name(from), on.into_iter().map(name).collect())
+    });
+    let then = typable(then, press.escapes);
+    assert_eq!(said.then, then, "{said:?}: {key}");
+}
+
+/// The line a refusal names `n` by; none for one the refused write would
+/// have added, named by its words.
+fn read_at(press: &Press<'_>, now: &Rows, n: &Name) -> Option<Spot> {
+    let read = !matches!(n, Name::Words(_));
+    read.then(|| press.spot(n, At::After, now).1)
+}
+
+/// The lines of the files `staged` with the words `n`.
+fn worded(staged: &Files, n: &Name) -> Vec<Spot> {
+    let words = |at| {
+        let line = Line::parse(line_at(staged, at).unwrap_or_default());
+        TaskWords::of(&line).lossy()
+    };
+    spots(staged)
+        .filter(|&at| *n == Name::Words(words(at)))
+        .collect()
+}
+
 /// Where the line `on` of the files `before` is in those a write `staged`:
-/// where it was, or moved with its text or, to the other file, with its id;
+/// where it was, or moved with its text or, to the other file or by lines
+/// added to its own, with its id;
 /// nowhere when only a line that came from another place is where it was.
 fn stands([before, staged]: [&Files; 2], on: Spot) -> Vec<Spot> {
-    let (read, id) = (line_at(before, on), id_at(before, on));
+    let read = line_at(before, on);
     if line_at(staged, on) == read {
         return vec![on];
     }
     let moved = |&to: &Spot| {
         let line = line_at(staged, to);
-        let with_id = to.0 != on.0 && id.is_some() && id_at(staged, to) == id;
-        line != line_at(before, to) && (line == read || with_id)
+        let with_id = || took_id([before, staged], on, to);
+        line != line_at(before, to) && (line == read || with_id())
     };
     let to: Vec<_> = spots(staged).filter(moved).collect();
     if to.is_empty() && !came([before, staged], on) {
@@ -389,6 +451,15 @@ fn stands([before, staged]: [&Files; 2], on: Spot) -> Vec<Spot> {
     } else {
         to
     }
+}
+
+/// Whether the line `to` of the files `staged` has the id the line `on` of
+/// `before` had, in the other file or in one lines were added to.
+fn took_id([before, staged]: [&Files; 2], on: Spot, to: Spot) -> bool {
+    let count = |files| spots(files).filter(|s| s.0 == on.0).count();
+    let apart = to.0 != on.0 || count(staged) > count(before);
+    let id = id_at(before, on);
+    apart && id.is_some() && id_at(staged, to) == id
 }
 
 /// Whether the line `to` of the files `staged` came from another place of
@@ -413,20 +484,36 @@ fn gained([before, staged]: [&Files; 2], on: Spot, to: Spot) -> bool {
         || has.deps.iter().any(|dep| !had.deps.contains(dep))
 }
 
-/// The path `at`, of lines as read, is a loop of the files the write staged,
-/// and of the key's doing, as [`cycle_in`] has it.
-fn staged_loop(press: &Press<'_>, at: &[Spot]) {
-    let (before, key) = (press.files[0], press.name);
-    let staged = press.staged.unwrap_or_else(|| panic!("no staging: {key}"));
-    let mut loops = stands([before, staged], at[0]);
+/// Whether the key pastes.
+fn pastes(press: &Press<'_>) -> bool {
+    matches!(press.aim, Some(Action::PasteBelow | Action::PasteAbove))
+}
+
+/// The lines of the files `staged` in the first of the places `path` that a
+/// loop through a line in each of them leads back to.
+fn rings(staged: &Files, path: &[Vec<Spot>]) -> Vec<Spot> {
+    let mut loops = path[0].clone();
     loops.retain(|&first| {
         let mut ring = vec![first];
-        for &on in &at[1..] {
+        for on in &path[1..] {
             ring = ring.iter().flat_map(|&b| prereqs(staged, b)).collect();
-            ring.retain(|b| stands([before, staged], on).contains(b));
+            ring.retain(|b| on.contains(b));
         }
         ring.contains(&first)
     });
+    loops
+}
+
+/// The path `path`, of the lines `at` as read, is a loop of the files the
+/// write staged, and of the key's doing, as [`cycle_in`] has it.
+fn staged_loop(press: &Press<'_>, path: &[Name], at: &[Option<Spot>]) {
+    let (before, key) = (press.files[0], press.name);
+    let staged = press.staged.unwrap_or_else(|| panic!("no staging: {key}"));
+    let places = |(n, on): (&Name, &Option<Spot>)| {
+        on.map_or_else(|| worded(staged, n), |on| stands([before, staged], on))
+    };
+    let on_path: Vec<_> = path.iter().zip(at).map(places).collect();
+    let mut loops = rings(staged, &on_path);
     assert!(!loops.is_empty(), "{at:?} is not staged: {key}");
     let shortest = |first: Spot, links: Links| {
         let next = links(staged, first).into_iter();
@@ -435,38 +522,22 @@ fn staged_loop(press: &Press<'_>, at: &[Spot]) {
     };
     loops.retain(|&first| shortest(first, prereqs));
     assert!(!loops.is_empty(), "{at:?} is not shortest: {key}");
-    let read = line_at(before, at[0]);
+    // one a paste adds is its own; one read, a paste, an undo or a redo may
+    // write past those acted on
+    let Some(on) = at[0] else {
+        return assert!(pastes(press), "{path:?} is not the key's: {key}");
+    };
+    let acted = press.seen.contains(&on) || pastes(press) || press.history();
+    let read = line_at(before, on);
     loops.retain(|&first| {
         let wrote = line_at(staged, first) != read
-            && (gained([before, staged], at[0], first)
+            && (gained([before, staged], on, first)
                 || shortest(first, open_blockers));
         let id = id_at(staged, first).unwrap_or_default();
         let led = linked(before, id.as_bytes());
-        wrote && press.seen.contains(&at[0])
-            || led.is_some_and(|led| led != at[0])
+        wrote && acted || led.is_some_and(|led| led != on)
     });
     assert!(!loops.is_empty(), "{at:?} is not the key's: {key}");
-}
-
-/// A loop the key brought in names a path back to its first task, each
-/// link a `dep:` of the files after the key that names the next line
-/// first (its `holders`). The lines of the path.
-pub(super) fn loop_in(
-    press: &Press<'_>,
-    now: &Rows,
-    path: &[Name],
-) -> Vec<Spot> {
-    let (listed, key) = (press.files[1], press.name);
-    let at: Vec<_> = path
-        .iter()
-        .map(|n| press.spot(n, At::After, now).1)
-        .collect();
-    assert_eq!(at.first(), at.last(), "{path:?} is no loop: {key}");
-    for (from, to) in at.iter().zip(&at[1..]) {
-        let mut next = prereqs(listed, *from).into_iter();
-        assert!(next.any(|b| b == *to), "{path:?}: {key}");
-    }
-    at
 }
 
 /// A `dep:` of a line with an `id:`: that id, the dep's, the line, and the
@@ -486,93 +557,42 @@ fn id_links(files: &Files) -> Vec<IdLink> {
     with_ids.flat_map(links).collect()
 }
 
-/// Each link the key brought in that closes a loop is on a path a Loop
-/// clause says (`paths`, their lines), its two lines one after the other,
-/// and that path is a shortest loop through the link. `brought_in` holds
-/// the paths said to the links.
-/// A link is from a line with an `id:` to the first line of its `dep:`;
-/// it is brought in when:
+/// The key brought in no link that closes a loop. A link is from a line with
+/// an `id:` to the first line of its `dep:`; the key brought it in when:
 /// - both lines are open, the first of todo.txt, a path of open
 ///   prerequisites leads back, and before the key no open line with that
-///   `id:` had an open link by that `dep:`: the path that says it is of
-///   open lines only; or
+///   `id:` had an open link by that `dep:`; or
 /// - a line had that `id:` before the key and no line with it had that
 ///   `dep:` token, and a path of prerequisites, open or done, leads back.
 ///
 /// A link whose `dep:` only found another line with its id, as a twin
 /// deleted makes it, is not asked for: the files tell no line from its
 /// twin across a key.
-pub(super) fn loops_said(press: &Press<'_>, paths: &[Vec<Spot>]) {
+pub(super) fn no_loop_closed(press: &Press<'_>) {
     let [before, after] = press.files;
     let links = id_links(before);
     let pair = |(id, d, ..): &IdLink| (id.clone(), d.clone());
     let was_open = |l: &&IdLink| open_link(before, l);
     let had: Vec<_> = links.iter().map(pair).collect();
     let open_had: Vec<_> = links.iter().filter(was_open).map(pair).collect();
-    let mut new = Vec::new();
     for (id, d, from, to) in id_links(after) {
         let Some(to) = to else { continue };
         let held = !holders(before, id.as_bytes()).is_empty();
         let link = (id, d);
-        let maybe = may_be_new(press.files, &link, &open_had);
-        new.extend(maybe.then_some((from, to)));
         let reopened = !open_had.contains(&link) && open_loop(after, from, to);
         let typed =
             held && !had.contains(&link) && reaches(after, to, from, prereqs);
-        let said = said_in(paths, after, (from, to), reopened);
         assert!(
-            said || !typed && !reopened,
-            "a loop came in unsaid, {from:?} → {to:?}: {}",
+            !typed && !reopened,
+            "a loop came in, {from:?} → {to:?}: {}",
             press.name
         );
     }
-    brought_in(press, paths, &new);
-}
-
-/// Each path a Loop clause says (`paths`) has a link the key may have
-/// brought in (`new`, as `may_be_new` has it).
-fn brought_in(press: &Press<'_>, paths: &[Vec<Spot>], new: &[(Spot, Spot)]) {
-    for path in paths {
-        let brought = path.windows(2).any(|w| new.contains(&(w[0], w[1])));
-        assert!(brought, "{path:?} brought in no link: {}", press.name);
-    }
-}
-
-/// Whether the key may have brought in `link`: no open line with its
-/// `id:` had an open link by its `dep:` before the key (`open_had`), or
-/// either id has a twin before or after it, as the files tell no line from
-/// its twin across a key.
-fn may_be_new(
-    files: [&Files; 2],
-    link: &(String, String),
-    open_had: &[(String, String)],
-) -> bool {
-    let twinned = |id: &&String| {
-        files.iter().any(|f| holders(f, id.as_bytes()).len() > 1)
-    };
-    !open_had.contains(link) || [&link.0, &link.1].iter().any(twinned)
 }
 
 /// Whether both lines of `link` are open lines of `files`.
 fn open_link(files: &Files, &(_, _, from, to): &IdLink) -> bool {
     open(files, from) && to.is_some_and(|to| open(files, to))
-}
-
-/// Whether the link from the line `from` to `to` is on a path of `paths`
-/// as short as the shortest loop through it: of open lines of `files`
-/// only, when `open_only`.
-fn said_in(
-    paths: &[Vec<Spot>],
-    files: &Files,
-    (from, to): (Spot, Spot),
-    open_only: bool,
-) -> bool {
-    let links: Links = if open_only { open_blockers } else { prereqs };
-    let all_open = |p: &Vec<Spot>| p.iter().all(|&at| open(files, at));
-    let size = distance(files, to, from, links).map(|d| d + 2);
-    let on = |p: &&Vec<Spot>| p.windows(2).any(|w| w == [from, to]);
-    let mut on = paths.iter().filter(on);
-    on.any(|p| Some(p.len()) == size && (!open_only || all_open(p)))
 }
 
 /// Whether the link from the line `from` to `to` is of open lines, the

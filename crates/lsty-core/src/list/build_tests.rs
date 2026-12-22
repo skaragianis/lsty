@@ -387,7 +387,9 @@ fn a_loop_through_a_link_is_found_within_its_class() {
     ENTERED.set(0);
     let first = loops.through(a, [snap.id_for(1)].into_iter());
     assert_eq!(nrs(&snap, &first.expect("ring")), [1, 2, 3, 1]);
-    assert_eq!(ENTERED.get(), 0, "the first ask is a plain walk");
+    // the first ask is a plain walk, and a leaf needs no search
+    let leaf = loops.through(a, [snap.id_for(5)].into_iter());
+    assert_eq!((leaf, ENTERED.get()), (None, 0));
     REACHED.set(0);
     let ring = loops.through(c, [a].into_iter());
     assert_eq!(nrs(&snap, &ring.expect("ring")), [3, 1, 2, 3]);

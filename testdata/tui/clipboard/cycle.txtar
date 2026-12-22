@@ -19,17 +19,16 @@ B id:b
 C id:c dep:b
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
-│  1 ⧗ B dep:a                                                                                   b │
-│  2 ⧗ A dep:c                                                                                   a │
+│  1   B                                                                                         b │
 │  1 ⧗ C dep:b                                                                                   c │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
+│                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  moved 1 task; relinked 1; 1 → 2 → 3 → 1 is now a dependency cycle      2|3  9.9.9
+ N  1 → A → 2 → 1 would be a dependency cycle — use :undep 2 on 1 first  sort(manual)    1|2  9.9.9
 -- a-file --
 
-B id:b dep:a
-A id:a dep:c
+B id:b
 C id:c dep:b

@@ -514,6 +514,11 @@ impl Snapshot {
         self.links.get(all).unwrap_or_default()
     }
 
+    /// Whether any task waits for another.
+    pub(crate) const fn has_links(&self) -> bool {
+        !self.links.is_empty()
+    }
+
     /// Whether `task` waits for a task outside `chosen`: it is in a
     /// cycle, or has a prerequisite that `chosen` does not hold.
     pub fn waits_outside(

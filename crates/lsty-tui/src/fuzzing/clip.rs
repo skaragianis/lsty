@@ -35,6 +35,9 @@ pub(super) struct Clip {
     copies: usize,
     pub(super) links: Vec<Links>,
     pub(super) had: Vec<usize>,
+    /// Whether a refused undo or redo wrote it: a line its step held may be
+    /// of either file, so that a paste of it is a move or a copy.
+    pub(super) dropped: bool,
     gave: Vec<Gave>,
     /// The undo and redo stacks after the last key.
     stacks: [usize; 2],
@@ -55,6 +58,18 @@ impl Clip {
     /// The lines whose dependents a paste is given: not taken.
     pub(super) fn usable(&self) -> impl Iterator<Item = &Links> {
         self.links.iter().filter(|l| !l.taken())
+    }
+
+    /// Lets go of what a step cut or took that an undo or a redo by `way`
+    /// was refused for, as it would close a loop, and dropped: the stacks
+    /// are `stacks` long after it.
+    pub(super) fn looped(&mut self, stacks: [usize; 2], way: Option<Way>) {
+        let now = stacks[0] + stacks[1];
+        self.links.retain(|l| {
+            let dropped = way.is_some() && now < l.stacks[0] + l.stacks[1];
+            let by = [l.made, l.pasted].contains(&Some(stacks[0] + 1));
+            !(dropped && by)
+        });
     }
 
     /// The ids of the dependents a paste is given.
@@ -804,6 +819,7 @@ pub(super) fn clip_after(
         gave,
         stacks,
         had: clip.had,
+        dropped: clip.dropped,
     }
 }
 
@@ -1198,12 +1214,23 @@ pub(super) fn clip_held(
         g.paste = through(g.paste).unwrap_or(0);
         g.paste > 0
     });
+    let mut kinds = press.said.clauses.iter().map(|c| &c.kind);
+    if kinds.any(|k| matches!(k, Kind::Cycle(_))) {
+        clip.looped(stacks, press.way());
+    }
     for links in &mut clip.links {
         links.follow(press.moved[0], (before, wrote), (stacks, press.way()));
     }
     let wrote_board = clip.copies != board.copies();
     let text = board.read().unwrap_or_default();
     let board = (&text[..], board.copies());
+    let dropped = press.way().is_some() && wrote_board;
+    if dropped {
+        // the yank it wrote holds the last one, or none of its lines
+        let kept = lines(&text);
+        clip.links.retain(|l| kept.contains(&&l.line[..]));
+        clip.copies = board.1;
+    }
     let mut clip = clip_after(
         clip,
         (pasted, (stacks, press.way()), press.moved[0]),
@@ -1212,6 +1239,7 @@ pub(super) fn clip_held(
     );
     if wrote_board {
         clip.had = had(&text, press.over, press.listed);
+        clip.dropped = dropped;
     }
     clip
 }

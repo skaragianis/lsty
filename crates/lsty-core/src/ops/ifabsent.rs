@@ -11,7 +11,7 @@ use super::{
     env::Env,
     id::{Pick, own_id},
     ids::Taken,
-    staged::{LineRef, Path, scanned},
+    staged::{LineRef, scanned},
     tx::{Tx, gone},
 };
 use crate::{
@@ -288,7 +288,6 @@ impl Tx {
     fn give_id(&mut self, index: usize, id: &[u8]) -> Result<()> {
         let row = self.todo.row_mut(index).ok_or_else(gone)?;
         row.raw = append_id(&row.line(), id)?;
-        row.path = row.path.max(Path::Action);
         Ok(())
     }
 }

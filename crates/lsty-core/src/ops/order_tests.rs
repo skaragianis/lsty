@@ -31,6 +31,33 @@ type Row = (
 
 const MOVES: &[Row] = &[
     (
+        "a task on a cycle",
+        "A id:a dep:b\nB id:b dep:a\n",
+        None,
+        Cmd::Down("1", 1),
+        "B id:b dep:a\nA id:a dep:b\n",
+        &["1 moved to 2"],
+        false,
+    ),
+    (
+        "a twin past the first, which closes a loop",
+        "A id:a\nA2 id:a dep:b\nB dep:a id:b\n",
+        None,
+        Cmd::Up("2", 1),
+        "A id:a\nA2 id:a dep:b\nB dep:a id:b\n",
+        &["2 → 3 → 2 would be a dependency cycle"],
+        true,
+    ),
+    (
+        "the first twin past the other, which closes a loop",
+        "A id:a\nA2 id:a dep:b\nB dep:a id:b\n",
+        None,
+        Cmd::Pos("1", 3),
+        "A id:a\nA2 id:a dep:b\nB dep:a id:b\n",
+        &["2 → 3 → 2 would be a dependency cycle"],
+        true,
+    ),
+    (
         "down one",
         "A\nB\nC\n",
         None,

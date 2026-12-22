@@ -41,7 +41,7 @@ type Refused = (&'static [&'static str], u8, &'static str);
 const NEXT: &str = "7 D dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
     d resumed: D\n\
     d is blocked by id:c (C) (dependency cycle); \
-    use lsty undep id:d on id:c first, or stop the claim\n";
+    use lsty undep id:d on id:c first\n";
 
 /// Refused command lines and what each earns; the command a hint gives
 /// runs as printed.
@@ -510,12 +510,8 @@ fn a_refusal_hints_a_call_that_runs() {
 }
 
 /// The words a message may give after a call.
-const TAILS: &[&str] = &[
-    ", or stop the claim",
-    " first",
-    " to give one a new id",
-    " to give it a new id",
-];
+const TAILS: &[&str] =
+    &[" first", " to give one a new id", " to give it a new id"];
 
 /// Of a message, the call after `lsty ` that a person can run as printed,
 /// and whether it repeats the refused call by id; `None` where `lsty`

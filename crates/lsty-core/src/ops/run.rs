@@ -43,11 +43,12 @@ where
 pub(super) enum Rules {
     /// Claims, stamps, ids and cycles are checked.
     Apply,
-    /// The plan restores what was there and checks it itself.
+    /// As `Apply`, of lines brought back: the hint of a loop they close cuts
+    /// any link of it that the file holds.
+    Paste,
+    /// The plan restores what was there and checks it itself, but for the
+    /// loops it leaves.
     Skip,
-    /// As `Apply`, but a `dep:` that closes a loop, through tasks open or
-    /// done, is only said, so that typing is never lost.
-    WarnCycles,
 }
 
 /// The stamps of the todo file and the done file.
@@ -162,24 +163,24 @@ where
     plan(tx)?;
     // Nothing pairs lines after the plan.
     tx.filed = HashMap::new();
-    if rules != Rules::Skip {
-        tx.cascade(env);
-        let started = tx.check_claims(env)?;
-        // Ids first: a clash is told as one, not as a dep that names it.
-        tx.check_ids()?;
-        tx.check_stamps()?;
-        // No rule after the stamps asks about the lines of an id: what
-        // answers it goes before the checks that build the list after.
-        tx.forget_holders();
-        // A task that waits for itself is told as a loop, not as blocked.
-        if rules == Rules::Apply {
-            tx.check_cycles(env)?;
-        }
-        tx.check_not_blocked(env, &started)?;
-        let stops = tx.stop_blocked(env);
-        tx.say_claims(stops);
+    if rules == Rules::Skip {
+        return tx.check_loops(env, rules);
     }
-    tx.say_cycles_back(env);
+    tx.cascade(env);
+    let started = tx.check_claims(env)?;
+    // Ids first: a clash is told as one, not as a dep that names it.
+    tx.check_ids()?;
+    tx.check_stamps()?;
+    // No rule after the stamps asks about the lines of an id: what
+    // answers it goes before the checks that build the list after.
+    tx.forget_holders();
+    // A task that waits for itself is told as a loop, not as blocked.
+    tx.check_loops(env, rules)?;
+    tx.check_not_blocked(env, &started)?;
+    let stops = tx.stop_blocked(env);
+    tx.say_claims(stops);
+    // Built while the rows a stop wrote still hold their parse.
+    tx.snapshot_after(env);
     Ok(())
 }
 

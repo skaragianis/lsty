@@ -116,7 +116,7 @@ impl Said {
     pub(crate) fn add(&mut self, note: impl Into<Msg>) {
         let mut said = std::mem::take(&mut self.msgs);
         said.push(note.into());
-        self.put(said, self.selected);
+        self.rename(said, self.selected);
     }
 
     /// Clears the message and its tone.

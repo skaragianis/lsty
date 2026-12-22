@@ -187,7 +187,7 @@ const READS: &[Case] = &[
         messages: &[
             "a1 resumed: A",
             "a1 is blocked by id:b (B) (dependency cycle); \
-             use lsty undep id:a1 on id:b first, or stop the claim",
+             use lsty undep id:a1 on id:b first",
         ],
         stale: &[],
         later: 0,

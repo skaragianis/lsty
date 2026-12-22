@@ -6,12 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use super::{
-    cascade::follow,
-    landing::Stand,
-    staged::{Path, Row},
-    tx::Tx,
-};
+use super::{cascade::follow, landing::Stand, staged::Row, tx::Tx};
 use crate::{
     errs::{Clause, FoundId, Msg, Name, Nr, lossy},
     todotxt::Line,
@@ -134,9 +129,8 @@ impl Tx {
     /// Puts the dependent of `relink` back as a cut that left it as it is
     /// found it, each `dep:` it lost on an id copied made one on the copy:
     /// its name, or why not. A dependent that waits for the line's id again
-    /// is left as it is, unsaid; a loop a link closes is written, and the
-    /// paste says it with every loop it makes. One another line of the paste
-    /// put back gets only the `dep:` it lacks.
+    /// is left as it is, unsaid. One another line of the paste put back gets
+    /// only the `dep:` it lacks.
     fn restore(
         &mut self,
         copies: &HashMap<Vec<u8>, FoundId>,
@@ -178,7 +172,6 @@ impl Tx {
         };
         if let Some(row) = self.todo.row_mut(index) {
             row.raw = back.shared();
-            row.path = row.path.max(Path::Action);
         }
         self.side.push(at);
         Ok(Some(name))

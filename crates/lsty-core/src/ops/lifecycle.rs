@@ -51,12 +51,12 @@ pub(super) fn hollowed(old: &Line, new: &Line, path: Path) -> bool {
         return false;
     }
     let floor = match path {
-        Path::Action
+        Path::Rule | Path::Action
             if blank(has, new) || old.description() == new.description() =>
         {
             Holds::Nothing
         }
-        Path::Action | Path::Text => old.holds(),
+        Path::Rule | Path::Action | Path::Text => old.holds(),
         Path::Head | Path::Line => match old.holds() {
             held if blank(held, old) => Holds::Text,
             held => held,

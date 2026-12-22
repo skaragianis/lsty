@@ -61,11 +61,9 @@ pub enum Clause {
     /// The dependents, all of one file, whose `dep:` followed the task it
     /// found to its new id.
     Followed(Vec<Name>, String),
-    /// A write brought in a loop of open tasks: its path, the first again
-    /// at the end.
-    Looped(Vec<Name>),
-    /// A `dep:` would close this path into a cycle.
-    Cycle(Vec<Name>),
+    /// The path, the first task again at the end, is a cycle; when `false`,
+    /// the write would close it into one.
+    Cycle(Vec<Name>, bool),
     /// The task is blocked by the blockers; `true` when on a cycle.
     Blocked(Name, Vec<Blocker>, bool),
     /// The task's text is not the expected one: the task, its text, the
@@ -172,8 +170,7 @@ impl Clause {
             Self::Of(_, of) => of.role(),
             Self::Archived(..)
             | Self::FinishedMove(..) => Role::Redone,
-            Self::Looped(_)
-            | Self::IdInBoth(..)
+            Self::IdInBoth(..)
             | Self::IdOnLinesOf(..)
             | Self::Pending(..)
             | Self::Stopped(..) => Role::Renewed,
@@ -182,7 +179,7 @@ impl Clause {
                 _,
                 Tasks::Passed(_) | Tasks::NotDone | Tasks::AlreadyArchived,
             ))
-            | Self::Cycle(_)
+            | Self::Cycle(..)
             | Self::Blocked(..)
             | Self::Mismatch(..)
             | Self::Twins(..)
@@ -631,9 +628,6 @@ pub enum Hint {
     Undep(Name, Vec<Name>),
     /// Finish what the task waits for first, or the hint after.
     Blocked(Option<Box<Self>>),
-    /// The actor's own task is blocked: the hint on a cycle, or work on the
-    /// blocker; or stop the claim.
-    OwnBlocked(Option<Box<Self>>),
     /// Start the task first: the call that starts it.
     StartFirst(Call),
     /// Give the task, by its text, a new id: one of the lines it shares
@@ -825,6 +819,7 @@ pub enum Words {
     Help,
     HelpCommands,
     Ended,
+    OwnBlocked,
     Unstarted,
     Claimed,
     Takeover,

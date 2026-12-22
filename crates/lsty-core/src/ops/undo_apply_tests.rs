@@ -144,29 +144,29 @@ fn an_undo_takes_a_wont_do_back() {
 
 /// A write, undone and redone: the lists before it, the write, the todo
 /// list after, the lines another writer adds below it before the undo, and
-/// the loops the undo and the redo say.
+/// the loop the undo and the redo are refused for, if they are.
 type Redone = (
     &'static str,
     Option<&'static str>,
     Run,
     &'static str,
     &'static str,
-    [&'static [&'static str]; 2],
+    [&'static str; 2],
 );
 
 /// A write that stops a claim gives it back on undo and stops it on redo.
-/// An undo that brings back links on several loops says each, in any order
-/// of the lines; a move undone or redone keeps its task, so a loop it
-/// carries is said only when the task comes back open.
-const REDONE: [Redone; 11] = [
-    ("A\nB\n", None, pri_b, "A\n(A) B\n", "", [&[], &[]]),
+/// An undo that would bring a loop back is refused and names it by the lines
+/// as they stand; a move undone or redone keeps its task, so a loop it
+/// carries refuses it only when the task would come back open.
+const REDONE: [Redone; 12] = [
+    ("A\nB\n", None, pri_b, "A\n(A) B\n", "", ["", ""]),
     (
         "A id:a\nB id:b started:2026-09-29T0800Z owner:agent1\n",
         None,
         |env| dep(env, &target("2"), &target("1"), None).expect("dep"),
         "A id:a\nB id:b dep:a\n",
         "",
-        [&[], &[]],
+        ["", ""],
     ),
     (
         "A id:a dep:b\nB id:b dep:c\nC id:c dep:d\nD id:d dep:c dep:a\n",
@@ -174,7 +174,7 @@ const REDONE: [Redone; 11] = [
         two_undeps,
         "A id:a\nB id:b dep:c\nC id:c\nD id:d dep:c dep:a\n",
         "",
-        [&["1 → 2 → 3 → 4 → 1", "3 → 4 → 3"], &[]],
+        ["1 → 2 → 3 → 4 → 1 would be", ""],
     ),
     (
         "C id:c dep:d\nD id:d dep:c dep:a\nA id:a dep:b\nB id:b dep:c\n",
@@ -182,7 +182,7 @@ const REDONE: [Redone; 11] = [
         two_undeps,
         "C id:c\nD id:d dep:c dep:a\nA id:a\nB id:b dep:c\n",
         "",
-        [&["1 → 2 → 1", "3 → 4 → 1 → 2 → 3"], &[]],
+        ["1 → 2 → 1 would be", ""],
     ),
     (
         "A id:a dep:b dep:d\nB id:b dep:a dep:c\nC id:c dep:a\nD id:d dep:b\n",
@@ -190,7 +190,7 @@ const REDONE: [Redone; 11] = [
         |env| undep(env, &target("2,3,4"), &target("1,2")).expect("undep"),
         "A id:a dep:b dep:d\nB id:b dep:c\nC id:c\nD id:d\n",
         "",
-        [&["2 → 1 → 2", "3 → 1 → 2 → 3", "4 → 2 → 1 → 4"], &[]],
+        ["2 → 1 → 2 would be", ""],
     ),
     (
         "A id:a dep:b dep:d\nC id:c dep:a\nD id:d dep:b\nB id:b dep:a dep:c\n",
@@ -198,7 +198,7 @@ const REDONE: [Redone; 11] = [
         |env| undep(env, &target("2,3,4"), &target("1,4")).expect("undep"),
         "A id:a dep:b dep:d\nC id:c\nD id:d\nB id:b dep:c\n",
         "",
-        [&["2 → 1 → 4 → 2", "3 → 4 → 1 → 3", "4 → 1 → 4"], &[]],
+        ["2 → 1 → 4 → 2 would be", ""],
     ),
     // a done task blocks nothing: its wait goes and comes back as it was
     (
@@ -207,7 +207,7 @@ const REDONE: [Redone; 11] = [
         |env| archive(env).expect("archive"),
         "",
         "",
-        [&[], &[]],
+        ["", ""],
     ),
     // the loop another writer made through the archived task was there
     (
@@ -216,23 +216,32 @@ const REDONE: [Redone; 11] = [
         |env| archive(env).expect("archive"),
         "",
         "Q id:q dep:p\n",
-        [&[], &[]],
+        ["", ""],
+    ),
+    // R back in todo.txt, its id names it before the done twin
+    (
+        "x 2026-09-01 R id:p dep:q\nQ id:q dep:p\n",
+        Some("x 2026-09-01 T id:p\n"),
+        |env| archive(env).expect("archive"),
+        "Q id:q dep:p\n",
+        "",
+        ["done:2 → 1 → done:2 would be", ""],
     ),
     // back in the done file each waits as it did, whatever the order of
-    // the lines reopened; the redo reopens them
+    // the lines reopened; the redo would reopen them
     (
         "G\n",
         Some(
-            "x 2026-09-01 A id:a dep:a\nx 2026-09-01 B id:b dep:b\n\
-             x 2026-09-01 C id:c dep:c\n",
+            "x 2026-09-01 A id:a dep:w\nx 2026-09-01 B id:b dep:w\n\
+             x 2026-09-01 C id:c dep:w\n",
         ),
         |env| {
             let at = target("done:3,done:2,done:1");
             reopen(env, &at, ClaimOpts::default()).expect("reopen")
         },
-        "G\nC id:c dep:c\nB id:b dep:b\nA id:a dep:a\n",
-        "",
-        [&[], &["2 → 2", "3 → 3", "4 → 4"]],
+        "G\nC id:c dep:w\nB id:b dep:w\nA id:a dep:w\n",
+        "W id:w dep:a dep:b dep:c\n",
+        ["", "done:3 → 2 → done:3 is"],
     ),
     // the undo brings the blocker back; the redo takes it away again
     (
@@ -241,7 +250,7 @@ const REDONE: [Redone; 11] = [
         |env| wont(env, "2"),
         "G\n\n",
         "",
-        [&["2 → 2"], &[]],
+        ["done:1 → done:1 is", ""],
     ),
     (
         "A id:a dep:b\nB id:b dep:a\n",
@@ -249,41 +258,49 @@ const REDONE: [Redone; 11] = [
         |env| wont(env, "1,2"),
         "\n\n",
         "",
-        [&["1 → 2 → 1"], &[]],
+        ["done:1 → done:2 → done:1 is", ""],
     ),
 ];
 
 #[test]
 fn a_redo_does_the_action_again() {
-    let loops = |out: &Outcome| -> Vec<String> {
-        let said = out.messages().into_iter().map(String::from_utf8);
-        said.filter_map(|m| {
-            Some(m.ok()?.strip_suffix(" is now a dependency cycle")?.into())
-        })
-        .collect()
-    };
     // an undo leaves the done file it made, empty
-    let done_file = |dir: &Dir| {
-        fs::read_to_string(dir.dir().join("done.txt")).unwrap_or_default()
+    let files = |dir: &Dir| {
+        let done = fs::read_to_string(dir.dir().join("done.txt"));
+        (dir.todo(), done.unwrap_or_default())
     };
-    for (before, done, write, after, more, [back_loops, again_loops]) in REDONE
-    {
+    for (before, done, write, after, more, [back_loop, again_loop]) in REDONE {
         let dir = folder(before, done);
         let rec = write(&dir.env()).take_undo().expect("record");
         assert_eq!(dir.todo(), after);
-        let done_after = done_file(&dir);
         if !more.is_empty() {
             outside(&dir, &format!("{after}{more}"), "");
         }
-        let mut undone = undo(&dir.env(), &rec).expect("undo");
-        assert_eq!(dir.todo(), format!("{before}{more}"));
-        assert_eq!(done_file(&dir), done.unwrap_or_default());
-        assert_eq!(loops(&undone), back_loops, "undo {before}");
-        let back = undone.take_undo().expect("record");
-        let again = redo(&dir.env(), &back).expect("redo");
-        assert_eq!(dir.todo(), format!("{after}{more}"));
-        assert_eq!(done_file(&dir), done_after);
-        assert_eq!(loops(&again), again_loops, "redo {before}");
+        let written = files(&dir);
+        // refused, nothing written
+        let refused = |ran: Result<Outcome>, word: &str, looped: &str| {
+            let err = ran.expect_err(looped);
+            let want = format!("can't {word}: {looped} a dependency cycle");
+            assert_eq!((err.code(), err.message()), (Code::Cycle, &*want));
+            assert_eq!(err.hint(&Lsty::CLI), None, "{want}");
+        };
+        let ran = undo(&dir.env(), &rec);
+        if !back_loop.is_empty() {
+            refused(ran, "undo", back_loop);
+            assert_eq!(files(&dir), written, "undo {before}");
+            continue;
+        }
+        let back = ran.expect("undo").take_undo().expect("record");
+        let undone = (format!("{before}{more}"), done.unwrap_or("").into());
+        assert_eq!(files(&dir), undone);
+        let ran = redo(&dir.env(), &back);
+        if again_loop.is_empty() {
+            ran.expect("redo");
+            assert_eq!(files(&dir), written);
+        } else {
+            refused(ran, "redo", again_loop);
+            assert_eq!(files(&dir), undone, "redo {before}");
+        }
     }
 }
 
@@ -489,7 +506,7 @@ type Step = fn(&Env<'_>, &[Target], ClaimOpts) -> Result<Outcome>;
 
 /// A step on a todo file beside [`DONE_BD`], the line it takes, what
 /// another writer leaves in each file, and the hint of the undo's refusal
-/// (`""` when it has none).
+/// (`""` when it has none), or the loop it names.
 type Outside = (
     Step,
     &'static str,
@@ -510,7 +527,7 @@ fn outside_writes() -> [Outside; 12] {
     let id_c: Step = |e, t, o| replace(e, t, "C id:c", o);
     let more: Step = |e, t, o| replace(e, t, "A more id:a", o);
     [
-        (del, ab, "1", ["\nB id:b dep:a\n", ""], None),
+        (del, ab, "1", ["\nB id:b dep:a\n", ""], Some("1 → 2 → 1")),
         (
             del,
             ab,
@@ -565,7 +582,7 @@ const DONE_BB: &str = "x 2026-09-01 B id:b\nx 2026-09-01 D id:b\n";
 
 /// As [`outside_writes`], for a redo: the step is undone, another writer
 /// writes, and the undo is redone.
-fn outside_redos() -> [Outside; 5] {
+fn outside_redos() -> [Outside; 6] {
     let dep_q: Step = |e, t, o| replace(e, t, "C dep:q", o);
     let dep_bx: Step = |e, t, o| replace(e, t, "C dep:b dep:x", o);
     let kept = "x 2026-09-01 B id:b\nx 2026-09-01 D more id:x\n";
@@ -574,6 +591,14 @@ fn outside_redos() -> [Outside; 5] {
         (dep_bx, "C\n", "1", ["C\n", DONE_COPY], None),
         (dep_bx, "C\n", "1", ["C\n", DONE_BB], None),
         (dep_q, "C\nB id:q\n", "1", ["C\nB id:q +t\n", ""], None),
+        // the other way round since
+        (
+            |e, t, o| replace(e, t, "C id:c dep:q", o),
+            "C id:c\nB id:q\n",
+            "1",
+            ["C id:c\nB id:q dep:c\n", ""],
+            Some("1 → 2 → 1"),
+        ),
         // b on B alone before the step, which the redo puts in todo.txt
         // beside the X another writer gave it
         (
@@ -591,7 +616,7 @@ fn outside_redos() -> [Outside; 5] {
 /// put it on a line since: it is refused, nothing written, the hint naming
 /// the lines that hold the id now. A link it puts back, an id shared
 /// before the step, an edit of a line that keeps its id, or of another
-/// line, is not that.
+/// line, is not that. Of the rules, only that no write leaves a loop holds.
 #[test]
 fn an_undo_does_not_run_the_rules() {
     for row in outside_writes() {
@@ -620,9 +645,15 @@ fn refused_after((step, todo, at, [now, later], hint): Outside, way: Way) {
         Way::Redo => (redo(&dir.env(), &rec).err(), "redo"),
     };
     let said = err.as_ref().map(|e| (e.message(), e.hint(&Lsty::CLI)));
-    let refused = format!("can't {word}: the list changed — look again");
+    let looped = hint.filter(|h| h.contains('→'));
+    let why = looped.map_or_else(
+        || "the list changed — look again".into(),
+        |path| format!("{path} would be a dependency cycle"),
+    );
+    let refused = format!("can't {word}: {why}");
     let want = hint.map(|h| {
-        let hint = (!h.is_empty()).then(|| format!("id:{h}"));
+        let id = looped.is_none() && !h.is_empty();
+        let hint = id.then(|| format!("id:{h}"));
         (refused.as_str(), hint)
     });
     assert_eq!(said, want, "{todo} {now} {later}");
