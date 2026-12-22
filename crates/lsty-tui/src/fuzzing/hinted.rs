@@ -8,17 +8,17 @@ use lsty_core::{
 
 use super::{
     At, Press, Rows,
-    said::{Clause, Echo, Hinted, Kind, Tagged, Unwritten},
+    said::{Clause, Echo, Hinted, Kind, Name, Tagged, Unwritten},
 };
 
 /// Whether the hint after `c` is the one the rule of its kind gives, none
 /// for a kind with no hint: of a task it would empty, `del` of it alone
-/// (core `lifecycle.rs` `emptied`); of a closed one, as [`reopen_held`]
-/// says; of a pass, `reopen … first` of its task alone where [`reopens`];
-/// none of a task alone where the message is said over a selection (the
-/// list leaves the hint out);
-/// fixed [`words`]. Words that claim nothing of the files (`Told`) are not
-/// held.
+/// (core `lifecycle.rs` `emptied`), the step that shows it when only its line
+/// names it; of a closed one, as [`reopen_held`] says; of a pass,
+/// `reopen … first` of its task alone where [`reopens`]; none of a task
+/// alone where the message is said over a selection (the list leaves the
+/// hint out); fixed [`words`]. Words that claim nothing of the files
+/// (`Told`) are not held.
 pub(super) fn hint_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
     let alone = |verb, after| {
         let names = c.name.iter().cloned().collect();
@@ -31,7 +31,11 @@ pub(super) fn hint_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
             .then(|| alone(Verb::Reopen, After::First))
             .flatten()
     } else if c.kind == Kind::Emptied {
-        alone(Verb::Del, After::None)
+        // no command names a line of the todo file; a selection keeps the
+        // step, which holds no name
+        matches!(c.name, Some(Name::Line(_)))
+            .then_some(Hinted::Step(press.escapes))
+            .or_else(|| alone(Verb::Del, After::None))
     } else if let Some(words) = words(&c.kind) {
         Some(Hinted::Words(words))
     } else {

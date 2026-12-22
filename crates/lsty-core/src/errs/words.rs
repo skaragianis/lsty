@@ -9,7 +9,8 @@ use super::{
     clause::{
         Added, After, Back, Blocker, ById, Call, Clause, Count, Did, Fail,
         Failed, File, First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase,
-        Screen, Settle, Shown, Skip, Status, Tasks, Waits, Way, Words,
+        Screen, Settle, Show, Shown, Skip, Status, Tasks, Unseen, Waits, Way,
+        Words,
     },
     quote,
     said::Part,
@@ -743,17 +744,23 @@ fn unlinked(name: &Shown, why: &str) -> String {
     format!("{name} is archived and {why} — x reopens it first")
 }
 
-/// What the tail of a refusal says when the line acted on is hidden: no twin
-/// of it is shown, or another is and it is not, and the step that shows it.
-fn hidden(switch: Option<Hidden>, other: bool) -> String {
-    let step = switch.map_or_else(
+/// What the tail of a refusal says when no row shows what a step would
+/// name, and the step that shows it.
+fn hidden(show: Show, unseen: Unseen) -> String {
+    let mut step = show.switch.map_or_else(
         || "gc".to_owned(),
         |what| format!("the {} switch in [5] Filters", what.label()),
     );
-    if other {
-        format!(", the line it acted on is not shown — {step} shows it")
-    } else {
-        format!(", none shown — {step} shows them")
+    if show.esc > 0 {
+        let then = if show.switch.is_some() { ", then" } else { "" };
+        step = format!("{}{then} {step}", "<Esc>".repeat(show.esc));
+    }
+    match unseen {
+        Unseen::All => format!(", none shown — {step} shows them"),
+        Unseen::Acted => {
+            format!(", the line it acted on is not shown — {step} shows it")
+        }
+        Unseen::Lone => format!(", not shown — {step} shows it"),
     }
 }
 
@@ -789,7 +796,7 @@ fn on_screen<'a>(w: W<'a>, screen: &'a Screen) -> W<'a> {
         Screen::Theme(name, path) => {
             saved(&format!("theme {name}"), path.as_deref())
         }
-        Screen::Hidden(switch, other) => hidden(*switch, *other),
+        Screen::Hidden(show, unseen) => hidden(*show, *unseen),
         Screen::NewId(at) => format!(" — :id {at} gives one a new id"),
         Screen::RenewId(at) => format!(" — :id {at} gives it a new id"),
         Screen::Sticky => "hides at the next key or in 2 seconds".to_owned(),
@@ -1060,6 +1067,10 @@ mod tests {
             source,
             name: name.into(),
         }
+    }
+
+    fn gone(switch: Option<Hidden>, unseen: Unseen) -> Screen {
+        Screen::Hidden(Show { esc: 0, switch }, unseen)
     }
 
     /// Rows of [`each_clause_says_its_words`], part 1.
@@ -1390,11 +1401,11 @@ mod tests {
             ),
             (
                 of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(Screen::Hidden(None, false))),
+                    .with(Clause::Screen(gone(None, Unseen::All))),
                 "1 is done, none shown — gc shows them",
             ),
             (
-                screen(Screen::Hidden(Some(Hidden::Done), false)),
+                screen(gone(Some(Hidden::Done), Unseen::All)),
                 ", none shown — the Done switch in [5] Filters shows them",
             ),
             (
@@ -1436,11 +1447,15 @@ mod tests {
     fn rows_7() -> Vec<(Msg, &'static str)> {
         vec![
             (
-                screen(Screen::Hidden(None, true)),
+                screen(gone(None, Unseen::Lone)),
+                ", not shown — gc shows it",
+            ),
+            (
+                screen(gone(None, Unseen::Acted)),
                 ", the line it acted on is not shown — gc shows it",
             ),
             (
-                screen(Screen::Hidden(Some(Hidden::Later), true)),
+                screen(gone(Some(Hidden::Later), Unseen::Acted)),
                 ", the line it acted on is not shown — the Later switch in \
                  [5] Filters shows it",
             ),

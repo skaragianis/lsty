@@ -272,6 +272,7 @@ pub(super) fn blocked(
         (None, false) => Some(Then::Unstarted),
         (None, true) => Some(Then::Finish(None)),
     };
+    let then = typable(then, press.escapes);
     let want = Blocked {
         by: by.collect(),
         cycle: !back.is_empty(),
@@ -281,6 +282,24 @@ pub(super) fn blocked(
         *said == want,
         "{at:?} is blocked by {said:?}, not {want:?}: {key}"
     );
+}
+
+/// `then`, or, where it would name a task by its line, which no command
+/// does, the step that shows it.
+fn typable(then: Option<Then>, escapes: usize) -> Option<Then> {
+    let line = |n: &Name| matches!(n, Name::Line(_));
+    let lost = match &then {
+        Some(Then::Finish(Some(names)) | Then::Do(names)) => {
+            names.iter().any(line)
+        }
+        Some(Then::Undep(task, on)) => line(task) || on.iter().any(line),
+        _ => false,
+    };
+    if lost {
+        Some(Then::Step(escapes))
+    } else {
+        then
+    }
 }
 
 /// The tasks the hint of a do over `targets`, refused as blocked at `at`,

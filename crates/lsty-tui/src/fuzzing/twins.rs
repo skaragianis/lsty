@@ -1,6 +1,11 @@
 //! A refusal of a twin, read against the rows the list shows after the key.
 
-use lsty_core::{config::Hidden, dates::Date, errs::Id, todotxt::Line};
+use lsty_core::{
+    config::Hidden,
+    dates::Date,
+    errs::{Id, Show},
+    todotxt::Line,
+};
 
 use super::{
     At, Files, Message, Press, Rows, Spot,
@@ -129,13 +134,13 @@ impl Refusal<'_> {
         let at = twins.step.as_ref().map(|s| self.line(s));
         match &twins.left {
             Left::Named(names) => self.named(twins.lines, names, at),
-            Left::Hidden(switch, other) => {
+            Left::Hidden(show, other) => {
                 assert!(!other, "acted on none: {}", self.press.name);
-                self.hidden(twins.lines, *switch);
+                self.hidden(twins.lines, *show);
             }
-            Left::Unshown(names, switch, other) => {
+            Left::Unshown(names, show, other) => {
                 self.named(twins.lines, names, at);
-                self.acted_hidden(*switch, *other);
+                self.acted_hidden(*show, *other);
             }
             Left::Bare(file) => self.bare(twins.lines, *file, at),
         }
@@ -235,10 +240,10 @@ impl Refusal<'_> {
 
     /// The lines of todo.txt that hold the id are `lines`, and the hint
     /// is of the one the key acted on.
-    fn hidden(&self, lines: usize, switch: Option<Hidden>) {
+    fn hidden(&self, lines: usize, show: Show) {
         let held = self.on(0);
         assert!(held.len() == lines, "{lines} lines: {}", self.press.name);
-        self.acted_hidden(switch, false);
+        self.acted_hidden(show, false);
     }
 
     /// The line the key acted on: the one the `step` names, else the first
@@ -252,18 +257,19 @@ impl Refusal<'_> {
             .unwrap_or_else(|| panic!("no line: {}", self.press.name))
     }
 
-    /// The line of todo.txt the key acted on is no row, and `switch` is the
-    /// first switch that is off and hides it, `gc` when none is; `other`
-    /// says whether a row shows another twin.
-    fn acted_hidden(&self, switch: Option<Hidden>, other: bool) {
+    /// The line of todo.txt the key acted on is no row, and `show` has the
+    /// first switch that is off and hides it, `gc` when none is, after
+    /// the `<Esc>` to the list; `other` says whether a row shows another twin.
+    fn acted_hidden(&self, show: Show, other: bool) {
         let name = self.press.name;
+        assert_eq!(show.esc, self.press.escapes, "{name}");
         let acted = self.acted(None);
         assert!(!self.rows.values().any(|r| *r == acted), "shown: {name}");
         let others = self.rows.values().any(|r| r.0 == 0 && self.holds(*r));
         assert_eq!(others, other, "{name}");
         let line = line_at(self.press.files[1], acted)
             .unwrap_or_else(|| panic!("no line {acted:?}: {name}"));
-        assert_eq!(self.hiding(&Line::parse(line)), switch, "{name}");
+        assert_eq!(self.hiding(&Line::parse(line)), show.switch, "{name}");
     }
 
     /// The first switch that is off and hides `line` of todo.txt.
