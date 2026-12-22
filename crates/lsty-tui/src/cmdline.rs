@@ -242,7 +242,6 @@ impl Model {
             self.fail_line(&takes_no_tasks(&first));
             return Vec::new();
         }
-        let key = (first == "wontdo").then_some(Action::Wontdo);
         words[0] = first;
         let (ids, tasks) = if range {
             let Some((lo, hi)) = self.range_rows() else {
@@ -253,7 +252,7 @@ impl Model {
             let at =
                 |row: &Row| Target::at(row.source, i64::from(row.nr.get()));
             let targets = rows.iter().map(at).collect();
-            let refusal = key.and_then(|key| self.key_refuses(key, lo, hi));
+            let refusal = self.range_refusal(&words[0], lo, hi);
             (ids, Some(Range { targets, refusal }))
         } else {
             (Vec::new(), None)
@@ -341,6 +340,34 @@ impl Model {
             return None;
         };
         Some(why)
+    }
+
+    /// Why the command `name` is refused over the rows `lo..=hi` when it
+    /// writes nothing there, as its key would be.
+    fn range_refusal(
+        &self,
+        name: &str,
+        lo: usize,
+        hi: usize,
+    ) -> Option<Refusal> {
+        match inline_command(name)? {
+            "wontdo" => self.key_refuses(Action::Wontdo, lo, hi),
+            "do" => self.half_archived(lo, hi).then_some(Refusal::Closed),
+            _ => None,
+        }
+    }
+
+    /// Whether the rows `lo..=hi` show an unmarked line beside a task of
+    /// the todo file. Where `:do` wrote nothing, that line is of the done
+    /// file: an unmarked one of the todo file is open.
+    fn half_archived(&self, lo: usize, hi: usize) -> bool {
+        let rows = self.rows_between(lo, hi);
+        let unmarked = |row: &Row| {
+            let task = self.snap.task(row.id);
+            task.is_some_and(|task| !self.snap.line(task).is_done())
+        };
+        rows.iter().any(|row| row.source == errs::Source::Todo)
+            && rows.iter().any(unmarked)
     }
 
     /// Runs a command of the screen itself. The commands it hands back

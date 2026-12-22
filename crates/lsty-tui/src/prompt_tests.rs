@@ -760,6 +760,23 @@ const COUNTED: &[Counted] = &[
         "jV:do<CR>",
         "2 is already archived; use :reopen 2 first",
     ),
+    // a done row beside an unmarked line of the done file is refused as `x`
+    // is; marked rows of both files keep their own words
+    (
+        "x 2026-09-29 A\n|B\n",
+        "Vj:do<CR>",
+        "some are archived \u{2014} nothing changed",
+    ),
+    (
+        "x pri:A\n|B\n",
+        "Vj:done<CR>",
+        "some are archived \u{2014} nothing changed",
+    ),
+    (
+        "x 2026-09-29 A\n|x 2026-09-01 B\n",
+        "Vj:do<CR>",
+        "1 is already done; 2 is already done",
+    ),
     // Every task passed over: the line says what its key says (the refusal
     // rows are in `a_refused_key_says_what_it_always_said`).
     (
