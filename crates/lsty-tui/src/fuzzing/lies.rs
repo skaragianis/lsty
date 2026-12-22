@@ -12,9 +12,9 @@ use std::{
 use jiff::civil::Date;
 use lsty_core::{
     errs::{
-        self, Added, After, Back, Clause as C, Count, Did, Fixed, Hidden,
-        Lsty, Notice, Of as O, Pass, Phrase, Screen, Show, Shown, Source,
-        TaskWords, Tasks, Unseen, Verb, Waits, Way, Words, render_all,
+        self, Added, After, Back, Clause as C, Count, Did, Fixed, Lsty,
+        Notice, Of as O, Pass, Phrase, Screen, Show, Shown, Source, TaskWords,
+        Tasks, Unseen, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
     todotxt::{Holder, Line, Nr, Tags, TokenView},
@@ -29,7 +29,7 @@ use super::{
     has_id, line_at, own,
     said::{ClauseKind, KindName, Shut},
 };
-use crate::said::shown;
+use crate::{said::shown, sidebar::TOGGLES};
 
 mod parts;
 
@@ -718,13 +718,13 @@ impl Leaf<'_> {
                 nth(did, [(Lie::TasksDidAs, other_did(*did))], j)
             }
             Self::Hidden(show) => {
-                let switch = other_hidden(show.switch);
                 let others = [
-                    Show { switch, ..*show },
-                    Show {
-                        esc: usize::from(show.esc == 0),
-                        ..*show
-                    },
+                    other_hidden(show),
+                    Show::new(
+                        usize::from(show.esc() == 0),
+                        show.gc(),
+                        show.switches().to_vec(),
+                    ),
                 ];
                 nth(show, others.map(|other| (Lie::HiddenSwitch, other)), j)
             }
@@ -892,16 +892,16 @@ const fn other_did(did: Did) -> Did {
     }
 }
 
-/// The switch said hidden other than `switch`: the first switch that hides
-/// the twin, else `gc` (`hint.rs`).
-const fn other_hidden(switch: Option<Hidden>) -> Option<Hidden> {
-    match switch {
-        None => Some(Hidden::Done),
-        Some(Hidden::Later) => Some(Hidden::Blocked),
-        Some(Hidden::Blocked) => Some(Hidden::Later),
-        Some(Hidden::Done) => Some(Hidden::Archive),
-        Some(Hidden::Archive) => None,
+/// Switches said hidden other than those of `show`: one more that is not
+/// said, or one fewer when all are (`view.rs`).
+fn other_hidden(show: &Show) -> Show {
+    let mut switches = show.switches().to_vec();
+    let unsaid = TOGGLES.into_iter().find(|w| !switches.contains(w));
+    match unsaid {
+        Some(what) => switches.push(what),
+        None => _ = switches.pop(),
     }
+    Show::new(show.esc(), show.gc(), switches)
 }
 
 /// The notice `notice` that some line the key is over is done (`SomeDone`)

@@ -115,15 +115,15 @@ enum At {
 
 /// What a refusal says after the lines it names: nothing, the step that
 /// gives the row, or the line of the done file, a new id, what shows the
-/// others (`gc` or a switch), or the file of its lines.
+/// others (`gc` or switches), or the file of its lines.
 #[derive(Clone, Copy, Debug)]
 enum After {
     Bare,
     NewId(usize),
     NewIdDone(u32),
     Gc,
-    Switch(Hidden),
-    Acted(Option<Hidden>),
+    Switch(&'static [Hidden]),
+    Acted(&'static [Hidden]),
     Of(Source),
 }
 
@@ -143,8 +143,8 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
         D(n) => typed::line(n, true),
     };
     let twins = C::Twins(id.into(), lines, also.iter().map(at).collect());
-    let hidden = |switch, unseen| {
-        let show = Show { esc: 0, switch };
+    let hidden = |switches: &[Hidden], unseen| {
+        let show = Show::new(0, false, Vec::from(switches));
         Some(C::Screen(Screen::Hidden(show, unseen)))
     };
     let then = match after {
@@ -154,8 +154,8 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
             Source::Done,
             lsty_core::todotxt::Nr::new(n).unwrap(),
         )))),
-        Gc => hidden(None, Unseen::All),
-        Switch(what) => hidden(Some(what), Unseen::All),
+        Gc => hidden(&[], Unseen::All),
+        Switch(what) => hidden(what, Unseen::All),
         Acted(what) => hidden(what, Unseen::Acted),
         Of(source) => {
             let file = typed::file(source);
@@ -166,7 +166,7 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
 }
 
 #[rustfmt::skip]
-const CASES: [Case; 82] = [
+const CASES: [Case; 85] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
     (0, OFF, "b", 3, &[R(2), R(3)], NewId(2), false),
@@ -197,44 +197,47 @@ const CASES: [Case; 82] = [
     (3, OFF, "b", 3, &[], Gc, true),
     (3, OFF, "b", 2, &[], Gc, false),
     (1, OFF, "b", 3, &[], Gc, false),
-    (3, OFF, "b", 3, &[], Switch(Hidden::Done), false),
-    (3, OFF, "e", 2, &[], Switch(Hidden::Done), true),
-    (3, OFF, "e", 2, &[], Switch(Hidden::Later), false),
+    (3, OFF, "b", 3, &[], Switch(&[Hidden::Done]), false),
+    (3, OFF, "e", 2, &[], Switch(&[Hidden::Done]), true),
+    (3, OFF, "e", 2, &[], Switch(&[Hidden::Later]), false),
     (3, OFF, "e", 2, &[], Gc, false),
     (3, &[], "e", 2, &[], Gc, true),
-    (3, OFF, "l", 2, &[], Switch(Hidden::Later), true),
-    (3, OFF, "k", 2, &[], Switch(Hidden::Blocked), true),
-    (4, OFF, "m", 2, &[], Switch(Hidden::Done), true),
+    (3, OFF, "l", 2, &[], Switch(&[Hidden::Later]), true),
+    (3, OFF, "k", 2, &[], Switch(&[Hidden::Blocked]), true),
+    (4, OFF, "m", 2, &[], Switch(&[Hidden::Done]), true),
     (4, OFF, "m", 2, &[], Gc, false),
-    (3, OFF, "p", 2, &[], Switch(Hidden::Later), true),
+    (3, OFF, "p", 2, &[], Switch(&[Hidden::Later]), true),
     (3, OFF, "s", 2, &[], Gc, true),
-    (3, OFF, "s", 2, &[], Switch(Hidden::Blocked), false),
+    (3, OFF, "s", 2, &[], Switch(&[Hidden::Blocked]), false),
     (3, OFF, "w", 2, &[], Gc, true),
-    (3, OFF, "y", 2, &[], Switch(Hidden::Later), false),
-    (3, &[Hidden::Later, Hidden::Blocked, Hidden::Archive], "y", 2, &[], Switch(Hidden::Later), true),
+    (3, OFF, "y", 2, &[], Switch(&[Hidden::Later]), false),
+    (3, OFF, "y", 2, &[], Switch(&[Hidden::Done, Hidden::Later]), true),
+    (3, &[Hidden::Later, Hidden::Blocked, Hidden::Archive], "y", 2, &[], Switch(&[Hidden::Later]), true),
     (3, &[], "y", 2, &[], Gc, true),
-    (3, OFF, "j", 2, &[], Switch(Hidden::Later), true),
-    (3, OFF, "j", 2, &[], Switch(Hidden::Blocked), false),
+    (3, OFF, "j", 2, &[], Switch(&[Hidden::Later, Hidden::Blocked]), true),
+    (3, OFF, "j", 2, &[], Switch(&[Hidden::Later]), false),
+    (3, OFF, "j", 2, &[], Switch(&[Hidden::Blocked]), false),
     (3, OFF, "h", 2, &[], Gc, true),
-    (3, OFF, "h", 2, &[], Switch(Hidden::Blocked), false),
+    (3, OFF, "h", 2, &[], Switch(&[Hidden::Blocked]), false),
     // the other lines named, none a row, and what shows the first
     (13, OFF, "b", 3, &[L(3), L(4)], Gc, true),
-    (13, OFF, "b", 3, &[L(3), L(4)], Switch(Hidden::Done), false),
+    (13, OFF, "b", 3, &[L(3), L(4)], Switch(&[Hidden::Done]), false),
     (13, OFF, "b", 3, &[L(3)], Gc, false),
     // the line acted on is no row, another twin is: it is the one hidden
-    (14, OFF, "b", 3, &[R(1), L(4)], Acted(None), true),
+    (14, OFF, "b", 3, &[R(1), L(4)], Acted(&[]), true),
     (14, OFF, "b", 3, &[R(1), L(4)], Gc, false),
     // it is the line pressed, not the first twin, that is hidden
-    (16, OFF, "b", 3, &[R(1), L(3)], Acted(None), true),
+    (16, OFF, "b", 3, &[R(1), L(3)], Acted(&[]), true),
     (16, OFF, "b", 3, &[R(1), L(3)], Gc, false),
-    (10, OFF, "b", 3, &[], Acted(None), false),
+    (10, OFF, "b", 3, &[], Acted(&[]), false),
     (10, OFF, "b", 3, &[], Gc, false),
     // and when the line acted on is a row, nothing is none shown
     (1, OFF, "b", 3, &[L(3), L(4)], Gc, false),
-    (9, OFF, "j", 2, &[L(22)], Switch(Hidden::Later), false),
-    (15, OFF, "j", 2, &[R(1)], Acted(Some(Hidden::Later)), true),
-    (15, OFF, "j", 2, &[R(1)], Acted(Some(Hidden::Blocked)), false),
-    (15, OFF, "j", 2, &[R(1)], Switch(Hidden::Later), false),
+    (9, OFF, "j", 2, &[L(22)], Switch(&[Hidden::Later]), false),
+    (15, OFF, "j", 2, &[R(1)], Acted(&[Hidden::Later, Hidden::Blocked]), true),
+    (15, OFF, "j", 2, &[R(1)], Acted(&[Hidden::Later]), false),
+    (15, OFF, "j", 2, &[R(1)], Acted(&[Hidden::Blocked]), false),
+    (15, OFF, "j", 2, &[R(1)], Switch(&[Hidden::Later]), false),
     (9, OFF, "j", 2, &[L(22)], Gc, false),
     (3, OFF, "m", 2, &[], Bare, true),
     (3, OFF, "m", 3, &[], Bare, false),

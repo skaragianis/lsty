@@ -745,22 +745,32 @@ fn unlinked(name: &Shown, why: &str) -> String {
 }
 
 /// What the tail of a refusal says when no row shows what a step would
-/// name, and the step that shows it.
-fn hidden(show: Show, unseen: Unseen) -> String {
-    let mut step = show.switch.map_or_else(
-        || "gc".to_owned(),
-        |what| format!("the {} switch in [5] Filters", what.label()),
-    );
-    if show.esc > 0 {
-        let then = if show.switch.is_some() { ", then" } else { "" };
-        step = format!("{}{then} {step}", "<Esc>".repeat(show.esc));
-    }
-    match unseen {
-        Unseen::All => format!(", none shown — {step} shows them"),
-        Unseen::Acted => {
-            format!(", the line it acted on is not shown — {step} shows it")
+/// name, and the steps that show it.
+fn hidden(show: &Show, unseen: Unseen) -> String {
+    let names: Vec<_> = show.switches().iter().map(|w| w.label()).collect();
+    let switches = names.split_last().map(|(last, rest)| {
+        if rest.is_empty() {
+            format!("the {last} switch in [5] Filters")
+        } else {
+            let rest = rest.join(", ");
+            format!("the {rest} and {last} switches in [5] Filters")
         }
-        Unseen::Lone => format!(", not shown — {step} shows it"),
+    });
+    let gc = show.gc().then(|| "gc".to_owned());
+    let steps: Vec<_> = gc.into_iter().chain(switches).collect();
+    let mut step = steps.join(" and ");
+    if show.esc() > 0 {
+        let then = if names.is_empty() { "" } else { ", then" };
+        step = format!("{}{then} {step}", "<Esc>".repeat(show.esc()));
+    }
+    let many = usize::from(show.gc()) + names.len() > 1;
+    let shows = if many { "show" } else { "shows" };
+    match unseen {
+        Unseen::All => format!(", none shown — {step} {shows} them"),
+        Unseen::Acted => {
+            format!(", the line it acted on is not shown — {step} {shows} it")
+        }
+        Unseen::Lone => format!(", not shown — {step} {shows} it"),
     }
 }
 
@@ -796,7 +806,7 @@ fn on_screen<'a>(w: W<'a>, screen: &'a Screen) -> W<'a> {
         Screen::Theme(name, path) => {
             saved(&format!("theme {name}"), path.as_deref())
         }
-        Screen::Hidden(show, unseen) => hidden(*show, *unseen),
+        Screen::Hidden(show, unseen) => hidden(show, *unseen),
         Screen::NewId(at) => format!(" — :id {at} gives one a new id"),
         Screen::RenewId(at) => format!(" — :id {at} gives it a new id"),
         Screen::Sticky => "hides at the next key or in 2 seconds".to_owned(),
@@ -1070,7 +1080,8 @@ mod tests {
     }
 
     fn gone(switch: Option<Hidden>, unseen: Unseen) -> Screen {
-        Screen::Hidden(Show { esc: 0, switch }, unseen)
+        let switches = switch.into_iter().collect();
+        Screen::Hidden(Show::new(0, false, switches), unseen)
     }
 
     /// Rows of [`each_clause_says_its_words`], part 1.
@@ -1442,10 +1453,40 @@ mod tests {
         ]
     }
 
-    /// Rows of [`each_clause_says_its_words`], part 7: an id put in place
-    /// of one that does not find its task.
-    fn rows_7() -> Vec<(Msg, &'static str)> {
+    /// Rows of [`each_clause_says_its_words`], part 9: the steps that show
+    /// tasks no row shows.
+    fn rows_9() -> Vec<(Msg, &'static str)> {
+        let steps = |esc, gc, switches: &[Hidden], unseen| {
+            screen(Screen::Hidden(
+                Show::new(esc, gc, switches.to_vec()),
+                unseen,
+            ))
+        };
         vec![
+            (
+                steps(
+                    0,
+                    false,
+                    &[Hidden::Later, Hidden::Blocked],
+                    Unseen::All,
+                ),
+                ", none shown — the Later and Blocked switches in [5] \
+                 Filters show them",
+            ),
+            (
+                steps(0, true, &[Hidden::Done], Unseen::Lone),
+                ", not shown — gc and the Done switch in [5] Filters show it",
+            ),
+            (
+                steps(
+                    1,
+                    true,
+                    &[Hidden::Done, Hidden::Later, Hidden::Blocked],
+                    Unseen::Acted,
+                ),
+                ", the line it acted on is not shown — <Esc>, then gc and \
+                 the Done, Later and Blocked switches in [5] Filters show it",
+            ),
             (
                 screen(gone(None, Unseen::Lone)),
                 ", not shown — gc shows it",
@@ -1459,6 +1500,13 @@ mod tests {
                 ", the line it acted on is not shown — the Later switch in \
                  [5] Filters shows it",
             ),
+        ]
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 7: an id put in place
+    /// of one that does not find its task.
+    fn rows_7() -> Vec<(Msg, &'static str)> {
+        vec![
             (
                 of("1", Of::IsNowId("vpa1".into(), "old/key".into()))
                     .with(Clause::Followed(vec![n("2")], "vpa1".into()))
@@ -1564,6 +1612,7 @@ mod tests {
             rows_6(),
             rows_7(),
             rows_8(),
+            rows_9(),
         ]
         .concat();
         for (mut msg, want) in table {

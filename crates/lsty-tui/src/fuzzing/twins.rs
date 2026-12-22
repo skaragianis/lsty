@@ -136,11 +136,11 @@ impl Refusal<'_> {
             Left::Named(names) => self.named(twins.lines, names, at),
             Left::Hidden(show, other) => {
                 assert!(!other, "acted on none: {}", self.press.name);
-                self.hidden(twins.lines, *show);
+                self.hidden(twins.lines, show);
             }
             Left::Unshown(names, show, other) => {
                 self.named(twins.lines, names, at);
-                self.acted_hidden(*show, *other);
+                self.acted_hidden(show, *other);
             }
             Left::Bare(file) => self.bare(twins.lines, *file, at),
         }
@@ -240,7 +240,7 @@ impl Refusal<'_> {
 
     /// The lines of todo.txt that hold the id are `lines`, and the hint
     /// is of the one the key acted on.
-    fn hidden(&self, lines: usize, show: Show) {
+    fn hidden(&self, lines: usize, show: &Show) {
         let held = self.on(0);
         assert!(held.len() == lines, "{lines} lines: {}", self.press.name);
         self.acted_hidden(show, false);
@@ -257,25 +257,25 @@ impl Refusal<'_> {
             .unwrap_or_else(|| panic!("no line: {}", self.press.name))
     }
 
-    /// The line of todo.txt the key acted on is no row, and `show` has the
-    /// first switch that is off and hides it, `gc` when none is, after
+    /// The line of todo.txt the key acted on is no row, and `show` has
+    /// each switch that is off and hides it, `gc` when none does, after
     /// the `<Esc>` to the list; `other` says whether a row shows another twin.
-    fn acted_hidden(&self, show: Show, other: bool) {
+    fn acted_hidden(&self, show: &Show, other: bool) {
         let name = self.press.name;
-        assert_eq!(show.esc, self.press.escapes, "{name}");
+        assert_eq!(show.esc(), self.press.escapes, "{name}");
         let acted = self.acted(None);
         assert!(!self.rows.values().any(|r| *r == acted), "shown: {name}");
         let others = self.rows.values().any(|r| r.0 == 0 && self.holds(*r));
         assert_eq!(others, other, "{name}");
         let line = line_at(self.press.files[1], acted)
             .unwrap_or_else(|| panic!("no line {acted:?}: {name}"));
-        assert_eq!(self.hiding(&Line::parse(line)), show.switch, "{name}");
+        assert_eq!(self.hiding(&Line::parse(line)), show.switches(), "{name}");
     }
 
-    /// The first switch that is off and hides `line` of todo.txt.
-    fn hiding(&self, line: &Line) -> Option<Hidden> {
+    /// The switches that are off and hide `line` of todo.txt.
+    fn hiding(&self, line: &Line) -> Vec<Hidden> {
         let hides = |w: &Hidden| !self.shows.on(*w) && self.hides(*w, line);
-        TOGGLES.into_iter().find(hides)
+        TOGGLES.into_iter().filter(hides).collect()
     }
 
     /// Whether the switch `what` hides `line` of todo.txt: a task started
