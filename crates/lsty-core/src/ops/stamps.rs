@@ -99,17 +99,18 @@ fn head_words(line: &Line) -> impl Iterator<Item = &[u8]> {
 
 /// Whether the head word `word` of `cur` was a word of the text of `old`
 /// on `path`: a text edit (`Text`) or a typed line (`Line`) that puts it in
-/// front, where `old`'s head did not have it, and `old`'s text holds it at
-/// least as often as all of `cur` does, so a word typed in front of an
-/// equal one is not. A stamp typed as one (`Head`) never is.
+/// front, where `cur`'s head holds it more often than `old`'s head, and all
+/// of `old` holds it at least as often as all of `cur`, so a word typed in
+/// front of an equal one is not. A stamp typed as one (`Head`) never is.
 fn own(old: &Line, cur: &Line, path: Path, word: &[u8]) -> bool {
-    let count = |line: &Line| line.tokens().filter(|t| t.text == word).count();
-    if !matches!(path, Path::Text | Path::Line)
-        || head_words(old).any(|w| w == word)
-    {
-        return false;
-    }
-    count(old) >= count(cur) + head_words(cur).filter(|w| *w == word).count()
+    let in_head =
+        |line: &Line| head_words(line).filter(|w| *w == word).count();
+    let in_text =
+        |line: &Line| line.tokens().filter(|t| t.text == word).count();
+    let (was, now) = (in_head(old), in_head(cur));
+    matches!(path, Path::Text | Path::Line)
+        && now > was
+        && was + in_text(old) >= now + in_text(cur)
 }
 
 /// Whether `cur` changes the stamps of `old` in a way a write on `path`
