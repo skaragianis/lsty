@@ -880,7 +880,7 @@ pub enum Screen {
     Opened(String),
     /// A setting was set, and saved to the path when it was.
     Set(String, Option<String>),
-    /// Tasks a step would name are not shown, and the step that shows them.
+    /// Tasks a step would name are not shown, and the steps that show them.
     Hidden(Show, Unseen),
     /// The key that gives the twin, so named, a new id.
     NewId(Shown),
@@ -904,14 +904,41 @@ pub enum Screen {
     Value(String),
 }
 
-/// The step that shows tasks no row shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The steps that show tasks no row shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Show {
-    /// How many `<Esc>` first: an open line and VISUAL take neither `gc`
-    /// nor a switch.
-    pub esc: usize,
-    /// The switch that shows them, or none for `gc`.
-    pub switch: Option<Hidden>,
+    esc: usize,
+    gc: bool,
+    switches: Vec<Hidden>,
+}
+
+impl Show {
+    /// `gc` when `gc` or when no switch is named, so there is always a
+    /// step; then each of `switches`, all after `esc` presses of `<Esc>`.
+    #[must_use]
+    pub const fn new(esc: usize, gc: bool, switches: Vec<Hidden>) -> Self {
+        let gc = gc || switches.is_empty();
+        Self { esc, gc, switches }
+    }
+
+    /// How many `<Esc>` come first: an open line and VISUAL take neither
+    /// `gc` nor a switch.
+    #[must_use]
+    pub const fn esc(&self) -> usize {
+        self.esc
+    }
+
+    /// Whether `gc` is a step.
+    #[must_use]
+    pub const fn gc(&self) -> bool {
+        self.gc
+    }
+
+    /// The switches to press.
+    #[must_use]
+    pub fn switches(&self) -> &[Hidden] {
+        &self.switches
+    }
 }
 
 /// What no row shows of a refusal.

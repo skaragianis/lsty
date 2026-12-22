@@ -741,9 +741,11 @@ impl Model {
             Some(LineKind::Command) => 1,
             Some(_) => 1 + visual,
         };
-        let show = |at: Option<&errs::At>| Show {
-            esc,
-            switch: at.and_then(task).and_then(|t| scope.hiding(t)),
+        let show = |at: Option<&errs::At>| {
+            at.and_then(task).map_or_else(
+                || Show::new(esc, false, Vec::new()),
+                |t| scope.shown_by(&self.snap, t, esc),
+            )
         };
         hint.tail(places, show, said)
     }

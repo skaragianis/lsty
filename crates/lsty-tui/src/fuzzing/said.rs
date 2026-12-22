@@ -322,10 +322,10 @@ impl Twins {
                 left
             }
             (Screen::Hidden(show, unseen), Left::Bare(None), None) => {
-                Left::Hidden(*show, *unseen == Unseen::Acted)
+                Left::Hidden(show.clone(), *unseen == Unseen::Acted)
             }
             (Screen::Hidden(show, unseen), Left::Named(names), None) => {
-                Left::Unshown(names, *show, *unseen == Unseen::Acted)
+                Left::Unshown(names, show.clone(), *unseen == Unseen::Acted)
             }
             (_, left, _) => {
                 panic!(
@@ -1253,9 +1253,9 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
                 Some(Clause {
                     kind: Kind::Blocked(b),
                     ..
-                }) => b.then = Some(Then::Step(show.esc)),
+                }) => b.then = Some(Then::Step(show.esc())),
                 Some(c) if matches!(c.name, Some(Name::Line(_))) => {
-                    c.hint = Some(Hinted::Step(show.esc));
+                    c.hint = Some(Hinted::Step(show.esc()));
                 }
                 _ => {}
             }

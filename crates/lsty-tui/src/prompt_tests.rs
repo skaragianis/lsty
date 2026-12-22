@@ -349,8 +349,8 @@ const COUNTED: &[Counted] = &[
     (
         "x 2026-12-01 A id:k t:2099-01-01\nx 2026-12-01 B id:k\nC\n",
         ":set hidden_tasks=later,archive,done<CR>:reopen id:k<CR>",
-        "id:k is on 2 lines, none shown \u{2014} <Esc>, then the Done switch \
-         in [5] Filters shows them",
+        "id:k is on 2 lines, none shown \u{2014} <Esc>, then the Done and \
+         Later switches in [5] Filters show them",
     ),
     // a task no row shows and no id finds: the step that shows it in
     // place of a command that could not be typed, and after it the command
@@ -370,7 +370,7 @@ const COUNTED: &[Counted] = &[
         "line 2 would be empty, not shown \u{2014} the Done switch in [5] \
          Filters shows it",
     ),
-    // hidden by the switch and the search: the switch first, then `gc`
+    // turning the switch on leaves the search: then only `gc` is said
     (
         "A id:a\nx 2026-09-01 dep:a\n",
         ":set hidden_tasks=done<CR>/A<CR>dd:set hidden_tasks=<CR>dd",
@@ -437,12 +437,55 @@ const COUNTED: &[Counted] = &[
         "/C<CR>V<Esc>zi<C-w>2gvgtdep:k<CR>",
         "id:k is on 2 lines, none shown \u{2014} <Esc> gc shows them",
     ),
-    // the first switch that hides the first twin: Later before Blocked
+    // every switch that hides the first twin is named, Later before Blocked
     (
         "A id:k t:2099-01-01 dep:q\nx 2026-12-01 B id:k\nQ id:q\n",
         ":set hidden_tasks=later,blocked,done<CR>:do id:k<CR>",
-        "id:k is on 2 lines, none shown \u{2014} <Esc>, then the Later \
-         switch in [5] Filters shows them",
+        "id:k is on 2 lines, none shown \u{2014} <Esc>, then the Later and \
+         Blocked switches in [5] Filters show them",
+    ),
+    // the switches and the search: `gc` and each switch, but not the one
+    // of a category the search asks for, which `gc` drops
+    (
+        "x 2026-12-01 A id:k\nx 2026-12-01 B id:k\nC\n",
+        ":set hidden_tasks=done<CR>/C<CR>:do id:k<CR>",
+        "id:k is on 2 lines, none shown \u{2014} <Esc>, then gc and the Done \
+         switch in [5] Filters show them",
+    ),
+    (
+        "x 2026-12-01 A id:k\nx 2026-12-01 B id:k\nC\n",
+        ":set hidden_tasks=done<CR>/is:done C<CR>:do id:k<CR>",
+        "id:k is on 2 lines, none shown \u{2014} <Esc>, then gc and the Done \
+         switch in [5] Filters show them",
+    ),
+    (
+        "A id:k t:2099-01-01 dep:q\nB id:k t:2099-01-01\nQ id:q\n",
+        ":set hidden_tasks=later,blocked<CR>/Q<CR>:do id:k<CR>",
+        "id:k is on 2 lines, none shown \u{2014} <Esc>, then gc and the Later \
+         and Blocked switches in [5] Filters show them",
+    ),
+    // a category the search asks for keeps its switch out while the search
+    // matches
+    (
+        "x 2026-12-01 A id:k t:2099-01-01\nx 2026-12-01 B id:k t:2099-01-01\n",
+        ":set hidden_tasks=done,later<CR>/is:done<CR>:do id:k<CR>",
+        "id:k is on 2 lines, none shown \u{2014} <Esc>, then the Later switch \
+         in [5] Filters shows them",
+    ),
+    // a lone task hidden by both names both, and so does the line acted
+    // on beside a twin a row shows
+    (
+        "A id:a\nx 2026-09-01 dep:a\n",
+        ":set hidden_tasks=done<CR>/A<CR>dd",
+        "line 2 would be empty, not shown \u{2014} gc and the Done switch in \
+         [5] Filters show it",
+    ),
+    (
+        "x 2026-12-01 A id:k\nB id:k\n",
+        ":set auto_archive<CR>:set hidden_tasks=later<CR>/-is:later<CR>j\
+         gtt:2099-01-01<CR>x",
+        "id:k is on 2 lines, also on 1, the line it acted on is not shown \
+         \u{2014} gc and the Later switch in [5] Filters show it",
     ),
     (
         "x 2026-12-01 A id:k\nB id:k\nD\n",
@@ -1180,15 +1223,29 @@ fn a_hint_shows_the_step_only_for_a_task_that_cannot_be_typed() {
         ),
     ];
     for (hint, want) in rows {
-        let show = |at: Option<&errs::At>| Show {
-            esc: 0,
-            switch: at.filter(|at| at.nr == nr(2)).map(|_| Hidden::Later),
+        let show = |at: Option<&errs::At>| {
+            let later = at.filter(|at| at.nr == nr(2)).map(|_| Hidden::Later);
+            Show::new(0, false, later.into_iter().collect())
         };
         let got = hint.tail(&Places::new(), show, Clone::clone);
         let got =
             errs::render_all(&[got], crate::said::shown, &Lsty::TUI, false);
         assert_eq!(errs::lossy(&got), want);
     }
+    // a line the list no longer has: `gc`
+    let gone = errs::At {
+        source: errs::Source::Todo,
+        nr: nr(9),
+    };
+    let hint = Hint::Twin {
+        acted: None,
+        lines: vec![gone],
+    };
+    let (_dir, model) =
+        crate::test_util::workdir_model("A\n", Config::default());
+    let got = model.hint_tail(&hint, &Places::new());
+    let got = errs::render_all(&[got], crate::said::shown, &Lsty::TUI, false);
+    assert_eq!(errs::lossy(&got), ", none shown \u{2014} gc shows them");
 }
 
 #[test]

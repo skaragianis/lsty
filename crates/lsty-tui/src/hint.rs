@@ -55,7 +55,7 @@ impl Hint {
     /// up that it can take: by its row in `places`, else by its line of the
     /// done file. A command that would name a task by a line or words gives
     /// way to the step that shows it. A line of todo.txt no row shows is
-    /// first brought into view by the step `show` gives for it, and it says
+    /// first brought into view by the steps `show` gives for it, and it says
     /// so when another twin is a row. A renewal names its line by its row,
     /// else by its line.
     pub(crate) fn tail(
