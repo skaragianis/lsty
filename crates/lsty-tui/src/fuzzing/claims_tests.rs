@@ -12,6 +12,7 @@ use super::*;
 use crate::{
     fuzzing::{
         At, Link, Said, Side, held_as, line_named, named_places, shown,
+        waits::blocked_at,
     },
     history::Again,
     test_util::{Board, keys},
@@ -707,6 +708,11 @@ fn waits_name_their_tasks() {
         let got = (clause.name, clause.kind);
         assert_eq!(got, (Some(Name::Row(2)), kind), "{text}");
     }
+    // a done line waits for nothing: a start of it is not refused
+    let files = |todo: &[u8]| [todo.to_vec(), Vec::new()];
+    assert!(blocked_at(&files(b"H dep:o\nO id:o"), (0, 0)));
+    let done = files(b"x 2026-09-29 H dep:o\nO id:o");
+    assert!(!blocked_at(&done, (0, 0)));
 }
 
 /// The clauses of a reopen are read once.

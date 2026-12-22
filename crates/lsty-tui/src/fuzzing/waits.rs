@@ -53,8 +53,12 @@ fn open(files: &Files, at: Spot) -> bool {
     line_at(files, at).is_some_and(|l| !Line::parse(l).is_done())
 }
 
-/// The prerequisites of the line `at` that block it: those open.
+/// The prerequisites of the open line `at` that block it: those open; none
+/// for a done line, which nothing blocks.
 fn open_blockers(files: &Files, at: Spot) -> Vec<(Spot, String)> {
+    if !open(files, at) {
+        return Vec::new();
+    }
     let mut blockers = prereqs(files, at);
     blockers.retain(|(b, _)| open(files, *b));
     blockers
