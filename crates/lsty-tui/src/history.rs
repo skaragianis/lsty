@@ -138,6 +138,8 @@ pub(crate) struct Stopped {
 pub(crate) struct History {
     pub(crate) undo: Vec<Step>,
     pub(crate) redo: Vec<Step>,
+    /// The steps this input let go of whose lines may be nowhere else.
+    pub(crate) dropped: Vec<Step>,
     /// Any other key, or a mouse press, ends it; a message neither ends nor
     /// extends it.
     pub(crate) stopped: Option<Stopped>,
@@ -294,13 +296,27 @@ impl Model {
                 let hint = e.hint_said().and_then(Msg::clause);
                 let taken =
                     matches!(hint, Some(Clause::Hint(Hint::NowOn(..))));
-                if e.code() == Code::ExpectMismatch && !taken {
-                    self.hist.stack(way).pop();
+                if !taken
+                    && matches!(e.code(), Code::ExpectMismatch | Code::Cycle)
+                {
+                    self.let_go(way, e.code());
                 }
                 self.fail(&e);
                 e.code() == Code::LockTimeout
             }
         }
+    }
+
+    /// Drops the top step of the stack `way` turns, refused for `code`. One
+    /// refused for a loop takes the links it cut or took with it: a paste
+    /// that wrote them would close the same loop.
+    fn let_go(&mut self, way: Way, code: Code) {
+        let step = self.hist.stack(way).pop();
+        let looped = step.as_ref().filter(|_| code == Code::Cycle);
+        if let Some((step, yank)) = looped.zip(self.clip.as_mut()) {
+            yank.forget(step.id);
+        }
+        self.hist.dropped.extend(step);
     }
 
     /// Shows the files an undo or redo wrote and keeps its record on

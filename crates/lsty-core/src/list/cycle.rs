@@ -21,6 +21,10 @@ pub(super) fn members(snap: &Snapshot) -> Vec<usize> {
     // it needs no search of its own, and one that reaches it finishes it.
     for (root, task) in snap.tasks.iter().enumerate() {
         if task.links.blockers > 0 {
+            // The searches hold at most every task, once: room for them all
+            // is one allocation, not one per doubling.
+            search.stack.reserve(snap.tasks.len());
+            search.work.reserve(snap.tasks.len());
             search.search(root);
         }
     }
@@ -84,12 +88,8 @@ impl<'a, L: Fn(&'a Snapshot, &'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
         if self.nodes.get(root).map(|n| n[NUMBER]) != Some(UNSEEN) {
             return;
         }
-        // A search holds at most every task, once: room for them all is
-        // one allocation, not one per doubling.
-        self.stack.reserve(self.nodes.len());
         self.enter(root);
         let mut work = std::mem::take(&mut self.work);
-        work.reserve(self.nodes.len());
         work.push((root, 0));
         while let Some((node, pos)) = work.pop() {
             let Some(target) = self.link(node, pos) else {
@@ -360,7 +360,7 @@ impl Hasher for Spread {
 /// walk stays within the class of its task: a loop is in one class, so a
 /// link between two classes closes none.
 pub(crate) struct Loops<'a> {
-    pub(crate) snap: &'a Snapshot,
+    snap: &'a Snapshot,
     links: Links,
     walked: Cell<bool>,
     search: OnceCell<RefCell<Tarjan<'a, Links>>>,
@@ -384,8 +384,14 @@ impl Loops<'_> {
             .search
             .get_or_init(|| RefCell::new(Tarjan::new(self.snap, self.links)));
         // A `pre` of another class, or one that does not reach `task`,
-        // closes none; the rest is walked within the class of `task`.
-        let pres = pres.filter(|&p| {
+        // closes none; the rest is walked within the class of `task`. One
+        // with no link reaches none: a search for it would hold room for
+        // the whole list.
+        let leads = |&p: &TaskId| {
+            let task = self.snap.task(p);
+            task.is_some_and(|p| !(self.links)(self.snap, p).is_empty())
+        };
+        let pres = pres.filter(leads).filter(|&p| {
             let mut search = search.borrow_mut();
             enter(&mut search, p);
             search.together(p.index(), task.index())

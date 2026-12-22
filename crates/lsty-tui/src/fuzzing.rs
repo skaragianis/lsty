@@ -69,7 +69,8 @@ pub(crate) use said::{
 };
 use same::{Same, Written, follows};
 use waits::{
-    blocked, cycle_in, found_by, loop_in, loops_said, waits_on, waits_on_one,
+    blocked, cycle_in, cycle_opens, found_by, no_loop_closed, waits_on,
+    waits_on_one,
 };
 
 pub use crate::field::fuzz::field_property;
@@ -704,23 +705,22 @@ impl Side {
         self.history_named(press, (now, [before, wrote]), said);
         // A moved task is the same line at the row it moved to.
         self.moved(press, (before, wrote), now);
-        let mut paths = Vec::new();
         for c in &said.clauses {
             match (&c.name, &c.kind) {
                 (Some(t), Kind::Waits(n, l)) => {
                     waits_on(press, now, (t, n, l));
                 }
                 (Some(t), Kind::Blocked(by)) => blocked(press, now, t, by),
-                (n, Kind::Cycle(p)) => cycle_in(press, now, (n.as_ref(), p)),
-                (_, Kind::Loop(path)) => {
-                    paths.push(loop_in(press, now, path));
+                (n, Kind::Cycle(c)) => {
+                    cycle_in(press, now, (n.as_ref(), &c.path));
+                    cycle_opens(press, now, c);
                 }
                 (_, kind) => {
                     assert!(kind.by() != By::Waits, "{kind:?}: {name}");
                 }
             }
         }
-        loops_said(press, &paths);
+        no_loop_closed(press);
         if said.way.is_some() {
             return Vec::new();
         }

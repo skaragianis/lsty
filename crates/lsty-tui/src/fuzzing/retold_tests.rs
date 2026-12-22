@@ -753,6 +753,4 @@ pub(super) fn undos_take_waits_off_loops(files: &impl Fn(&[u8]) -> Files) {
     let mut press = press(&rows, &[]);
     press.files = [&twins, &twins];
     press.aim = Some(Action::Undo);
-    let looped = read([C::Looped(vec![id("t"), id("t")])]);
-    said_of_lines(&press, (&rows, &twins, &twins), &Clip::default(), &looped);
 }

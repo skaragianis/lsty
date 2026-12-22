@@ -23,7 +23,7 @@ use crate::{
         finished::{finished, name_finished},
         follows,
         said::{
-            Blocked, Count as Counted, Then, tag,
+            Blocked, Count as Counted, Cycle, Then, tag,
             typed::{
                 archived_to, claim, done, file, first, fixed, id, line, of,
                 pri, read, row, task_words, tasks, token,
@@ -31,7 +31,7 @@ use crate::{
         },
         same::claim_cut,
         shown,
-        waits::{blocked_at, loops_said, waits_on},
+        waits::{blocked_at, no_loop_closed, waits_on},
     },
     history::{Again, Pair},
     msg::Cmd,
@@ -756,14 +756,10 @@ fn waits_name_their_tasks() {
         let got = first(vec![of(2, said), tail.clone()]);
         assert_eq!(got, (Some(Name::Row(2)), kind));
     }
-    let cycle = C::Cycle(typed(&[2, 1, 2]));
-    let looped = C::Looped(vec![row(2), line(1, true), row(2)]);
-    let path = vec![Name::Row(2), Name::Done(1), Name::Row(2)];
-    assert_eq!(
-        first(vec![cycle]),
-        (Some(Name::Row(2)), Kind::Cycle(rows(&[2, 1, 2])))
-    );
-    assert_eq!(first(vec![looped]), (Some(Name::Row(2)), Kind::Loop(path)));
+    let said = first(vec![C::Cycle(typed(&[2, 1, 2]), true)]);
+    let (path, there, then) = (rows(&[2, 1, 2]), true, None);
+    let kind = Kind::Cycle(Cycle { path, there, then });
+    assert_eq!(said, (Some(Name::Row(2)), kind));
 }
 
 /// The clauses of a reopen are read once.
@@ -1227,7 +1223,7 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     gone::pastes_count(files);
     pastes_relink(cut, files);
     gone::pastes_link_to_tasks(cut, files);
-    loops_said_are_read(files);
+    closed_loops_are_seen(files);
 }
 
 /// A paste puts each dependent it found as the cut left it back on an id it
@@ -1287,12 +1283,9 @@ fn pastes_relink(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     }
 }
 
-/// A loop said holds when the key brought
-/// in a link of it: a `dep:` gained, a line reopened, or a link of an id
-/// that had a twin before.
-fn loops_said_are_read(files: &impl Fn(&[u8]) -> Files) {
-    // before, after, the paths said, whether they are what the key says
-    type Said<'a> = (&'a [u8], &'a [u8], Vec<Vec<(usize, usize)>>, bool);
+/// A loop is seen when the key brought in a link of it: a `dep:` gained or a
+/// line reopened.
+fn closed_loops_are_seen(files: &impl Fn(&[u8]) -> Files) {
     // a prerequisite in done.txt blocks none, `x` or not
     let blocked =
         |done: &[u8]| blocked_at(&[b"H dep:o".into(), done.into()], (0, 0));
@@ -1300,35 +1293,30 @@ fn loops_said_are_read(files: &impl Fn(&[u8]) -> Files) {
     assert!(blocked_at(&files(b"H dep:o\nO id:o"), (0, 0)));
     assert!(!blocked_at(&files(b"x 2026-09-29 H dep:o\nO id:o"), (0, 0)));
     let rows = HashMap::new();
-    let said = |before: &[u8], after: &[u8], paths: &[Vec<(usize, usize)>]| {
+    let holds = |before: &[u8], after: &[u8]| {
         let [before, after] = [before, after].map(files);
         let mut press = press(&rows, &[]);
         press.files = [&before, &after];
-        let held = || loops_said(&press, paths);
+        let held = || no_loop_closed(&press);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
-    let ab = || vec![vec![(0, 0), (0, 1), (0, 0)]];
     let looped: &[u8] = b"A id:a dep:b\nB id:b dep:a";
-    // A twin the key brought back: the files tell neither from the other.
-    let twins: &[u8] = b"A id:a dep:a\nA id:a dep:a";
-    let stale: &[u8] = b"A id:a dep:b dep:c\nB id:b dep:a\nC id:c";
+    let unlinked: &[u8] = b"A id:a dep:b\nB id:b dep:a\nC id:c";
     // A `dep:` on twins links to the first: an id typed on the dependent
-    // closes a loop through it, which the key says.
+    // closes a loop through it.
     let twinned: &[u8] = b"A id:t dep:f\nB id:t\nX dep:t";
     let typed: &[u8] = b"A id:t dep:f\nB id:t\nX dep:t id:f";
-    let rows: [Said<'_>; 8] = [
-        (b"A id:a\nB id:b dep:a", looped, ab(), true),
-        (b"A id:a dep:b\nx B id:b dep:a", looped, ab(), true),
-        (b"A id:a dep:b\nB id:b dep:a\nB id:b", looped, ab(), true),
-        (b"A id:a", b"A id:a dep:a", vec![vec![(0, 0); 2]], true),
-        (b"A id:a dep:a", twins, vec![vec![(0, 0); 2]], true),
-        (looped, stale, ab(), false),
-        (twinned, typed, vec![vec![(0, 0), (0, 2), (0, 0)]], true),
-        (twinned, typed, vec![], false),
+    let closing: [[&[u8]; 2]; 4] = [
+        [b"A id:a\nB id:b dep:a", looped],
+        [b"A id:a dep:b\nx B id:b dep:a", looped],
+        [b"A id:a", b"A id:a dep:a"],
+        [twinned, typed],
     ];
-    for (before, after, paths, want) in rows {
-        let got = said(before, after, &paths);
-        assert_eq!(got, want, "{}", String::from_utf8_lossy(after));
+    for [before, after] in closing {
+        assert!(!holds(before, after), "{}", String::from_utf8_lossy(after));
+    }
+    for after in [unlinked, looped] {
+        assert!(holds(looped, after), "{}", String::from_utf8_lossy(after));
     }
     refused::cycles_are_staged();
     refused::cycles_of_a_reopen_are_staged();

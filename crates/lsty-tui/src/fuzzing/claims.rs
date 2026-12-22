@@ -540,6 +540,21 @@ fn echo_held(
     }
 }
 
+/// How many of the lines `own` of the clipboard a paste moves ([`moves`]):
+/// of those a refused undo or redo put there, any that may be of either file.
+fn moved_by(
+    files: &Files,
+    own: Option<&[u8]>,
+    clip: &Clip,
+) -> std::ops::RangeInclusive<usize> {
+    if !clip.dropped {
+        let n = moves(files, own, &clip.had);
+        return n..=n;
+    }
+    let all = |n| vec![n; own.map_or(0, <[u8]>::len)];
+    moves(files, own, &all(0))..=moves(files, own, &all(usize::MAX))
+}
+
 /// Each count a message says is the number it counts. A yank counts the
 /// lines it put on the clipboard (`board`); a paste the lines it added, one
 /// a task; of those the lines of what the list last copied whose task the
@@ -566,8 +581,8 @@ pub(super) fn counts_held(press: &Press<'_>, board: &Board, clip: &Clip) {
                 let own = (!foreign).then_some(text.as_slice());
                 now == then + n
                     && (press.history()
-                        || (*joined, *moved)
-                            == (joins, moves(files[0], own, &clip.had)))
+                        || *joined == joins
+                            && moved_by(files[0], own, clip).contains(moved))
             }
             Count::Did(_)
             | Count::Changed(_)

@@ -1,7 +1,7 @@
 //! The rows of a task with many links, which are read once for a call, and
 //! of the loop named when several are as short.
 
-use super::{Call, Case, SELF_WAIT, cycle, ok, said_ok, step};
+use super::{CLOSED, Call, Case, SELF_WAIT, cut, cycle, ok, said_ok, step};
 
 pub(super) const DEP: &[Case] = &[
     Case {
@@ -17,7 +17,7 @@ pub(super) const DEP: &[Case] = &[
         )],
     },
     Case {
-        name: "a loop through one of many old links is not said again",
+        name: "a line on a loop through one of many old links is refused for it",
         todo: "W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i\nA id:a\nB id:b dep:w\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\nI id:i\nJ id:j\n",
         done: None,
         steps: &[step(
@@ -25,11 +25,10 @@ pub(super) const DEP: &[Case] = &[
                 "1",
                 "W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:j",
             ),
-            said_ok(
-                "W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:j\nA id:a\nB id:b dep:w\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\nI id:i\nJ id:j\n",
-                &[
-                    "1 W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:j",
-                ],
+            cut(
+                "1 → 3 → 1 is a dependency cycle",
+                &[1, 3, 1],
+                "use lsty undep 1 on 3 first",
             ),
         )],
     },
@@ -74,16 +73,10 @@ J dep:a dep:b dep:aaaa dep:bbbb dep:cccc dep:dddd dep:eeee dep:ffff dep:gggg
         )],
     },
     Case {
-        name: "an id a task of many links names brings in a loop: it is said",
+        name: "an id a task of many links names brings in a loop: it is refused",
         todo: "T dep:w\nW id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:new dep:y\nA id:a\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\n",
         done: Some("x 2026-09-28 Y id:y dep:w\n"),
-        steps: &[step(
-            Call::Id("1", Some("new")),
-            said_ok(
-                "T dep:w id:new\nW id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:new dep:y\nA id:a\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\n",
-                &["1 is id:new", "2 → 1 → 2 is now a dependency cycle"],
-            ),
-        )],
+        steps: &[step(Call::Id("1", Some("new")), CLOSED)],
     },
     Case {
         name: "ids given to many twins a task of many links waits for: the loops it had are not new",

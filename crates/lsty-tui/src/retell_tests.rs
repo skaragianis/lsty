@@ -2,7 +2,10 @@
 
 use std::fs;
 
-use crate::test_util::{alone, keys, workdir_model};
+use crate::{
+    deps::Deps,
+    test_util::{Board, alone, deps, keys, started, workdir},
+};
 
 /// A press of keys, or what another writer does to todo.txt: leaves this
 /// text in it, or adds this line to it.
@@ -115,14 +118,170 @@ const ROWS: [Row; 9] = [
     ),
 ];
 
-#[test]
-fn a_removed_task_is_named_by_its_id_only_where_that_id_finds_it() {
-    for (todo, steps, said) in ROWS {
-        let (dir, mut model) = workdir_model(todo, alone());
+/// Lists whose other writer writes a wait the other way round after the
+/// keys took one off or on.
+const LOOPED: &str = "A id:a dep:b\nB id:b\nC\n";
+const LOOPED_NOW: Step = Outside("A id:a\nB id:b dep:a\n(D) C\n");
+const UNDEP: Step = Keys("G<C-a>:undep 1 on 2<CR>");
+const PAIR: &str = "A id:a\nB id:b\n";
+const PAIR_NOW: Step = Outside("A id:a\nB id:b dep:a\n");
+const DEP: Step = Keys(":dep 1 on 2<CR>u");
+
+/// A list another writer left on a loop.
+const ON_LOOP: &str = "A id:a dep:b\nB id:b dep:a\nC id:c\n";
+/// Both ids of two cut tasks, taken by another writer.
+const RETAKEN: Step = Outside("X id:a\nB id:b\nY id:c\n");
+const CUTS: Step = Keys("ddGdd");
+/// Both texts of two replaced tasks, changed by another writer.
+const RETOLD: Step = Outside("Now id:a\nB id:b\nNow id:c\n");
+const REPLACES: Step = Keys(":replace 1 New<CR>:replace 3 New<CR>");
+
+/// An undo or a redo that is refused for good drops its step: the key again
+/// takes the next one, and what only the step still held is the last yank.
+const REFUSED: [Row; 19] = [
+    (
+        LOOPED,
+        &[UNDEP, LOOPED_NOW, Keys("u")],
+        "can't undo: 1 → 2 → 1 would be a dependency cycle",
+    ),
+    (
+        LOOPED,
+        &[UNDEP, LOOPED_NOW, Keys("uu")],
+        "undid: 3 prioritized (D)",
+    ),
+    (
+        PAIR,
+        &[DEP, PAIR_NOW, Keys("<C-r>")],
+        "can't redo: 1 → 2 → 1 would be a dependency cycle",
+    ),
+    (
+        PAIR,
+        &[DEP, PAIR_NOW, Keys("<C-r><C-r>")],
+        "nothing to redo",
+    ),
+    // the text a replace wrote over
+    (
+        ON_LOOP,
+        &[Keys(":replace 1 New<CR>u")],
+        "can't undo: 1 → 2 → 1 would be a dependency cycle; yanked 1 task",
+    ),
+    // which is there again
+    (
+        "A id:a\n",
+        &[Keys(":replace 1 New<CR>"), Outside("A id:a\n"), Keys("u")],
+        "can't undo: the list changed — look again",
+    ),
+    // the last yank, with another text on the clipboard: yanked again only
+    // when the step held it
+    (
+        ON_LOOP,
+        &[Keys("Gyy"), Keys("ggddu")],
+        "can't undo: line 1 → 1 → line 1 would be a dependency cycle; \
+         yanked 1 task",
+    ),
+    (
+        "A id:a\nB id:b\nC id:c\n",
+        &[
+            Keys("yy"),
+            Keys("jddG<C-a>"),
+            Outside("A id:a\n\n(B) C id:c\n"),
+            Keys("u"),
+        ],
+        "can't undo: the list changed — look again",
+    ),
+    // a cut that is not the last yank; then one that is, which `p` puts
+    // back without the link that closed the loop
+    (
+        ON_LOOP,
+        &[Keys("ddGddu:undo<CR>")],
+        "can't undo: line 1 → 1 → line 1 would be a dependency cycle; \
+         yanked 1 task",
+    ),
+    (
+        ON_LOOP,
+        &[Keys("ddu")],
+        "can't undo: line 1 → 1 → line 1 would be a dependency cycle",
+    ),
+    (ON_LOOP, &[Keys("dd"), Keys("u"), Keys("p")], "moved 1 task"),
+    // the second drop keeps what the first did
+    (
+        "A id:a\nB id:b\nC id:c\n",
+        &[REPLACES, RETOLD, Keys("uu")],
+        "can't undo: the list changed — look again; yanked 2 tasks",
+    ),
+    (
+        "A id:a\nB id:b\nC id:c\n",
+        &[REPLACES, RETOLD, Keys("uu"), Keys("p")],
+        "pasted 2 tasks",
+    ),
+    // a step refused for an id now on another line stays: nothing to yank
+    (
+        "A id:a\nB id:b\nC id:c\n",
+        &[CUTS, RETAKEN, Keys("uu")],
+        "can't undo: the list changed — look again — id:c is now on 3",
+    ),
+    // the text a redo would write again
+    (
+        "A id:a\n",
+        &[
+            Keys(":replace 1 New<CR>u"),
+            Outside("A z id:a\n"),
+            Keys("<C-r>"),
+        ],
+        "can't redo: the list changed — look again; yanked 1 task",
+    ),
+    // a task that stands with its words leaves the last yank alone
+    (
+        PAIR,
+        &[Keys("yyG<C-a>"), Outside("A id:a\n(B) B id:b\n"), Keys("u")],
+        "can't undo: the list changed — look again",
+    ),
+    (
+        PAIR,
+        &[
+            Keys("yy"),
+            Keys("Gt"),
+            Outside("A id:a\nB id:b\n"),
+            Keys("u"),
+            Keys("p"),
+        ],
+        "pasted 1 task",
+    ),
+    // a text on a loop another writer closed waits for its link to go
+    (
+        LOOPED,
+        &[
+            Keys("dd"),
+            Outside("\nB id:b dep:a\nC\n"),
+            Keys("u"),
+            Keys("p"),
+        ],
+        "A → 1 → A would be a dependency cycle",
+    ),
+    (
+        LOOPED,
+        &[
+            Keys("dd"),
+            Outside("\nB id:b dep:a\nC\n"),
+            Keys("u"),
+            Keys(":del 1 dep:a<CR>p"),
+        ],
+        "moved 1 task",
+    ),
+];
+
+fn check(rows: &[Row]) {
+    for (todo, steps, said) in rows {
+        let dir = workdir(todo);
+        let board = Board::default();
+        let mut model = started(Deps {
+            clipboard: Box::new(board.clone()),
+            ..deps(dir.path(), alone())
+        });
         let path = dir.path().join("todo.txt");
-        for step in steps {
+        for step in *steps {
             match step {
-                Keys(k) => drop(keys(&mut model, k)),
+                Keys(k) => board.take(&keys(&mut model, k)),
                 Outside(text) => {
                     fs::write(&path, text).unwrap();
                 }
@@ -133,6 +292,19 @@ fn a_removed_task_is_named_by_its_id_only_where_that_id_finds_it() {
                 }
             }
         }
-        assert_eq!(model.message.text(), Some(said), "{todo:?}");
+        assert_eq!(model.message.text(), Some(*said), "{todo:?}");
+        // a note after it keeps a refusal's ask to look again
+        let looks = said.contains("look again");
+        assert_eq!(model.message.looks(), looks, "{todo:?}");
     }
+}
+
+#[test]
+fn a_removed_task_is_named_by_its_id_only_where_that_id_finds_it() {
+    check(&ROWS);
+}
+
+#[test]
+fn a_refused_step_is_dropped_and_its_text_yanked() {
+    check(&REFUSED);
 }

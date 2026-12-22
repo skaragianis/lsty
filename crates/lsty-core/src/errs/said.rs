@@ -590,8 +590,7 @@ impl Clause {
             | Self::ChangedSince(names)
             | Self::Unblocked(names)
             | Self::Followed(names, _)
-            | Self::Looped(names)
-            | Self::Cycle(names)
+            | Self::Cycle(names, _)
             | Self::Twins(_, _, names) => names.iter_mut().for_each(each),
             Self::Blocked(name, blockers, _) => {
                 each(name);
@@ -673,7 +672,7 @@ impl Hint {
                 each(task);
                 on.iter_mut().for_each(each);
             }
-            Self::Blocked(or) | Self::OwnBlocked(or) => {
+            Self::Blocked(or) => {
                 if let Some(or) = or.as_deref_mut() {
                     or.each_name(each);
                 }

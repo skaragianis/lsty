@@ -102,11 +102,10 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
         C::FinishedMove(at, id) => {
             vec![Part::Name(Slot::One(at)), Part::NotInWords(id)]
         }
-        C::Relinked(names)
-        | C::ChangedSince(names)
-        | C::Unblocked(names)
-        | C::Looped(names)
-        | C::Cycle(names) => named(names, []),
+        C::Relinked(names) | C::ChangedSince(names) | C::Unblocked(names) => {
+            named(names, [])
+        }
+        C::Cycle(p, there) => named(p, [Part::Flag(Lie::CycleThere, there)]),
         C::Followed(names, id) => {
             named(names, [Part::Id(Lie::FollowedId, id)])
         }
@@ -290,7 +289,7 @@ fn hinted(hint: &mut Hint) -> Result<Vec<Part<'_>>, Unchecked> {
             named(names, [verb, run_after(after)])
         }
         Hint::Undep(task, on) => named(on, [Part::Name(Slot::One(task))]),
-        Hint::Blocked(or) | Hint::OwnBlocked(or) => match or {
+        Hint::Blocked(or) => match or {
             Some(or) => hinted(or)?,
             None => Vec::new(),
         },

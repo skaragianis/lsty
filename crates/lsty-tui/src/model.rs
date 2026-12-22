@@ -397,6 +397,7 @@ impl Model {
         self.live.no_op = None;
         let mut cmds = self.acting(msg.take(), |m| m.dispatch(msg));
         self.show_read();
+        cmds.extend(self.yank_dropped());
         self.note_candidates();
         cmds.extend(self.refilter.timer(step));
         if input {

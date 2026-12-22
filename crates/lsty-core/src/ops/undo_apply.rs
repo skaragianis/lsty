@@ -5,8 +5,9 @@
 //! action is aimed from, and covers both files: one line that changed,
 //! moved or went refuses the whole undo, and nothing is written. A line
 //! that was taken away is put back whatever became of its neighbours. The
-//! rule layer does not run, since an undo restores what was there; the
-//! ids it puts back are checked against those another writer gave out.
+//! rule layer does not run, since an undo restores what was there, but for
+//! the check of loops; the ids it puts back are checked against those another
+//! writer gave out.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -135,6 +136,15 @@ impl FileRecord {
     }
 }
 
+/// The refusal `e` of an undo or a redo: one for a loop says which.
+fn told_as(e: Error, way: Way) -> Error {
+    if e.code() == Code::Cycle {
+        e.led_by(Clause::Way(way, false))
+    } else {
+        e
+    }
+}
+
 fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
     let refused = || {
         let said = Msg::from(Clause::Way(way, false))
@@ -166,13 +176,19 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
                 rows.into_iter().map(|index| LineRef { source, index }),
             );
         }
+        for at in &own {
+            if let Some(row) = tx.file_mut(at.source).row_named(at.index) {
+                row.path = Path::Action;
+            }
+        }
         tx.own = Some(own);
         tx.dest = Some(returned_to(tx));
         if let Some(id) = tx.retaken(&plans) {
             return Err(refused().with_hint(tx.held_by(&id)));
         }
         Ok(())
-    })?;
+    })
+    .map_err(|e| told_as(e, way))?;
     // A line the record wrote stands, but one it moved or blanked went:
     // putting it back changes nothing, which is no undo.
     if !out.no_op() {
@@ -423,7 +439,7 @@ impl<'a> Plan<'a> {
                 continue;
             };
             let text = share(&change.before);
-            let row = file.push_row(Row::added(text, Path::Action, None));
+            let row = file.push_row(Row::added(text, Path::Rule, None));
             if !self.from.is_empty() {
                 self.give_origin(file, change, row);
             }
@@ -444,8 +460,8 @@ impl<'a> Plan<'a> {
     }
 
     /// Makes `row`, which `change` put back, the task a move made of its
-    /// line, when one did: so a loop the line carries is said only when
-    /// it is new.
+    /// line, when one did: so a line put back as it was read is no write
+    /// that leaves a loop.
     #[cold]
     #[inline(never)]
     fn give_origin(&self, file: &mut StagedFile, change: &Change, row: usize) {

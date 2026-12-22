@@ -16,7 +16,7 @@ use super::{
 use crate::{
     errs::{
         Clause, Count, Fixed, Hint, Msg, Name, Of, Ref, Result, Skip, Source,
-        TaskWords,
+        TaskWords, Words,
     },
     list::{Order, Snapshot, SortField, State, Task, TaskId},
     priority::Priority,
@@ -293,7 +293,7 @@ fn blocked_note(snap: &Snapshot, task: &Task, named: Name) -> Msg {
     let cycle = undep.is_some();
     named
         .of(Of::BlockedBy(blockers, cycle))
-        .with(Hint::OwnBlocked(undep.map(Box::new)))
+        .with(undep.unwrap_or(Hint::Words(Words::OwnBlocked)))
 }
 
 fn stale_note(count: usize) -> Option<Msg> {

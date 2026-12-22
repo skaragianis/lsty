@@ -46,21 +46,21 @@ pub enum PasteLine {
 
 /// Adds the lines as one block at `place`: an own line whose original is
 /// gone is a move (see [`PasteLine::Own`]), any other line a copy. The
-/// lines pass the rules of the text a person typed unless they are moves,
-/// and a dependency cycle is warned about, not refused.
+/// lines pass the rules of the text a person typed unless they are moves.
 ///
 /// # Errors
 ///
 /// A usage error when there are no lines, `invalid_value` for a copy
-/// that cannot be made or a foreign text with no description, and
-/// `no_task` or `wrong_state` for the anchor of `place`. Nothing is
+/// that cannot be made or a foreign text with no description, `cycle` for
+/// a task it would leave on a loop, and `no_task` or `wrong_state` for the
+/// anchor of `place`. Nothing is
 /// written then.
 pub fn paste(
     env: &Env<'_>,
     lines: &[PasteLine],
     place: &Place,
 ) -> Result<Outcome> {
-    run_with(env, "paste", false, Rules::WarnCycles, |tx| {
+    run_with(env, "paste", false, Rules::Paste, |tx| {
         stage(tx, env, lines, place)
     })
 }

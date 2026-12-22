@@ -524,7 +524,7 @@ fn in_a_panel_no_key_that_works_is_dim() {
 
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
-const SEEDED: [(ClauseKind, &str); 48] = [
+const SEEDED: [(ClauseKind, &str); 47] = [
     // no add writes a line without an id, whose undo and redo say
     // `added`: a text of stamps alone is refused
     ((K::Added, None), "write"),
@@ -539,7 +539,7 @@ const SEEDED: [(ClauseKind, &str); 48] = [
     ((K::Closed, Some(Sub::Shut(Shut::NoId))), "refused"),
     ((K::Closed, Some(Sub::Shut(Shut::IdFindsNone))), "refused"),
     ((K::Count, None), "write refused undo redo"),
-    ((K::Cycle, None), "refused"),
+    ((K::Cycle, None), "refused undo"),
     ((K::Deleted, None), "write undo redo"),
     ((K::Echo, None), "write refused undo redo"),
     ((K::Edited, None), "write undo redo"),
@@ -553,7 +553,6 @@ const SEEDED: [(ClauseKind, &str); 48] = [
     ((K::Is, Some(Sub::Is(Is::Done))), "refused"),
     ((K::Is, Some(Sub::Is(Is::Archived))), "refused"),
     ((K::Left, None), "write"),
-    ((K::Loop, None), "write undo redo"),
     ((K::Moved, None), "write undo redo"),
     ((K::Names, None), "write undo redo"),
     ((K::NextAdded, None), "write"),
@@ -602,12 +601,13 @@ const UNSAID: [(Pair, &str); 1] = [(
 
 /// The seeds that, together, make each kind of `SEEDED` and judge each pair
 /// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
-const WITNESSES: [&str; 50] = [
+const WITNESSES: [&str; 51] = [
     "a-delete-of-the-prerequisite-of-a-line-of-only-tags-is-refused-as-would-be-empty",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
+    "a-dep-on-its-own-id-typed-over-the-only-line-is-refused",
     "a-field-save-that-renews-a-twin-id-writes-each-line-that-waited-for-it",
     "a-key-twin-refusal-names-every-other-row",
-    "a-loop-through-a-done-task-is-refused-and-said-when-it-comes-back",
+    "a-loop-through-a-done-task-is-refused-by-a-dep-and-a-cut",
     "a-paste-after-a-refused-redo-reads-the-dependent-as-the-undo-left-it",
     "a-paste-counts-no-dependent-it-put-back-as-lost",
     "a-paste-counts-the-dependents-changed-behind-the-list",
@@ -625,15 +625,15 @@ const WITNESSES: [&str; 50] = [
     "a-redo-that-would-link-a-twin-refuses",
     "a-refused-undo-of-the-cut-keeps-its-dependents",
     "a-repeated-tag-that-would-start-the-text-with-a-stamp-is-refused",
+    "a-stop-of-a-task-not-underway-says-its-id-is-in-both-files",
     "a-task-done-with-a-bad-rec-says-no-next-occurrence",
     "a-visual-move-counts-the-tasks-moved-and-set-refuses-the-selection",
     "an-archived-id-lsty-may-not-write-finds-no-single-task",
-    "an-undo-of-a-cut-self-loop-beside-an-outside-twin-brings-back-its-loop",
     "an-undo-of-a-put-back-says-it-again",
     "an-undo-of-an-edit-keeps-the-cut",
-    "an-undo-says-a-loop-by-an-id-twins-share-checked-by-its-own-arm",
     "an-undo-says-a-move-a-key-finished-as-the-line-of-its-task",
     "an-undo-says-no-next-task-of-a-recurring-one-it-took-back",
+    "an-undo-that-would-close-a-loop-by-an-id-twins-share-is-refused",
     "an-undo-that-would-twin-an-id-another-writer-typed-meanwhile-is-refused",
     "an-undone-undep-says-no-task-for-an-id-another-writer-took-off",
     "colon-id-of-a-done-copy-acts-on-todo",

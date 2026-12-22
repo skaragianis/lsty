@@ -72,10 +72,9 @@ fn names_at(c: &Clause, undo: bool) -> Vec<(&Name, At)> {
 }
 
 /// Whether a clause of `kind` is checked by its own arm alone, and by no
-/// reading of the places it names: `claims_held` checks a note of a claim,
-/// `loop_in` one of a loop.
+/// reading of the places it names: `claims_held` checks a note of a claim.
 pub(super) fn checked_alone(kind: &Kind) -> bool {
-    matches!(kind, Kind::Claim { .. } | Kind::Loop(_))
+    matches!(kind, Kind::Claim { .. })
 }
 
 /// The list the first task of a clause of `kind` is a row of, in an undo or

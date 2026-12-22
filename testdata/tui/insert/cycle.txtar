@@ -14,14 +14,14 @@ B id:b
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ⧗ A dep:b                                                                                   a │
-│  2 ⧗ B dep:a                                                                                   b │
+│  2 B dep:a id:b                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  2 B dep:a id:b; 2 → 1 → 2 is now a dependency cycle  n new  x done     2|2  9.9.9
+ I  2 → 1 → 2 would be a dependency cycle  sort(manual)  <CR> commit                2|2│8|12  9.9.9
 -- a-file --
 A id:a dep:b
-B dep:a id:b
+B id:b

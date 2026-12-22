@@ -1,7 +1,7 @@
 //! The line a person typed in place of a task's line.
 //! Typing is not lost for a mistake that can be flagged instead, so a
-//! bad date or recurrence, a second value for a key and a dependency
-//! cycle are written and warned about.
+//! bad date or recurrence and a second value for a key are written and
+//! warned about.
 
 use std::io::Write as _;
 
@@ -13,7 +13,7 @@ use super::{
     newline::refuse_new_break,
     refs::Target,
     result::Outcome,
-    run::{Rules, run_with},
+    run::run,
     staged::Path,
     stamps::word_read,
     tx::{Tx, gone, wrong_state},
@@ -44,7 +44,7 @@ pub fn edit_typed(
     draft: &[u8],
     grants: &[Grant],
 ) -> Result<Outcome> {
-    run_with(env, "edit", false, Rules::WarnCycles, |tx| {
+    run(env, "edit", false, |tx| {
         let id = tx.anchor(target)?;
         tx.mark_primary(id)?;
         let guard = Guard {

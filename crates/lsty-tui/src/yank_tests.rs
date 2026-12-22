@@ -865,6 +865,21 @@ const COUNTED_EDITS: &[Counted] = &[
             ),
         ],
     ),
+    // the redo of the key that gave the link back closes a loop another
+    // program wrote: it goes, and what the cut left off does not
+    (
+        "2026-09-29 A id:a\nH id:h dep:a\nE\n",
+        "dd",
+        &[(
+            "GoA id:a<CR><Esc>:append 1 dep:a<CR>u",
+            "<C-r>:del 3<CR>Gp",
+            (
+                &[("\nH id:h\nE\nA id:a dep:h\n", None)],
+                "\nH id:h dep:a\nE\n\n2026-09-29 A id:a\n",
+                "moved 1 task; relinked 1",
+            ),
+        )],
+    ),
     // an undone cut gives no words to the next
     (
         "2026-09-29 A id:a\nB dep:a\nE\n",

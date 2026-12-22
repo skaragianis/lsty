@@ -141,8 +141,9 @@ pub(crate) enum Lie {
     RelinkedAsUnblocked,
     UnblockedAsRelinked,
     FollowedId,
-    LoopedCut,
     CycleCut,
+    /// Whether the files hold the loop, or the write would close it.
+    CycleThere,
     BlockedCycle,
     BlockerText,
     TwinsCount,
@@ -935,8 +936,7 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
         C::Unblocked(n) => {
             Some((Lie::UnblockedAsRelinked, C::Relinked(n.clone())))
         }
-        C::Looped(path) => Some((Lie::LoopedCut, C::Looped(cut(path)))),
-        C::Cycle(path) => Some((Lie::CycleCut, C::Cycle(cut(path)))),
+        C::Cycle(p, there) => Some((Lie::CycleCut, C::Cycle(cut(p), *there))),
         C::Unrestored(id) => Some((
             Lie::UnrestoredAsDependentGone,
             C::DependentGone(id.clone(), 1),

@@ -178,9 +178,9 @@ fn said(clause: &Clause) -> W<'_> {
         Clause::Relinked(names) => w.t("relinked ").list(names),
         Clause::Unblocked(names) => w.t("unblocked ").list(names),
         Clause::Followed(names, now) => followed(w, names, now),
-        Clause::Looped(path) => w.arrows(path).t(" is now a dependency cycle"),
-        Clause::Cycle(path) => {
-            w.arrows(path).t(" would be a dependency cycle")
+        Clause::Cycle(path, there) => {
+            let be = if *there { "is" } else { "would be" };
+            w.arrows(path).t(format!(" {be} a dependency cycle"))
         }
         Clause::Blocked(name, blockers, cycle) => {
             w.t("task ").n(name).blocked(blockers, *cycle)
@@ -604,10 +604,6 @@ fn hinted<'a>(w: W<'a>, hint: &'a Hint) -> W<'a> {
                 None => w,
             }
         }
-        Hint::OwnBlocked(Some(undep)) => {
-            hinted(w, undep).t(", or stop the claim")
-        }
-        Hint::OwnBlocked(None) => w.t("work on the blocker or stop the claim"),
         Hint::StartFirst(call) => ran(w.t("start it first: ").lsty(), call),
         Hint::NewId(at, expect) => w
             .t("use ")
@@ -682,6 +678,7 @@ fn hint_words<'a>(words: Words) -> W<'a> {
             w.t("run \"").lsty().t("help\" for the commands")
         }
         Words::Ended => w.t("ended: is written by lsty do"),
+        Words::OwnBlocked => w.t("work on the blocker or stop the claim"),
         Words::Unstarted => w.t("write it without started:"),
         Words::Claimed => w
             .t("pick another task with ")
@@ -1118,9 +1115,9 @@ mod tests {
                 "1 stopped (was claimed by a1)",
             ),
             (
-                of("1", Of::BlockedBy(blocker(), true))
-                    .with(Hint::OwnBlocked(None)),
-                "1 is blocked by 2 (write) (dependency cycle); work on the \
+                of("1", Of::BlockedBy(blocker(), false))
+                    .with(Hint::Words(Words::OwnBlocked)),
+                "1 is blocked by 2 (write); work on the \
              blocker or stop the claim",
             ),
             (of("1", Of::Line(b"(A) t".to_vec())), "1 (A) t"),
@@ -1227,8 +1224,8 @@ mod tests {
                 "1 deleted; unblocked 2, 3",
             ),
             (
-                Clause::Looped(vec![n("1"), n("2"), n("1")]).into(),
-                "1 → 2 → 1 is now a dependency cycle",
+                Clause::Cycle(vec![n("1"), n("2"), n("1")], true).into(),
+                "1 → 2 → 1 is a dependency cycle",
             ),
             (
                 Clause::Blocked(n("1"), blocker(), false).into(),

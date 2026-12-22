@@ -109,59 +109,21 @@ const CASES_A: &[Case] = &[
         msgs: &["1 reopened", "2 stopped: waits for 1"],
         ..BASE
     },
+    // no open loop: one task on it is done
     Case {
-        name: "a reopen that brings a loop back through a task of many links says it",
-        todo: "W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:z\nA id:a\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\n",
-        done: Some("x 2026-09-28 Z id:z dep:w\n"),
-        refs: "done:1",
-        ops: &[Op::Reopen],
-        want: "W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:z\nA id:a\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\nZ id:z dep:w\n",
-        msgs: &[
-            "done:1 reopened as 10",
-            "10 → 1 → 10 is now a dependency cycle",
-        ],
+        name: "do of a blocked task on a cycle, its other task open",
+        todo: "A id:a dep:b\nB id:b dep:a\n",
+        ops: &[Op::DoIgnoring],
+        want: "x 2026-09-29 A id:a dep:b\nB id:b dep:a\n",
+        msgs: &["1 done: A"],
         ..BASE
     },
     Case {
-        name: "a reopen that brings a loop back says it",
-        todo: "B id:b dep:h\n",
-        done: Some("x 2026-09-28 H id:h dep:b\n"),
-        refs: "done:1",
+        name: "reopen of one of two done tasks that wait for each other",
+        todo: "x 2026-09-28 A id:a dep:b\nx 2026-09-28 B id:b dep:a\n",
         ops: &[Op::Reopen],
-        want: "B id:b dep:h\nH id:h dep:b\n",
-        msgs: &[
-            "done:1 reopened as 2",
-            "2 → 1 → 2 is now a dependency cycle",
-        ],
-        ..BASE
-    },
-    Case {
-        name: "a reopen that brings two loops back says each once",
-        todo: "x 2026-09-28 A id:a dep:b\nx 2026-09-28 B id:b dep:a\n\
-               x 2026-09-28 C id:c dep:d\nx 2026-09-28 D id:d dep:c\n",
-        refs: "1,2,3,4",
-        ops: &[Op::Reopen],
-        want: "A id:a dep:b\nB id:b dep:a\nC id:c dep:d\nD id:d dep:c\n",
-        msgs: &[
-            "1 reopened",
-            "2 reopened",
-            "3 reopened",
-            "4 reopened",
-            "1 → 2 → 1 is now a dependency cycle",
-            "3 → 4 → 3 is now a dependency cycle",
-        ],
-        ..BASE
-    },
-    Case {
-        name: "a reopen says the loop through a link to it of an open task",
-        todo: "x 2026-09-28 P id:p dep:z\nZ id:z dep:p dep:a\nA id:a dep:p\n",
-        ops: &[Op::Reopen],
-        want: "P id:p dep:z\nZ id:z dep:p dep:a\nA id:a dep:p\n",
-        msgs: &[
-            "1 reopened",
-            "1 → 2 → 1 is now a dependency cycle",
-            "3 → 1 → 2 → 3 is now a dependency cycle",
-        ],
+        want: "A id:a dep:b\nx 2026-09-28 B id:b dep:a\n",
+        msgs: &["1 reopened"],
         ..BASE
     },
     Case {
@@ -718,6 +680,37 @@ const ERRORS: &[ErrRow] = &[
         Code::Blocked,
         "task 1 is blocked by 3 (C), 2 (B), 4 (D) (dependency cycle)",
         "use lsty undep 1 on 2 4 first",
+        "",
+    ),
+    (
+        "a reopen that would bring a loop back",
+        "B id:b dep:h\nx 2026-09-28 H id:h dep:b\n",
+        "2",
+        Op::Reopen,
+        Code::Cycle,
+        "2 → 1 → 2 is a dependency cycle",
+        "use lsty undep 2 on 1 first",
+        "",
+    ),
+    (
+        "a reopen that would bring two loops back names the first",
+        "x 2026-09-28 A id:a dep:b\nx 2026-09-28 B id:b dep:a\n\
+         x 2026-09-28 C id:c dep:d\nx 2026-09-28 D id:d dep:c\n",
+        "3,4,1,2",
+        Op::Reopen,
+        Code::Cycle,
+        "1 → 2 → 1 is a dependency cycle",
+        "use lsty undep 1 on 2 first",
+        "",
+    ),
+    (
+        "a reopen that would bring two loops back names the shorter",
+        "x 2026-09-28 P id:p dep:z\nZ id:z dep:a dep:p\nA id:a dep:p\n",
+        "1",
+        Op::Reopen,
+        Code::Cycle,
+        "1 → 2 → 1 is a dependency cycle",
+        "use lsty undep 1 on 2 first",
         "",
     ),
     (
