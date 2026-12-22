@@ -28,7 +28,7 @@ use crate::{
     insert::Draft,
     layout::shown_detail,
     line::Line,
-    live::{self, Live},
+    live::{self, Live, Watching},
     motion::{Step, View},
     mouse::Pointer,
     msg::{Cmd, Msg, Take},
@@ -47,7 +47,7 @@ use crate::{
     themes::ThemePicker,
     track::Place,
     visual::Last,
-    watch::{Sink, Watch},
+    watch::Sink,
     yank::Yank,
 };
 
@@ -265,7 +265,8 @@ impl Model {
 
     /// The model of the list in `start.found`, read once, with the sink
     /// that the watch hands its notices to; the caller turns them into
-    /// [`Msg::Notice`].
+    /// [`Msg::Notice`]. The watch starts before the files are read, so
+    /// that no change between the two goes unseen.
     ///
     /// # Errors
     ///
@@ -279,10 +280,10 @@ impl Model {
     ) -> errs::Result<Self> {
         let clock = live::clock_in(&deps.now, &deps.zone)?;
         let cancel = Cancel::new();
+        let watch = start.watch.map(|watch| watch(&start.found, sink));
         let snap = live::fetch(&start.found, &deps.config, &clock, &cancel)?;
         let (catalog, more) = filters::catalog(&deps.config);
         let hints = hints::warnings(&deps.config.hints);
-        let warnings = [start.warnings, hints, more].concat();
         let mut model = Self {
             sidebar_on: deps.config.show_sidebar,
             sort: deps.config.sort,
@@ -335,27 +336,22 @@ impl Model {
             unseen: false,
             hist: History::default(),
             again: None,
-            warnings: Vec::new(),
+            warnings: [start.warnings, hints, more].concat(),
             shown: 0,
         };
-        model.start(start.watch, sink, warnings);
+        model.start(watch);
         Ok(model)
     }
 
     /// The steps after the model exists: the filter it starts with, the
     /// folds, the first rows, the watch and the first warning.
-    fn start(
-        &mut self,
-        watch: Option<Watch>,
-        sink: Sink,
-        mut warnings: Vec<Warning>,
-    ) {
-        warnings.extend(self.start_filter());
+    fn start(&mut self, watch: Option<Watching>) {
+        let filtered = self.start_filter();
+        self.warnings.extend(filtered);
         self.look_for_copies();
-        self.warnings = warnings;
         self.start_folds();
         self.rebuild();
-        self.start_watch(watch, sink);
+        self.keep_watch(watch);
         if self.message.text().is_none() {
             self.next_warning();
         }

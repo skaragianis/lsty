@@ -7,7 +7,8 @@ use std::{
 };
 
 use lsty_core::{
-    config::{Config, Hidden},
+    config::{Config, Hidden, Warning},
+    errs::Invalid,
     list::SortField,
     lock::Cancel,
 };
@@ -25,6 +26,8 @@ use crate::{
 
 const LIST: &str = "A +p\nB +p\nC +p\n";
 const NEXT: &str = "A +p\nB +p\nC +p\nD +p\n";
+/// Written by another program while the watch starts.
+const EARLY: &str = "A +p\nB +p\nC +p\nE +p\n";
 
 /// What a test sees of the watcher the model starts.
 #[derive(Default)]
@@ -265,7 +268,9 @@ fn an_empty_todo_file_removed_is_told_and_its_return_too() {
 
 /// Every minute reads the files, watched or not, since a watch can miss
 /// events; a list that has not changed stays as it is. A watch that fails
-/// to start says so.
+/// to start says so. The files are read once the watch has started, so
+/// that the first list has what was written until then, and its failure is
+/// said before the warnings of the launch.
 #[test]
 fn every_minute_reads_the_files_watched_or_not() {
     let said = "can't watch todo.txt: no inotify; reloading every minute";
@@ -273,15 +278,26 @@ fn every_minute_reads_the_files_watched_or_not() {
         let dir = workdir(LIST);
         let mut s = start(dir.path());
         let feed = Rc::new(Feed::default());
-        s.watch = Some(if watch {
-            Box::new(move |_, _| Ok(Box::new(Scripted(Rc::clone(&feed)))))
-        } else {
-            let why = std::io::Error::other("no inotify");
-            Box::new(move |_, _| Err(lsty_core::errs::Fail::of(&why)))
-        });
+        let renamed = Invalid::Renamed("wrap".into(), "list_lines");
+        s.warnings = vec![Warning::config(renamed)];
+        let path = dir.path().join("todo.txt");
+        s.watch = Some(Box::new(move |_, _| {
+            fs::write(&path, EARLY).unwrap_or_else(|e| panic!("{e}"));
+            if watch {
+                Ok(Box::new(Scripted(Rc::clone(&feed))))
+            } else {
+                let why = std::io::Error::other("no inotify");
+                Err(lsty_core::errs::Fail::of(&why))
+            }
+        }));
         let mut model = started_from(s, deps(dir.path(), alone()));
-        assert_eq!(model.message.text(), (!watch).then_some(said), "{watch}");
+        assert_eq!(model.snap.todo().to_bytes(), EARLY.as_bytes(), "{watch}");
+        let launch = "config.toml: wrap is now list_lines";
+        let first = if watch { launch } else { said };
+        assert_eq!(model.message.text(), Some(first), "{watch}");
         press(&mut model, "j");
+        let next = (!watch).then_some(launch);
+        assert_eq!(model.message.text(), next, "{watch}");
         let shown = screen(&model, 80, 24);
         minute(&mut model);
         assert_eq!(screen(&model, 80, 24), shown, "{watch}");
