@@ -10,7 +10,8 @@ use crate::{
     todotxt::Priority,
 };
 
-const FILE: &str = "Call client +work\nAdd CLI ls id:k3f9\nWrite docs\n";
+const FILE: &str =
+    "Call client +work\nAdd CLI ls id:k3f9\nWrite docs\nid:n0n3\n";
 
 /// Text and what squashing leaves.
 const SQUASH: &[(&str, &str)] = &[
@@ -46,9 +47,17 @@ const HOLDS: &[Row] = &[
     ("CLIENT", false, 1, false),
     ("invoice", false, 1, false),
     ("id:k3f9", false, 2, true),
-    ("", false, 1, false),
-    ("   ", false, 1, false),
     ("docs", false, 3, true),
+    // drawn as U+FFFD, so there is something to see
+    ("\u{2028}", false, 4, false),
+    ("\u{85}", false, 4, false),
+];
+
+/// Guards with nothing to see: white space, and the pictures of the
+/// control characters that are.
+const BLANK: [&str; 8] = [
+    "", " \t ", "\u{3000}", "\u{2409}", "\u{240a}", "\u{240b}", "\u{240c}",
+    "\u{240d}",
 ];
 
 /// Line `nr` of the todo file, guarded.
@@ -67,7 +76,9 @@ fn set_a(target: Target) -> PriPair {
 
 #[test]
 fn the_guard_holds_as_the_rules_say() {
-    for (text, exact, nr, holds) in HOLDS {
+    // A blank guard is for a task with no text, and no other.
+    let blank = BLANK.map(|t| [(t, false, 1, false), (t, false, 4, true)]);
+    for (text, exact, nr, holds) in HOLDS.iter().chain(blank.as_flattened()) {
         let dir = folder(FILE, None);
         let target = guarded(*nr, text, *exact);
         let got = pri(&dir.env(), &[set_a(target)]);
@@ -182,6 +193,8 @@ const PRINTED: &[&[u8]] = &[
     b"say 'so' id:k",
     b"a\tb id:k",
     "a\u{2028}b id:k".as_bytes(),
+    "a\u{85}b\u{202e}c id:k".as_bytes(),
+    b"a\xe2\x80b\x0bc id:k",
 ];
 
 #[test]

@@ -25,6 +25,7 @@ pub use said::{Lsty, Msg, Name, Place, render_all};
 pub use words::{LIST_CHANGED, counted, pass_words};
 
 pub use crate::todotxt::{FoundId, Id, Nr};
+use crate::visible::is_gap;
 
 #[cfg(test)]
 mod quote_tests;
@@ -45,13 +46,13 @@ pub fn lossy(bytes: &[u8]) -> String {
     out
 }
 
-/// Collapses every run of whitespace to one space and trims both ends; a
-/// byte that is not UTF-8 is part of a word.
+/// Collapses every run of gaps, as drawn, to one space and trims both
+/// ends; a byte that is not UTF-8 is part of a word.
 pub(crate) fn squash_bytes(bytes: &[u8]) -> Vec<u8> {
     let mut spaced = Vec::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
         for c in chunk.valid().chars() {
-            let c = if c.is_whitespace() { ' ' } else { c };
+            let c = if is_gap(c) { ' ' } else { c };
             spaced.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
         }
         spaced.extend_from_slice(chunk.invalid());

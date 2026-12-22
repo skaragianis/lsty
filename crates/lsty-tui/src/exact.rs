@@ -69,11 +69,11 @@ pub(crate) fn typable(c: char) -> bool {
 }
 
 /// `text` as a field draws it, in `slot`: each character as the list draws
-/// it, but U+FFFD for a line separator or a byte that is not UTF-8.
+/// it, but U+FFFD for a byte that is not UTF-8.
 pub(crate) fn drawn(text: String, slot: Option<Slot>) -> Span<'static> {
-    let other = |c: char| !c.is_control() && !typable(c);
-    let text = if text.contains(other) {
-        text.replace(other, "\u{fffd}")
+    let byte = |c| byte_of(c).is_some();
+    let text = if text.contains(byte) {
+        text.replace(byte, "\u{fffd}")
     } else {
         text
     };
