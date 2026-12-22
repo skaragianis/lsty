@@ -71,7 +71,7 @@ pub fn prepare_edit(
     if task.source() == Source::Done {
         let name = snap.name(task, handle);
         let typed = name.clone().typed(target.reference());
-        let hint = run_hint("reopen", [typed], " first");
+        let hint = run_hint("reopen", [typed.alone()], " first");
         return Err(closed(snap, task, name, hint));
     }
     check_task_claim(snap, actor, task, &handle, opts)?;

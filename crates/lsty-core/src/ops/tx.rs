@@ -570,9 +570,9 @@ pub(super) fn wrong_state(
         .with_field("state", Field::Str(state.as_str().to_owned()))
 }
 
-/// A hint to run `verb` on `names`, the targets of the call, then `after`:
-/// `use lsty reopen 3 first`, where the TUI writes the command its own way
-/// and the tasks by their rows, none for a selection.
+/// A hint to run `verb` on `names`, then `after`: `use lsty reopen 3
+/// first`, where the TUI writes the command its own way and the tasks by
+/// their rows; each name's role says what a selection makes of it.
 pub(super) fn run_hint(
     verb: &str,
     names: impl IntoIterator<Item = Name>,
@@ -580,7 +580,7 @@ pub(super) fn run_hint(
 ) -> Msg {
     let mut hint = Msg::from("use ").lsty().then(verb);
     for name in names {
-        hint = hint.and(name.called());
+        hint = hint.and(name);
     }
     hint.then(after)
 }
@@ -634,7 +634,7 @@ impl Tx {
 
     /// A hint to run `verb` again as the call that was refused ran: over
     /// every target of it, when `takes` each of them. Else `refused`, as
-    /// `name` calls it, is named alone.
+    /// `name` calls it, is named alone, which a selection leaves out.
     pub(super) fn call_hint(
         &self,
         (verb, takes): (&str, Takes<'_>),
@@ -648,11 +648,11 @@ impl Tx {
         let each = tasks.iter().flatten().all(|f| takes(f));
         let names: Vec<Name> = if inside && each {
             let name = |(t, f): (&Target, Option<&Task>)| {
-                Some(self.snap.name(f?, t.reference()))
+                Some(self.snap.name(f?, t.reference()).called())
             };
             self.called.iter().zip(tasks).filter_map(name).collect()
         } else {
-            vec![name]
+            vec![name.alone()]
         };
         run_hint(verb, names, after)
     }
