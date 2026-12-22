@@ -41,10 +41,12 @@ fn bytes_draw_their_line_breaks_and_their_invalid_bytes() {
     }
     assert!(matches!(visible_bytes(b"plain"), Cow::Borrowed(_)));
     assert!(matches!(visible_bytes("é買".as_bytes()), Cow::Borrowed(_)));
-    let got = visible_bytes(b"caf\xe9\x1b\x9b\xff\n");
+    // a cut character is one picture for each of its bytes
+    let got = visible_bytes(b"caf\xe9\x1b\x9b\xff\n\xe2\x80");
     assert_eq!(
         got,
-        "caf\u{fffd}\u{241b}\u{fffd}\u{fffd}\u{240a}".as_bytes()
+        "caf\u{fffd}\u{241b}\u{fffd}\u{fffd}\u{240a}\u{fffd}\u{fffd}"
+            .as_bytes()
     );
 }
 
