@@ -16,11 +16,24 @@ pub struct Count {
     pub total: usize,
 }
 
-/// A count and whether any task of the todo file carries the name.
-#[derive(Default)]
-struct Tally {
-    count: Count,
-    listed: bool,
+/// Counts a task under `name`. Only a task of the todo file lists a name:
+/// those come first, so a name the done file is the first to give is its
+/// alone and is left out.
+fn tally<'n>(
+    counts: &mut BTreeMap<&'n [u8], Count>,
+    name: &'n [u8],
+    in_todo: bool,
+    open: bool,
+) {
+    let count = if in_todo {
+        counts.entry(name).or_default()
+    } else if let Some(count) = counts.get_mut(name) {
+        count
+    } else {
+        return;
+    };
+    count.total += 1;
+    count.open += usize::from(open);
 }
 
 impl Snapshot {
@@ -34,7 +47,7 @@ impl Snapshot {
         kind: Kind,
         counts: impl Fn(&Task) -> bool,
     ) -> BTreeMap<Vec<u8>, Count> {
-        let mut tallies: BTreeMap<&[u8], Tally> = BTreeMap::new();
+        let mut tallies: BTreeMap<&[u8], Count> = BTreeMap::new();
         let mut keys: Vec<&[u8]> = Vec::new();
         for task in self.tasks() {
             keys.clear();
@@ -45,16 +58,20 @@ impl Snapshot {
             let in_todo = task.source() == Source::Todo;
             let open = in_todo && task.is_open() && counts(task);
             for key in &keys {
-                let t = tallies.entry(key).or_default();
-                t.count.total += 1;
-                t.count.open += usize::from(open);
-                t.listed |= in_todo;
+                tally(&mut tallies, key, in_todo, open);
             }
         }
-        tallies
-            .into_iter()
-            .filter(|(_, t)| t.listed)
-            .map(|(name, t)| (name.to_vec(), t.count))
-            .collect()
+        let owned = tallies.into_iter();
+        owned.map(|(name, count)| (name.to_vec(), count)).collect()
+    }
+
+    /// The count of a name of `kind` that no task of the todo file carries:
+    /// the tasks of the done file at or below it.
+    pub fn done_count(&self, kind: Kind, name: &[u8]) -> Count {
+        let done = self.file(Source::Done).lines.iter();
+        Count {
+            open: 0,
+            total: done.filter(|line| line.carries(kind, name)).count(),
+        }
     }
 }

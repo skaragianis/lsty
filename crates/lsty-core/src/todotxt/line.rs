@@ -2,7 +2,7 @@ use std::{ops::Range, sync::Arc};
 
 use super::{
     Parts, is_gap,
-    name::trim_name,
+    name::{name_has_prefix, trim_name},
     parse, share,
     tokens::{Token, Tokens},
 };
@@ -418,6 +418,17 @@ impl Line {
         Some(Owner {
             line: self,
             at: tag.colon + 1..tag.end,
+        })
+    }
+
+    /// Whether a project or context of `kind` is `name` or below it, or,
+    /// when `name` is empty, whether there is one. The text is compared
+    /// before the name in it is cut out: most tasks end there.
+    pub(crate) fn carries(&self, kind: Kind, name: &[u8]) -> bool {
+        self.tokens.iter().filter(|t| t.kind == kind).any(|t| {
+            let text = self.raw.get(t.start + 1..t.end).unwrap_or_default();
+            text.starts_with(name)
+                && (name.is_empty() || name_has_prefix(trim_name(text), name))
         })
     }
 

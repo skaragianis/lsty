@@ -35,7 +35,7 @@ pub(crate) use keys::ByKey;
 pub(crate) use line::{Day, Eol, Holds, Stamp, is_stamp, is_wontdo};
 pub use line::{Holder, Kind, Line, Owner, Priority, TokenView, starts_key};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};
-pub(crate) use name::{holds_name, name_has_prefix, trim_name};
+pub(crate) use name::{holds_name, trim_name};
 pub use nr::Nr;
 pub(crate) use parse::{
     BOM, day_of, exact, is_date, needs_date, raw_id, typed_parts,
