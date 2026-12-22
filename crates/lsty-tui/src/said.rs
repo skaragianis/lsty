@@ -3,7 +3,7 @@
 
 use std::io::Write as _;
 
-use lsty_core::errs::{Lsty, Msg, Name, render_all};
+use lsty_core::errs::{Lsty, Msg, Name, lossy, render_all};
 
 use crate::messages::Tone;
 
@@ -62,8 +62,7 @@ impl Said {
     /// nothing.
     pub(crate) fn put(&mut self, said: Vec<Msg>, selected: bool) {
         let text = render_all(&said, shown, &Lsty::TUI, selected);
-        let text = Some(String::from_utf8_lossy(&text).into_owned())
-            .filter(|t| !t.is_empty());
+        let text = Some(lossy(&text)).filter(|t| !t.is_empty());
         if text.is_some() && text != self.text {
             self.count += 1;
         }

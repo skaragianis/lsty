@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use lsty_cli::inline_command;
 use lsty_core::{
     config::{Config, Hidden},
-    errs::{Notice, Pass, Source},
+    errs::{Notice, Pass, Source, lossy},
     keys::{Action, Matcher, Mode, Outcome, Stroke, parse_keys},
     todotxt::{Line, TokenView},
 };
@@ -1399,7 +1399,7 @@ fn archived_as(now: &Rows, press: &Press<'_>) {
 /// The `id:` of the line at `(file, at)`.
 fn id_at(files: &Files, (file, at): (usize, usize)) -> Option<String> {
     let line = Line::parse(files[file].split(|b| *b == b'\n').nth(at)?);
-    Some(String::from_utf8_lossy(line.tags().id?).into_owned())
+    Some(lossy(line.tags().id?))
 }
 
 /// The line of todo.txt that carries `id:` with the value `id`.

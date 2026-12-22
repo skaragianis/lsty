@@ -6,6 +6,8 @@ use std::{
     sync::Once,
 };
 
+use lsty_core::errs::lossy;
+
 use super::{Files, Side, files_read, line, line_at};
 
 /// Runs the check over `data`, the files before each key kept by none;
@@ -67,17 +69,16 @@ impl Side {
     /// message.
     pub(super) fn dump(&self, trail: &[String], before: &Files) -> String {
         let m = &self.model;
-        let text = |f: &[u8]| String::from_utf8_lossy(f).into_owned();
         let (read, now) = (files_read(m), self.files());
         let rows: Vec<_> = (m.rows.iter().enumerate())
             .map(|(i, r)| {
                 let at = line_at(&read, line(r.place())).unwrap_or_default();
-                format!("{} {}", m.place(i), text(at))
+                format!("{} {}", m.place(i), lossy(at))
             })
             .collect();
         let files = ["todo.txt", "done.txt"].into_iter().enumerate();
         let files = files.map(|(i, name)| {
-            let (before, after) = (text(&before[i]), text(&now[i]));
+            let (before, after) = (lossy(&before[i]), lossy(&now[i]));
             format!(
                 "{name} before the last key:\n{before}\n{name} now:\n{after}\n"
             )

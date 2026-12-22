@@ -3,7 +3,7 @@
 use lsty_core::{
     config::Hidden,
     dates::Date,
-    errs::{Id, Show},
+    errs::{Id, Show, lossy},
     todotxt::Line,
 };
 
@@ -285,8 +285,7 @@ impl Refusal<'_> {
         let tags = line.tags();
         let doing = !line.is_done() && tags.underway;
         let open = |dep: &[u8]| {
-            let at =
-                in_todo(self.press.files[1], &String::from_utf8_lossy(dep));
+            let at = in_todo(self.press.files[1], &lossy(dep));
             let line = at.and_then(|at| line_at(self.press.files[1], at));
             line.is_some_and(|l| !Line::parse(l).is_done())
         };

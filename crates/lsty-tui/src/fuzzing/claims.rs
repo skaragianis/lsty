@@ -1391,7 +1391,7 @@ pub(super) fn archived(
 /// The lines of the clipboard `text` a paste joins into one task: one past
 /// each line break of it trimmed ([`one_line`]).
 fn joined_from(text: &[u8]) -> usize {
-    1 + one_line(&String::from_utf8_lossy(trim(text))).1
+    1 + one_line(&lossy(trim(text))).1
 }
 
 /// How many lines of what the list last copied (`own`) a paste moves into

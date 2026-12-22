@@ -6,7 +6,7 @@ use lsty_core::{
 
 use crate::{
     rows::{Inline, base_slot, marker, text_spans},
-    test_util::{alone, snapshot, workdir_model},
+    test_util::{alone, keys, model_of, snapshot, workdir, workdir_model},
     text::{Span, width_of},
 };
 
@@ -24,6 +24,14 @@ fn bytes_that_are_not_text_show_one_replacement_each() {
         Inline::new(&config),
     ));
     assert_eq!(got, "Call ag\u{fffd}\u{fffd} +pr\u{fffd}\u{fffd}");
+    // as the status line says an owner's name cut in a character
+    let dir = workdir(b"A started:2026-09-29T0800Z owner:a\xe2\x80\n");
+    let mut model = model_of(dir.path());
+    keys(&mut model, "t");
+    assert_eq!(
+        model.message.text(),
+        Some("1 stopped; 1 was claimed by a\u{fffd}\u{fffd}")
+    );
 }
 
 /// `show_ids`, the line and the text it shows.
