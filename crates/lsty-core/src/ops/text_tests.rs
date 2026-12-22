@@ -10,6 +10,7 @@ use crate::{
 };
 
 mod stamped_tests;
+mod trim_tests;
 
 /// One call of an operation.
 #[derive(Clone, Copy)]
@@ -786,6 +787,41 @@ const DEL: &[Case] = &[
             Op::Untag(&["+x"]),
             Want::Refused(WS, "1 would be empty", "use lsty del 1"),
         )],
+    ),
+    (
+        "white space of any kind is no text",
+        "w \u{a0}\nw +p \u{2028}\n\u{a0}\n\u{a0} w\n",
+        "",
+        &[
+            (
+                "1",
+                Op::Del("w"),
+                Want::Refused(WS, "1 would be empty", "use lsty del 1"),
+            ),
+            (
+                "2",
+                Op::Del("w"),
+                Want::Refused(WS, "2 would be empty", "use lsty del 2"),
+            ),
+            (
+                "3",
+                Op::Prepend("+q"),
+                Want::Refused(WS, "3 would be empty", "use lsty del 3"),
+            ),
+            (
+                "3",
+                Op::Append("+q"),
+                Want::Done(
+                    "w \u{a0}\nw +p \u{2028}\n\u{a0} +q\n\u{a0} w\n",
+                    &["3 \u{a0} +q"],
+                ),
+            ),
+            (
+                "4",
+                Op::Del("w"),
+                Want::Refused(WS, "4 would be empty", "use lsty del 4"),
+            ),
+        ],
     ),
     (
         "del a word",
@@ -1585,54 +1621,6 @@ fn an_invalid_agent_name_is_refused() {
         assert_eq!(err.text("field"), Some("owner"));
     }
     assert_eq!(Actor::named("").expect("human"), Actor::Human);
-}
-
-/// Name, file bytes, call, file bytes after.
-type Bytes = (&'static str, &'static [u8], Op, &'static [u8]);
-
-const NON_UTF8: [Bytes; 5] = [
-    (
-        "prepend trims a unicode space at the end",
-        b"caf\xe9 x\xe3\x80\x80\n",
-        Op::Prepend("X"),
-        b"X caf\xe9 x\n",
-    ),
-    (
-        "del trims a unicode space at the end",
-        b"caf\xe9 a \xe3\x80\x80\n",
-        Op::Del("a"),
-        b"caf\xe9\n",
-    ),
-    (
-        "prepend keeps a space before an invalid byte",
-        b"a\xe3\x80\x80\xe9\n",
-        Op::Prepend("X"),
-        b"X a\xe3\x80\x80\xe9\n",
-    ),
-    (
-        "prepend keeps a unicode space inside",
-        b"\xe3\x80\x80caf\xe9\n",
-        Op::Prepend("X"),
-        b"X \xe3\x80\x80caf\xe9\n",
-    ),
-    (
-        "del trims a unicode space at the start",
-        b"z \xe3\x80\x80\xffq\n",
-        Op::Del("z"),
-        b"\xffq\n",
-    ),
-];
-
-#[test]
-fn non_utf8_lines_are_trimmed_up_to_the_invalid_byte() {
-    for (name, before, op, after) in NON_UTF8 {
-        let dir = folder("", None);
-        std::fs::write(&dir.found.todo, before).expect("write");
-        let env = dir.env();
-        call(&env, "1", op).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let got = std::fs::read(&dir.found.todo).expect("read");
-        assert_eq!(got, after, "{name}");
-    }
 }
 
 fn run_all(cases: &[Case]) {

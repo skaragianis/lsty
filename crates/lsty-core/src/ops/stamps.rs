@@ -40,7 +40,7 @@ impl Tx {
         };
         let task = self.snap.task(id).ok_or_else(gone)?;
         let (old, cur) = (self.snap.line(task), row.line());
-        if !hollowed(old, &cur) {
+        if !hollowed(old, &cur, row.path) {
             return Ok(());
         }
         Err(if word_read(old, &cur, row.path) {

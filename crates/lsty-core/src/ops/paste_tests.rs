@@ -342,6 +342,7 @@ fn text_with_no_description_is_refused() {
         "id:z",
         "+a",
         "(b) @c k:1",
+        "+a \u{a0} +b",
     ] {
         let err =
             paste_at(&dir, &[foreign(text)], &Place::End).expect_err(text);

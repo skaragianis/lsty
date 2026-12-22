@@ -764,6 +764,8 @@ fn a_text_of_stamps_or_tags_alone_is_refused() {
         "+a",
         "(a) +a @b",
         "k:1",
+        "+p \u{a0} +q",
+        "(A) 2026-01-01 +p \u{a0} +q",
     ] {
         for setup in [NONE, AGENT] {
             for date in [false, true] {

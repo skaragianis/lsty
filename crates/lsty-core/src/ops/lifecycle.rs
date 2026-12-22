@@ -4,6 +4,7 @@
 use super::{
     env::{Actor, Env, Toggle},
     rules::blocked_error,
+    staged::Path,
     tokens::is_claim_tag,
     tx::{Tx, gone, wrong_state},
 };
@@ -13,7 +14,7 @@ use crate::{
         TaskWords, Verb,
     },
     list::{Claim, Snapshot, Task, TaskId},
-    todotxt::{Line, anchored_line},
+    todotxt::{Holds, Line, anchored_line},
 };
 
 /// The flags that decide what happens to a claim.
@@ -37,10 +38,31 @@ pub struct DoOpts {
     pub wontdo: bool,
 }
 
-/// Whether `new` holds less than `old` did: a task keeps its words, and one
-/// of tags alone keeps a token (the floor is the line before the write).
-pub(super) fn hollowed(old: &Line, new: &Line) -> bool {
-    new.holds() < old.holds()
+/// Whether `new`, written on `path`, holds less than `old` did: a task keeps
+/// its words, and one of tags alone keeps a token (the floor is the line
+/// before the write). In a line of white space alone or with tags, an action
+/// may leave the white space, and text typed over it must bring a word.
+pub(super) fn hollowed(old: &Line, new: &Line, path: Path) -> bool {
+    let has = new.holds();
+    let blank =
+        |held, l: &Line| held == Holds::Nothing && l.tokens().len() > 0;
+    // Nothing is above text, so what `old` holds is not asked for then.
+    if has == Holds::Text {
+        return false;
+    }
+    let floor = match path {
+        Path::Action
+            if blank(has, new) || old.description() == new.description() =>
+        {
+            Holds::Nothing
+        }
+        Path::Action | Path::Text => old.holds(),
+        Path::Head | Path::Line => match old.holds() {
+            held if blank(held, old) => Holds::Text,
+            held => held,
+        },
+    };
+    has < floor
 }
 
 /// The refusal of a change that would leave a task with no description.

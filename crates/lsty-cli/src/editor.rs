@@ -11,7 +11,7 @@ use std::{
 
 use lsty_core::{
     errs::{self, Code, Error, Op, Result, Sys, Usage},
-    ops::{self, EditPlan, IdSource, joined_lines, parse_one, prepare_edit},
+    ops::{self, EditPlan, IdSource, parse_one, prepare_edit},
 };
 
 use crate::{
@@ -52,11 +52,10 @@ fn run_edit(
     env.edit(&path)
         .map_err(|why| keep_text(Error::new(Code::Io, why), &path))?;
     let left = edited_text(&path).map_err(|e| keep_text(e, &path))?;
-    let text = joined_lines(&left);
-    if text.is_empty() || plan.untouched(&left) {
+    let Some(text) = plan.typed(&left) else {
         drop(fs::remove_file(&path));
         return Ok(Output::lines([plan.unchanged().cli()]));
-    }
+    };
     let outcome = ops::edit(&call.ops, plan, &text, claim(call))
         .map_err(|e| keep_text(e, &path))?;
     // The edit is saved; a temp file that stays is only litter.

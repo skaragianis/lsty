@@ -19,7 +19,12 @@ pub(crate) struct Parts<'a> {
 impl Parts<'_> {
     /// What the description holds, read as a line reads its own.
     pub(crate) fn holds(&self) -> Holds {
-        Holds::of(quoting_words(self.description, 0).map(|t| t.kind))
+        let desc = self.description;
+        Holds::of(
+            quoting_words(desc, 0).map(|t| {
+                (t.kind, desc.get(t.start..t.end).unwrap_or_default())
+            }),
+        )
     }
 }
 

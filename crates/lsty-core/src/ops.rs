@@ -58,7 +58,7 @@ pub use claim::claim_after;
 pub use del::del;
 pub use dep::{dep, undep};
 pub use due::due;
-pub use edit::{EditPlan, edit, joined_lines, prepare_edit};
+pub use edit::{EditPlan, edit, prepare_edit};
 pub use env::{Actor, Env, Owner, Toggle, Unmarked};
 pub use expect::id_hint;
 pub use finish::finish;

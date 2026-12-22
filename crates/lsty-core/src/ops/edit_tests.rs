@@ -1,8 +1,8 @@
 use std::fs;
 
 use super::{
-    Actor, ClaimOpts, EditPlan, Target, append, edit, joined_lines, parse_one,
-    parse_refs, prepare_edit, prepend, replace,
+    Actor, ClaimOpts, EditPlan, Target, append, edit, parse_one, parse_refs,
+    prepare_edit, prepend, replace,
     test_util::{Dir, folder, parts, said},
 };
 use crate::{
@@ -297,8 +297,12 @@ const JOINED: &[Joined] = &[
 
 #[test]
 fn lines_are_trimmed_and_joined_with_spaces() {
+    let dir = folder("Call\n", None);
+    let target = Target::todo(1);
+    let opts = ClaimOpts::default();
+    let plan = plan_for(&dir, &Actor::Human, &target, opts).unwrap();
     for (data, want) in JOINED {
-        assert_eq!(joined_lines(data), *want, "{data:?}");
+        assert_eq!(plan.typed(data).unwrap_or_default(), *want, "{data:?}");
     }
 }
 

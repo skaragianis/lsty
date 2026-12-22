@@ -18,7 +18,7 @@ use crate::{
         Of, Piece, Ref, Refusal, Result, Token, Words, lossy,
     },
     list::{Snapshot, Task, TaskId},
-    todotxt::{ByKey, Kind, Line, Rec, TokenView, is_single_valued, trim},
+    todotxt::{ByKey, Kind, Line, Rec, TokenView, is_single_valued},
 };
 
 /// The keys `tag` sets in place.
@@ -31,27 +31,17 @@ pub(super) fn edit_text(
     action: &str,
     today: Date,
 ) -> Result<String> {
-    let text = edit_line(raw.as_bytes(), action, today)?;
-    Ok(lossy(&text))
+    let text = raw.trim();
+    if text.is_empty() {
+        return Err(needs_text(action));
+    }
+    super::newline::refuse_break(text.as_bytes(), Piece::Task, None)?;
+    Ok(lossy(&resolve_line(text.as_bytes(), today)?))
 }
 
 /// The refusal of `action` without text.
 pub(super) fn needs_text(action: &str) -> Error {
     Error::new(Code::Usage, Refusal::NeedsText(action.into()))
-}
-
-/// [`edit_text`] for bytes, which keeps bytes that are not UTF-8.
-pub(super) fn edit_line(
-    raw: &[u8],
-    action: &str,
-    today: Date,
-) -> Result<Vec<u8>> {
-    let text = trim(raw);
-    if text.is_empty() {
-        return Err(needs_text(action));
-    }
-    super::newline::refuse_break(text, Piece::Task, None)?;
-    resolve_line(text, today)
 }
 
 /// `text` with every `due:` and `t:` written as an ISO date and its first

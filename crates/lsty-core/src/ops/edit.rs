@@ -6,9 +6,10 @@ use super::{
     claim::{ClaimMode, Guard, check_task_claim},
     env::{Actor, Env},
     lifecycle::ClaimOpts,
+    newline::refuse_new_break,
     refs::{Landed, Target, resolve},
     result::Outcome,
-    rules::edit_line,
+    rules::resolve_line,
     run::run,
     staged::Path,
     step::step_of,
@@ -21,7 +22,7 @@ use crate::{
     },
     lineid::follow,
     list::{Snapshot, TaskId},
-    todotxt::{BREAKS, Line, trim},
+    todotxt::{BREAKS, Line, trim, trim_gaps},
 };
 
 /// A task picked for an edit, with the lines of the todo file as they
@@ -48,11 +49,19 @@ impl EditPlan {
         self.name.clone().of(Of::Fixed(Fixed::Unchanged))
     }
 
-    /// Whether `data`, what the editor left, is the line as it was picked:
-    /// only the line ends and the white space around them may differ. A
-    /// break inside the line is part of it.
-    pub fn untouched(&self, data: &[u8]) -> bool {
-        joined(data) == joined(&self.raw)
+    /// The new text in `data`, what the editor left: its lines without the
+    /// spaces and tabs around them, the empty ones left out, joined with
+    /// single spaces. `None` when that is the line as it was picked, or
+    /// only white space and breaks. A break the line holds is part of it; in
+    /// a line with none, one that came with the edit is a space.
+    pub fn typed(&self, data: &[u8]) -> Option<Vec<u8>> {
+        let own = self.raw.utf8_chunks().any(|c| c.valid().contains(BREAKS));
+        let text = if own {
+            joined(data)
+        } else {
+            joined(&ends(data))
+        };
+        (!trim(&text).is_empty() && text != joined(&self.raw)).then_some(text)
     }
 }
 
@@ -98,16 +107,14 @@ pub fn prepare_edit(
     })
 }
 
-/// The text of an edited file: its lines without the whitespace around
-/// them, the empty ones left out, joined with single spaces. Every line
-/// break ends a line, as in a paste.
-pub fn joined_lines(data: &[u8]) -> Vec<u8> {
+/// `data` with every line break a line end, as in a paste.
+fn ends(data: &[u8]) -> Vec<u8> {
     let mut flat = Vec::with_capacity(data.len());
     for chunk in data.utf8_chunks() {
         flat.extend(chunk.valid().replace(BREAKS, "\n").bytes());
         flat.extend(chunk.invalid());
     }
-    joined(&flat)
+    flat
 }
 
 /// The lines of `data`, trimmed, the empty ones left out, joined with
@@ -115,7 +122,7 @@ pub fn joined_lines(data: &[u8]) -> Vec<u8> {
 fn joined(data: &[u8]) -> Vec<u8> {
     let lines: Vec<&[u8]> = data
         .split(|b| *b == b'\n')
-        .map(trim)
+        .map(trim_gaps)
         .filter(|line| !line.is_empty())
         .collect();
     lines.join(&b' ')
@@ -134,7 +141,8 @@ pub fn edit(
     text: &[u8],
     opts: ClaimOpts,
 ) -> Result<Outcome> {
-    let text = edit_line(text, "edit", env.clock.today())?;
+    refuse_new_break(text, &plan.raw)?;
+    let text = resolve_line(text, env.clock.today())?;
     run(env, "edit", false, |tx| {
         let id = followed(tx, plan)?;
         tx.mark_primary(id)?;
