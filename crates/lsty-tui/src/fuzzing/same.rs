@@ -2,6 +2,7 @@
 
 use lsty_core::{
     dates::Date,
+    errs::lossy,
     todotxt::{Kind as Token, Line, TokenView, is_claim_key},
 };
 
@@ -82,7 +83,7 @@ pub(super) type Written = ((usize, usize), Same);
 fn first_id(line: &[u8]) -> Option<String> {
     let line = Line::parse(line);
     let id = line.tokens().find(|t| t.is_tag(b"id"))?;
-    Some(String::from_utf8_lossy(id.value).into_owned())
+    Some(lossy(id.value))
 }
 
 /// Whether `now` is `was` given the id `id` on `today`: its first `id:`
@@ -105,13 +106,12 @@ fn given_id(now: &[u8], was: &[u8], id: &str, today: Date) -> bool {
     let given = got.get(at).and_then(|w| id_of(w)) == Some(id.into())
         && got[..at] == want[..at]
         && got[at + 1..] == *want.get(at + 1..).unwrap_or_default();
-    let (head, today) =
-        (String::from_utf8_lossy(now.head()), today.to_string());
+    let (head, today) = (lossy(now.head()), today.to_string());
     let date = now.created().filter(|_| was.created().is_none());
     let dated = date == Some(was.completed().unwrap_or(&today));
     let head = match date.and_then(|d| head.rsplit_once(d)) {
         Some((front, back)) if dated => [front, back.trim_start()].concat(),
-        _ => head.into_owned(),
+        _ => head,
     };
-    given && head.trim_end() == String::from_utf8_lossy(was.head()).trim_end()
+    given && head.trim_end() == lossy(was.head()).trim_end()
 }

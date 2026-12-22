@@ -15,7 +15,7 @@ use lsty_core::{
     config::{self, Config, Hidden, Paths},
     dates::{Clock, parse_duration},
     discover::{self, Input},
-    errs::{Fail, Result as Fallible},
+    errs::{Fail, Result as Fallible, lossy},
     keys::{self, Stroke},
     lock::{self, Cancel, Held, Mode, Want},
     ops::IdSource,
@@ -282,8 +282,7 @@ impl Harness {
     /// script sets `hidden_tasks`.
     fn pin_hidden(&self, config: &mut Config) {
         let set = |(name, text): &(String, Vec<u8>)| {
-            name == "config.toml"
-                && String::from_utf8_lossy(text).contains("hidden_tasks")
+            name == "config.toml" && lossy(text).contains("hidden_tasks")
         };
         if !self.files.iter().any(set) {
             config.hidden_tasks = vec![Hidden::Later, Hidden::Archive];
@@ -498,8 +497,7 @@ impl Harness {
             return Ok(());
         }
         if !self.update {
-            let (want, got) =
-                (String::from_utf8_lossy(want), String::from_utf8_lossy(got));
+            let (want, got) = (lossy(want), lossy(got));
             return Err(format!("{name} differs\nwant:\n{want}\ngot:\n{got}"));
         }
         got.clone_into(want);

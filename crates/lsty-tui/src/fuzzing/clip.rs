@@ -5,6 +5,7 @@ use std::{cmp::Ordering, collections::BTreeSet};
 
 use lsty_core::{
     clip::Pasteboard,
+    errs::lossy,
     keys::Action,
     todotxt::{Line, is_gap},
 };
@@ -1234,5 +1235,5 @@ pub(super) fn retyped(side: &Side) -> Option<String> {
     let held: Vec<_> = todo.split(|b| *b == b'\n').filter_map(id).collect();
     let mut lines = text.split(|b| *b == b'\n');
     let free = lines.find(|l| id(l).is_some_and(|i| !held.contains(&i)))?;
-    Some(String::from_utf8_lossy(free).into_owned())
+    Some(lossy(free))
 }

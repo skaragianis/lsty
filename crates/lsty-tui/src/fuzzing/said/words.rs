@@ -1,7 +1,7 @@
 //! What a clause says the line of its task holds, and counts.
 
 use lsty_core::{
-    errs::{self, TaskWords, Tasks},
+    errs::{self, TaskWords, Tasks, lossy},
     ops::Pass,
     todotxt::{Line, Priority},
 };
@@ -67,7 +67,7 @@ impl Tagged {
         let replaced = match self {
             Self::Id(_, Some(old)) => {
                 let first = was.tokens().find(|t| t.is_tag(b"id"));
-                first.is_some_and(|t| String::from_utf8_lossy(t.value) == *old)
+                first.is_some_and(|t| lossy(t.value) == *old)
             }
             Self::Id(_, None)
             | Self::Taken(_)

@@ -25,6 +25,7 @@ disallowed-methods = [
   { path = "jiff::Zoned::now", reason = "use the injected clock" },
   { path = "jiff::tz::TimeZone::system", reason = "use the injected clock" },
   { path = "jiff::tz::TimeZone::try_system", reason = "use the injected clock" },
+  { path = "std::string::String::from_utf8_lossy", reason = "use errs::lossy" },
   { path = "std::path::Path::display", reason = "use errs::lossy_path" },
   { path = "std::path::Path::to_string_lossy", reason = "use errs::lossy_path" },
   { path = "std::ffi::OsStr::to_string_lossy", reason = "use errs::lossy_path" },

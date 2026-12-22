@@ -1,7 +1,9 @@
 //! Line breaks in the text of a task, and the refusal of a new task's text.
 
 use crate::{
-    errs::{Code, Error, Fail, Field, Msg, Piece, Refusal, Result, Words},
+    errs::{
+        Code, Error, Fail, Field, Msg, Piece, Refusal, Result, Words, lossy,
+    },
     todotxt::BREAKS,
 };
 
@@ -22,8 +24,8 @@ pub(super) fn refuse_break(
 /// that `old` does not: more of one kind than it has.
 pub(super) fn refuse_new_break(text: &[u8], old: &[u8]) -> Result<()> {
     if holds_break(text) {
-        let new = String::from_utf8_lossy(text);
-        let had = String::from_utf8_lossy(old);
+        let new = lossy(text);
+        let had = lossy(old);
         let more =
             |b: &char| new.matches(*b).count() > had.matches(*b).count();
         if BREAKS.iter().any(more) {

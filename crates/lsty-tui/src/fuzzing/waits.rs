@@ -2,7 +2,11 @@
 //! that a `dep:` would close or closed a loop. Each names tasks by the list
 //! shown after the key (its rows `now`), as every message does.
 
-use lsty_core::{errs::TaskWords, keys::Action, todotxt::Line};
+use lsty_core::{
+    errs::{TaskWords, lossy},
+    keys::Action,
+    todotxt::Line,
+};
 
 use super::{
     At, Files, Link, Name, Press, Rows, Spot, done_of, id_at, line_at,
@@ -476,7 +480,6 @@ fn id_links(files: &Files) -> Vec<IdLink> {
         let line = Line::parse(line_at(files, at).unwrap_or_default());
         let tags = line.tags();
         let deps = tags.distinct_deps().into_owned().into_iter();
-        let lossy = |d: &[u8]| String::from_utf8_lossy(d).into_owned();
         let links = deps.map(|d| (id.clone(), lossy(d), at, linked(files, d)));
         links.collect::<Vec<_>>()
     };
