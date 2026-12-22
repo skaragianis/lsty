@@ -15,7 +15,7 @@ use std::{
 use rustix::io::Errno;
 
 use super::{
-    base_name_text,
+    Halted, base_name_text,
     pending::{
         Entry, Look, Pending, Settled, finish_looking, parse_stamp,
         pending_name, put_stamp,
@@ -150,12 +150,14 @@ const STOPS: [Stop; 10] = [
 /// What the error of a write of `paths` that stopped after `renamed` of
 /// them says: which were written, as a field too, and that the next write
 /// finishes it, only when some and not all were, and the record is there.
+/// Then every file stands, else those renamed.
 fn stop_says(
-    err: &errs::Error,
+    halted: &Halted,
     paths: &[PathBuf],
     renamed: usize,
     record: bool,
 ) {
+    let err = &halted.error;
     let names = |ps: &[PathBuf]| -> Vec<String> {
         ps.iter().map(|p| base_name_text(p)).collect()
     };
@@ -169,6 +171,8 @@ fn stop_says(
     let hint = err.hint(&Lsty::CLI);
     let want = (some && record).then_some("the next write finishes it");
     assert_eq!(hint.as_deref(), want, "{err}");
+    let stands = if want.is_some() { paths.len() } else { renamed };
+    assert_eq!(halted.stands, stands, "{err}");
 }
 
 /// A one-file write has no record, and a stop at a call it does not make
@@ -185,7 +189,7 @@ fn a_stop_leaves_the_temps_and_the_record_of_the_rest() {
             let paths = old_files(&d, count);
             let err =
                 write_new(&paths, &crash_at_nth(point, skip)).unwrap_err();
-            assert!(is_crash(&err), "{point} {skip}");
+            assert!(is_crash(&err.error), "{point} {skip}");
             stop_says(&err, &paths, renamed, record);
             let mut want: Vec<_> = paths
                 .iter()
@@ -219,7 +223,7 @@ fn a_rename_that_fails_removes_all_at_the_first_file_and_keeps_the_rest_after()
     // A folder at the second name fails the second rename.
     fs::remove_file(&paths[1]).unwrap();
     fs::create_dir(&paths[1]).unwrap();
-    let err = write_new(&paths, &OsHooks).unwrap_err();
+    let err = write_new(&paths, &OsHooks).unwrap_err().error;
     assert_eq!(err.code(), Code::Io);
     assert_eq!(text(&paths[0]), "new");
     let mut want = vec![
@@ -874,7 +878,7 @@ fn a_non_file_at_the_record_name_is_no_record() {
             make(&record, &paths[0]).unwrap();
         }
         let hooks = crash_at("after rename");
-        let err = write_new(&paths, &hooks).unwrap_err();
+        let err = write_new(&paths, &hooks).unwrap_err().error;
         let first = err.said().clauses().first();
         let want =
             Clause::Stopped(vec!["todo.txt".into()], vec!["done.txt".into()]);

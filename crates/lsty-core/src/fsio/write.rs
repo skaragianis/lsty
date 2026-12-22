@@ -76,6 +76,23 @@ pub(crate) struct Planned<'a> {
     pub(crate) data: &'a [u8],
 }
 
+/// A write of [`write_all`] that failed.
+#[derive(Debug)]
+pub(crate) struct Halted {
+    pub(crate) error: errs::Error,
+    /// How many of the files, from the first, hold their new bytes, or
+    /// will once the next write has finished this one.
+    pub(crate) stands: usize,
+}
+
+impl Halted {
+    /// `error`, which came before the first rename. There is no `From`, so
+    /// that a failure after one says what stands.
+    const fn unwritten(error: errs::Error) -> Self {
+        Self { error, stands: 0 }
+    }
+}
+
 /// The folders a write holds open, each once, so a folder renamed between
 /// two steps cannot take a later one.
 #[derive(Default)]
@@ -106,7 +123,7 @@ pub(crate) fn write_all<'a, H: Hooks + ?Sized>(
     pending: &'a Path,
     files: &[Planned<'a>],
     hooks: &H,
-) -> errs::Result<()> {
+) -> Result<(), Halted> {
     write_all_within(pending, files, hooks, MAX_LEN)
 }
 
@@ -116,12 +133,13 @@ fn write_all_within<'a, H: Hooks + ?Sized>(
     files: &[Planned<'a>],
     hooks: &H,
     max: u64,
-) -> errs::Result<()> {
+) -> Result<(), Halted> {
     let mut folders = Folders::default();
     let slots = files
         .iter()
         .map(|f| folders.slot(f.kept.path))
-        .collect::<errs::Result<Vec<_>>>()?;
+        .collect::<errs::Result<Vec<_>>>()
+        .map_err(Halted::unwritten)?;
     if files.len() < 2 {
         for (f, slot) in files.iter().zip(slots) {
             let folder = folders.fd(slot);
@@ -129,11 +147,14 @@ fn write_all_within<'a, H: Hooks + ?Sized>(
                 folder,
                 file: f.kept,
             };
-            write_in_within(target, f.data, hooks, max)?;
+            replace_within(target, f.data, hooks, max)
+                .map_err(Halted::unwritten)?;
+            settle(folder, f.kept.path, hooks)
+                .map_err(|error| Halted { error, stands: 1 })?;
         }
         return Ok(());
     }
-    let record = folders.slot(pending)?;
+    let record = folders.slot(pending).map_err(Halted::unwritten)?;
     Several {
         files,
         folders,
@@ -174,8 +195,10 @@ impl<'a, H: Hooks + ?Sized> Several<'a, '_, H> {
         }
     }
 
-    fn run(mut self) -> errs::Result<()> {
-        self.stage().inspect_err(|_| self.discard())?;
+    fn run(mut self) -> Result<(), Halted> {
+        self.stage()
+            .inspect_err(|_| self.discard())
+            .map_err(Halted::unwritten)?;
         self.rename_all()?;
         self.drop_record();
         Ok(())
@@ -225,7 +248,7 @@ impl<'a, H: Hooks + ?Sized> Several<'a, '_, H> {
     /// Renames in order. A rename that fails at the first file leaves
     /// nothing behind; after it the record and the later temps stay, for a
     /// finish.
-    fn rename_all(&self) -> errs::Result<()> {
+    fn rename_all(&self) -> Result<(), Halted> {
         let mut renamed = 0;
         for (i, entry) in self.staged.entries.iter().enumerate() {
             self.rename_one(i, entry, &mut renamed)
@@ -255,23 +278,32 @@ impl<'a, H: Hooks + ?Sized> Several<'a, '_, H> {
     /// `e`, which stopped the write after `renamed` of its files: when
     /// that is some and not all, it says which were written and which not,
     /// with the written ones as a field, and the hint when the record of
-    /// the rest is on disk.
-    fn stopped(&self, renamed: usize, e: errs::Error) -> errs::Error {
+    /// the rest is on disk, by which every file will stand.
+    fn stopped(&self, renamed: usize, error: errs::Error) -> Halted {
         if renamed == 0 || renamed == self.files.len() {
-            return e;
+            return Halted {
+                error,
+                stands: renamed,
+            };
         }
         let (written, left) = self.files.split_at(renamed);
         let names = |files: &[Planned<'_>]| {
             files.iter().map(|f| base_name_text(f.kept.path)).collect()
         };
         let paths = written.iter().map(|f| lossy_path(f.kept.path)).collect();
-        let e = e
+        let error = error
             .led_by(Clause::Stopped(names(written), names(left)))
             .with_field("written", Field::Strs(paths));
         if self.recorded.is_some() {
-            e.with_hint(Words::NextWrite)
+            Halted {
+                error: error.with_hint(Words::NextWrite),
+                stands: self.files.len(),
+            }
         } else {
-            e
+            Halted {
+                error,
+                stands: renamed,
+            }
         }
     }
 
@@ -331,13 +363,22 @@ fn write_in_within<H: Hooks + ?Sized>(
     hooks: &H,
     max: u64,
 ) -> errs::Result<()> {
+    replace_within(target, data, hooks, max)?;
+    settle(target.folder, target.file.path, hooks)
+}
+
+/// The steps of a write up to its rename, which is the last.
+fn replace_within<H: Hooks + ?Sized>(
+    target: Target<'_>,
+    data: &[u8],
+    hooks: &H,
+    max: u64,
+) -> errs::Result<()> {
     let (dir, shown) = (target.folder, target.file.path);
     check_len(shown, data, max)?;
     let (temp, _) = write_temp(target, data, hooks)?;
     hooks.before_rename(shown)?;
-    move_into(dir, shown, &temp)
-        .inspect_err(|_| remove_quietly(dir, &temp))?;
-    settle(dir, shown, hooks)
+    move_into(dir, shown, &temp).inspect_err(|_| remove_quietly(dir, &temp))
 }
 
 /// Refuses `data` over `max` bytes.

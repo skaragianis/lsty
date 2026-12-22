@@ -13,7 +13,7 @@ use lsty_core::{
     errs::{self, Clause, Code, Fail, Failed, Nr, Screen, Status},
     list::{self, Params, Snapshot},
     lock::Cancel,
-    ops::{self, Change, UndoRecord},
+    ops::Change,
     todotxt::File,
 };
 
@@ -145,15 +145,20 @@ pub(crate) type Counted = (errs::Msg, u64);
 pub(crate) struct Live {
     watcher: Option<Box<dyn Watcher>>,
     phase: Phase,
-    /// The lists the core read when it refused a write, and the clock it
-    /// read them by, shown once the input is over.
+    /// The lists the core read when it refused a write, or read again when
+    /// one stopped, and the clock they were read by, shown once the input is
+    /// over.
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
     /// The files a refused write staged, for the checks to read it by.
     #[cfg(any(test, feature = "fuzzing"))]
     pub(crate) would: Cell<Option<[Vec<u8>; 2]>>,
-    /// What a write of the input that stopped will have done once the next
-    /// write finishes it, kept as a step once the input is over.
-    pub(crate) stopped: Cell<Option<ops::Outcome>>,
+    /// Why a write of the input stopped after it wrote, said once the
+    /// input is over; `read` then holds the files as it left them, or none
+    /// when they cannot be read.
+    pub(crate) halted: Cell<Option<errs::Error>>,
+    /// The tasks a write that stopped put in the done file and did not take
+    /// out of the todo file, each with its line in both, the done one first.
+    left: Vec<(Place, Place)>,
     /// What a write of the input said first, of a write that stopped
     /// before it, put on the status line once the input is over.
     pub(crate) lead: Cell<Option<errs::Msg>>,
@@ -335,15 +340,67 @@ impl Model {
 
     /// Shows the lists the core read when it refused a write, as a reading of
     /// the watch would be, before the next input reads the list; then names
-    /// the tasks of the refusal by their places in it. A write that stopped
-    /// is kept as a step.
+    /// the tasks of the refusal by their places in it.
     pub(crate) fn show_read(&mut self) {
-        self.keep_stopped();
+        self.show_stop();
+        self.name_refusal();
+    }
+
+    /// Shows the lists read since the input wrote or was refused, then why
+    /// its write stopped, in place of what one that ran says.
+    pub(crate) fn show_stop(&mut self) {
         if let Some((snap, clock)) = self.live.read.take() {
             self.unseen = true;
             self.accept(snap, clock);
+            self.let_go_of_left();
         }
-        self.name_refusal();
+        if let Some(e) = self.live.halted.take() {
+            self.fail(&e);
+        }
+    }
+
+    /// Lets go of the done line kept in sight of each task whose todo line
+    /// still shows, and puts the cursor there from it.
+    fn let_go_of_left(&mut self) {
+        let left = std::mem::take(&mut self.live.left);
+        let on = self.cursor_place();
+        let back = left.iter().find(|(done, _)| on == Some(*done));
+        let at = back.map_or(on, |&(_, todo)| Some(todo));
+        for (done, _) in &left {
+            self.sticky.let_go(*done);
+        }
+        self.rebuild_at(at, self.view_offset());
+    }
+
+    /// Whether a write of the input stopped and left files that cannot be
+    /// read: nothing it did is shown, as no reading would tell what stands.
+    pub(crate) fn unread(&mut self) -> bool {
+        self.live.halted.get_mut().is_some()
+            && self.live.read.get_mut().is_none()
+    }
+
+    /// Shows `snap`, the list `wrote` left, and has the last yank follow it.
+    /// Tells whether the write chose the row the cursor went to.
+    pub(crate) fn land(
+        &mut self,
+        snap: Snapshot,
+        clock: Clock,
+        wrote: Option<&Wrote<'_>>,
+    ) -> bool {
+        let unread = self.unread();
+        if unread {
+            self.kept = None;
+        }
+        if let (Some(w), Some((now, _))) = (wrote, self.live.read.get_mut())
+            && now.todo().lines == self.snap.todo().lines
+        {
+            self.live.left = w.moved().collect();
+        }
+        let landed = !unread && self.install(snap, clock, wrote);
+        if let Some(wrote) = wrote {
+            self.keep_links(wrote);
+        }
+        landed
     }
 
     /// Puts what a write said first, of a write that stopped, beside
@@ -596,7 +653,7 @@ impl Model {
     /// redo by [`Self::undo_landing`], a delete or a completion of the
     /// cursor's task by [`Self::removal_landing`].
     fn landing(&self, w: &AfterWrite<'_>) -> Option<Place> {
-        let acts = Acts::of(w.wrote.record);
+        let acts = Acts::of(w.wrote, &self.live.left);
         if w.wrote.step.rewound() {
             self.undo_landing(w, &acts)
         } else {
@@ -710,15 +767,19 @@ struct Acts {
     appeared: HashSet<Place>,
     /// Lines that went, as they were.
     vanished: HashSet<Place>,
-    /// Every line, as it was.
+    /// Every line, as it was, and that of a task moved out of a file the
+    /// write stopped before.
     acted: HashSet<Place>,
     /// Every line, now.
     present: HashSet<Place>,
 }
 
 impl Acts {
-    fn of(record: &UndoRecord) -> Self {
-        let own: Vec<_> = record
+    /// The lines of `wrote`; `left` are the tasks a stopped one moved and
+    /// did not take out of the todo file, each there and where it was.
+    fn of(wrote: &Wrote<'_>, left: &[(Place, Place)]) -> Self {
+        let own: Vec<_> = wrote
+            .record
             .files
             .iter()
             .flat_map(|f| f.changes.iter().map(|c| (f.source, c)))
@@ -730,10 +791,12 @@ impl Acts {
             at.filter_map(|&(source, c)| Some(Place { source, nr: nr(c)? }))
                 .collect::<HashSet<Place>>()
         };
+        let mut acted = places(|_| true, |c| c.nr_before);
+        acted.extend(left.iter().map(|&(_, was)| was));
         Self {
             appeared: places(|c| c.before.is_empty(), |c| c.nr_after),
             vanished: places(|c| c.after.is_empty(), |c| c.nr_before),
-            acted: places(|_| true, |c| c.nr_before),
+            acted,
             present: places(|_| true, |c| c.nr_after),
         }
     }

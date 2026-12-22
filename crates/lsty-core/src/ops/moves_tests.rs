@@ -1998,17 +1998,11 @@ fn says_the_next_write_finishes(row: &CrashRow, err: &Error) {
     assert_eq!(hint.as_deref(), want, "{}: hint", row.name);
 }
 
-/// `done`, what the write that stopped with `err` will have done, is given
-/// where its hint is; its undo lands only where the lists are as it leaves
-/// them.
-fn leaves_its_step(
-    env: &Env<'_>,
-    row: &CrashRow,
-    err: &Error,
-    done: Option<Outcome>,
-) {
-    let hinted = err.hint(&Lsty::CLI).is_some();
-    assert_eq!(done.is_some(), hinted, "{}", row.name);
+/// `done`, what stands of the write that stopped, is given once a file was
+/// renamed; its undo lands only where the lists are as it leaves them.
+fn leaves_its_step(env: &Env<'_>, row: &CrashRow, done: Option<Outcome>) {
+    let renamed = row.at != Crash::BeforeFirst;
+    assert_eq!(done.is_some(), renamed, "{}", row.name);
     if let Some(rec) = done.and_then(|mut done| done.take_undo()) {
         let whole = matches!(row.at, Crash::AfterSecond);
         let now = env.load().unwrap();
@@ -2029,7 +2023,7 @@ fn a_crash_after_a_rename_then_a_retry() {
         let err = apply(&env, row.op, row.refs).unwrap_err();
         assert!(fsio::is_crash(&err), "{}: {err}", row.name);
         says_the_next_write_finishes(row, &err);
-        leaves_its_step(&env, row, &err, stopped.take());
+        leaves_its_step(&env, row, stopped.take());
         env.stopped = None;
         expect_files(&dir, row.after, row.name);
         env.hooks = &fsio::OsHooks;

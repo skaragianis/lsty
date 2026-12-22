@@ -363,27 +363,32 @@ impl Sealed {
     }
 
     /// Writes the files, none of them on a dry run, and tells what that
-    /// did. What a write that stopped will have done, when the next write
-    /// finishes it, goes to [`Env::stopped`].
+    /// did. What stands of a write that failed goes to [`Env::stopped`].
     fn write(self, env: &Env<'_>, action: &str) -> Result<Outcome> {
         if env.dry {
             return Ok(self.report(env, action, &[]));
         }
         let order = self.order();
-        let Err(e) = self.write_files(env, &order) else {
+        let Err(halted) = self.write_files(env, &order) else {
             return Ok(self.report(env, action, &order));
         };
-        let e = told(e, self.tx.finished.as_ref());
+        let e = told(halted.error, self.tx.finished.as_ref());
+        // The report file is written after those of `order`.
+        let stand = &order[..halted.stands.min(order.len())];
         if let Some(slot) = env.stopped
-            && e.finishes()
+            && !stand.is_empty()
         {
-            slot.set(Some(self.report(env, action, &order).stopped()));
+            slot.set(Some(self.report(env, action, stand).stopped()));
         }
         Err(e)
     }
 
     /// Writes the files of `order`, then the report file.
-    fn write_files(&self, env: &Env<'_>, order: &[Source]) -> Result<()> {
+    fn write_files(
+        &self,
+        env: &Env<'_>,
+        order: &[Source],
+    ) -> std::result::Result<(), fsio::Halted> {
         let (todo, done) = self.tx.reads;
         let log = self.tx.log.iter();
         let files: Vec<_> = order

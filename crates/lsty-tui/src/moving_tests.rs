@@ -11,12 +11,13 @@ use lsty_core::{
 use tempfile::TempDir;
 
 use crate::{
+    Deps,
     messages::Tone,
     model::Model,
     msg::Msg,
     test_util::{
-        alone, click, expiry, files, keys, load_of, model_with, press, reload,
-        screen, todo_of, workdir, workdir_model,
+        Board, alone, click, deps, expiry, files, keys, load_of, model_with,
+        press, reload, screen, started, todo_of, workdir, workdir_model,
     },
 };
 
@@ -987,13 +988,15 @@ fn stopped_under(
             .unwrap_or_else(|e| panic!("{e}"));
     }
     let at_stop = todo_of(dir.path());
-    let stopped = model_with(dir.path(), config()).attempt(|env| {
+    let mut other = model_with(dir.path(), config());
+    let stopped = other.attempt(|env| {
         archive(&Env {
             hooks: &Stop,
             ..env.clone()
         })
     });
-    assert!(stopped.is_err(), "{list}");
+    assert!(stopped.is_ok(), "{list}");
+    assert!(other.live.halted.get_mut().is_some(), "{list}");
     let model = if before.is_empty() {
         model_with(dir.path(), config())
     } else {
@@ -1323,10 +1326,48 @@ impl Hooks for Held {
     }
 }
 
+/// A file that is in place after a press, but not known to be on disk.
+struct Unsynced(&'static str);
+
+impl Hooks for Unsynced {
+    fn after_rename(&self, target: &Path) -> io::Result<()> {
+        if target.ends_with(self.0) {
+            return Err(io::Error::other("unsynced"));
+        }
+        Ok(())
+    }
+}
+
+/// A press whose last sync fails, and the todo file is then edited from
+/// outside before the list reads it.
+struct Edited;
+
+impl Hooks for Edited {
+    fn after_rename(&self, target: &Path) -> io::Result<()> {
+        let text = fs::read_to_string(target)?;
+        fs::write(target, format!("New\n{text}"))?;
+        Err(io::Error::other("unsynced"))
+    }
+}
+
+/// A press that stops after its first file, where a folder has taken the
+/// place of the done file, so that no reading succeeds.
+struct Taken;
+
+impl Hooks for Taken {
+    fn after_rename(&self, target: &Path) -> io::Result<()> {
+        let done = target.with_file_name("done.txt");
+        fs::remove_file(&done)?;
+        fs::create_dir(done)?;
+        Err(io::Error::other("held"))
+    }
+}
+
 const TODO_HELD: &str = "done.txt was written, todo.txt was not; held — the \
                          next write finishes it";
 const DONE_HELD: &str = "todo.txt was written, done.txt was not; held — the \
                          next write finishes it";
+const DONE_UNFINISHED: &str = "todo.txt was written, done.txt was not; held";
 const NO_RECORD: &str = "done.txt was written, todo.txt was not; held";
 const FINISHED: &str = "finished the write that stopped: todo.txt; undid: 1 \
                         done: A";
@@ -1338,17 +1379,23 @@ const CANNOT: &str = "can't undo: the list changed — look again";
 
 /// What happens in a row of [`a_stopped_press_is_a_step`].
 enum Do {
-    /// This file cannot be replaced from here on.
-    Hold(Option<&'static Held>),
+    /// This fails from here on.
+    Hold(Option<&'static dyn Hooks>),
     /// The todo file is written from outside.
     Write(&'static str),
+    /// The done file is written from outside.
+    WriteDone(&'static str),
+    /// The watch reads the files.
+    Read,
     /// Nothing can be kept to finish a write by.
     NoRecord,
+    /// The clipboard takes nothing from here on.
+    NoBoard,
     /// Keys, what is said then, and how many steps undo and redo hold.
     Keys(&'static str, &'static str, (usize, usize)),
 }
 
-use Do::{Hold, Keys, NoRecord, Write};
+use Do::{Hold, Keys, NoBoard, NoRecord, Read, Write, WriteDone};
 
 /// The todo file, what happens, and the todo and the done file then.
 type Stops = (&'static str, &'static [Do], [&'static str; 2]);
@@ -1383,7 +1430,7 @@ const STOPS: &[Stops] = &[
         ],
         ["A\nB\n", ""],
     ),
-    // The same key again is of a task that moved; the step stays.
+    // The same key again is of the task below, a step of its own.
     (
         "A\nB\n",
         &[
@@ -1392,11 +1439,13 @@ const STOPS: &[Stops] = &[
             Hold(None),
             Keys(
                 "x",
-                "finished the write that stopped: todo.txt; the list \
-                 changed — look again",
-                (1, 0),
+                "finished the write that stopped: todo.txt; 2 done: B; \
+                 archived to done.txt as 1; hides at the next key or in 2 \
+                 seconds",
+                (2, 0),
             ),
-            Keys("u", "undid: 1 done: A", (0, 1)),
+            Keys("u", "undid: 1 done: B", (1, 1)),
+            Keys("u", "undid: 1 done: A", (0, 2)),
         ],
         ["A\nB\n", ""],
     ),
@@ -1427,7 +1476,12 @@ const STOPS: &[Stops] = &[
             Keys("x", TODO_HELD, (1, 0)),
             Hold(None),
             Write("A more\nB\n"),
-            Keys("u", CANNOT, (0, 0)),
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; did not finish \
+                 the write that stopped: todo.txt changed since",
+                (0, 0),
+            ),
         ],
         ["A more\nB\n", "x 2026-09-29 A\n"],
     ),
@@ -1458,7 +1512,12 @@ const STOPS: &[Stops] = &[
             Hold(Some(&Held("todo.txt"))),
             Keys("jx", TODO_HELD, (2, 0)),
             Hold(Some(&Held("done.txt"))),
-            Keys(":reopen done:1<CR>", DONE_HELD, (3, 0)),
+            Keys(
+                ":reopen done:1<CR>",
+                "finished the write that stopped: todo.txt; todo.txt was \
+                 written, done.txt was not; held — the next write finishes it",
+                (3, 0),
+            ),
             Hold(None),
             Keys(
                 "<Esc><Esc>ggt",
@@ -1477,7 +1536,7 @@ const STOPS: &[Stops] = &[
         ],
         ["\nB\nC\nZ\n", "x 2026-09-29 A\n"],
     ),
-    // A field whose write stopped stays open, and adds its task once.
+    // A field whose write stopped ends, and adds its task once.
     (
         "A\nCat id:old/key\nx 2026-09-01 Q dep:old/key\n",
         &[
@@ -1491,16 +1550,10 @@ const STOPS: &[Stops] = &[
             Keys("<Esc><Esc>ggoX dep:Cat<Tab><CR>", TODO_HELD, (2, 0)),
             Hold(None),
             Keys(
-                "<CR>",
-                "finished the write that stopped: todo.txt; the list \
-                 changed — <Esc> drops it, or delete the dep:",
-                (2, 0),
-            ),
-            Keys(
-                "<Esc><Esc>u",
-                "undid: 2 is now id:t001 (was id:old/key); 3 now links to \
-                 id:t001; 2 added as id:t003: X; hides at the next key or \
-                 in 2 seconds",
+                "<CR><Esc><Esc>u",
+                "finished the write that stopped: todo.txt; undid: 2 is now \
+                 id:t001 (was id:old/key); 3 now links to id:t001; id:t003 \
+                 added as id:t003: X; hides at the next key or in 2 seconds",
                 (1, 1),
             ),
         ],
@@ -1514,7 +1567,12 @@ const STOPS: &[Stops] = &[
             Hold(Some(&Held("done.txt"))),
             Keys("u", DONE_HELD, (0, 1)),
             Hold(Some(&Held("todo.txt"))),
-            Keys("<C-r>", TODO_HELD, (1, 0)),
+            Keys(
+                "<C-r>",
+                "finished the write that stopped: done.txt; done.txt was \
+                 written, todo.txt was not; held — the next write finishes it",
+                (1, 0),
+            ),
             Hold(None),
             Keys(
                 "jt",
@@ -1527,17 +1585,17 @@ const STOPS: &[Stops] = &[
         ],
         ["A\nB\nZ\n", ""],
     ),
-    // What no later write finishes is no step.
+    // What no later write finishes is a step of the files it wrote.
     (
         "A\nB\n",
         &[
             NoRecord,
             Hold(Some(&Held("todo.txt"))),
-            Keys("x", NO_RECORD, (0, 0)),
+            Keys("x", NO_RECORD, (1, 0)),
             Hold(None),
-            Keys("u", "nothing to undo", (0, 0)),
+            Keys("u", "undid: 1 done: A", (0, 1)),
         ],
-        ["A\nB\n", "x 2026-09-29 A\n"],
+        ["A\nB\n", ""],
     ),
     // Stopped before its first file it wrote nothing, and redo stays; past
     // it, it empties redo, as any write.
@@ -1565,9 +1623,9 @@ const STOPS: &[Stops] = &[
             Hold(None),
             Keys(
                 "<C-r>",
-                "finished the write that stopped: done.txt; redid: line 1 \
-                 done: A; archived to done.txt as 1; hides at the next key \
-                 or in 2 seconds",
+                "finished the write that stopped: done.txt; redid: 1 done: \
+                 A; archived to done.txt; hides at the next key or in 2 \
+                 seconds",
                 (1, 0),
             ),
             Keys("u", "undid: 1 done: A", (0, 1)),
@@ -1605,7 +1663,12 @@ const STOPS: &[Stops] = &[
             Hold(Some(&Held("todo.txt"))),
             Keys("x", TODO_HELD, (1, 0)),
             Hold(Some(&Held("done.txt"))),
-            Keys("u", DONE_HELD, (0, 1)),
+            Keys(
+                "u",
+                "finished the write that stopped: todo.txt; todo.txt was \
+                 written, done.txt was not; held — the next write finishes it",
+                (0, 1),
+            ),
             Hold(None),
             Keys(
                 "<C-r>",
@@ -1616,6 +1679,62 @@ const STOPS: &[Stops] = &[
             ),
         ],
         ["\nB\n", "x 2026-09-29 A\n"],
+    ),
+    // An undo that no later write finishes is redone after an edit from
+    // outside elsewhere.
+    (
+        "A\nB\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            NoRecord,
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_UNFINISHED, (0, 1)),
+            Hold(None),
+            Write("A\nB\nZ\n"),
+            Keys(
+                "<C-r>",
+                "redid: 1 done: A; archived to done.txt as done:1",
+                (1, 0),
+            ),
+        ],
+        ["\nB\nZ\n", "x 2026-09-29 A\n"],
+    ),
+    // An archive, one of whose tasks the done file held before: its undo,
+    // stopped with the todo file alone written, is redone.
+    (
+        "x 2026-09-01 P id:p\nx 2026-09-01 Q\n",
+        &[
+            WriteDone("x 2026-09-01 P id:p\n"),
+            Read,
+            Hold(Some(&Held("todo.txt"))),
+            Keys(":archive<CR>", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc><Esc>u",
+                "finished the write that stopped: todo.txt; undid: archived \
+                 2 tasks to done.txt; id:p is in todo.txt and done.txt; \
+                 using the todo.txt copy",
+                (0, 1),
+            ),
+            Keys(
+                "<C-r>",
+                "redid: archived 2 tasks to done.txt; finished an \
+                 interrupted move of id:p; hides at the next key or in 2 \
+                 seconds",
+                (1, 0),
+            ),
+            NoRecord,
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_UNFINISHED, (0, 1)),
+            Hold(None),
+            Keys(
+                "<C-r>",
+                "redid: archived 2 tasks to done.txt; finished an \
+                 interrupted move of id:p",
+                (1, 0),
+            ),
+        ],
+        ["", "x 2026-09-01 P id:p\nx 2026-09-01 Q\n"],
     ),
     // `.` and a count; the draft kept before goes with the press.
     (
@@ -1661,10 +1780,154 @@ const STOPS: &[Stops] = &[
         ],
         ["x 2026-09-01 A\nB\nC\n", ""],
     ),
+    // The cursor goes on from what it did, and the next key with it.
+    (
+        "A\nB\nC\n",
+        &[
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("x", "unsynced", (1, 0)),
+            Hold(None),
+            Keys("dd", "1 deleted", (2, 0)),
+        ],
+        ["\n\nC\n", "x 2026-09-29 A\n"],
+    ),
+    (
+        "A\nB\nC\n",
+        &[
+            NoRecord,
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", NO_RECORD, (1, 0)),
+            Hold(None),
+            Keys("dd", "2 deleted", (2, 0)),
+        ],
+        ["A\n\nC\n", "x 2026-09-29 A\n"],
+    ),
+    (
+        "A\nB\nC\n",
+        &[
+            Keys(
+                "jx",
+                "2 done: B; archived to done.txt; hides at the next key or \
+                 in 2 seconds",
+                (1, 0),
+            ),
+            Hold(Some(&Held("done.txt"))),
+            Keys("ggu", DONE_HELD, (0, 1)),
+            Hold(None),
+            Keys(
+                "dd",
+                "finished the write that stopped: done.txt; 2 deleted",
+                (1, 0),
+            ),
+        ],
+        ["A\n\nC\n", ""],
+    ),
+    (
+        "A\nB\nC\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            Keys("u", "undid: 1 done: A", (0, 1)),
+            NoRecord,
+            Hold(Some(&Held("todo.txt"))),
+            Keys("<C-r>", NO_RECORD, (1, 0)),
+            Hold(None),
+            Keys("jdd", "2 deleted", (2, 0)),
+        ],
+        ["A\n\nC\n", "x 2026-09-29 A\n"],
+    ),
+    // A field ends, and adds its task or its text once.
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("A more<Esc>", "unsynced", (1, 0)),
+            Hold(None),
+            Keys("dd", "1 deleted", (2, 0)),
+        ],
+        ["\nB\n", ""],
+    ),
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("oNew<Esc>", "unsynced", (1, 0)),
+            Hold(None),
+            Keys("<Esc>dd", "2 deleted", (2, 0)),
+        ],
+        ["A\n\nB\n", ""],
+    ),
+    // A selection, a prompt and a `:` line end; `.` does it again, and `t`
+    // puts back what it stopped.
+    (
+        "A\nB\nC\n",
+        &[
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("Vjgd2026-10-01<CR>", "unsynced", (1, 0)),
+            Hold(None),
+            Keys("jj.", "3 due 2026-10-01", (2, 0)),
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("ggV:due 2026-10-02<CR>", "unsynced", (3, 0)),
+            Keys("J", "unsynced", (4, 0)),
+            Hold(None),
+            Keys(".", "2 moved to 3", (5, 0)),
+            Keys("t", "3 started", (6, 0)),
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("t", "unsynced", (7, 0)),
+            Hold(None),
+            Keys("t", "put back as it was", (8, 0)),
+        ],
+        [
+            "B due:2026-10-01\nC due:2026-10-01\nA due:2026-10-02 \
+             started:2026-09-29T0900Z\n",
+            "",
+        ],
+    ),
+    // One that moved whole keeps the done row, and the cursor on it.
+    (
+        "A\nB\n",
+        &[
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("jx", "unsynced", (1, 0)),
+            Hold(None),
+            Keys("dd", "B is archived — x reopens it", (1, 0)),
+        ],
+        ["A\n\n", "x 2026-09-29 B\n"],
+    ),
 ];
 
-// A press that stops between the files, in the model that goes on, is a
-// step like one that ran when the next write finishes it.
+/// Runs `script` in `model`, whose terminal fills `board`.
+fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
+    let dir = model.snap.found().todo.with_file_name("");
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        if path.is_dir() {
+            fs::remove_dir(&path).unwrap_or_else(|e| panic!("{e}"));
+        }
+        fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+    };
+    for step in script {
+        match step {
+            Hold(hooks) => model.live.hooks = *hooks,
+            Write(text) => write("todo.txt", text),
+            WriteDone(text) => write("done.txt", text),
+            Read => drop(reload(model)),
+            NoRecord => fs::create_dir(dir.join(".todo.txt.lsty-pending"))
+                .unwrap_or_else(|e| panic!("{e}")),
+            NoBoard => board.fail_writes("no clipboard"),
+            Keys(typed, said, steps) => {
+                board.take(&keys(model, typed));
+                let name = format!("{row}: {typed}");
+                assert_eq!(model.message.text(), Some(*said), "{name}");
+                let held = (model.hist.undo.len(), model.hist.redo.len());
+                assert_eq!(held, *steps, "{name}");
+            }
+        }
+    }
+}
+
+// A press that stops, in the model that goes on, is a step like one that
+// ran: of all it did when the next write finishes it, else of the files it
+// wrote.
 #[test]
 fn a_stopped_press_is_a_step() {
     for (row, (list, script, want)) in STOPS.iter().enumerate() {
@@ -1674,28 +1937,578 @@ fn a_stopped_press_is_a_step() {
             ..alone()
         };
         let mut model = model_with(dir.path(), config);
-        for step in *script {
-            match step {
-                Hold(held) => {
-                    model.live.hooks = held.map(|held| held as &dyn Hooks);
-                }
-                Write(text) => fs::write(dir.path().join("todo.txt"), text)
-                    .unwrap_or_else(|e| panic!("{e}")),
-                NoRecord => {
-                    fs::create_dir(dir.path().join(".todo.txt.lsty-pending"))
-                        .unwrap_or_else(|e| panic!("{e}"));
-                }
-                Keys(typed, said, steps) => {
-                    keys(&mut model, typed);
-                    let name = format!("row {row}: {typed}");
-                    assert_eq!(model.message.text(), Some(*said), "{name}");
-                    let hist = &model.hist;
-                    let held = (hist.undo.len(), hist.redo.len());
-                    assert_eq!(held, *steps, "{name}");
-                }
-            }
-        }
+        let row = format!("row {row}");
+        play(&mut model, &Board::default(), script, &row);
         let want = want.map(|f| f.as_bytes().to_vec());
-        assert_eq!(files(dir.path()), want, "row {row}");
+        assert_eq!(files(dir.path()), want, "{row}");
+    }
+}
+
+/// A cut that wrote one file of two, or none, or whose last sync failed,
+/// and what is the last yank then: `Old`, yanked before, or the cut.
+type StoppedCut = (&'static str, &'static [Do], [&'static str; 2]);
+
+const TEXT: &str = "Old\nAlpha id:a\nBeta dep:a\n";
+const LINKS: &str = "Old\nBeta dep:a\nAlpha id:a\n";
+const DONE_LIST: &str = "x 2026-09-01 pri:B\nx 2026-09-01 Archived\n";
+
+const STOPPED_CUTS: &[StoppedCut] = &[
+    // `u` finishes it and gives both files back; `p` then puts in copies.
+    (
+        TEXT,
+        &[
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("jVjjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc>u",
+                "finished the write that stopped: done.txt; undid: 3 tasks \
+                 changed",
+                (0, 1),
+            ),
+            Keys("p", "pasted 3 tasks", (1, 0)),
+        ],
+        [
+            "Old\nAlpha id:a\n2026-09-29 Alpha id:t001\n2026-09-29 Beta \
+             dep:a id:t002\n(B) 2026-09-29 id:t003\nBeta dep:a\n",
+            DONE_LIST,
+        ],
+    ),
+    // `p` finishes it and puts in the cut, which two `u` take back.
+    (
+        TEXT,
+        &[
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("jVjjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc>p",
+                "finished the write that stopped: done.txt; pasted 3 tasks \
+                 (2 tasks moved)",
+                (2, 0),
+            ),
+            Keys("u", "undid: pasted 3 tasks (2 tasks moved)", (1, 1)),
+            Keys("u", "undid: 3 tasks changed", (0, 2)),
+        ],
+        [TEXT, DONE_LIST],
+    ),
+    // After a press on another task.
+    (
+        TEXT,
+        &[
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("jVjjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc>ggt",
+                "finished the write that stopped: done.txt; 1 started",
+                (2, 0),
+            ),
+            Keys("p", "pasted 3 tasks (2 tasks moved)", (3, 0)),
+        ],
+        [
+            "Old started:2026-09-29T0900Z\nAlpha id:a\nBeta dep:a\n(B) \
+             2026-09-29 id:t001\n\n\n",
+            "\nx 2026-09-01 Archived\n",
+        ],
+    ),
+    // Given up, as the done file was changed from outside.
+    (
+        TEXT,
+        &[
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("jVjjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 Other\n"),
+            Keys(
+                "<Esc>u",
+                "can't undo: the list changed — look again; did not finish \
+                 the write that stopped: done.txt changed since",
+                (0, 0),
+            ),
+            Keys("p", "pasted 3 tasks (2 tasks moved)", (1, 0)),
+        ],
+        [
+            "Old\n\n\nAlpha id:a\nBeta dep:a\n(B) 2026-09-29 id:t001\n",
+            "x 2026-09-01 pri:B\nx 2026-09-01 Other\n",
+        ],
+    ),
+    (
+        TEXT,
+        &[
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("jVjjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 Other\n"),
+            Keys(
+                "<Esc>ggt",
+                "did not finish the write that stopped: done.txt changed \
+                 since; 1 started",
+                (2, 0),
+            ),
+            Keys("u", "undid: 1 started", (1, 1)),
+            Keys("u", CANNOT, (0, 1)),
+            Keys("p", "pasted 3 tasks (2 tasks moved)", (1, 0)),
+        ],
+        [
+            "Old\nAlpha id:a\nBeta dep:a\n(B) 2026-09-29 id:t001\n\n\n",
+            "x 2026-09-01 pri:B\nx 2026-09-01 Other\n",
+        ],
+    ),
+    // What no later write finishes is undone as far as it went.
+    (
+        TEXT,
+        &[
+            NoRecord,
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("jVjjd", DONE_UNFINISHED, (1, 0)),
+            Hold(None),
+            Keys("<Esc>u", "undid: 3 tasks changed", (0, 1)),
+            Keys("p", "pasted 3 tasks", (1, 0)),
+        ],
+        [
+            "Old\nAlpha id:a\n2026-09-29 Alpha id:t001\n2026-09-29 Beta \
+             dep:a id:t002\n(B) 2026-09-29 id:t003\nBeta dep:a\n",
+            DONE_LIST,
+        ],
+    ),
+    (
+        TEXT,
+        &[
+            NoRecord,
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("jVjjd", DONE_UNFINISHED, (1, 0)),
+            Hold(None),
+            Keys("<Esc>p", "pasted 3 tasks (2 tasks moved)", (2, 0)),
+        ],
+        [
+            "Old\n\n\nAlpha id:a\nBeta dep:a\n(B) 2026-09-29 id:t001\n",
+            DONE_LIST,
+        ],
+    ),
+    // An edit from outside on another line is kept.
+    (
+        TEXT,
+        &[
+            NoRecord,
+            Hold(Some(&Held("done.txt"))),
+            Keys("jVjjd", DONE_UNFINISHED, (1, 0)),
+            Hold(None),
+            Write("Old and more\n\n\n"),
+            Keys("<Esc>u", "undid: 3 tasks changed", (0, 1)),
+        ],
+        ["Old and more\nAlpha id:a\nBeta dep:a\n", DONE_LIST],
+    ),
+    // One file that is in place, but not known to be on disk.
+    (
+        TEXT,
+        &[
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("jdd", "unsynced", (1, 0)),
+            Hold(None),
+            Keys("u", "undid: 2 deleted; unblocked 3", (0, 1)),
+            Keys("p", "pasted 1 task", (1, 0)),
+        ],
+        [
+            "Old\nAlpha id:a\n2026-09-29 Alpha id:t001\nBeta dep:a\n",
+            DONE_LIST,
+        ],
+    ),
+    // Nothing was written.
+    (
+        TEXT,
+        &[
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("jVjjd", "held", (0, 0)),
+            Hold(None),
+            Keys("<Esc>p", "pasted 1 task", (1, 0)),
+        ],
+        [
+            "Old\nAlpha id:a\nBeta dep:a\n2026-09-29 Old id:t001\n",
+            DONE_LIST,
+        ],
+    ),
+    // The links it cut: at once, and where the watch read the files.
+    (
+        LINKS,
+        &[
+            Hold(Some(&Held("done.txt"))),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc>p",
+                "finished the write that stopped: done.txt; pasted 2 tasks \
+                 (1 task moved); relinked 2",
+                (2, 0),
+            ),
+        ],
+        [
+            "Old\nBeta dep:a\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            "\nx 2026-09-01 Archived\n",
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            Hold(Some(&Held("done.txt"))),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            Read,
+            Keys(
+                "<Esc>p",
+                "finished the write that stopped: done.txt; pasted 2 tasks \
+                 (1 task moved); relinked 2",
+                (2, 0),
+            ),
+        ],
+        [
+            "Old\nBeta dep:a\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            "\nx 2026-09-01 Archived\n",
+        ],
+    ),
+    // After a press on another task, with the dependent moved.
+    (
+        LINKS,
+        &[
+            Hold(Some(&Held("done.txt"))),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc>ggt",
+                "finished the write that stopped: done.txt; 1 started",
+                (2, 0),
+            ),
+            Keys("p", "pasted 2 tasks (1 task moved); relinked 4", (3, 0)),
+        ],
+        [
+            "Old started:2026-09-29T0900Z\nAlpha id:a\n(B) 2026-09-29 \
+             id:t001\nBeta dep:a\n\n",
+            "\nx 2026-09-01 Archived\n",
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            Hold(Some(&Held("done.txt"))),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc>p",
+                "finished the write that stopped: done.txt; pasted 2 tasks \
+                 (1 task moved); relinked 2",
+                (2, 0),
+            ),
+            Keys(
+                "u",
+                "undid: pasted 2 tasks (1 task moved); relinked 2",
+                (1, 1),
+            ),
+            Keys("u", "undid: 2 tasks changed; unblocked 2", (0, 2)),
+            Keys("<C-r>", "redid: 2 tasks changed; unblocked 2", (1, 1)),
+            Keys("p", "pasted 2 tasks (1 task moved); relinked 2", (2, 0)),
+        ],
+        [
+            "Old\nBeta dep:a\n\nAlpha id:a\n(B) 2026-09-29 id:t002\n",
+            "\nx 2026-09-01 Archived\n",
+        ],
+    ),
+    // Edits from outside: of the done file, above the dependent, of it.
+    (
+        LINKS,
+        &[
+            Hold(Some(&Held("done.txt"))),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 Other\n"),
+            Keys(
+                "<Esc>p",
+                "did not finish the write that stopped: done.txt changed \
+                 since; pasted 2 tasks (1 task moved); relinked 2",
+                (2, 0),
+            ),
+        ],
+        [
+            "Old\nBeta dep:a\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            "x 2026-09-01 pri:B\nx 2026-09-01 Other\n",
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            Hold(Some(&Held("done.txt"))),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            Write("New\nOld\nBeta\n\n"),
+            Keys(
+                "<Esc>p",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; pasted 2 tasks (1 task moved); relinked 3",
+                (2, 0),
+            ),
+        ],
+        [
+            "New\nOld\nBeta dep:a\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            DONE_LIST,
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            Hold(Some(&Held("done.txt"))),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            Write("Old\nBeta more\n\n"),
+            Keys(
+                "<Esc>p",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; pasted 2 tasks (1 task moved); a dependent of a \
+                 changed since; dep:a not restored",
+                (2, 0),
+            ),
+        ],
+        [
+            "Old\nBeta more\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            DONE_LIST,
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            NoRecord,
+            Hold(Some(&Held("done.txt"))),
+            Keys("jjVjd", DONE_UNFINISHED, (1, 0)),
+            Hold(None),
+            Keys(
+                "<Esc>p",
+                "pasted 2 tasks (1 task moved); relinked 2",
+                (2, 0),
+            ),
+        ],
+        [
+            "Old\nBeta dep:a\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            DONE_LIST,
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("jjdd", "unsynced", (1, 0)),
+            Hold(None),
+            Keys("p", "moved 1 task; relinked 2", (2, 0)),
+        ],
+        ["Old\nBeta dep:a\n\nAlpha id:a\n", DONE_LIST],
+    ),
+    // Edited from outside before the list read what it wrote.
+    (
+        LINKS,
+        &[
+            Hold(Some(&Edited)),
+            Keys("jjdd", "unsynced", (1, 0)),
+            Hold(None),
+            Keys("p", "moved 1 task; relinked 3", (2, 0)),
+        ],
+        ["New\nOld\nBeta dep:a\n\nAlpha id:a\n", DONE_LIST],
+    ),
+    // A later press that stopped: the links follow what it found edited
+    // from outside, and the dependent it archived, as its undo that
+    // stopped gave it back.
+    (
+        LINKS,
+        &[
+            Keys("jjdd", "3 deleted; unblocked 2", (1, 0)),
+            Write("New\nOld\nBeta\n\n"),
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("ggt", "unsynced", (2, 0)),
+            Hold(None),
+            Keys("p", "moved 1 task; relinked 4", (3, 0)),
+        ],
+        [
+            "New\nOld started:2026-09-29T0900Z\nAlpha id:a\nBeta dep:a\n\n",
+            DONE_LIST,
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            Keys("jjdd", "3 deleted; unblocked 2", (1, 0)),
+            Keys("ggjx", "2 done: Beta", (2, 0)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys(":archive<CR>", TODO_HELD, (3, 0)),
+            Hold(None),
+            Keys(
+                "<Esc><Esc>u",
+                "finished the write that stopped: todo.txt; undid: archived \
+                 1 task to done.txt; removed 1 blank line",
+                (2, 1),
+            ),
+            Keys(
+                "<C-r>",
+                "redid: archived 1 task to done.txt; removed 1 blank line",
+                (3, 0),
+            ),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_HELD, (2, 1)),
+            Hold(None),
+            Keys(
+                "u",
+                "finished the write that stopped: done.txt; undid: 2 done: \
+                 Beta",
+                (1, 2),
+            ),
+            Keys("p", "moved 1 task; relinked 2", (2, 0)),
+        ],
+        [LINKS, DONE_LIST],
+    ),
+    // The files cannot be read as it left them: the links go on no other
+    // line.
+    (
+        "Old\nBeta dep:a\nOther\nAlpha id:a\n",
+        &[
+            Write("New\nOld\nBeta dep:a\nOther\nAlpha id:a\n"),
+            Hold(Some(&Taken)),
+            Keys("jjjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            WriteDone(DONE_LIST),
+            Keys(
+                "<Esc>p",
+                "did not finish the write that stopped: done.txt changed \
+                 since; pasted 2 tasks (1 task moved); a dependent of a \
+                 changed since; dep:a not restored",
+                (2, 0),
+            ),
+        ],
+        [
+            "New\nOld\nBeta\nOther\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            DONE_LIST,
+        ],
+    ),
+    // The undo of the cut stopped, then its redo.
+    (
+        LINKS,
+        &[
+            Keys("jjVjd", "2 tasks changed; unblocked 2", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_HELD, (0, 1)),
+            Hold(None),
+            Keys(
+                "<C-r>",
+                "finished the write that stopped: done.txt; redid: 2 tasks \
+                 changed; unblocked 2",
+                (1, 0),
+            ),
+            Keys("p", "pasted 2 tasks (1 task moved); relinked 2", (2, 0)),
+        ],
+        [
+            "Old\nBeta dep:a\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            "\nx 2026-09-01 Archived\n",
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            Keys("jjVjd", "2 tasks changed; unblocked 2", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_HELD, (0, 1)),
+            Hold(None),
+            Keys(
+                "p",
+                "finished the write that stopped: done.txt; pasted 2 tasks",
+                (1, 0),
+            ),
+        ],
+        [
+            "Old\nBeta dep:a\nAlpha id:a\n2026-09-29 Alpha id:t001\n(B) \
+             2026-09-29 id:t002\n",
+            DONE_LIST,
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            Keys("jjVjd", "2 tasks changed; unblocked 2", (1, 0)),
+            Keys("u", "undid: 2 tasks changed; unblocked 2", (0, 1)),
+            NoRecord,
+            Hold(Some(&Held("done.txt"))),
+            Keys("<C-r>", DONE_UNFINISHED, (1, 0)),
+            Hold(None),
+            Keys("u", "undid: 2 tasks changed; unblocked 2", (0, 1)),
+        ],
+        [LINKS, DONE_LIST],
+    ),
+    // What keeps the copy from the clipboard follows why it stopped.
+    (
+        TEXT,
+        &[
+            NoBoard,
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("dd", "unsynced; no clipboard", (1, 0)),
+        ],
+        ["\nAlpha id:a\nBeta dep:a\n", DONE_LIST],
+    ),
+    // Files that cannot be read leave the list and the cursor as they were,
+    // and the draft kept before goes.
+    (
+        TEXT,
+        &[
+            Keys("AB<C-g>", "edit discarded — u restores", (0, 0)),
+            Hold(Some(&Taken)),
+            Keys("t", "held", (1, 0)),
+            Hold(None),
+            WriteDone(DONE_LIST),
+            Keys("u", "undid: 1 started", (0, 1)),
+            Hold(Some(&Taken)),
+            Keys("oNew<Esc>", "held", (1, 0)),
+            Hold(None),
+            WriteDone(DONE_LIST),
+            Keys("dd", "1 deleted", (2, 0)),
+        ],
+        [
+            "\n2026-09-29 New id:t001\nAlpha id:a\nBeta dep:a\n",
+            DONE_LIST,
+        ],
+    ),
+    // The next key goes on from the line put in.
+    (
+        TEXT,
+        &[
+            Keys("yy", "yanked 1 task", (0, 0)),
+            Hold(Some(&Unsynced("todo.txt"))),
+            Keys("jjp", "unsynced", (1, 0)),
+            Hold(None),
+            Keys("dd", "4 deleted", (2, 0)),
+        ],
+        ["Old\nAlpha id:a\nBeta dep:a\n\n", DONE_LIST],
+    ),
+];
+
+// A delete that wrote a file is the last yank, with the links it cut,
+// followed through what the next writes and outside edits do; one that
+// wrote none leaves the yank before it.
+#[test]
+fn a_stopped_cut_is_the_last_yank() {
+    for (row, (list, script, want)) in STOPPED_CUTS.iter().enumerate() {
+        let dir = workdir(list);
+        fs::write(dir.path().join("done.txt"), DONE_LIST)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let board = Board::default();
+        let deps = Deps {
+            clipboard: Box::new(board.clone()),
+            ..deps(dir.path(), config(&[]))
+        };
+        let mut model = started(deps);
+        let row = format!("row {row}");
+        play(&mut model, &board, script, &row);
+        let want = want.map(|f| f.as_bytes().to_vec());
+        assert_eq!(files(dir.path()), want, "{row}");
     }
 }

@@ -21,12 +21,11 @@ use lsty_core::{
 use crate::{
     hints::dim,
     history::{Again, StepId, Way},
-    insert::first_touched,
     messages::{Tone, notice},
     model::Model,
     msg::Cmd,
     press::decide,
-    track::{Moves, Remap, Stepped, walked},
+    track::{Moves, Remap, Stepped, Wrote, walked},
 };
 
 /// A line of the last yank.
@@ -743,7 +742,8 @@ impl Model {
         vec![Cmd::Copy(text)]
     }
 
-    /// `delete`: yanks the tasks it deletes, once the delete is written.
+    /// `delete`: yanks the tasks it deletes, once the delete is written, if
+    /// only in part.
     pub(crate) fn delete_tasks(&mut self, count: usize) -> Vec<Cmd> {
         if dim(decide(Action::Delete, self, &self.summary(count))) {
             self.act(Action::Delete, count);
@@ -753,6 +753,8 @@ impl Model {
         let text = yank.text.clone();
         let was = self.clip.replace(yank);
         if self.act(Action::Delete, count) {
+            // What the copy says comes after why a delete stopped.
+            self.show_stop();
             return self.copy_out(text);
         }
         self.clip = was;
@@ -762,13 +764,10 @@ impl Model {
     /// Keeps, with the lines of the last yank that the write `step`
     /// blanked, the dependents that it unlinked; an undo or a redo turns
     /// what its step did to those kept.
-    pub(crate) fn keep_links(
-        &mut self,
-        record: &ops::UndoRecord,
-        step: Stepped,
-    ) {
+    pub(crate) fn keep_links(&mut self, wrote: &Wrote<'_>) {
         if let Some(yank) = &mut self.clip {
-            yank.keep(todo_changes(record), step, &self.hist.given);
+            let changes = todo_changes(wrote.record);
+            yank.keep(changes, wrote.step, &self.hist.given);
         }
     }
 
@@ -793,7 +792,7 @@ impl Model {
             Ok(done) => done,
             Err(e) => return self.fail(&e),
         };
-        let first = first_touched(&outcome);
+        let first = self.first_touched(&outcome);
         self.adopt_then((outcome, clock), false, |m, wrote| {
             if let (true, Some(yank), Some((record, step))) =
                 (source.used, &mut m.clip, wrote)

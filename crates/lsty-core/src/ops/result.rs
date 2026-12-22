@@ -204,7 +204,7 @@ impl Outcome {
         self.undo.take()
     }
 
-    /// The outcome of a write that stopped between its files.
+    /// The outcome of a write that stopped.
     pub(super) fn stopped(mut self) -> Self {
         if let Some(rec) = &mut self.undo {
             rec.stopped = true;
@@ -426,9 +426,11 @@ impl Tx {
     ) -> UndoRecord {
         let own = self.own_lines();
         // a file written over is recorded though its bytes stay, so that
-        // the line written over must stand for an undo or redo
+        // the line written over must stand for an undo or redo; one that
+        // a write that stopped did not get to is not
         let over = [Source::Todo, Source::Done].into_iter().filter(|s| {
-            !written.contains(s) && self.over.iter().any(|r| r.source == *s)
+            !s.pick(todo, done).writes
+                && self.over.iter().any(|r| r.source == *s)
         });
         let sources = written.iter().copied().chain(over);
         // a loop, not a collect: the fold of a chain would make the record
