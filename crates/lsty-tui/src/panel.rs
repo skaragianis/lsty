@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use lsty_core::{
     config::Hidden,
     errs::lossy,
-    list::{Count, Snapshot},
+    list::{Rolled, Snapshot},
     theme::Slot,
     todotxt::{Kind, name_levels, name_parent, sigil},
 };
@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// The count of each project or context by name.
-pub(crate) type Counts = BTreeMap<Vec<u8>, Count>;
+pub(crate) type Counts = BTreeMap<Vec<u8>, Rolled>;
 
 /// The columns of the marker that stands before a label.
 const MARKER: usize = 1;
@@ -266,7 +266,7 @@ impl<'a> Tree<'a> {
         }
         spans.push(Span::new(label, Some(self.slot)));
         let mark = connective::mark(self.active, name);
-        let count = self.nodes.get(name).copied().unwrap_or_default();
+        let count = self.nodes.get(name).map_or_default(|n| n.count);
         Entry {
             label: spans,
             count: format!("{}/{}", count.open, count.total),
@@ -287,34 +287,17 @@ impl<'a> Tree<'a> {
     }
 }
 
-/// The counts of `snap`, made once for each reading and each setting of the
-/// hiding switches.
-fn counted<'a>(
-    counted: &'a mut Option<(u32, Shows, Counts)>,
-    snap: &Snapshot,
-    shows: Shows,
-    kind: Kind,
-) -> &'a Counts {
-    let serial = snap.serial();
-    counted.take_if(|c| (c.0, c.1) != (serial, shows));
-    let open = |task: &_| shows.holds(task, &[]);
-    &counted
-        .get_or_insert_with(|| (serial, shows, snap.rolled_counts(kind, open)))
-        .2
-}
-
 /// One of the three lists of the sidebar.
 #[derive(Debug)]
 pub(crate) struct Panel {
     /// The kind of names a tree holds; `None` for a plain list.
     pub(crate) kind: Option<Kind>,
+    /// The names the tasks of the todo file carry, and those of `active`.
     nodes: Counts,
-    /// The counts the tasks give, with the serial of the reading they
-    /// were made on.
-    counted: Option<(u32, Shows, Counts)>,
+    /// The reading and the switches `nodes` was counted for.
+    counted: Option<(u32, Shows)>,
     folded: BTreeSet<Vec<u8>>,
-    /// The projects and contexts of the filter text that the tree marks,
-    /// as `set_nodes` last found them.
+    /// The projects or contexts the filter text names.
     pub(crate) active: Vec<Term>,
     pub(crate) entries: Vec<Entry>,
     /// The widest entry, with every tree unfolded.
@@ -347,62 +330,39 @@ impl Panel {
         }
     }
 
-    /// The counts `snap` gives now, made once for each reading.
-    pub(crate) fn fresh_counts(
+    /// Lists the names that the tasks of the todo file carry and those of
+    /// `text` (what the filter text holds of this kind), with the levels
+    /// above them, marks those of `text` and lays the tree out again.
+    pub(crate) fn list_names(
         &mut self,
         snap: &Snapshot,
         shows: Shows,
-        kind: Kind,
-    ) -> Counts {
-        counted(&mut self.counted, snap, shows, kind).clone()
-    }
-
-    /// Replaces the projects or contexts of the tree with `nodes`, marks
-    /// the names of `text` (what the filter text holds of this kind)
-    /// that it lists, and lays it out again. A name of `text` that the
-    /// tree listed before stays listed, with what is above it, even
-    /// where `nodes` has no count for it: its row is held.
-    pub(crate) fn set_nodes(&mut self, mut nodes: Counts, text: Vec<Term>) {
+        text: Vec<Term>,
+    ) {
         let Some(kind) = self.kind else { return };
-        let held = text.iter().filter(|t| self.nodes.contains_key(&t.name));
-        for name in held.flat_map(|t| name_levels(&t.name)) {
-            nodes.entry(name.to_vec()).or_default();
+        let of = Some((snap.serial(), shows));
+        let named: Vec<_> =
+            text.iter().flat_map(|t| name_levels(&t.name)).collect();
+        if self.counted != of {
+            // Freed before the count, so that memory never holds two.
+            self.nodes.clear();
+            let open = |task: &_| shows.holds(task, &[]);
+            self.nodes = snap.rolled_counts(kind, open, &named);
+            self.counted = of;
         }
-        self.active = text
-            .into_iter()
-            .filter(|t| nodes.contains_key(&t.name))
-            .collect();
-        self.nodes = nodes;
+        self.nodes
+            .retain(|name, n| n.in_todo || named.contains(&name.as_slice()));
+        for name in named {
+            if !self.nodes.contains_key(name) {
+                let count = snap.done_count(kind, name);
+                self.nodes.insert(name.to_vec(), count);
+            }
+        }
+        self.active = text;
         let none = BTreeSet::new();
         let open = Tree::new(kind, &self.active, &self.nodes, &none).entries();
         self.natural = natural_of(&open);
         self.refill();
-    }
-
-    /// Of `active` (the terms the filter text holds now, freshly parsed,
-    /// not this tree's last-built list), the names that stale: this
-    /// tree's last-built nodes had them, and the fresh counts no longer
-    /// do. A name the tree never had (a sentinel like a saved filter's
-    /// own `+gone`, or a name typed before any task has it) is not
-    /// stale: it was never there to begin with.
-    pub(crate) fn stale_names(
-        &mut self,
-        snap: &Snapshot,
-        shows: Shows,
-        active: &[Term],
-    ) -> Vec<Vec<u8>> {
-        let Some(kind) = self.kind else {
-            return Vec::new();
-        };
-        let counts = counted(&mut self.counted, snap, shows, kind);
-        active
-            .iter()
-            .map(|a| a.name.clone())
-            .filter(|name| {
-                self.nodes.contains_key(name.as_slice())
-                    && !counts.contains_key(name.as_slice())
-            })
-            .collect()
     }
 
     /// Replaces the entries of a plain list.

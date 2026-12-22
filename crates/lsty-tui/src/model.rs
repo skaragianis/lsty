@@ -844,12 +844,9 @@ impl Model {
         });
     }
 
-    /// Lists the rows again. The projects and contexts the filter text
-    /// names that no task has now go, with their filters, unless a row
-    /// is held.
+    /// Lists the rows again.
     pub(crate) fn rebuild_rows(&mut self) {
         self.release_matched();
-        let dropped = self.drop_unnamed(true);
         self.cut = (0, 0);
         self.refilter.owed = false;
         if let Some(last) = &mut self.last_visual {
@@ -867,9 +864,6 @@ impl Model {
         );
         self.natural = Natural::of(&self.rows);
         self.reshow_prompt();
-        if dropped {
-            self.rebuild_panels();
-        }
     }
 
     /// Today and the days that count as soon.

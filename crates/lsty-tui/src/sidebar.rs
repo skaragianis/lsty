@@ -6,8 +6,6 @@ use lsty_core::{config::Hidden, keys::Action, theme::Slot, todotxt::Kind};
 use ratatui::{buffer::Buffer, layout::Rect};
 
 use crate::{
-    connective,
-    filters::drop_in_place,
     focus::Focus,
     layout::{BORDER, cells},
     model::Model,
@@ -160,20 +158,12 @@ impl Model {
         let before: Vec<_> = (self.panels.iter_mut().zip(rows))
             .map(|(p, rows)| (p.seen(rows), std::mem::take(&mut p.entries)))
             .collect();
-        let counts = self.panels[PROJECTS].fresh_counts(
-            &self.snap,
-            self.shows,
-            Kind::Project,
-        );
-        let active = self.derived_active(Kind::Project);
-        self.panels[PROJECTS].set_nodes(counts, active);
-        let counts = self.panels[CONTEXTS].fresh_counts(
-            &self.snap,
-            self.shows,
-            Kind::Context,
-        );
-        let active = self.derived_active(Kind::Context);
-        self.panels[CONTEXTS].set_nodes(counts, active);
+        for (panel, kind) in
+            [(PROJECTS, Kind::Project), (CONTEXTS, Kind::Context)]
+        {
+            let text = self.derived_active(kind);
+            self.panels[panel].list_names(&self.snap, self.shows, text);
+        }
         let entries = self.filter_entries();
         self.panels[FILTERS].set_entries(entries);
         let rows = self.panel_rows();
@@ -182,35 +172,6 @@ impl Model {
         {
             panel.land(was, *seen, rows);
         }
-    }
-
-    /// Drops the projects and contexts that no task names now (stale
-    /// against a fresh count, not the tree's last-built active list,
-    /// which can still lag the filter text) out of the filter text, with
-    /// their filters; whether there were any. After the person's own
-    /// key (`own`) it waits while a row is held.
-    pub(crate) fn drop_unnamed(&mut self, own: bool) -> bool {
-        if own && !self.sticky.is_empty() {
-            return false;
-        }
-        let mut filter = self.search.clone();
-        let mut changed = false;
-        for (kind, panel) in
-            [(Kind::Project, PROJECTS), (Kind::Context, CONTEXTS)]
-        {
-            let held = connective::written(filter.terms(), kind).1;
-            let stale =
-                self.panels[panel].stale_names(&self.snap, self.shows, &held);
-            if stale.is_empty() {
-                continue;
-            }
-            changed = true;
-            filter = drop_in_place(filter, kind, &stale);
-        }
-        if changed {
-            self.set_filter(filter);
-        }
-        changed
     }
 
     fn filter_entries(&self) -> Vec<Entry> {

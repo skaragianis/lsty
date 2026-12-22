@@ -33,14 +33,15 @@ Buy milk +home t:2026-10-05
  C  /+work|+home -@email -+gone "call client"  <CR> keep  <Tab> next  <Esc> cancel
 -- kept --
 ┌[3]─Projects─┐┌[1]─+work|+home  -@email  -+gone  "call client"───────────────────────────┐┌[2]─Detail───────────────────────────┐
-│|+home    1/2││  1   (A) Call client +work @phone                                  today ││ Call client +work @phone            │
-│=▾+work   2/2││                                                                          ││ due:2026-09-29                      │
-│   .acme  1/1││                                                                          ││ ─────────────────────────────────── │
-├[4]─Contexts─┤│                                                                          ││ state     todo                      │
-│-@email   2/2││                                                                          ││ nr        1                         │
-│ @phone   1/1││                                                                          ││ priority  A                         │
-├[5]─Filters──┤│                                                                          ││ due       2026-09-29                │
-│ [x] Done    ││                                                                          ││           (today)                   │
+│-+gone    0/0││  1   (A) Call client +work @phone                                  today ││ Call client +work @phone            │
+│|+home    1/2││                                                                          ││ due:2026-09-29                      │
+│=▾+work   2/2││                                                                          ││ ─────────────────────────────────── │
+│   .acme  1/1││                                                                          ││ state     todo                      │
+├[4]─Contexts─┤│                                                                          ││ nr        1                         │
+│-@email   2/2││                                                                          ││ priority  A                         │
+│ @phone   1/1││                                                                          ││ due       2026-09-29                │
+├[5]─Filters──┤│                                                                          ││           (today)                   │
+│ [x] Done    ││                                                                          ││                                     │
 │ [ ] Later   ││                                                                          ││                                     │
 │ [x] Blocked ││                                                                          ││                                     │
 │ [ ] Archive ││                                                                          ││                                     │
@@ -49,6 +50,5 @@ Buy milk +home t:2026-10-05
 │ Overdue     ││                                                                          ││                                     │
 │ Upcoming    ││                                                                          ││                                     │
 │ Doing       ││                                                                          ││                                     │
-│ Waiting     ││                                                                          ││                                     │
 └─────────────┘└──────────────────────────────────────────────────────────────────────────┘└─────────────────────────────────────┘
  N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help                        1|1  9.9.9

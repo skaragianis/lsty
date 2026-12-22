@@ -292,9 +292,9 @@ fn every_term_stays_in_the_filter_text_and_the_panels_mark_what_it_holds() {
         model.panels[CONTEXTS].active,
         [term("phone", Conn::Not), term("email", Conn::Or)]
     );
-    // a mixed-kind term (`+work|@phone`) names no panel at all, and
-    // `gone` has no entry in the Projects panel to mark.
-    assert_eq!(model.panels[PROJECTS].active, []);
+    // a mixed-kind term (`+work|@phone`) names no panel at all; `gone`,
+    // which no task ever had, is marked as any name.
+    assert_eq!(model.panels[PROJECTS].active, [term("gone", Conn::Not)]);
     assert_eq!(model.search.text(), typed);
     assert_eq!(
         chip_texts(&model),
@@ -614,29 +614,6 @@ fn the_cursor_stays_on_its_task_or_moves_to_the_next_row() {
 }
 
 #[test]
-fn an_active_name_that_leaves_the_file_leaves_the_panel_with_its_filter() {
-    for (panel, sigil, name, drawn, before, after) in [
-        (PROJECTS, "+", "x.y", "+x", "a +w\nb +x.y\n", "a +w\nb\n"),
-        (CONTEXTS, "@", "bug", "@bug", "a @w\nb @bug\n", "a @w\nb\n"),
-    ] {
-        let (dir, mut model) = workdir_model(before, plain());
-        model.search = Filter::parse(&format!("{sigil}{name}")).unwrap();
-        model.rebuild();
-        assert_eq!(model.rows.len(), 1);
-        std::fs::write(dir.path().join("todo.txt"), after)
-            .unwrap_or_else(|e| panic!("{e}"));
-        reload(&mut model);
-        assert_eq!(active(&model, panel), None);
-        assert_eq!(model.rows.len(), 2);
-        let text = screen(&model, 80, 24).join("\n");
-        assert!(!text.contains(drawn) && !text.contains("0/0"), "{text}");
-        assert_eq!(model.search.text(), "", "{name}");
-        keys(&mut model, "<Esc>");
-        assert_eq!(model.search.text(), format!("{sigil}{name}"), "{name}");
-    }
-}
-
-#[test]
 fn the_counts_do_not_follow_the_filters() {
     let (_dir, mut model) = workdir_model(LIST, plain());
     let side = |m: &Model| {
@@ -766,6 +743,8 @@ fn a_filter_that_asks_for_archived_tasks_lists_them() {
     let mut model = started(deps(dir.path(), config));
     let text = screen(&model, 80, 24).join("\n");
     assert!(text.contains("nothing matches"), "{text}");
+    assert_eq!(model.derived_filter_entry(), Some(&b"Arch"[..]));
+    assert_eq!(active(&model, PROJECTS).as_deref(), Some("nothing"));
     keys(&mut model, "/<C-u>is:archived +nothing<CR>");
     let text = screen(&model, 80, 24).join("\n");
     assert!(text.contains("nothing matches"), "{text}");

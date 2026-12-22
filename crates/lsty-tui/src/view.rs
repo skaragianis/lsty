@@ -26,6 +26,12 @@ impl Scope<'_> {
             && self.query.matches(snap, task, &self.ctx)
     }
 
+    /// Whether the list can show tasks of the done file.
+    pub(crate) fn lists_archived(&self) -> bool {
+        self.shows.on(Hidden::Archive)
+            || self.asked.contains(&Category::Archived)
+    }
+
     /// The switch that keeps `task` out of the list, if one does.
     pub(crate) fn hiding(&self, task: &Task) -> Option<Hidden> {
         self.shows.hiding(task, &self.asked)
