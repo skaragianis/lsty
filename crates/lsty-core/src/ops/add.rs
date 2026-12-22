@@ -403,7 +403,7 @@ fn announce(tx: &mut Tx, env: &Env<'_>, placed: &[Placed]) -> Result<()> {
         };
         if one.how == How::Added && after.tags(task).underway && task.blocked()
         {
-            return Err(blocked_start(&after, task));
+            return Err(blocked_start(tx, &after, task));
         }
         let name = named(&after, (task, one.line));
         let said = message(one.how, &after, task, &name);
@@ -436,8 +436,8 @@ fn message(how: How, after: &Snapshot, task: &Task, name: &Name) -> Msg {
         .then(after.line(task).text())
 }
 
-fn blocked_start(after: &Snapshot, task: &Task) -> Error {
+fn blocked_start(tx: &Tx, after: &Snapshot, task: &Task) -> Error {
     let said = "a new task can't start while it waits for another".into();
-    blocked_error(after, task, said, &|b| after.ref_of(b))
+    blocked_error(after, task, said, &|b| tx.name_read(after, b).1)
         .with_hint(UNSTARTED_HINT)
 }

@@ -5,9 +5,7 @@ use super::{
     undep,
 };
 use crate::{
-    errs::{
-        Code, Error, Field, Id, Msg, Name, Nr, Part, Place, Source, lossy,
-    },
+    errs::{Code, Error, Field, Id, Msg, Name, Part, Place, Source, lossy},
     todotxt::Line,
 };
 
@@ -26,6 +24,8 @@ enum Call {
     Replace(&'static str, &'static str),
     /// Text, and the task it blocks.
     Add(&'static str, Option<&'static str>),
+    /// Text, above this task (the top when none), and the task it blocks.
+    AddAbove(&'static str, Option<&'static str>, Option<&'static str>),
     Prepend(&'static str, &'static str),
     /// Targets, chosen id.
     Id(&'static str, Option<&'static str>),
@@ -61,6 +61,8 @@ struct Refused {
     hint: Option<&'static str>,
     message: Option<&'static str>,
     path: Option<&'static [u32]>,
+    /// The line the task the write would add would have.
+    added: Option<u32>,
 }
 
 const REFUSED: Refused = Refused {
@@ -68,6 +70,7 @@ const REFUSED: Refused = Refused {
     hint: None,
     message: None,
     path: None,
+    added: None,
 };
 
 #[derive(Clone, Copy)]
@@ -144,6 +147,21 @@ const fn cycle(message: &'static str, path: &'static [u32]) -> Want {
     })
 }
 
+/// A loop through the task the write would add at line `added`.
+const fn cycle_added(
+    message: &'static str,
+    path: &'static [u32],
+    added: u32,
+) -> Want {
+    Want::Refused(Refused {
+        code: Code::Cycle,
+        message: Some(message),
+        path: Some(path),
+        added: Some(added),
+        ..REFUSED
+    })
+}
+
 /// The refusal of a `dep:` on an id that is on two lines of the file it
 /// names.
 const fn twinned(message: &'static str, hint: &'static str) -> Want {
@@ -151,7 +169,7 @@ const fn twinned(message: &'static str, hint: &'static str) -> Want {
         code: Code::Ambiguous,
         message: Some(message),
         hint: Some(hint),
-        path: None,
+        ..REFUSED
     })
 }
 
@@ -717,7 +735,48 @@ const DEP_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Add("B id:b dep:a", None),
-            cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+            cycle_added(
+                "2 → 1 → 2 would be a dependency cycle",
+                &[2, 1, 2],
+                2,
+            ),
+        )],
+    },
+    Case {
+        // nothing is written: the lines of both files are as read
+        name: "add above other lines that closes a loop",
+        todo: "T\nA id:a dep:x\n",
+        done: Some("x 2026-09-01 B id:b dep:a\n"),
+        steps: &[
+            step(
+                Call::AddAbove("X id:x dep:b", None, None),
+                cycle_added(
+                    "1 → done:1 → 2 → 1 would be a dependency cycle",
+                    &[1, 1, 2, 1],
+                    1,
+                ),
+            ),
+            step(
+                Call::AddAbove("X id:x dep:b", Some("2"), None),
+                cycle_added(
+                    "2 → done:1 → 2 → 2 would be a dependency cycle",
+                    &[2, 1, 2, 2],
+                    2,
+                ),
+            ),
+        ],
+    },
+    Case {
+        name: "add above another line that a task it blocks closes a loop",
+        todo: "T\nA id:a\n",
+        done: None,
+        steps: &[step(
+            Call::AddAbove("X id:x dep:a", None, Some("2")),
+            cycle_added(
+                "2 → 1 → 2 would be a dependency cycle",
+                &[2, 1, 2],
+                1,
+            ),
         )],
     },
     Case {
@@ -1314,6 +1373,17 @@ fn call(env: &Env<'_>, what: Call) -> Result<Outcome, Error> {
                 ..AddParams::default()
             },
         ),
+        Call::AddAbove(text, before, blocks) => add(
+            env,
+            &AddParams {
+                texts: vec![text.to_owned()],
+                place: before.map_or(Ok(super::Place::Top), |b| {
+                    Ok::<_, Error>(super::Place::Before(refs(b)?.remove(0)))
+                })?,
+                blocks: blocks.map(refs).transpose()?.map(|mut t| t.remove(0)),
+                ..AddParams::default()
+            },
+        ),
         Call::Prepend(targets, text) => prepend(env, &refs(targets)?, text),
         Call::Id(targets, chosen) => id(env, &refs(targets)?, chosen),
     }
@@ -1372,7 +1442,7 @@ fn check_refused(at: &str, err: &Error, want: &Refused, read: &str) {
     if let Some(path) = want.path {
         assert_eq!(path_nrs(err).as_deref(), Some(path), "{at} path");
         assert!(err.task().is_some(), "{at}");
-        check_path_names(at, err, path, &read);
+        check_path_names(at, err, (path, want.added), &read);
     }
 }
 
@@ -1405,12 +1475,17 @@ fn read_id(line: &str) -> Option<String> {
     Line::parse(line.as_bytes()).tags().id.map(lossy)
 }
 
-/// The refusal names every task of the path, by its line in the list
-/// `read` unless the write added it, and in its `path` by the id the line
-/// was read with: a refused write gives no line an id. A done task is named
-/// by its message only. No line moves, and an add appends, so a step
-/// numbered past `read` is an added line.
-fn check_path_names(at: &str, err: &Error, path: &[u32], read: &[&str]) {
+/// The refusal names every task of the path by its line in the list
+/// `read` and in its `path` by the id the line was read with: a refused
+/// write gives no line an id and moves none. The task the write would add
+/// is in neither file: it alone has no line, and is numbered `added`. A
+/// done task is named by its message only.
+fn check_path_names(
+    at: &str,
+    err: &Error,
+    (path, added): (&[u32], Option<u32>),
+    read: &[&str],
+) {
     let names = names(err.said().expect("names the path"));
     assert_eq!(names.len(), path.len(), "{at} names");
     let Some(Field::Refs(refs)) = err.field("path") else {
@@ -1421,12 +1496,12 @@ fn check_path_names(at: &str, err: &Error, path: &[u32], read: &[&str]) {
         if r.source == Source::Done {
             continue;
         }
-        let line = read.get(p as usize - 1);
-        let want = line.map(|_| Place::Read(Nr::new(p).unwrap()));
-        assert!(n.place == want, "{at} {n:?}");
-        if let Some(line) = line {
-            assert_eq!(r.id, read_id(line), "{at} {r:?}");
-        }
+        let Some(Place::Read(nr)) = n.place else {
+            assert_eq!(Some(p), added, "{at} {n:?}");
+            continue;
+        };
+        assert_eq!(nr.get(), p, "{at} {n:?}");
+        assert_eq!(r.id, read_id(read[nr.index()]), "{at} {r:?}");
     }
 }
 
