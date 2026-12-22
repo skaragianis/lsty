@@ -66,7 +66,15 @@ jobs:
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
-      # Only package is ever skipped, and only off pull requests.
-      - name: Fail unless every check succeeded or was skipped
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+      # Ask for the good result: GitHub has results its docs do not list.
+      # Only package may be skipped, and only off pull requests.
+      - name: Fail unless every check succeeded
+        env:
+          TEST: ${{ needs.test.result }}
+          DEPS: ${{ needs.deps.result }}
+          PUBLISH: ${{ needs.publish-dry-run.result }}
+          PACKAGE: ${{ needs.package.result }}
+        run: |
+          echo "test=$TEST deps=$DEPS publish-dry-run=$PUBLISH package=$PACKAGE event=$GITHUB_EVENT_NAME"
+          [ "$TEST $DEPS $PUBLISH" = "success success success" ]
+          [ "$PACKAGE" = success ] || { [ "$PACKAGE" = skipped ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; }
