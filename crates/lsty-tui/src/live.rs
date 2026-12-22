@@ -653,49 +653,46 @@ impl Model {
     /// redo by [`Self::undo_landing`], a delete or a completion of the
     /// cursor's task by [`Self::removal_landing`].
     fn landing(&self, w: &AfterWrite<'_>) -> Option<Place> {
-        let acts = Acts::of(w.wrote, &self.live.left);
         if w.wrote.step.rewound() {
-            self.undo_landing(w, &acts)
+            self.undo_landing(w)
         } else {
-            self.removal_landing(w, &acts)
+            self.removal_landing(w)
         }
     }
 
     /// An undo or redo sends the cursor to the first row of the lines it
     /// made appear, else the nearest row left below the topmost line it
     /// removed, else the topmost row of the lines it changed.
-    fn undo_landing(&self, w: &AfterWrite<'_>, acts: &Acts) -> Option<Place> {
-        let mut rows = self
-            .rows
-            .iter()
-            .filter(|r| acts.present.contains(&r.place()));
-        if let Some(row) =
-            rows.clone().find(|r| acts.appeared.contains(&r.place()))
-        {
-            return Some(row.place());
+    fn undo_landing(&self, w: &AfterWrite<'_>) -> Option<Place> {
+        let first = |rows: &[Row], lines: &HashSet<Place>| {
+            rows.iter().position(|r| lines.contains(&r.place()))
+        };
+        let row = |i: usize| self.rows.get(i).map(Row::place);
+        let appeared = w.own(|c| c.before.is_empty(), |c| c.nr_after);
+        if let Some(at) = first(&self.rows, &appeared) {
+            return row(at);
         }
-        let vanished = w
-            .old
-            .iter()
-            .position(|r| acts.vanished.contains(&r.place()));
-        match vanished {
-            Some(at) => w.beside(&HashSet::new(), at),
-            None => rows.next().map(Row::place),
+        let vanished = w.own(|c| c.after.is_empty(), |c| c.nr_before);
+        if let Some(at) = first(w.old, &vanished) {
+            return w.beside(&HashSet::new(), at);
         }
+        let present = w.own(|_| true, |c| c.nr_after);
+        first(&self.rows, &present).and_then(row)
     }
 
     /// A delete or a completion of the cursor's task sends the cursor to
     /// the first row below it that the write did not act on; a delete with
-    /// none below takes the nearest above.
-    fn removal_landing(
-        &self,
-        w: &AfterWrite<'_>,
-        acts: &Acts,
-    ) -> Option<Place> {
-        let removal =
-            matches!(w.wrote.record.action.as_str(), "del" | "do" | "wontdo");
-        let ours = removal && acts.acted.contains(&w.cursor?);
-        ours.then(|| w.beside(&acts.acted, self.cursor))?
+    /// none below takes the nearest above. A task that a stopped write
+    /// moved and left in the todo file counts as acted on there.
+    fn removal_landing(&self, w: &AfterWrite<'_>) -> Option<Place> {
+        let action = w.wrote.record.action.as_str();
+        if !matches!(action, "del" | "do" | "wontdo") {
+            return None;
+        }
+        let mut acted = w.own(|_| true, |c| c.nr_before);
+        acted.extend(self.live.left.iter().map(|&(_, was)| was));
+        let ours = acted.contains(&w.cursor?);
+        ours.then(|| w.beside(&acted, self.cursor))?
     }
 
     /// Counts the sync conflict copies beside the files; the status line
@@ -730,6 +727,19 @@ struct AfterWrite<'a> {
 }
 
 impl AfterWrite<'_> {
+    /// The places `nr` gives of the write's own changes that `keep` keeps.
+    fn own(
+        &self,
+        keep: fn(&Change) -> bool,
+        nr: fn(&Change) -> Option<Nr>,
+    ) -> HashSet<Place> {
+        let files = self.wrote.record.files.iter();
+        let own = files.flat_map(|f| f.changes.iter().map(|c| (f.source, c)));
+        own.filter(|(_, c)| c.own && keep(c))
+            .filter_map(|(source, c)| Some(Place { source, nr: nr(c)? }))
+            .collect()
+    }
+
     /// Where the cursor goes from the row `from` of the rows before: the
     /// first row below that is still there and not in `acted`; an undo or
     /// redo, or a delete with none below, takes the nearest above. A
@@ -759,45 +769,4 @@ fn nearest(
     below.or_else(|| {
         old.iter().take(from).rev().find(|r| left(r)).filter(|_| up)
     })
-}
-
-/// The places of the lines that the own changes of a write acted on.
-struct Acts {
-    /// Lines that appeared, now.
-    appeared: HashSet<Place>,
-    /// Lines that went, as they were.
-    vanished: HashSet<Place>,
-    /// Every line, as it was, and that of a task moved out of a file the
-    /// write stopped before.
-    acted: HashSet<Place>,
-    /// Every line, now.
-    present: HashSet<Place>,
-}
-
-impl Acts {
-    /// The lines of `wrote`; `left` are the tasks a stopped one moved and
-    /// did not take out of the todo file, each there and where it was.
-    fn of(wrote: &Wrote<'_>, left: &[(Place, Place)]) -> Self {
-        let own: Vec<_> = wrote
-            .record
-            .files
-            .iter()
-            .flat_map(|f| f.changes.iter().map(|c| (f.source, c)))
-            .filter(|(_, c)| c.own)
-            .collect();
-        let places = |keep: fn(&Change) -> bool,
-                      nr: fn(&Change) -> Option<_>| {
-            let at = own.iter().filter(|(_, c)| keep(c));
-            at.filter_map(|&(source, c)| Some(Place { source, nr: nr(c)? }))
-                .collect::<HashSet<Place>>()
-        };
-        let mut acted = places(|_| true, |c| c.nr_before);
-        acted.extend(left.iter().map(|&(_, was)| was));
-        Self {
-            appeared: places(|c| c.before.is_empty(), |c| c.nr_after),
-            vanished: places(|c| c.after.is_empty(), |c| c.nr_before),
-            acted,
-            present: places(|_| true, |c| c.nr_after),
-        }
-    }
 }
