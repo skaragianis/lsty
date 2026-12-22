@@ -160,24 +160,6 @@ fn rows_by_task(model: &Model) -> Vec<usize> {
     now
 }
 
-/// A task an action is about, as the list showed it.
-#[derive(Clone)]
-pub(crate) struct Chosen {
-    source: Source,
-    nr: Nr,
-    priority: Option<Priority>,
-    /// Done, with nothing to reopen.
-    emptied: bool,
-}
-
-impl Chosen {
-    /// The reference to the line, which [`Model::attempt`] aims from the
-    /// reading the list shows.
-    pub(crate) fn target(&self) -> Target {
-        Target::at(self.source, i64::from(self.nr.get()))
-    }
-}
-
 /// What a write gives, out of which `attempt` takes what it says first.
 pub(crate) trait Noted {
     /// What a write that did `outcome` gives.
@@ -217,12 +199,11 @@ impl Model {
     pub(crate) fn act(&mut self, action: Action, count: usize) -> bool {
         let answer = self.answers_at(count)(action);
         let ids = self.tasks_of(count);
-        let tasks = self.chosen(&ids);
         if let Answer::Refused(why) = answer {
-            self.refuse(why, &tasks);
+            self.refuse(why, &ids);
             return false;
         }
-        let again = self.count_for(count, tasks.len());
+        let again = self.count_for(count, ids.len());
         let toggles = action == Action::ToggleStart;
         let stops = matches!(answer.runs(), Some((Command::Stop, _)));
         let back = toggles && !stops && self.just_stopped(count);
@@ -231,7 +212,7 @@ impl Model {
             if back {
                 m.put_back()
             } else {
-                m.answered(answer, &tasks, selected)
+                m.answered(answer, &ids, selected)
             }
         });
         if ran {
@@ -250,17 +231,14 @@ impl Model {
     fn answered(
         &mut self,
         answer: Answer,
-        tasks: &[Chosen],
+        tasks: &[TaskId],
         selected: bool,
     ) -> bool {
         let Some((command, passes)) = answer.runs() else {
             return false;
         };
-        let aimed: Vec<Target> = tasks
-            .iter()
-            .filter(|_| selected)
-            .map(Chosen::target)
-            .collect();
+        let aimed = selected.then(|| self.targets_of(tasks));
+        let aimed = aimed.unwrap_or_default();
         let mut result = self.attempt(|env| {
             let env = Env {
                 aimed: &aimed,
@@ -346,19 +324,15 @@ impl Model {
         }
     }
 
-    pub(crate) fn chosen(&self, ids: &[TaskId]) -> Vec<Chosen> {
-        ids.iter()
-            .filter_map(|id| {
-                let task = self.snap.task(*id)?;
-                let line = self.snap.line(task);
-                Some(Chosen {
-                    source: task.source(),
-                    nr: task.nr(),
-                    priority: line.effective_priority(),
-                    emptied: press::emptied(&self.snap, task),
-                })
-            })
-            .collect()
+    /// The references to the lines of `tasks`, which [`Model::attempt`]
+    /// aims from the reading the list shows.
+    pub(crate) fn targets_of(&self, tasks: &[TaskId]) -> Vec<Target> {
+        let mut targets = Vec::with_capacity(tasks.len());
+        let tasks = tasks.iter().filter_map(|id| self.snap.task(*id));
+        targets.extend(tasks.map(|task| {
+            Target::at(task.source(), i64::from(task.nr().get()))
+        }));
+        targets
     }
 
     /// Runs `run` over an environment of the current files, as the
@@ -418,9 +392,9 @@ impl Model {
         &self,
         env: &Env<'_>,
         command: Command,
-        tasks: &[Chosen],
+        tasks: &[TaskId],
     ) -> errs::Result<Outcome> {
-        let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
+        let targets = self.targets_of(tasks);
         let claim = ClaimOpts::default();
         match command {
             Command::Do => ops::finish(env, &targets, DoOpts::default()),
@@ -440,11 +414,14 @@ impl Model {
             Command::Delete => ops::del(env, &targets, claim),
             Command::Step { forward } => {
                 let last = self.deps.config.priority_range;
-                let pairs =
-                    tasks.iter().zip(targets).map(|(task, target)| PriPair {
+                let tasks = tasks.iter().filter_map(|id| self.snap.task(*id));
+                let pairs = tasks.zip(targets).map(|(task, target)| {
+                    let now = self.snap.line(task).effective_priority();
+                    PriPair {
                         target,
-                        priority: stepped(task.priority, last, forward),
-                    });
+                        priority: stepped(now, last, forward),
+                    }
+                });
                 ops::pri(env, &pairs.collect::<Vec<_>>())
             }
         }
@@ -715,14 +692,14 @@ impl Model {
         let Answer::Refused(why) = self.answers_at(count)(action) else {
             return false;
         };
-        let tasks = self.chosen(&self.tasks_of(count));
+        let tasks = self.tasks_of(count);
         self.refuse(why, &tasks);
         true
     }
 
     /// Says why a press over `tasks` writes nothing: in the error style when
     /// a task stands in the way, else as a plain message.
-    pub(crate) fn refuse(&mut self, why: Refusal, tasks: &[Chosen]) {
+    pub(crate) fn refuse(&mut self, why: Refusal, tasks: &[TaskId]) {
         let archived = Notice::SomeArchived;
         // Words that would name `x`, which a row with nothing to reopen
         // refuses too.
@@ -736,7 +713,7 @@ impl Model {
             | Refusal::Archived
             | Refusal::NoId(_)
             | Refusal::AllDone
-                if names_x && tasks.iter().any(|task| task.emptied) =>
+                if names_x && tasks.iter().any(|id| self.empties(*id)) =>
             {
                 self.emptied(tasks)
             }
@@ -744,8 +721,7 @@ impl Model {
                 self.named(tasks, Screen::Archived, archived)
             }
             Refusal::NoId(has_id) => {
-                let task = |c: &Chosen| self.snap.at(c.source, c.nr);
-                let twins = tasks.first().and_then(task);
+                let twins = tasks.first().and_then(|id| self.snap.task(*id));
                 if let Some(e) = twins.and_then(|t| self.snap.twins_error(t)) {
                     return self.fail(&e);
                 }
@@ -771,26 +747,28 @@ impl Model {
         }
     }
 
+    /// Whether the task is done, with nothing to reopen.
+    fn empties(&self, id: TaskId) -> bool {
+        let task = self.snap.task(id);
+        task.is_some_and(|task| press::emptied(&self.snap, task))
+    }
+
     /// The refusal of `x` or `dd` over `tasks`, naming by their places the
     /// ones with nothing to reopen.
-    fn emptied(&self, tasks: &[Chosen]) -> Screen {
-        let alone = tasks.iter().all(|task| task.emptied);
-        let at = self.places_of(tasks.iter().filter(|task| task.emptied));
+    fn emptied(&self, tasks: &[TaskId]) -> Screen {
+        let alone = tasks.iter().all(|id| self.empties(*id));
+        let at = self.places_of(tasks.iter().filter(|id| self.empties(**id)));
         Screen::Emptied(at, alone)
     }
 
     /// The places of `tasks` in the list shown.
     fn places_of<'a>(
         &self,
-        tasks: impl Iterator<Item = &'a Chosen>,
+        tasks: impl Iterator<Item = &'a TaskId>,
     ) -> Vec<Shown> {
         let places = self.lines();
-        let at = tasks.filter_map(|task| {
-            places.get(&Place {
-                source: task.source,
-                nr: task.nr,
-            })
-        });
+        let at =
+            tasks.filter_map(|id| places.get(&place_of(self.snap.task(*id)?)));
         at.map(|&at| Shown::Row(at)).collect()
     }
 
@@ -800,12 +778,12 @@ impl Model {
     /// todo file.
     fn named(
         &self,
-        tasks: &[Chosen],
+        tasks: &[TaskId],
         one: fn(Shown) -> Screen,
         many: Notice,
     ) -> Screen {
         let lone = match tasks {
-            [task] => self.snap.at(task.source, task.nr),
+            [id] => self.snap.task(*id),
             _ => None,
         };
         let Some(task) = lone else {

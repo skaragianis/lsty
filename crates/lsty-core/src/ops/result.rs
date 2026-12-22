@@ -250,8 +250,7 @@ impl Outcome {
     }
 
     /// The tasks of `before`.
-    #[cfg(test)]
-    pub(super) fn tasks_before(&self) -> impl Iterator<Item = &Task> {
+    pub fn tasks_before(&self) -> impl Iterator<Item = &Task> {
         self.before.iter().filter_map(|id| self.read.task(*id))
     }
 

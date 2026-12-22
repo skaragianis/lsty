@@ -8,7 +8,6 @@ use lsty_core::{
 };
 
 use crate::{
-    actions::Chosen,
     counts::ids_of,
     history::Again,
     model::Model,
@@ -65,7 +64,7 @@ impl Model {
     /// The target of the task at `row`, the one a move goes past.
     fn anchor_row(&self, row: Option<usize>) -> Option<Target> {
         let id = self.rows.get(row?)?.id;
-        self.chosen(&[id]).first().map(Chosen::target)
+        self.targets_of(&[id]).pop()
     }
 
     /// `move_task_down` and `move_task_up`: moves the rows of `move_span`
@@ -98,7 +97,7 @@ impl Model {
         let rows = self.rows_between(lo, hi);
         let s = Summary::of(&self.snap, self.clock.today(), lo, rows);
         let answer = decide(again.action(), self, &s);
-        let tasks = self.chosen(&ids_of(rows));
+        let tasks = ids_of(rows);
         if let Answer::Refused(why) = answer {
             self.refuse(why, &tasks);
             return;
@@ -106,7 +105,7 @@ impl Model {
         let Some(anchor) = self.anchor_row(past) else {
             return;
         };
-        let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
+        let targets = self.targets_of(&tasks);
         let place = if down {
             Placement::After(anchor)
         } else {

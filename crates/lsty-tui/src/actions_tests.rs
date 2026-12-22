@@ -393,6 +393,19 @@ const WRITTEN: &[Aimed] = &[
         "N id:n\n|x 2026-09-01 Old task that goes on and on\n \
          says Old task that goes on a… is archived",
     ),
+    // a refused line names its task in the reading the refusal shows
+    (
+        "|x 2026-09-01 Old\n",
+        "V:wontdo<CR>",
+        "|x 2026-09-01 N\nx 2026-09-01 Old\n",
+        "|x 2026-09-01 N\nx 2026-09-01 Old\n says Old is archived",
+    ),
+    (
+        "x 2026-09-29 A\n",
+        "V:wontdo<CR>",
+        "B\nC\nx 2026-09-29 A\n",
+        "B\nC\nx 2026-09-29 A\n says 3 is done",
+    ),
 ];
 
 /// A model on the files `shown`, with `outside` written and not read.

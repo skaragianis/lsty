@@ -19,7 +19,7 @@ use lsty_core::{
 use ratatui::layout::Rect;
 
 use crate::{
-    actions::{Chosen, places},
+    actions::places,
     cmdpool::filter_span,
     complete::{Candidate, Put, ring},
     field::{Field, Stop, is_sep},
@@ -358,17 +358,17 @@ impl Model {
         tasks: &[TaskId],
         text: &str,
     ) -> bool {
-        let chosen = self.chosen(tasks);
+        let targets = self.targets_of(tasks);
         let (mut ran, mut changed) = (false, false);
         self.ending(tasks, |m| {
-            let result = m.attempt(|env| write(env, kind, &chosen, text));
+            let result = m.attempt(|env| write(env, kind, &targets, text));
             changed = result
                 .as_ref()
                 .is_err_and(|e| e.code() == Code::ExpectMismatch);
             if result.is_ok() {
                 m.close_input();
             }
-            ran = m.took(result, chosen.len());
+            ran = m.took(result, targets.len());
             ran
         });
         if changed {
@@ -387,13 +387,14 @@ impl Model {
         text: String,
     ) {
         let answer = decide(kind.action(), self, &self.summary(count));
-        let chosen = self.chosen(&self.tasks_of(count));
+        let tasks = self.tasks_of(count);
         if let Answer::Refused(why) = answer {
-            self.refuse(why, &chosen);
+            self.refuse(why, &tasks);
             return;
         }
-        let result = self.attempt(|env| write(env, kind, &chosen, &text));
-        if self.took(result, chosen.len()) {
+        let targets = self.targets_of(&tasks);
+        let result = self.attempt(|env| write(env, kind, &targets, &text));
+        if self.took(result, tasks.len()) {
             self.again = Some(Again::Prompt { kind, count, text });
         }
     }
@@ -697,14 +698,13 @@ fn unquoted(name: &str) -> &str {
 fn write(
     env: &Env<'_>,
     kind: Kind,
-    tasks: &[Chosen],
+    targets: &[Target],
     text: &str,
 ) -> errs::Result<Outcome> {
-    let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
     match kind {
-        Kind::SetDue => ops::due(env, &targets, text),
-        Kind::AddTag => ops::tag(env, &targets, &words(text)),
-        Kind::RemoveTag => ops::untag(env, &targets, &words(text)),
+        Kind::SetDue => ops::due(env, targets, text),
+        Kind::AddTag => ops::tag(env, targets, &words(text)),
+        Kind::RemoveTag => ops::untag(env, targets, &words(text)),
     }
 }
 

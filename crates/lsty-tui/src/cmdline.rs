@@ -9,13 +9,13 @@ use lsty_core::{
     dates::Clock,
     errs::{self, Code, Error, Fail, Invalid, Msg, Tui},
     keys::Action,
-    list::SortField,
+    list::{SortField, Task},
     ops::{Env, Target, Unmarked},
     theme,
 };
 
 use crate::{
-    actions::{Chosen, Left},
+    actions::Left,
     counts::ids_of,
     focus::Focus,
     history::Way,
@@ -25,6 +25,7 @@ use crate::{
     msg::Cmd,
     press::{Answer, Refusal, Summary, decide},
     prompt::summarize,
+    rows::Row,
     words::split_words,
 };
 
@@ -185,7 +186,7 @@ pub(crate) fn invalid(command: &str, problem: Fail) -> Error {
 
 /// The tasks a `:` line over a range names, and why their key refuses them.
 struct Range {
-    chosen: Vec<Chosen>,
+    targets: Vec<Target>,
     refusal: Option<Refusal>,
 }
 
@@ -247,10 +248,13 @@ impl Model {
             let Some((lo, hi)) = self.range_rows() else {
                 return Vec::new();
             };
-            let ids = ids_of(self.rows_between(lo, hi));
-            let chosen = self.chosen(&ids);
+            let rows = self.rows_between(lo, hi);
+            let ids = ids_of(rows);
+            let at =
+                |row: &Row| Target::at(row.source, i64::from(row.nr.get()));
+            let targets = rows.iter().map(at).collect();
             let refusal = key.and_then(|key| self.key_refuses(key, lo, hi));
-            (ids, Some(Range { chosen, refusal }))
+            (ids, Some(Range { targets, refusal }))
         } else {
             (Vec::new(), None)
         };
@@ -385,9 +389,7 @@ impl Model {
     /// The `tasks` selected are the only ones it acts on. Tells whether it
     /// ran.
     fn run_cli(&mut self, words: &[String], range: Option<&Range>) -> bool {
-        let targets: Option<Vec<Target>> =
-            range.map(|r| r.chosen.iter().map(Chosen::target).collect());
-        let tasks = targets.as_deref();
+        let tasks = range.map(|r| &*r.targets);
         let home = self.deps.home.clone();
         let shown = Shown {
             places: self.lines(),
@@ -413,17 +415,21 @@ impl Model {
             Ok(shown) => {
                 // A line that did nothing says what its key says, with the
                 // reading it ran on taken.
-                let refusal = range
-                    .and_then(|r| Some((r.refusal?, &r.chosen)))
-                    .filter(|_| no_op(&shown.0));
-                if let (Some((why, chosen)), (Inline::Wrote(out), clock)) =
+                let refusal =
+                    range.and_then(|r| r.refusal).filter(|_| no_op(&shown.0));
+                if let (Some(why), (Inline::Wrote(out), clock)) =
                     (refusal, &shown)
                 {
                     self.accept_read(out.read(), clock);
-                    self.refuse(why, chosen);
+                    let chosen: Vec<_> = out
+                        .tasks_before()
+                        .filter_map(|t| self.snap.at(t.source(), t.nr()))
+                        .map(Task::task_id)
+                        .collect();
+                    self.refuse(why, &chosen);
                     return false;
                 }
-                self.show_inline(shown, words, range.map(|r| &*r.chosen));
+                self.show_inline(shown, words, tasks.map(<[_]>::len));
                 self.close_input();
                 true
             }
@@ -436,13 +442,13 @@ impl Model {
         &mut self,
         (mut inline, clock): (Inline, Clock),
         words: &[String],
-        chosen: Option<&[Chosen]>,
+        chosen: Option<usize>,
     ) {
         let none = no_op(&inline);
         let mut left = None;
         if let (Inline::Wrote(outcome), Some(chosen)) = (&mut inline, chosen) {
             left = (!none).then(|| Left::of(outcome));
-            summarize(outcome, chosen.len());
+            summarize(outcome, chosen);
         }
         let left = left.filter(|l| !l.why.is_empty());
         match inline {
