@@ -60,6 +60,26 @@ const WRAPS: &[Wrap] = &[
         0,
         &["日", "本"],
     ),
+    // each cluster counts alone as it does in its word
+    ("flags", &["🇧🇪🇳🇱🇩🇪"], 4, &["🇧🇪🇳🇱", "🇩🇪"]),
+    (
+        "joined emoji",
+        &["👩\u{200d}💻👩\u{200d}💻👩\u{200d}💻"],
+        4,
+        &["👩\u{200d}💻👩\u{200d}💻", "👩\u{200d}💻"],
+    ),
+    (
+        "joined Hangul letters",
+        &["\u{1100}\u{1161}\u{11a8}\u{1100}\u{1161}\u{11a8}가"],
+        4,
+        &["\u{1100}\u{1161}\u{11a8}\u{1100}\u{1161}\u{11a8}", "가"],
+    ),
+    (
+        "a mark after a separator",
+        &["a\u{2028}\u{301}bc"],
+        3,
+        &["a\u{fffd}\u{301}b", "c"],
+    ),
     ("no words", &[], 4, &[]),
 ];
 

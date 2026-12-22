@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use lsty_core::visible::visible;
+use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 
 use crate::text::{
     Span, cut, ending, fit, head, pad, prefix, scrolled, width, width_of,
@@ -71,8 +72,10 @@ fn long_gaps_are_spaces_too() {
 
 #[test]
 fn control_characters_are_drawn_as_one_cell_pictures() {
-    const ROWS: [(&str, &str); 8] = [
+    const ROWS: [(&str, &str); 10] = [
         ("plain", "plain"),
+        ("a\u{2028}b\u{202e}c", "a\u{fffd}b\u{fffd}c"),
+        ("ｶ\u{ff9e}\u{2029}", "ｶ\u{ff9e}\u{fffd}"),
         ("a\r\nb", "a\u{240d}\u{240a}b"),
         ("買\r\n", "買\u{240d}\u{240a}"),
         ("a\u{0}b", "a\u{2400}b"),
@@ -88,6 +91,24 @@ fn control_characters_are_drawn_as_one_cell_pictures() {
         assert_eq!(width_of(text), width(&plain(want)), "{text:?}");
     }
     assert!(matches!(visible(Cow::Borrowed("plain")), Cow::Borrowed(_)));
+}
+
+#[test]
+fn every_character_is_drawn_in_the_cells_it_counts() {
+    let area = Rect::new(0, 0, 12, 1);
+    for c in ('\0'..='\u{ffff}').chain('\u{1f000}'..='\u{1faff}') {
+        for text in [
+            format!("a{c}b"),
+            format!("{c}買{c}\u{301}"),
+            format!("{c}\u{200d}💻"),
+        ] {
+            let mut buf = Buffer::empty(area);
+            let drawn = Span::new(&*text, None);
+            let (end, _) =
+                buf.set_stringn(0, 0, &drawn.text, 12, Style::default());
+            assert_eq!(width_of(&text), usize::from(end), "{text:?}");
+        }
+    }
 }
 
 #[test]

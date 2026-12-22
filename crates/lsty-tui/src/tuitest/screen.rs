@@ -3,10 +3,9 @@
 use std::collections::HashMap;
 
 use ratatui::{
-    buffer::{Buffer, Cell},
+    buffer::{Buffer, Cell, CellWidth as _},
     style::Color,
 };
-use unicode_width::UnicodeWidthStr;
 
 /// The mark of a cell without a colour from the legend.
 const ABSENT: char = '.';
@@ -25,7 +24,7 @@ pub(super) fn frame_lines(buf: &Buffer) -> Vec<String> {
                 }
                 let symbol = buf[(x, y)].symbol();
                 line.push_str(symbol);
-                skip = symbol.width().saturating_sub(1);
+                skip = usize::from(symbol.cell_width()).saturating_sub(1);
             }
             line.trim_end_matches(' ').to_owned()
         })

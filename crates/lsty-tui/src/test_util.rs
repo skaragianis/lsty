@@ -22,6 +22,7 @@ use lsty_core::{
     ops::{self, IdSource, Outcome},
     theme::{self, Profile, Theme},
     todotxt::File,
+    visible::is_raw,
 };
 use ratatui::{
     buffer::Buffer,
@@ -307,6 +308,8 @@ pub(crate) fn above(model: &Model) -> String {
 pub(crate) fn screen(model: &Model, w: u16, h: u16) -> Vec<String> {
     let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
     model.draw(&mut buf);
+    let raw = buf.content().iter().find(|c| c.symbol().contains(is_raw));
+    assert!(raw.is_none(), "a raw character in a cell: {raw:?}");
     (0..h)
         .map(|y| {
             (0..w)

@@ -357,7 +357,10 @@ fn with_tags(
     (0..spans.len())
         .rev()
         .filter(|&n| spans[n].text != " " && !is_tag(kinds, n))
-        .flat_map(|n| (ends[n] - spans[n].cells() + 1..=ends[n]).rev())
+        .flat_map(|n| {
+            let end = ends[n];
+            (end - spans[n].cells() + 1..=end).rev()
+        })
         .skip_while(|&c| need(c) > room)
         .map(|c| wrap_words(&build(c), row))
         .find(|lines| lines.len() <= most)

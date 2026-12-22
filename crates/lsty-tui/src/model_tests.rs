@@ -535,7 +535,7 @@ fn drawing_into_a_smaller_buffer_stays_inside_it() {
 fn control_characters_keep_the_columns_aligned() {
     let todo = "a\u{1}\u{1}\u{1}\u{1}b +home due:2026-09-30\n\
                 plain +work due:2026-09-30\n\
-                \u{1b}[31mred\u{7f} +x\n\
+                \u{1b}[31mred\u{7f}\u{2028} +x\n\
                 tab\there\n";
     let (_dir, model) = workdir_model(todo, Config::default());
     let lines = screen(&model, 80, 24);
@@ -549,14 +549,7 @@ fn control_characters_keep_the_columns_aligned() {
     );
     assert_eq!(column(&lines[1], "due"), column(&lines[2], "due"));
     assert!(lines[1].contains("a\u{2401}\u{2401}\u{2401}\u{2401}b"));
-    assert!(lines[3].contains("\u{241b}[31mred\u{2421}"));
-    let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
-    model.draw(&mut buf);
-    assert!(
-        buf.content()
-            .iter()
-            .all(|c| !c.symbol().chars().any(char::is_control))
-    );
+    assert!(lines[3].contains("\u{241b}[31mred\u{2421}\u{fffd}"));
 }
 
 const OVERLAYS: [&str; 3] = ["?", "gx", ":theme<CR>j"];

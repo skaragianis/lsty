@@ -10,8 +10,8 @@ use lsty_core::{
     theme::Parts,
     todotxt::Line,
 };
+use ratatui::buffer::CellWidth as _;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 use super::{Field, Piece, Stop, is_sep, layout::Layout};
 use crate::{
@@ -648,7 +648,7 @@ fn drawn(text: &str) -> usize {
     exact::drawn(text.to_owned(), None)
         .text
         .graphemes(true)
-        .map(UnicodeWidthStr::width)
+        .map(|g| usize::from(g.cell_width()))
         .sum()
 }
 
