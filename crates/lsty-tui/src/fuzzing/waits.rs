@@ -72,6 +72,12 @@ fn prereqs_of(files: &Files, line: &[u8]) -> Vec<Spot> {
     deps.filter_map(|id| linked(files, id)).collect()
 }
 
+/// Each line of `files`.
+fn spots(files: &Files) -> impl Iterator<Item = Spot> {
+    let count = |f: usize| files[f].split(|b| *b == b'\n').count();
+    (0..2).flat_map(move |f| (0..count(f)).map(move |l| (f, l)))
+}
+
 /// Whether the line `at` of `files` is an open task.
 fn open(files: &Files, at: Spot) -> bool {
     done_of(files, at) == Some(false)
@@ -319,36 +325,123 @@ fn told<'a>(
     }
 }
 
-/// A refusal that a `dep:` would close a cycle names a path of tasks that
-/// ends on the task it starts on, in which the first link is the `dep:`
-/// asked for and each other link a `dep:` of the lines as the refused write
-/// staged them ([`Press::would`]), no path back shorter; it wrote nothing.
-/// The link asked for is from the first of the two lines the key acted on
-/// to the other, or, for a text write, a `dep:` its staged files add to a
-/// line it acts on.
-pub(super) fn cycle_in(press: &Press<'_>, now: &Rows, path: &[Name]) {
-    let ([before, after], key, seen) = (press.files, press.name, press.seen);
-    assert_eq!(before, after, "a refused cycle wrote: {key}");
-    let listed = press.would();
-    let at: Vec<_> = path
-        .iter()
-        .map(|n| press.spot(n, At::After, now).1)
-        .collect();
-    assert_eq!(at.first(), at.last(), "{path:?} is no cycle: {key}");
-    let id = id_at(listed, at[1]);
-    let adds = |files| waits_for(files, at[0], id.as_deref());
-    let asked = if press.typed {
-        seen.contains(&at[0]) && adds(listed) && !adds(after)
-    } else {
-        seen == [at[0], at[1]]
-    };
-    assert!(asked, "{path:?} is not asked: {key}");
-    for (from, to) in at.iter().zip(&at[1..]).skip(1) {
-        let id = id_at(listed, *to);
-        assert!(waits_for(listed, *from, id.as_deref()), "{path:?}: {key}");
+/// Whether the key is a `:dep` that asks for the first link of the path
+/// `at`: from a line typed before `on` to the last of those it acted on.
+fn asks_for(press: &Press<'_>, at: &[Spot]) -> bool {
+    match (press.seen, at) {
+        ([waiting @ .., on], [first, to, ..]) => {
+            press.colon && on == to && waiting.contains(first)
+        }
+        _ => false,
     }
-    let size = distance(listed, at[1], at[0], prereqs).map(|d| d + 2);
+}
+
+/// A refusal of a write that would leave a loop names a path of tasks that
+/// starts on the task `first` it is said of and ends on it, each link a
+/// `dep:` in order and no path back shorter; it wrote nothing. A `:dep`
+/// refuses before it stages its link: the first link is the one it
+/// [`asks_for`], and the others are in the files. Any other loop is in the
+/// files the write staged ([`Press::staged`]), and of the key's doing: the
+/// `id:` of its first task named another line before, or the key wrote that
+/// task, one it acted on, and gave it an `id:` or a `dep:`, or the loop is
+/// of open tasks ([`staged_loop`]).
+pub(super) fn cycle_in(
+    press: &Press<'_>,
+    now: &Rows,
+    (first, path): (Option<&Name>, &[Name]),
+) {
+    let ([before, after], key) = (press.files, press.name);
+    assert_eq!(before, after, "a refused cycle wrote: {key}");
+    let ends = [path.first(), path.last()];
+    assert_eq!(ends, [first; 2], "{path:?} is no cycle: {key}");
+    let spot = |n| press.spot(n, At::After, now).1;
+    let at: Vec<_> = path.iter().map(spot).collect();
+    if !asks_for(press, &at) {
+        return staged_loop(press, &at);
+    }
+    let mut links = at[1..].windows(2);
+    let held = links.all(|l| prereqs(before, l[0]).contains(&l[1]));
+    assert!(held, "{path:?} is not in the files: {key}");
+    let size = distance(before, at[1], at[0], prereqs).map(|d| d + 2);
     assert_eq!(Some(at.len()), size, "{path:?} is not shortest: {key}");
+}
+
+/// Where the line `on` of the files `before` is in those a write `staged`:
+/// where it was, or moved with its text or, to the other file, with its id;
+/// nowhere when only a line that came from another place is where it was.
+fn stands([before, staged]: [&Files; 2], on: Spot) -> Vec<Spot> {
+    let (read, id) = (line_at(before, on), id_at(before, on));
+    if line_at(staged, on) == read {
+        return vec![on];
+    }
+    let moved = |&to: &Spot| {
+        let line = line_at(staged, to);
+        let with_id = to.0 != on.0 && id.is_some() && id_at(staged, to) == id;
+        line != line_at(before, to) && (line == read || with_id)
+    };
+    let to: Vec<_> = spots(staged).filter(moved).collect();
+    if to.is_empty() && !came([before, staged], on) {
+        vec![on]
+    } else {
+        to
+    }
+}
+
+/// Whether the line `to` of the files `staged` came from another place of
+/// `before`, which no longer holds it. In a file of as many lines as before,
+/// none came: it was rewritten in place.
+fn came([before, staged]: [&Files; 2], to: Spot) -> bool {
+    let held = |files| spots(files).filter(|s| s.0 == to.0).count();
+    let left = |from| {
+        let line = line_at(before, from);
+        line == line_at(staged, to) && line != line_at(staged, from)
+    };
+    held(before) != held(staged) && spots(before).any(left)
+}
+
+/// Whether the line `to` of the files `staged` has an `id:` or a `dep:` that
+/// the line `on` of `before` has not.
+fn gained([before, staged]: [&Files; 2], on: Spot, to: Spot) -> bool {
+    let [had, has] = [line_at(before, on), line_at(staged, to)]
+        .map(|line| Line::parse(line.unwrap_or_default()));
+    let (had, has) = (had.tags(), has.tags());
+    has.id.is_some() && has.id != had.id
+        || has.deps.iter().any(|dep| !had.deps.contains(dep))
+}
+
+/// The path `at`, of lines as read, is a loop of the files the write staged,
+/// and of the key's doing, as [`cycle_in`] has it.
+fn staged_loop(press: &Press<'_>, at: &[Spot]) {
+    let (before, key) = (press.files[0], press.name);
+    let staged = press.staged.unwrap_or_else(|| panic!("no staging: {key}"));
+    let mut loops = stands([before, staged], at[0]);
+    loops.retain(|&first| {
+        let mut ring = vec![first];
+        for &on in &at[1..] {
+            ring = ring.iter().flat_map(|&b| prereqs(staged, b)).collect();
+            ring.retain(|b| stands([before, staged], on).contains(b));
+        }
+        ring.contains(&first)
+    });
+    assert!(!loops.is_empty(), "{at:?} is not staged: {key}");
+    let shortest = |first: Spot, links: Links| {
+        let next = links(staged, first).into_iter();
+        let back = next.filter_map(|b| distance(staged, b, first, links));
+        back.min().map(|d| d + 2) == Some(at.len())
+    };
+    loops.retain(|&first| shortest(first, prereqs));
+    assert!(!loops.is_empty(), "{at:?} is not shortest: {key}");
+    let read = line_at(before, at[0]);
+    loops.retain(|&first| {
+        let wrote = line_at(staged, first) != read
+            && (gained([before, staged], at[0], first)
+                || shortest(first, open_blockers));
+        let id = id_at(staged, first).unwrap_or_default();
+        let led = linked(before, id.as_bytes());
+        wrote && press.seen.contains(&at[0])
+            || led.is_some_and(|led| led != at[0])
+    });
+    assert!(!loops.is_empty(), "{at:?} is not the key's: {key}");
 }
 
 /// A loop the key brought in names a path back to its first task, each
@@ -378,9 +471,7 @@ type IdLink = (String, String, Spot, Option<Spot>);
 
 /// The `dep:` links of `files` from each line with an `id:`.
 fn id_links(files: &Files) -> Vec<IdLink> {
-    let count = |f: usize| files[f].split(|b| *b == b'\n').count();
-    let spots = (0..2).flat_map(|f| (0..count(f)).map(move |l| (f, l)));
-    let with_ids = spots.filter_map(|at| Some((id_at(files, at)?, at)));
+    let with_ids = spots(files).filter_map(|at| Some((id_at(files, at)?, at)));
     let links = |(id, at): (String, Spot)| {
         let line = Line::parse(line_at(files, at).unwrap_or_default());
         let tags = line.tags();

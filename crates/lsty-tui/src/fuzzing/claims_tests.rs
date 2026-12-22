@@ -1330,7 +1330,9 @@ fn loops_said_are_read(files: &impl Fn(&[u8]) -> Files) {
         let got = said(before, after, &paths);
         assert_eq!(got, want, "{}", String::from_utf8_lossy(after));
     }
-    refused::cycles_start_at_the_text_typed(files);
+    refused::cycles_are_staged();
+    refused::cycles_of_a_reopen_are_staged();
+    refused::cycles_of_a_dep_are_in_the_files();
     retold::undos_take_waits_off_loops(files);
     retold::undos_find_links_by_id(files);
 }

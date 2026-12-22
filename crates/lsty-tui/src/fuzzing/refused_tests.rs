@@ -171,48 +171,131 @@ pub(super) fn closed_lines(shown: Option<Shown>) {
     }
 }
 
-/// A cycle refused at a text write on the row `on` starts with a `dep:` the
-/// lines its write staged add to that line, which the todo file as read
-/// lacks; staged lines of another count are no reading of it, and a refusal
-/// that staged none fails.
-pub(super) fn cycles_start_at_the_text_typed(files: &impl Fn(&[u8]) -> Files) {
-    let ab = HashMap::from([(1, (0, 0)), (2, (0, 1))]);
-    let refused = |staged: Option<&[u8]>, todo: &[u8], on: Spot| {
-        let (staged, todo) = (staged.map(files), files(todo));
-        let seen = [on];
-        let mut press = press(&ab, &seen);
-        press.files = [&todo; 2];
-        (press.typed, press.staged) = (true, staged.as_ref());
-        let path = [2, 1, 2].map(Name::Row);
-        let held = || cycle_in(&press, &ab, &path);
-        let failed = catch_unwind(AssertUnwindSafe(held)).err();
-        failed.map(|e| e.downcast_ref::<String>().cloned().unwrap_or_default())
+/// Checks a refusal of a key on the lines `seen`, that says the loop `path`:
+/// of a `:dep`, or, when it `staged` files, of a write. `want` is what the
+/// check fails with, none when it holds.
+fn loop_held(
+    seen: &[Spot],
+    files: [&Files; 2],
+    staged: Option<&Files>,
+    (first, path, want): (usize, &[Name], Option<&str>),
+) {
+    let shown: Rows = (1..=4).map(|n| (n, (0, n - 1))).collect();
+    let mut press = press(&shown, seen);
+    (press.files, press.staged) = (files, staged);
+    press.colon = staged.is_none();
+    let held = || cycle_in(&press, &shown, (path.get(first), path));
+    let failed = catch_unwind(AssertUnwindSafe(held)).err();
+    let got = failed
+        .map(|e| e.downcast_ref::<String>().cloned().unwrap_or_default());
+    let as_said = match (&got, want) {
+        (Some(got), Some(want)) => got.contains(want),
+        (got, want) => got.is_none() && want.is_none(),
     };
-    let looped: &[u8] = b"A id:a dep:b\nB id:b dep:a";
-    let read: &[u8] = b"A id:a dep:b\nB id:b";
-    let granted: &[u8] = b"A dep:b id:t1\nB id:b dep:t1";
-    let other: &[u8] = b"A id:a dep:b\nB id:b dep:c\nC id:c";
-    let third: &[u8] = b"A id:a dep:b\nB id:b dep:a\nC";
-    let cycles = [
-        (Some(looped), read, (0, 1), None),
-        (Some(granted), b"A dep:b\nB id:b", (0, 1), None),
-        (
-            Some(other),
-            b"A id:a dep:b\nB id:b\nC id:c",
-            (0, 1),
-            Some("asked"),
-        ),
-        (Some(looped), looped, (0, 1), Some("asked")),
-        (Some(third), read, (0, 1), Some("staged lines")),
-        (Some(looped), read, (0, 0), Some("asked")),
-        (None, read, (0, 1), Some("no staging")),
-    ];
-    for (staged, todo, on, want) in cycles {
-        let got = refused(staged, todo, on);
-        let held = match (&got, want) {
-            (Some(got), Some(want)) => got.contains(want),
-            (got, want) => got.is_none() && want.is_none(),
-        };
-        assert!(held, "{:?}: {got:?}", staged.map(String::from_utf8_lossy));
+    assert!(as_said, "{path:?} on {seen:?}: {got:?}, not {want:?}");
+}
+
+/// The tasks on the rows `path`.
+fn on_rows(path: &[usize]) -> Vec<Name> {
+    path.iter().map(|&n| Name::Row(n)).collect()
+}
+
+/// A todo and a done file.
+fn both(todo: &str, done: &str) -> Files {
+    [todo, done].map(|f| f.as_bytes().to_vec())
+}
+
+/// A loop a refused write says is in the files it staged, in order, by its
+/// shortest path and from a task it acted on and wrote, or one that an `id:`
+/// names since; a loop with a done task only when it gave the first task a
+/// link.
+pub(super) fn cycles_are_staged() {
+    let read = "A id:a dep:b\nB id:b";
+    let looped = "A id:a dep:b\nB id:b dep:a";
+    let [unlinked, granted] =
+        ["A dep:b\nB id:b", "A dep:b id:t1\nB id:b dep:t1"];
+    let [two, three] =
+        ["", " dep:c"].map(|dep| format!("A id:a dep:b\nB id:b{dep}\nC id:c"));
+    let round = &format!("{three} dep:a");
+    let short = &format!("{three} dep:a dep:b");
+    let twins = "A id:t\nB id:t dep:x\nX id:x dep:t";
+    let swapped = "B id:t dep:x\nA id:t\nX id:x dep:t";
+    let same = "\nT id:t dep:x\nX id:x dep:t";
+    let [over, half, open] =
+        [("x ", "x "), ("", "x "), ("", "")].map(|(a, b)| {
+            [" more", ""]
+                .map(|more| format!("{a}A id:a dep:b{more}\n{b}B id:b dep:a"))
+        });
+    for (on, read, staged, path, want) in [
+        (2, read, looped, &[2, 1, 2][..], None),
+        (2, unlinked, granted, &[2, 1, 2], None),
+        (2, read, &format!("{looped}\nC"), &[2, 1, 2], None),
+        (3, &three, round, &[3, 1, 2, 3], None),
+        (3, &three, short, &[3, 2, 3], None),
+        (1, twins, swapped, &[2, 3, 2], None),
+        (1, &format!("T id:t dep:x{same}"), same, &[2, 3, 2], None),
+        (1, "x A id:a\nx B id:b dep:a", &over[1], &[1, 2, 1], None),
+        (1, &open[1], &open[0], &[1, 2, 1], None),
+        (1, &over[1], &over[0], &[1, 2, 1], Some("not the key's")),
+        (1, &half[1], &half[0], &[1, 2, 1], Some("not the key's")),
+        (2, read, looped, &[2, 1], Some("no cycle")),
+        (2, &two, &three, &[2, 1, 2], Some("not staged")),
+        (3, &three, round, &[3, 2, 1, 3], Some("not staged")),
+        (1, twins, swapped, &[1, 3, 1], Some("not staged")),
+        (3, &three, short, &[3, 1, 2, 3], Some("not shortest")),
+        (2, looped, looped, &[2, 1, 2], Some("not the key's")),
+        (1, read, looped, &[1, 2, 1], Some("not the key's")),
+        (1, read, looped, &[2, 1, 2], Some("not the key's")),
+        (2, unlinked, granted, &[1, 2, 1], Some("not the key's")),
+    ] {
+        let [read, staged] = [read, staged].map(|todo| both(todo, ""));
+        let said = (0, &on_rows(path)[..], want);
+        loop_held(&[(0, on - 1)], [&read; 2], Some(&staged), said);
+    }
+    // rewritten in place, the first as the second was
+    let [read, staged] = ["", " dep:b"].map(|dep| {
+        let todo = format!("A id:a{dep}\nA id:a dep:b{dep}\nB id:b dep:a");
+        both(&todo, "")
+    });
+    let said = (0, &on_rows(&[1, 3, 1])[..], None);
+    loop_held(&[(0, 0), (0, 1)], [&read; 2], Some(&staged), said);
+}
+
+/// A loop a refused `reopen` says is of a task it took from the done file; it
+/// is said of its first task, and nothing was written.
+pub(super) fn cycles_of_a_reopen_are_staged() {
+    let archived = both("A id:a dep:b", "x B id:b dep:a");
+    let reopened = both("A id:a dep:b\nB id:b dep:a", "");
+    let path = [Name::Done(1), Name::Row(1), Name::Done(1)];
+    for (first, wrote, want) in [
+        (0, &archived, None),
+        (1, &archived, Some("no cycle")),
+        (0, &reopened, Some("wrote")),
+    ] {
+        let said = (first, &path[..], want);
+        loop_held(&[(1, 0)], [&archived, wrote], Some(&reopened), said);
+    }
+    // the loop was there, of the lines that moved up when the first left
+    let round = "x C id:c dep:d\nx D id:d dep:c";
+    let [read, left] = [both("", &format!("x B\n{round}")), both("B", round)];
+    let path = [1, 3, 1].map(Name::Done);
+    let said = (0, &path[..], Some("not staged"));
+    loop_held(&[(1, 0)], [&read; 2], Some(&left), said);
+}
+
+/// A loop a refused `:dep 1 2 on 3` says is of the link from a task typed
+/// before `on` to the one after it, on through the files as they are, by
+/// the shortest path back.
+pub(super) fn cycles_of_a_dep_are_in_the_files() {
+    let dep = [(0, 0), (0, 1), (0, 2)];
+    let files = both("A id:a\nB id:b\nC id:c dep:d dep:b\nD id:d dep:b", "");
+    for (path, want) in [
+        (&[2, 3, 2][..], None),
+        (&[1, 3, 1], Some("not in the files")),
+        (&[2, 3, 4, 2], Some("not shortest")),
+        (&[3, 2, 3], Some("no staging")),
+        (&[4, 3, 4], Some("no staging")),
+    ] {
+        loop_held(&dep, [&files; 2], None, (0, &on_rows(path), want));
     }
 }
