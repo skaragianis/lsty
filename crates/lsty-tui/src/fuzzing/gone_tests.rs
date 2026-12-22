@@ -175,6 +175,53 @@ pub(super) fn unlinks_go(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     assert_eq!(clip::gone(&done, "b", &files(b" ")), 0);
 }
 
+/// An undo or a redo gives the dependent its line at that step; one the
+/// list refused, which wrote nothing, drops the step it popped. An undo
+/// below the cut moves and changes it as a key does.
+pub(super) fn steps_are_kept(changed: &impl Fn(&[Write<'_>]) -> bool) {
+    let [a, b]: [&[u8]; 2] = [b"\n(A) H\n", b"\n(B) H\n"];
+    let raised = [(b'+', [&b"\nH\n"[..], a]), (b'+', [a, b])];
+    assert!(changed(&[raised[0], raised[1], (b'u', [b, a])]));
+    let h: &[u8] = b"\nH\n";
+    let again = [(b'u', [b, a]), (b'u', [a, h]), (b'r', [h, a])];
+    assert!(changed(&[&raised[..], &again].concat()));
+    // A refused undo keeps the line the key raised; a refused redo drops
+    // the step it popped, and the next redo takes the one under it.
+    assert!(changed(&[raised[0], (b'U', [a, a])]));
+    let other = (b'+', [a, a]);
+    let [raise_b, back_b] = [(b'+', [a, b]), (b'u', [b, a])];
+    let undone = [(b'u', [a, a]), (b'R', [a, a]), (b'r', [a, b])];
+    assert!(changed(
+        &[&[raised[0], other, raise_b, back_b][..], &undone].concat()
+    ));
+    // A write behind the list that types its words on the row of its line
+    // out leaves it out: the undo gives it back on the line it wrote.
+    let typed = [
+        (b'+', [h, b"\n\n"]),
+        (b'b', [h, h]),
+        (b'u', [h, b"\nH\nH\n"]),
+        (b'+', [b"\nH\nH\n", b"\nH +r\nH\n"]),
+    ];
+    assert!(!changed(&typed));
+    // Once a write behind the list put its twin on its old row, the undo
+    // follows it by the step, not to that row.
+    let [mixed, both]: [&[u8]; 2] = [b"\nH\n(A) H\n", b"\nH\nH\n"];
+    assert!(!changed(&[
+        raised[0],
+        (b'b', [a, mixed]),
+        (b'u', [mixed, both]),
+        (b'+', [both, b"\n(A) H\nH\n"]),
+    ]));
+    // Below the cut, and refused there: the redo takes the raise.
+    assert!(changed(&[(b'u', [h, b"\nH +r\n"])]));
+    assert!(changed(&[
+        raised[0],
+        (b'u', [a, h]),
+        (b'U', [h, h]),
+        (b'r', [h, a])
+    ]));
+}
+
 /// A write only took lines out when it added no task line, moved none and
 /// left no twin of one that went; blank lines come and go, but a task line
 /// that passes one moved.
