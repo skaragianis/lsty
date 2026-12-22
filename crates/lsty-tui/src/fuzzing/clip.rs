@@ -571,9 +571,8 @@ impl Since {
     /// Follows the dependent over an undo or a redo that wrote `wrote` over
     /// `read`, the undo stack `was` deep and then `now`: it keeps its line
     /// at that depth. One that gives back its line, out, puts it on the
-    /// line with its text the step wrote of its `rank` ([`back`]). Where
-    /// its row there no longer holds it, the row is where `moved` puts the
-    /// one it stood on.
+    /// line with its text the step wrote of its `rank` ([`back`]); any
+    /// other puts it where `moved` puts the row it stood on.
     fn stepped(
         &mut self,
         moved: &Moved,
@@ -584,11 +583,11 @@ impl Since {
         let to = self.at(was).0.and_then(|r| at(moved, r));
         let (last, rank) = (self.at.len() - 1, self.rank);
         let (row, line) = &mut self.at[now.min(last)];
-        if out && !blank(line) {
-            *row = back(line, rank, (read, wrote), moved);
-        } else if row.and_then(|r| line_at(wrote, (0, r))) != Some(&line[..]) {
-            *row = to;
-        }
+        *row = if out && !blank(line) {
+            back(line, rank, (read, wrote), moved)
+        } else {
+            to
+        };
     }
 
     /// Its line with the undo stack `depth` deep.

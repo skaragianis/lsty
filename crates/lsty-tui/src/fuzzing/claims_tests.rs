@@ -1198,45 +1198,7 @@ fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let idle = (b'+', [bad[1], bad[1]]);
     let left = changed(&[(b'+', [below[0], bad[0]]), (b'u', bad), idle]);
     assert_eq!([ours, moved, left], [true, false, false]);
-    steps_are_kept(&changed);
-}
-
-/// An undo or a redo gives the dependent its line at that step; one the
-/// list refused, which wrote nothing, drops the step it popped. An undo
-/// below the cut moves and changes it as a key does.
-fn steps_are_kept(changed: &impl Fn(&[Write<'_>]) -> bool) {
-    let [a, b]: [&[u8]; 2] = [b"\n(A) H\n", b"\n(B) H\n"];
-    let raised = [(b'+', [&b"\nH\n"[..], a]), (b'+', [a, b])];
-    assert!(changed(&[raised[0], raised[1], (b'u', [b, a])]));
-    let h: &[u8] = b"\nH\n";
-    let again = [(b'u', [b, a]), (b'u', [a, h]), (b'r', [h, a])];
-    assert!(changed(&[&raised[..], &again].concat()));
-    // A refused undo keeps the line the key raised; a refused redo drops
-    // the step it popped, and the next redo takes the one under it.
-    assert!(changed(&[raised[0], (b'U', [a, a])]));
-    let other = (b'+', [a, a]);
-    let [raise_b, back_b] = [(b'+', [a, b]), (b'u', [b, a])];
-    let undone = [(b'u', [a, a]), (b'R', [a, a]), (b'r', [a, b])];
-    assert!(changed(
-        &[&[raised[0], other, raise_b, back_b][..], &undone].concat()
-    ));
-    // A write behind the list that types its words on the row of its line
-    // out leaves it out: the undo gives it back on the line it wrote.
-    let typed = [
-        (b'+', [h, b"\n\n"]),
-        (b'b', [h, h]),
-        (b'u', [h, b"\nH\nH\n"]),
-        (b'+', [b"\nH\nH\n", b"\nH +r\nH\n"]),
-    ];
-    assert!(!changed(&typed));
-    // Below the cut, and refused there: the redo takes the raise.
-    assert!(changed(&[(b'u', [h, b"\nH +r\n"])]));
-    assert!(changed(&[
-        raised[0],
-        (b'u', [a, h]),
-        (b'U', [h, h]),
-        (b'r', [h, a])
-    ]));
+    gone::steps_are_kept(&changed);
 }
 
 /// A paste says each dependent it did not put back by its id: one the
