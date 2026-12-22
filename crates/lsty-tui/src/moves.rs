@@ -13,7 +13,6 @@ use crate::{
     history::Again,
     model::Model,
     press::{Answer, Summary, decide},
-    prompt::summarize,
 };
 
 /// The rows `lo` to `hi` a move takes and the row it goes past, if any.
@@ -113,14 +112,8 @@ impl Model {
         } else {
             Placement::Before(anchor)
         };
-        let result = self.attempt(|env| {
-            let mut outcome = ops::reorder(env, &targets, &place)?;
-            if selected {
-                summarize(&mut outcome, tasks.len());
-            }
-            Ok(outcome)
-        });
-        if self.took(result) {
+        let result = self.attempt(|env| ops::reorder(env, &targets, &place));
+        if self.took(result, if selected { tasks.len() } else { 0 }) {
             self.again = Some(again);
         }
     }

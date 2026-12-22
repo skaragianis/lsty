@@ -11,7 +11,8 @@ use std::{
 };
 
 use super::{
-    Kept, Planned, Target, temp_path, write, write_all_within, write_within,
+    Halted, Kept, Planned, Target, temp_path, write, write_all_within,
+    write_within,
 };
 use crate::{
     errs::{self, Code, Error},
@@ -101,7 +102,7 @@ pub(super) fn old_files(d: &Path, count: usize) -> Vec<PathBuf> {
 pub(super) fn write_new<H: Hooks>(
     paths: &[PathBuf],
     hooks: &H,
-) -> errs::Result<()> {
+) -> Result<(), Halted> {
     let files: Vec<_> = paths
         .iter()
         .map(|path| Planned {
@@ -191,7 +192,8 @@ fn last_over_the_limit(count: usize) {
         .iter()
         .map(|p| planned(p, if p == big { b"0123456789a" } else { b"new" }))
         .collect();
-    let err = write_all_within(&paths[0], &files, &OsHooks, 10).unwrap_err();
+    let halted = write_all_within(&paths[0], &files, &OsHooks, 10);
+    let err = halted.unwrap_err().error;
     assert_eq!(err.code(), Code::Io, "{count}");
     let want = format!("write {}: file too large", big.display());
     assert_eq!(err.message(), want, "{count}");
@@ -425,7 +427,7 @@ fn failed_sync(count: usize, old: Option<&str>) {
         fail_sync_file: true,
         ..Spy::default()
     };
-    let err = write_new(&paths, &spy).unwrap_err();
+    let err = write_new(&paths, &spy).unwrap_err().error;
     assert_eq!(err.code(), Code::Io);
     let want = format!(
         "write {}: sync {}: sync failed",

@@ -153,8 +153,9 @@ pub struct Env<'a> {
     /// them when it refused, for a check to read the refusal against.
     #[cfg(feature = "fuzzing")]
     pub would_back: Option<&'a Cell<Option<Staged>>>,
-    /// Where a write that stopped between its files, and that the next
-    /// write finishes, leaves what it will then have done.
+    /// Where a write that failed after it replaced a file leaves what
+    /// stands of it: all it did, when the next write finishes it or only
+    /// the last sync failed, else what it did to the files it replaced.
     pub stopped: Option<&'a Cell<Option<Outcome>>>,
 }
 

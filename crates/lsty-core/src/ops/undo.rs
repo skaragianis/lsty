@@ -24,9 +24,9 @@ pub struct UndoRecord {
     /// The files the operation wrote, in the order it wrote them, then a
     /// file it wrote a line over in without changing its bytes.
     pub files: Vec<FileRecord>,
-    /// Whether the write stopped between its files and no reading showed
-    /// yet that it was finished ([`UndoRecord::seen`]): one given up left
-    /// lines of it unwritten, which nothing in the files tells.
+    /// Whether the write stopped and no reading showed yet that its files
+    /// hold it ([`UndoRecord::seen`]): one given up left lines of it
+    /// unwritten, which nothing in the files tells.
     pub stopped: bool,
 }
 

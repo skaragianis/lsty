@@ -368,7 +368,7 @@ impl Model {
             if result.is_ok() {
                 m.close_input();
             }
-            ran = m.took(result);
+            ran = m.took(result, chosen.len());
             ran
         });
         if changed {
@@ -393,18 +393,23 @@ impl Model {
             return;
         }
         let result = self.attempt(|env| write(env, kind, &chosen, &text));
-        if self.took(result) {
+        if self.took(result, chosen.len()) {
             self.again = Some(Again::Prompt { kind, count, text });
         }
     }
 
     /// Takes what a prompt's action or a move did: one that changed nothing
     /// says why in the alert tone, with what to do about it when it was typed
-    /// wrong. Tells whether it wrote.
+    /// wrong. It counts the `chosen` tasks it was about when they are
+    /// several. Tells whether it wrote.
     pub(crate) fn took(
         &mut self,
-        result: errs::Result<(Outcome, Clock)>,
+        mut result: errs::Result<(Outcome, Clock)>,
+        chosen: usize,
     ) -> bool {
+        if let Ok((outcome, _)) = &mut result {
+            summarize(outcome, chosen);
+        }
         if let Err(e) = &result
             && matches!(e.code(), Code::Usage | Code::InvalidValue)
         {
@@ -696,14 +701,11 @@ fn write(
     text: &str,
 ) -> errs::Result<Outcome> {
     let targets: Vec<Target> = tasks.iter().map(Chosen::target).collect();
-    let mut outcome = match kind {
+    match kind {
         Kind::SetDue => ops::due(env, &targets, text),
         Kind::AddTag => ops::tag(env, &targets, &words(text)),
         Kind::RemoveTag => ops::untag(env, &targets, &words(text)),
-    }?;
-    let chosen = outcome.before().len();
-    summarize(&mut outcome, chosen);
-    Ok(outcome)
+    }
 }
 
 /// Says a count in place of the messages of several tasks, when `outcome`

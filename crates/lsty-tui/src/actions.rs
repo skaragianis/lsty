@@ -21,6 +21,7 @@ use lsty_core::{
 use crate::{
     hint::Hint,
     history::{Again, Heard, Step, StepId, pairs_of},
+    live::fetch,
     messages::{self, Tone},
     model::{Lost, Model},
     press::{self, Answer, Command, Refusal},
@@ -123,18 +124,29 @@ impl Chosen {
 
 /// What a write gives, out of which `attempt` takes what it says first.
 pub(crate) trait Noted {
+    /// What a write that did `outcome` gives.
+    fn wrote(outcome: Outcome) -> Self;
+
     /// Takes out what the write says first: of a write that stopped,
     /// which it settled.
     fn take_note(&mut self) -> Option<Msg>;
 }
 
 impl Noted for Outcome {
+    fn wrote(outcome: Outcome) -> Self {
+        outcome
+    }
+
     fn take_note(&mut self) -> Option<Msg> {
         Self::take_note(self)
     }
 }
 
 impl Noted for Inline {
+    fn wrote(outcome: Outcome) -> Self {
+        Self::Wrote(Box::new(outcome))
+    }
+
     fn take_note(&mut self) -> Option<Msg> {
         match self {
             Self::Wrote(outcome) => outcome.take_note(),
@@ -193,24 +205,22 @@ impl Model {
             .filter(|_| selected)
             .map(Chosen::target)
             .collect();
-        let mut left = Left::default();
-        let result = self.attempt(|env| {
+        let mut result = self.attempt(|env| {
             let env = Env {
                 aimed: &aimed,
                 dry: !passes,
                 unmarked: Unmarked::PassOver,
                 ..env.clone()
             };
-            let mut outcome = self.perform(&env, command, tasks)?;
-            if passes {
-                left = Left::of(&mut outcome);
-            }
-            if selected {
-                summarize(&mut outcome, tasks.len());
-            }
-            Ok(outcome)
+            self.perform(&env, command, tasks)
         });
-        self.shape_stopped(selected.then_some(tasks.len()));
+        let mut left = Left::default();
+        if let Ok((outcome, _)) = &mut result {
+            if passes {
+                left = Left::of(outcome);
+            }
+            summarize(outcome, aimed.len());
+        }
         // A completion goes on below its press, not to a task it passed over.
         let cursor = self.cursor;
         if !left.why.is_empty()
@@ -292,7 +302,9 @@ impl Model {
     /// Runs `run` over an environment of the current files, as the
     /// human, aimed from the reading the list shows; the clock is the one
     /// it used. What it says first, of a write that stopped, is taken out
-    /// of what it gives, for the status line to put first.
+    /// of what it gives, for the status line to put first. A write that
+    /// stopped after it wrote is one that ran, on what stands of it; its
+    /// error and the files read again are shown once the input is over.
     pub(crate) fn attempt<T: Noted>(
         &self,
         run: impl FnOnce(&Env<'_>) -> errs::Result<T>,
@@ -308,7 +320,8 @@ impl Model {
         env.aim = Some(&self.snap);
         let read = Cell::new(None);
         env.read_back = Some(&read);
-        env.stopped = Some(&self.live.stopped);
+        let stopped = Cell::new(None);
+        env.stopped = Some(&stopped);
         #[cfg(any(test, feature = "fuzzing"))]
         {
             env.would_back = Some(&self.live.would);
@@ -317,10 +330,20 @@ impl Model {
         if let Some(hooks) = self.live.hooks {
             env.hooks = hooks;
         }
-        let mut ran = run(&env);
+        let ran = run(&env);
         if let Some(snap) = read.take() {
             self.live.read.set(Some((snap, clock.clone())));
         }
+        let mut ran = match (ran, stopped.take()) {
+            (Err(e), Some(outcome)) => {
+                let (found, config) = (self.snap.found(), &self.deps.config);
+                let now = fetch(found, config, &clock, &self.cancel).ok();
+                self.live.read.set(now.map(|snap| (snap, clock.clone())));
+                self.live.halted.set(Some(e));
+                Ok(T::wrote(outcome))
+            }
+            (ran, _) => ran,
+        };
         let note = match &mut ran {
             Ok(done) => done.take_note(),
             Err(e) => e.note().is_some().then(|| e.take_note()).flatten(),
@@ -407,10 +430,7 @@ impl Model {
             step: Stepped::New(step),
         });
         let from = self.cursor_place();
-        let landed = self.install(snap, clock, wrote.as_ref());
-        if let Some(record) = record {
-            self.keep_links(record, Stepped::New(step));
-        }
+        let landed = self.land(snap, clock, wrote.as_ref());
         then(self, record.map(|record| (record, step)));
         let said = self.put_said(msgs, &was, keep);
         if !landed {
@@ -419,36 +439,6 @@ impl Model {
         self.keep_sticky(&touched);
         self.hist.record(made);
         said
-    }
-
-    /// Has the step of a write that stopped say what it would have said:
-    /// nothing of the tasks passed over, and a count of those `selected`.
-    pub(crate) fn shape_stopped(&mut self, selected: Option<usize>) {
-        if let Some(outcome) = self.live.stopped.get_mut() {
-            Left::of(outcome);
-            summarize(outcome, selected.unwrap_or_default());
-        }
-    }
-
-    /// Takes what a write of the input that stopped will have done. The
-    /// draft kept goes, as with any write. Its reading may be the only one
-    /// that shows a write it finished as that one left the files.
-    pub(crate) fn take_stopped(&mut self) -> Option<Outcome> {
-        let outcome = self.live.stopped.take()?;
-        self.hist.seen(outcome.read());
-        self.kept = None;
-        Some(outcome)
-    }
-
-    /// Keeps the step of a write that stopped, which the next write
-    /// finishes: the list shown stays the files as they are read.
-    pub(crate) fn keep_stopped(&mut self) {
-        let Some(mut outcome) = self.take_stopped() else {
-            return;
-        };
-        let id = self.hist.new_step();
-        let touched = touched(&outcome);
-        self.hist.record(step_of(&mut outcome, id, &touched));
     }
 
     /// Puts up `msgs` as `placed` says them, a warning about the text a

@@ -499,6 +499,14 @@ pub(crate) struct Wrote<'a> {
     pub(crate) step: Stepped,
 }
 
+impl Wrote<'_> {
+    /// The lines the write was about whose place before it is known, each
+    /// with where it is now, then where it was.
+    pub(crate) fn moved(&self) -> impl Iterator<Item = (Place, Place)> {
+        self.touched.iter().filter_map(|t| Some((t.now, t.was?)))
+    }
+}
+
 /// A write of this session: a new step, or an undo or a redo of one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stepped {

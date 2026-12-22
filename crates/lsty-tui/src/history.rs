@@ -297,31 +297,10 @@ impl Model {
                 if e.code() == Code::ExpectMismatch && !taken {
                     self.hist.stack(way).pop();
                 }
-                self.turned(way);
                 self.fail(&e);
                 e.code() == Code::LockTimeout
             }
         }
-    }
-
-    /// Moves the step an undo or redo that stopped was of to the other
-    /// stack, as one that ran does: the next write finishes it.
-    fn turned(&mut self, way: Way) {
-        let Some(mut outcome) = self.take_stopped() else {
-            return;
-        };
-        let step = self.hist.stack(way).pop();
-        let (Some(record), Some(mut step)) = (outcome.take_undo(), step)
-        else {
-            return;
-        };
-        let files = (outcome.read(), outcome.after());
-        let retelling = Retelling::new(way, &step.rec, &record, files);
-        for heard in &mut step.said {
-            retelling.turn(&mut heard.msg);
-        }
-        let next = Step::new(step.id, record, step.said, step.pairs);
-        self.hist.stack(way.back()).push(next);
     }
 
     /// Shows the files an undo or redo wrote and keeps its record on
@@ -339,7 +318,7 @@ impl Model {
         // what it says only as its own write finds it
         let own = outcome.take_said();
         let was = self.accept_read(outcome.read(), &clock);
-        let touched = moves_of(&record, &step.pairs);
+        let touched = moves_of(&record, &step.pairs, outcome.read());
         let files = (outcome.read(), outcome.after());
         let retelling = Retelling::new(way, &step.rec, &record, files);
         let mut said = step.said;
@@ -363,7 +342,7 @@ impl Model {
             touched: &touched,
             step: Stepped::Rewound(step.id, way),
         };
-        self.install(snap, clock, Some(&wrote));
+        self.land(snap, clock, Some(&wrote));
         let namer = self.namer(&was);
         let mut told: Vec<_> =
             told.into_iter().map(|m| namer.msg(m)).collect();
@@ -374,7 +353,6 @@ impl Model {
         shown.extend(told);
         self.message.put(shown, self.visual.is_some());
         self.keep_sticky(&touched);
-        self.keep_links(&record, Stepped::Rewound(step.id, way));
         let next = Step::new(step.id, record, said, step.pairs);
         self.hist.stack(way.back()).push(next);
     }
@@ -530,9 +508,14 @@ pub(crate) fn pairs_of(
 }
 
 /// The lines a record wrote, each done line with the todo place it came
-/// from when it moved there.
-fn moves_of(rec: &UndoRecord, pairs: &[Pair]) -> Vec<Touched> {
-    let mut origins = (!pairs.is_empty()).then(|| Origins::new(rec, pairs));
+/// from in the list `read` when it moved there.
+fn moves_of(
+    rec: &UndoRecord,
+    pairs: &[Pair],
+    read: &Snapshot,
+) -> Vec<Touched> {
+    let mut origins =
+        (!pairs.is_empty()).then(|| Origins::new(rec, pairs, read));
     touched_by(rec)
         .into_iter()
         .map(|now| Touched {
@@ -552,28 +535,35 @@ type Texts<'a> = Vec<&'a [u8]>;
 struct Origins<'a> {
     /// The todo text paired with a done text, in order.
     todo_of: HashMap<&'a [u8], Texts<'a>>,
-    /// The places of the todo lines the record emptied, by their text,
-    /// in file order. A place is taken once.
+    /// The places of the todo lines the record emptied, or of every one
+    /// when its write did not get to the todo file, by their text, in file
+    /// order. A place is taken once.
     emptied: HashMap<&'a [u8], VecDeque<Place>>,
 }
 
 impl<'a> Origins<'a> {
-    fn new(rec: &'a UndoRecord, pairs: &'a [Pair]) -> Self {
+    fn new(
+        rec: &'a UndoRecord,
+        pairs: &'a [Pair],
+        read: &'a Snapshot,
+    ) -> Self {
         let mut todo_of: HashMap<&[u8], Texts<'_>> = HashMap::new();
         for pair in pairs {
             todo_of.entry(&*pair.done).or_default().push(&*pair.todo);
         }
         let mut emptied: HashMap<&[u8], VecDeque<Place>> = HashMap::new();
+        let mut empty = |nr: Option<Nr>, text| {
+            let source = Source::Todo;
+            let at = nr.map(|nr| Place { source, nr });
+            emptied.entry(text).or_default().extend(at);
+        };
         let todo = rec.files.iter().find(|f| f.source == Source::Todo);
-        for change in todo.into_iter().flat_map(|f| &f.changes) {
-            if let Some(nr) = change.nr_before
-                && change.after.is_empty()
-            {
-                emptied.entry(&change.before).or_default().push_back(Place {
-                    source: Source::Todo,
-                    nr,
-                });
-            }
+        if let Some(todo) = todo {
+            let gone = todo.changes.iter().filter(|c| c.after.is_empty());
+            gone.for_each(|c| empty(c.nr_before, &*c.before));
+        } else {
+            let lines = read.todo().lines.iter().enumerate();
+            lines.for_each(|(i, l)| empty(Nr::from_index(i), l.raw()));
         }
         Self { todo_of, emptied }
     }
