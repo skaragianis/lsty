@@ -412,6 +412,23 @@ const COUNTED: &[Counted] = &[
     ("A\nB\n", "Vjgt+x<CR>", "2 tasks changed"),
     (
         "A\nB\n",
+        "Vj:append pri:B<CR>",
+        "1: a priority isn't set by tag \u{2014} use :pri B",
+    ),
+    // a line typed without the range does not run over the selection
+    (
+        "A\nB\nC\n",
+        "Vj:<C-u>append 3 pri:B<CR>",
+        "3: a priority isn't set by tag \u{2014} use :pri 3 B",
+    ),
+    // and the next key over the selection does
+    (
+        "A\nB\nC\n",
+        ":append 3 pri:B<CR><Esc>Vjgtpri:B<CR>",
+        "1: a priority isn't set by tag \u{2014} use :pri B",
+    ),
+    (
+        "A\nB\n",
         "gt+x<CR>Vjgt+x<CR>",
         "1 task changed; 1 task unchanged",
     ),
