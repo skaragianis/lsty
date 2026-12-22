@@ -1,13 +1,15 @@
 //! Every command, run on a hostile todo file and done file, writes no
-//! control character: a command added to the table is run too.
+//! raw character: a command added to the table is run too.
 
 use std::fs;
+
+use lsty_core::visible::is_raw;
 
 use super::{commands::COMMANDS, run_tests::Fake};
 
 /// Text that a terminal would act on: ESC sequences, BEL, DEL, a C1
 /// character (`C2 9B`), a tab and a carriage return.
-const PAYLOAD: &str = "\x1b[2J\x1b]0;t\x07\u{9b}31m\x7f\t\r";
+const PAYLOAD: &str = "\x1b[2J\x1b]0;t\x07\u{9b}31m\x7f\t\r\u{2028}\u{202e}";
 
 /// Bytes that are not UTF-8, among them C1 controls on their own.
 const RAW: &[u8] = b"\xff\x9b\x80";
@@ -83,7 +85,7 @@ fn assert_clean(what: &str, code: u8, out: &[u8], err: &str) {
         };
         left = &left[next..];
     }
-    let acts = |c: char| c.is_control() && c != '\n' && c != '\u{1b}';
+    let acts = |c: char| is_raw(c) && c != '\n' && c != '\u{1b}';
     assert!(!text.contains(acts), "{what} (exit {code}): {text:?}");
 }
 

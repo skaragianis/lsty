@@ -7,7 +7,7 @@ use std::{
 
 use lsty_core::{
     errs::{self, Error, Field as ErrField, Lsty, Ref},
-    visible::visible_bytes,
+    visible::{is_raw, visible_bytes},
 };
 
 use crate::jsonw;
@@ -257,8 +257,7 @@ fn push_escaped(out: &mut String, text: &str) {
     let mut rest = text;
     while let Some(at) = rest.bytes().enumerate().position(|(at, b)| {
         // Of the characters that start with 0xc2 or 0xe2, those escaped.
-        let real = |c| c <= '\u{9f}' || matches!(c, '\u{2028}' | '\u{2029}');
-        may_escape(b) && (b < 0x80 || rest[at..].starts_with(real))
+        may_escape(b) && (b < 0x80 || rest[at..].starts_with(is_raw))
     }) {
         let (clean, tail) = rest.split_at(at);
         out.push_str(clean);
