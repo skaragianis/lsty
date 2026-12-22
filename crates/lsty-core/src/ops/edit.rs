@@ -6,7 +6,7 @@ use super::{
     claim::{ClaimMode, Guard, check_task_claim},
     env::{Actor, Env},
     lifecycle::ClaimOpts,
-    newline::refuse_new_break,
+    newline::{holds_break, refuse_new_break},
     refs::{Landed, Target, resolve},
     result::Outcome,
     rules::resolve_line,
@@ -55,7 +55,7 @@ impl EditPlan {
     /// only white space and breaks. A break the line holds is part of it; in
     /// a line with none, one that came with the edit is a space.
     pub fn typed(&self, data: &[u8]) -> Option<Vec<u8>> {
-        let own = self.raw.utf8_chunks().any(|c| c.valid().contains(BREAKS));
+        let own = holds_break(&self.raw);
         let text = if own {
             joined(data)
         } else {

@@ -55,11 +55,192 @@ fn a_draft_that_was_not_changed_writes_nothing() {
     }
 }
 
-// With a line that is not UTF-8: the field shows it lossily, and
-// nothing is written while it is not changed. A line break in a line shows
-// as a space, and is written as one once the line changes.
+/// A list, the keys of one edit and the list after.
+type Kept = (&'static [u8], &'static str, &'static [u8]);
+
+/// A list, the keys, the list another program leaves, the list after and
+/// whether `<CR>` closes the field.
+type Theirs = (
+    &'static [u8],
+    &'static str,
+    &'static str,
+    &'static str,
+    bool,
+);
+
+const KEPT: &[Kept] = &[
+    (b"A caf\xe9\n", "a z<CR>", b"A caf\xe9 z\n"),
+    (
+        b"Review file:notes-\xff.txt id:aaaa\n",
+        "A now<CR>",
+        b"Review file:notes-\xff.txt now id:aaaa\n",
+    ),
+    (
+        b"Call id:ab\xe2\x80\xa8cd\n",
+        "IZ<CR>",
+        b"ZCall id:ab\xe2\x80\xa8cd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "IZ<CR>",
+        b"ZCall me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "ccZ<CR>",
+        b"Z me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call dep:ab\xe2\x80\xa8cd\n",
+        "IZ<CR>",
+        b"ZCall dep:ab\xe2\x80\xa8cd\n",
+    ),
+    (
+        b"Call +caf\xe9 dep:a\xffb id:a\xffb\r x\n",
+        "IZ<CR>",
+        b"ZCall +caf\xe9 dep:a\xffb id:a\xffb\r x\n",
+    ),
+    // taken back, or given up: nothing is written
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "az<BS><CR>",
+        b"Call me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "az<C-g>",
+        b"Call me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "IZ<Esc>",
+        b"ZCall me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "AZ<CR>",
+        b"Call me\xe2\x80\xa8id:abcdZ\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "IZ<End>Y<CR>",
+        b"ZCall me\xe2\x80\xa8id:abcdY\n",
+    ),
+    // the break goes only when the person takes it
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "I<Right><Right><Right><Right><Right><Right><Right><Del><CR>",
+        b"Call meid:abcd\n",
+    ),
+    (
+        b"Call me id:ab\xe2\x80\xa8cd\n",
+        "AZ<CR>",
+        b"Call meZ id:ab\xe2\x80\xa8cd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8dep:k1\n",
+        "IZ<CR>",
+        b"ZCall me\xe2\x80\xa8dep:k1\n",
+    ),
+    // a `dep:` in the word the person touched is checked, and refused
+    (
+        b"Call dep:k1\xe2\x80\xa8\n",
+        "AZ<CR>",
+        b"Call dep:k1\xe2\x80\xa8\n",
+    ),
+    (
+        b"Call +pr\xe2\x80\xa8oj\n",
+        "ccZ<CR>",
+        b"Z +pr\xe2\x80\xa8oj\n",
+    ),
+    (
+        b"Call a\xe2\x80\xa8+p b\xe2\x80\xa8@c c\xe2\x80\xa8k:v d\
+          \xe2\x80\xa82026-01-01\n",
+        "IZ<CR>",
+        b"ZCall a\xe2\x80\xa8+p b\xe2\x80\xa8@c c\xe2\x80\xa8k:v d\
+          \xe2\x80\xa82026-01-01\n",
+    ),
+    // undone and redone, to the byte
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "IZ<CR>u<C-r>",
+        b"ZCall me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "IZ<CR>xuu",
+        b"Call me\xe2\x80\xa8id:abcd\n",
+    ),
+    // twins: the gap before the id is the only change
+    (
+        b"id:k me\xe2\x80\xa8+p\nid:k\n",
+        "i<CR>",
+        b"id:k me\xe2\x80\xa8+p\nid:k\n",
+    ),
+    (
+        b"id:k me\xe2\x80\xa8+p\nid:k\n",
+        "IZ<CR>",
+        b"Z id:k me\xe2\x80\xa8+p\nid:k\n",
+    ),
+    // the keys around the field leave the line as it is
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "2IZ<CR>",
+        b"ZCall me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\nb\n",
+        "IZ<CR>j.",
+        b"ZCall me\xe2\x80\xa8id:abcd\nb\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "x",
+        b"x 2026-09-29 Call me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "Vx",
+        b"x 2026-09-29 Call me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\n",
+        "Vjcc<Esc>",
+        b"Call me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Call me\xe2\x80\xa8id:abcd\nb\n",
+        "ddp",
+        b"\nb\nCall me\xe2\x80\xa8id:abcd\n",
+    ),
+    (
+        b"Buy +a\xe2\x80\xa8b\n",
+        "o x<CR>",
+        b"Buy +a\xe2\x80\xa8b\n",
+    ),
+    // a character that looks like a stood-in byte is itself
+    (
+        b"A \xf4\x8f\xbf\xa9\n",
+        "a z<CR>",
+        b"A \xf4\x8f\xbf\xa9 z\n",
+    ),
+    // also where the popup puts it in
+    (
+        b"A +a\xf4\x8f\xbf\xa9\nB\n",
+        "jA +a<Tab><CR>",
+        b"A +a\xf4\x8f\xbf\xa9\nB +a\xf4\x8f\xbf\xa9\n",
+    ),
+    (
+        b"C\nA +a\xf4\x8f\xbf\xa9\n",
+        "oB +a<Tab><CR>",
+        b"C\n2026-09-29 B +a\xf4\x8f\xbf\xa9 id:t001\nA +a\xf4\x8f\xbf\xa9\n",
+    ),
+];
+
+// A line that is not UTF-8 or has a line break in a word is written as it
+// was where the field did not touch it.
 #[test]
-fn a_line_that_is_not_utf8_is_left_alone_when_unchanged() {
+fn a_line_keeps_its_breaks_and_bad_bytes_through_the_field() {
     let raw = b"caf\xe9\n";
     let dir = workdir(raw);
     let mut model = model_of(dir.path());
@@ -77,7 +258,48 @@ fn a_line_that_is_not_utf8_is_left_alone_when_unchanged() {
     keys(&mut model, "i<CR>");
     assert_eq!(todo_of(dir.path()), raw);
     keys(&mut model, "a z<CR>");
-    assert_eq!(todo_of(dir.path()), "A x y z\n");
+    assert_eq!(todo_of(dir.path()), "A x\u{2028}y z\n");
+    for (raw, seq, want) in KEPT {
+        let dir = workdir(raw);
+        let mut model = model_of(dir.path());
+        keys(&mut model, seq);
+        let got = fs::read(dir.path().join("todo.txt")).unwrap();
+        assert_eq!(
+            got.escape_ascii().to_string(),
+            want.escape_ascii().to_string(),
+            "{seq}"
+        );
+    }
+    // Another program writes while the field is open: an untouched field
+    // is closed as it is, a typed one is written only to its own line.
+    let moved = "New\nCall me\u{2028}id:abcd\n";
+    let other: &[Theirs] = &[
+        (b"Buy caf\xe9\n", "i", "Sell\n", "Sell\n", true),
+        (
+            b"Call me\xe2\x80\xa8id:abcd\n",
+            "IZ",
+            "Sell\n",
+            "Sell\n",
+            false,
+        ),
+        (
+            b"Call me\xe2\x80\xa8id:abcd\n",
+            "IZ",
+            moved,
+            "New\nZCall me\u{2028}id:abcd\n",
+            true,
+        ),
+    ];
+    for (raw, seq, theirs, want, closes) in other {
+        let dir = workdir(raw);
+        let mut model = model_of(dir.path());
+        keys(&mut model, seq);
+        fs::write(dir.path().join("todo.txt"), theirs).unwrap();
+        reload(&mut model);
+        keys(&mut model, "<CR>");
+        assert_eq!(todo_of(dir.path()), *want, "{seq} {theirs}");
+        assert_eq!(model.cursor_at().is_none(), *closes, "{seq} {theirs}");
+    }
 }
 
 // In an empty list: the first task.

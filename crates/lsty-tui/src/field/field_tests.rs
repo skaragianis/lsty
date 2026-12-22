@@ -15,7 +15,9 @@ use super::{
     fuzz::{field_property, tokens},
 };
 use crate::{
+    exact::{raw_of, text_of},
     segments::{Segments, cleared, cluster_edges, line_field},
+    text::width_of,
     wrap::Cell,
 };
 
@@ -84,6 +86,42 @@ type Row = (
 );
 
 const ROWS: &[Row] = &[
+    (
+        "a pasted break is a space, the line's own stays",
+        "a\u{2028}b",
+        3,
+        Do::Paste("\u{2028}c"),
+        1,
+        "a\u{2028}b c",
+        5,
+    ),
+    (
+        "a press left of a break types there",
+        "Call me\u{2028}id:abcd",
+        0,
+        Do::Then(&Do::Put(4), &Do::Type('Z')),
+        1,
+        "CallZ me\u{2028}id:abcd",
+        5,
+    ),
+    (
+        "after a break an id is a word like any other",
+        "Call me\u{2028}id:abcd",
+        0,
+        Do::Then(&Do::Put(10), &Do::Type('Z')),
+        1,
+        "Call me\u{2028}idZ:abcd",
+        11,
+    ),
+    (
+        "a paste leaves out what cannot be typed",
+        "x",
+        1,
+        Do::Paste("\u{10ffe9}\u{7}y"),
+        1,
+        "xy",
+        2,
+    ),
     (
         "backspace reaches the priority and the date",
         E,
@@ -927,6 +965,20 @@ const ROWS: &[Row] = &[
     ),
 ];
 
+// Every byte string is the text of a field and back.
+#[test]
+fn the_text_of_a_line_gives_its_bytes_back() {
+    let pairs = (0..=u16::MAX).map(|n| n.to_be_bytes().to_vec());
+    let more = [
+        "a\u{10ff80}b\u{10ffff}\u{10ff7f}\u{2028}".as_bytes(),
+        b"caf\xe9 \xf4\x8f\xbf",
+        b"\xf4\x8f\xbf\xbf\xed\xa0\x80",
+    ];
+    for raw in pairs.chain(more.map(<[u8]>::to_vec)) {
+        assert_eq!(raw_of(&text_of(&raw)), raw, "{}", raw.escape_ascii());
+    }
+}
+
 #[test]
 fn a_field_edits_around_its_read_only_parts() {
     for (name, raw, at, what, times, want, cursor) in ROWS {
@@ -1251,6 +1303,13 @@ fn only_text_and_the_editing_keys_are_typed() {
     assert_eq!(field.text(), "ad");
     field.typed(Stroke::char('h').with_mods(ctrl));
     assert_eq!(field.text(), "a");
+    // No line separator, and no character that stands for a byte; the one
+    // just before those is a character like any other.
+    for c in ['\u{2028}', '\u{2029}', '\u{10ff80}', '\u{10ffff}'] {
+        field.typed(Stroke::char(c));
+    }
+    field.typed(Stroke::char('\u{10ff7f}'));
+    assert_eq!(field.text(), "a\u{10ff7f}");
 }
 
 /// One locked range, from `from` up to, not including, `to`.
@@ -1332,6 +1391,15 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
         rows[0].iter().map(|s| (s.text.as_ref(), s.slot)).collect();
     let (text, muted) = (Some(Slot::Text), Some(Slot::Muted));
     let project = Some(Slot::Project);
+    // A character that cannot be typed is drawn as one cell, as wide as it
+    // is counted.
+    let held = "a\u{2028}b\u{2029}\u{10ff80}\u{10ffff}\u{85}\u{7}c";
+    let pictured = Field::new(held);
+    let row = pictured.lines(40, Parts::default()).remove(0);
+    let shown: String = row.iter().map(|s| s.text.as_ref()).collect();
+    assert_eq!(shown, "a\u{fffd}b\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{2407}c");
+    let col = pictured.layout(40).cell(pictured.cursor()).col;
+    assert_eq!((pictured.cells(), col, width_of(&shown)), (9, 9, 9));
     let want = [
         ("A ", text),
         ("+w", project),
