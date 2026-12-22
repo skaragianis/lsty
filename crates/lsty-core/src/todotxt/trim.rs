@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use super::is_gap;
+
 /// The line breaks: line feed, vertical tab, form feed, carriage return,
 /// next line, line and paragraph separator.
 pub const BREAKS: [char; 7] = [
@@ -21,6 +23,23 @@ pub fn one_line(text: &str) -> (String, usize) {
 /// `text` with every line break a space.
 pub fn unbroken(text: &str) -> String {
     text.replace(BREAKS, " ")
+}
+
+/// `bytes` without the spaces and tabs around its words. A carriage
+/// return at the end is of the line end, not of the text.
+pub(crate) fn trim_gaps(bytes: &[u8]) -> &[u8] {
+    let kept = trim_gaps_end(bytes);
+    let start = kept.iter().take_while(|b| is_gap(**b)).count();
+    kept.get(start..).unwrap_or_default()
+}
+
+/// [`trim_gaps`] at the end only.
+pub(crate) fn trim_gaps_end(bytes: &[u8]) -> &[u8] {
+    let keep = bytes
+        .iter()
+        .rposition(|b| !is_gap(*b) && *b != b'\r')
+        .map_or(0, |at| at + 1);
+    bytes.get(..keep).unwrap_or_default()
 }
 
 /// The range of `bytes` without the Unicode white space at each end.

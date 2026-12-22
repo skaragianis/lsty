@@ -46,6 +46,7 @@ pub(crate) use tags::{
 };
 pub use tags::{Rec, Tags, is_claim_key, is_structural};
 pub use trim::{BREAKS, one_line, trim, trim_range, unbroken};
+pub(crate) use trim::{trim_gaps, trim_gaps_end};
 pub(crate) use url::url_in;
 
 /// A slice shared by an `Arc`. An empty slice shares one static

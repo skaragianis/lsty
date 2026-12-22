@@ -58,7 +58,7 @@ fn edit(fake: &Fake, args: &[&str]) -> Ran {
 type Change = (&'static str, &'static str, &'static str);
 
 /// Name, what the editor writes, and the change.
-const CHANGES: [(&str, &str, Change); 15] = [
+const CHANGES: [(&str, &str, Change); 24] = [
     (
         "changed",
         "Ring client +work\n",
@@ -98,7 +98,72 @@ const CHANGES: [(&str, &str, Change); 15] = [
         "A x\ny\n",
         ("A x\u{2029}y\n", "A x y\n", "1 A x y\n"),
     ),
+    (
+        "a break in an id",
+        "Phone id:ab\u{2028}cd\n",
+        (
+            "Call id:ab\u{2028}cd\n",
+            "Phone id:ab\u{2028}cd\n",
+            "1 Phone id:ab\u{2028}cd\n",
+        ),
+    ),
+    (
+        "a break before an id",
+        "Phone me\u{2028}id:abcd\n",
+        (
+            "Call me\u{2028}id:abcd\n",
+            "Phone me\u{2028}id:abcd\n",
+            "1 Phone me\u{2028}id:abcd\n",
+        ),
+    ),
+    (
+        "a break before a dep",
+        "Phone me\u{85}dep:k1\n",
+        (
+            "Call me\u{85}dep:k1\n",
+            "Phone me\u{85}dep:k1\n",
+            "1 Phone me\u{fffd}dep:k1\n",
+        ),
+    ),
+    (
+        "a break in a project",
+        "Phone +pr\u{b}oj\n",
+        (
+            "Call +pr\u{b}oj\n",
+            "Phone +pr\u{b}oj\n",
+            "1 Phone +pr\u{240b}oj\n",
+        ),
+    ),
+    (
+        "a break after a priority",
+        "(A)\rPhone\n",
+        ("(A)\rCall\n", "(A)\rPhone\n", "1 (A)\u{240d}Phone\n"),
+    ),
+    (
+        "a break at the end",
+        "Phone x\u{2029}\n",
+        (
+            "Call x\u{2029}\n",
+            "Phone x\u{2029}\n",
+            "1 Phone x\u{2029}\n",
+        ),
+    ),
+    (
+        "a no-break space at the end",
+        "Phone x\u{a0}\n",
+        ("Call x\u{a0}\n", "Phone x\u{a0}\n", "1 Phone x\u{a0}\n"),
+    ),
     ("emptied", "", (FIXTURE, FIXTURE, "1 unchanged\n")),
+    (
+        "only white space of any kind left",
+        "\u{a0}\u{3000}\u{2028}\n",
+        (FIXTURE, FIXTURE, "1 unchanged\n"),
+    ),
+    (
+        "only breaks left on a line with one",
+        "\u{2028}\u{b}\u{c}\u{85}\u{3000}\n",
+        ("A x\u{2028}y\n", "A x\u{2028}y\n", "1 unchanged\n"),
+    ),
     (
         "two lines are joined",
         "Ring\nclient\n",
@@ -265,7 +330,9 @@ type Failure = (
     &'static str,
 );
 
-const FAILURES: [Failure; 9] = [
+const BROKEN: &str = "Call\u{2028}a\nBuy milk\n";
+
+const FAILURES: [Failure; 14] = [
     (
         "changed by another writer",
         "Phone client\nBuy milk\n",
@@ -325,6 +392,46 @@ const FAILURES: [Failure; 9] = [
     ),
     ("invalid value", "", "Call due:never\n", 2, "lsty:", FIXTURE),
     (
+        "a unicode space and a tag alone",
+        "",
+        "\u{a0} +p\n",
+        3,
+        "1 would be empty",
+        FIXTURE,
+    ),
+    (
+        "a priority and a unicode space",
+        "",
+        "(A) \u{a0}\n",
+        3,
+        "1 would be empty",
+        FIXTURE,
+    ),
+    (
+        "a unicode space between tags",
+        "",
+        "(A) +p \u{a0} +q\n",
+        3,
+        "1 would be empty",
+        FIXTURE,
+    ),
+    (
+        "a break more than the line had",
+        "",
+        "Ring\u{2028}a\u{2028}b\n",
+        2,
+        "a task is one line",
+        BROKEN,
+    ),
+    (
+        "a break of another kind",
+        "",
+        "Ring\u{85}a\n",
+        2,
+        "a task is one line",
+        BROKEN,
+    ),
+    (
         "a cleared line",
         "\nBuy milk\n",
         "Ring\n",
@@ -346,15 +453,22 @@ fn other_writes(d: &Path, name: &str, other: &str) -> io::Result<()> {
     fs::write(d.join("todo.txt"), other)
 }
 
+/// The file at the start and after, for the row `name` that says `after`.
+fn files(name: &str, after: &'static str) -> (&'static str, &'static str) {
+    match name {
+        "id changed" => {
+            let held = "Call client +work id:k3f9\nBuy milk\n";
+            (held, held)
+        }
+        _ if after == BROKEN => (BROKEN, after),
+        _ => (FIXTURE, after),
+    }
+}
+
 #[test]
 fn a_failure_keeps_the_text_and_names_the_file() {
     for (name, other, typed, exit, message, after) in FAILURES {
-        let start = if name == "id changed" {
-            "Call client +work id:k3f9\nBuy milk\n"
-        } else {
-            FIXTURE
-        };
-        let after = if name == "id changed" { start } else { after };
+        let (start, after) = files(name, after);
         let fake = fake(start);
         let d = fake.path();
         let fake = fake.editing(move |path| {

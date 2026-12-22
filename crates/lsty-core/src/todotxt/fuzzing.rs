@@ -5,6 +5,7 @@
 use super::{
     File, Line, Parts, Priority,
     line::{EditError, Holds},
+    trim,
 };
 
 /// Any bytes parse, and the parsed file writes back the same bytes.
@@ -22,7 +23,7 @@ pub fn parse_file_property(data: &[u8]) {
     assert_eq!(typed.holds(), line.holds(), "{data:?}");
     assert_eq!(
         line.holds() == Holds::Text,
-        !line.text().is_empty(),
+        !trim(&line.text()).is_empty(),
         "{data:?}"
     );
 }

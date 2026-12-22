@@ -9,8 +9,8 @@ use super::{
     claim::{ClaimMode, Guard},
     env::Env,
     grant::{Grant, grant_ids},
-    lifecycle::ClaimOpts,
-    newline::refuse_break,
+    lifecycle::{ClaimOpts, hollowed},
+    newline::refuse_new_break,
     refs::Target,
     result::Outcome,
     run::{Rules, run_with},
@@ -20,9 +20,9 @@ use super::{
 };
 use crate::{
     dates::{self, Date},
-    errs::{Error, Fixed, Name, Of, Piece, Result, Words, lossy},
+    errs::{Error, Fixed, Name, Of, Result, Words, lossy},
     list::TaskId,
-    todotxt::{Holds, Kind, Line, Rec, TokenView, is_gap},
+    todotxt::{Holds, Kind, Line, Rec, TokenView, trim_gaps_end},
 };
 
 /// The warning that goes with a text the rules let through, of its task.
@@ -44,7 +44,6 @@ pub fn edit_typed(
     draft: &[u8],
     grants: &[Grant],
 ) -> Result<Outcome> {
-    refuse_break(draft, Piece::Task, None)?;
     run_with(env, "edit", false, Rules::WarnCycles, |tx| {
         let id = tx.anchor(target)?;
         tx.mark_primary(id)?;
@@ -67,8 +66,9 @@ fn stage_typed(
 ) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
     let old = tx.snapshot().line(task).clone();
+    refuse_new_break(draft, old.raw())?;
     let name = tx.name(id);
-    let typed = trim_end(draft);
+    let typed = trim_gaps_end(draft);
     let (line, warning) = soft_line(typed, &old, env.clock.today());
     // a gap at the end can make a done mark of a lone `x`
     let bare = (typed.len() < draft.len()).then(|| Line::parse(draft));
@@ -77,7 +77,7 @@ fn stage_typed(
         return Err(no_text(tx, id, parsed));
     }
     let new = tx.without_claim(env, id, line)?;
-    if new.holds() < old.holds() {
+    if hollowed(&old, &new, Path::Line) {
         return Err(no_text(tx, id, &new));
     }
     if new.raw() == old.raw() {
@@ -102,15 +102,6 @@ fn no_text(tx: &Tx, id: TaskId, cur: &Line) -> Error {
     }
     let said = Fixed::EmptyTask.into();
     wrong_state(tx.snapshot(), task, task.state(), said, Words::Dd)
-}
-
-/// `text` without the spaces and tabs at its end.
-fn trim_end(text: &[u8]) -> &[u8] {
-    let keep = text
-        .iter()
-        .rposition(|b| !is_gap(*b))
-        .map_or(0, |at| at + 1);
-    text.get(..keep).unwrap_or_default()
 }
 
 /// The tags of `text` that `old` does not hold; a tag `old` holds twice

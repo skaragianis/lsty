@@ -396,6 +396,9 @@ fn holds_by_kind() {
         ("https://x.y", Holds::Text),
         ("+", Holds::Text),
         ("foo +a", Holds::Text),
+        ("(A) \u{a0} \u{2028}", Holds::Nothing),
+        ("+a \u{a0} +b", Holds::Tags),
+        ("+a \u{a0}b", Holds::Text),
     ] {
         assert_eq!(Line::parse(raw).holds(), held, "{raw:?}");
     }

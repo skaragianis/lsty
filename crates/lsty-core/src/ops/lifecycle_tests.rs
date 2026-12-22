@@ -183,6 +183,24 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "a finish drops another's owner: a unicode space names the line",
+        todo: "\u{a0} owner:bob\n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 \u{a0}\n",
+        msgs: &["1 done: \u{a0}"],
+        state: Some(State::Done),
+        ..BASE
+    },
+    Case {
+        name: "stop leaves a unicode space alone",
+        todo: "\u{a0}\n",
+        ops: &[Op::Start, Op::Stop],
+        want: "\u{a0}\n",
+        msgs: &["1 stopped"],
+        state: Some(State::Todo),
+        ..BASE
+    },
+    Case {
         name: "stop",
         todo: "A started:2026-09-29T0800Z owner:agent1 +w\n",
         ops: &[Op::Stop],

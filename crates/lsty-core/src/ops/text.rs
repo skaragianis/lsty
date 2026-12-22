@@ -19,7 +19,7 @@ use crate::{
     list::TaskId,
     todotxt::{
         Kind, Line, Parts, Priority, TokenView, exact, inside_span,
-        is_claim_key, is_gap, trim, trim_range, typed_parts,
+        is_claim_key, is_gap, trim_gaps, typed_parts,
     },
 };
 
@@ -68,7 +68,7 @@ pub fn prepend(
         tx.each_edit(targets, &env.actor, |tx, id| {
             let old = tx.line_of(id)?;
             let words = [typed.description, b" ", old.description()];
-            let raw = restamped(old, &typed, trim(&words.concat()))
+            let raw = restamped(old, &typed, trim_gaps(&words.concat()))
                 .ok_or_else(|| tx.stamp_word_refusal(id))?;
             write_typed(tx, env, id, (raw, Path::Head))
         })
@@ -255,7 +255,7 @@ fn delete_term(
     let desc = line.description();
     // white space at the start of the description stays, so the word
     // after it cannot become a priority or a date
-    let lead = desc.get(..trim_range(desc).start).unwrap_or_default();
+    let lead = desc.get(..skip_blanks(desc, 0)).unwrap_or_default();
     let Some(kept) = without_term(desc, lead.len(), term.as_bytes()) else {
         tx.say(name.of(Of::HasNoTerm(term.as_bytes().to_vec())));
         return Ok(());
@@ -311,7 +311,7 @@ fn without_term(desc: &[u8], from: usize, term: &[u8]) -> Option<Vec<u8>> {
         pos = skip_blanks(desc, at + term.len());
     }
     out.extend_from_slice(desc.get(pos..).unwrap_or_default());
-    found.then(|| trim(&out).to_vec())
+    found.then(|| trim_gaps(&out).to_vec())
 }
 
 fn skip_blanks(bytes: &[u8], from: usize) -> usize {
