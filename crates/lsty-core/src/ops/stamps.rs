@@ -85,11 +85,11 @@ impl Tx {
     /// `typed` text, of a date, if there is one.
     fn life_hint(&self, cur: &Line, id: TaskId, typed: bool) -> Option<Msg> {
         let old = self.line(id)?;
-        let run = |verb| self.call_hint(verb, (id, self.typed(id)), "");
+        let named = || (id, self.typed(id));
         if !old.is_done() && cur.is_done() {
-            Some(run("do"))
+            Some(self.call_hint(("do", &|_| true), named(), ""))
         } else if old.is_done() && !cur.is_done() {
-            Some(run("reopen"))
+            Some(self.reopen_hint(named(), ""))
         } else if typed {
             None
         } else if old.completed() != cur.completed() {
@@ -145,7 +145,7 @@ impl Tx {
             return gone();
         };
         let hint = self.call_hint(
-            "pri",
+            ("pri", &|_| true),
             (id, self.typed(id)),
             &format!(" {priority}"),
         );

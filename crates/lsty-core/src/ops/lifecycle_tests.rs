@@ -558,6 +558,16 @@ const ERRORS: &[ErrRow] = &[
         "done",
     ),
     (
+        "start done, the call over one that reopening empties",
+        "x 2026-09-28 Fix\nx 2026-09-29 pri:A\n",
+        "1,2",
+        Op::Start,
+        Code::WrongState,
+        "1 is done",
+        "use lsty reopen 1 first",
+        "done",
+    ),
+    (
         "start blocked",
         "A id:a\nB dep:a\n",
         "2",

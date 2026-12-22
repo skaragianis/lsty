@@ -303,8 +303,7 @@ impl Tx {
         if !target.accepts(task) {
             let name = self.snap.name(task, handle);
             let typed = name.clone().typed(target.reference());
-            let hint =
-                self.call_hint("reopen", (task.task_id(), typed), " first");
+            let hint = self.reopen_hint((task.task_id(), typed), " first");
             return Err(closed(&self.snap, task, name, hint));
         }
         let (source, index, id) =
@@ -586,6 +585,10 @@ pub(super) fn run_hint(
     hint.then(after)
 }
 
+/// Whether the command a hint names takes a task: a call is named whole
+/// only when it takes each of its targets.
+pub(super) type Takes<'a> = &'a dyn Fn(&Task) -> bool;
+
 impl Tx {
     /// Notes `targets` as those of the call, which a hint to repeat it
     /// names.
@@ -601,8 +604,19 @@ impl Tx {
     /// The refusal of a change to the done or archived `task`.
     pub(super) fn closed(&self, task: &Task) -> Error {
         let id = task.task_id();
-        let hint = self.call_hint("reopen", (id, self.typed(id)), " first");
+        let hint = self.reopen_hint((id, self.typed(id)), " first");
         closed(&self.snap, task, self.name(id), hint)
+    }
+
+    /// The hint to reopen `refused` as [`Self::call_hint`] gives it: a
+    /// reopen refuses a line it would empty.
+    pub(super) fn reopen_hint(
+        &self,
+        refused: (TaskId, Name),
+        after: &str,
+    ) -> Msg {
+        let takes = |t: &Task| !reopens_empty(self.snap.line(t));
+        self.call_hint(("reopen", &takes), refused, after)
     }
 
     /// A hint to run `verb` on the task `id` alone, then `after`, led by
@@ -619,24 +633,24 @@ impl Tx {
     }
 
     /// A hint to run `verb` again as the call that was refused ran: over
-    /// every target of it. `refused`, as `name` calls it, is named alone
-    /// when the call did not name it.
+    /// every target of it, when `takes` each of them. Else `refused`, as
+    /// `name` calls it, is named alone.
     pub(super) fn call_hint(
         &self,
-        verb: &str,
+        (verb, takes): (&str, Takes<'_>),
         (refused, name): (TaskId, Name),
         after: &str,
     ) -> Msg {
         let found =
             |t: &Target| find(&self.snap, &*self.landed(t).ok()?).ok()?;
-        let inside = self
-            .called
-            .iter()
-            .any(|t| found(t).is_some_and(|f| f.task_id() == refused));
-        let names: Vec<Name> = if inside {
-            let name =
-                |t: &Target| Some(self.snap.name(found(t)?, t.reference()));
-            self.called.iter().filter_map(name).collect()
+        let tasks: Vec<_> = self.called.iter().map(found).collect();
+        let inside = tasks.iter().flatten().any(|f| f.task_id() == refused);
+        let each = tasks.iter().flatten().all(|f| takes(f));
+        let names: Vec<Name> = if inside && each {
+            let name = |(t, f): (&Target, Option<&Task>)| {
+                Some(self.snap.name(f?, t.reference()))
+            };
+            self.called.iter().zip(tasks).filter_map(name).collect()
         } else {
             vec![name]
         };
