@@ -2,6 +2,11 @@
 //! loop of tasks, open or done, is refused; a loop a write brings in all
 //! the same (typing kept, a reopen, an undo, an id moved) is said.
 
+use std::{
+    collections::HashSet,
+    hash::{Hash, Hasher},
+};
+
 use super::{
     env::Env,
     staged::{LineRef, Row},
@@ -44,18 +49,24 @@ impl Tx {
         // The task the write changed leads its loop.
         let row = |t: TaskId| after.task(t).and_then(|t| self.row_of(t));
         loops.sort_by_key(|path| !row(path[0]).is_some_and(Row::changed));
-        let mut said: Vec<&[TaskId]> = Vec::new();
+        // The first loop is held apart: the one loop most writes say needs
+        // no table.
+        let (mut first, mut said) = (None, HashSet::new());
         for path in &loops {
-            let same = |p: &&[TaskId]| {
-                path.windows(2).all(|l| p.windows(2).any(|w| w == l))
+            let ring = Ring::of(path);
+            let new = match &first {
+                None => {
+                    first = Some(ring);
+                    true
+                }
+                Some(once) => *once != ring && said.insert(ring),
             };
-            if said.iter().any(same) {
+            if !new {
                 continue;
             }
             let tasks = path.iter().filter_map(|&t| after.task(t));
             let around = arrows(tasks.map(|t| self.name_written(&after, t)));
             self.say(Msg::looped(around.then(" is now a dependency cycle")));
-            said.push(path);
         }
     }
 
@@ -187,6 +198,38 @@ impl Tx {
             return self.row_name(LineRef { source, index });
         }
         Name::new(typed, after.id_of(task), source, None)
+    }
+}
+
+/// A loop without its first task again at its end, read from its least
+/// task: equal, and hashed alike, for each of its rotations. A shortest
+/// loop passes each task once, so two loops over the same links are equal.
+struct Ring<'a>(&'a [TaskId], &'a [TaskId]);
+
+impl<'a> Ring<'a> {
+    fn of(path: &'a [TaskId]) -> Self {
+        let ring = path.split_last().map_or(path, |(_, ring)| ring);
+        let least = ring.iter().enumerate().min_by_key(|&(_, t)| t);
+        let (back, front) = ring.split_at(least.map_or(0, |(at, _)| at));
+        Ring(front, back)
+    }
+
+    fn tasks(&self) -> impl Iterator<Item = &TaskId> {
+        self.0.iter().chain(self.1)
+    }
+}
+
+impl PartialEq for Ring<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.tasks().eq(other.tasks())
+    }
+}
+
+impl Eq for Ring<'_> {}
+
+impl Hash for Ring<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.tasks().for_each(|t| t.hash(state));
     }
 }
 
