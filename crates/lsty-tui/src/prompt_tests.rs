@@ -374,6 +374,18 @@ const COUNTED: &[Counted] = &[
         ":dep 3 on 4<CR><Esc>:id 4<CR>:dep 3 on 4<CR>",
         "3 now waits for 4",
     ),
+    // over the copy of an interrupted move, the step gives the other twin
+    // a new id, and the retry finishes the move
+    (
+        "A\nB id:k\n|x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n",
+        ":restore done:2<CR>",
+        "id:k is on 2 lines, also on 3 \u{2014} :id 3 gives one a new id",
+    ),
+    (
+        "A\nB id:k\n|x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n",
+        ":restore done:2<CR><Esc>:id 3<CR>:restore done:2<CR>",
+        "finished an interrupted move of 2",
+    ),
     // a line no row shows, in a message about its id, is named by its
     // line, not by that id
     (

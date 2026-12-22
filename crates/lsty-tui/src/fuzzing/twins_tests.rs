@@ -61,7 +61,7 @@ const OFF: &[Hidden] = &[
 type Case = (usize, &'static [Hidden], &'static str, bool);
 
 #[rustfmt::skip]
-const CASES: [Case; 51] = [
+const CASES: [Case; 55] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
     (0, OFF, "b is on 3 lines, also on 2, 3 — :id 2 gives one a new id", false),
@@ -120,36 +120,98 @@ const CASES: [Case; 51] = [
     (3, OFF, "v is on 2 lines of todo.txt", false),
     (5, OFF, "m is on 5 lines, also on 1, 2, done:5, done:6 — :id 3 gives one a new id", true),
     (5, OFF, "m is on 5 lines, also on 1, 2, done:5, done:6 — :id 1 gives one a new id", false),
+    // a move of line done:1, whose copy is on 12: the first twin named
+    (5, OFF, "m is on 3 lines, also on done:5, done:6 — :id done:5 gives one a new id", true),
+    (5, OFF, "m is on 3 lines, also on done:5, done:6 — :id done:6 gives one a new id", false),
+    // line done:8 has no copy: only its own new id
+    (7, OFF, "u is on 2 lines, also on 1 — :id 1 gives one a new id", false),
+    (7, OFF, "u is on 2 lines, also on 1 — :id 2 gives one a new id", true),
 ];
+
+/// Whether the check passes `said`, a message of the id after `id:`, that a
+/// press on the lines `seen` of `files` said, `shown` the lines of the rows
+/// and the switches `off` off; for a `:dep`, `seen` is the waiting line
+/// and the prerequisite.
+fn passes(
+    files: &Files,
+    (seen, shown, off): (Lines, Lines, &[Hidden]),
+    said: &str,
+    dep: bool,
+) -> bool {
+    let rows: Rows = (1..).zip(shown.iter().copied()).collect();
+    let config = Config {
+        hidden_tasks: off.to_vec(),
+        ..Config::default()
+    };
+    let run = || {
+        let press = Press {
+            said: Message::of(&format!("id:{said}")),
+            was: &rows,
+            listed: files,
+            closed: None,
+            rows: seen,
+            seen,
+            aim: None,
+            colon: false,
+            selected: false,
+            today: Date::parse("2026-09-30").unwrap(),
+            name: said,
+            files: [files; 2],
+        };
+        held(&press, &rows, Shows::new(&config));
+        if dep {
+            let link = [0, 1].map(|i| seen.get(i).copied());
+            dep_held(&press.said, link, (files, &rows), said);
+        }
+    };
+    catch_unwind(AssertUnwindSafe(run)).is_ok()
+}
 
 #[test]
 fn a_twin_refusal_must_name_the_other_twins_by_the_rows_shown() {
     let files = [TWINS.to_vec(), DONE.to_vec()];
     for (shown, off, said, want) in CASES {
         let (seen, shown) = SHOWN[shown];
-        let rows: Rows = (1..).zip(shown.iter().copied()).collect();
-        let config = Config {
-            hidden_tasks: off.to_vec(),
-            ..Config::default()
-        };
-        let run = || {
-            let press = Press {
-                said: Message::of(&format!("id:{said}")),
-                was: &rows,
-                listed: &files,
-                closed: None,
-                rows: seen,
-                seen,
-                aim: None,
-                colon: false,
-                selected: false,
-                today: Date::parse("2026-09-30").unwrap(),
-                name: said,
-                files: [&files; 2],
-            };
-            held(&press, &rows, Shows::new(&config));
-        };
-        let ok = catch_unwind(AssertUnwindSafe(run)).is_ok();
+        let ok = passes(&files, (seen, shown, off), said, false);
+        assert_eq!(ok, want, "{said}");
+    }
+}
+
+/// Twins of `d` (lines 0 to 2, line 0 copied in done.txt) and of `e`
+/// (lines 4 to 6, line 5 copied in done.txt), all shown.
+const LINKED: &[u8] = b"A id:d\nB id:d\nC id:d\nZ\nE id:e\nF id:e\nG id:e\n";
+const COPIES: &[u8] = b"x 2026-09-01 A id:d\nx 2026-09-01 F id:e\n";
+
+/// The waiting line and the prerequisite of a `:dep`, each on the row after
+/// its line, a message of the id after `id:`, and whether the check passes
+/// it.
+type Link = (Lines, &'static str, bool);
+
+#[rustfmt::skip]
+const LINKS: [Link; 10] = [
+    // `:dep 4 on 1`, the prerequisite copied: only its new id clears the
+    // refusal, though a move of it would hint the first twin
+    (&[(0, 3), (0, 0)], "d is on 3 lines, also on 2, 3 — :id 1 gives one a new id", true),
+    (&[(0, 3), (0, 0)], "d is on 3 lines, also on 2, 3 — :id 2 gives one a new id", false),
+    (&[(0, 3), (0, 0)], "d is on 3 lines, also on 2, 3 — :id 3 gives one a new id", false),
+    // the copied prerequisite in the middle of its twins
+    (&[(0, 3), (0, 5)], "e is on 3 lines, also on 5, 7 — :id 6 gives one a new id", true),
+    (&[(0, 3), (0, 5)], "e is on 3 lines, also on 5, 7 — :id 5 gives one a new id", false),
+    (&[(0, 3), (0, 5)], "e is on 3 lines, also on 5, 7 — :id 7 gives one a new id", false),
+    // the waiting line is the copied twin: named, and not given the new id
+    (&[(0, 0), (0, 1)], "d is on 3 lines, also on 1, 3 — :id 2 gives one a new id", true),
+    (&[(0, 0), (0, 1)], "d is on 3 lines, also on 1, 3 — :id 1 gives one a new id", false),
+    (&[(0, 0), (0, 1)], "d is on 3 lines, also on 1, 3 — :id 3 gives one a new id", false),
+    (&[(0, 0), (0, 1)], "d is on 2 lines, also on 3 — :id 2 gives one a new id", false),
+];
+
+#[test]
+fn a_twin_refusal_of_a_dep_gives_the_prerequisite_a_new_id() {
+    let files = [LINKED.to_vec(), COPIES.to_vec()];
+    let shown: Lines =
+        &[(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6)];
+    for (seen, said, want) in LINKS {
+        let ok = passes(&files, (seen, shown, OFF), said, true);
         assert_eq!(ok, want, "{said}");
     }
 }

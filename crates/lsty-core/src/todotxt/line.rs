@@ -318,7 +318,7 @@ impl Line {
     /// and tags. A leading `(B)` of a done line is text, as `do` and
     /// `reopen` keep it; a move once wrote it as the priority of a line
     /// without one, which then counts as that word.
-    pub(crate) fn copy_of(&self, other: &Self) -> bool {
+    pub fn copy_of(&self, other: &Self) -> bool {
         fn words(
             line: &Line,
             priority: bool,

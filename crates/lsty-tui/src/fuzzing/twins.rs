@@ -3,7 +3,7 @@
 use lsty_core::{config::Hidden, dates::Date, todotxt::Line};
 
 use super::{
-    Press, Rows, has_id, id_at, in_todo, line_at, line_named,
+    Files, Message, Press, Rows, has_id, id_at, in_todo, line_at, line_named,
     said::{Kind, Left, Name, Twins},
 };
 use crate::{rows::Shows, sidebar::TOGGLES};
@@ -28,6 +28,36 @@ pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
     }
 }
 
+/// Reads each twin refusal `said` of a `:dep` of the line `waits` on the
+/// line `on`, both as on disk after the key (none when another writer
+/// changed it), against the `files` and `rows` after it. A refusal that
+/// names the other lines of an id names `waits` when it holds that id, as a
+/// new id for it clears nothing, and its `:id` step names `on`, whose new
+/// id clears the refusal: a `:dep` moves nothing, so a copy of `on` in the
+/// other file is no interrupted move to finish.
+pub(super) fn dep_held(
+    said: &Message,
+    [waits, on]: [Option<(usize, usize)>; 2],
+    (files, rows): (&Files, &Rows),
+    name: &str,
+) {
+    for c in &said.clauses {
+        let (Kind::Twins(twins), Some(Name::Id(id))) = (&c.kind, &c.name)
+        else {
+            continue;
+        };
+        let Left::Named(names) = &twins.left else {
+            continue;
+        };
+        let at = |n| line_named(n, rows, files, name);
+        let holds = |l| id_at(files, l).as_deref() == Some(id.as_str());
+        let listed = |l| names.iter().any(|n| at(n) == l);
+        assert!(waits.is_none_or(|w| !holds(w) || listed(w)), "{name}");
+        let step = |o| twins.step.as_ref().is_none_or(|s| at(s) == o);
+        assert!(on.is_none_or(step), "{name}");
+    }
+}
+
 /// The line the `:id` step of a refusal names, if it has one.
 type Step = Option<(usize, usize)>;
 
@@ -47,10 +77,12 @@ impl Refusal<'_> {
     /// than one, todo.txt first, as a lookup by the id finds them. The `:id`
     /// step must name a line whose new id clears the refusal: for one that
     /// names the other lines, a line pressed that it does not name, every
-    /// line of its file that holds the id and was not pressed being named;
+    /// line of its file that holds the id and was not pressed being named,
+    /// or, when every line named is in its file and it has a copy with the
+    /// id in the other file, which a move finishes, the first line named;
     /// for a bare one, the first line it counts. Which pressed lines a key
     /// moves is not known here, so a pressed twin a key leaves in place is
-    /// checked by the key itself (`colon::link` for `:dep`).
+    /// checked by the key itself (`dep_held` for `:dep`).
     fn read(&self, twins: &Twins) {
         let (rows, files, name) =
             (self.rows, self.press.files[1], self.press.name);
@@ -109,10 +141,25 @@ impl Refusal<'_> {
             !pressed.is_empty(),
             "{names:?} leaves no line pressed: {name}"
         );
-        assert!(step.is_none_or(|s| pressed.contains(&&s)), "{name}");
+        let home = |p: (usize, usize)| at.iter().all(|a| a.0 == p.0);
+        let moved = || pressed.iter().any(|&&p| home(p) && self.copied(p));
+        let first = |s| at.first() == Some(&s) && moved();
+        assert!(
+            step.is_none_or(|s| pressed.contains(&&s) || first(s)),
+            "{name}"
+        );
         let told = |l: &(usize, usize)| seen.contains(l) || at.contains(l);
         let mut file = pressed.iter().flat_map(|(f, _)| self.on(*f));
         assert!(file.all(|l| told(&l)), "{names:?} leaves a twin: {name}");
+    }
+
+    /// Whether the other file holds a copy of the line `at`, with the id.
+    fn copied(&self, (f, at): (usize, usize)) -> bool {
+        let files = self.press.files[1];
+        let line = line_at(files, (f, at)).map(Line::parse);
+        let copy = |l| line_at(files, l).map(Line::parse);
+        let mut other = self.on(1 - f).into_iter().filter_map(copy);
+        other.any(|c| line.as_ref().is_some_and(|l| c.copy_of(l)))
     }
 
     /// The lines of todo.txt that hold the id are `lines` and none is a

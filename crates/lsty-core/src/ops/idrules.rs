@@ -103,7 +103,10 @@ impl Tx {
 
     /// The refusal of `id`, which `task` (the one the key or command acted
     /// on) and `others` hold: it counts them, names `others`, and its hint
-    /// gives `task` a new id, which clears the refusal of that line.
+    /// gives `task` a new id, which clears the refusal of that line. A
+    /// task a move paired with the copy an interrupted move left is one
+    /// task with that copy: the hint gives the first of `others` a new
+    /// id instead, so that the retry finishes the move.
     fn twin_refusal(
         &self,
         id: &[u8],
@@ -114,6 +117,9 @@ impl Tx {
         refs.extend(
             others.iter().filter_map(|&at| self.row_ref(at, Some(id))),
         );
+        if self.paired.contains(&task.task_id()) {
+            refs.rotate_left(1);
+        }
         let text = lossy(id);
         let said = Msg::from(format!(
             "id:{text} is on {} lines, also on ",
