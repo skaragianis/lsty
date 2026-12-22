@@ -771,18 +771,28 @@ fn a_taken_id_names_its_holder() {
     assert_eq!((holder.nr.get(), holder.source), (1, Source::Todo));
 }
 
+/// The blockers of a refused new task, by their lines as read: above
+/// them, it moves none.
 #[test]
 fn a_blocked_task_cannot_start() {
     let params = texts(&["B dep:a started:2026-09-29T0900Z"]);
-    let (file, result) = run_with("A id:a\n", NONE, &params);
-    let err = result.unwrap_err();
-    assert_eq!(err.code(), Code::Blocked);
-    let Some(Field::Refs(blockers)) = err.field("blockers") else {
-        panic!("blockers are not references");
+    let top = AddParams {
+        place: Place::Top,
+        ..params.clone()
     };
-    assert_eq!(blockers.len(), 1);
-    assert_eq!(blockers[0].nr.get(), 1);
-    assert_eq!(file, "A id:a\n");
+    for (todo, params, nr) in
+        [("A id:a\n", params, 1), ("T\nA id:a\n", top, 2)]
+    {
+        let (file, result) = run_with(todo, NONE, &params);
+        let err = result.unwrap_err();
+        assert_eq!(err.code(), Code::Blocked);
+        let Some(Field::Refs(blockers)) = err.field("blockers") else {
+            panic!("blockers are not references");
+        };
+        let nrs: Vec<_> = blockers.iter().map(|b| b.nr.get()).collect();
+        assert_eq!(nrs, [nr], "{todo:?}");
+        assert_eq!(file, todo);
+    }
 }
 
 #[test]

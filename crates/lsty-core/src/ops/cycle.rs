@@ -8,7 +8,7 @@ use super::{
     tx::Tx,
 };
 use crate::{
-    errs::{Code, Error, Field, Id, Msg, Name, Ref, Result},
+    errs::{Code, Error, Field, Msg, Name, Ref, Result},
     list::{Links, Loops, Snapshot, Task, TaskId},
     todotxt::Line,
 };
@@ -139,9 +139,8 @@ impl Tx {
         })
     }
 
-    /// The refusal, with the numbers the lines will have; each task is
-    /// named by its row, which is in the list read unless the write added
-    /// it, and by the id it was read with.
+    /// The refusal: each task named by its line as read and the id it was
+    /// read with, or, one the write would add, by the line it would have.
     pub(super) fn cycle_error(
         &self,
         after: &Snapshot,
@@ -161,26 +160,22 @@ impl Tx {
         err.with_field("path", Field::Refs(refs))
     }
 
-    /// The task as a message names it: by its number and `id:` in the list
-    /// the write leaves.
-    pub(super) fn name_after(&self, after: &Snapshot, task: &Task) -> Name {
-        self.name_written(after, task).typed(task.handle())
-    }
-
-    /// The task as a refusal names it and refers to it: by its number in
-    /// the list the write leaves, and by the id it was read with.
+    /// The task `task` of the list the write leaves as a refusal names it
+    /// and refers to it. A refused write leaves both files as read, so a
+    /// task the write read, in place or moved, is named by its line and id
+    /// as read; one the write added is in neither file, and is named by the
+    /// line it would have, as an added line is.
     pub(super) fn name_read(
         &self,
         after: &Snapshot,
         task: &Task,
     ) -> (Name, Ref) {
-        let mut name = self.name_after(after, task);
-        self.as_read(&mut name);
-        let r = Ref {
-            id: name.id.as_ref().map(Id::to_string),
-            ..after.ref_of(task)
-        };
-        (name, r)
+        match self.read_as(task) {
+            Some(read) => {
+                (self.snap.name(read, read.handle()), self.snap.ref_of(read))
+            }
+            None => (self.name_written(after, task), after.ref_of(task)),
+        }
     }
 
     /// The task as a message names it: by its row when the write read it,

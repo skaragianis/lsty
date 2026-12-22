@@ -18,7 +18,7 @@ exit 2 lsty add --blocks 1 --human --json --no-config
 stdout '"code":"usage"'
 exit 3 lsty add --top --blocks 3 'Loop dep:aaaa' --human --json --no-config
 stdout '"code":"cycle"'
-stdout '4 → 1 → 4 would be a dependency cycle'
+stdout '3 → 1 → 3 would be a dependency cycle'
 exit 3 lsty add --blocks 1 'Clash id:aaaa' --human --json --no-config
 stdout '"code":"id_taken"'
 cmp todo.txt before
