@@ -275,16 +275,10 @@ impl Tx {
     /// Whether `target` names a line of the done file that reopening
     /// would leave empty.
     pub(super) fn names_emptied(&self, target: &Target) -> bool {
-        let Ok(target) = self.landed(target) else {
-            return false;
-        };
-        find(&self.snap, &target)
-            .ok()
-            .flatten()
-            .is_some_and(|task| {
-                task.source() == Source::Done
-                    && reopens_empty(self.snap.line(task))
-            })
+        self.found(target).is_some_and(|task| {
+            task.source() == Source::Done
+                && reopens_empty(self.snap.line(task))
+        })
     }
 
     /// Finds the task `target` names. A blank line is gone; a line that
@@ -320,7 +314,7 @@ impl Tx {
     /// The task `target` names, as `target` finds it, and `None` where it
     /// finds none or refuses one; how it was named is not kept.
     pub(super) fn task_of(&self, target: &Target) -> Option<TaskId> {
-        let task = find(&self.snap, &*self.landed(target).ok()?).ok()??;
+        let task = self.found(target)?;
         target.accepts(task).then(|| task.task_id())
     }
 
@@ -596,6 +590,18 @@ impl Tx {
         self.called = targets.to_vec();
     }
 
+    /// The task `target` names, where one is found.
+    pub(super) fn found(&self, target: &Target) -> Option<&Task> {
+        find(&self.snap, &*self.landed(target).ok()?).ok()?
+    }
+
+    /// The task each target of the call names, where one is found.
+    pub(super) fn called_tasks(
+        &self,
+    ) -> impl Iterator<Item = Option<&Task>> + '_ {
+        self.called.iter().map(|t| self.found(t))
+    }
+
     /// The task `id` as the caller typed it.
     pub(super) fn typed(&self, id: TaskId) -> Name {
         self.name(id).typed(self.given(id))
@@ -641,9 +647,7 @@ impl Tx {
         (refused, name): (TaskId, Name),
         after: &str,
     ) -> Msg {
-        let found =
-            |t: &Target| find(&self.snap, &*self.landed(t).ok()?).ok()?;
-        let tasks: Vec<_> = self.called.iter().map(found).collect();
+        let tasks: Vec<_> = self.called_tasks().collect();
         let inside = tasks.iter().flatten().any(|f| f.task_id() == refused);
         let each = tasks.iter().flatten().all(|f| takes(f));
         let names: Vec<Name> = if inside && each {

@@ -182,7 +182,7 @@ impl Tx {
         let path = if new.created() == edited.created() {
             path
         } else {
-            self.stamp_error(id, &edited, path)?;
+            self.stamp_error((id, &env.actor), &edited, path)?;
             path.min(Path::Typed)
         };
         check_typed_ids(&env.actor, old, &new)?;
