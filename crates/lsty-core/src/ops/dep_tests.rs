@@ -860,8 +860,8 @@ const DEP_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "an id put in place that its own dep: names",
-        todo: "A id:a/k dep:new\n",
+        name: "a first id put in place that its own dep: names",
+        todo: "A id:a/k dep:new id:b\n",
         done: None,
         steps: &[step(Call::Id("1", Some("new")), SELF_WAIT)],
     },

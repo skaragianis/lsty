@@ -2,6 +2,7 @@
 //! whichever operation staged it.
 
 use std::{
+    cell::OnceCell,
     collections::{HashMap, HashSet},
     mem,
 };
@@ -29,7 +30,7 @@ impl Tx {
     /// Checks the ids of every line that moved or changed.
     pub(super) fn check_ids(&mut self) -> Result<()> {
         self.check_moved()?;
-        let held = self.held_ids();
+        let held = OnceCell::new();
         for (at, row) in self.edited_rows() {
             self.check_row_id(at, row, &held)?;
         }
@@ -57,7 +58,13 @@ impl Tx {
         rows.get(task.nr().index()).is_some_and(Row::is_gone)
     }
 
-    fn check_row_id(&self, at: LineRef, row: &Row, held: &Held) -> Result<()> {
+    /// Checks the ids of `row`; `held` is filled at the first new id.
+    fn check_row_id(
+        &self,
+        at: LineRef,
+        row: &Row,
+        held: &OnceCell<Held>,
+    ) -> Result<()> {
         if Line::is_blank_text(&row.raw) {
             return Ok(());
         }
@@ -76,6 +83,7 @@ impl Tx {
         if !Id::is_valid(id) {
             return Err(invalid_id(&lossy(id)));
         }
+        let held = held.get_or_init(|| self.held_ids());
         self.check_taken(at, id, old_id.as_deref(), held)
     }
 

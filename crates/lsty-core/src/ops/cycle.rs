@@ -113,15 +113,14 @@ impl Tx {
         index.and_then(|&i| file.rows().get(i))
     }
 
-    /// The ids of the `dep:` tokens the row gained over the task it was
-    /// read as, in place or moved here.
-    pub(super) fn new_deps(&self, row: &Row) -> Vec<Vec<u8>> {
+    /// The ids of the `dep:` tokens the row, whose text is the line `now`,
+    /// gained over the task it was read as, in place or moved here.
+    pub(super) fn new_deps(&self, row: &Row, now: &Line) -> Vec<Vec<u8>> {
         if !row.edited() {
             return Vec::new();
         }
         let was = row.was().and_then(|t| self.line(t));
         let have = was.map_or_default(|l| l.tags().deps);
-        let now = Line::parse_shared(&row.raw);
         now.tags()
             .deps
             .into_iter()
@@ -139,8 +138,9 @@ impl Tx {
     fn dep_loop(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
         let loops = after.loops(Task::waits);
         self.edited_rows().find_map(|(at, row)| {
-            let added = self.new_deps(row);
-            if added.is_empty() && !names_itself(row) {
+            let now = Line::parse_shared(&row.raw);
+            let added = self.new_deps(row, &now);
+            if added.is_empty() && !names_itself(&now) {
                 return None;
             }
             let id = *self.tasks_after(after, [at]).first()?;
@@ -240,9 +240,11 @@ impl Hash for Ring<'_> {
     }
 }
 
-/// Whether the line of `row` has a `dep:` on its own id.
-fn names_itself(row: &Row) -> bool {
-    let line = Line::parse_shared(&row.raw);
-    let tags = line.tags();
-    tags.id.is_some_and(|id| tags.deps.contains(&id))
+/// Whether `line` has a `dep:` on its own id.
+fn names_itself(line: &Line) -> bool {
+    let id = line.tokens().find(|t| t.is_tag(b"id"));
+    id.is_some_and(|id| {
+        line.tokens()
+            .any(|t| t.is_tag(b"dep") && t.value == id.value)
+    })
 }
