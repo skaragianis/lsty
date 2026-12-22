@@ -589,6 +589,18 @@ pub enum Shown {
 }
 
 impl Shown {
+    /// Whether a command can name the task by it: a line of the todo file
+    /// is no reference, and words name none.
+    #[must_use]
+    pub const fn typed(&self) -> bool {
+        match self {
+            Self::Row(_) | Self::Done(_) | Self::Id(_) | Self::Typed(_) => {
+                true
+            }
+            Self::Line(_) | Self::Words(_) => false,
+        }
+    }
+
     /// The line `nr` of `source`, which no row shows.
     #[must_use]
     pub const fn unrowed(source: Source, nr: Nr) -> Self {
@@ -868,10 +880,8 @@ pub enum Screen {
     Opened(String),
     /// A setting was set, and saved to the path when it was.
     Set(String, Option<String>),
-    /// The twins of the task are not shown, or, when `true`, only another
-    /// twin is: the line acted on is not; the switch that shows it, or none
-    /// for `gc`.
-    Hidden(Option<Hidden>, bool),
+    /// Tasks a step would name are not shown, and the step that shows them.
+    Hidden(Show, Unseen),
     /// The key that gives the twin, so named, a new id.
     NewId(Shown),
     /// The key that gives the task, so named, a new id: its own finds
@@ -892,6 +902,27 @@ pub enum Screen {
     Filter(String),
     /// An option as `:set NAME?` shows it, as `:set` takes it back.
     Value(String),
+}
+
+/// The step that shows tasks no row shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Show {
+    /// How many `<Esc>` first: an open line and VISUAL take neither `gc`
+    /// nor a switch.
+    pub esc: usize,
+    /// The switch that shows them, or none for `gc`.
+    pub switch: Option<Hidden>,
+}
+
+/// What no row shows of a refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unseen {
+    /// Every twin of the task.
+    All,
+    /// The twin acted on, though another twin is shown.
+    Acted,
+    /// The task a command would name, and no id finds it.
+    Lone,
 }
 
 /// What failed on screen.

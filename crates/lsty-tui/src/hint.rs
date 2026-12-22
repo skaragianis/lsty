@@ -1,10 +1,7 @@
 //! What follows the message of a refusal on the status line.
 
 use lsty_cli::Places;
-use lsty_core::{
-    config::Hidden,
-    errs::{self, Clause, Screen, Shown},
-};
+use lsty_core::errs::{self, Clause, Screen, Show, Shown, Unseen};
 
 /// What follows a refusal on the status line: the hint of the core, or for
 /// a twin the line acted on, none when its id was looked up, and the lines
@@ -26,13 +23,6 @@ impl Hint {
     /// other lines of a twin is of a task acted on, the one its hint names.
     pub(crate) fn of(e: &errs::Error) -> Option<Self> {
         let hint = e.hint_said()?;
-        let at = |n: &errs::Name| match n.place {
-            Some(errs::Place::Read(nr)) => Some(errs::At {
-                source: n.source,
-                nr,
-            }),
-            _ => None,
-        };
         if let Some(Clause::Hint(errs::Hint::RenewId(name, _))) =
             hint.clauses().first()
             && let Some(at) = at(name)
@@ -63,23 +53,37 @@ impl Hint {
     /// What follows the message, a hint placed by `said`. `:id` takes the
     /// line acted on, never another twin, or the first line of an id looked
     /// up that it can take: by its row in `places`, else by its line of the
-    /// done file. A line of todo.txt no row shows is first brought into
-    /// view: by the switch `hiding` names for it, else by clearing the
-    /// filter, and it says so when another twin is a row. A renewal names
-    /// its line by its row, else by its line.
+    /// done file. A command that would name a task by a line or words gives
+    /// way to the step that shows it. A line of todo.txt no row shows is
+    /// first brought into view by the step `show` gives for it, and it says
+    /// so when another twin is a row. A renewal names its line by its row,
+    /// else by its line.
     pub(crate) fn tail(
         &self,
         places: &Places,
-        hiding: impl Fn(&errs::At) -> Option<Hidden>,
+        show: impl Fn(Option<&errs::At>) -> Show,
         said: impl Fn(&errs::Msg) -> errs::Msg,
     ) -> errs::Msg {
+        let hidden = |at: Option<errs::At>, unseen| {
+            Clause::Screen(Screen::Hidden(show(at.as_ref()), unseen))
+        };
+        let lone = |at| hidden(at, Unseen::Lone);
         let (acted, lines) = match self {
             Self::Said(hint) => {
                 let mut said = said(hint);
                 if let Some(first) = said.clauses_mut().first_mut()
                     && let Clause::Hint(hint) = first
                 {
-                    *first = Clause::Tail(hint.clone());
+                    let hint = hint.clone();
+                    // `NowOn` is no command: it tells the lines
+                    let command = !matches!(hint, errs::Hint::NowOn(..));
+                    let lost = first
+                        .names_mut()
+                        .into_iter()
+                        .find(|n| n.shown.as_ref().is_some_and(|s| !s.typed()))
+                        .filter(|_| command)
+                        .map(|n| at(n));
+                    *first = lost.map_or(Clause::Tail(hint), lone);
                 }
                 return said;
             }
@@ -88,6 +92,9 @@ impl Hint {
                 let row = places.get(at).map(|&row| Shown::Row(row));
                 let shown =
                     row.unwrap_or_else(|| Shown::unrowed(at.source, at.nr));
+                if !shown.typed() {
+                    return lone(Some(*at)).into();
+                }
                 return Clause::Screen(Screen::RenewId(shown)).into();
             }
         };
@@ -101,7 +108,18 @@ impl Hint {
             return Clause::Screen(Screen::NewId(at)).into();
         }
         let other = lines.iter().any(|at| places.get(at).is_some());
-        let hidden = acted.or_else(|| lines.first()).and_then(hiding);
-        Clause::Screen(Screen::Hidden(hidden, other)).into()
+        let unseen = if other { Unseen::Acted } else { Unseen::All };
+        hidden(acted.or_else(|| lines.first()).copied(), unseen).into()
+    }
+}
+
+/// The line `n` was read on.
+fn at(n: &errs::Name) -> Option<errs::At> {
+    match n.place {
+        Some(errs::Place::Read(nr)) => Some(errs::At {
+            source: n.source,
+            nr,
+        }),
+        _ => None,
     }
 }

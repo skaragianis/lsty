@@ -8,7 +8,7 @@ use lsty_core::{
     dates::Clock,
     errs::{
         self, Clause, Code, Count, Did, Fixed, Msg, Notice, Nr, Of, Role,
-        Screen, Shown, Source, Tasks,
+        Screen, Show, Shown, Source, Tasks,
     },
     keys::Action,
     list::{Claim, Snapshot, TaskId},
@@ -19,8 +19,10 @@ use lsty_core::{
 };
 
 use crate::{
+    focus::Focus,
     hint::Hint,
     history::{Again, Heard, Step, StepId, pairs_of},
+    line::LineKind,
     live::fetch,
     messages::{self, Tone},
     model::{Lost, Model},
@@ -731,7 +733,19 @@ impl Model {
             let mut named = self.placed([msg.clone()], places);
             named.pop().unwrap_or_default()
         };
-        hint.tail(places, |at| task(at).and_then(|t| scope.hiding(t)), said)
+        let visual =
+            usize::from(self.visual.is_some() && self.focus == Focus::List);
+        let esc = match self.line.as_ref().map(|l| &l.kind) {
+            None => visual,
+            // its `<Esc>` ends VISUAL too
+            Some(LineKind::Command) => 1,
+            Some(_) => 1 + visual,
+        };
+        let show = |at: Option<&errs::At>| Show {
+            esc,
+            switch: at.and_then(task).and_then(|t| scope.hiding(t)),
+        };
+        hint.tail(places, show, said)
     }
 }
 

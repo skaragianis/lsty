@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use lsty_core::{
     config::Config,
     dates::Date,
-    errs::{Clause as C, Screen, Shown as Place, Source},
+    errs::{Clause as C, Screen, Show, Shown as Place, Source, Unseen},
 };
 
 use super::*;
@@ -143,6 +143,10 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
         D(n) => typed::line(n, true),
     };
     let twins = C::Twins(id.into(), lines, also.iter().map(at).collect());
+    let hidden = |switch, unseen| {
+        let show = Show { esc: 0, switch };
+        Some(C::Screen(Screen::Hidden(show, unseen)))
+    };
     let then = match after {
         Bare => None,
         NewId(n) => Some(C::Screen(Screen::NewId(Place::Row(n)))),
@@ -150,9 +154,9 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
             Source::Done,
             lsty_core::todotxt::Nr::new(n).unwrap(),
         )))),
-        Gc => Some(C::Screen(Screen::Hidden(None, false))),
-        Switch(what) => Some(C::Screen(Screen::Hidden(Some(what), false))),
-        Acted(what) => Some(C::Screen(Screen::Hidden(what, true))),
+        Gc => hidden(None, Unseen::All),
+        Switch(what) => hidden(Some(what), Unseen::All),
+        Acted(what) => hidden(what, Unseen::Acted),
         Of(source) => {
             let file = typed::file(source);
             return typed::read([C::IdOnLinesOf(id.into(), lines, file)]);
@@ -292,6 +296,7 @@ fn passes(
     let run = || {
         let press = Press {
             said,
+            escapes: 0,
             was: &rows,
             listed: before,
             closed: None,

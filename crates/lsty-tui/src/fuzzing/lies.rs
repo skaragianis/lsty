@@ -13,8 +13,8 @@ use jiff::civil::Date;
 use lsty_core::{
     errs::{
         self, Added, After, Back, Clause as C, Count, Did, Fixed, Hidden,
-        Lsty, Notice, Of as O, Pass, Phrase, Screen, Shown, Source, TaskWords,
-        Tasks, Verb, Waits, Way, Words, render_all,
+        Lsty, Notice, Of as O, Pass, Phrase, Screen, Show, Shown, Source,
+        TaskWords, Tasks, Unseen, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
     todotxt::{Holder, Line, Nr, Tags, TokenView},
@@ -245,6 +245,7 @@ pub(super) fn gate(
     (now, files): (&Rows, [&Files; 2]),
     key: &str,
 ) {
+    press.seen();
     if GATE.with_borrow(Option::is_none) {
         return;
     }
@@ -716,12 +717,23 @@ impl Leaf<'_> {
             Self::Did(did) => {
                 nth(did, [(Lie::TasksDidAs, other_did(*did))], j)
             }
-            Self::Hidden(switch) => {
-                nth(switch, [(Lie::HiddenSwitch, other_hidden(*switch))], j)
+            Self::Hidden(show) => {
+                let switch = other_hidden(show.switch);
+                let others = [
+                    Show { switch, ..*show },
+                    Show {
+                        esc: usize::from(show.esc == 0),
+                        ..*show
+                    },
+                ];
+                nth(show, others.map(|other| (Lie::HiddenSwitch, other)), j)
             }
-            Self::Others(other) => {
-                flip(other, Lie::HiddenAsOtherShown, [false, true], j)
-            }
+            Self::Others(other) => flip(
+                other,
+                Lie::HiddenAsOtherShown,
+                [Unseen::All, Unseen::Acted],
+                j,
+            ),
             Self::Verb(verb) => {
                 flip(verb, Lie::RunVerb, [Verb::Do, Verb::Reopen], j)
             }

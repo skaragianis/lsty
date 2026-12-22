@@ -4,11 +4,10 @@
 use std::mem::replace;
 
 use lsty_core::{
-    config::Hidden,
     errs::{
         self, Added, After, Back as Whose, Clause as C, Fixed, Hint, Notice,
-        Of as O, Phrase, Role, Screen, Shown, Source, TaskWords, Verb, Waits,
-        Way, Words, lossy,
+        Of as O, Phrase, Role, Screen, Show, Shown, Source, TaskWords, Unseen,
+        Verb, Waits, Way, Words, lossy,
     },
     ops::Pass,
     todotxt::Line,
@@ -267,13 +266,12 @@ pub(super) enum Left {
     /// and the step; or ` of todo.txt` (the file 0, or 1 for done.txt),
     /// which only tells.
     Bare(Option<usize>),
-    /// `, none shown`: the switch that shows them, or none for `gc`; or,
-    /// when `true`, `, the line it acted on is not shown`.
-    Hidden(Option<Hidden>, bool),
-    /// `, also on line 2, none shown`: the other lines, and the switch that
-    /// shows them, or none for `gc`; `true` for the line acted on not shown
-    /// beside a row.
-    Unshown(Vec<Name>, Option<Hidden>, bool),
+    /// `, none shown`: the step that shows them; or, when `true`, `, the
+    /// line it acted on is not shown`.
+    Hidden(Show, bool),
+    /// `, also on line 2, none shown`: the other lines, and the step that
+    /// shows them; `true` for the line acted on not shown beside a row.
+    Unshown(Vec<Name>, Show, bool),
 }
 
 impl Twins {
@@ -323,11 +321,11 @@ impl Twins {
                 self.step = Some(Name::shown(at));
                 left
             }
-            (Screen::Hidden(switch, other), Left::Bare(None), None) => {
-                Left::Hidden(*switch, *other)
+            (Screen::Hidden(show, unseen), Left::Bare(None), None) => {
+                Left::Hidden(*show, *unseen == Unseen::Acted)
             }
-            (Screen::Hidden(switch, other), Left::Named(names), None) => {
-                Left::Unshown(names, *switch, *other)
+            (Screen::Hidden(show, unseen), Left::Named(names), None) => {
+                Left::Unshown(names, *show, *unseen == Unseen::Acted)
             }
             (_, left, _) => {
                 panic!(
@@ -361,6 +359,8 @@ pub(super) enum Then {
     Undep(Name, Vec<Name>),
     /// Write it without `started:`.
     Unstarted,
+    /// Show a task the command would name, after so many `<Esc>`.
+    Step(usize),
 }
 
 impl Blocked {
@@ -987,6 +987,8 @@ pub(super) struct Clause {
 pub(super) enum Hinted {
     Run(Verb, Vec<Name>, After),
     Words(Words),
+    /// Show the task a command would name, after so many `<Esc>`.
+    Step(usize),
 }
 
 impl Clause {
@@ -1244,6 +1246,21 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
         Screen::Archived(at) => Kind::Closed(at.clone(), Shut::Archived),
         Screen::NoId(at) => Kind::Closed(at.clone(), Shut::NoId),
         Screen::IdFindsNone(at) => Kind::Closed(at.clone(), Shut::IdFindsNone),
+        // in place of a command, so a hint of the clause before it, where
+        // that one names its task by a line
+        Screen::Hidden(show, Unseen::Lone) => {
+            match out.last_mut() {
+                Some(Clause {
+                    kind: Kind::Blocked(b),
+                    ..
+                }) => b.then = Some(Then::Step(show.esc)),
+                Some(c) if matches!(c.name, Some(Name::Line(_))) => {
+                    c.hint = Some(Hinted::Step(show.esc));
+                }
+                _ => {}
+            }
+            return None;
+        }
         Screen::NewId(_) | Screen::Hidden(..) => {
             let Some(Kind::Twins(twins)) = last(out) else {
                 panic!("{screen:?} after {:?}", out.last());

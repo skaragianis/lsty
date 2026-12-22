@@ -19,6 +19,7 @@ fn press<'a>(
 ) -> Press<'a> {
     Press {
         said: read([]),
+        escapes: 0,
         was: rows,
         listed: files,
         closed: None,

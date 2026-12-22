@@ -30,6 +30,8 @@ use crate::{
 /// A press and what it said.
 pub(super) struct Press<'a> {
     pub(super) said: Message,
+    /// How many `<Esc>` lead back to the list in NORMAL after the key.
+    pub(super) escapes: usize,
     /// The places of the rows before the key.
     pub(super) was: &'a Rows,
     /// The files as the list before the key read them.

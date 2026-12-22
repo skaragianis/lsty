@@ -68,6 +68,7 @@ const TWO: &str = "G started:2026-09-29T0700Z owner:agent2 owner:agent3";
 fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
     Press {
         said: read([]),
+        escapes: 0,
         was: rows,
         listed: &NONE,
         closed: None,
@@ -129,8 +130,7 @@ fn reads(side: &Side, press: &Press<'_>, (note, yours): (C, bool)) -> bool {
     let mut claim =
         Claim::of(press, (&rows, files), &body, (name, *how, holder));
     claim.yours = yours;
-    Side::claim_held(press, files, &claim)
-        && side.claim_acted(press, files, &claim)
+    claim.held(press, files) && side.claim_acted(press, files, &claim)
 }
 
 const IS: Phrase = Phrase::Is;

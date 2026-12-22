@@ -169,6 +169,33 @@ impl<'a> Claim<'a> {
         let yours = matches!(self.note, Note::Was) && after.yours();
         said && self.yours == yours
     }
+
+    /// Whether the note is true of the line of its task before the key and
+    /// after it; a task the key deleted holds no line after.
+    pub(super) fn held(
+        &self,
+        press: &Press<'_>,
+        (before, after): (&Files, &Files),
+    ) -> bool {
+        let held = |l| Held::at(before, l);
+        if self.gone {
+            let was = self.row.and_then(|n| press.was.get(&n));
+            let then = |&at| Held::at(press.listed, at);
+            return was.is_some_and(|at| {
+                self.true_of([&then(at), &Held::default()])
+            });
+        }
+        let later = self
+            .after
+            .map_or_else(Held::default, |at| Held::at(after, at));
+        let holds = |at| self.true_of([&held(at), &later]);
+        match self.before {
+            Some(at) => holds(at),
+            None => {
+                (self.sent.iter().flatten()).any(|h| self.true_of([h, &later]))
+            }
+        }
+    }
 }
 
 /// What a reopened task says of its claim, by the line after the write:

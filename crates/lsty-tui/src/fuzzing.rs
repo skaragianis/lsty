@@ -76,7 +76,7 @@ pub use crate::field::fuzz::field_property;
 use crate::{
     cmdline::{full_name, split_line},
     field::is_sep,
-    focus::Keys,
+    focus::{Focus, Keys},
     hints::dim,
     history::Again,
     insert::Draft,
@@ -514,6 +514,7 @@ impl Side {
         let (shift, pairs, onto) = pressed::moved(h, top, (&before.0, &wrote));
         let mut press = Press {
             said: Message::shown(&self.model.message),
+            escapes: self.escapes(),
             was: &was,
             listed: &listed,
             closed,
@@ -535,8 +536,6 @@ impl Side {
         };
         let now = shown(&self.model);
         finished::name_finished(&mut press, &now);
-        #[cfg(test)]
-        press.seen();
         self.judge(&press, &now, [&before.0, &wrote]);
         #[cfg(test)]
         lies::gate(self, &press, (&now, [&before.0, &wrote]), key);
@@ -1028,7 +1027,7 @@ impl Side {
             claim.yours =
                 notes.next_if(|c| matches!(c.kind, Kind::Yours)).is_some();
             claim.gone = claim.gone || self.left_blank(press, &claim);
-            let held = Self::claim_held(press, files, &claim);
+            let held = claim.held(press, files);
             assert!(held, "{kind:?} not held: {name}");
             let acted = self.claim_acted(press, files, &claim);
             assert!(acted, "{kind:?} not acted on: {name}");
@@ -1066,32 +1065,6 @@ impl Side {
         let named = press.aim != Some(Action::Undo) || claim.left;
         let sent = |&at: &Spot| archived::sent(press, press.files[0], at);
         named && !to.is_empty() && to.iter().all(blank) && !to.iter().any(sent)
-    }
-
-    /// Whether the note of `claim` is true of the line of its task before
-    /// the key and after it; a task the key deleted holds no line after.
-    fn claim_held(
-        press: &Press<'_>,
-        (before, after): (&Files, &Files),
-        claim: &Claim<'_>,
-    ) -> bool {
-        let held = |l| Held::at(before, l);
-        if claim.gone {
-            let was = claim.row.and_then(|n| press.was.get(&n));
-            let then = |&at| Held::at(press.listed, at);
-            return was.is_some_and(|at| {
-                claim.true_of([&then(at), &Held::default()])
-            });
-        }
-        let later = claim
-            .after
-            .map_or_else(Held::default, |at| Held::at(after, at));
-        let holds = |at| claim.true_of([&held(at), &later]);
-        match claim.before {
-            Some(at) => holds(at),
-            None => (claim.sent.iter().flatten())
-                .any(|h| claim.true_of([h, &later])),
-        }
     }
 
     /// Whether the task of `claim` is one the key acted on: a task the key
@@ -1155,6 +1128,16 @@ impl Side {
     fn on_colon(&self) -> bool {
         let kind = self.model.line.as_ref().map(|l| &l.kind);
         matches!(kind, Some(LineKind::Command))
+    }
+
+    /// How many `<Esc>` lead back to the list in NORMAL: one for the line
+    /// that has the keys and one for VISUAL while the list has the focus,
+    /// which the `:` line ends with it.
+    fn escapes(&self) -> usize {
+        let line = matches!(self.model.keys_to(), Keys::Line);
+        let listed = self.model.focus == Focus::List;
+        let visual = self.model.visual.is_some() && listed && !self.on_colon();
+        usize::from(line) + usize::from(visual)
     }
 
     /// What the `:` line holds after the range of the selection, `'<,'>`,
