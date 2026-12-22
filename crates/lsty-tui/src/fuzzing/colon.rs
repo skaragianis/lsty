@@ -161,3 +161,7 @@ fn link(side: &mut Side, op: u8, at: [u8; 2], trail: &mut Vec<String>) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "colon_tests.rs"]
+mod tests;

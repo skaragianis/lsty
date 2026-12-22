@@ -5,6 +5,7 @@
 use std::{cell::Cell, collections::HashMap, fs, mem::take, rc::Rc};
 
 use jiff::{SignedDuration, Timestamp};
+use lsty_cli::inline_command;
 use lsty_core::{
     config::{Config, Hidden},
     errs::Source,
@@ -30,6 +31,7 @@ use waits::{blocked, cycle_in, loop_in, loops_said, waits_on};
 
 pub use crate::field::fuzz::field_property;
 use crate::{
+    cmdline::{full_name, split_line},
     focus::Keys,
     hints::dim,
     history::Again,
@@ -46,6 +48,7 @@ use crate::{
         screen, started, workdir,
     },
     track::Place,
+    words::split_words,
 };
 
 /// The lines of a todo file; one may come more than once, as twins. A byte
@@ -457,9 +460,15 @@ impl Side {
             .follow(press, stacks, || heads(press, now, press.files));
     }
 
-    /// The command a key the hint `asked` of runs; for `.`, what it repeats.
+    /// The command a key the hint `asked` of runs; for `.`, what it repeats;
+    /// for the `<CR>` of a `:` line over the selection, `do` when it names
+    /// it (`'<,'>do`), the one the checks count by.
     fn runs(&self, asked: Hint) -> Option<Command> {
         let m = &self.model;
+        let ranged = self.ranged().map(|t| names(t).as_deref() == Some("do"));
+        if let (Some((Action::Execute, _)), Some(done)) = (asked, ranged) {
+            return done.then_some(Command::Do);
+        }
         let answer = match (asked?, &m.again) {
             ((Action::Repeat, _), Some(a)) => {
                 let count = claims::count(m, Some(Action::Repeat));
@@ -945,6 +954,13 @@ impl Side {
         matches!(kind, Some(LineKind::Command))
     }
 
+    /// What the `:` line holds after the range of the selection, `'<,'>`,
+    /// when it has the keys and starts with it.
+    fn ranged(&self) -> Option<&str> {
+        let line = self.model.line.as_ref().filter(|_| self.on_colon());
+        line.and_then(|l| split_line(l.field.text()))
+    }
+
     /// What a dim key kept, less what the timer or the day changes. `before`
     /// is what it kept before the key, `sticky` whether a row was sticky
     /// then, and `day` whether the key was the first of a new day.
@@ -1155,6 +1171,13 @@ impl Same {
 
 /// A line a press says it wrote, with how it may differ.
 type Written = ((usize, usize), Same);
+
+/// The command the words `typed` on the `:` line name: the full name of
+/// the first, by the name of the inline command it runs (`rm` names `del`).
+pub(super) fn names(typed: &str) -> Option<String> {
+    let first = full_name(split_words(typed)?.first()?).ok()?;
+    Some(inline_command(&first).map_or(first, str::to_owned))
+}
 
 /// The files as the list read them.
 fn files_read(model: &Model) -> Files {
