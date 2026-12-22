@@ -4,6 +4,8 @@ exec lsty start id:c1 --no-config
 exec lsty do id:c1 --no-config
 exec lsty reopen id:c1 --no-config
 cmp stdout out1
+# A done task of the todo file is reopened in place.
+! exists done.txt
 cp todo.txt after1
 exec lsty reopen id:c1 --no-config
 cmp stdout out2
