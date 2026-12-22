@@ -157,6 +157,9 @@ pub(crate) struct Live {
     serial: u64,
     /// Whether the input being handled wrote the files.
     pub(crate) wrote: bool,
+    /// Whether the input being handled is a `:` line typed without the
+    /// range, which does not run over the tasks selected.
+    pub(crate) unranged: bool,
 }
 
 /// Reads both files under shared locks. A folder that is missing has
