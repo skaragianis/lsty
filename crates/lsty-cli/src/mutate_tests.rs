@@ -6,7 +6,7 @@ use lsty_core::ops::LIST_CHANGED;
 use serde_json::{Value, json};
 
 use super::{
-    matrix::MATRIX,
+    matrix::{MATRIX, Retry},
     parse::SPELLED,
     run_tests::{Fake, hide_ids, stop},
 };
@@ -335,6 +335,16 @@ fn a_write_that_fails_says_what_became_of_a_stopped_one() {
     }
 }
 
+/// The exit of a guarded done-file number run again: refused exactly when
+/// the row makes an exception of it.
+fn second_exit(retry: Retry) -> u8 {
+    if retry.unless.starts_with("by done:NR ") {
+        3
+    } else {
+        0
+    }
+}
+
 #[test]
 fn the_matrix_agrees_with_the_results() {
     // A row that writes no file, as wait's, has nothing to renumber.
@@ -362,6 +372,15 @@ fn the_matrix_agrees_with_the_results() {
         }
         assert_eq!(renumbered, row.renumbers, "{} renumbered", row.command);
         assert_eq!(changed, row.changes, "{} changed", row.command);
+        // Every list here has `Old` as done:1.
+        let by_done_nr =
+            |a: &&(Args, Reads)| a.0.iter().any(|a| a.starts_with("done:"));
+        for &(args, _) in cases.iter().filter(by_done_nr) {
+            let fake = fake(content_of(row.command));
+            let line = with_flags(&[args, &["--expect", "Old"]].concat());
+            let codes = (fake.run(&line).code, fake.run(&line).code);
+            assert_eq!(codes, (0, second_exit(row.retry)), "{args:?}");
+        }
     }
 }
 
