@@ -31,6 +31,9 @@ enum Subject {
     Task {
         /// The line the draft started from.
         raw: Vec<u8>,
+        /// The text the field opened with, when it is that line with
+        /// other gaps.
+        opened: Option<String>,
     },
     /// A new task.
     New {
@@ -41,6 +44,11 @@ enum Subject {
         /// The task at the anchor waits for the new task.
         blocks: bool,
     },
+}
+
+/// The words of `s`, without the gaps between them.
+fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split(is_sep).filter(|w| !w.is_empty())
 }
 
 /// A line being edited: a task's, or a new task's.
@@ -125,9 +133,6 @@ impl Draft {
 
     /// Whether a new task has nothing typed beyond its prefill.
     fn blank(&self) -> bool {
-        fn words(s: &str) -> impl Iterator<Item = &str> {
-            s.split(is_sep).filter(|w| !w.is_empty())
-        }
         let Subject::New { prefill, .. } = &self.subject else {
             return false;
         };
@@ -136,11 +141,15 @@ impl Draft {
     }
 
     /// Whether committing writes nothing: a new task is [`Self::blank`], or
-    /// a task's line is as it opened.
+    /// a task's field shows its line, or is as it opened with the words of
+    /// that line.
     pub(crate) fn unchanged(&self) -> bool {
-        self.blank()
-            || matches!(&self.subject, Subject::Task { raw }
-                if self.field.text() == unbroken(&errs::lossy(raw)))
+        let Subject::Task { raw, opened } = &self.subject else {
+            return self.blank();
+        };
+        let line = unbroken(&errs::lossy(raw));
+        let text = self.field.text();
+        text == line || opened.as_deref() == Some(text)
     }
 
     /// Takes the draft to a later reading. A line that is not kept is lost
@@ -213,7 +222,11 @@ impl Model {
         let at = row.place();
         let text = unbroken(&errs::lossy(&raw));
         let field = field_for(action, &text, !self.snap.twinned(task));
-        self.begin(Draft::new(field, Some(at), Subject::Task { raw }));
+        let shown = field.text();
+        let gapped = shown != text && words(shown).eq(words(&text));
+        let opened = gapped.then(|| shown.to_owned());
+        let subject = Subject::Task { raw, opened };
+        self.begin(Draft::new(field, Some(at), subject));
     }
 
     /// `insert_below` and `insert_above`: opens the field of a new task
