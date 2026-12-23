@@ -64,6 +64,15 @@ pub(super) fn done_of(files: &Files, at: Spot) -> Option<bool> {
 }
 
 impl Side {
+    /// The lines on disk of `rows`: a row of the list before the key (`was`)
+    /// is followed there ([`Side::follow`]), a row of the list now is one.
+    pub(super) fn on_disk(&self, rows: &[Spot], was: bool) -> Vec<Spot> {
+        if !was {
+            return rows.to_vec();
+        }
+        rows.iter().flat_map(|&r| self.follow(r)).collect()
+    }
+
     /// The tasks a message says deleted, each a row (the fuzz deletes no
     /// other) whose line before the key (on disk, where the list read it,
     /// followed as another writer moved it) is no line after it, or one left

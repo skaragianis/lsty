@@ -912,7 +912,8 @@ impl Side {
             let changed =
                 |&r| self.wrote_on(press, (before, after), (r, was, &c.kind));
             let moved = rows.iter().any(changed);
-            let did = press.did(body, (n, said), (&rows, moved));
+            let places = self.on_disk(&rows, was);
+            let did = press.did(body, (n, said), (&places, moved));
             assert!(
                 matches!(said, Said::Already | Said::Kept) || (!idle && did),
                 "{n} unchanged: {}",
