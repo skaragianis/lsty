@@ -10,7 +10,7 @@ use super::{
 use crate::{
     errs::{
         After, Blocker, Clause, Error, Fixed, Hint, Msg, Name, Of, Result,
-        Verb, lossy,
+        Verb,
     },
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Line, anchored},
@@ -111,7 +111,10 @@ pub(super) fn by_actor(
     snap: &Snapshot,
     human: bool,
 ) -> impl Fn(&Task) -> Name {
-    move |b| for_actor(snap, b, snap.name(b, b.nr().to_string()), human)
+    move |b| {
+        let typed = id_typed(snap, b, human);
+        snap.name(b, typed.unwrap_or_else(|| b.nr().to_string()))
+    }
 }
 
 /// `name`, of `task` in `snap`, as an agent reads it: by the `id:` that
@@ -122,10 +125,18 @@ pub(super) fn for_actor(
     name: Name,
     human: bool,
 ) -> Name {
-    match snap.found_id(task) {
-        Some(id) if !human => name.typed(format!("id:{}", lossy(id))),
-        _ => name,
+    match id_typed(snap, task, human) {
+        Some(typed) => name.typed(typed),
+        None => name,
     }
+}
+
+/// The `id:` that finds `task` in `snap`, as an agent types it: none for
+/// the `human` or when no id finds it alone. A list of blockers makes one
+/// for each, so it is made in one piece.
+fn id_typed(snap: &Snapshot, task: &Task, human: bool) -> Option<String> {
+    let id = snap.found_id(task).filter(|_| !human)?;
+    Some(["id:", str::from_utf8(id).ok()?].concat())
 }
 
 /// The blockers of `task`, each named by `name`, with its text.

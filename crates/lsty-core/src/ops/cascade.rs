@@ -180,8 +180,7 @@ impl Tx {
                 continue;
             };
             let at = self.todo.line_ref(index);
-            let name = self.name_written(&after, task);
-            self.restate(&name, &line, &stopped);
+            self.restate(at, &line, &stopped);
             let human = env.actor.is_human();
             let named =
                 |t| for_actor(&after, t, self.name_written(&after, t), human);
@@ -228,11 +227,20 @@ impl Tx {
     }
 
     /// A text edit says the line it wrote: says `now`, the line a claim
-    /// stopped or a `dep:` followed or cut leaves of `line`, for the task
-    /// `name`, in its place.
-    fn restate(&mut self, name: &Name, line: &Line, now: &Line) {
+    /// stopped or a `dep:` followed or cut leaves of `line`, for the row
+    /// `at`, in its place. The row is named only once a message says `line`:
+    /// a delete asks for each task it frees.
+    pub(super) fn restate(&mut self, at: LineRef, line: &Line, now: &Line) {
+        let says = |m: &Msg| match m.clause() {
+            Some(Clause::Of(_, Of::Line(said))) => said == line.raw(),
+            _ => false,
+        };
+        if !self.messages.iter().any(says) {
+            return;
+        }
+        let name = self.row_name(at);
         let echo = name.clone().of(Of::Line(line.raw().to_vec()));
-        let fixed = name.clone().of(Of::Line(now.raw().to_vec()));
+        let fixed = name.of(Of::Line(now.raw().to_vec()));
         for m in self.messages.iter_mut().filter(|m| **m == echo) {
             *m = fixed.clone();
         }
@@ -272,7 +280,7 @@ impl Tx {
             }
             next = cut;
         }
-        self.restate(&self.row_name(at), &line, &next);
+        self.restate(at, &line, &next);
         let row = self.file_mut(at.source).rows_mut().get_mut(at.index)?;
         row.raw = next.shared();
         row.path = row.path.max(Path::Action);
