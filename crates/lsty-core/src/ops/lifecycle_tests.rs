@@ -792,6 +792,88 @@ fn lifecycle_errors() {
     }
 }
 
+const FINISH: &str = "finish what it waits for first";
+const UNDEP: &str = "use lsty undep id:w on id:a first";
+const RENEW: &str = "use lsty id 1 --expect 'A' to give it a new id";
+const RENEW_ONE: &str = "use lsty id 1 --expect 'A' to give one a new id";
+
+/// The files, the change an agent asks of `id:w`, and how the refusal names
+/// the blocker and ends. It reads a blocker by the id that finds that very
+/// task (the todo line before its done copies) and that lsty takes, else by
+/// its line. On a cycle the hint takes a `dep:` off, by id, or first gives a
+/// task no id finds a new one.
+type Wait = (&'static [u8], &'static str, Op, &'static str, &'static str);
+
+const WAITS: [Wait; 12] = [
+    (b"A id:a\nB id:w dep:a\n", "", Op::Start, "id:a", FINISH),
+    (
+        b"A id:a\nB id:w dep:a\n",
+        "x 2026-09-28 A id:a\n",
+        Op::Start,
+        "id:a",
+        FINISH,
+    ),
+    (
+        b"A id:a\nB id:w dep:a started:2026-09-29T0800Z owner:agent1\n",
+        "",
+        Op::Do,
+        "id:a",
+        "finish what it waits for first, \
+     or use lsty do id:w --ignore-blocked",
+    ),
+    (
+        b"A id:a\nB id:w dep:a\nA id:a\n",
+        "",
+        Op::Start,
+        "1",
+        FINISH,
+    ),
+    (
+        b"A id:a\nB id:w dep:a\n",
+        "x 2026-09-28 A id:a\nx 2026-09-28 A id:a\n",
+        Op::Start,
+        "id:a",
+        FINISH,
+    ),
+    (
+        b"A id:old/key\nB id:w dep:old/key\n",
+        "",
+        Op::Start,
+        "1",
+        FINISH,
+    ),
+    (b"A id:a+b\nB id:w dep:a+b\n", "", Op::Start, "1", FINISH),
+    (
+        b"A id:a\xff\nB id:w dep:a\xff\n",
+        "",
+        Op::Start,
+        "1",
+        FINISH,
+    ),
+    (
+        b"A id:a dep:w\nB id:w dep:a\n",
+        "",
+        Op::Start,
+        "id:a",
+        UNDEP,
+    ),
+    (b"A id:a+b dep:w\nB id:w dep:a+b\n", "", Op::Do, "1", RENEW),
+    (
+        b"A id:a dep:w\nB id:w dep:a\nC id:a\n",
+        "",
+        Op::Start,
+        "1",
+        RENEW_ONE,
+    ),
+    (
+        b"A id:a+b dep:w\nB id:w dep:a+b\n",
+        "x 2026-09-28 A id:a+b\n",
+        Op::Start,
+        "1",
+        RENEW,
+    ),
+];
+
 #[test]
 fn blocked_error_names_the_blockers() {
     let dir = folder("A id:a\nB dep:a\n", None);
@@ -803,31 +885,18 @@ fn blocked_error_names_the_blockers() {
     assert_eq!(blockers[0].nr.to_string(), "1");
     assert_eq!(blockers[0].id.as_deref(), Some("a"));
     assert_eq!(blockers[0].source, Source::Todo);
-    // An agent reads each blocker by the id that finds that very task (the
-    // todo line before its done copies) and that lsty takes, else by its
-    // line.
-    let mine = "started:2026-09-29T0800Z owner:agent1";
-    let copy = "x 2026-09-28 A id:a\n";
-    let twins = copy.repeat(2);
-    let claimed = format!("A id:a\nB id:w dep:a {mine}\n");
-    let rows: [(&[u8], _, _, _); 8] = [
-        (b"A id:a\nB id:w dep:a\n", None, Op::Start, "id:a"),
-        (b"A id:a\nB id:w dep:a\n", Some(copy), Op::Start, "id:a"),
-        (claimed.as_bytes(), None, Op::Do, "id:a"),
-        (b"A id:a\nB id:w dep:a\nA id:a\n", None, Op::Start, "1"),
-        (b"A id:a\nB id:w dep:a\n", Some(&twins), Op::Start, "id:a"),
-        (b"A id:old/key\nB id:w dep:old/key\n", None, Op::Start, "1"),
-        (b"A id:a+b\nB id:w dep:a+b\n", None, Op::Start, "1"),
-        (b"A id:a\xff\nB id:w dep:a\xff\n", None, Op::Start, "1"),
-    ];
-    for (todo, done, op, name) in rows {
+    for (todo, done, op, name, hint) in WAITS {
+        let done = (!done.is_empty()).then_some(done);
         let dir = folder(todo, done);
         let mut env = dir.env();
         env.actor = Actor::named("agent1").expect("actor");
         let err = apply(&env, op, "id:w").expect_err(name);
-        let want = format!("task w is blocked by {name} (A)");
         let todo = todo.escape_ascii();
-        assert_eq!(parts(&err).1, want, "{todo}");
+        let (_, said, hinted) = parts(&err);
+        let on_cycle = !hint.starts_with(FINISH);
+        let mark = if on_cycle { " (dependency cycle)" } else { "" };
+        let want = format!("task w is blocked by {name} (A){mark}");
+        assert_eq!((said, hinted), (want.as_str(), hint), "{todo}");
         // Its reference carries that id too, and no id that misses it.
         let Some(Field::Refs(blockers)) = err.field("blockers") else {
             panic!("no blockers");

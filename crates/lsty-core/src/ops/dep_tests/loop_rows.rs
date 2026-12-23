@@ -131,4 +131,32 @@ pub(super) const ROWS: &[Case] = &[
             step(Call::Del("1", PLAIN), ok("\nB id:b\n")),
         ],
     },
+    // an agent is told no number but that of the `lsty id` that ends it
+    Case {
+        name: "del that closes a loop through an id lsty may not write",
+        todo: "A id:a\nB id:b dep:k/k\n",
+        done: Some(
+            "x 2026-09-28 A2 id:a dep:b\nx 2026-09-28 K id:k/k dep:a\n",
+        ),
+        steps: &[
+            step(
+                Call::Del("1", PLAIN),
+                cut(
+                    "done:1 → 2 → done:2 → done:1 would be a dependency cycle",
+                    &[1, 2, 2, 1],
+                    "use lsty undep 2 on done:2 first",
+                ),
+            ),
+            as_agent(
+                "agent1",
+                Call::Del("id:a", PLAIN),
+                cut(
+                    "done:1 → id:b → done:2 → done:1 would be a dependency \
+                     cycle",
+                    &[1, 2, 2, 1],
+                    "use lsty id done:2 --expect 'K' to give it a new id",
+                ),
+            ),
+        ],
+    },
 ];

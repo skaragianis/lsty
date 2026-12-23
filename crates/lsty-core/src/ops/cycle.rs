@@ -5,7 +5,7 @@ use std::{cell::LazyCell, sync::Arc};
 
 use super::{
     env::Env,
-    lifecycle::for_actor,
+    lifecycle::{for_actor, undep_step},
     run::Rules,
     staged::{LineRef, Path, Row},
     tx::Tx,
@@ -178,12 +178,9 @@ impl Tx {
         if !on.contains(&to.task_id()) {
             on.push(to.task_id());
         }
-        let name = |t: &Task| {
-            let name = self.snap.name(t, t.handle());
-            for_actor(&self.snap, t, name, human)
-        };
         let on = on.into_iter().filter_map(|t| self.snap.task(t));
-        Hint::Undep(name(from), on.map(name).collect())
+        let name = self.snap.name(from, from.handle());
+        undep_step(&self.snap, (from, name), on, human)
     }
 
     /// The task `task` of the list the write leaves as a refusal names it

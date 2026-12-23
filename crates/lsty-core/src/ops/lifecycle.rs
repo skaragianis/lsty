@@ -1,8 +1,11 @@
 //! What `start`, `stop`, `do` and `reopen` share: their flags, the blocked
 //! check and the edits of a line's claim and priority tokens.
 
+use std::iter;
+
 use super::{
     env::{Actor, Env, Toggle},
+    result::renewal,
     rules::blocked_error,
     staged::Path,
     tokens::is_claim_tag,
@@ -98,17 +101,43 @@ pub(super) fn refuse_blocked<H: Into<Msg>>(
 
 /// For the task `id`, named `task`, on a cycle, where nothing it waits
 /// for can be finished first: to take off its `dep:` on each
-/// prerequisite that leads back, named `by_actor`. `None` off a cycle.
+/// prerequisite that leads back ([`undep_step`]). `None` off a cycle.
 pub(super) fn undep_hint(
     snap: &Snapshot,
     id: TaskId,
     task: Name,
     human: bool,
 ) -> Option<Hint> {
+    let from = snap.task(id).filter(|t| t.cycle())?;
     let backs = snap.blockers_back(id).filter_map(|b| snap.task(b));
-    let backs: Vec<Name> = backs.map(by_actor(snap, human)).collect();
-    (!backs.is_empty()).then_some(Hint::Undep(task, backs))
+    Some(undep_step(snap, (from, task), backs, human))
 }
+
+/// To take the `dep:` on each of `on` off the task `from`, named `typed`.
+/// An agent names tasks by id alone: where no id finds one of them, the
+/// step is first to give that one an id that does.
+pub(super) fn undep_step<'a>(
+    snap: &'a Snapshot,
+    (from, typed): (&'a Task, Name),
+    on: impl Iterator<Item = &'a Task>,
+    human: bool,
+) -> Hint {
+    let on = on.map(|t| (t, snap.name(t, t.handle())));
+    let mut names = Vec::new();
+    for (task, name) in iter::once((from, typed)).chain(on) {
+        names.push(match name.id.clone().or_else(|| snap.found_id(task)) {
+            _ if human => name,
+            Some(id) => {
+                let typed = format!("id:{id}");
+                name.typed(typed)
+            }
+            None => return renewal(snap, task, name),
+        });
+    }
+    let from = names.remove(0);
+    Hint::Undep(from, names)
+}
+
 /// That `task`, named `name`, is blocked as `snap` has it, with each
 /// blocker named by `blocker`.
 pub(super) fn blocked_said(
