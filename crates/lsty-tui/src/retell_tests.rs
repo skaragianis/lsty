@@ -138,7 +138,7 @@ const REPLACES: Step = Keys(":replace 1 New<CR>:replace 3 New<CR>");
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is the last yank.
-const REFUSED: [Row; 19] = [
+const REFUSED: [Row; 27] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -213,6 +213,85 @@ const REFUSED: [Row; 19] = [
         "A id:a\nB id:b\nC id:c\n",
         &[REPLACES, RETOLD, Keys("uu"), Keys("p")],
         "pasted 2 tasks",
+    ),
+    // but no task the person yanked or a paste put back
+    (
+        ON_LOOP,
+        &[Keys("Gddp<C-a>:replace 1 New<CR>u"), Keys("p")],
+        "pasted 1 task",
+    ),
+    (
+        "A id:a\nB id:b\n",
+        &[
+            Keys(":replace 1 New<CR>"),
+            Outside("Now id:a\nB id:b\n"),
+            Keys("u"),
+            Keys("p"),
+            Keys(":replace 3 New<CR>"),
+            Outside("Now id:a\nA id:c\nNow id:b\n"),
+            Keys("u"),
+        ],
+        "can't undo: the list changed — look again; yanked 1 task",
+    ),
+    (
+        "A id:a\nB id:b\nC id:c\n",
+        &[
+            Keys(":replace 3 New<CR>ggVjy:replace 1 New<CR>"),
+            Outside("Now id:a\nB id:b\nNow id:c\n"),
+            Keys("uu"),
+        ],
+        "can't undo: the list changed — look again; yanked 2 tasks",
+    ),
+    // nor one another program put back
+    (
+        "A id:a\nB id:b\n",
+        &[
+            Keys(":replace 1 New<CR>"),
+            Outside("Now id:a\nB id:b\n"),
+            Keys("u"),
+            Keys(":replace 2 New<CR>"),
+            Outside("A id:a\nNow id:b\n"),
+            Keys("u"),
+        ],
+        "can't undo: the list changed — look again; yanked 1 task",
+    ),
+    // the dependents of a cut stay with its line
+    (
+        "A id:a\nE\nB id:b\nC dep:b\nD\nF dep:a\n",
+        &[
+            Keys(":replace 5 New<CR>ggVjjd"),
+            Outside("A id:a\nE\n\nC\nNow\nF now\n"),
+            Keys("uu"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; relinked 3",
+    ),
+    // a tag lsty has no meaning for is the person's text, as a `file:`
+    (
+        "Call phone:555-1234 id:a dep:b\nB id:b dep:a\nC\n",
+        &[Keys(":replace 1 Call<CR>u")],
+        "can't undo: 1 → 2 → 1 would be a dependency cycle; yanked 1 task",
+    ),
+    (
+        "Call file:a.md\n",
+        &[
+            Keys(":replace 1 Call<CR>"),
+            Outside("Call now\n"),
+            Keys("u"),
+        ],
+        "can't undo: the list changed — look again; yanked 1 task",
+    ),
+    // but the tags its keys write are not
+    (
+        "A id:a\nB id:b\n",
+        &[
+            Keys(":dep 1 on 2<CR>:undep 1 on 2<CR><C-a>gD"),
+            Keys(":tag 1 t:2026-09-01 rec:1w<CR>tttxxT"),
+            Outside("Now\nB id:b\n"),
+            Keys("uuuuuuuuuuu"),
+            Keys("p"),
+        ],
+        "nothing to paste",
     ),
     // a step refused for an id now on another line stays: nothing to yank
     (

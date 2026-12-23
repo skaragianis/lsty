@@ -1030,6 +1030,13 @@ fn a_dep_on_few_compares_links_one_by_one() {
     assert_eq!(redep_on_many(100).words, 918, "dep 1 on its hundred again");
     let more = on_many(100, |env, task, _| append(env, task, "dep:p0"));
     assert_eq!(more.words, 639, "a dep: appended to a hundred");
+    // links that an edit leaves as they were are not compared by name
+    let dir = ten("W dep:t0\n");
+    let words = counted(|| {
+        append(&dir.env(), &target("1"), "more").expect("append");
+    })
+    .words;
+    assert_eq!(words, 6, "a word appended to one that waits");
     // an added line has no dep to compare with the task it was read as
     let dir = ten("");
     let add = adding(&["N", "M"], false);

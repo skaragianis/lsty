@@ -101,6 +101,10 @@ impl Tx {
             return Vec::new();
         }
         let was = row.was().and_then(|t| self.line(t));
+        // most writes leave them as they were: nothing is collected
+        if was.is_some_and(|l| l.deps().eq(now.deps())) {
+            return Vec::new();
+        }
         let had = among(was.map_or_default(|l| l.deps().collect()));
         deps.filter(|&id| !had(id)).collect()
     }

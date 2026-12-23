@@ -21,6 +21,8 @@ use crate::{
     },
 };
 
+mod stopped_undos;
+
 /// What a list shows once its done tasks are hidden too.
 const DONE_TOO: [Hidden; 3] = [Hidden::Later, Hidden::Archive, Hidden::Done];
 
@@ -2496,7 +2498,8 @@ const STOPPED_CUTS: &[StoppedCut] = &[
 // wrote none leaves the yank before it.
 #[test]
 fn a_stopped_cut_is_the_last_yank() {
-    for (row, (list, script, want)) in STOPPED_CUTS.iter().enumerate() {
+    let cuts = STOPPED_CUTS.iter().chain(stopped_undos::ROWS);
+    for (row, (list, script, want)) in cuts.enumerate() {
         let dir = workdir(list);
         fs::write(dir.path().join("done.txt"), DONE_LIST)
             .unwrap_or_else(|e| panic!("{e}"));

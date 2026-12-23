@@ -562,12 +562,15 @@ impl Side {
     fn hold(&mut self, press: &Press<'_>, now: &Rows, files: [&Files; 2]) {
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
-        let heads = || heads(press, now);
-        self.steps.push(press, (stacks, files), heads);
         let board = (&self.board, stacks);
         let [before, wrote] = files;
+        let step = self.steps.dropped(press.way(), stacks);
+        let lost = step.map_or_else(Vec::new, |s| clip::lost(s, wrote));
+        self.clip.lose(press, (files, &self.board), &lost);
         self.clip =
             clip_held(take(&mut self.clip), press, (before, wrote), board);
+        let heads = || heads(press, now);
+        self.steps.push(press, (stacks, files), heads);
     }
 
     /// Checks what `press` said: of its files before and after it (`files`),
@@ -589,6 +592,11 @@ impl Side {
         self.steps
             .held(press, (stacks, files), || heads(press, now));
         clip::unrestored_held(&self.clip, press, files);
+        if let Some(step) = self.steps.dropped(press.way(), stacks) {
+            let lost = clip::lost(step, files[1]);
+            let board = (&self.board, files[1]);
+            clip::dropped_held(&self.clip, &lost, board, name);
+        }
         archived_as(now, press);
         let [before, wrote] = files;
         let moves = press.moves();
