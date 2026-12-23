@@ -4,10 +4,10 @@
 use std::cell::Cell;
 
 use lsty_core::{
-    errs::{Fixed, Notice, Nr},
+    errs::{Fixed, Notice, Nr, Source},
     keys::{Action, Mode},
     list::{Snapshot, TaskId},
-    ops::{Change, Landing},
+    ops::Landing,
 };
 
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
     model::{Lost, Model},
     press::Refusal,
     rows::Row,
-    track::{Moves, Place, Went, landed_at, text},
+    track::{Moves, Place, landed_at, text},
 };
 
 #[cfg(any(test, feature = "fuzzing"))]
@@ -29,207 +29,258 @@ thread_local! {
 /// not.
 type Reselect = Result<(usize, usize), Refusal>;
 
-/// The last selection, kept small whatever its size: the lines of its two
-/// ends, from the anchor to the cursor, as the readings since have found
-/// them; how many tasks it held and what they are known by, which tell
-/// when `gv` is asked whether the rows between the ends are those tasks.
+/// The last selection: its tasks, and the answer of `gv` for the rows
+/// shown, until they are built again.
 pub(crate) struct Last {
-    ends: (Place, Place),
-    len: usize,
-    held: Held,
-    /// The answer for the rows shown, until they are built again.
+    tasks: Tasks,
     seen: Cell<Option<Reselect>>,
-    /// The rows the ends were last found on, where they are looked for
-    /// first.
-    rows: Cell<(usize, usize)>,
-}
-
-/// What the tasks of the last selection are known by: the rows they stand
-/// on, until the rows are built again; from then on a digest of their
-/// text, the person's own rewrites since counted with their new text, of
-/// those that were then rows between the ends: a task rewritten while
-/// hidden or sorted outside the ends no longer counts as selected.
-#[derive(Clone, Copy)]
-enum Held {
-    Rows(usize, usize),
-    Sum(u64),
 }
 
 impl Last {
-    /// Takes the digest of the tasks while `rows`, built from `snap` (in
-    /// file order when `ordered`), are still the rows they stand on: once,
-    /// before the rows are built again. Drops the answer kept for them.
-    pub(crate) fn settle(
-        &mut self,
-        rows: &[Row],
-        snap: &Snapshot,
-        ordered: bool,
-    ) {
-        if let Held::Rows(lo, hi) = self.held {
-            let rows = rows.get(lo..=hi).unwrap_or_default();
-            self.held = Held::Sum(sum_rows(snap, rows, ordered));
+    /// Takes the lines of the tasks from `rows`, built from `snap`, before
+    /// they are built again, and forgets the answer kept for them.
+    pub(crate) fn settle(&mut self, rows: &[Row], snap: &Snapshot) {
+        if let Tasks::Shown(anchor, cursor) = self.tasks {
+            let was = shown(rows, (anchor, cursor));
+            let mut marks = Marks::none(was.ends, snap);
+            was.lines.for_each(|at| marks.mark(at));
+            let out = Vec::new();
+            self.tasks = Tasks::Held(Held { marks, out });
         }
         self.seen.set(None);
     }
+}
 
-    /// The selection after a reading `moves` made, its tasks known by
-    /// `held`; none when the task of an end is gone. An end that moved
-    /// without an id stays where the diff has its line go: the tasks
-    /// between the ends tell, when asked, whether they are still the ones
-    /// selected.
-    fn follow(self, moves: &Moves<'_>, held: Held) -> Option<Self> {
-        let end = |at| {
-            if moves.outside() && moves.went(at) == Went::Unknown {
-                moves.held(at)
-            } else {
-                moves.follow(at)
-            }
-        };
-        let (anchor, cursor) = self.ends;
-        let ends = (end(anchor)?, end(cursor)?);
-        Some(Self {
+/// What became of the tasks of the last selection.
+enum Tasks {
+    /// The rows from the anchor to the cursor, as they were built when the
+    /// selection ended.
+    Shown(usize, usize),
+    /// Known, whether they stand or a write of this session took them.
+    Held(Held),
+    /// Another program changed one of them, or left one not known to be
+    /// the same task, or changed the files while one was out; or an undo
+    /// did not give the files back as they were.
+    Changed,
+}
+
+/// The tasks of a selection that stand, on these lines of the reading
+/// shown, and those the writes of this session took, the latest last.
+struct Held {
+    marks: Marks,
+    out: Vec<Took>,
+}
+
+/// The tasks of a selection one write took out, or put in the other file:
+/// its undo, or its redo when it was an undo, gives them back.
+struct Took {
+    /// How many steps the undo stack held below that write.
+    depth: usize,
+    /// How many lines the files held before it.
+    len: usize,
+    /// Their lines before it, and those of the ends of the selection.
+    lines: Vec<Place>,
+    ends: (Place, Place),
+}
+
+/// The lines of the tasks of a selection, a mark for each line of todo.txt
+/// and then of done.txt, and the lines of its anchor and its cursor.
+struct Marks {
+    on: Vec<bool>,
+    /// How many of them are lines of todo.txt.
+    todo: usize,
+    len: usize,
+    ends: (Place, Place),
+}
+
+/// How many lines todo.txt and done.txt hold in `snap`.
+fn files(snap: &Snapshot) -> [usize; 2] {
+    [Source::Todo, Source::Done].map(|s| snap.file(s).lines.len())
+}
+
+impl Marks {
+    /// Marks none of the lines of `snap` yet.
+    fn none(ends: (Place, Place), snap: &Snapshot) -> Self {
+        let [todo, done] = files(snap);
+        Self {
+            on: vec![false; todo + done],
+            todo,
+            len: 0,
             ends,
-            held,
-            seen: Cell::default(),
-            ..self
-        })
+        }
     }
 
-    /// Whether `len` lines whose digests add up to `sum` are the tasks of
-    /// the selection as far as their bytes tell: as many, and with the
-    /// text they had or the person's own writes gave them.
-    fn holds(&self, len: usize, sum: impl FnOnce() -> u64) -> bool {
-        match self.held {
-            // The rows were not built again: they are the ones selected.
-            Held::Rows(..) => true,
-            Held::Sum(held) => len == self.len && sum() == held,
+    fn index(&self, at: Place) -> usize {
+        at.source.pick(0, self.todo) + at.nr.index()
+    }
+
+    fn mark(&mut self, at: Place) {
+        let i = self.index(at);
+        if let Some(on) = self.on.get_mut(i) {
+            *on = true;
+            self.len += 1;
+        }
+    }
+
+    fn has(&self, at: Place) -> bool {
+        self.on.get(self.index(at)) == Some(&true)
+    }
+
+    /// The marked lines of both files.
+    fn lines(&self) -> impl Iterator<Item = Place> {
+        let on = self.on.iter().enumerate().filter(|(_, on)| **on);
+        on.filter_map(|(i, _)| {
+            let (source, i) = match i.checked_sub(self.todo) {
+                Some(i) => (Source::Done, i),
+                None => (Source::Todo, i),
+            };
+            let nr = Nr::from_index(i)?;
+            Some(Place { source, nr })
+        })
+    }
+}
+
+impl Held {
+    /// The marks when every task stands; else why `gv` selects none.
+    fn standing(&self) -> Result<&Marks, Refusal> {
+        if self.marks.len == 0 {
+            Err(Refusal::Says(Notice::NoLastVisual))
+        } else if self.out.is_empty() {
+            Ok(&self.marks)
+        } else {
+            Err(Refusal::Changed)
         }
     }
 }
 
-/// The sum of the digests of the text of the lines `lines` in `snap`.
-fn sum(snap: &Snapshot, lines: impl Iterator<Item = Place>) -> u64 {
-    let digests = lines.map(|at| text(snap, at).map_or(0, digest));
-    digests.fold(0, u64::wrapping_add)
+/// The reading `new` that `moves` made of the one before: by an outside
+/// edit, or by a write of this session, told by whether it is an undo or a
+/// redo and by the steps of the undo stack.
+struct Reading<'a> {
+    moves: &'a Moves<'a>,
+    new: &'a Snapshot,
+    wrote: Option<(bool, usize)>,
 }
 
-/// The sum of the digests of the text of `rows` in `snap`. Rows in file
-/// order (`ordered`) from the first's line to the last's in one file are
-/// those lines, every one: they are read from the file in turn.
-fn sum_rows(snap: &Snapshot, rows: &[Row], ordered: bool) -> u64 {
-    let run = rows.first().zip(rows.last()).filter(|(first, last)| {
-        let span = last.nr.get().checked_sub(first.nr.get());
-        let span = span.map(|n| n as usize + 1);
-        ordered && first.source == last.source && span == Some(rows.len())
-    });
-    let lines = run.and_then(|(first, _)| {
-        let from = first.nr.index();
-        snap.file(first.source).lines.get(from..from + rows.len())
-    });
-    lines.map_or_else(
-        || sum(snap, rows.iter().map(Row::place)),
-        |lines| {
-            lines
-                .iter()
-                .map(|l| digest(l.raw()))
-                .fold(0, u64::wrapping_add)
-        },
-    )
-}
-
-/// The digests of the text of a task before and after a change that
-/// rewrote it.
-#[derive(Clone, Copy)]
-struct Rewrite {
-    was: u64,
-    now: u64,
-}
-
-impl Rewrite {
-    fn of(change: &Change) -> Option<Self> {
-        let task = |text: &[u8]| (!blank(text)).then(|| digest(text));
-        let (was, now) = task(&change.before).zip(task(&change.after))?;
-        (was != now).then_some(Self { was, now })
-    }
-
-    /// `sum` with the task counted with its new text.
-    const fn count(self, sum: u64) -> u64 {
-        sum.wrapping_sub(self.was).wrapping_add(self.now)
-    }
-}
-
-/// The lines the person's own write in `moves` rewrote, in their order,
-/// each at its place in the reading before.
-fn rewrites(moves: &Moves<'_>) -> Vec<(Place, Rewrite)> {
-    let files = moves.record.iter().flat_map(|r| &r.files);
-    let mut rewrites: Vec<_> = files
-        .flat_map(|f| f.changes.iter().map(move |c| (f.source, c)))
-        .filter_map(|(source, c)| {
-            let at = Place {
-                source,
-                nr: c.nr_before?,
-            };
-            Some((at, Rewrite::of(c)?))
-        })
-        .collect();
-    rewrites.sort_unstable_by_key(|&(at, _)| at);
-    rewrites
-}
-
-/// The digest of a line's text, which tells lines apart by their bytes:
-/// each sixteen bytes multiplied with what came before into 128 bits,
-/// whose halves are folded together.
-/// The last sixteen bytes are read over the ones before them, a line under
-/// sixteen bytes as its first eight and its last eight, under eight as
-/// its first four and its last four, under four byte by byte.
-#[inline]
-fn digest(text: &[u8]) -> u64 {
-    const K: u64 = 0x243F_6A88_85A3_08D3;
-    let len = text.len() as u64;
-    let mix = |h: u64, bytes: u128| {
-        let (lo, hi) = halves(bytes);
-        let (lo, hi) = halves(u128::from(lo ^ K) * u128::from(hi ^ h));
-        lo ^ hi
-    };
-    let block = |at: usize| {
-        let bytes = text.get(at..).and_then(<[u8]>::first_chunk);
-        bytes.map_or(0, |&bytes| u128::from_le_bytes(bytes))
-    };
-    if text.len() < 16 {
-        let (lo, hi) = match (text.first_chunk(), text.last_chunk()) {
-            (Some(&lo), Some(&hi)) => {
-                (u64::from_le_bytes(lo), u64::from_le_bytes(hi))
+impl Tasks {
+    /// The tasks after the reading `now` of the lines `rows` were built
+    /// from.
+    fn follow(self, rows: &[Row], now: &Reading<'_>) -> Self {
+        let held = match self {
+            Self::Shown(anchor, cursor) => {
+                shown(rows, (anchor, cursor)).follow(now)
             }
-            _ => match (text.first_chunk(), text.last_chunk()) {
-                (Some(&lo), Some(&hi)) => (
-                    u64::from(u32::from_le_bytes(lo)),
-                    u64::from(u32::from_le_bytes(hi)),
-                ),
-                _ => (text.iter().fold(0, |w, &b| w << 8 | u64::from(b)), 0),
-            },
+            Self::Held(Held { marks, out }) => {
+                let (ends, lines) = (marks.ends, marks.lines());
+                Was { lines, ends, out }.follow(now)
+            }
+            Self::Changed => None,
         };
-        return mix(len, u128::from(hi) << 64 | u128::from(lo));
+        held.map_or(Self::Changed, Self::Held)
     }
-    let mut h = mix(len, block(0));
-    let mut at = 16;
-    while at + 16 < text.len() {
-        h = mix(h, block(at));
-        at += 16;
-    }
-    mix(h, block(text.len() - 16))
 }
 
-/// The low and the high half of `x`.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "each half is taken on purpose"
-)]
-const fn halves(x: u128) -> (u64, u64) {
-    (x as u64, (x >> 64) as u64)
+/// The tasks of a selection in the reading before the one shown: the lines
+/// of those that stood, and of the ends, and those out.
+struct Was<I> {
+    lines: I,
+    ends: (Place, Place),
+    out: Vec<Took>,
 }
 
-fn blank(text: &[u8]) -> bool {
-    text.trim_ascii().is_empty()
+/// The tasks of a selection from the row `anchor` of `rows` to `cursor`.
+fn shown(
+    rows: &[Row],
+    (anchor, cursor): (usize, usize),
+) -> Was<impl Iterator<Item = Place>> {
+    let selected = &rows[anchor.min(cursor)..=anchor.max(cursor)];
+    Was {
+        lines: selected.iter().map(Row::place),
+        ends: (rows[anchor].place(), rows[cursor].place()),
+        out: Vec::new(),
+    }
+}
+
+impl<I: Iterator<Item = Place>> Was<I> {
+    fn follow(self, now: &Reading<'_>) -> Option<Held> {
+        match now.wrote {
+            Some(wrote) => self.wrote(now, wrote),
+            None => self.edited(now),
+        }
+    }
+
+    /// The marks in the reading `new`, each line where `to` puts its task,
+    /// the lines of those it puts nowhere, and those already out.
+    fn moved(
+        self,
+        new: &Snapshot,
+        to: impl Fn(Place) -> Option<Place>,
+    ) -> (Marks, Vec<Place>, Vec<Took>) {
+        let (anchor, cursor) = self.ends;
+        let ends = to(anchor).zip(to(cursor));
+        let mut marks = Marks::none(ends.unwrap_or(self.ends), new);
+        let mut gone = Vec::new();
+        for at in self.lines {
+            match to(at) {
+                Some(now) => marks.mark(now),
+                None => gone.push(at),
+            }
+        }
+        (marks, gone, self.out)
+    }
+
+    /// The tasks after an outside edit: none when it changed one of them,
+    /// or came while one was out.
+    fn edited(self, now: &Reading<'_>) -> Option<Held> {
+        let Reading { moves, new, .. } = *now;
+        // A line the edit kept has its text: only the rest are compared.
+        let (marks, gone, out) = self.moved(new, |at| {
+            moves.kept(at).or_else(|| {
+                let now = moves.follow(at)?;
+                (text(moves.old, at) == text(new, now)).then_some(now)
+            })
+        });
+        let all = gone.is_empty() && out.is_empty();
+        all.then_some(Held { marks, out })
+    }
+
+    /// The tasks after a write of this session: none when it is an undo
+    /// that did not give the files back as they were.
+    fn wrote(
+        self,
+        &Reading { moves, new, .. }: &Reading<'_>,
+        (undone, depth): (bool, usize),
+    ) -> Option<Held> {
+        let ends = self.ends;
+        let (mut marks, lines, mut out) =
+            self.moved(new, |at| moves.follow(at));
+        let back = if undone {
+            out.pop_if(|took| took.depth == depth)
+        } else {
+            // The redo that would give these back is gone: no step does.
+            let lost = out.iter_mut().filter(|took| took.depth >= depth);
+            lost.for_each(|took| took.depth = usize::MAX);
+            None
+        };
+        if let Some(back) = back {
+            // An undo that leaves out a line numbers the rest anew.
+            if back.len != marks.on.len() {
+                return None;
+            }
+            marks.ends = back.ends;
+            back.lines.into_iter().for_each(|at| marks.mark(at));
+        }
+        if !lines.is_empty() {
+            let len = files(moves.old).iter().sum();
+            out.push(Took {
+                depth,
+                len,
+                lines,
+                ends,
+            });
+        }
+        Some(Held { marks, out })
+    }
 }
 
 /// The lines of a selection, from the anchor to the cursor, each as the
@@ -268,17 +319,12 @@ impl Model {
     /// `exit_visual`: ends the selection, remembering it for `gv`, and
     /// what a reading took from under it; the cursor stays.
     pub(crate) fn exit_visual(&mut self) {
-        let place = |row| self.rows.get(row).map(Row::place);
         if let Some((anchor, cursor)) = self.selection_ends()
-            && let Some(ends) = place(anchor).zip(place(cursor))
+            && anchor.max(cursor) < self.rows.len()
         {
-            let (lo, hi) = (anchor.min(cursor), anchor.max(cursor));
             self.last_visual = Some(Last {
-                ends,
-                len: hi - lo + 1,
-                held: Held::Rows(lo, hi),
+                tasks: Tasks::Shown(anchor, cursor),
                 seen: Cell::default(),
-                rows: Cell::new((anchor, cursor)),
             });
             #[cfg(any(test, feature = "fuzzing"))]
             ENDED.with(|n| n.set(n.get() + 1));
@@ -320,8 +366,7 @@ impl Model {
     /// The rows of the anchor and the cursor of the last selection, which
     /// `gv` and a range over the marks take: when its tasks are all shown,
     /// as one run from end to end with nothing else between. Else why not:
-    /// none was made; one of them is not shown (an end, or a task that
-    /// still stands between the ends in the file); or the list changed.
+    /// none was made; one of them is not shown; or the list changed.
     /// Worked out once for the rows shown, for it is asked every frame
     /// while a range waits on the command line.
     pub(crate) fn last_visual_rows(&self) -> Reselect {
@@ -334,109 +379,54 @@ impl Model {
     }
 
     fn reselect(&self, last: &Last) -> Reselect {
-        let hidden = Err(Refusal::Says(Notice::VisualNotShown));
-        let (anchor, cursor) = last.ends;
-        let Some((a, c)) = self.end_rows(last) else {
-            return hidden;
+        let marks = match &last.tasks {
+            Tasks::Shown(anchor, cursor) => return Ok((*anchor, *cursor)),
+            Tasks::Held(held) => held.standing()?,
+            Tasks::Changed => return Err(Refusal::Changed),
         };
-        let rows = self.rows_between(a.min(c), a.max(c));
-        if last.holds(rows.len(), || sum_rows(&self.snap, rows, self.ordered))
-        {
-            return Ok((a, c));
+        let on = |row: &Row| marks.has(row.place());
+        let Some(lo) = self.rows.iter().position(on) else {
+            return Err(Refusal::Says(Notice::VisualNotShown));
+        };
+        let run = self.rows[lo..].iter().take_while(|r| on(r)).count();
+        let hi = lo + run - 1;
+        if run == marks.len {
+            let (anchor, cursor) = marks.ends;
+            let ends = self.row_at(anchor) <= self.row_at(cursor);
+            return Ok(if ends { (lo, hi) } else { (hi, lo) });
         }
-        let (lo, hi) = (anchor.nr.min(cursor.nr), anchor.nr.max(cursor.nr));
-        let lines = (lo.index()..=hi.index())
-            .filter_map(Nr::from_index)
-            .map(|nr| Place { nr, ..anchor })
-            .filter(|&at| !text(&self.snap, at).is_none_or(blank));
-        let short = rows.len() < last.len && anchor.source == cursor.source;
-        if short
-            && last.holds(lines.clone().count(), || sum(&self.snap, lines))
-        {
-            hidden
+        let rest = self.rows[hi + 1..].iter().filter(|r| on(r)).count();
+        Err(if run + rest == marks.len {
+            Refusal::Changed
         } else {
-            Err(Refusal::Changed)
-        }
+            Refusal::Says(Notice::VisualNotShown)
+        })
     }
 
     /// Follows the places remembered across a reading `moves` made: the
     /// history, the clipboard, the sticky lines, the peek, the pointer, the
-    /// last selection (dropped when the task of an end is gone, not merely
-    /// unshown) and the jump list (`jumps.rs`).
-    pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
+    /// last selection and the jump list (`jumps.rs`). `undone` tells of a
+    /// write of this session whether it is an undo or a redo.
+    pub(crate) fn remap_places(
+        &mut self,
+        moves: &Moves<'_>,
+        undone: Option<bool>,
+    ) {
         self.hist.follow(&moves.remap);
         self.remap_clip(moves);
         self.sticky.remap(moves);
         self.remap_peek(moves);
         self.remap_pointer(moves);
-        if let Some(last) = &mut self.last_visual {
-            last.settle(&self.rows, moves.old, self.ordered);
-        }
-        self.last_visual = self.last_visual.take().and_then(|last| {
-            let held = self.own_rewrites(&last, moves);
-            last.follow(moves, held)
+        let now = Reading {
+            moves,
+            new: &self.snap,
+            wrote: undone.map(|undone| (undone, self.hist.undo.len())),
+        };
+        self.last_visual = self.last_visual.take().map(|last| Last {
+            tasks: last.tasks.follow(&self.rows, &now),
+            seen: Cell::default(),
         });
         self.remap_jumps(moves);
-    }
-
-    /// The rows of the ends of `last`, looked for from the rows they were
-    /// last found on: as quick as they are near.
-    fn end_rows(&self, last: &Last) -> Option<(usize, usize)> {
-        let (anchor, cursor) = last.ends;
-        let (a, c) = last.rows.get();
-        let rows = self.row_near(anchor, a).zip(self.row_near(cursor, c))?;
-        last.rows.set(rows);
-        Some(rows)
-    }
-
-    /// The rows from end to end of the last selection, when both are shown:
-    /// those whose own rewrites [`Model::own_rewrites`] counts. Found as
-    /// [`Model::end_rows`] finds them, leaving where it looks first as it was.
-    #[cfg(any(test, feature = "fuzzing"))]
-    pub(crate) fn last_visual_between(&self) -> &[Row] {
-        let Some(last) = &self.last_visual else {
-            return &[];
-        };
-        let ((anchor, cursor), (a, c)) = (last.ends, last.rows.get());
-        let ends = self.row_near(anchor, a).zip(self.row_near(cursor, c));
-        ends.map_or_default(|(a, c)| self.rows_between(a.min(c), a.max(c)))
-    }
-
-    /// The digest of the last selection after the person's own write in
-    /// `moves`: each line it rewrote that was a row between the ends, the
-    /// rows still those of the reading before, counts with its new text.
-    /// Rows in file order are searched for each line written; one line
-    /// written on the cursor's row is counted there; else the rows are
-    /// walked from end to end.
-    fn own_rewrites(&self, last: &Last, moves: &Moves<'_>) -> Held {
-        let Held::Sum(sum) = last.held else {
-            return last.held;
-        };
-        let rewrites = rewrites(moves);
-        let ends = (!rewrites.is_empty()).then(|| self.end_rows(last));
-        let Some((a, c)) = ends.flatten() else {
-            return last.held;
-        };
-        let rows = self.rows_between(a.min(c), a.max(c));
-        let count = |sum, (_, r): &(Place, Rewrite)| r.count(sum);
-        let sum = if self.ordered {
-            let shown = |(at, _): &&_| {
-                rows.binary_search_by_key(at, Row::place).is_ok()
-            };
-            rewrites.iter().filter(shown).fold(sum, count)
-        } else if let [(at, r)] = &rewrites[..]
-            && self.rows.get(self.cursor).map(Row::place) == Some(*at)
-        {
-            let between = (a.min(c)..=a.max(c)).contains(&self.cursor);
-            if between { r.count(sum) } else { sum }
-        } else {
-            let found = rows.iter().filter_map(|row| {
-                let i = rewrites.binary_search_by_key(&row.place(), |r| r.0);
-                rewrites.get(i.ok()?)
-            });
-            found.fold(sum, count)
-        };
-        Held::Sum(sum)
     }
 
     /// Says that the list changed under what was under way, which ends a
@@ -626,6 +616,3 @@ fn run_ends(shown: &[usize]) -> Option<(usize, usize)> {
         }
     })
 }
-
-#[cfg(test)]
-mod digest_tests;

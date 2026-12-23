@@ -43,8 +43,6 @@ pub(crate) struct Moves<'a> {
     /// same task, file by file.
     paired: Option<[Vec<Went>; 2]>,
     pub(crate) old: &'a Snapshot,
-    /// What the write of this session that made the new reading did.
-    pub(crate) record: Option<&'a UndoRecord>,
 }
 
 impl<'a> Moves<'a> {
@@ -54,7 +52,7 @@ impl<'a> Moves<'a> {
     pub(crate) fn new(
         old: &'a Snapshot,
         new: &Snapshot,
-        record: Option<&'a UndoRecord>,
+        record: Option<&UndoRecord>,
         follow: &[Place],
     ) -> Self {
         let landing = record.is_none().then(|| Landing::of(old, new));
@@ -67,7 +65,6 @@ impl<'a> Moves<'a> {
             landing,
             paired,
             old,
-            record,
         }
     }
 

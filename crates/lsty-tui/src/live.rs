@@ -363,7 +363,7 @@ impl Model {
             place.as_slice(),
         );
         self.note_reading(&old, clock, wrote.is_some());
-        self.remap_places(&moves);
+        self.remap_places(&moves, wrote.map(|w| w.undone));
         self.land_prompt(&moves);
         self.remap_drafts(&moves);
         if let Some(w) = wrote {
