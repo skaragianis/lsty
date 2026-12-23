@@ -58,7 +58,8 @@ impl Snapshot {
     }
 
     /// Where `task`, which comes from this snapshot, stands in the sort by
-    /// `field`.
+    /// `field`. Inlined, as a sort asks it of every task.
+    #[inline]
     pub(crate) fn order<'a>(
         &'a self,
         task: &'a Task,
