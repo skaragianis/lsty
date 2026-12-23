@@ -100,6 +100,16 @@ const KEPT: &[Kept] = &[
         "IZ<CR>",
         b"ZCall +caf\xe9 dep:a\xffb id:a\xffb\r x\n",
     ),
+    // a backspace takes one whole character of the file, also one the field
+    // would read as a byte, or as its own mark
+    (b"Call \xf4\x8f\xbe\xa9\n", "A<BS>z<CR>", b"Call z\n"),
+    (
+        b"Call \xa9\xf4\x8f\xbe\xa9\n",
+        "A<BS>z<CR>",
+        b"Call \xa9z\n",
+    ),
+    (b"Call ab\xf3\xa0\x87\xaf\n", "A<BS>z<CR>", b"Call az\n"),
+    (b"Call a\xa9\xf3\xa0\x87\xaf\n", "A<BS>z<CR>", b"Call az\n"),
     // taken back, or given up: nothing is written
     (
         b"Call me\xe2\x80\xa8id:abcd\n",
@@ -234,6 +244,35 @@ const KEPT: &[Kept] = &[
         b"C\nA +a\xf4\x8f\xbf\xa9\n",
         "oB +a<Tab><CR>",
         b"C\n2026-09-29 B +a\xf4\x8f\xbf\xa9 id:t001\nA +a\xf4\x8f\xbf\xa9\n",
+    ),
+    // the word of a task's field is the file's text when it asks for names
+    (
+        b"A +a\xf3\xa0\x87\xafy\nB +a\xf3\xa0\x87\xafx\n",
+        "A<BS><Tab><CR>",
+        b"A +a\xf3\xa0\x87\xafx\nB +a\xf3\xa0\x87\xafx\n",
+    ),
+    (
+        b"caf\xe9 +\xf4\x8f\xbe\xa9y\nB +\xf4\x8f\xbe\xa9x\n",
+        "A<BS><Tab><CR>",
+        b"caf\xe9 +\xf4\x8f\xbe\xa9x\nB +\xf4\x8f\xbe\xa9x\n",
+    ),
+    // a bad byte is no part of a real character
+    (
+        b"A +\xa9y\nB +\xf4\x8f\xbe\xa9x\n",
+        "A<BS><Tab><CR>",
+        b"A +\xa9\nB +\xf4\x8f\xbe\xa9x\n",
+    ),
+    // the word typed is the candidate: <CR> saves at once
+    (
+        b"A +\xf4\x8f\xbe\xa9y\nB +\xf4\x8f\xbe\xa9x\n",
+        "A<BS>x<CR>",
+        b"A +\xf4\x8f\xbe\xa9x\nB +\xf4\x8f\xbe\xa9x\n",
+    ),
+    // a new task's field already holds the file's text
+    (
+        b"C\nA +a\xf4\x8f\xbf\xa9x\n",
+        "oB +a<Tab><BS><Tab><CR>",
+        b"C\n2026-09-29 B +a\xf4\x8f\xbf\xa9x id:t001\nA +a\xf4\x8f\xbf\xa9x\n",
     ),
 ];
 

@@ -569,6 +569,16 @@ fn a_file_is_inserted_encoded_and_a_folder_opens_again() {
     assert_eq!(labels(&model), ["b c.pdf"]);
     keys(&mut model, "<Tab>");
     assert_eq!(text_of(&model), "Call client file:docs/b%20c.pdf");
+    // A folder whose name the field holds in other characters opens too.
+    for (typed, folder) in
+        [(" file:e", "e\u{e01ef}"), (" file:f", "f\u{10ffa9}")]
+    {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("in.md"), "").unwrap();
+        let mut model = typing(root, typed);
+        keys(&mut model, "<Tab>");
+        assert_eq!(labels(&model), ["in.md"], "{folder:?}");
+    }
 }
 
 // Open tasks by text, smartcase, in file order.

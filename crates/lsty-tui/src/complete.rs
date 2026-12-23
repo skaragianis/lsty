@@ -246,6 +246,7 @@ impl Model {
             return;
         }
         draft.comp.shut.clear();
+        let asked = draft.as_file(word);
         // The word counts as the popup's from here on, so what the
         // candidates look at leaves it out.
         draft.comp.popup = Some(Popup {
@@ -253,7 +254,7 @@ impl Model {
             at: 0,
             top: 0,
         });
-        let cands = self.candidates_for(&word);
+        let cands = asked.map_or_default(|word| self.candidates_for(&word));
         let Some(draft) = &mut self.edit else {
             return;
         };
@@ -319,12 +320,13 @@ impl Model {
     pub(crate) fn accepts_nothing(&self) -> bool {
         let open = self.edit.as_ref().zip(self.popup());
         open.is_some_and(|(draft, popup)| {
-            let word = draft.field.slice(draft.field.word_before());
             let chosen = popup.cands.get(popup.at);
+            let word =
+                || draft.as_file(draft.field.slice(draft.field.word_before()));
             !draft.field.word_after(draft.field.cursor())
                 && chosen.is_some_and(|c| match &c.put {
-                    Put::Text(text) => *text == word,
-                    Put::Dep(id) => id.dep_word() == word,
+                    Put::Text(text) => word().as_ref() == Some(text),
+                    Put::Dep(id) => word() == Some(id.dep_word()),
                     Put::NeedsId(_) => false,
                 })
         })
