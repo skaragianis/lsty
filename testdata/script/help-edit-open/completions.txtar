@@ -27,21 +27,50 @@ stdout '"code":"usage"'
 
 -- bash --
 _lsty() {
-    local line=${COMP_LINE:0:COMP_POINT} cur=$2 als= w x q pre y
+    local line=${COMP_LINE:0:COMP_POINT} cur=$2 als= w x o= r v b pre y files=
     pre=${line%"$cur"} pre=${pre##*[[:space:]]}
     [[ $pre == *\\\$[\"\']* ]] || pre=${pre//\$[\"\']}
     pre=${pre//[\\\"\']}
+    # the quote the word under the cursor is in, `$` for `$'`
+    y=${line%"$cur"}
+    [[ $y != *\$\' ]] || o=\$
+    [[ -n $o || $y != *[\"\'] ]] || o=${y: -1}
     ((BASH_VERSINFO[0] > 3)) && als=${BASH_ALIASES[$1]}
     while IFS=$'\t' read -r w x; do
         if [[ $w == :files ]]; then
+            files=1
             compopt -o filenames 2>/dev/null
             y=${pre#"$x"} x=${x:${#pre}}
             while IFS= read -r w; do [[ -n $x && -d $w ]] && { w+=/; compopt -o nospace 2>/dev/null; }; COMPREPLY+=("$x${w#"$y"}"); done < <(compgen -f -- "$y${cur#"$x"}")
         else
-            printf -v q %q "${w#"$pre"}"
-            COMPREPLY+=("$q")
+            # readline replaces the word from where it starts, no sooner
+            [[ $w == "$pre"* ]] || continue
+            w=${w#"$pre"}
+            # backslashes are doubled by cutting at each one: a replacement
+            # that holds two is not read alike by every bash
+            if [[ $o == [\"\$] ]]; then
+                v= b='\'
+                while [[ $w == *"$b"* ]]; do v+=${w%%"$b"*}$b$b w=${w#*"$b"}; done
+                w=$v$w
+            fi
+            case $o in
+                '"') w=${w//\"/\\\"} w=${w//\$/\\\$} w=${w//\`/\\\`} w=${w//\!/\"\\!\"} ;;
+                \') w=${w//\'/\'\\\'\'} ;;
+                \$) w=${w//\'/\\\'} ;;
+                *) printf -v w %q "$w" ;;
+            esac
+            # readline leaves a quote open after a word that ends with one
+            r=${o/\$/\'}
+            [[ -z $o || $w != *"$r" ]] || w+=$r
+            COMPREPLY+=("$w")
         fi
     done < <(lsty completions complete-line -- "$als" "$line" 2>/dev/null)
+    # rows that agree on less than the word would cut it short: an empty one
+    # makes readline leave it
+    [[ -n $files ]] || ((${#COMPREPLY[@]} < 2)) && return
+    for w in "${COMPREPLY[@]}"; do
+        [[ $w == "$cur"* ]] || { COMPREPLY+=(""); return; }
+    done
 }
 complete -F _lsty lsty
 -- zsh --
@@ -61,9 +90,26 @@ _lsty() {
         return
     fi
     compset -P '--[^=]#='
-    offers=("${(@)${(@)${(@)offers#$IPREFIX}//\\/\\\\}//:/\\:}")
+    offers=("${(@)offers#$IPREFIX}")
+    local -a quoted
+    # a name in the filter's quotes is matched by what is inside them
+    quoted=("${(@M)offers:#[+@]\"*\"}")
+    offers=("${(@)offers:#[+@]\"*\"}")
+    offers=("${(@)${(@)offers//\\/\\\\}//:/\\:}")
     offers=("${(@)offers/$'\t'/:}")
     _describe -t offers lsty offers
+    # -P goes on the line as it stands, -s is quoted for where the cursor is
+    if [[ -n $quoted ]] && compset -P '[+@]'; then
+        local q='"'
+        local -a expl
+        [[ $compstate[quote] == \' ]] || q='\"'
+        _description offers expl lsty
+        # what several names start with leaves out the quote: the word stays as
+        # it is, and the names are listed
+        compadd "$expl[@]" -d quoted -P $q -s '"' -- "${(@)${(@)quoted#?\"}%\"}" &&
+            ((compstate[nmatches] > 1)) &&
+            [[ $compstate[insert] == *unambiguous ]] && compstate[insert]=
+    fi
 }
 
 if [[ $funcstack[1] == _lsty ]]; then
