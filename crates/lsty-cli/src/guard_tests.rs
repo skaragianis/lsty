@@ -87,6 +87,27 @@ const REFUSED: &[Refused] = &[
         "lsty: k3f9: a text edit can't change a claim\n\
          hint: use lsty start id:k3f9\n",
     ),
+    // nor a delete of the task another holds, when its last word goes
+    (
+        &["del", "id:h", "Held"],
+        3,
+        "lsty: h would be empty\n\
+         hint: pick another task with lsty next; pass --takeover only when \
+         told to\n",
+    ),
+    // another owner of its own claim asks for nothing
+    (
+        &["append", "id:d", "owner:bob"],
+        3,
+        "lsty: d: a text edit can't change a claim\n",
+    ),
+    (
+        &["append", "id:h", "owner:bob"],
+        3,
+        "lsty: h: a text edit can't change a claim\n\
+         hint: pick another task with lsty next; pass --takeover only when \
+         told to\n",
+    ),
     // nor a priority of a task on a loop
     (
         &["tag", "id:c", "pri:A"],

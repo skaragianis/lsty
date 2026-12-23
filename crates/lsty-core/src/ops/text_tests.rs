@@ -111,6 +111,12 @@ const fn claim_kept(hint: &'static str) -> Want {
 }
 const STOP_1: Want = claim_kept("use lsty stop 1 --expect 'Call'");
 
+const DONE_2: Want = Want::Refused(
+    WS,
+    "2: a text edit can't change a claim",
+    "use lsty reopen 2 --expect 'Done'",
+);
+
 const APPEND: &[Case] = &[
     (
         "append a word",
@@ -1075,13 +1081,16 @@ const START: &str = "started:2026-09-29T0900Z";
 const CLAIMS: &[Case] = &[
     (
         "add started by tag refused",
-        "Call\n",
+        "Call\nx Done started:2026-09-29T0800Z owner:agent1\n",
         "agent1",
-        &[(
-            "1",
-            Op::Tag(&[START]),
-            claim_kept("use lsty start 1 --expect 'Call'"),
-        )],
+        &[
+            (
+                "1",
+                Op::Tag(&[START]),
+                claim_kept("use lsty start 1 --expect 'Call'"),
+            ),
+            ("2", Op::Append("owner:bob"), DONE_2),
+        ],
     ),
     (
         "remove owner by tag refused: the claim is another agent's",

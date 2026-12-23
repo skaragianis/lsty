@@ -6,7 +6,7 @@ use lsty_core::{
         After, At, Code, Error, Given, Msg, Result, Source, Usage, Verb, Words,
     },
     list::{Snapshot, Task},
-    ops::{DoOpts, Target, id_hint, name_by_id, parse_some, passing},
+    ops::{Target, id_hint, name_by_id, parse_some, passing},
 };
 
 use crate::{
@@ -162,11 +162,8 @@ impl Call<'_> {
     fn by_id_hint(&self, snap: &Snapshot, nrs: &[&mut Target]) -> Result<Msg> {
         let name = self.command.name;
         let targets: Vec<&Target> = nrs.iter().map(|t| &**t).collect();
-        let given = Given::from(DoOpts {
-            claim: claim(self),
-            archive: self.toggle(Opt::Archive, Opt::NoArchive),
-            ..DoOpts::default()
-        });
+        // a call with an option of its own is not given again
+        let given = Given::from(claim(self));
         // A line of the todo file takes an id; one of the done file the
         // call that passes for the command, which is the reopening's but
         // for a restore and an id.
