@@ -36,12 +36,6 @@ impl Sticky {
         self.held.is_empty()
     }
 
-    /// Whether the tasks stay in file order: no archived task is put
-    /// back among the todo tasks ([`Sticky::placed`]).
-    pub(crate) fn keeps_order(&self) -> bool {
-        self.origin.is_empty()
-    }
-
     pub(crate) fn has(&self, at: Place) -> bool {
         self.held.contains_key(&at)
     }
@@ -98,7 +92,7 @@ impl Sticky {
     /// `tasks` with the archived tasks that are sticky put back among
     /// the todo tasks, where they came from.
     pub(crate) fn placed<'a>(&self, tasks: Vec<&'a Task>) -> Vec<&'a Task> {
-        if self.keeps_order() {
+        if self.origin.is_empty() {
             return tasks;
         }
         let (mut back, rest): (Vec<_>, Vec<_>) = tasks
@@ -204,28 +198,6 @@ impl Model {
     /// The row that shows the line at `at`.
     pub(crate) fn row_at(&self, at: Place) -> Option<usize> {
         self.rows.iter().position(|r| r.place() == at)
-    }
-
-    /// The row that shows the line at `at`: searched for when the rows
-    /// are in file order, else looked for from row `from` outwards, as
-    /// quick as the row is near.
-    pub(crate) fn row_near(&self, at: Place, from: usize) -> Option<usize> {
-        if self.ordered {
-            return self.rows.binary_search_by_key(&at, Row::place).ok();
-        }
-        let from = from.min(self.rows.len());
-        let (up, down) = self.rows.split_at(from);
-        let shows = |r: Option<&Row>| r.is_some_and(|r| r.place() == at);
-        let (mut up, mut down) = (up.iter().rev(), down.iter());
-        for d in 0..=self.rows.len() {
-            if shows(down.next()) {
-                return Some(from + d);
-            }
-            if shows(up.next()) {
-                return from.checked_sub(d + 1);
-            }
-        }
-        None
     }
 
     /// The row that shows each line, found once for many lookups.

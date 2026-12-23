@@ -1138,6 +1138,25 @@ fn a_key_on_a_new_day_acts_on_the_rows_as_drawn() {
     }
 }
 
+// A day that takes a selected task out of the view hides it: not one byte of
+// the list changed.
+#[test]
+fn a_new_day_that_hides_a_selected_task_says_so_on_gv() {
+    let (dir, mut model, now) = on_the_eve();
+    keys(&mut model, "/<C-u>due:today|due:tomorrow|\"Pay due\"<CR>");
+    assert_eq!(nrs(&model), [1, 2, 3]);
+    keys(&mut model, "ggvjj<Esc>");
+    now.set(instant(NEXT_DAY));
+    let msg = load_of(model.update(Msg::Minute)).read();
+    model.update(msg);
+    assert_eq!(nrs(&model), [1, 3]);
+    keys(&mut model, "gv");
+    let hidden = Some(Notice::VisualNotShown.words());
+    assert_eq!(model.message.text(), hidden);
+    keys(&mut model, "d");
+    assert_eq!(todo_of(dir.path()), EVE);
+}
+
 // A day that shows a task between those of an open prompt refuses its `<CR>`
 // once, as an outside insert does.
 #[test]

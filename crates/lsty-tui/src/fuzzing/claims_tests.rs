@@ -425,6 +425,27 @@ fn a_press_says_only_what_it_did() {
     a_prompt_a_move_and_a_yank_count_what_they_did();
 }
 
+/// Another program rewrites a selected task and puts it back, with a line
+/// above it, before the list reads either: the list saw no task change, so
+/// the lit `gv` that selects them is true.
+#[test]
+fn a_task_put_back_before_the_list_reads_is_still_selected() {
+    let mut side = Side::new(b"A\nB\nC", 0);
+    let write = |side: &Side, todo: &str| {
+        std::fs::write(side.dir.path().join("todo.txt"), todo).unwrap();
+    };
+    for key in ["v", "j", "<Esc>"] {
+        side.checked(key, &[]);
+    }
+    write(&side, "A\nB r\nC\n");
+    side.checked("j", &[]);
+    assert!(!side.read());
+    write(&side, "Z\nA\nB\nC\n");
+    drop(crate::test_util::reload(&mut side.model));
+    side.checked("gv", &[]);
+    assert_eq!(side.model.selected_rows(), Some((1, 2)));
+}
+
 /// An undo (`Way::Undo`) or a redo saying `clauses`.
 fn again(way: Way, clauses: impl IntoIterator<Item = C>) -> Vec<C> {
     [C::Way(way, true)].into_iter().chain(clauses).collect()

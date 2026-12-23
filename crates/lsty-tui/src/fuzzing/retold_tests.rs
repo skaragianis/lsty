@@ -336,3 +336,21 @@ pub(super) fn undos_count_what_their_key_did() {
         assert_eq!(held, holds, "{key:?} {said:?} {stacks:?}");
     }
 }
+
+/// The undos and redos of a paste into a selection the filter hides, each
+/// of which takes the pasted task out or gives it back, save it once.
+#[test]
+fn a_write_undone_and_redone_is_remembered_once() {
+    let mut side = Side::new(b"A\nB\nC", 0);
+    for key in ["yy", "p", "v", "k", "<Esc>"] {
+        side.checked(key, &[]);
+    }
+    keys(&mut side.model, "/C<CR>");
+    for round in 0..3 {
+        side.checked("u", &[]);
+        side.checked("<C-r>", &[]);
+        let last = side.last.as_ref().unwrap();
+        let lines = last.tasks.iter().flatten().count();
+        assert_eq!((lines, last.out.len()), (2, 1), "round {round}");
+    }
+}
