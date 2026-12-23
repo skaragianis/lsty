@@ -172,9 +172,11 @@ impl History {
     }
 
     /// Keeps the step a new write made, if it has one to undo. Any write
-    /// empties redo, one with nothing to undo too.
+    /// empties redo, one with nothing to undo too; an undo that stopped and
+    /// was not finished has lines in no file.
     pub(crate) fn record(&mut self, step: Option<Step>) {
-        self.redo.clear();
+        self.dropped
+            .extend(self.redo.drain(..).filter(|s| s.rec.stopped));
         self.undo.extend(step);
     }
 

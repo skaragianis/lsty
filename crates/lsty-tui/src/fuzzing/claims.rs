@@ -667,9 +667,9 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
 #[derive(Default)]
 pub(super) struct Steps([Vec<Step>; 2], Option<Files>);
 
-/// What a step counted, the files it gives back, and whether no other
-/// writer changed them since.
-type Step = (Counted, Files, bool);
+/// What a step counted, the files it gives back and those it left, and
+/// whether no other writer changed them since.
+type Step = (Counted, [Files; 2], bool);
 
 /// A clause as an undo or a redo says it again: what it says past the
 /// tasks it names ([`Kind::key`]), the words of the task it names, if it
@@ -996,7 +996,8 @@ impl Steps {
         let from = usize::from(press.aim == Some(Action::Redo));
         let stale = self.1.as_ref().is_some_and(|last| last != before);
         let top = self.0[from].last().filter(|_| press.history());
-        let top = top.map(|(step, back, kept)| (step, back, *kept && !stale));
+        let top =
+            top.map(|(step, [back, _], kept)| (step, back, *kept && !stale));
         assert!(
             top.is_none_or(|(_, back, kept)| !kept || back == wrote),
             "not given back: {}",
@@ -1058,17 +1059,36 @@ impl Steps {
                     files,
                     ..said.kept()
                 };
-                self.0[0].push((said, before.clone(), true));
+                let sides = [before, wrote].map(Files::clone);
+                self.0[0].push((said, sides, true));
                 self.0[1].clear();
             }
             Went::Took { from, dropped } => {
                 let (step, ..) = self.0[from].pop().unwrap_or_default();
                 if !dropped {
-                    self.0[1 - from].push((step, before.clone(), true));
+                    let sides = [before, wrote].map(Files::clone);
+                    self.0[1 - from].push((step, sides, true));
                 }
             }
             Went::Left => {}
         }
+    }
+
+    /// The files the step that the press of `way` was refused for and
+    /// dropped would have given back, and those it left, if it did.
+    pub(super) fn dropped(
+        &self,
+        way: Option<Way>,
+        stacks: [usize; 2],
+    ) -> Option<&[Files; 2]> {
+        let Went::Took {
+            from,
+            dropped: true,
+        } = self.went(way, stacks)
+        else {
+            return None;
+        };
+        self.0[from].last().map(|(_, sides, _)| sides)
     }
 
     /// What a press of `way` (none for a key that is no undo or redo) did
