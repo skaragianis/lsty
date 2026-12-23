@@ -263,10 +263,11 @@ impl Target {
 
     /// `name` as this reference calls it.
     pub(super) fn naming(&self, name: Name) -> Name {
-        let by_id = self.id().is_some();
+        let typed = self.reference();
         Name {
-            by_id,
-            ..name.typed(self.reference())
+            // also a line found again for a task that was named by its id
+            by_id: typed.starts_with("id:"),
+            ..name.typed(typed)
         }
     }
 

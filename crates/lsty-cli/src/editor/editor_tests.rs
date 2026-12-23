@@ -563,17 +563,24 @@ fn a_held_claim_stops_an_agent_before_the_editor_starts() {
 
 #[test]
 fn takeover_lets_the_agent_edit_a_held_task() {
-    let fake = typing(fake(HELD), HELD_TYPED);
-    let ran = edit(&fake, &["id:k3f9", "--owner", "agent1", "--takeover"]);
+    let taken = typing(fake(HELD), HELD_TYPED);
+    let ran = edit(&taken, &["id:k3f9", "--owner", "agent1", "--takeover"]);
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(fake.todo(), HELD_TYPED);
+    assert_eq!(taken.todo(), HELD_TYPED);
     assert!(ran.out.starts_with("k3f9 Ring client"), "{}", ran.out);
+    // and the call that a refused edit of the claim hints keeps the flag
+    let fake = typing(fake(HELD), "Ring client id:k3f9\n");
+    let ran = edit(&fake, &["id:k3f9", "--owner", "agent1", "--takeover"]);
+    let hint = "stop id:k3f9 --takeover;";
+    assert!(ran.err.contains(hint), "{}", ran.err);
 }
 
 /// Arguments, the exit code and a part of the output.
 type Usage = (&'static [&'static str], u8, &'static str);
 
-const USAGE: [Usage; 5] = [
+const USAGE: [Usage; 6] = [
+    // the call a hint gives repeats --takeover
+    (&["id:o", "--takeover"], 3, "reopen id:o --takeover first"),
     (&["1,2"], 2, "edit takes one"),
     (&["1", "--json"], 2, "edit does not take --json"),
     (&[], 2, "missing argument"),
@@ -584,7 +591,7 @@ const USAGE: [Usage; 5] = [
 #[test]
 fn bad_calls_never_start_the_editor() {
     for (args, exit, want) in USAGE {
-        let fake = fake(FIXTURE);
+        let fake = fake(FIXTURE).file("done.txt", "x 2026-09-01 Old id:o\n");
         let ran = edit(&fake, args);
         assert_eq!(ran.code, exit, "{args:?}: {}", ran.err);
         let text = format!("{}{}", ran.err, ran.out);
