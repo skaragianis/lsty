@@ -226,8 +226,10 @@ impl Sealed {
         for warning in said {
             tx.note(warning);
         }
-        let (mut messages, mut notes) =
-            (tx.messages.clone(), tx.notes.clone());
+        let mut messages = std::mem::take(&mut tx.messages);
+        let mut notes = std::mem::take(&mut tx.notes);
+        // the result outlives the write: no spare room goes with it
+        messages.shrink_to_fit();
         if no_op && silent {
             messages.push(Fixed::NothingChanged.into());
         }
