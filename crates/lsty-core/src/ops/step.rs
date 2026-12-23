@@ -1,6 +1,8 @@
 //! The call a hint gives: chosen by the checks that call will meet, asked
 //! of the task it names, never copied from the call that was refused.
 
+use std::collections::HashSet;
+
 use super::{
     Actor, claim::held_by_other, lifecycle::undep_hint, moves::has_half,
     reopen::reopens_empty, tx::hinted,
@@ -24,8 +26,8 @@ pub enum Stop {
 /// them by `actor` with the options `given`: a line of the done file is
 /// reopened first, or deleted where reopening would empty it, but by `id` when
 /// it has an id, which `id` checks in place. A line of the done file whose id
-/// is on another there is given a new one by `id` before it can move back,
-/// but for the half a stopped move left, which moves as it is.
+/// is on another staying there is given a new one by `id` before it can
+/// move back, but for the half a stopped move left, which moves as it is.
 /// `--ignore-blocked` meets no blocked check.
 ///
 /// # Errors
@@ -33,6 +35,38 @@ pub enum Stop {
 /// Why no call passes: a task to start or finish is blocked, or another
 /// holds it.
 pub fn passing(
+    snap: &Snapshot,
+    task: &Task,
+    (want, after): (Verb, After),
+    by: (&Actor, Given),
+) -> Result<Verb, Stop> {
+    let verb = own_step(snap, task, (want, after), by)?;
+    // a line with an id is never emptied, so no `del` is meant instead
+    let held = done_id(snap, task)
+        .is_some_and(|id| stays(snap, task, id, |t| t == task))
+        && !has_half(snap, task);
+    Ok(if held { Verb::Id } else { verb })
+}
+
+/// The id of a line of the done file, which another there may keep it in.
+fn done_id<'a>(snap: &'a Snapshot, task: &Task) -> Option<&'a [u8]> {
+    let asked = task.source() == Source::Done && task.shares_id();
+    snap.id_text(task).filter(|_| asked)
+}
+
+/// Whether a line with `id` stays in the file of `task` when those `leaves`
+/// takes, `task` one of them, move out of it.
+fn stays(
+    snap: &Snapshot,
+    task: &Task,
+    id: &[u8],
+    leaves: impl Fn(&Task) -> bool,
+) -> bool {
+    snap.staying(task, id, leaves).next().is_some()
+}
+
+/// [`passing`] but for the other lines with the id of `task`.
+fn own_step(
     snap: &Snapshot,
     task: &Task,
     (want, after): (Verb, After),
@@ -51,15 +85,11 @@ pub fn passing(
         // A claim of a done line is changed only once it is open.
         Verb::Start | Verb::Stop => archived || task.state() == State::Done,
     };
-    let verb = match (closed, empties) {
+    match (closed, empties) {
         (true, true) => Ok(Verb::Del),
         (true, false) => Ok(Verb::Reopen),
         (false, _) => open_step(snap, task, (want, after), by),
-    };
-    // nothing leaves the done file while another line there has its id, and
-    // a line with an id is never emptied, so no `del` is meant instead
-    let id = snap.twinned_in_done(task) && !has_half(snap, task);
-    verb.map(|verb| if id { Verb::Id } else { verb })
+    }
 }
 
 /// [`passing`] of an open `task`: another's claim refuses an agent without
@@ -108,18 +138,40 @@ fn refused_for_claim(
 }
 
 /// Whether `want` then `after` meets the blocked check of `task`: a start,
-/// or a do without `--ignore-blocked`. A stop of a task on a cycle meets
-/// it too: nothing writes such a task but what takes it off.
+/// or a do without `--ignore-blocked`. A stop or a priority of a task on a
+/// cycle meets it too: nothing writes such a task but what takes it off.
 fn waits(task: &Task, (want, after): (Verb, After)) -> bool {
     match want {
-        Verb::Stop => task.cycle(),
+        Verb::Stop | Verb::Pri => task.cycle(),
         Verb::Do | Verb::Start => {
             task.blocked() && after != After::IgnoreBlocked
         }
-        Verb::Del | Verb::Reopen | Verb::Pri | Verb::Id | Verb::Restore => {
-            false
-        }
+        Verb::Del | Verb::Reopen | Verb::Id | Verb::Restore => false,
     }
+}
+
+/// Whether each task of `call` passes as `want` with all of them in it.
+/// The blocked check a call meets is a do's, which finishes a prerequisite
+/// of the call before the task waiting for it: only one outside the call
+/// blocks.
+fn each_passes(
+    (snap, by): (&Snapshot, (&Actor, Given)),
+    (want, after): (Verb, After),
+    call: &[(Name, &Task)],
+) -> bool {
+    let ids = call.iter().map(|(_, task)| task.task_id()).collect();
+    // the ids found with no line staying, each asked once: many of the
+    // call may carry one
+    let mut free = HashSet::new();
+    call.iter().all(|(_, task)| {
+        let past = want == Verb::Do && !snap.waits_outside(task, &ids);
+        let after = if past { After::IgnoreBlocked } else { after };
+        let named = |t: &Task| ids.contains(&t.task_id());
+        own_step(snap, task, (want, after), by) == Ok(want)
+            && done_id(snap, task).is_none_or(|id| {
+                !free.insert(id) || !stays(snap, task, id, named)
+            })
+    })
 }
 
 /// The hint of the call [`passing`] chooses for `refused`, the task a
@@ -139,22 +191,11 @@ pub(super) fn step_of(
     hinted();
     let cycle = want == Verb::Do && refused.cycle();
     let after = if cycle { After::IgnoreBlocked } else { after };
-    let passes = |task: &Task, after| passing(snap, task, (want, after), by);
-    // The blocked check a call meets is a do's, which finishes a
-    // prerequisite of the call before the task waiting for it: only one
-    // outside the call blocks.
-    let each = |call: &[(Name, &Task)]| {
-        let ids = call.iter().map(|(_, task)| task.task_id()).collect();
-        call.iter().all(|(_, task)| {
-            let past = !snap.waits_outside(task, &ids);
-            let after = if past { After::IgnoreBlocked } else { after };
-            passes(task, after) == Ok(want)
-        })
-    };
-    if let Some(call) = call.filter(|call| each(call)) {
+    let each = |call: &Vec<_>| each_passes((snap, by), (want, after), call);
+    if let Some(call) = call.filter(each) {
         return chosen((snap, by), (want, want), call, after);
     }
-    let verb = match passes(refused, after) {
+    let verb = match passing(snap, refused, (want, after), by) {
         Ok(verb) => verb,
         Err(Stop::Claimed) => return Hint::Words(Words::Claimed),
         Err(Stop::Blocked) => {
@@ -171,9 +212,20 @@ pub(super) fn step_of(
     chosen((snap, by), (verb, want), vec![(name, refused)], after)
 }
 
-/// The hint to run `verb` on `named`, then `after` unless `verb` is
-/// another than `want`: a changed verb takes its own words, `del …`,
-/// `start it first: …`. The call repeats the options given that `verb`
+/// What the hint of `verb` says after its call when `want` then `after` was
+/// wanted: nothing for another verb, which takes its own words, `del …`,
+/// `start it first: …`, but `id` in place of the verb keeps it: that call
+/// too comes `first`.
+fn said_after((verb, want): (Verb, Verb), after: After) -> After {
+    if verb == want || verb == Verb::Id {
+        after
+    } else {
+        After::None
+    }
+}
+
+/// The hint to run `verb` on `named`, then what [`said_after`] keeps of
+/// `after`. The call repeats the options given that `verb`
 /// takes. An agent's number carries its guard.
 fn chosen(
     (snap, (actor, given)): (&Snapshot, (&Actor, Given)),
@@ -181,7 +233,7 @@ fn chosen(
     named: Vec<(Name, &Task)>,
     after: After,
 ) -> Hint {
-    let after = if verb == want { after } else { After::None };
+    let after = said_after((verb, want), after);
     let guards = named
         .iter()
         .filter(|(name, _)| !actor.is_human() && !name.by_id)
