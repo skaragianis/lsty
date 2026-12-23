@@ -611,8 +611,12 @@ fn by_id(w: W, by: &ById) -> W {
                 .t(line.join(" "))
         }
         ById::Each(each) => {
-            let each = each.iter().map(|(id, h)| format!("id:{id} for {h}"));
-            w.t(format!("use {}", each.collect::<Vec<_>>().join(", ")))
+            let mut list = String::new();
+            for (id, handle) in each {
+                let sep = if list.is_empty() { "use id:" } else { ", id:" };
+                list.extend([sep, id, " for ", handle]);
+            }
+            w.t(list)
         }
     }
 }

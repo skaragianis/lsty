@@ -2,7 +2,7 @@
 //! each number.
 
 use lsty_core::{
-    errs::{At, Error, Result, Source, Usage, Words},
+    errs::{At, Code, Error, Result, Source, Usage, Words},
     ops::{Target, id_hint, parse_some},
 };
 
@@ -32,7 +32,8 @@ impl Call<'_> {
     /// # Errors
     ///
     /// A usage error for an empty guard text, a count of guards that is
-    /// not zero or one per number, or an agent's number.
+    /// not zero or one per number, or an agent's number; `expect_mismatch`
+    /// for the first of an agent's numbers whose guard does not hold.
     pub(crate) fn bind<'t>(
         &self,
         refs: impl IntoIterator<Item = &'t mut Target>,
@@ -45,11 +46,10 @@ impl Call<'_> {
         }
         let exact = !self.ops.actor.is_human();
         check_expects(expects, nrs.len(), exact)?;
-        self.check_by_id(&nrs, expects.len())?;
         for (target, text) in nrs.iter_mut().zip(expects) {
             target.set_expect(text.as_str(), exact);
         }
-        Ok(())
+        self.check_by_id(&nrs, expects.len())
     }
 
     /// The tasks of a command: the ones a caller selected, else the typed
@@ -135,17 +135,19 @@ impl Call<'_> {
         if nrs.is_empty() {
             return Ok(());
         }
-        let listed = BY_NR_WITH_EXPECT.contains(&name);
-        let verb = |target: &Target| match (on_done(target), listed) {
-            (false, _) => "id",
-            (true, true) => name,
-            (true, false) => "reopen",
-        };
         let targets: Vec<&Target> = nrs.iter().map(|t| &**t).collect();
-        let hint = self.ops.load().ok().and_then(|snap| {
-            id_hint(&snap, &targets, self.plain_call(&targets), verb)
+        let hint = self.ops.load().and_then(|snap| {
+            id_hint(&snap, &targets, self.plain_call(&targets), |t| {
+                step(name, t)
+            })
         });
-        Err(usage(Usage::AgentsById).with_hint(hint.unwrap_or_default()))
+        match hint {
+            Err(e) if e.code() == Code::ExpectMismatch => Err(e),
+            hint => {
+                Err(usage(Usage::AgentsById)
+                    .with_hint(hint.unwrap_or_default()))
+            }
+        }
     }
 
     /// The command and the arguments after its number, when the call
@@ -161,6 +163,16 @@ impl Call<'_> {
             && !self.parsed.opts.given().any(own)
             && !rest.iter().any(|w| w.starts_with('-'));
         plain.then_some((self.command.name, rest))
+    }
+}
+
+/// The command that takes an agent's `command` on `target` a step on,
+/// given its number and guard.
+fn step(command: &'static str, target: &Target) -> &'static str {
+    match (on_done(target), BY_NR_WITH_EXPECT.contains(&command)) {
+        (false, _) => "id",
+        (true, true) => command,
+        (true, false) => "reopen",
     }
 }
 
