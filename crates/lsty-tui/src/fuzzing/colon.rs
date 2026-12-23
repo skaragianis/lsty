@@ -5,7 +5,7 @@ use lsty_core::errs::Clause;
 
 use super::{
     Files, Kind, Message, Name, Rows, Side, Spot, id_at, in_todo, keys, line,
-    pressed::line_named, shown, twins::dep_held,
+    pressed::line_named, shown, twins::dep_held, waits::waits_on_one,
 };
 
 /// A step byte in this range is a `:` command on one task, its low bits
@@ -124,13 +124,36 @@ fn colon(side: &mut Side, how: usize, arg: u8, trail: &mut Vec<String>) {
     if !by_id || side.files() != files {
         let key = format!("{:?}: {trail:?}", message.said());
         let first = said.clauses.swap_remove(0);
-        let twin = matches!(first.kind, Kind::Twins(_));
         let now = shown(&side.model);
-        assert!(
-            twin || names(first.name, (&now, &files), (row, place), &key),
-            "{key}"
-        );
+        assert!(of_row(first, (&now, &files), (row, place), &key), "{key}");
     }
+}
+
+/// Whether the first clause `c` of a `do` or `del` is of the task of `row`
+/// as [`names`] has it: one that names a twin may name another line, one
+/// that a delete would empty names a task that waits for it.
+pub(super) fn of_row(
+    c: super::said::Clause,
+    (now, files): (&Rows, &Files),
+    (row, place): (Spot, usize),
+    key: &str,
+) -> bool {
+    matches!(c.kind, Kind::Twins(_))
+        || empties_one_that_waits(&c, (now, files), row, key)
+        || names(c.name, (now, files), (row, place), key)
+}
+
+/// Whether the clause `c` says a delete would empty a task that waits for
+/// the task of `row`.
+fn empties_one_that_waits(
+    c: &super::said::Clause,
+    (now, files): (&Rows, &Files),
+    row: Spot,
+    key: &str,
+) -> bool {
+    let named = c.name.as_ref().filter(|_| c.kind == Kind::Emptied);
+    let named = named.map(|n| line_named(n, now, files, key));
+    named.is_some_and(|at| waits_on_one(files, at, &[row]))
 }
 
 /// Whether `name` names the task of the line `row`, at `place` before the
