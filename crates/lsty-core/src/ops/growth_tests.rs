@@ -1,9 +1,16 @@
 //! What a write or a read costs, held as the lines grow.
 
 use super::{
-    ClaimOpts, del, dep,
-    test_util::{Counted, counted, folder, grows_linearly},
+    Actor, ClaimOpts, Env, del, dep,
+    staged::LineRef,
+    start,
+    test_util::{Counted, counted, folder, grows_linearly, snapshot},
+    tx::Tx,
     undo_apply_tests::{target, undo_it},
+};
+use crate::{
+    errs::{Msg, Of, Source},
+    todotxt::Line,
 };
 
 /// A chain of `n` tasks, each `dep` on the one before, all deleted and put
@@ -150,6 +157,48 @@ fn refused_past_a_held_task(n: usize) -> Counted {
     })
 }
 
+/// The allocation calls that a start refused for `n` blockers makes for an
+/// agent, who reads each by its id, past those for a person, who reads its
+/// number.
+fn blockers_named_to_an_agent(n: usize) -> usize {
+    let each = (1..=n).map(|i| format!("B{i} id:b{i}\n"));
+    let deps = (1..=n).map(|i| format!(" dep:b{i}"));
+    let todo = each.chain(["W".to_owned()]).chain(deps).collect::<String>();
+    let dir = folder(todo + "\n", None);
+    let calls = |actor| {
+        let env = Env { actor, ..dir.env() };
+        let waits = target(&(n + 1).to_string());
+        let refused = || {
+            start(&env, &waits, ClaimOpts::default()).expect_err("blocked");
+        };
+        counted(refused).calls
+    };
+    let agent = calls(Actor::named("agent1").expect("actor"));
+    usize::try_from(agent.abs_diff(calls(Actor::Human))).expect("count")
+}
+
+/// The allocation calls made asking `n` rows whether a message says their
+/// line, when one message says another line and one says none.
+fn lines_no_message_says(n: usize) -> usize {
+    let each = (0..=n).map(|i| format!("T{i} dep:r\n"));
+    let todo = each.collect::<String>();
+    let dir = folder(&todo, None);
+    let mut tx = Tx::new(snapshot(&dir, todo.as_bytes(), b""), false);
+    let at = |index| LineRef {
+        source: Source::Todo,
+        index,
+    };
+    let other = Of::Line(b"T0 dep:r".to_vec());
+    tx.say(tx.row_name(at(0)).of(other));
+    tx.messages.push(Msg::default());
+    let line = |text: String| Line::parse(text.as_bytes());
+    let calls = (1..=n).map(|i| {
+        let (line, now) = (line(format!("T{i} dep:r")), line(format!("T{i}")));
+        counted(|| tx.restate(at(i), &line, &now)).calls
+    });
+    usize::try_from(calls.sum::<u64>()).expect("count")
+}
+
 /// `n` tasks in a chain: each has an id and waits for the one before.
 fn chain(n: usize) -> String {
     let each = |i: usize| match i {
@@ -188,7 +237,9 @@ const GROWTH_ROWS: &[Growth] = &[
 
 /// The writes that count the same however many lines there are: the tasks
 /// a class search enters, of one that asks about links reaching one task
-/// and of one that asks once; the tasks a refused `dep` walks to its loop.
+/// and of one that asks once; the tasks a refused `dep` walks to its loop;
+/// the calls that naming blockers by id makes past naming them by number,
+/// and those of rows a cascade changes that no message says.
 const FLAT_ROWS: &[Flat] = &[
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered
@@ -202,6 +253,11 @@ const FLAT_ROWS: &[Flat] = &[
     ("a dep refused past a held task: reached", |n| {
         refused_past_a_held_task(n).reached
     }),
+    (
+        "blockers named to an agent: calls past a person's",
+        blockers_named_to_an_agent,
+    ),
+    ("lines no message says: calls", lines_no_message_says),
 ];
 
 /// Four times the lines cost about four times the work, not sixteen; and a

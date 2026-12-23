@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 
+use allocation_counter::measure;
 use tempfile::TempDir;
 
 use super::{Env, Grant, Outcome, PriPair, Target, edit_typed};
@@ -224,19 +225,21 @@ pub(super) fn lines(rows: &[&str]) -> String {
 }
 
 /// What a write did that a test holds to a cost: tasks a loop walk
-/// reached and tasks a class search entered.
+/// reached, tasks a class search entered and allocation calls.
 #[derive(Debug, Default)]
 pub(super) struct Counted {
     pub(super) reached: usize,
     pub(super) entered: usize,
+    pub(super) calls: u64,
 }
 
 /// What `run` counts, from nothing.
 pub(super) fn counted(run: impl FnOnce()) -> Counted {
     crate::list::REACHED.set(0);
     crate::list::ENTERED.set(0);
-    run();
+    let calls = measure(run).count_total;
     Counted {
+        calls,
         reached: crate::list::REACHED.get(),
         entered: crate::list::ENTERED.get(),
     }
