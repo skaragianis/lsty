@@ -274,6 +274,18 @@ fn refused_on_a_fan(n: usize) -> Counted {
     })
 }
 
+/// An edit refused for `n` lines of the done file with the `id` of each, all
+/// named: the hint asks of each whether another line keeps it there.
+fn refused_on_done(n: usize, id: fn(usize) -> String) -> Counted {
+    let done = (0..n).map(|i| format!("x 2026-09-01 D{i} id:{}\n", id(i)));
+    let dir = folder("A\n", Some(&done.collect::<String>()));
+    let all = (1..=n).map(|i| format!("done:{i}")).collect::<Vec<_>>();
+    let all = target(&all.join(","));
+    counted(|| {
+        append(&dir.env(), &all, "x").expect_err("archived");
+    })
+}
+
 /// `n` tasks that share `ids` in turn, all deleted, `recorded` for an undo
 /// or not: the record of what an undo gives back asks which files held the
 /// id of each.
@@ -762,6 +774,9 @@ const GROWTH_ROWS: &[Growth] = &[
     }),
     ("tasks depending on the end of a chain", chain_depended_on),
     ("tasks holding a dep beside a chain", held_beside_a_chain),
+    ("a refused edit of done lines of one id", |n| {
+        refused_on_done(n, |_| "u".to_owned())
+    }),
     (
         "tasks holding a set for each two beside a chain",
         spread_beside_a_chain,
@@ -810,6 +825,8 @@ const LINEAR_ROWS: &[Flat] =
 /// The writes that count the same however many lines there are: the tasks
 /// a class search enters, of one that asks about links reaching one task
 /// and of one that asks once; the tasks a refused `dep` walks to its loop;
+/// the lines a refused edit looks at past the three that naming a line with
+/// an id no other shares takes;
 /// the calls that naming blockers by id makes past naming them by number,
 /// and those of rows a cascade changes that no message says; the lines the
 /// undo record of a delete looks at for each task that shares one id, and
@@ -819,6 +836,10 @@ const LINEAR_ROWS: &[Flat] =
 /// `do --archive` or `reopen` hashes, and those one asks before it files
 /// them.
 const FLAT_ROWS: &[Flat] = &[
+    (
+        "a refused edit of done lines, an id each: looked past three",
+        |n| refused_on_done(n, |i| format!("d{i}")).looked - 3 * n,
+    ),
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered
     }),

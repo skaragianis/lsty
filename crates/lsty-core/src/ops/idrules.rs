@@ -102,9 +102,7 @@ impl Tx {
         let file = self.file(task.source());
         let others: Vec<LineRef> = self
             .snap
-            .tasks_with_id(id)
-            .filter(|twin| twin.source() == task.source())
-            .filter(|twin| !self.has_left(twin))
+            .staying(task, id, |twin| self.has_left(twin))
             .map(|twin| file.line_ref(twin.nr().index()))
             .collect();
         if others.is_empty() {

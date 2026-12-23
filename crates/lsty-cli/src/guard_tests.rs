@@ -80,6 +80,20 @@ const REFUSED: &[Refused] = &[
         "lsty: b: a text edit can't change a stamp\n\
          hint: finish what it waits for first\n",
     ),
+    // a start of the two is not taken: it finishes no prerequisite
+    (
+        &["append", "id:k3f9,id:b", "owner:bob"],
+        3,
+        "lsty: k3f9: a text edit can't change a claim\n\
+         hint: use lsty start id:k3f9\n",
+    ),
+    // nor a priority of a task on a loop
+    (
+        &["tag", "id:c", "pri:A"],
+        3,
+        "lsty: c: a priority isn't set by tag\n\
+         hint: use lsty undep id:c on id:d first\n",
+    ),
     // a text edit that would mark a task done hints what do hints there
     (
         &["--human", "prepend", "4", "x"],

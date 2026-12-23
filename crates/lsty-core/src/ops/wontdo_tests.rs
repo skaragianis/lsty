@@ -624,7 +624,27 @@ const REOPENING: &[Case] = &[
         todo: "x 2026-09-28 A id:a\n",
         done: "x 2026-09-27 A id:a\nx 2026-09-28 A id:a\n",
         refs: "done:1",
-        refused: Some(("done:1 is archived", "use lsty id done:1")),
+        refused: Some(("done:1 is archived", "use lsty id done:1 first")),
+        ..BASE
+    },
+    Case {
+        name: "two done file lines with an id, both named, are reopened",
+        op: Op::Prepend("x"),
+        done: "x 2026-09-28 A id:a\nx 2026-09-28 B id:a\n",
+        refs: "done:1,done:2",
+        refused: Some((
+            "done:1 is archived",
+            "use lsty reopen done:1 done:2 first",
+        )),
+        ..BASE
+    },
+    Case {
+        name: "a third line of their id keeps two named ones from reopen",
+        op: Op::Prepend("x"),
+        done: "x 2026-09-28 A id:a\nx 2026-09-28 B id:a\n\
+               x 2026-09-28 C id:a\n",
+        refs: "done:1,done:2",
+        refused: Some(("done:1 is archived", "use lsty id done:1 first")),
         ..BASE
     },
     Case {
@@ -633,7 +653,7 @@ const REOPENING: &[Case] = &[
         todo: "x 2026-09-28 A id:a\n",
         done: "x 2026-09-28 B id:a\nx 2026-09-28 A id:a\n",
         refs: "done:2",
-        refused: Some(("done:2 is archived", "use lsty id done:2")),
+        refused: Some(("done:2 is archived", "use lsty id done:2 first")),
         ..BASE
     },
     Case {
@@ -641,7 +661,7 @@ const REOPENING: &[Case] = &[
         op: Op::Prepend("x"),
         done: "x 2026-09-28 A id:a\nx 2026-09-28 A id:a\n",
         refs: "done:1",
-        refused: Some(("done:1 is archived", "use lsty id done:1")),
+        refused: Some(("done:1 is archived", "use lsty id done:1 first")),
         ..BASE
     },
     Case {
