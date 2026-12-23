@@ -8,6 +8,7 @@ use lsty_core::{
     dates::Date,
     errs::{Shown, Source},
     keys::Action,
+    todotxt::Line,
 };
 
 #[cfg(test)]
@@ -16,13 +17,15 @@ use super::{
     At, Files, Message, Rows, Spot, archived,
     claims::{lines, rows_moved, touched},
     clip::Moved,
+    finished::name_finished,
     line_at,
     lines::{unshown, with_id},
-    said::{Name, Said},
+    said::{Clause, Kind, Name, Said},
 };
 use crate::{
     history::{History, Pair, Way},
     line::LineKind,
+    messages::words_of,
     model::Model,
     press::Command,
 };
@@ -75,6 +78,9 @@ pub(super) struct Press<'a> {
     /// Whether the key committed a text write: a field, or a prompt on
     /// tasks ([`typed`]).
     pub(super) typed: bool,
+    /// The new task whose commit the key refused: the place of its field,
+    /// still open, and the line typed in it.
+    pub(super) draft: Option<(usize, &'a str)>,
     /// The files the write of the key staged when it refused, as the core
     /// handed them out: none when it did not refuse.
     pub(super) staged: Option<&'a Files>,
@@ -90,6 +96,18 @@ thread_local! {
     /// ([`Press::seen`]).
     pub(crate) static SEEN: RefCell<Option<Kinds>> =
         const { RefCell::new(None) };
+}
+
+/// The place and the line of the new task whose commit (`typed`) wrote
+/// nothing over the first files and left its field open.
+pub(super) fn draft(
+    model: &Model,
+    typed: bool,
+    [before, wrote]: [&Files; 2],
+) -> Option<(usize, String)> {
+    let refused = typed && before == wrote && model.new_field();
+    let open = model.edit.as_ref().filter(|_| refused)?;
+    Some((model.field_at() + 1, open.field.text().to_owned()))
 }
 
 impl<'a> Press<'a> {
@@ -115,6 +133,38 @@ impl<'a> Press<'a> {
             Some(Way::Redo) => "redo",
             None if self.files[0] != self.files[1] => "write",
             None => "refused",
+        }
+    }
+
+    /// Names the tasks the message names by where the key left them by what
+    /// the checks read: [`name_finished`], [`Press::name_draft`].
+    pub(super) fn name_tasks(&mut self, now: &Rows) {
+        name_finished(self, now);
+        self.name_draft();
+    }
+
+    /// Names the task of the open field ([`Press::draft`]), which no list
+    /// shows as a row, by its words, as one a refused paste would have added
+    /// is: the message names it by the place the field stands in. Only an
+    /// echo and a loop do: any other clause names a row.
+    pub(super) fn name_draft(&mut self) {
+        let Some((place, line)) = self.draft else {
+            return;
+        };
+        let words = Name::Words(words_of(&Line::parse(line.as_bytes())));
+        let of_draft =
+            |c: &&mut Clause| matches!(c.kind, Kind::Echo(_) | Kind::Cycle(_));
+        let clauses = self.said.clauses.iter_mut().filter(of_draft);
+        let named = clauses.flat_map(|c| {
+            let path = if let Kind::Cycle(cycle) = &mut c.kind {
+                &mut cycle.path[..]
+            } else {
+                &mut []
+            };
+            c.name.iter_mut().chain(path)
+        });
+        for n in named.filter(|n| n.row() == Some(place)) {
+            n.clone_from(&words);
         }
     }
 

@@ -322,6 +322,7 @@ fn passes(
             pairs: &[],
             onto: &[],
             typed: false,
+            draft: None,
             staged: None,
         };
         held(&press, &rows, Shows::new(&config));

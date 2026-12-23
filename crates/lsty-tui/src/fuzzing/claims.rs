@@ -294,10 +294,12 @@ fn left_alone(press: &Press<'_>) {
 /// among the done lines (a line another writer moved is not where the list
 /// showed it): one the key archived among those of done.txt after the key,
 /// one more than before, a closed task a key refused among those before.
-/// One named by its words is a line of the clipboard (`board`): only a
-/// refused paste names a line it would have added so.
+/// One named by its words is the line of the field left open
+/// ([`Press::draft`]), else one of the clipboard (`board`): only a refused
+/// commit of a new task or a refused paste names a line it would have added.
 pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
     let board = board.read().unwrap_or_default();
+    let added = press.draft.map_or(&board[..], |(_, l)| l.as_bytes());
     let (files, undo) = (press.files, press.aim == Some(Action::Undo));
     left_alone(press);
     for c in &press.said.clauses {
@@ -312,10 +314,9 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
         };
         let held = match (&c.name, &c.kind) {
             (Some(Name::Words(words)), Kind::Echo(echo)) => {
-                let would = |l: &Line| *words == words_of(l);
-                let lines = board.split(|b| *b == b'\n').map(Line::parse);
+                let lines = added.split(|b| *b == b'\n').map(Line::parse);
                 let held = |l: Line| echo_held(echo, [&l, &l], false, false);
-                lines.filter(would).any(held)
+                lines.filter(|l| *words == words_of(l)).any(held)
             }
             // An undo or redo that takes a `dep:` off, on an id that finds no
             // single task, says the waiting line as it leaves it.

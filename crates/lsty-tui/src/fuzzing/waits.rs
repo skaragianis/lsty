@@ -12,6 +12,7 @@ use super::{
     At, Files, Link, Name, Press, Rows, Spot, done_of, id_at, line_at,
     said::{Blocked, Cycle, Then},
 };
+use crate::messages::words_of;
 
 /// The lines a line links to.
 type Links = fn(&Files, Spot) -> Vec<Spot>;
@@ -447,12 +448,11 @@ fn read_at(press: &Press<'_>, now: &Rows, n: &Name) -> Option<Spot> {
     read.then(|| press.spot(n, At::After, now).1)
 }
 
-/// The lines of the files `staged` with the words `n`.
+/// The lines of the files `staged` with the words `n`, cut short as a
+/// message cuts them.
 fn worded(staged: &Files, n: &Name) -> Vec<Spot> {
-    let words = |at| {
-        let line = Line::parse(line_at(staged, at).unwrap_or_default());
-        TaskWords::of(&line).lossy()
-    };
+    let words =
+        |at| words_of(&Line::parse(line_at(staged, at).unwrap_or_default()));
     spots(staged)
         .filter(|&at| *n == Name::Words(words(at)))
         .collect()
@@ -516,6 +516,12 @@ fn pastes(press: &Press<'_>) -> bool {
     matches!(press.aim, Some(Action::PasteBelow | Action::PasteAbove))
 }
 
+/// Whether the key adds a task no list shows: a paste, or the commit of a
+/// new task it refused.
+fn adds(press: &Press<'_>) -> bool {
+    pastes(press) || press.draft.is_some()
+}
+
 /// The lines of the files `staged` in the first of the places `path` that a
 /// loop through a line in each of them leads back to.
 fn rings(staged: &Files, path: &[Vec<Spot>]) -> Vec<Spot> {
@@ -549,10 +555,10 @@ fn staged_loop(press: &Press<'_>, path: &[Name], at: &[Option<Spot>]) {
     };
     loops.retain(|&first| shortest(first, prereqs));
     assert!(!loops.is_empty(), "{at:?} is not shortest: {key}");
-    // one a paste adds is its own; one read, a paste, an undo or a redo may
-    // write past those acted on
+    // one a paste or a new task adds is its own; one read, a paste, an undo
+    // or a redo may write past those acted on
     let Some(on) = at[0] else {
-        return assert!(pastes(press), "{path:?} is not the key's: {key}");
+        return assert!(adds(press), "{path:?} is not the key's: {key}");
     };
     let acted = press.seen.contains(&on) || pastes(press) || press.history();
     let read = line_at(before, on);

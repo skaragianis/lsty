@@ -57,8 +57,10 @@ pub(super) fn quietly<R>(f: impl FnOnce() -> R) -> R {
 }
 
 impl Side {
-    /// Keeps the files `before` a key, for a list that keeps them.
+    /// Keeps the files `before` a key, for a list that keeps them, and what
+    /// a write behind the list did to the dependents of the clipboard.
     pub(super) fn keep_before(&mut self, before: &Files) {
+        self.clip.behind(before);
         if let Some(kept) = &mut self.before_key {
             kept.clone_from(before);
         }

@@ -25,7 +25,6 @@ use super::{
     claims::shut_held,
     clip::Links,
     failed::quietly,
-    finished::name_finished,
     has_id, line_at, own,
     said::{ClauseKind, KindName, Shut},
 };
@@ -307,7 +306,7 @@ fn judge(
         };
         // as `pressed` names the truth's: a finished move named by a row no
         // file holds is refused by the reader, not a check
-        name_finished(&mut lied, now);
+        lied.name_tasks(now);
         lied
     };
     let Ok(lied) = catch_unwind(AssertUnwindSafe(read)) else {
