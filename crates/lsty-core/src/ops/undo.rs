@@ -167,6 +167,7 @@ impl StagedFile {
     ) -> FileRecord {
         let at = self.positions();
         let (mut changes, mut elsewhere) = (Vec::new(), false);
+        let other = self.source.pick(Source::Done, Source::Todo);
         for (i, row) in self.rows().iter().enumerate() {
             let nr_after =
                 at.get(i).copied().flatten().and_then(Nr::from_index);
@@ -188,9 +189,7 @@ impl StagedFile {
             let back = read.and_then(|read| {
                 given_back([before, after], read, (self.source, &c))
             });
-            let mut held =
-                back.into_iter().flat_map(|id| before.tasks_with_id(id));
-            elsewhere |= held.any(|t| t.source() != self.source);
+            elsewhere |= back.is_some_and(|id| before.shared_in(id, other));
             changes.push(c);
         }
         let mut rec = FileRecord::new(
@@ -201,7 +200,6 @@ impl StagedFile {
             changes,
         );
         if elsewhere {
-            let other = self.source.pick(Source::Done, Source::Todo);
             rec.elsewhere = shared_lines(before.file(other));
         }
         rec.open_end = self.last_has_no_eol;

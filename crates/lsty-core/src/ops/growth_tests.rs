@@ -93,9 +93,14 @@ fn fan_beside_a_chain(n: usize) -> Counted {
     // the one held last, past the first 64 for the larger
     let pres = numbers(2..=n + 1) + ",1";
     let waiting = numbers(2 * n + 3..=3 * n + 2);
-    counted(|| {
+    let counts = counted(|| {
         dep(&dir.env(), &target(&waiting), &target(&pres), None).expect("dep");
-    })
+    });
+    // The links written grow with both, and each is read and looked up.
+    Counted {
+        looked: 0,
+        ..counts
+    }
 }
 
 /// `X`, which waits for the `n` tasks `t0` on.
@@ -154,6 +159,25 @@ fn refused_past_a_held_task(n: usize) -> Counted {
     let waiting = target(&numbers(5..=n + 5));
     counted(|| {
         dep(&dir.env(), &waiting, &target("1,2,3"), None).expect_err("a loop");
+    })
+}
+
+/// `n` tasks that share `ids` in turn, all deleted, `recorded` for an undo
+/// or not: the record of what an undo gives back asks which files held the
+/// id of each.
+fn shared_ids_deleted(n: usize, ids: &[&str], recorded: bool) -> Counted {
+    let each = ids.iter().cycle().take(n).enumerate();
+    let each = each.map(|(i, id)| format!("T{i} id:{id}\n"));
+    let dir = folder(each.collect::<String>(), Some("x D id:d\n"));
+    let mut env = dir.env();
+    env.record_undo = recorded;
+    let all = target(&numbers(1..=n));
+    counted(|| {
+        let gone = del(&env, &all, ClaimOpts::default());
+        let rec = gone.expect("del").take_undo();
+        let files = rec.iter().flat_map(|rec| &rec.files);
+        let kept = files.map(|f| f.elsewhere.len()).sum::<usize>();
+        assert_eq!(kept, 0, "lines of a file that held no such id");
     })
 }
 
@@ -223,6 +247,9 @@ type Flat = (&'static str, fn(usize) -> usize);
 /// class of a link, not in the list.
 const GROWTH_ROWS: &[Growth] = &[
     ("a chain deleted and undone", chain_undone),
+    ("tasks sharing two ids deleted", |n| {
+        shared_ids_deleted(n, &["a", "b"], true)
+    }),
     ("tasks depending on the end of a chain", chain_depended_on),
     ("tasks holding a dep beside a chain", held_beside_a_chain),
     (
@@ -239,7 +266,8 @@ const GROWTH_ROWS: &[Growth] = &[
 /// a class search enters, of one that asks about links reaching one task
 /// and of one that asks once; the tasks a refused `dep` walks to its loop;
 /// the calls that naming blockers by id makes past naming them by number,
-/// and those of rows a cascade changes that no message says.
+/// and those of rows a cascade changes that no message says; the lines the
+/// undo record of a delete looks at for each task that shares one id.
 const FLAT_ROWS: &[Flat] = &[
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered
@@ -258,6 +286,14 @@ const FLAT_ROWS: &[Flat] = &[
         blockers_named_to_an_agent,
     ),
     ("lines no message says: calls", lines_no_message_says),
+    (
+        "the undo record of tasks sharing an id: looked for each",
+        |n| {
+            let looked =
+                |recorded| shared_ids_deleted(n, &["a"], recorded).looked;
+            (looked(true) - looked(false)) / n
+        },
+    ),
 ];
 
 /// Four times the lines cost about four times the work, not sixteen; and a

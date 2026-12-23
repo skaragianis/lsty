@@ -137,6 +137,12 @@ impl Snapshot {
         self.warned.get(at.ok()?)
     }
 
+    /// Whether a line of `source` carries `id`, an id several lines carry.
+    pub(crate) fn shared_in(&self, id: &[u8], source: Source) -> bool {
+        self.warned(id)
+            .is_some_and(|w| w.held[source.pick(0, 1)] > 0)
+    }
+
     /// The warnings about the ids that `tasks` carry, in warning order.
     pub fn warnings_for<'a>(
         &self,
@@ -177,7 +183,10 @@ impl Snapshot {
         id: &[u8],
     ) -> impl ExactSizeIterator<Item = &'a Task> + use<'a> {
         let found = self.with_id(id);
-        found.iter().map(|&i| &self.tasks[i])
+        found.iter().map(|&i| {
+            looked();
+            &self.tasks[i]
+        })
     }
 
     /// Whether `task` has an id lsty may write that does not find it (see

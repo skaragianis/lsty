@@ -242,7 +242,7 @@ type Outside = (
 
 const DONE_BD: &str = "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\n";
 
-fn outside_writes() -> [Outside; 11] {
+fn outside_writes() -> [Outside; 12] {
     let ab = "A id:a dep:b\nB id:b\n";
     let twins =
         "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\nx 2026-09-01 E id:x\n";
@@ -272,6 +272,14 @@ fn outside_writes() -> [Outside; 11] {
             "A id:k\nB id:k\nC\n",
             "1",
             ["\nB id:k\nC +t\n", ""],
+            None,
+        ),
+        // a delete of two ids by turns, one of them on a done line too
+        (
+            del,
+            "A id:k\nB id:b\nC id:k\nD\n",
+            "1,2,3",
+            ["\n\n\nD +t\n", ""],
             None,
         ),
         // the id put on a done line, which a link then finds
