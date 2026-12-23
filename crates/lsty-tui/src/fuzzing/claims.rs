@@ -17,6 +17,7 @@ use super::{
     At, Files, Press, Rows, Spot, archived, archived_held, checked_alone,
     clip::{Clip, Moved},
     done_held, done_of,
+    finished::{Seen, seen_lines},
     hinted::hint_held,
     line_at, line_of, own,
     pressed::Shift,
@@ -584,11 +585,15 @@ fn changed(press: &Press<'_>, files: [&Files; 2]) -> [usize; 2] {
 /// and changed nothing), the lines it passed over in neither; a move that
 /// wrote counts every line it acted on, twins alike, as the rows tell them
 /// and never the text. All its counts of tasks together are at most those
-/// lines, and with the tasks it names one by one cover them all (a name can
-/// also be a note on a counted task).
+/// lines, and with the tasks it names one by one cover them all, a copy a move
+/// went over and its task as one (a name can also be a note on a counted
+/// task).
 fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
     let (today, runs) = (press.today.to_string(), press.runs);
     let mut lines = seen_lines(press);
+    // a copy that is the task of another seen line is no task more
+    let there = |at: &&Spot| line_at(files[0], **at).is_some();
+    let copies = press.seen.iter().filter(there).count() - lines.len();
     drop_unarchived(&mut lines, press, runs);
     let changed = changed(press, files);
     let mut tasks = 0;
@@ -608,7 +613,7 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
     let names: Vec<_> = clauses.filter_map(|c| c.name.as_ref()).collect();
     let first = |(i, n): &(usize, &&Name)| !names[..*i].contains(n);
     let apart = names.iter().enumerate().filter(first).count();
-    let seen = press.seen.len();
+    let seen = press.seen.len() - copies;
     let all = tasks == 0 || (tasks <= seen && seen <= tasks + apart);
     assert!(all, "{tasks} tasks counted: {}", press.name);
 }
@@ -1251,9 +1256,6 @@ fn counts<'a>(
     })
 }
 
-/// A line seen before and after a key, and whether it is of done.txt.
-type Seen<'a> = (&'a [u8], &'a [u8], bool);
-
 /// How many of `lines` are of what `count`, of `Did` or `Passed`, says,
 /// when the command `runs` says it ([`PASSES`]): lines changed into the
 /// state the command leaves, or left as they were in the reason it gives.
@@ -1358,35 +1360,6 @@ pub(super) fn archived(
 ) -> usize {
     let lines = press.landed(1).map(|(_, l)| Line::parse(l));
     lines.filter(|l| l.is_done() && held(l)).count()
-}
-
-/// Each seen line as the key found it and left it, and whether it is of
-/// done.txt. A copy an interrupted move left, which the key finished the
-/// move of a task onto, is left as it was when the key reached it before
-/// that task, and is that task, not seen again, after it.
-fn seen_lines<'a>(press: &Press<'a>) -> Vec<Seen<'a>> {
-    // each copy a move went over, its line before, the first in the file
-    // the first taken
-    let mut over: Vec<_> = press.joined(1).collect();
-    let mut taken = Vec::new();
-    let mut seen = Vec::new();
-    for &at in press.seen {
-        let Some(was) = line_at(press.files[0], at) else {
-            continue;
-        };
-        if taken.contains(&at) {
-            continue;
-        }
-        let copy = over.iter().any(|o| o.1 == at);
-        seen.push((was, if copy { was } else { press.left(at) }, at.0 == 1));
-        let from = |o: &(Spot, Spot)| press.sent(o.0).any(|l| l == was);
-        if at.0 == 0
-            && let Some(i) = over.iter().position(from)
-        {
-            taken.push(over.remove(i).1);
-        }
-    }
-    seen
 }
 
 /// The lines of the clipboard `text` a paste joins into one task: one past

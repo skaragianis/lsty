@@ -59,8 +59,8 @@ const AFTER_A_COPY: [Row; 6] = [
         ("W id:b\nV\n", PASSED),
         "",
         ":set auto_archive<CR>:wontdo 4,1<CR>",
-        "3 is already done; use :reopen 3 first; 1 won't do: W; \
-         archived to done.txt as 3; finished an interrupted move of 3",
+        "1 won't do: W; archived to done.txt as 3; \
+         finished an interrupted move of 3",
     ),
 ];
 const STOPS: &str = "x 2026-09-01 B wontdo:true id:b\n\
