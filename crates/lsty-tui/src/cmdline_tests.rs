@@ -491,7 +491,9 @@ fn the_line_completes_a_name_that_holds_the_typed_text() {
 
 #[test]
 fn the_line_completes_names_files_and_set_options() {
-    let dir = workdir("(A) Call client +work @phone\nBuy milk +home\n");
+    let todo: &[u8] = b"(A) Call client +work @phone\n\
+        Buy milk +home +caf\xe9 +a\xe2\x80\xa8b\n";
+    let dir = workdir(todo);
     fs::write(dir.path().join("notes.md"), "").unwrap();
     let mut model = model_of(dir.path());
     for (before, word, want) in POOLS {

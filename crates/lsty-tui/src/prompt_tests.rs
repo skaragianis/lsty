@@ -168,6 +168,13 @@ fn the_untag_candidates_are_the_tokens_of_the_prompts_tasks() {
     assert_eq!(text_of(&model), "");
     keys(&mut model, "<S-Tab>");
     assert_eq!(text_of(&model), "@phone");
+    // A name that is not UTF-8 is not offered: the word would be another.
+    let dir = workdir(b"A +a\xe2\x80\xa8b +caf\xe9 @z\n");
+    let mut model = model_of(dir.path());
+    keys(&mut model, "gT<Tab>");
+    assert_eq!(text_of(&model), "+a\u{2028}b");
+    keys(&mut model, "<Tab>");
+    assert_eq!(text_of(&model), "@z");
     // A `dep:` word shows its task (a done one without a number), and is
     // still what the text takes.
     let dir = workdir("A id:a1\nB dep:a1 dep:o1\n");
@@ -1145,6 +1152,14 @@ fn the_search_completes_the_alternative_under_the_cursor() {
         keys(&mut model, typed);
         assert_eq!(text_of(&model), want, "{typed}");
     }
+    // A value that is not UTF-8 is not offered, as it would find nothing.
+    let odd = workdir(b"A note:caf\xe9 keynote:a\nB note:x\xe2\x80\xa8y\n");
+    let mut model = model_of(odd.path());
+    keys(&mut model, "/note:<Tab>");
+    assert_eq!(text_of(&model), "note:x\u{2028}y");
+    // Nor another key's value.
+    keys(&mut model, "<Tab>");
+    assert_eq!(text_of(&model), "note:");
     // Round to the word as typed, the cursor is where it was left.
     let mut model = model_of(dir.path());
     keys(&mut model, "/+wo<Left><Tab><Tab><Tab>");

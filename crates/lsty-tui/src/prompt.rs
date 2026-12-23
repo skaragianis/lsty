@@ -555,7 +555,8 @@ impl Model {
             .filter_map(|id| self.snap.task(id))
             .flat_map(|task| self.snap.line(task).tokens())
             .filter(|t| t.kind != TokenKind::Word && !t.is_tag(b"id"))
-            .map(|t| errs::lossy(t.name_text()))
+            .filter_map(|t| str::from_utf8(t.name_text()).ok())
+            .map(str::to_owned)
             .collect()
     }
 

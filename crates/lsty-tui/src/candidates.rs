@@ -13,7 +13,7 @@ use lsty_core::{
     errs::{self, Nr, Source},
     list::{FoundId, Snapshot, Task, TaskId},
     query::{is_upper, split_sigil, write_name},
-    todotxt::{FileLink, Kind, Line, sigil},
+    todotxt::{BREAKS, FileLink, Kind, Line, sigil},
 };
 
 use crate::{
@@ -55,11 +55,11 @@ pub(crate) struct Names {
 impl Names {
     fn of(kind: Kind, names: &BTreeSet<&[u8]>) -> Self {
         let sigil = sigil(kind);
+        let mut written = Vec::with_capacity(names.len());
+        let words = names.iter().filter_map(|n| word_of(n));
+        written.extend(words.map(|w| format!("{sigil}{w}")));
         Self {
-            written: names
-                .iter()
-                .map(|n| format!("{sigil}{}", errs::lossy(n)))
-                .collect(),
+            written,
             spelled: names.iter().map(|n| write_name(kind, n)).collect(),
         }
     }
@@ -111,6 +111,12 @@ pub(crate) fn tokens_of(
     line.tokens()
         .filter(move |t| t.kind == kind)
         .map(|t| t.name_text())
+}
+
+/// `raw` as a word to put in a text: none when it is not UTF-8 or holds a
+/// line break, as the word put there would be another, or be refused.
+pub(crate) fn word_of(raw: &[u8]) -> Option<&str> {
+    str::from_utf8(raw).ok().filter(|w| !w.contains(BREAKS))
 }
 
 fn open_task(snap: &Snapshot, task: &Task, line: &Line, today: Today) -> Open {
@@ -204,9 +210,10 @@ impl Model {
         self.snap
             .tasks()
             .iter()
-            .flat_map(|task| self.snap.line(task).tokens())
-            .filter(|t| t.kind == Kind::Tag && t.key.eq_ignore_ascii_case(key))
-            .map(|t| errs::lossy(t.text))
+            .flat_map(|task| self.snap.line(task).of_kind(Kind::Tag))
+            .filter(|t| t.key.eq_ignore_ascii_case(key))
+            .filter_map(|t| str::from_utf8(t.text).ok())
+            .map(str::to_owned)
             .collect()
     }
 
@@ -369,7 +376,7 @@ impl Model {
         names.sort();
         names
             .into_iter()
-            .map(|(name, folder_mark)| {
+            .filter_map(|(name, folder_mark)| {
                 file_candidate(folder, name, folder_mark)
             })
             .collect()
@@ -381,16 +388,16 @@ fn file_candidate(
     folder: &[u8],
     mut name: Vec<u8>,
     is_dir: bool,
-) -> Candidate {
+) -> Option<Candidate> {
     if is_dir {
         name.push(b'/');
     }
     let path = [folder, &name].concat();
     let encoded = FileLink::encode(&path);
-    Candidate {
+    Some(Candidate {
         label: errs::lossy(&name),
-        put: Put::Text(format!("file:{}", errs::lossy(&encoded))),
-    }
+        put: Put::Text(format!("file:{}", word_of(&encoded)?)),
+    })
 }
 
 /// Whether the name starts with the typed part, and is not hidden unless
