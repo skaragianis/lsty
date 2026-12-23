@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod copy_rows;
+pub(super) mod held;
 mod loop_rows;
 mod settled_elsewhere;
 

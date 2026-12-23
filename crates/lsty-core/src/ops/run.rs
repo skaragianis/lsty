@@ -163,7 +163,7 @@ where
     }
     plan(tx)?;
     // Nothing pairs lines after the plan.
-    tx.filed = HashMap::new();
+    tx.halves.filed = HashMap::new();
     if rules == Rules::Skip {
         return tx.check_loops(env, rules);
     }

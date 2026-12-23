@@ -200,7 +200,8 @@ impl Summary {
         if !task.blocked() {
             return;
         }
-        self.waiting += usize::from(snap.waits_outside(task, chosen));
+        self.waiting +=
+            usize::from(snap.waits_outside(task, |t| chosen.contains(&t)));
         if task.cycle() {
             self.looped += 1;
             self.looped_undue += undue;

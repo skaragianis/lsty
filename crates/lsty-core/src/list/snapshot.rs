@@ -1,5 +1,4 @@
 use std::{
-    collections::HashSet,
     ops::Range,
     path::Path,
     sync::{
@@ -55,38 +54,28 @@ pub enum Claim {
     Agent,
 }
 
-/// How the id of a task stands with the other lines that carry it, a bit a
-/// fact: none when no other line has it, or the task has none.
+/// How the id of a task stands with the other lines that carry it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Twins(u8);
-
-impl Twins {
-    /// No other line has the id.
-    pub(super) const NONE: Self = Self(0);
-    /// Another line of the file of the task has it.
-    const BESIDE: u8 = 1;
-    /// A line of the other file has it.
-    const ACROSS: u8 = 1 << 1;
-    /// Another line keeps the id from finding this task (see
+pub(super) enum Twins {
+    /// No other line has the id, or the task has none.
+    #[default]
+    None,
+    /// Other lines have the id, and typing it finds this task (see
     /// [`super::ids::finds`]).
-    const HIDDEN: u8 = 1 << 2;
+    Found(Next),
+    /// Another line keeps the id from finding this task.
+    Hidden(Next),
+}
 
-    /// Of one of the `own` lines of its file with the id, which `other` of
-    /// the other file have.
-    pub(super) fn of([own, other]: [usize; 2]) -> Self {
-        let beside = if own > 1 { Self::BESIDE } else { 0 };
-        let across = if other > 0 { Self::ACROSS } else { 0 };
-        Self(beside | across | Self::HIDDEN)
-    }
-
-    /// The same of the task the id finds.
-    pub(super) const fn found(self) -> Self {
-        Self(self.0 & !Self::HIDDEN)
-    }
-
-    const fn has(self, bit: u8) -> bool {
-        self.0 & bit != 0
-    }
+/// The lines of one id in the file of a task, as a ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Next {
+    /// The index of the next of them, the first after the last: the task
+    /// itself when it is the only one there.
+    pub(super) at: u32,
+    /// The index of the first line of the other file with the id;
+    /// `u32::MAX`, which names no task, when it holds none.
+    pub(super) across: u32,
 }
 
 /// The position of a task in [`Snapshot::tasks`]. It is only meaningful
@@ -136,12 +125,12 @@ impl Span {
 /// Tasks of one list: a bit per index into [`Snapshot::tasks`]. Nothing
 /// is allocated before the first task goes in.
 #[derive(Debug, Default)]
-pub(crate) struct TaskSet(Vec<u64>);
+pub struct TaskSet(Vec<u64>);
 
 impl TaskSet {
     /// Whether `id` is in the set.
     #[inline]
-    pub(crate) fn contains(&self, id: TaskId) -> bool {
+    pub fn contains(&self, id: TaskId) -> bool {
         let (word, bit) = (id.index() / 64, id.index() % 64);
         self.0.get(word).is_some_and(|w| w >> bit & 1 == 1)
     }
@@ -162,7 +151,7 @@ impl TaskSet {
 
     /// Puts `id` in the set, of a list of `tasks` tasks, and says whether
     /// it was not in it yet. The first sizes the set for them all.
-    pub(crate) fn insert(&mut self, id: TaskId, tasks: usize) -> bool {
+    pub fn insert(&mut self, id: TaskId, tasks: usize) -> bool {
         let (word, bit) = (id.index() / 64, id.index() % 64);
         if word >= self.0.len() {
             self.0.resize(word.max(tasks / 64) + 1, 0);
@@ -210,7 +199,7 @@ pub struct Task {
     pub(super) stale: bool,
     pub(super) twins: Twins,
     pub(super) key: TaskId,
-    pub(super) id: Option<Range<usize>>,
+    pub(super) id: Option<Range<u32>>,
     pub(super) started: Option<Timestamp>,
     pub(super) ended: Option<Timestamp>,
 }
@@ -304,22 +293,31 @@ impl Task {
 
     /// Whether another line of either file has the task's id.
     pub(crate) fn shares_id(&self) -> bool {
-        self.twins != Twins::NONE
+        self.twins != Twins::None
     }
 
     /// Whether another line of its own file has the task's id.
-    pub(crate) const fn id_beside(&self) -> bool {
-        self.twins.has(Twins::BESIDE)
+    pub(crate) fn id_beside(&self) -> bool {
+        let next = self.ring().map(|next| next.at as usize);
+        next.is_some_and(|at| at != self.key.index())
     }
 
     /// Whether a line of the other file has the task's id.
-    pub(crate) const fn id_across(&self) -> bool {
-        self.twins.has(Twins::ACROSS)
+    pub(crate) fn id_across(&self) -> bool {
+        self.ring().is_some_and(|next| next.across != u32::MAX)
+    }
+
+    /// The ring of the lines with the task's id, when others have it.
+    pub(super) const fn ring(&self) -> Option<Next> {
+        match self.twins {
+            Twins::None => None,
+            Twins::Found(next) | Twins::Hidden(next) => Some(next),
+        }
     }
 
     /// Whether typing the task's id, when it has one, finds it.
     pub(crate) fn found(&self) -> bool {
-        !self.twins.has(Twins::HIDDEN)
+        !matches!(self.twins, Twins::Hidden(_))
     }
 
     /// Part of a dependency cycle.
@@ -620,9 +618,9 @@ impl Snapshot {
     pub fn waits_outside(
         &self,
         task: &Task,
-        chosen: &HashSet<TaskId>,
+        chosen: impl Fn(TaskId) -> bool,
     ) -> bool {
-        task.cycle || self.blockers(task).iter().any(|b| !chosen.contains(b))
+        task.cycle || self.blockers(task).iter().any(|b| !chosen(*b))
     }
 
     /// The task on line `nr` of `source`; `None` for a blank or missing

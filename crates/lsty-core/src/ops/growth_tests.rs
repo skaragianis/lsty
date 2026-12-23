@@ -8,6 +8,7 @@ use super::{
     env::Env,
     finish, id,
     moves::{HASHED, UNFILED},
+    moves_tests::held::lit,
     parse_refs, reopen, reorder, restore,
     staged::LineRef,
     start,
@@ -791,6 +792,10 @@ const GROWTH_ROWS: &[Growth] = &[
     ("a refused edit of done lines of one id", |n| {
         refused_on_done(n, |_| "u".to_owned())
     }),
+    ("the light of done rows of one id, a half of each", |n| {
+        let record = |i| format!("x 20{i:02}-09-01 D id:u\n");
+        lit(n, [record, record], true)
+    }),
     (
         "tasks holding a set for each two beside a chain",
         spread_beside_a_chain,
@@ -853,6 +858,15 @@ const FLAT_ROWS: &[Flat] = &[
     (
         "a refused edit of done lines, an id each: looked past two",
         |n| refused_on_done(n, |i| format!("d{i}")).looked - 2 * n,
+    ),
+    (
+        "the light of done rows, a record of each: looked past three",
+        |n| {
+            let of = |month: usize| {
+                move |i| format!("x 2026-0{month}-01 D{i} id:d{i}\n")
+            };
+            lit(n, [of(9), of(8)], false).looked - 3 * n
+        },
     ),
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered

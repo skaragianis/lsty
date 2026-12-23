@@ -3,7 +3,7 @@
 
 use std::{ops::Range, path::Path};
 
-use super::snapshot::{Snapshot, Task, TaskSet, Twins};
+use super::snapshot::{Next, Snapshot, Task, Twins};
 use crate::{
     errs::{
         Clause, Code, Error, Field, FoundId, Hint, Id, Msg, Name, Nr, Ref,
@@ -93,26 +93,37 @@ pub(super) fn groups<'a>(
             continue;
         };
         let todo = run.partition_point(|&i| i < todo_tasks);
-        let held = [todo, run.len() - todo];
-        mark(tasks, run, held, finds(first, run, source));
-        list.push(Warned { first, held });
+        mark(tasks, (run, todo), finds(first, run, source));
+        list.push(Warned {
+            first,
+            held: [todo, run.len() - todo],
+        });
     }
     list
 }
 
-/// Marks the tasks of `run`, which share an id that as many lines of each
-/// file as `held` says carry: the first as found when the id `found` it.
-fn mark(tasks: &mut [Task], run: &[usize], held: [usize; 2], found: bool) {
-    let [todo, done] = held;
-    let (here, there) = (Twins::of(held), Twins::of([done, todo]));
-    for (n, &i) in run.iter().enumerate() {
-        if let Some(task) = tasks.get_mut(i) {
-            task.twins = if n < todo { here } else { there };
+/// Marks the tasks of `run`, which share an id: the first `Found` when
+/// the id `found` it, every other `Hidden`.
+fn mark(tasks: &mut [Task], (run, todo): (&[usize], usize), found: bool) {
+    let (in_todo, in_done) = run.split_at(todo);
+    let at = |i: Option<&usize>| {
+        i.and_then(|&i| u32::try_from(i).ok()).unwrap_or(u32::MAX)
+    };
+    for (lines, other) in [(in_todo, in_done), (in_done, in_todo)] {
+        let across = at(other.first());
+        let after = lines.iter().cycle().skip(1);
+        for (&i, next) in lines.iter().zip(after) {
+            let Some(task) = tasks.get_mut(i) else {
+                continue;
+            };
+            let at = at(Some(next));
+            let next = Next { at, across };
+            task.twins = if found && run.first() == Some(&i) {
+                Twins::Found(next)
+            } else {
+                Twins::Hidden(next)
+            };
         }
-    }
-    let first = run.first().filter(|_| found);
-    if let Some(task) = first.and_then(|&i| tasks.get_mut(i)) {
-        task.twins = task.twins.found();
     }
 }
 
@@ -218,40 +229,29 @@ impl Snapshot {
             .filter(move |twin| !leaves(twin))
     }
 
-    /// The first of `tasks` that another line with its id keeps in its file
-    /// when all of them move out of it.
-    pub(crate) fn first_held<'a>(
-        &self,
-        tasks: impl Iterator<Item = &'a Task> + Clone,
-    ) -> Option<&'a Task> {
-        let mut tasks = tasks.filter(|t| t.id_beside());
-        let all = self.tasks.len();
-        let (mut leave, mut held) = (TaskSet::default(), TaskSet::default());
-        for task in tasks.clone() {
-            leave.insert(task.key, all);
-        }
-        // a few ask the lines of their own ids, each at most as many as
-        // there are of them; more read every shared id once
-        let few = tasks.clone().count();
-        if few.saturating_mul(few) <= all {
-            let leaves = |twin: &Task| leave.contains(twin.key);
-            return tasks.find(|task| {
-                let id = self.id_of(task).unwrap_or_default();
-                self.staying(task, id, leaves).next().is_some()
-            });
-        }
-        for at in self.shared_runs().flatten() {
-            let lines = self.run_at(at).iter();
-            let lines = lines.filter_map(|&i| {
-                looked();
-                Some(self.tasks.get(i)?.key)
-            });
-            let left = lines.clone().filter(|&id| leave.contains(id)).count();
-            if left > 0 && left < lines.clone().count() {
-                lines.for_each(|id| _ = held.insert(id, all));
-            }
-        }
-        tasks.find(|t| held.contains(t.key))
+    /// The next line of the file of `task` with its id, the first after the
+    /// last: `task` itself when no other there has it.
+    #[inline]
+    pub(crate) fn next_twin(&self, task: &Task) -> Option<&Task> {
+        self.tasks.get(task.ring()?.at as usize)
+    }
+
+    /// The lines with the id of `task`, which shares it, of the file of
+    /// `task` or, `across`, of the other one.
+    pub(crate) fn ring<'s>(
+        &'s self,
+        task: &Task,
+        across: bool,
+    ) -> impl Iterator<Item = &'s Task> + Clone + use<'s> {
+        let from = task
+            .ring()
+            .map(|next| if across { next.across } else { next.at });
+        let first = from.and_then(|at| self.tasks.get(at as usize));
+        std::iter::successors(first, move |last| {
+            let next = last.ring()?.at;
+            self.tasks.get(next as usize).filter(|_| Some(next) != from)
+        })
+        .inspect(|_| looked())
     }
 
     /// The warnings about the ids that `tasks` carry, in warning order.
@@ -361,7 +361,9 @@ impl Snapshot {
         self.check(task.key);
         let id = task.id.clone()?;
         looked();
-        self.line(task).raw().get(id)
+        self.line(task)
+            .raw()
+            .get(id.start as usize..id.end as usize)
     }
 
     fn id_at(&self, index: usize) -> &[u8] {

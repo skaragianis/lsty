@@ -29,8 +29,7 @@ pub(crate) use ids::{
 };
 pub use load::load;
 pub(crate) use rank::{Lender, Wanted};
-pub(crate) use snapshot::TaskSet;
-pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};
+pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId, TaskSet};
 pub(crate) use sort::Order;
 
 pub use crate::{errs::FoundId, sortfield::SortField};
