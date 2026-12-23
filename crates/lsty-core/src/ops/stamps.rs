@@ -136,7 +136,8 @@ impl Tx {
                 Hint::Words(Words::StampWord)
             } else {
                 let again = run(Verb::Do);
-                unarchived(&self.snap, &again, self.archives).unwrap_or(again)
+                unarchived((&self.snap, &self.keeps), &again, self.archives)
+                    .unwrap_or(again)
             })
         } else if old.is_done() && !cur.is_done() {
             Some(run(Verb::Reopen))

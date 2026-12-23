@@ -854,6 +854,16 @@ const ERRORS: &[ErrRow] = &[
         "",
     ),
     (
+        "do that would archive two twins of three",
+        "B id:b\nA id:a dep:b\nC id:a\nD id:a\n",
+        "2,3",
+        Op::DoArchived,
+        Code::Blocked,
+        "task 2 is blocked by 1 (B)",
+        "use lsty id 2 --expect 'A' to give one a new id",
+        "",
+    ),
+    (
         "do that would archive a twin beside a blocked task",
         "B id:b\nA id:a dep:b\nC id:c\nD id:c\n",
         "2,3",

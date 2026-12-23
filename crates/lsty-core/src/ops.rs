@@ -67,7 +67,7 @@ pub use id::id;
 pub use ids::{IdSource, OsIds, fresh_id};
 pub use landing::{Compared, LIST_CHANGED, Landing, Stand};
 pub use lifecycle::{ClaimOpts, DoOpts};
-pub use moves::Keeps;
+pub use moves::{Keeps, held_back};
 pub use next::{NextParams, Reading, Started, Survey, next_read, next_start};
 pub use order::{Placement, deduplicate, down, reorder, up};
 pub use paste::{PasteLine, paste};

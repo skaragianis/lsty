@@ -4,12 +4,15 @@
 
 use std::{
     cell::{Cell, OnceCell},
+    collections::HashMap,
+    iter::successors,
     mem,
     sync::Arc,
 };
 
 use super::{
     reopen::kept,
+    restore::half_of,
     staged::{LineRef, Path},
     tx::{Tx, gone},
 };
@@ -97,6 +100,25 @@ pub(super) struct Sharers<'a> {
 }
 
 impl<'a> Sharers<'a> {
+    /// The `task` of `snap` and the lines with its id, `key`.
+    fn new(snap: &'a Snapshot, task: &'a Task, key: &[u8]) -> Self {
+        let (todo, done) = snap.sharers(key);
+        Self {
+            snap,
+            task,
+            line: snap.line(task),
+            todo,
+            done,
+        }
+    }
+
+    /// The file the other half of the task is in: the one its line is sent
+    /// `to`, or for a move back the other one.
+    fn there(self, to: Option<Sent<'_>>) -> Source {
+        let back = || self.task.source().pick(Source::Done, Source::Todo);
+        to.map_or_else(back, |sent| sent.dest)
+    }
+
     /// Its lines in a file, and what is asked of them.
     pub(super) fn of(self, source: Source, ask: Ask<'a>) -> Lines<'a> {
         Lines {
@@ -573,79 +595,55 @@ pub(super) struct Sent<'a> {
     raw: &'a Arc<[u8]>,
 }
 
-impl Tx {
-    /// The file of `source`, named without its folder.
-    pub(super) fn file_of(&self, source: Source) -> File {
-        fsio::file(source, self.snap.found().path(source))
-    }
+/// Whether a move of `task`, back without `to`, may find its other half: of
+/// an open task of the todo file it finds none, as nothing tells a done line
+/// of its words from a record of an earlier day.
+fn may_have_half(task: &Task, to: Option<Sent<'_>>) -> bool {
+    to.is_some() || task.state() == State::Done
+}
 
-    /// The text of the `id:` on the line of a task (see `Snapshot::id_text`).
-    pub(super) fn id_text(&self, id: TaskId) -> Option<Vec<u8>> {
-        let task = self.snap.task(id)?;
-        self.snap.id_text(task).map(<[u8]>::to_vec)
-    }
+/// What pairs the lines of an id, each with the other half of its move.
+#[derive(Debug, Default)]
+pub(super) struct Halves {
+    /// Both lines of each pair: a task and the copy of it in the other
+    /// file. Neither can be paired again.
+    pub(super) paired: TaskSet,
+    /// The lines of each id that many lines of a file share, filed by what
+    /// was asked of them, while the plan pairs lines.
+    pub(super) filed: HashMap<FiledBy, Filed>,
+}
 
-    /// The other half of the task `id`, what a move that stopped between
-    /// the files leaves, now taken, and the id that paired them: the
-    /// `proven` one, the first free line that is the line as the move
-    /// writes it, or else the only other copy of the task in the two
-    /// files. A line of the file it goes `to` that was done on another day
-    /// than the move's is no copy. Without `to` it is a move back, and the
-    /// half is in the other file: an open task of the todo file has none, as
-    /// nothing tells a done line of its words from a record of an earlier
-    /// day.
-    /// A line without an id has no copy, and nor has a line that only
-    /// shares the id. When yet another line has the id, `check_ids` looks
-    /// for it in the file the move leaves.
-    pub(super) fn copy_in(
+impl Halves {
+    /// The other half of `task`, which shares its id, as a move back finds
+    /// it when no line is paired yet.
+    fn back<'a>(
         &mut self,
-        id: TaskId,
+        snap: &'a Snapshot,
+        task: &'a Task,
+    ) -> Option<&'a Task> {
+        if !may_have_half(task, None) {
+            return None;
+        }
+        let all = Sharers::new(snap, task, snap.id_text(task)?);
+        self.find(all, None, half_of)
+    }
+
+    /// The other half of the task (see [`Tx::copy_in`]).
+    fn find<'a>(
+        &mut self,
+        all: Sharers<'a>,
         to: Option<Sent<'_>>,
         proven: impl FnOnce(&mut Self, Sharers<'_>) -> Option<usize>,
-    ) -> Option<(TaskId, Vec<u8>)> {
-        // Asked before the list is held, as most lines share no id.
-        if !self.snap.task(id)?.shares_id() {
-            return None;
-        }
-        let snap = Arc::clone(&self.snap);
-        let task = snap.task(id)?;
-        if to.is_none() && task.state() != State::Done {
-            return None;
-        }
-        let key = snap.id_text(task)?;
-        let other = task.source().pick(Source::Done, Source::Todo);
-        let source = to.map_or(other, |sent| sent.dest);
-        let (todo, done) = snap.sharers(key);
-        let lines = todo.len() + done.len();
-        // With no line in `source`, no copy elsewhere is asked for.
-        if source.pick(todo, done).is_empty() {
-            self.crowded.extend((lines > 1).then_some((id, false)));
-            return None;
-        }
-        let line = snap.line(task);
-        let all = Sharers {
-            snap: &snap,
-            task,
-            line,
-            todo,
-            done,
-        };
-        let proven = (lines > 2).then(|| proven(self, all)).flatten();
-        let proven = proven.and_then(|i| snap.sharer(i)).map(|(task, _)| task);
-        let found = proven.or_else(|| {
-            let day = line.day().or_else(|| to.map(|sent| day_of(sent.raw)));
+    ) -> Option<&'a Task> {
+        let many = all.todo.len() + all.done.len() > 2;
+        let proven = many.then(|| proven(self, all)).flatten();
+        let proven = proven.and_then(|i| all.snap.sharer(i));
+        proven.map(|(task, _)| task).or_else(|| {
+            let source = all.there(to);
+            let day = all.line.day();
+            let day = day.or_else(|| to.map(|sent| day_of(sent.raw)));
             self.only_copy(all, source, day)
-        });
-        let copy = found.map(Task::task_id);
-        self.paired.pair(id, copy, snap.tasks().len());
-        if lines > 1 + usize::from(copy.is_some()) {
-            // The identical half of a move back may be no twin.
-            let same = |copy: &Task| snap.line(copy).raw() == line.raw();
-            let half = to.is_none() && found.is_some_and(same);
-            self.crowded.push((id, half));
-            self.crowded.extend(copy.map(|copy| (copy, half)));
-        }
-        Some((copy?, key.to_vec()))
+        })
     }
 
     /// The only other copy of the task in the two files, when it is a free
@@ -722,6 +720,64 @@ impl Tx {
         };
         lines.at.get(at?).copied()
     }
+}
+
+impl Tx {
+    /// The file of `source`, named without its folder.
+    pub(super) fn file_of(&self, source: Source) -> File {
+        fsio::file(source, self.snap.found().path(source))
+    }
+
+    /// The text of the `id:` on the line of a task (see `Snapshot::id_text`).
+    pub(super) fn id_text(&self, id: TaskId) -> Option<Vec<u8>> {
+        let task = self.snap.task(id)?;
+        self.snap.id_text(task).map(<[u8]>::to_vec)
+    }
+
+    /// The other half of the task `id`, what a move that stopped between
+    /// the files leaves, now taken, and the id that paired them: the
+    /// `proven` one, the first free line that is the line as the move
+    /// writes it, or else the only other copy of the task in the two
+    /// files. A line of the file it goes `to` that was done on another day
+    /// than the move's is no copy. Without `to` it is a move back, and the
+    /// half is in the other file (see [`may_have_half`]).
+    /// A line without an id has no copy, and nor has a line that only
+    /// shares the id. When yet another line has the id, `check_ids` looks
+    /// for it in the file the move leaves.
+    pub(super) fn copy_in(
+        &mut self,
+        id: TaskId,
+        to: Option<Sent<'_>>,
+        proven: impl FnOnce(&mut Halves, Sharers<'_>) -> Option<usize>,
+    ) -> Option<(TaskId, Vec<u8>)> {
+        // Asked before the list is held, as most lines share no id.
+        let shares = self.snap.task(id)?.shares_id();
+        if !shares || !may_have_half(self.snap.task(id)?, to) {
+            return None;
+        }
+        let snap = Arc::clone(&self.snap);
+        let task = snap.task(id)?;
+        let key = snap.id_text(task)?;
+        let all = Sharers::new(&snap, task, key);
+        let source = all.there(to);
+        let lines = all.todo.len() + all.done.len();
+        // With no line in `source`, no copy elsewhere is asked for.
+        if source.pick(all.todo, all.done).is_empty() {
+            self.crowded.extend((lines > 1).then_some((id, false)));
+            return None;
+        }
+        let found = self.halves.find(all, to, proven);
+        let copy = found.map(Task::task_id);
+        self.halves.paired.pair(id, copy, snap.tasks().len());
+        if lines > 1 + usize::from(copy.is_some()) {
+            // The identical half of a move back may be no twin.
+            let same = |copy: &Task| snap.line(copy).raw() == all.line.raw();
+            let half = to.is_none() && found.is_some_and(same);
+            self.crowded.push((id, half));
+            self.crowded.extend(copy.map(|copy| (copy, half)));
+        }
+        Some((copy?, key.to_vec()))
+    }
 
     /// Says that a retry has finished what a crash left half done to the
     /// task now at `line`, with the `id:` that paired its copies: by that
@@ -766,13 +822,13 @@ impl Tx {
         raw: Arc<[u8]>,
     ) -> Result<(LineRef, Over)> {
         let half =
-            self.copy_in(id, Some(Sent { dest, raw: &raw }), |tx, all| {
+            self.copy_in(id, Some(Sent { dest, raw: &raw }), |halves, all| {
                 let mine = all.line.raw();
                 let bytes =
                     [Some(mine), Some(&*raw).filter(|raw| *raw != mine)];
                 let first = bytes.into_iter().flatten().filter_map(|bytes| {
                     let is = |line: &Line| line.raw() == bytes;
-                    tx.free_of(all.of(dest, Ask::Bytes(bytes)), is)
+                    halves.free_of(all.of(dest, Ask::Bytes(bytes)), is)
                 });
                 first.min()
             });
@@ -834,6 +890,99 @@ impl Tx {
     }
 }
 
+/// Whether a line with the id of `task` stays in the file that a call moving
+/// tasks to `dest` takes it out of, which refuses the call, when the lines
+/// that `leaves` is true of, `task` one of them, leave with it. Asked of each
+/// task of the call: one `Some(true)` refuses it. A `Some(false)` clears no
+/// other task, as the last line of an id that leaves answers for all. `keeps`
+/// is one for them all.
+///
+/// A task in `dest` already moves the half an interrupted move left in the
+/// other file. `None` where several of an id may each take one: only the
+/// call tells which stay.
+#[inline]
+pub fn held_back(
+    (snap, keeps): (&Snapshot, &Keeps),
+    task: &Task,
+    dest: Source,
+    leaves: impl Fn(&Task) -> bool,
+) -> Option<bool> {
+    let mut later = successors(snap.next_twin(task), |t| snap.next_twin(t))
+        .take_while(|t| t.task_id() > task.task_id());
+    if later.any(&leaves) {
+        return Some(false);
+    }
+    if task.source() == dest {
+        return held_across((snap, keeps), task, leaves);
+    }
+    if snap.ring(task, false).all(&leaves) {
+        return Some(false);
+    }
+    left_beside((snap, keeps), task, leaves)
+}
+
+/// [`held_back`] of a task in `dest` already, by the file that holds its
+/// half.
+#[inline]
+fn held_across(
+    (snap, keeps): (&Snapshot, &Keeps),
+    task: &Task,
+    leaves: impl Fn(&Task) -> bool,
+) -> Option<bool> {
+    if snap.ring(task, true).all(&leaves) {
+        return Some(false);
+    }
+    if snap.ring(task, false).any(|t| t != task && leaves(t)) {
+        return None;
+    }
+    // no half is a record of another day
+    let day = snap.line(task).day();
+    let near = |t: &Task| !leaves(t) && !snap.line(t).of_other_day(day);
+    let near = snap.ring(task, true).any(near);
+    Some(near && half_held((snap, keeps), task, leaves))
+}
+
+/// [`held_back`] of the last to leave where a twin stays: not by records of
+/// other days, when each line that leaves has its half beside them, nor by the
+/// half of a task of the call.
+#[cold]
+#[inline(never)]
+fn left_beside(
+    (snap, keeps): (&Snapshot, &Keeps),
+    task: &Task,
+    leaves: impl Fn(&Task) -> bool,
+) -> Option<bool> {
+    let mut leaving = snap.ring(task, false).filter(|line| leaves(line));
+    if task.id_across() && leaving.all(|line| keeps.is_whole(snap, line)) {
+        return Some(false);
+    }
+    let mut there = snap.ring(task, true).filter(|line| leaves(line));
+    match (there.next(), there.next()) {
+        (None, _) => Some(true),
+        (Some(other), None) => {
+            let half = Halves::default().back(snap, other);
+            let stays = |line: &Task| !leaves(line) && Some(line) != half;
+            Some(snap.ring(task, false).any(stays))
+        }
+        (Some(_), Some(_)) => None,
+    }
+}
+
+/// Whether the half of `task` leaves the other file and a line stays there.
+#[cold]
+#[inline(never)]
+fn half_held(
+    (snap, keeps): (&Snapshot, &Keeps),
+    task: &Task,
+    leaves: impl Fn(&Task) -> bool,
+) -> bool {
+    let half = Halves::default().back(snap, task);
+    let stays = |line: &Task| !leaves(line) && Some(line) != half;
+    half.is_some()
+        && snap.ring(task, true).any(stays)
+        && !keeps.is_whole(snap, task)
+}
+
 /// Which lines are the halves of a stopped move that is whole, as one command
 /// asks it: of the lines of an id for the first who ask, of every line at
 /// once when more do.
@@ -873,8 +1022,7 @@ impl Keeps {
     }
 }
 
-/// The done line of each whole move (see [`Keeps::is_whole`]), the only half
-/// that is asked about.
+/// Both lines of each whole move (see [`Keeps::is_whole`]).
 fn whole_moves(snap: &Snapshot) -> TaskSet {
     let all = snap.tasks().len();
     let (mut whole, mut days) = (TaskSet::default(), Vec::new());
@@ -899,7 +1047,7 @@ fn whole_moves(snap: &Snapshot) -> TaskSet {
                 continue;
             };
             if is_move([a, b]) {
-                whole.insert(b.0.task_id(), all);
+                whole.pair(a.0.task_id(), Some(b.0.task_id()), all);
             }
         }
     }

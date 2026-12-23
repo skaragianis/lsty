@@ -8,6 +8,7 @@ use super::{
     env::{Actor, Env, Unmarked},
     ids::Taken,
     lifecycle::{DoOpts, refuse_blocked, refuse_unstarted},
+    moves::{Keeps, held_back},
     refs::Target,
     result::{Outcome, renewal},
     run::run,
@@ -18,7 +19,7 @@ use super::{
 };
 use crate::{
     errs::{After, Clause, Hint, Of, Place, Result, Source, TaskWords, Verb},
-    list::{Snapshot, State, Task, TaskId},
+    list::{Snapshot, State, Task, TaskId, TaskSet},
     todotxt::{Line, Parts, anchored},
 };
 
@@ -31,7 +32,7 @@ fn do_blocked_hint(tx: &Tx, task: &Task, archives: bool) -> Hint {
     let typed = tx.typed(task.task_id());
     let again = tx.call_step(Verb::Do, (task, typed), After::IgnoreBlocked);
     let snap = tx.snapshot();
-    if let Some(renew) = unarchived(snap, &again, archives) {
+    if let Some(renew) = unarchived((snap, &tx.keeps), &again, archives) {
         return renew;
     }
     // Nothing on a cycle can be finished first.
@@ -44,24 +45,45 @@ fn do_blocked_hint(tx: &Tx, task: &Task, archives: bool) -> Hint {
 /// The step before the call `again`, which `archives` what it completes or
 /// not, when it cannot archive a task: to give that one a new id.
 pub(super) fn unarchived(
-    snap: &Snapshot,
+    (snap, keeps): (&Snapshot, &Keeps),
     again: &Hint,
     archives: bool,
 ) -> Option<Hint> {
-    let held = held_in(snap, again).filter(|_| archives)?;
+    let held = held_in((snap, keeps), again).filter(|_| archives)?;
     Some(renewal(snap, held, snap.name(held, held.handle())))
 }
 
 /// The first task the call `again` cannot archive: another line with its id
 /// stays in the todo file.
-fn held_in<'a>(snap: &'a Snapshot, again: &Hint) -> Option<&'a Task> {
+fn held_in<'a>(
+    (snap, keeps): (&'a Snapshot, &Keeps),
+    again: &Hint,
+) -> Option<&'a Task> {
     let Hint::Run(call) = again else { return None };
     let named = call.names().iter().filter_map(|name| match name.place {
         Some(Place::Read(nr)) => snap.at(name.source, nr),
         _ => None,
     });
     // a done one is passed over, and stays
-    snap.first_held(named.filter(|t| t.state() != State::Done))
+    let moved: Vec<&Task> =
+        named.filter(|t| t.state() != State::Done).collect();
+    let mut ids = TaskSet::default();
+    for task in &moved {
+        ids.insert(task.task_id(), snap.tasks().len());
+    }
+    let leaves = |t: &Task| ids.contains(t.task_id());
+    let is_held = |task: &&&Task| {
+        held_back((snap, keeps), task, Source::Done, leaves) == Some(true)
+    };
+    // one of those with an id answers for all, so the first is looked up
+    let held: HashSet<_> = moved
+        .iter()
+        .filter(is_held)
+        .filter_map(|task| snap.id_text(task))
+        .collect();
+    let is_named =
+        |task: &&Task| snap.id_text(task).is_some_and(|id| held.contains(id));
+    moved.into_iter().find(is_named)
 }
 
 /// Completes each target. A task of the done file is accepted, and is a
@@ -164,7 +186,8 @@ fn refuse_unready(
     let id = task.task_id();
     refuse_unstarted(tx, &env.actor, (id, task))?;
     // A prerequisite of the call is done by the time its turn comes.
-    if tx.snapshot().waits_outside(task, &fin.call) && !fin.opts.ignore_blocked
+    if tx.snapshot().waits_outside(task, |t| fin.call.contains(&t))
+        && !fin.opts.ignore_blocked
     {
         // the call hinted names no line of the done file, which could keep
         // it from archiving

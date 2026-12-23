@@ -301,6 +301,18 @@ const ERRORS: &[ErrRow] = &[
         "use lsty del 1",
         Some("done"),
     ),
+    // `id` would leave it as it is: the reopening names the line to change
+    (
+        "done task, its half beside a twin",
+        "x 2026-09-28 Fix id:k\n",
+        Some("x 2026-09-28 Fix id:k\nx 2026-09-28 Plan id:k\n"),
+        (Source::Todo, 1),
+        Some(Priority::A),
+        Code::WrongState,
+        "1 is done",
+        "use lsty reopen 1 first",
+        Some("done"),
+    ),
     (
         "done file",
         "Buy\n",

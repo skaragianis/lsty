@@ -77,11 +77,11 @@ impl Eol {
 
 /// The day a done line records: its completion date, or none written. A
 /// line that is not done records none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Day(pub(super) Option<Stamp>);
 
 /// A calendar date as written, `YYYY-MM-DD`; always ten ASCII bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Stamp(pub(super) [u8; 10]);
 
 impl Stamp {

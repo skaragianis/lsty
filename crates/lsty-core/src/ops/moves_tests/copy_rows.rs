@@ -928,6 +928,18 @@ pub(super) const RESTORE: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "two identical records of the done file are no halves",
+        done: Some("x 2026-09-28 B id:k\nx 2026-09-28 B id:k\n"),
+        refs: "done:1",
+        op: Op::Restore(false),
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:2",
+            "use lsty id done:1 --expect 'B' to give one a new id",
+        )),
+        ..BASE
+    },
+    Case {
         name: "two identical halves beside a record are twins",
         todo: "x 2026-09-28 B id:k\n",
         done: Some(

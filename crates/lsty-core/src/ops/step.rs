@@ -1,15 +1,17 @@
 //! The call a hint gives: chosen by the checks that call will meet, asked
 //! of the task it names, never copied from the call that was refused.
 
-use std::collections::HashSet;
-
 use super::{
-    Actor, claim::held_by_other, lifecycle::undep_hint, moves::Keeps,
-    reopen::reopens_empty, tx::hinted,
+    Actor,
+    claim::held_by_other,
+    lifecycle::undep_hint,
+    moves::{Keeps, held_back},
+    reopen::reopens_empty,
+    tx::hinted,
 };
 use crate::{
     errs::{After, Call, Given, Hint, Name, Source, Verb, Words},
-    list::{Claim, Snapshot, State, Task, TaskId, expect_arg},
+    list::{Claim, Snapshot, State, Task, TaskSet, expect_arg},
 };
 
 /// Why no call passes.
@@ -48,6 +50,21 @@ pub fn passing(
     } else {
         verb
     })
+}
+
+/// Whether a twin of `task`, a line of the done file, stays there and holds
+/// it back when those that `leaves` is true of go back (see [`held_back`]).
+fn stays(
+    asked: (&Snapshot, &Keeps),
+    task: &Task,
+    leaves: impl Fn(&Task) -> bool,
+) -> Option<bool> {
+    if task.source() == Source::Todo {
+        // `id` gives a line of the todo file no other id for one of the done
+        // file: the refused reopening names the line that takes one
+        return Some(false);
+    }
+    held_back(asked, task, Source::Todo, leaves)
 }
 
 /// [`passing`] but for the other lines with the id of `task`.
@@ -137,35 +154,23 @@ fn waits(task: &Task, (want, after): (Verb, After)) -> bool {
 
 /// Whether each task of `call` passes as `want` with all of them in it.
 fn each_passes(
-    (snap, by): (&Snapshot, (&Actor, Given)),
+    (snap, keeps, by): (&Snapshot, &Keeps, (&Actor, Given)),
     (want, after): (Verb, After),
     call: &[(Name, &Task)],
 ) -> bool {
-    // only a do is asked what it waits for
-    let ids = (want == Verb::Do)
-        .then(|| call.iter().map(|(_, task)| task.task_id()).collect());
-    let archived = |t: &&Task| t.source() == Source::Done;
-    let leaving = call.iter().map(|&(_, task)| task).filter(archived);
-    call.iter().all(|(_, task)| {
-        let after = after_call(snap, task, after, ids.as_ref());
-        own_step(snap, task, (want, after), by) == Ok(want)
-    }) && snap.first_held(leaving).is_none()
-}
-
-/// What a call of the tasks `ids`, none but of a do, wants after `task`
-/// for `after`. The blocked check it meets is a do's, which finishes a
-/// prerequisite of the call before the task waiting for it: only one
-/// outside the call blocks.
-fn after_call(
-    snap: &Snapshot,
-    task: &Task,
-    after: After,
-    ids: Option<&HashSet<TaskId>>,
-) -> After {
-    match ids {
-        Some(ids) if !snap.waits_outside(task, ids) => After::IgnoreBlocked,
-        _ => after,
+    let mut ids = TaskSet::default();
+    for (_, task) in call {
+        ids.insert(task.task_id(), snap.tasks().len());
     }
+    // the last line of an id tells whether one stays, so it is asked first
+    call.iter().rev().all(|(_, task)| {
+        let past =
+            want == Verb::Do && !snap.waits_outside(task, |t| ids.contains(t));
+        let after = if past { After::IgnoreBlocked } else { after };
+        let named = |t: &Task| ids.contains(t.task_id());
+        own_step(snap, task, (want, after), by) == Ok(want)
+            && stays((snap, keeps), task, named) == Some(false)
+    })
 }
 
 /// The hint of the call [`passing`] chooses for `refused`, the task a
@@ -185,7 +190,8 @@ pub(super) fn step_of(
     hinted();
     let cycle = want == Verb::Do && refused.cycle();
     let after = if cycle { After::IgnoreBlocked } else { after };
-    let each = |call: &Vec<_>| each_passes((snap, by), (want, after), call);
+    let each =
+        |call: &Vec<_>| each_passes((snap, keeps, by), (want, after), call);
     if let Some(call) = call.filter(each) {
         return chosen((snap, by), (want, want), call, after);
     }

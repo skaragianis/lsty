@@ -3,7 +3,7 @@
 use super::{
     env::Env,
     lifecycle::ClaimOpts,
-    moves::{Ask, Fit, Sharers},
+    moves::{Ask, Fit, Halves, Sharers},
     refs::Target,
     reopen::{reopens_to, unfinished},
     result::Outcome,
@@ -101,19 +101,19 @@ pub(super) fn finish_move_back(
 /// The first free line of the other file that is the other half of the done
 /// task: the bytes it has, or for an archived one what reopening it gives,
 /// whole, or else but for its claim.
-fn half_of(tx: &mut Tx, all: Sharers<'_>) -> Option<usize> {
+pub(super) fn half_of(halves: &mut Halves, all: Sharers<'_>) -> Option<usize> {
     let (task, line) = (all.task, all.line);
     let same = |other: &Line| other.raw() == line.raw();
     if task.source() == Source::Todo {
         let ask = Ask::Bytes(line.raw());
-        return tx.free_of(all.of(Source::Done, ask), same);
+        return halves.free_of(all.of(Source::Done, ask), same);
     }
     // Without a mark, an open line has the bytes it has.
     let bytes = all.of(Source::Todo, Ask::Bytes(line.raw()));
-    let bare = (!line.is_done()).then(|| tx.free_of(bytes, same));
+    let bare = (!line.is_done()).then(|| halves.free_of(bytes, same));
     let mut fits = |fit| {
         let is = |open: &Line| same(open) || reopens_to(line, open, fit);
-        tx.free_of(all.of(Source::Todo, Ask::Fit(fit, task, line)), is)
+        halves.free_of(all.of(Source::Todo, Ask::Fit(fit, task, line)), is)
     };
     let whole = bare.flatten().into_iter().chain(fits(Fit::Whole)).min();
     whole.or_else(|| fits(Fit::ButClaims))

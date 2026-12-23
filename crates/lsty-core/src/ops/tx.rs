@@ -15,7 +15,7 @@ use super::{
     finish::closed_as,
     holders::Holders,
     landing::{Landing, list_changed},
-    moves::{Filed, FiledBy, Keeps},
+    moves::{Halves, Keeps},
     refs::{Landed, Target, find, no_task},
     reopen::reopens_empty,
     result::Passed,
@@ -126,16 +126,12 @@ pub(super) struct Tx {
     /// The new id of the line each replaced id found: a `dep:` on it
     /// follows.
     pub(super) renamed: HashMap<Vec<u8>, FoundId>,
-    /// Both lines of each pair: a task and the copy of it in the other
-    /// file. Neither can be paired again.
-    pub(super) paired: TaskSet,
+    /// What the moves pair the two halves of a task by.
+    pub(super) halves: Halves,
     /// The moved tasks, and the copies they were paired with, whose id is
     /// on yet another line, each with whether its move back found the
     /// identical half.
     pub(super) crowded: Vec<(TaskId, bool)>,
-    /// The lines of each id that many lines of a file share, filed by what
-    /// was asked of them, while the plan pairs lines.
-    pub(super) filed: HashMap<FiledBy, Filed>,
     /// The task the last move took out of its file and the row it went to
     /// in the other ([`Tx::moved_to`]). A note about a task moved follows
     /// its move at once, before any other move.
@@ -235,9 +231,8 @@ impl Tx {
             passes: Vec::new(),
             lost: Vec::new(),
             renamed: HashMap::new(),
-            paired: TaskSet::default(),
+            halves: Halves::default(),
             crowded: Vec::new(),
-            filed: HashMap::new(),
             sent: None,
             log: None,
             reads: (Read::default(), Read::default()),
@@ -628,7 +623,7 @@ impl Tx {
                 continue;
             };
             // The other half of a task a move paired is the same task.
-            if seen.insert(id, tasks) && !self.paired.contains(id) {
+            if seen.insert(id, tasks) && !self.halves.paired.contains(id) {
                 self.mark_primary(id)?;
                 each(self, id)?;
             }
@@ -798,7 +793,7 @@ impl Tx {
         let mut passes = std::mem::take(&mut self.passes);
         let untrue = passes.extract_if(.., |pass| {
             let was = self.primary.get(pass.at).and_then(|p| p.was);
-            was.filter(|&id| self.paired.contains(id))
+            was.filter(|&id| self.halves.paired.contains(id))
                 .and_then(|id| self.current(id))
                 .is_some_and(|line| closed_as(&line) != pass.why)
         });
