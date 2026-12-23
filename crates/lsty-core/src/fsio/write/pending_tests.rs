@@ -149,14 +149,8 @@ const STOPS: [Stop; 10] = [
 
 /// What the error of a write of `paths` that stopped after `renamed` of
 /// them says: which were written, as a field too, and that the next write
-/// finishes it, only when some and not all were, and the record is there.
-/// Then every file stands, else those renamed.
-fn stop_says(
-    halted: &Halted,
-    paths: &[PathBuf],
-    renamed: usize,
-    record: bool,
-) {
+/// finishes it, only when some and not all were. It wrote when any was.
+fn stop_says(halted: &Halted, paths: &[PathBuf], renamed: usize) {
     let err = &halted.error;
     let names = |ps: &[PathBuf]| -> Vec<String> {
         ps.iter().map(|p| base_name_text(p)).collect()
@@ -169,10 +163,9 @@ fn stop_says(
     let field = Field::Strs(written.iter().map(lossy_path).collect());
     assert_eq!(err.field("written"), some.then_some(&field), "{err}");
     let hint = err.hint(&Lsty::CLI);
-    let want = (some && record).then_some("the next write finishes it");
+    let want = some.then_some("the next write finishes it");
     assert_eq!(hint.as_deref(), want, "{err}");
-    let stands = if want.is_some() { paths.len() } else { renamed };
-    assert_eq!(halted.stands, stands, "{err}");
+    assert_eq!(halted.wrote, renamed > 0, "{err}");
 }
 
 /// A one-file write has no record, and a stop at a call it does not make
@@ -190,7 +183,7 @@ fn a_stop_leaves_the_temps_and_the_record_of_the_rest() {
             let err =
                 write_new(&paths, &crash_at_nth(point, skip)).unwrap_err();
             assert!(is_crash(&err.error), "{point} {skip}");
-            stop_says(&err, &paths, renamed, record);
+            stop_says(&err, &paths, renamed);
             let mut want: Vec<_> = paths
                 .iter()
                 .skip(renamed)
@@ -845,11 +838,12 @@ fn a_record_whose_folder_is_gone_says_it_changed() {
     assert_eq!(finish(&paths, &OsHooks).unwrap(), None);
 }
 
-/// A folder or a link (even to a file) at the record's name: a write goes
-/// on without a record, and the scan reads it as none and leaves it. A
-/// finish reads a link to a list's file as a record that does not parse.
+/// A folder or a link (even to a file) at the record's name: a write of two
+/// files keeps no record, so it writes nothing, names the path and leaves
+/// what is there; the scan reads it as none. A finish reads a link to a
+/// list's file as a record that does not parse.
 #[test]
-fn a_non_file_at_the_record_name_is_no_record() {
+fn a_non_file_at_the_record_name_refuses_the_write() {
     type NonFile = (
         &'static str,
         fn(&Path, &Path) -> io::Result<()>,
@@ -866,24 +860,17 @@ fn a_non_file_at_the_record_name_is_no_record() {
         let record = d.join(pending_file(&d));
         make(&record, &paths[0]).unwrap();
         put(&paths[0], "old", 0o644);
+        put(&paths[1], "old", 0o644);
         assert!(!clean_orphans(&paths[0]).unwrap(), "{name}");
-        write_new(&paths, &OsHooks).unwrap();
-        assert_eq!(texts(&paths), ["new", "new"], "{name}");
+        let halted = write_new(&paths, &OsHooks).unwrap_err();
+        let said = halted.error.to_string();
+        let named = said.contains(&lossy_path(&record));
+        assert!(named && !halted.wrote, "{name}: {said}");
+        assert_eq!(texts(&paths), ["old", "old"], "{name}");
+        let left = (temps(&d), temps(&d.join("sub")));
+        assert_eq!(left, (vec![pending_file(&d)], vec![]), "{name}");
         assert!(kept(&record), "{name}");
         assert_eq!(finish(&paths, &OsHooks).unwrap(), None, "{name}");
-        // A write that stops after the first file says so, and promises
-        // nothing: no record is there for the next write to finish. (The
-        // finish above took a link away.)
-        if fs::symlink_metadata(&record).is_err() {
-            make(&record, &paths[0]).unwrap();
-        }
-        let hooks = crash_at("after rename");
-        let err = write_new(&paths, &hooks).unwrap_err().error;
-        let first = err.said().clauses().first();
-        let want =
-            Clause::Stopped(vec!["todo.txt".into()], vec!["done.txt".into()]);
-        assert_eq!(first, Some(&want), "{name}");
-        assert_eq!(err.hint(&Lsty::CLI), None, "{name}");
     }
 }
 

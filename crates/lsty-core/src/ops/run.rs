@@ -374,12 +374,8 @@ impl Sealed {
             return Ok(self.report(env, action, &order));
         };
         let e = told(halted.error, self.tx.finished.as_ref());
-        // The report file is written after those of `order`.
-        let stand = &order[..halted.stands.min(order.len())];
-        if let Some(slot) = env.stopped
-            && !stand.is_empty()
-        {
-            slot.set(Some(self.report(env, action, stand).stopped()));
+        if let Some(slot) = env.stopped.filter(|_| halted.wrote) {
+            slot.set(Some(self.report(env, action, &order).stopped()));
         }
         Err(e)
     }
