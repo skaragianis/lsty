@@ -166,7 +166,7 @@ fn escape(rest: &[u8]) -> Option<(u8, usize)> {
 
 /// Whether the plain form of `name`, a project or context, reads back in the
 /// filter text as the same name.
-pub fn reads_plain(name: &str) -> bool {
+fn reads_plain(name: &str) -> bool {
     // without these bytes only the marks at its end can change a name
     let odd = |b| {
         matches!(b, b' ' | b'\t' | b'\n' | b'`' | b'+' | b'@' | b'|' | b'"')
@@ -189,25 +189,32 @@ pub fn write_name(kind: Kind, name: &[u8]) -> String {
 
 /// The quoted form of `name` in the filter text: `"` and `\` escaped, a
 /// byte that is not valid UTF-8 as `\xNN`.
-pub fn write_quoted(kind: Kind, name: &[u8]) -> String {
+fn write_quoted(kind: Kind, name: &[u8]) -> String {
     let mut out = String::with_capacity(name.len() + 3);
     out.push_str(sigil(kind));
     out.push('"');
     for chunk in name.utf8_chunks() {
-        let mut rest = chunk.valid();
-        while let Some(at) = rest.find(['"', '\\']) {
-            out.push_str(&rest[..at]);
-            out.push('\\');
-            out.push_str(&rest[at..=at]);
-            rest = &rest[at + 1..];
-        }
-        out.push_str(rest);
+        write_escaped(&mut out, chunk.valid());
         for &byte in chunk.invalid() {
             write!(out, "\\x{byte:02x}").ok();
         }
     }
     out.push('"');
     out
+}
+
+/// Writes `text` to `out` as the filter text has it between quotes, with its
+/// `"` and `\` escaped.
+pub fn write_escaped(out: &mut String, text: &str) {
+    let mut from = 0;
+    for (at, b) in text.bytes().enumerate() {
+        if matches!(b, b'"' | b'\\') {
+            out.push_str(&text[from..at]);
+            out.push('\\');
+            from = at;
+        }
+    }
+    out.push_str(&text[from..]);
 }
 
 /// The key and value of an atom with exactly one colon and a key.

@@ -1679,6 +1679,7 @@ fn refusals_name_the_field() {
     assert_eq!(err.text("field"), Some("due"));
     for c in crate::todotxt::BREAKS {
         let text = format!("a{c}b");
+        assert_eq!(crate::todotxt::word_of(text.as_bytes()), None, "{c:?}");
         let refused = |err: Error, what: &str| {
             assert_eq!(err.code(), Code::InvalidValue, "{c:?}");
             assert_eq!(err.message(), format!("{what} is one line"), "{c:?}");
@@ -1705,6 +1706,8 @@ fn refusals_name_the_field() {
             "a task",
         );
     }
+    // the insert line offers it: only a command line cannot hold a NUL
+    assert_eq!(crate::todotxt::word_of(b"a\0b"), Some("a\0b"));
     assert_eq!(dir.todo(), "Call\n");
 }
 

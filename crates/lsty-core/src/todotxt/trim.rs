@@ -23,7 +23,27 @@ pub fn one_line(text: &str) -> (String, usize) {
 /// `raw` as a word to put in a text: none when it is not UTF-8 or holds a
 /// line break, as the word put there would be another, or be refused.
 pub fn word_of(raw: &[u8]) -> Option<&str> {
-    str::from_utf8(raw).ok().filter(|w| !w.contains(BREAKS))
+    word_without(raw, |c| BREAKS.contains(&c))
+}
+
+/// [`word_of`] for a word of a command line, which no NUL byte can be in.
+pub fn argument_of(raw: &[u8]) -> Option<&str> {
+    word_without(raw, |c| c == '\0' || BREAKS.contains(&c))
+}
+
+/// `raw` as text, if it is UTF-8 with none of the `refused` characters:
+/// line breaks and control characters before them.
+fn word_without(raw: &[u8], refused: fn(char) -> bool) -> Option<&str> {
+    // each of them has one of these bytes, and few words do; no early end
+    #[expect(
+        clippy::needless_bitwise_bool,
+        reason = "with no jumps the compiler tests many bytes at once"
+    )]
+    let odd = raw.iter().fold(false, |any, b| {
+        any | (*b <= b'\r') | (*b == 0xc2) | (*b == 0xe2)
+    });
+    let word = str::from_utf8(raw).ok()?;
+    (!odd || !word.contains(refused)).then_some(word)
 }
 
 /// `bytes` without the spaces and tabs around its words. A carriage

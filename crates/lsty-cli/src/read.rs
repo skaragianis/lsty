@@ -190,16 +190,17 @@ fn select<'s>(
     sel
 }
 
-/// The projects or contexts `lsprj` and `lsc` list with no filter, as the
-/// file holds them, in the order listed.
-pub(crate) fn listed_names(
+/// What `read` makes of the projects or contexts `lsprj` and `lsc` list with
+/// no filter, as the file holds them, in the order listed.
+pub(crate) fn listed_names<T>(
     call: &Call<'_>,
     kind: Kind,
-) -> Result<Vec<Vec<u8>>> {
+    read: impl FnOnce(&mut dyn Iterator<Item = &[u8]>) -> T,
+) -> Result<T> {
     let snap = call.load()?;
     let sel = select(call, &snap, &Query::default(), false, None);
     let names = snap.names(&sel.shown, kind);
-    Ok(names.into_keys().map(<[u8]>::to_vec).collect())
+    Ok(read(&mut names.into_keys()))
 }
 
 /// The filter's warnings, then those about the shown tasks.
