@@ -176,7 +176,7 @@ fn parse_alt(
 fn quoted_name(kind: Kind, body: &str, text: &str) -> Result<Alt, Error> {
     atom::decode_quoted_name(body)
         .and_then(|name| {
-            holds_name(kind, &name)
+            holds_name(&name)
                 .then(|| atom::named(kind, &name))
                 .ok_or(Filter::NamesNothing)
         })

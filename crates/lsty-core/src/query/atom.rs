@@ -108,8 +108,7 @@ fn token(text: &str) -> Option<Alt> {
     let trimmed = trim_name(name.as_bytes());
     // A sigil alone is any name; a word that holds no one name a task can
     // hold is searched for as written.
-    (name.is_empty() || holds_name(kind, trimmed))
-        .then(|| named(kind, trimmed))
+    (name.is_empty() || holds_name(trimmed)).then(|| named(kind, trimmed))
 }
 
 /// The kind of name `text` opens as, a project for `+` and a context for
@@ -165,40 +164,49 @@ fn escape(rest: &[u8]) -> Option<(u8, usize)> {
     }
 }
 
+/// Whether the plain form of `name`, a project or context, reads back in the
+/// filter text as the same name.
+pub fn reads_plain(name: &str) -> bool {
+    // without these bytes only the marks at its end can change a name
+    let odd = |b| {
+        matches!(b, b' ' | b'\t' | b'\n' | b'`' | b'+' | b'@' | b'|' | b'"')
+    };
+    if name.bytes().any(odd) {
+        return holds_name(name.as_bytes()) && !name.contains(['|', '"']);
+    }
+    trim_name(name.as_bytes()).len() == name.len()
+}
+
 /// What a project or context's `name` under `kind` is written as in the
 /// filter text: the plain form when it reads back as the same name, the
 /// quoted form otherwise.
 pub fn write_name(kind: Kind, name: &[u8]) -> String {
-    let sigil = sigil(kind);
-    let plain = format!("{sigil}{}", crate::errs::lossy(name));
-    let round_trips = match super::Query::parse(&plain) {
-        Ok(q) => q
-            .names_of(kind)
-            .is_some_and(|n| !n.negated && n.names == [name]),
-        Err(_) => false,
-    };
-    if round_trips {
-        plain
-    } else {
-        format!("{sigil}\"{}\"", quote_name(name))
+    match str::from_utf8(name) {
+        Ok(plain) if reads_plain(plain) => [sigil(kind), plain].concat(),
+        _ => write_quoted(kind, name),
     }
 }
 
-/// `name` as the content of a quoted name: `"` and `\` escaped, a byte
-/// that is not valid UTF-8 as `\xNN`.
-fn quote_name(name: &[u8]) -> String {
-    let mut out = String::new();
+/// The quoted form of `name` in the filter text: `"` and `\` escaped, a
+/// byte that is not valid UTF-8 as `\xNN`.
+pub fn write_quoted(kind: Kind, name: &[u8]) -> String {
+    let mut out = String::with_capacity(name.len() + 3);
+    out.push_str(sigil(kind));
+    out.push('"');
     for chunk in name.utf8_chunks() {
-        for ch in chunk.valid().chars() {
-            if matches!(ch, '"' | '\\') {
-                out.push('\\');
-            }
-            out.push(ch);
+        let mut rest = chunk.valid();
+        while let Some(at) = rest.find(['"', '\\']) {
+            out.push_str(&rest[..at]);
+            out.push('\\');
+            out.push_str(&rest[at..=at]);
+            rest = &rest[at + 1..];
         }
+        out.push_str(rest);
         for &byte in chunk.invalid() {
             write!(out, "\\x{byte:02x}").ok();
         }
     }
+    out.push('"');
     out
 }
 
