@@ -2,10 +2,16 @@
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
-use lsty_core::{errs::lossy, todotxt::Line};
+use lsty_core::{
+    errs::lossy,
+    lock::{Cancel, Mode, Want, acquire},
+    todotxt::Line,
+};
 
 use super::{
     commands::{COMMANDS, Command},
@@ -580,6 +586,30 @@ const REFUSED: &[Refused] = &[
     (&["next"], 0, NEXT),
     (&["next", "--start"], 0, NEXT),
 ];
+
+/// The number is told after a run that writes nothing, which takes no lock
+/// a reader holds up.
+#[test]
+fn a_refused_number_waits_for_no_reader() {
+    let fake = fake().var("LSTY_OWNER", "agent1");
+    let want = [Want {
+        file: fake.path().join("todo.txt"),
+        mode: Mode::Shared,
+    }];
+    let mut held =
+        acquire(&want, Duration::from_millis(200), &Cancel::new()).unwrap();
+    let ran = fake.run(&["pri", "2", "A", "--no-config"]);
+    held.release().unwrap();
+    assert!(ran.err.contains("agents name tasks by id"), "{}", ran.err);
+    // a list that cannot be read has no id to hint
+    fs::set_permissions(&want[0].file, fs::Permissions::from_mode(0o000))
+        .unwrap();
+    if fs::read(&want[0].file).is_ok() {
+        return; // root reads it anyway
+    }
+    let ran = fake.run(&["pri", "2", "A", "--no-config"]);
+    assert_eq!(ran.err, "lsty: agents name tasks by id\n");
+}
 
 #[test]
 fn a_refusal_hints_a_call_that_runs() {
