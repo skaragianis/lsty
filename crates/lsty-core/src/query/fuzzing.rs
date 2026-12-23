@@ -10,7 +10,7 @@ use crate::{
         Params, Snapshot,
         test_util::{params, snapshot_of},
     },
-    todotxt::{Kind, holds_name},
+    todotxt::{Kind, Line},
 };
 
 const LINE: &[u8] =
@@ -58,6 +58,14 @@ fn snapshot() -> &'static (Snapshot, Params) {
     SNAPSHOT.get_or_init(build)
 }
 
+/// Whether a line with the project `name` alone holds that one name.
+fn a_line_holds(name: &[u8]) -> bool {
+    let line = Line::parse([b"+", name].concat());
+    !name.contains(&b'\n')
+        && matches!(&line.tokens().collect::<Vec<_>>()[..],
+            [t] if t.kind == Kind::Project && t.value == name)
+}
+
 /// Any text either parses as a query or is refused as an invalid `filter`
 /// value, and a parsed query can be evaluated.
 ///
@@ -72,7 +80,7 @@ pub fn query_property(data: &[u8]) {
             let names = found.names.into_iter().map(<[u8]>::to_vec);
             Some((found.negated, names.collect()))
         });
-        if holds_name(Kind::Project, data) {
+        if a_line_holds(data) {
             assert_eq!(
                 parsed.ok().flatten(),
                 Some((false, vec![data.to_vec()]))

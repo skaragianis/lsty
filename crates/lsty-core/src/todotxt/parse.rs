@@ -269,23 +269,27 @@ impl Iterator for Words<'_> {
 }
 
 /// The length of the token at the start of `rest`: up to the next gap or,
-/// in a word that starts with `+` or `@`, up to a later `+` or `@`
-/// followed by a letter, a digit or a non-ASCII byte, where a new name
-/// starts.
+/// in a word that starts with `+` or `@`, up to where a new name starts.
 fn word_len(rest: &[u8]) -> usize {
-    let is_sigil = |b: Option<&u8>| matches!(b, Some(b'+' | b'@'));
     let starts = is_sigil(rest.first());
+    let ends = |(i, b): (usize, &u8)| {
+        is_gap(*b) || (starts && i > 0 && opens_name(rest, i, Some(b)))
+    };
+    rest.iter().enumerate().position(ends).unwrap_or(rest.len())
+}
+
+fn is_sigil(b: Option<&u8>) -> bool {
+    matches!(b, Some(b'+' | b'@'))
+}
+
+/// Whether a new name starts at `b`, byte `i` of a name or of a word that
+/// starts with `+` or `@`: at a later `+` or `@` followed by a letter, a
+/// digit or a non-ASCII byte.
+pub(super) fn opens_name(word: &[u8], i: usize, b: Option<&u8>) -> bool {
     let letter = |b: Option<&u8>| {
         b.is_some_and(|b| !b.is_ascii() || b.is_ascii_alphanumeric())
     };
-    let ends = |(i, b): (usize, &u8)| {
-        is_gap(*b)
-            || (starts
-                && i > 0
-                && is_sigil(Some(b))
-                && letter(rest.get(i + 1)))
-    };
-    rest.iter().enumerate().position(ends).unwrap_or(rest.len())
+    is_sigil(b) && letter(word.get(i + 1))
 }
 
 /// `words`, but a word that lies in or touches a quoted span is a plain
@@ -324,7 +328,7 @@ pub fn inside_span(desc: &[u8], at: usize) -> bool {
 /// a byte range that includes the backticks. A backtick opens a span and
 /// the next one closes it; two in a row quote nothing, and a backtick
 /// with no later one is plain.
-fn next_span(raw: &[u8], from: usize) -> Option<(usize, usize)> {
+pub(super) fn next_span(raw: &[u8], from: usize) -> Option<(usize, usize)> {
     let tick = |from: usize| {
         Some(from + raw.get(from..)?.iter().position(|b| *b == b'`')?)
     };

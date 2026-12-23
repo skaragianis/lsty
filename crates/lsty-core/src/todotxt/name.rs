@@ -1,4 +1,7 @@
-use super::{Kind, Line};
+use super::{
+    Kind,
+    parse::{is_gap, next_span, opens_name},
+};
 
 /// What separates the parts of a name.
 pub const SEPARATORS: [char; 2] = ['.', '/'];
@@ -11,13 +14,16 @@ pub const fn sigil(kind: Kind) -> &'static str {
     }
 }
 
-/// Whether a task can hold `name` as a project or context of `kind`: the
-/// word that writes it, alone on a line, reads back as that one name.
-pub(crate) fn holds_name(kind: Kind, name: &[u8]) -> bool {
-    let line = Line::parse([sigil(kind).as_bytes(), name].concat());
-    !name.contains(&b'\n')
-        && matches!(&line.tokens().collect::<Vec<_>>()[..],
-            [t] if t.kind == kind && t.value == name)
+/// Whether a task can hold `name` as a project or context: the word that
+/// writes it, alone on a line, reads back as that one name.
+pub(crate) fn holds_name(name: &[u8]) -> bool {
+    let ends = |(i, b): (usize, &u8)| {
+        is_gap(*b) || *b == b'\n' || opens_name(name, i, Some(b))
+    };
+    !name.is_empty()
+        && trim_name(name).len() == name.len()
+        && !name.iter().enumerate().any(ends)
+        && next_span(name, 0).is_none()
 }
 
 /// `name` without the sentence marks that end it: a project or context

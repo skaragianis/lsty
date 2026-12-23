@@ -1,6 +1,7 @@
 use super::{
     Names, Query,
     test_util::{hits, parse},
+    write_name,
 };
 use crate::errs::{Code, Field, Lsty};
 
@@ -290,5 +291,31 @@ fn a_term_of_only_projects_or_only_contexts_reads_as_names() {
             names: wanted.to_vec(),
         };
         assert_eq!(query.names_of(kind), Some(want), "{text}");
+    }
+    // A name is written plain when that reads back as the same name.
+    let written: &[(&[u8], &str)] = &[
+        (b"a", "+a"),
+        (b"v1.2", "+v1.2"),
+        (b"work/x", "+work/x"),
+        ("caf\u{e9}".as_bytes(), "+caf\u{e9}"),
+        (br"a\b", r"+a\b"),
+        (b"c++", "+c++"),
+        (b"a`b", "+a`b"),
+        (b"a\r", "+a\r"),
+        (b"a+b", r#"+"a+b""#),
+        (b"a@b", r#"+"a@b""#),
+        (b"a b", r#"+"a b""#),
+        (b"a\tb", "+\"a\tb\""),
+        (b"a\nb", "+\"a\nb\""),
+        (b"a`b`", r#"+"a`b`""#),
+        (b"a.", r#"+"a.""#),
+        (b"a+.", r#"+"a+.""#),
+        (b"a|b", r#"+"a|b""#),
+        (b"a|b+", r#"+"a|b+""#),
+        (br#"a"b\c"#, r#"+"a\"b\\c""#),
+        (b"a\xffb", r#"+"a\xffb""#),
+    ];
+    for &(name, want) in written {
+        assert_eq!(write_name(Kind::Project, name), want);
     }
 }
