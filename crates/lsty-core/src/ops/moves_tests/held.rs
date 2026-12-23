@@ -3,7 +3,7 @@
 use super::{Code, Op, Source, Toggle, apply, folder};
 use crate::{
     errs::{After, Given, Verb},
-    list::{State, Task, test_util::snapshot},
+    list::{Snapshot, State, Task, test_util::snapshot},
     ops::{
         Actor, Keeps, held_back, passing,
         test_util::{Counted, counted, snapshot as read},
@@ -48,8 +48,10 @@ fn agrees((todo, done): (&[&str], &[&str]), chosen: u32, op: Op) {
         picked.iter().map(|t| t.source().numbered(t.nr())).collect();
     let refs = refs.join(",");
     let name = format!("{refs} of {todo:?} and {done:?}, archives {archives}");
+    // the first of a list this small walks its id, any other has the set
+    let keeps = Keeps::default();
     let asked: Vec<_> = (picked.iter().filter(|t| leaves(t)))
-        .map(|t| held_back((&snap, &Keeps::default()), t, dest, leaves))
+        .map(|t| held_back((&snap, &keeps), t, dest, leaves))
         .collect();
     let held = asked.contains(&Some(true)).then_some(Code::Ambiguous);
     if held.is_none() && asked.contains(&None) {
@@ -65,6 +67,25 @@ fn agrees((todo, done): (&[&str], &[&str]), chosen: u32, op: Op) {
     let dir = folder(text(todo), Some(&text(done)));
     let refused = apply(&dir.env(), op, &refs).err().map(|e| e.code());
     assert_eq!(held, refused, "{name}");
+    step_agrees((&snap, &keeps), &picked, refused.is_some(), &name);
+}
+
+/// The step a hint names for a line of the done file `picked` alone: a new id
+/// when its reopen is `refused`.
+fn step_agrees(
+    list: (&Snapshot, &Keeps),
+    picked: &[&Task],
+    refused: bool,
+    name: &str,
+) {
+    if let [task] = *picked
+        && task.source() == Source::Done
+    {
+        let by = (&Actor::Human, Given::default());
+        let want = (Verb::Reopen, After::None);
+        let step = passing(list, task, want, by);
+        assert_eq!(step == Ok(Verb::Id), refused, "{name}: step");
+    }
 }
 
 /// [`agrees`] for every choice of the first `n` lines.
@@ -95,20 +116,21 @@ fn a_task_is_held_back_as_the_call_refuses_it() {
     }
 }
 
-/// A call that moves no line out of the done file is not held back by one
-/// there, and a restore is, as a reopen.
+/// A line of the done file beside its twin needs a new id first, whatever is
+/// wanted; one of the todo file, which `id` leaves as it is, does not.
 #[test]
-fn only_a_call_that_takes_a_line_back_passes_as_a_new_id() {
-    let twin = "x 2026-09-28 C id:k";
-    let snap = snapshot(&["B id:k"], &["x 2026-09-28 B id:k", twin]);
+fn only_a_line_of_the_done_file_passes_as_a_new_id() {
+    let half = "x 2026-09-28 B id:k";
+    let snap = snapshot(&["B id:k", half], &[half, "x 2026-09-28 C id:k"]);
     let passes = |nr: usize, want: Verb| {
         let task = snap.tasks().get(nr).expect("a task");
         let by = (&Actor::Human, Given::default());
         passing((&snap, &Keeps::default()), task, (want, After::None), by).ok()
     };
     assert_eq!(passes(0, Verb::Start), Some(Verb::Start));
-    assert_eq!(passes(1, Verb::Restore), Some(Verb::Id));
-    assert_eq!(passes(1, Verb::Del), Some(Verb::Id));
+    assert_eq!(passes(1, Verb::Pri), Some(Verb::Pri));
+    assert_eq!(passes(2, Verb::Restore), Some(Verb::Id));
+    assert_eq!(passes(2, Verb::Del), Some(Verb::Id));
 }
 
 /// The light of `x` over the `n` done rows of `todo`, and over every other
@@ -126,14 +148,10 @@ pub(in crate::ops) fn lit(
         Source::Todo => true,
         Source::Done => beside && t.nr().index() % 2 == 1,
     };
+    let keeps = Keeps::default();
     counted(|| {
         for task in snap.tasks().iter().filter(|t| leaves(t)) {
-            let held = held_back(
-                (&snap, &Keeps::default()),
-                task,
-                Source::Todo,
-                leaves,
-            );
+            let held = held_back((&snap, &keeps), task, Source::Todo, leaves);
             assert_ne!(held, Some(true), "nothing of another day holds it");
         }
     })

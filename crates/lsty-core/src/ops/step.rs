@@ -74,9 +74,19 @@ fn own_step(
     (want, after): (Verb, After),
     by: (&Actor, Given),
 ) -> Result<Verb, Stop> {
-    let archived = task.source() == Source::Done;
     let empties = reopens_empty(snap.line(task));
-    let closed = match want {
+    match (is_closed(snap, task, want, empties), empties) {
+        (true, true) => Ok(Verb::Del),
+        (true, false) => Ok(Verb::Reopen),
+        (false, _) => open_step(snap, task, (want, after), by),
+    }
+}
+
+/// Whether `want` waits for `task` to be reopened first, or for a line that
+/// `empties` when it is, to be deleted.
+fn is_closed(snap: &Snapshot, task: &Task, want: Verb, empties: bool) -> bool {
+    let archived = task.source() == Source::Done;
+    match want {
         Verb::Reopen => true,
         // A line of the todo file is reopened, not restored.
         Verb::Restore => !archived || empties,
@@ -86,11 +96,6 @@ fn own_step(
         Verb::Del | Verb::Do | Verb::Pri => archived,
         // A claim of a done line is changed only once it is open.
         Verb::Start | Verb::Stop => archived || task.state() == State::Done,
-    };
-    match (closed, empties) {
-        (true, true) => Ok(Verb::Del),
-        (true, false) => Ok(Verb::Reopen),
-        (false, _) => open_step(snap, task, (want, after), by),
     }
 }
 
