@@ -207,12 +207,16 @@ fn depri_done() {
     );
     assert_eq!(err.text("state"), Some("done"));
     // the hint repeats the whole call with the reopen
-    let dir = folder("x 2026-09-28 (A) Fix\n(B) Plan\n", None);
-    let err = depri(&dir.env(), &[Target::todo(2), Target::todo(1)]);
-    assert_eq!(parts(&err.unwrap_err()).2, "use lsty reopen 2 1 first");
-    let pairs = [pair(2, None), pair(1, None)];
-    let err = pri(&dir.env(), &pairs).unwrap_err();
-    assert_eq!(parts(&err).2, "use lsty reopen 2 1 first");
+    // also where the half of a line is beside a twin
+    let halves = "x 2026-09-28 (A) Fix id:k\nx 2026-09-28 C id:k\n";
+    for done in [None, Some(halves)] {
+        let dir = folder("x 2026-09-28 (A) Fix id:k\n(B) Plan\n", done);
+        let err = depri(&dir.env(), &[Target::todo(2), Target::todo(1)]);
+        assert_eq!(parts(&err.unwrap_err()).2, "use lsty reopen 2 1 first");
+        let pairs = [pair(2, None), pair(1, None)];
+        let err = pri(&dir.env(), &pairs).unwrap_err();
+        assert_eq!(parts(&err).2, "use lsty reopen 2 1 first");
+    }
 }
 
 #[test]
