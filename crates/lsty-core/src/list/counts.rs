@@ -16,16 +16,22 @@ pub struct Count {
     pub total: usize,
 }
 
+/// The count of a name and the levels below it. A type of its own, so that
+/// the map of these shares no code with the one of [`Snapshot::names`]: the
+/// compiler inlines a map's code only where one place uses it.
+#[derive(Default)]
+struct Rolled(Count);
+
 /// Counts a task under `name`. Only a task of the todo file lists a name:
 /// those come first, so a name the done file is the first to give is its
 /// alone and is left out.
 fn tally<'n>(
-    counts: &mut BTreeMap<&'n [u8], Count>,
+    counts: &mut BTreeMap<&'n [u8], Rolled>,
     name: &'n [u8],
     in_todo: bool,
     open: bool,
 ) {
-    let count = if in_todo {
+    let Rolled(count) = if in_todo {
         counts.entry(name).or_default()
     } else if let Some(count) = counts.get_mut(name) {
         count
@@ -47,7 +53,7 @@ impl Snapshot {
         kind: Kind,
         counts: impl Fn(&Task) -> bool,
     ) -> BTreeMap<Vec<u8>, Count> {
-        let mut tallies: BTreeMap<&[u8], Count> = BTreeMap::new();
+        let mut tallies: BTreeMap<&[u8], Rolled> = BTreeMap::new();
         let mut keys: Vec<&[u8]> = Vec::new();
         for task in self.tasks() {
             keys.clear();
@@ -62,7 +68,7 @@ impl Snapshot {
             }
         }
         let owned = tallies.into_iter();
-        owned.map(|(name, count)| (name.to_vec(), count)).collect()
+        owned.map(|(name, n)| (name.to_vec(), n.0)).collect()
     }
 
     /// The count of a name of `kind` that no task of the todo file carries:
