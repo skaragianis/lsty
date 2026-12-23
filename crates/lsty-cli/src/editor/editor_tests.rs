@@ -544,13 +544,21 @@ const HELD_TYPED: &str =
 
 #[test]
 fn a_held_claim_stops_an_agent_before_the_editor_starts() {
-    let fake = typing(fake(HELD), HELD_TYPED);
-    let ran = edit(&fake, &["id:k3f9", "--owner", "agent1"]);
-    assert_eq!(ran.code, 3, "{}", ran.err);
-    assert!(ran.err.contains("is claimed by agent2"), "{}", ran.err);
-    assert_eq!(ran.edited().len(), 0);
-    assert_eq!(temp_files(&fake).len(), 0);
-    assert_eq!(fake.todo(), HELD);
+    let claimed = (3, "is claimed by agent2");
+    for (args, (code, said)) in [
+        (&["id:k3f9"][..], claimed),
+        // a number is refused only when the call would pass by id
+        (&["1"], claimed),
+        (&["1", "--takeover"], (2, "agents name tasks by id")),
+    ] {
+        let fake = typing(fake(HELD), HELD_TYPED);
+        let ran = edit(&fake, &[args, &["--owner", "agent1"]].concat());
+        assert_eq!(ran.code, code, "{args:?}: {}", ran.err);
+        assert!(ran.err.contains(said), "{args:?}: {}", ran.err);
+        assert_eq!(ran.edited().len(), 0, "{args:?}");
+        assert_eq!(temp_files(&fake).len(), 0, "{args:?}");
+        assert_eq!(fake.todo(), HELD);
+    }
 }
 
 #[test]

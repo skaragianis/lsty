@@ -103,6 +103,12 @@ impl Target {
         self
     }
 
+    /// Names the task by `id`, in place of its number and the text typed.
+    pub(super) fn take_id(&mut self, id: Id) {
+        self.key = Key::Id(id);
+        self.given = None;
+    }
+
     /// Accepts a task of the done file too.
     #[must_use]
     pub(crate) const fn archived(mut self) -> Self {

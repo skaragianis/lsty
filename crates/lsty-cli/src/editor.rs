@@ -40,6 +40,10 @@ pub(crate) fn edit(call: &Call<'_>, env: &Env<'_>) -> Result<Output> {
     call.bind([&mut target])?;
     let snap = call.load()?;
     let plan = prepare_edit(&snap, &call.ops.actor, &target, claim(call))?;
+    // no editor opens for a call that would be refused after it
+    if let Some((_, refusal)) = call.by_number.take() {
+        return Err(refusal);
+    }
     run_edit(call, env, &plan)
 }
 

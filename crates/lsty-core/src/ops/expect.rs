@@ -13,6 +13,21 @@ use crate::{
     todotxt::Kind,
 };
 
+/// Names each of `targets` by the id that finds its task, in whichever file
+/// that is; false, leaving all as they are, when one has none.
+pub fn name_by_id(snap: &Snapshot, targets: &mut [&mut Target]) -> bool {
+    let ids = targets
+        .iter()
+        .map(|t| snap.found_id(resolve(snap, t).ok()?));
+    let Some(ids) = ids.collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    for (target, id) in targets.iter_mut().zip(ids) {
+        target.take_id(id.id().clone());
+    }
+    true
+}
+
 /// The hint that gives an agent the way to name `targets` by id. When an
 /// id finds each, a todo.txt task, that id: in `call` (the command and, if
 /// it is one number and plain, the arguments after it), the call itself

@@ -2,7 +2,7 @@
 //! line of the TUI does: the human acts, nothing is printed, and a write
 //! hands back what the operation did.
 
-use std::{collections::HashMap, io::BufRead, path::Path};
+use std::{cell::Cell, collections::HashMap, io::BufRead, path::Path};
 
 use lsty_core::{
     errs::{At, Clause, Code, Error, Field, Result, Usage},
@@ -129,6 +129,7 @@ pub fn run_inline(
         _ => {}
     }
     let call = Call {
+        by_number: Cell::default(),
         command,
         home,
         parsed: &parsed,

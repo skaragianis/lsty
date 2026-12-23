@@ -8,7 +8,7 @@ use std::{
 use lsty_core::{errs::lossy, todotxt::Line};
 
 use super::{
-    commands::COMMANDS,
+    commands::{COMMANDS, Command},
     parse::Opt,
     run_tests::{Fake, Ran},
 };
@@ -157,9 +157,28 @@ const REFUSED: &[Refused] = &[
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty id 3 --expect 'Write docs'\n",
     ),
+    // a number typed `02` is named by its id too
+    (
+        &["do", "02"],
+        3,
+        "lsty: k3f9 is not started\n\
+         hint: start it first: lsty start id:k3f9\n",
+    ),
+    (
+        &["tag", "02", "pri:B"],
+        3,
+        "lsty: k3f9: a priority isn't set by tag\n\
+         hint: use lsty pri id:k3f9 B\n",
+    ),
+    // the number is the last thing told: two priorities for one task first
+    (
+        &["pri", "id:k3f9", "A", "2", "B", "4", "C", "2", "D"],
+        2,
+        "lsty: k3f9 is given two different priorities\n",
+    ),
     (
         // a number given twice is named once
-        &["pri", "id:k3f9", "A", "2", "B", "4", "C", "2", "D"],
+        &["pri", "2", "B", "4", "C", "2", "B"],
         2,
         "lsty: agents name tasks by id\nhint: use id:k3f9 for 2, id:b for 4\n",
     ),
@@ -314,6 +333,7 @@ const REFUSED: &[Refused] = &[
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty restore done:1 --expect 'Old'\n",
     ),
+    // the number is told last: this line's id finds it, and it is archived
     (
         // each takes the command's own verb: the first is named
         &["restore", "done:1,done:3"],
@@ -323,9 +343,8 @@ const REFUSED: &[Refused] = &[
     ),
     (
         &["del", "done:1"],
-        2,
-        "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty reopen done:1 --expect 'Old'\n",
+        3,
+        "lsty: o is archived\nhint: use lsty reopen id:o first\n",
     ),
     (
         &["del", "1", "--expect", "Call client"],
@@ -335,9 +354,8 @@ const REFUSED: &[Refused] = &[
     ),
     (
         &["pri", "done:1", "A"],
-        2,
-        "lsty: agents name tasks by id\n\
-         hint: use id: \u{2014} lsty reopen done:1 --expect 'Old'\n",
+        3,
+        "lsty: o is archived\nhint: use lsty reopen id:o first\n",
     ),
     (
         &["restore", "done:1"],
@@ -541,7 +559,7 @@ fn a_refusal_hints_a_call_that_runs() {
             let now = fs::read_to_string(fake.path().join(name)).unwrap();
             assert_eq!(now, text, "{args:?}: {name}");
         }
-        runs_as_printed(&fake, &ran, args, 0);
+        runs_as_printed(&fake, &ran, args);
     }
 }
 
@@ -621,21 +639,18 @@ fn an_agent_gets_from_a_blocked_start_to_a_start() {
 const TAILS: &[&str] =
     &[" first", " to give one a new id", " to give it a new id"];
 
-/// Of a message, the call after `lsty ` that a person can run as printed,
-/// and whether it repeats the refused call by id; `None` where `lsty`
-/// starts words, not a call.
-fn call_in(said: &str) -> Option<(bool, Vec<String>)> {
+/// Of a message, the call after `lsty ` that a person can run as printed;
+/// `None` where `lsty` starts words, not a call.
+fn call_in(said: &str) -> Option<Vec<String>> {
     let (before, call) = said.split_once("lsty ")?;
     let prose = ["usage: ", "pick another task with "];
     if prose.iter().any(|p| before.ends_with(p)) {
         return None;
     }
-    let by_id =
-        before.starts_with("use id:") && !before.starts_with("use id: ");
     let call = TAILS
         .iter()
         .fold(call, |c, t| c.strip_suffix(t).unwrap_or(c));
-    Some((by_id, shell_words(call)))
+    Some(shell_words(call))
 }
 
 /// The options a hint's command repeats, when its command takes them.
@@ -646,16 +661,10 @@ const REPEATED: &[(&str, Opt)] = &[
 ];
 
 /// Each call `ran` prints (its hint, a `use lsty …` of its output) runs
-/// on `fake` as it was: to exit 0, or, repeating the refused call by id,
-/// to be no usage error, its own calls held the same way, `depth` deep.
-/// Each repeats the options of `case` its command takes, and no message
-/// tells a call that gave `--takeover` to pass it only when told to.
-fn runs_as_printed(
-    fake: &Fake,
-    ran: &Ran,
-    case: &[&str],
-    depth: usize,
-) -> usize {
+/// on `fake` as it was, to exit 0. Each repeats the options of `case` its
+/// command takes, and no message tells a call that gave `--takeover` to pass
+/// it only when told to.
+fn runs_as_printed(fake: &Fake, ran: &Ran, case: &[&str]) -> usize {
     let hints = ran.err.lines().filter_map(|l| l.strip_prefix("hint: "));
     let uses = ran.out.lines().filter(|l| l.contains("use lsty "));
     let saved = files(&fake.path());
@@ -663,7 +672,7 @@ fn runs_as_printed(
     let told = said.contains("pass --takeover only");
     assert!(!(told && case.contains(&"--takeover")), "{case:?}: {said}");
     let mut run = 0;
-    for (by_id, words) in hints.chain(uses).filter_map(call_in) {
+    for words in hints.chain(uses).filter_map(call_in) {
         put_back(&fake.path(), &saved);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let command = words
@@ -677,14 +686,8 @@ fn runs_as_printed(
         }
         let again = fake.run(&words);
         run += 1;
-        let case = format!("{case:?} -> {words:?}");
-        if by_id {
-            assert!(depth < 3, "{case}: by id 3 deep");
-            assert_ne!(again.code, 2, "{case}: {}", again.err);
-            run += runs_as_printed(fake, &again, &words, depth + 1);
-        } else {
-            assert_eq!(again.code, 0, "{case}: {}{}", again.err, again.out);
-        }
+        let said = again.err + &again.out;
+        assert_eq!(again.code, 0, "{case:?} -> {words:?}: {said}");
     }
     put_back(&fake.path(), &saved);
     run
@@ -948,69 +951,103 @@ fn swept() -> Vec<Swept> {
     named
 }
 
-/// Every write on tasks, in each form, on each line, and whether the line
-/// is on a cycle.
-fn sweep() -> Vec<(Vec<String>, bool)> {
+/// One call of the sweep.
+struct Case {
+    args: Vec<String>,
+    /// Its task is on a dependency cycle.
+    cycle: bool,
+    /// An agent names a task by its number with no guard.
+    unnamed: bool,
+}
+
+impl Case {
+    /// The same call by a person.
+    fn by_a_person(&self) -> Self {
+        Self {
+            args: [&self.args[..], &["--human".to_owned()]].concat(),
+            cycle: self.cycle,
+            unnamed: false,
+        }
+    }
+}
+
+/// `command` in each form on one swept line, by an agent, and by a person
+/// where nothing is guarded.
+fn cases_of(
+    command: &Command,
+    (reference, guard, cycle): &Swept,
+) -> Vec<Case> {
+    let (name, synopsis) = command.synopsis.split_once(' ').unwrap();
+    let taken = REPEATED.iter().filter(|(_, o)| command.opts.contains(o));
+    let flags: Vec<Vec<String>> = [vec![]]
+        .into_iter()
+        .chain(taken.map(|(flag, _)| vec![(*flag).to_owned()]))
+        .collect();
+    let bare = guard.is_empty() && !reference.starts_with("id:");
+    let forms = calls(synopsis, reference);
+    let lines = forms.iter().flat_map(|f| {
+        let line = [&[name.to_owned()], &f[..], guard].concat();
+        flags.iter().map(move |flag| [&line[..], flag].concat())
+    });
+    let by_agent = lines.map(|line| Case {
+        unnamed: bare && line.contains(reference),
+        args: [line, vec!["--no-config".to_owned()]].concat(),
+        cycle: *cycle,
+    });
+    let both = by_agent.flat_map(|agent| {
+        let person = guard.is_empty().then(|| agent.by_a_person());
+        [Some(agent), person].into_iter().flatten()
+    });
+    both.collect()
+}
+
+/// Every write on tasks, in each form, on each line.
+fn sweep() -> Vec<Case> {
     // and the call that says how to go on with a claim
     let next = [
         &["next", "--no-config"][..],
         &["next", "--start", "--no-config"],
     ];
-    let owned = |c: &[&str]| c.iter().map(|w| (*w).to_owned()).collect();
-    let mut cases: Vec<(Vec<String>, bool)> =
-        next.iter().map(|c| (owned(c), false)).collect();
+    let mut cases: Vec<Case> = next
+        .iter()
+        .map(|words| Case {
+            args: words.iter().map(|w| (*w).to_owned()).collect(),
+            cycle: false,
+            unnamed: false,
+        })
+        .collect();
     for command in COMMANDS.iter().filter(|c| c.writes && c.tasks) {
-        let (name, synopsis) = command.synopsis.split_once(' ').unwrap();
-        let taken = REPEATED.iter().filter(|(_, o)| command.opts.contains(o));
-        let flags: Vec<Vec<String>> = [vec![]]
-            .into_iter()
-            .chain(taken.map(|(flag, _)| vec![(*flag).to_owned()]))
-            .collect();
         // each line alone, and beside one of another's claim on no task
         let beside = swept().into_iter().flat_map(|(r, guard, cycle)| {
             let two = format!("{r},id:f");
             let two = (r != "id:f").then(|| (two, guard.clone(), cycle));
             [(r, guard, cycle)].into_iter().chain(two)
         });
-        for (reference, guard, cycle) in &beside.collect::<Vec<_>>() {
-            // an agent, and a person where nothing is guarded
-            let actors: &[&[&str]] = if guard.is_empty() {
-                &[&["--no-config"], &["--no-config", "--human"]]
-            } else {
-                &[&["--no-config"]]
-            };
-            let forms = calls(synopsis, reference);
-            let args = forms.iter().flat_map(|f| {
-                let line = [&[name.to_owned()], &f[..], guard].concat();
-                flags.iter().map(move |flag| [&line[..], flag].concat())
-            });
-            let args: Vec<Vec<String>> = args.collect();
-            for actor in actors {
-                let actor = actor.iter().map(|a| (*a).to_owned());
-                let actor: Vec<String> = actor.collect();
-                let each =
-                    args.iter().map(|a| ([&a[..], &actor].concat(), *cycle));
-                cases.extend(each);
-            }
-        }
+        cases.extend(beside.flat_map(|line| cases_of(command, &line)));
     }
     cases
 }
 
 /// Runs a case on the swept list and every call it prints; how many ran.
-fn holds((args, cycle): &(Vec<String>, bool)) -> usize {
+fn holds(case: &Case) -> usize {
     let fake = Fake::new()
         .file("todo.txt", SWEPT)
         .file("done.txt", SWEPT_DONE)
         .var("TODO_FILE", "todo.txt")
         .var("LSTY_OWNER", "agent1");
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let args: Vec<&str> = case.args.iter().map(String::as_str).collect();
+    let saved = case.unnamed.then(|| files(&fake.path()));
     let ran = fake.run(&args);
+    // an agent's unguarded number writes nothing
+    if let Some(saved) = saved {
+        assert_ne!(ran.code, 0, "{args:?}: {}", ran.out);
+        assert_eq!(files(&fake.path()), saved, "{args:?}");
+    }
     // on a cycle nothing it waits for can be finished first
     let said = ran.err.clone() + &ran.out;
     let finish = said.contains("finish what it waits for");
-    assert!(!(finish && *cycle), "{args:?}: {said}");
-    runs_as_printed(&fake, &ran, &args, 0)
+    assert!(!(finish && case.cycle), "{args:?}: {said}");
+    runs_as_printed(&fake, &ran, &args)
 }
 
 /// The parts of the sweep, each short enough for the limit of a test.

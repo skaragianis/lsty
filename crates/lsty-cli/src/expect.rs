@@ -3,10 +3,10 @@
 
 use lsty_core::{
     errs::{
-        After, At, Code, Error, Given, Result, Source, Usage, Verb, Words,
+        After, At, Code, Error, Given, Msg, Result, Source, Usage, Verb, Words,
     },
-    list::Task,
-    ops::{DoOpts, Target, id_hint, parse_some, passing},
+    list::{Snapshot, Task},
+    ops::{DoOpts, Target, id_hint, name_by_id, parse_some, passing},
 };
 
 use crate::{
@@ -53,7 +53,7 @@ impl Call<'_> {
         for (target, text) in nrs.iter_mut().zip(expects) {
             target.set_expect(text.as_str(), exact);
         }
-        self.check_by_id(&nrs, expects.len())
+        self.check_by_id(&mut nrs, expects.len())
     }
 
     /// The tasks of a command: the ones a caller selected, else the typed
@@ -127,7 +127,14 @@ impl Call<'_> {
         Ok(Bound { targets, rest })
     }
 
-    fn check_by_id(&self, nrs: &[&mut Target], expects: usize) -> Result<()> {
+    /// Refuses an agent's number on a write. Where an id finds each
+    /// numbered target, names them by it instead and keeps the refusal,
+    /// which [`mutate`](Self::mutate) tells after all the call's own.
+    fn check_by_id(
+        &self,
+        nrs: &mut [&mut Target],
+        expects: usize,
+    ) -> Result<()> {
         let name = self.command.name;
         if self.ops.actor.is_human() || !self.command.writes {
             return Ok(());
@@ -138,34 +145,44 @@ impl Call<'_> {
         if expects == nrs.len() && by_number(name, nrs) {
             return Ok(());
         }
+        let refused = |hint| usage(Usage::AgentsById).with_hint(hint);
+        let Ok(snap) = self.ops.load() else {
+            return Err(refused(Msg::default()));
+        };
+        let refusal = refused(self.by_id_hint(&snap, nrs)?);
+        if !name_by_id(&snap, nrs) {
+            return Err(refusal);
+        }
+        self.by_number.set(Some((snap, refusal)));
+        Ok(())
+    }
+
+    /// The call that gives the numbered task by its id, empty when there is
+    /// none; an error when a task is not the one its `--expect` names.
+    fn by_id_hint(&self, snap: &Snapshot, nrs: &[&mut Target]) -> Result<Msg> {
+        let name = self.command.name;
         let targets: Vec<&Target> = nrs.iter().map(|t| &**t).collect();
         let given = Given::from(DoOpts {
             claim: claim(self),
             archive: self.toggle(Opt::Archive, Opt::NoArchive),
             ..DoOpts::default()
         });
-        let hint = self.ops.load().and_then(|snap| {
-            // A line of the todo file takes an id; one of the done file the
-            // call that passes for the command, which is the reopening's
-            // but for a restore and an id.
-            let verb = |t: &Target, task: &Task| {
-                let want = match (on_done(t), name) {
-                    (false, _) | (true, "id") => Verb::Id,
-                    (true, "restore") => Verb::Restore,
-                    (true, _) => Verb::Reopen,
-                };
-                let by = (&self.ops.actor, given);
-                passing(&snap, task, (want, After::None), by).unwrap_or(want)
+        // A line of the todo file takes an id; one of the done file the
+        // call that passes for the command, which is the reopening's but
+        // for a restore and an id.
+        let verb = |t: &Target, task: &Task| {
+            let want = match (on_done(t), name) {
+                (false, _) | (true, "id") => Verb::Id,
+                (true, "restore") => Verb::Restore,
+                (true, _) => Verb::Reopen,
             };
-            let call = (name, self.plain_call(&targets), given);
-            id_hint(&snap, &targets, call, verb)
-        });
-        match hint {
-            Err(e) if e.code() == Code::ExpectMismatch => Err(e),
-            hint => {
-                Err(usage(Usage::AgentsById)
-                    .with_hint(hint.unwrap_or_default()))
-            }
+            let by = (&self.ops.actor, given);
+            passing(snap, task, (want, After::None), by).unwrap_or(want)
+        };
+        let call = (name, self.plain_call(&targets), given);
+        match id_hint(snap, &targets, call, verb) {
+            Err(e) if e.code() != Code::ExpectMismatch => Ok(Msg::default()),
+            hint => hint,
         }
     }
 
