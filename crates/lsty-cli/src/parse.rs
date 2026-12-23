@@ -239,6 +239,8 @@ impl Parsed {
     /// `lsty `, then the options of the line that choose its list and, when
     /// its command takes them, its actor (`--owner`, `--human`).
     pub(crate) fn lsty(&self) -> Lsty {
+        #[cfg(test)]
+        SPELLED.with(|n| n.set(n.get() + 1));
         let mut words = self.list_words();
         if self.command.is_some_and(|c| c.takes(Opt::Owner)) {
             if let Some(owner) = self.opts.first(Opt::Owner) {
@@ -250,6 +252,14 @@ impl Parsed {
         }
         Lsty::cli(words.iter().map(|w| shell_word(w) + " ").collect())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times the start of a command was spelled, so that a test
+    /// can hold a write that says no command to none.
+    pub(crate) static SPELLED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// What the last token of a line is.
