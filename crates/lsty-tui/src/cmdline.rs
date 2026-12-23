@@ -23,7 +23,7 @@ use crate::{
     messages,
     model::Model,
     msg::Cmd,
-    press::{Answer, Refusal, Summary, decide},
+    press::{Answer, Refusal, decide},
     prompt::summarize,
     rows::Row,
     words::split_words,
@@ -335,7 +335,7 @@ impl Model {
         hi: usize,
     ) -> Option<Refusal> {
         let rows = self.rows_between(lo, hi);
-        let summary = Summary::of(&self.snap, self.clock.today(), lo, rows);
+        let summary = self.summary_of(lo, rows);
         let Answer::Refused(why) = decide(action, self, &summary) else {
             return None;
         };
