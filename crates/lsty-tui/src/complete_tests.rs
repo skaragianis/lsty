@@ -138,6 +138,10 @@ fn names_come_from_both_files_in_byte_order() {
     assert_eq!(labels(&model), ["@email", "@phone"]);
     let model = typing(dir.path(), " +zzz");
     assert_eq!(labels(&model), Vec::<String>::new());
+    // A name that would be put in as another word, or be refused, is not
+    // offered.
+    let dir = workdir(b"+caf\xe9 +a\xe2\x80\xa8b +a\x07b\nx\n");
+    assert_eq!(labels(&typing(dir.path(), " +")), ["+a\u{7}b"]);
 }
 
 // A sentence that ends in a name adds no name of its own, and typing the
@@ -527,6 +531,15 @@ fn files_are_the_entries_of_the_folder_the_path_names() {
     fs::write(root.join("docs/b c.pdf"), "").unwrap();
     fs::write(root.join("notes.md"), "").unwrap();
     fs::write(root.join(".hidden"), "").unwrap();
+    // A name no `file:` word can hold is not offered.
+    fs::write(root.join("docs/b\nc"), "").unwrap();
+    // Only Linux takes a name that is not UTF-8.
+    #[cfg(target_os = "linux")]
+    {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let bad = OsStr::from_bytes(b"b\xe9");
+        fs::write(root.join("docs").join(bad), "").unwrap();
+    }
     let rows: [(&str, &[&str]); 8] = [
         (" file:", &["docs/", "done.txt", "notes.md", "todo.txt"]),
         (" file:d", &["docs/", "done.txt"]),

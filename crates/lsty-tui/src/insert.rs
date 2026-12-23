@@ -13,7 +13,7 @@ use lsty_core::{
 
 use crate::{
     actions::places,
-    candidates::tokens_of,
+    candidates::{tokens_of, word_of},
     complete::Completion,
     field::{Field, is_sep},
     focus::Keys,
@@ -330,9 +330,10 @@ impl Model {
             (Kind::Project, config.inherit_project),
             (Kind::Context, config.inherit_context),
         ] {
-            for name in tokens_of(line, kind).filter(|_| on) {
+            let names = tokens_of(line, kind).filter(|_| on);
+            for name in names.filter_map(word_of) {
                 out.push(' ');
-                out.push_str(&errs::lossy(name));
+                out.push_str(name);
             }
         }
         out

@@ -333,8 +333,9 @@ fn a_new_task_differing_from_its_prefill_by_a_no_break_space_is_kept() {
 }
 
 /// What the field of a new task holds after `keys` opened it.
-fn opened(config: Config, todo: &str, keys_: &str) -> String {
-    let (_dir, mut model) = workdir_model(todo, config);
+fn opened(config: Config, todo: impl AsRef<[u8]>, keys_: &str) -> String {
+    let dir = workdir(todo);
+    let mut model = started(deps(dir.path(), config));
     for part in keys_.split('|') {
         settled(&mut model, part);
     }
@@ -356,6 +357,9 @@ fn a_new_task_starts_with_the_projects_of_the_task_beside_it() {
     ] {
         assert_eq!(opened(alone(), todo, keys_), want, "{case}");
     }
+    // A name is filled in byte for byte, or left out.
+    let odd = b"A +caf\xe9 +a\xe2\x80\xa8b +c\xf4\x8f\xbe\xa9 +d\x07\n";
+    assert_eq!(opened(alone(), odd, "o"), " +c\u{10ffa9} +d\u{7}");
 }
 
 #[test]
