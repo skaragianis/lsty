@@ -352,9 +352,12 @@ pub(super) struct Linked {
 pub struct Snapshot {
     pub(super) serial: u32,
     pub(super) found: Found,
+    /// Before the files, so that it is dropped before them: to give back a
+    /// block this large, the allocator goes over every small one given back
+    /// before it.
+    pub(super) tasks: Vec<Task>,
     pub(super) todo: File,
     pub(super) done: File,
-    pub(super) tasks: Vec<Task>,
     /// Every task's links, each task's in one run (see [`Linked`]).
     pub(super) links: Vec<TaskId>,
     /// The places in its line of every `dep:` id found in neither file.
