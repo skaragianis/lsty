@@ -195,6 +195,38 @@ const READS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "an own claim on a cycle whose id is one lsty may not write",
+        todo: "A id:a+b dep:b started:2026-09-29T0800Z owner:agent1\n\
+               B id:b dep:a+b\n",
+        owner: "agent1",
+        nr: Some(1),
+        messages: &[
+            "1 resumed: A",
+            "1 is blocked by id:b (B) (dependency cycle); \
+             use lsty id 1 --expect 'A' to give it a new id",
+        ],
+        stale: &[],
+        later: 0,
+        blocked: 1,
+        ..BASE
+    },
+    Case {
+        name: "an own claim on two cycles, no id finding the second blocker",
+        todo: "A id:a1 dep:b dep:c/k started:2026-09-29T0800Z owner:agent1\n\
+               B id:b dep:a1\nC id:c/k dep:a1\n",
+        owner: "agent1",
+        nr: Some(1),
+        messages: &[
+            "a1 resumed: A",
+            "a1 is blocked by id:b (B), 3 (C) (dependency cycle); \
+             use lsty id 3 --expect 'C' to give it a new id",
+        ],
+        stale: &[],
+        later: 0,
+        blocked: 2,
+        ..BASE
+    },
+    Case {
         name: "every open task is held back",
         todo: "(A) Blocked dep:b\nLater t:2026-10-05\n\
                Claimed started:2026-09-29T0800Z owner:agent9\n\
@@ -669,6 +701,20 @@ const STARTS: &[Start] = &[
         ],
         false,
     ),
+    // on a cycle, the hint names the claim by the id this write gave it
+    (
+        "A id:a+b dep:w started:2026-09-29T0800Z owner:agent1\n\
+         B id:w dep:a+b\n",
+        "A id:3p3n dep:w started:2026-09-29T0800Z owner:agent1\n\
+         B id:w dep:3p3n\n",
+        &[
+            "1 is now id:3p3n (was id:a+b); id:w now waits for id:3p3n",
+            "3p3n resumed: A",
+            "3p3n is blocked by id:w (B) (dependency cycle); \
+             use lsty undep id:3p3n on id:w first",
+        ],
+        true,
+    ),
 ];
 
 #[test]
@@ -683,8 +729,10 @@ fn a_start_gives_the_id_and_the_claim_and_nothing_else_changes() {
         assert_eq!(dir.todo(), want);
         assert_eq!(got.outcome.messages(), said(msgs), "{todo}");
         assert_eq!(got.seen.resumed, resumed, "{todo}");
-        // each message but the resumed one reports a change made
-        let reports = msgs.len() - usize::from(resumed);
+        // each message but one of the claim as it was reports a change made
+        let was = [" resumed: ", " is blocked by "];
+        let change = |m: &&&str| !was.iter().any(|w| m.contains(w));
+        let reports = msgs.iter().filter(change).count();
         assert_eq!(got.outcome.reports().len(), reports, "{todo}");
     }
 }

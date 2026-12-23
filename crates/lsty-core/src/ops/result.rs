@@ -495,21 +495,22 @@ fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
         if after.found_text(task).is_some() || !seen.insert(id) {
             continue;
         }
-        hints.push(new_id_hint(after, task, id));
+        let nr = task.nr();
+        let place = Some(Place::Written(nr));
+        let name = Name::new(task.handle(), task.source(), place);
+        hints.push(renewal(after, task, name));
     }
     hints
 }
 
-/// The `lsty id` that gives `task` a new id in place of `id`: one more
-/// line has, or one that is not valid.
-fn new_id_hint(after: &Snapshot, task: &Task, id: &[u8]) -> Hint {
-    let at = task.source().numbered(task.nr());
-    let name = Name::new(at, task.source(), Some(Place::Written(task.nr())));
-    let expect = expect_arg(after, task);
-    if after.with_id(id).len() > 1 {
-        Hint::NewId(name, expect)
-    } else {
+/// The `lsty id` that gives `task`, which no id finds, a new one, `name`
+/// its number: its id is on another line too, or lsty may not write it.
+pub(super) fn renewal(snap: &Snapshot, task: &Task, name: Name) -> Hint {
+    let expect = expect_arg(snap, task);
+    if task.found() {
         Hint::RenewId(name, expect)
+    } else {
+        Hint::NewId(name, expect)
     }
 }
 

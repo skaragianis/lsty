@@ -18,7 +18,7 @@ use crate::{
         Clause, Count, Fixed, Hint, Msg, Name, Of, Ref, Result, Skip, Source,
         TaskWords, Words,
     },
-    list::{Order, Snapshot, SortField, State, Task, TaskId},
+    list::{FoundId, Order, Snapshot, SortField, State, Task, TaskId},
     priority::Priority,
     query::{Context, Query},
 };
@@ -237,7 +237,9 @@ fn claim(
     let handle = given
         .as_ref()
         .map_or_else(|| handle_of(snap, task), ToString::to_string);
-    let name = snap.name(task, task.nr().to_string());
+    let mut name = snap.name(task, task.nr().to_string());
+    // the id this write gives it, which a hint then names it by
+    name.id = name.id.or_else(|| given.map(FoundId::new));
     let notes = self_notes(snap, task, chosen, &name.clone().typed(&handle));
     if !chosen.seen.resumed {
         line = with_claim(&line, env);
@@ -289,7 +291,7 @@ fn self_notes(
 fn blocked_note(snap: &Snapshot, task: &Task, named: Name) -> Msg {
     let name = by_actor(snap, false);
     let blockers = blockers(snap, task, &name);
-    let undep = undep_hint(snap, task.task_id(), name(task), false);
+    let undep = undep_hint(snap, task.task_id(), named.clone(), false);
     let cycle = undep.is_some();
     named
         .of(Of::BlockedBy(blockers, cycle))
