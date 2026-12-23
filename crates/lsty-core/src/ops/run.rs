@@ -130,6 +130,7 @@ where
         return Ok(None);
     };
     tx.actor = env.actor.clone();
+    tx.archives = env.config.auto_archive;
     tx.records = env.record_undo && !env.dry;
     if let Err(mut e) = planned(env, &mut tx, rules, plan) {
         e.names_mut().for_each(|name| tx.as_read(name));

@@ -1,6 +1,6 @@
 use super::{
-    Actor, ClaimOpts, DoOpts, Env, Outcome, finish, parse_refs, reopen, start,
-    stop,
+    Actor, ClaimOpts, DoOpts, Env, Outcome, Toggle, finish, parse_refs,
+    reopen, start, stop,
     test_util::{folder, parts, said},
 };
 use crate::{
@@ -14,6 +14,7 @@ enum Op {
     Stop,
     Do,
     DoIgnoring,
+    DoArchived,
     Reopen,
 }
 
@@ -29,6 +30,14 @@ fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
             &targets,
             DoOpts {
                 ignore_blocked: true,
+                ..DoOpts::default()
+            },
+        ),
+        Op::DoArchived => finish(
+            env,
+            &targets,
+            DoOpts {
+                archive: Toggle::On,
                 ..DoOpts::default()
             },
         ),
@@ -811,6 +820,47 @@ const ERRORS: &[ErrRow] = &[
         Code::Blocked,
         "task 2 is blocked by 3 (A)",
         "finish what it waits for first, or use lsty do 2 --ignore-blocked",
+        "",
+    ),
+    (
+        "do that would archive a blocked twin alone",
+        "B id:b\nA id:a dep:b\nC id:a\n",
+        "2",
+        Op::DoArchived,
+        Code::Blocked,
+        "task 2 is blocked by 1 (B)",
+        "use lsty id 2 --expect 'A' to give one a new id",
+        "",
+    ),
+    (
+        "do that would archive blocked twins together",
+        "B id:b\nA id:a dep:b\nC id:a\n",
+        "2,3",
+        Op::DoArchived,
+        Code::Blocked,
+        "task 2 is blocked by 1 (B)",
+        "finish what it waits for first, \
+         or use lsty do 2 3 --archive --ignore-blocked",
+        "",
+    ),
+    (
+        "do that would pass over the done twin of a blocked one",
+        "B id:b\nA id:a dep:b\nx 2026-09-28 C id:a\n",
+        "2,3",
+        Op::DoArchived,
+        Code::Blocked,
+        "task 2 is blocked by 1 (B)",
+        "use lsty id 2 --expect 'A' to give one a new id",
+        "",
+    ),
+    (
+        "do that would archive a twin beside a blocked task",
+        "B id:b\nA id:a dep:b\nC id:c\nD id:c\n",
+        "2,3",
+        Op::DoArchived,
+        Code::Blocked,
+        "task 2 is blocked by 1 (B)",
+        "use lsty id 3 --expect 'C' to give one a new id",
         "",
     ),
 ];

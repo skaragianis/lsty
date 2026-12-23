@@ -178,6 +178,7 @@ pub(crate) enum Lie {
     ArchivedAsIdFindsNone,
     NoIdAsIdFindsNone,
     IdFindsNoneAsNoId,
+    IdStepEsc,
     HiddenSwitch,
     HiddenAsOtherShown,
     TakesNoTasksCommand,
@@ -1015,8 +1016,8 @@ fn shut_sibling(screen: &Screen, press: &Press<'_>) -> Option<(Lie, Screen)> {
         | Screen::Opened(_)
         | Screen::Set(..)
         | Screen::Hidden(..)
-        | Screen::NewId(_)
-        | Screen::RenewId(_)
+        | Screen::NewId(..)
+        | Screen::RenewId(..)
         | Screen::Theme(..)
         | Screen::Sticky
         | Screen::Links(_)

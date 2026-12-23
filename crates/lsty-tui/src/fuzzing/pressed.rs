@@ -84,6 +84,8 @@ pub(super) struct Press<'a> {
     /// The files the write of the key staged when it refused, as the core
     /// handed them out: none when it did not refuse.
     pub(super) staged: Option<&'a Files>,
+    /// Whether a do moves the task to done.txt.
+    pub(super) archives: bool,
 }
 
 /// Each kind of clause a check read and the class of the key that said it.

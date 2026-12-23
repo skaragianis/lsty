@@ -55,17 +55,38 @@ pub enum Claim {
     Agent,
 }
 
-/// How the id of a task stands with the other lines that carry it.
+/// How the id of a task stands with the other lines that carry it, a bit a
+/// fact: none when no other line has it, or the task has none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Twins {
-    /// No other line has the id, or the task has none.
-    #[default]
-    None,
-    /// Other lines have the id, and typing it finds this task (see
+pub(super) struct Twins(u8);
+
+impl Twins {
+    /// No other line has the id.
+    pub(super) const NONE: Self = Self(0);
+    /// Another line of the file of the task has it.
+    const BESIDE: u8 = 1;
+    /// A line of the other file has it.
+    const ACROSS: u8 = 1 << 1;
+    /// Another line keeps the id from finding this task (see
     /// [`super::ids::finds`]).
-    Found,
-    /// Another line keeps the id from finding this task.
-    Hidden,
+    const HIDDEN: u8 = 1 << 2;
+
+    /// Of one of the `own` lines of its file with the id, which `other` of
+    /// the other file have.
+    pub(super) fn of([own, other]: [usize; 2]) -> Self {
+        let beside = if own > 1 { Self::BESIDE } else { 0 };
+        let across = if other > 0 { Self::ACROSS } else { 0 };
+        Self(beside | across | Self::HIDDEN)
+    }
+
+    /// The same of the task the id finds.
+    pub(super) const fn found(self) -> Self {
+        Self(self.0 & !Self::HIDDEN)
+    }
+
+    const fn has(self, bit: u8) -> bool {
+        self.0 & bit != 0
+    }
 }
 
 /// The position of a task in [`Snapshot::tasks`]. It is only meaningful
@@ -283,12 +304,22 @@ impl Task {
 
     /// Whether another line of either file has the task's id.
     pub(crate) fn shares_id(&self) -> bool {
-        self.twins != Twins::None
+        self.twins != Twins::NONE
+    }
+
+    /// Whether another line of its own file has the task's id.
+    pub(crate) const fn id_beside(&self) -> bool {
+        self.twins.has(Twins::BESIDE)
+    }
+
+    /// Whether a line of the other file has the task's id.
+    pub(crate) const fn id_across(&self) -> bool {
+        self.twins.has(Twins::ACROSS)
     }
 
     /// Whether typing the task's id, when it has one, finds it.
     pub(crate) fn found(&self) -> bool {
-        self.twins != Twins::Hidden
+        !self.twins.has(Twins::HIDDEN)
     }
 
     /// Part of a dependency cycle.

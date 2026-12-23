@@ -685,7 +685,52 @@ const COUNTED: &[Counted] = &[
     (
         "x 2026-12-01 B id:k\nB id:k\nx 2026-12-01 C\n",
         "V:archive<CR>",
-        "id:k is on 2 lines, also on 2 — :id 1 gives one a new id",
+        "id:k is on 2 lines, also on 2 \
+         — <Esc>, then :id 1 gives one a new id",
+    ),
+    (
+        "C id:old/key\nW\n",
+        "jV:dep on 1<CR>",
+        "id old/key is not a valid id \
+         — <Esc>, then :id 1 gives it a new id",
+    ),
+    (
+        "C id:old/key\nW\n",
+        "jV:dep on 1<CR><Esc>:id 1<CR>",
+        "1 is now id:h8wz (was id:old/key)",
+    ),
+    (
+        "B\nA id:a\nC id:a\n",
+        ":set auto_archive<CR>jV:do<CR>",
+        "id:a is on 2 lines, also on 3 \
+         — <Esc>, then :id 2 gives one a new id",
+    ),
+    (
+        "A id:a dep:w\nB id:w dep:a\nC id:a\n",
+        "jVgdtoday<CR>",
+        "2 → 1 → 2 is a dependency cycle \
+         — <Esc><Esc>, then :id 1 gives one a new id",
+    ),
+    (
+        "A id:a dep:w\nB id:w dep:a\nC id:a\n",
+        "jV<Esc>zi<C-w>2gvt<Esc><Esc>:id 1<CR>",
+        "1 is now id:bzzn (was id:a); 2 now waits for id:bzzn",
+    ),
+    (
+        "B\nA id:a\nC id:a\n",
+        ":set auto_archive<CR>jVx<Esc>:id 2<CR>",
+        "2 is now id:bzzn (was id:a)",
+    ),
+    // a `do` hinted for a text edit that would leave its twin
+    (
+        "A id:a\nC id:a\n",
+        ":prepend 1 'x '<CR>",
+        "1: a text edit can't change a stamp — use :do 1",
+    ),
+    (
+        "A id:a\nC id:a\n",
+        ":set auto_archive<CR>:prepend 1 'x '<CR>",
+        "1: a text edit can't change a stamp — :id 1 gives one a new id",
     ),
     ("A\nB\n", "Vjgt+x<CR>", "2 tasks changed"),
     (
@@ -1247,7 +1292,7 @@ fn a_hint_shows_the_step_only_for_a_task_that_cannot_be_typed() {
             let later = at.filter(|at| at.nr == nr(2)).map(|_| Hidden::Later);
             Show::new(0, false, later.into_iter().collect())
         };
-        let got = hint.tail(&Places::new(), show, Clone::clone);
+        let got = hint.tail((&Places::new(), 0), show, Clone::clone);
         let got =
             errs::render_all(&[got], crate::said::shown, &Lsty::TUI, false);
         assert_eq!(errs::lossy(&got), want);

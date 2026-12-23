@@ -500,12 +500,12 @@ impl Side {
         keys(&mut self.model, &key[..at]);
         let typed = asked.is_some_and(|(a, _)| typed(&self.model, a));
         let (rows, runs) = (self.rows(&key[at..]), self.runs(asked));
-        let made = self.made(&before.0[0]);
         let (was, listed) = (shown(&self.model), files_read(&self.model));
         let (closed, over) = claims::over(&self.model, asked.map(|(a, _)| a));
+        let made = self.made(&before.0[0]);
         let staged = self.stroke(&key[at..]);
         self.open(&rows);
-        let said = self.model.message.text();
+        let (said, now) = (self.model.message.text(), shown(&self.model));
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
         let wrote = self.files();
         let unread = self.unread([&before.0, &wrote], &name);
@@ -536,8 +536,8 @@ impl Side {
             typed,
             draft: draft.as_ref().map(|(at, line)| (*at, &**line)),
             staged: staged.as_ref(),
+            archives: self.model.deps.config.auto_archive,
         };
-        let now = shown(&self.model);
         press.name_tasks(&now);
         self.clip.settle(&press, &self.board);
         self.judge(&press, &now, [&before.0, &wrote]);
@@ -588,6 +588,8 @@ impl Side {
         // a twin's switch is read off the switches alone: no filter asks
         assert!(self.model.scope().asked.is_empty(), "asked: {name}");
         twins::held(press, now, self.model.shows);
+        let ends = press.said.ends;
+        assert!(ends.is_none_or(|n| n == self.ends()), "{name}");
         claims::counts_held(press, &self.board, &self.clip);
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
@@ -1154,16 +1156,6 @@ impl Side {
     fn on_colon(&self) -> bool {
         let kind = self.model.line.as_ref().map(|l| &l.kind);
         matches!(kind, Some(LineKind::Command))
-    }
-
-    /// How many `<Esc>` lead back to the list in NORMAL: one for the line
-    /// that has the keys and one for VISUAL while the list has the focus,
-    /// which the `:` line ends with it.
-    fn escapes(&self) -> usize {
-        let line = matches!(self.model.keys_to(), Keys::Line);
-        let listed = self.model.focus == Focus::List;
-        let visual = self.model.visual.is_some() && listed && !self.on_colon();
-        usize::from(line) + usize::from(visual)
     }
 
     /// What the `:` line holds after the range of the selection, `'<,'>`,

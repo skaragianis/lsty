@@ -854,13 +854,17 @@ impl Model {
             let mut named = self.placed([msg.clone()], places);
             named.pop().unwrap_or_default()
         };
-        let visual =
-            usize::from(self.visual.is_some() && self.focus == Focus::List);
-        let esc = match self.line.as_ref().map(|l| &l.kind) {
-            None => visual,
+        let visual = usize::from(self.visual.is_some());
+        // the detail panel takes the keys of NORMAL, over a selection too,
+        // and its `<Esc>` gives the list the focus
+        let panel = usize::from(self.focus != Focus::List);
+        let (esc, ends) = match self.line.as_ref().map(|l| &l.kind) {
             // its `<Esc>` ends VISUAL too
-            Some(LineKind::Command) => 1,
-            Some(_) => 1 + visual,
+            Some(LineKind::Command) => (1, visual),
+            line => {
+                let line = usize::from(line.is_some());
+                (line + visual * (1 - panel), visual * (line + panel + 1))
+            }
         };
         let show = |at: Option<&errs::At>| {
             at.and_then(task).map_or_else(
@@ -868,7 +872,7 @@ impl Model {
                 |t| scope.shown_by(&self.snap, t, esc),
             )
         };
-        hint.tail(places, show, said)
+        hint.tail((places, ends), show, said)
     }
 }
 

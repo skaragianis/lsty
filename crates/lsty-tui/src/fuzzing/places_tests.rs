@@ -156,7 +156,10 @@ pub(super) fn lines_are_named_on_the_list_their_clause_reads() {
             vec![((0, 1), At::After)],
         ),
         (
-            vec![C::Screen(Screen::RenewId(Shown::Line(Nr::new(4).unwrap())))],
+            vec![C::Screen(Screen::RenewId(
+                Shown::Line(Nr::new(4).unwrap()),
+                0,
+            ))],
             false,
             vec![((0, 3), At::After)],
         ),

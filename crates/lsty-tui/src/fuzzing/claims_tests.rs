@@ -46,6 +46,8 @@ mod counts;
 mod finished;
 #[path = "gone_tests.rs"]
 mod gone;
+#[path = "hinted_tests.rs"]
+mod hinted;
 #[path = "places_tests.rs"]
 mod places;
 #[path = "refused_tests.rs"]
@@ -90,6 +92,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         typed: false,
         draft: None,
         staged: None,
+        archives: false,
     }
 }
 
@@ -564,7 +567,9 @@ fn a_press_says_only_what_it_did() {
     a_prompt_a_move_and_a_yank_count_what_they_did();
     counts::a_paste_counts_the_lines_it_moved();
     counts::moved_tasks_count_by_their_text();
-    refused::a_blocker_no_id_finds_is_named_by_its_line();
+    hinted::a_blocker_no_id_finds_is_named_by_its_line();
+    hinted::a_blocked_twin_is_given_a_new_id();
+    hinted::a_selection_ends_before_a_new_id();
 }
 
 /// Another program rewrites a selected task and puts it back, with a line

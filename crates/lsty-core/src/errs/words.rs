@@ -28,7 +28,7 @@ pub(super) const fn between(prev: &Clause, next: &Clause) -> &'static str {
             _,
             Clause::Tail(_)
             | Clause::Screen(
-                Screen::Hidden(..) | Screen::NewId(_) | Screen::RenewId(_),
+                Screen::Hidden(..) | Screen::NewId(..) | Screen::RenewId(..),
             ),
         ) => "",
         _ => "; ",
@@ -749,6 +749,15 @@ fn unlinked(name: &Shown, why: &str) -> String {
     format!("{name} is archived and {why} — x reopens it first")
 }
 
+/// The `esc` times `<Esc>` a step comes after, and `then`; nothing for none.
+fn after_esc(esc: usize, then: &str) -> String {
+    if esc == 0 {
+        String::new()
+    } else {
+        format!("{}{then} ", "<Esc>".repeat(esc))
+    }
+}
+
 /// What the tail of a refusal says when no row shows what a step would
 /// name, and the steps that show it.
 fn hidden(show: &Show, unseen: Unseen) -> String {
@@ -763,11 +772,8 @@ fn hidden(show: &Show, unseen: Unseen) -> String {
     });
     let gc = show.gc().then(|| "gc".to_owned());
     let steps: Vec<_> = gc.into_iter().chain(switches).collect();
-    let mut step = steps.join(" and ");
-    if show.esc() > 0 {
-        let then = if names.is_empty() { "" } else { ", then" };
-        step = format!("{}{then} {step}", "<Esc>".repeat(show.esc()));
-    }
+    let then = if names.is_empty() { "" } else { ", then" };
+    let step = after_esc(show.esc(), then) + &steps.join(" and ");
     let many = usize::from(show.gc()) + names.len() > 1;
     let shows = if many { "show" } else { "shows" };
     match unseen {
@@ -812,8 +818,14 @@ fn on_screen<'a>(w: W<'a>, screen: &'a Screen) -> W<'a> {
             saved(&format!("theme {name}"), path.as_deref())
         }
         Screen::Hidden(show, unseen) => hidden(show, *unseen),
-        Screen::NewId(at) => format!(" — :id {at} gives one a new id"),
-        Screen::RenewId(at) => format!(" — :id {at} gives it a new id"),
+        Screen::NewId(at, esc) => {
+            let esc = after_esc(*esc, ", then");
+            format!(" — {esc}:id {at} gives one a new id")
+        }
+        Screen::RenewId(at, esc) => {
+            let esc = after_esc(*esc, ", then");
+            format!(" — {esc}:id {at} gives it a new id")
+        }
         Screen::Sticky => "hides at the next key or in 2 seconds".to_owned(),
         Screen::Links(n) => format!("this task has {}", counted(*n, "link")),
         Screen::Failed(what, why) => failed(what, why),
@@ -1510,7 +1522,7 @@ mod tests {
         vec![
             (
                 of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(Screen::NewId(Shown::Row(2)))),
+                    .with(Clause::Screen(Screen::NewId(Shown::Row(2), 0))),
                 "1 is done — :id 2 gives one a new id",
             ),
             (

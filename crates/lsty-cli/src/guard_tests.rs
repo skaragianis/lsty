@@ -905,7 +905,7 @@ fn a_guard_on_a_line_that_cannot_exist_has_the_task_shape() {
 /// nothing to reopen, won't do with nothing to reopen, claimed by another
 /// agent, started by this one; two lines with one id, which a done line
 /// has too, and two done.txt lines with one id; a cycle through an id lsty
-/// may not write.
+/// may not write, and one through an id on two lines.
 const SWEPT: &str = "Open\nWith id id:a\nB dep:a id:b\nC dep:d id:c\n\
     D dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
     x 2026-09-20 Done\nx 2026-09-20 pri:A\n\
@@ -913,7 +913,8 @@ const SWEPT: &str = "Open\nWith id id:a\nB dep:a id:b\nC dep:d id:c\n\
     Held id:e started:2026-09-29T0800Z owner:agent2\n\
     Mine id:f started:2026-09-29T0800Z owner:agent1\n\
     Twin id:z\nTwin id:z\n\
-    P id:a+b dep:w\nQ id:w dep:a+b\n";
+    P id:a+b dep:w\nQ id:w dep:a+b\n\
+    R id:v dep:y\nS id:y dep:v\nS two id:y\n";
 const SWEPT_DONE: &str = "x 2026-09-01 Old\nx 2026-09-01 pri:A\n\
     x 2026-09-01 Kept id:o\nx 2026-09-01 Twin done id:z\n\
     x 2026-09-01 Pair id:u\nx 2026-09-01 Pair two id:u\n";

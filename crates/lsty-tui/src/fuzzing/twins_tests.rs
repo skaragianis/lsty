@@ -151,11 +151,12 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
     };
     let then = match after {
         Bare => None,
-        NewId(n) => Some(C::Screen(Screen::NewId(Place::Row(n)))),
-        NewIdDone(n) => Some(C::Screen(Screen::NewId(Place::unrowed(
-            Source::Done,
-            lsty_core::todotxt::Nr::new(n).unwrap(),
-        )))),
+        NewId(n) => Some(C::Screen(Screen::NewId(Place::Row(n), 0))),
+        NewIdDone(n) => {
+            let nr = lsty_core::todotxt::Nr::new(n).unwrap();
+            let at = Place::unrowed(Source::Done, nr);
+            Some(C::Screen(Screen::NewId(at, 0)))
+        }
         Gc => hidden(&[], Unseen::All),
         Switch(what) => hidden(what, Unseen::All),
         Acted(what) => hidden(what, Unseen::Acted),
@@ -324,6 +325,7 @@ fn passes(
             typed: false,
             draft: None,
             staged: None,
+            archives: false,
         };
         held(&press, &rows, Shows::new(&config));
         if dep {

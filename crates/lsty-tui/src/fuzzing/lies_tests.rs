@@ -39,6 +39,7 @@ fn press<'a>(
         typed: false,
         draft: None,
         staged: None,
+        archives: false,
     }
 }
 
