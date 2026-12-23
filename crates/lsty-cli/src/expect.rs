@@ -6,7 +6,7 @@ use lsty_core::{
         After, At, Code, Error, Given, Msg, Result, Source, Usage, Verb, Words,
     },
     list::{Snapshot, Task},
-    ops::{Target, id_hint, name_by_id, parse_some, passing},
+    ops::{Keeps, Target, id_hint, name_by_id, parse_some, passing},
 };
 
 use crate::{
@@ -167,6 +167,7 @@ impl Call<'_> {
         // A line of the todo file takes an id; one of the done file the
         // call that passes for the command, which is the reopening's but
         // for a restore and an id.
+        let keeps = Keeps::default();
         let verb = |t: &Target, task: &Task| {
             let want = match (on_done(t), name) {
                 (false, _) | (true, "id") => Verb::Id,
@@ -174,7 +175,8 @@ impl Call<'_> {
                 (true, _) => Verb::Reopen,
             };
             let by = (&self.ops.actor, given);
-            passing(snap, task, (want, After::None), by).unwrap_or(want)
+            passing((snap, &keeps), task, (want, After::None), by)
+                .unwrap_or(want)
         };
         let call = (name, self.plain_call(&targets), given);
         match id_hint(snap, &targets, call, verb) {

@@ -15,7 +15,7 @@ use super::{
     finish::closed_as,
     holders::Holders,
     landing::{Landing, list_changed},
-    moves::{Filed, FiledBy},
+    moves::{Filed, FiledBy, Keeps},
     refs::{Landed, Target, find, no_task},
     reopen::reopens_empty,
     result::Passed,
@@ -130,8 +130,9 @@ pub(super) struct Tx {
     /// file. Neither can be paired again.
     pub(super) paired: TaskSet,
     /// The moved tasks, and the copies they were paired with, whose id is
-    /// on yet another line, each with the other half of a move back.
-    pub(super) crowded: Vec<(TaskId, Option<TaskId>)>,
+    /// on yet another line, each with whether its move back found the
+    /// identical half.
+    pub(super) crowded: Vec<(TaskId, bool)>,
     /// The lines of each id that many lines of a file share, filed by what
     /// was asked of them, while the plan pairs lines.
     pub(super) filed: HashMap<FiledBy, Filed>,
@@ -154,6 +155,10 @@ pub(super) struct Tx {
     given: Given,
     /// Who runs it: of an agent, a number its hint names carries a guard.
     pub(super) actor: Actor,
+    /// Whether a `do` its hint names, with no option, archives.
+    pub(super) archives: bool,
+    /// Which lines are the halves of a whole move.
+    pub(super) keeps: Keeps,
     /// What answers the questions about ids, once a second is asked since
     /// the list was last built (see [`Tx::with_holders`]).
     pub(super) holders: RefCell<Option<Holders>>,
@@ -241,6 +246,8 @@ impl Tx {
             called: Vec::new(),
             given: Given::default(),
             actor: Actor::Human,
+            archives: false,
+            keeps: Keeps::default(),
             holders: RefCell::default(),
             asked: Cell::new(false),
         }
@@ -906,7 +913,12 @@ impl Tx {
     pub(super) fn step(&self, task: &Task, want: Verb, after: After) -> Hint {
         let name = self.typed(task.task_id());
         let by = (&self.actor, self.given);
-        step_of((&self.snap, by), (want, after), (name, task), None)
+        step_of(
+            (&self.snap, &self.keeps, by),
+            (want, after),
+            (name, task),
+            None,
+        )
     }
 
     /// The hint of the call that passes for `refused`, as `name` calls it,
@@ -938,7 +950,7 @@ impl Tx {
             self.called.iter().filter_map(named).collect()
         });
         step_of(
-            (&self.snap, (&self.actor, self.given)),
+            (&self.snap, &self.keeps, (&self.actor, self.given)),
             (want, after),
             (name, refused),
             call,

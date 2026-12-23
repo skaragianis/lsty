@@ -286,6 +286,20 @@ fn refused_on_done(n: usize, id: fn(usize) -> String) -> Counted {
     })
 }
 
+/// An edit refused for one line of the done file, with `n` ids on a line of
+/// the todo file and two of the done file each.
+fn refused_among_shared_ids(n: usize) -> Counted {
+    let lines = |day: usize| {
+        let each =
+            (0..n).map(move |i| format!("x 2026-09-0{day} D id:d{i}\n"));
+        each.collect::<String>()
+    };
+    let dir = folder(lines(1), Some(&(lines(1) + &lines(2))));
+    counted(|| {
+        append(&dir.env(), &target("done:1"), "x").expect_err("archived");
+    })
+}
+
 /// `n` tasks that share `ids` in turn, all deleted, `recorded` for an undo
 /// or not: the record of what an undo gives back asks which files held the
 /// id of each.
@@ -825,7 +839,7 @@ const LINEAR_ROWS: &[Flat] =
 /// The writes that count the same however many lines there are: the tasks
 /// a class search enters, of one that asks about links reaching one task
 /// and of one that asks once; the tasks a refused `dep` walks to its loop;
-/// the lines a refused edit looks at past the three that naming a line with
+/// the lines a refused edit looks at past the two that naming a line with
 /// an id no other shares takes;
 /// the calls that naming blockers by id makes past naming them by number,
 /// and those of rows a cascade changes that no message says; the lines the
@@ -837,8 +851,8 @@ const LINEAR_ROWS: &[Flat] =
 /// them.
 const FLAT_ROWS: &[Flat] = &[
     (
-        "a refused edit of done lines, an id each: looked past three",
-        |n| refused_on_done(n, |i| format!("d{i}")).looked - 3 * n,
+        "a refused edit of done lines, an id each: looked past two",
+        |n| refused_on_done(n, |i| format!("d{i}")).looked - 2 * n,
     ),
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered
@@ -982,6 +996,8 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
         let (small, large) = (size(25), size(100));
         assert!(large < 5 * small, "{at}: {small}, then {large}");
     }
+    let one = refused_among_shared_ids(100).looked;
+    assert!(one < 100, "one refused line looks at its own id, not {one}");
 }
 
 /// The rows each pass over a file visits, for a write of ten tasks with ids
@@ -1014,6 +1030,11 @@ fn the_passes_over_a_file_are_counted_row_by_row() {
     })
     .looked;
     assert_eq!(looked, 36, "del of three beside a link");
+    // an open half is not the whole one: its id is not looked up for that
+    let open = ["A id:a\nA t:1 id:a\n", "B id:b\nB t:1 id:b\n"].concat();
+    let done = "x 2026-09-28 A id:a\nx 2026-09-28 B id:b\n";
+    let looked = restored(2, &open, done).looked;
+    assert_eq!(looked, 100, "restore of two onto open halves");
     let del = scans("", |env| del(env, &target("3"), ClaimOpts::default()));
     assert_eq!(del, (true, 64), "del");
 }

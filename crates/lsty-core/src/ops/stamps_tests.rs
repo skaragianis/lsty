@@ -40,7 +40,55 @@ type StampRow = (
     &'static str,
 );
 
+const TWIN: &str = "Buy id:k\nPay id:k\n";
+const TWIN_ON_CYCLE: &str = "Buy id:k dep:w\nW id:w dep:k\nPay id:k\n";
+
+/// Rows with `auto_archive`: a `do` that would leave the id of the task on
+/// a line of the todo file is refused, so the task gets a new one first.
+const ARCHIVING: &[StampRow] = &[
+    (
+        "done mark added, archived",
+        "Buy\n",
+        "x Buy",
+        Path::Text,
+        "use lsty do 1",
+        STAMP_MSG,
+    ),
+    (
+        "done mark added to a twin, archived",
+        TWIN,
+        "x Buy id:k",
+        Path::Text,
+        "use lsty id 1 --expect 'Buy' to give one a new id",
+        STAMP_MSG,
+    ),
+    (
+        "done mark added to a twin on a cycle, archived",
+        TWIN_ON_CYCLE,
+        "x Buy id:k dep:w",
+        Path::Text,
+        "use lsty id 1 --expect 'Buy' to give one a new id",
+        STAMP_MSG,
+    ),
+];
+
 const STAMPS: &[StampRow] = &[
+    (
+        "done mark added to a twin",
+        TWIN,
+        "x Buy id:k",
+        Path::Text,
+        "use lsty do 1",
+        STAMP_MSG,
+    ),
+    (
+        "done mark added to a twin on a cycle",
+        TWIN_ON_CYCLE,
+        "x Buy id:k dep:w",
+        Path::Text,
+        "use lsty do 1 --ignore-blocked",
+        STAMP_MSG,
+    ),
     (
         "done mark added",
         "Buy\n",
@@ -280,8 +328,11 @@ const STAMPS: &[StampRow] = &[
 
 #[test]
 fn text_edits() {
-    for &(name, todo, set, path, hint, msg) in STAMPS {
-        let dir = folder(todo, None);
+    let archiving = ARCHIVING.iter().map(|row| (row, true));
+    let rows = STAMPS.iter().map(|row| (row, false)).chain(archiving);
+    for (&(name, todo, set, path, hint, msg), archives) in rows {
+        let mut dir = folder(todo, None);
+        dir.config.auto_archive = archives;
         let result = set_text(&dir, set, path);
         if msg.is_empty() {
             result.expect(name);

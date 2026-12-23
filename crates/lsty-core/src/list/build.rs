@@ -246,7 +246,7 @@ fn task(
         later: date(tags.threshold).is_some_and(|d| d > when.today),
         overdue: open && date(tags.due).is_some_and(|d| d < when.today),
         stale: open && is_stale(claim, tags.started, when),
-        twins: Twins::None,
+        twins: Twins::NONE,
         key: at.key,
         id: tags.id.and_then(|id| tag_value(line, b"id", id)),
         started: tags.started,

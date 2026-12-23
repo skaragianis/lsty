@@ -6,6 +6,7 @@ use super::{
     claim::{ClaimMode, Guard, check_task_claim},
     env::{Actor, Env},
     lifecycle::ClaimOpts,
+    moves::Keeps,
     newline::{holds_break, refuse_new_break},
     refs::{Landed, Target, resolve},
     result::Outcome,
@@ -86,7 +87,8 @@ pub fn prepare_edit(
         let typed = target.naming(name.clone());
         let want = (Verb::Reopen, After::First);
         let by = (actor, opts.into());
-        let hint = step_of((snap, by), want, (typed, task), None);
+        let hint =
+            step_of((snap, &Keeps::default(), by), want, (typed, task), None);
         return Err(closed(snap, task, name, hint));
     }
     check_task_claim(snap, actor, task, &handle, opts)?;

@@ -263,8 +263,8 @@ fn drawn(now: &Rows, mut spots: Vec<Spot>) -> Vec<Spot> {
 /// with `--ignore-blocked` over its targets, none in a selection; of a start
 /// (a field, a prompt, `t`, a `.` of either of the last two), says to finish
 /// what it waits for first. On a cycle, where nothing can be finished
-/// first, a do's hint only repeats it, and `t`'s opens it ([`undep`]). A
-/// text that starts one is refused as the loop.
+/// first, a do's hint only repeats it ([`again`]), and `t`'s opens it
+/// ([`undep`]). A text that starts one is refused as the loop.
 pub(super) fn blocked(
     press: &Press<'_>,
     now: &Rows,
@@ -286,14 +286,7 @@ pub(super) fn blocked(
         _ => None,
     };
     let then = match (targets, back.is_empty()) {
-        (Some(targets), acyclic) => told(press, targets, &at).map(|told| {
-            let called = told.iter().map(|&t| name(t)).collect();
-            if acyclic {
-                Then::Finish(Some(called))
-            } else {
-                Then::Do(called)
-            }
-        }),
+        (Some(targets), acyclic) => again(press, now, (targets, at), acyclic),
         (None, false) if press.aim == Some(Action::ToggleStart) => {
             Some(undep(now, listed, at, &back))
         }
@@ -309,6 +302,42 @@ pub(super) fn blocked(
         *said == want,
         "{at:?} is blocked by {said:?}, not {want:?}: {key}"
     );
+}
+
+/// The hint of a do over `targets`, refused as blocked at `at`: the do
+/// again ([`told`]), or, where that archives a task and leaves another line
+/// of todo.txt with its `id:`, a new id for the first such task.
+fn again(
+    press: &Press<'_>,
+    now: &Rows,
+    (targets, at): (&[Spot], Spot),
+    acyclic: bool,
+) -> Option<Then> {
+    let files = press.would();
+    let name = |b: Spot| called(now, files, b);
+    let told = told(press, targets, &at);
+    let mut moved = match told {
+        Some([]) => targets.to_vec(),
+        Some(told) => told.to_vec(),
+        None => vec![at],
+    };
+    moved.retain(|&b| {
+        line_at(files, b).is_some_and(|l| !Line::parse(l).is_done())
+    });
+    let stays = |b: &Spot| {
+        let id = id_at(files, *b);
+        let held = id.map_or_default(|id| holders(files, id.as_bytes()));
+        held.iter().any(|twin| !moved.contains(twin))
+    };
+    if let Some(&held) = moved.iter().find(|b| press.archives && stays(b)) {
+        return Some(Then::NewId(name(held)));
+    }
+    let called = told?.iter().map(|&t| name(t)).collect();
+    Some(if acyclic {
+        Then::Finish(Some(called))
+    } else {
+        Then::Do(called)
+    })
 }
 
 /// The step that takes the `dep:` on each of `on` off the line `from`: the

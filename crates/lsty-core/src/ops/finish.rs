@@ -9,7 +9,7 @@ use super::{
     ids::Taken,
     lifecycle::{DoOpts, refuse_blocked, refuse_unstarted},
     refs::Target,
-    result::Outcome,
+    result::{Outcome, renewal},
     run::run,
     spawn::{Pending, say_nexts, spawn_next},
     staged::Path,
@@ -17,23 +17,51 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{After, Clause, Hint, Of, Result, Source, TaskWords, Verb},
-    list::{Task, TaskId},
+    errs::{After, Clause, Hint, Of, Place, Result, Source, TaskWords, Verb},
+    list::{Snapshot, State, Task, TaskId},
     todotxt::{Line, Parts, anchored},
 };
 
 /// The tag `wontdo` writes.
 const WONTDO: &[u8] = b"wontdo:true";
 
-/// What the refusal of the blocked `task` tells to do.
-fn do_blocked_hint(tx: &Tx, task: &Task) -> Hint {
+/// What the refusal of the blocked `task` tells to do, by a call that
+/// `archives` what it completes or not.
+fn do_blocked_hint(tx: &Tx, task: &Task, archives: bool) -> Hint {
     let typed = tx.typed(task.task_id());
     let again = tx.call_step(Verb::Do, (task, typed), After::IgnoreBlocked);
+    let snap = tx.snapshot();
+    if let Some(renew) = unarchived(snap, &again, archives) {
+        return renew;
+    }
     // Nothing on a cycle can be finished first.
     if task.cycle() {
         return again;
     }
     Hint::Blocked(Some(Box::new(again)))
+}
+
+/// The step before the call `again`, which `archives` what it completes or
+/// not, when it cannot archive a task: to give that one a new id.
+pub(super) fn unarchived(
+    snap: &Snapshot,
+    again: &Hint,
+    archives: bool,
+) -> Option<Hint> {
+    let held = held_in(snap, again).filter(|_| archives)?;
+    Some(renewal(snap, held, snap.name(held, held.handle())))
+}
+
+/// The first task the call `again` cannot archive: another line with its id
+/// stays in the todo file.
+fn held_in<'a>(snap: &'a Snapshot, again: &Hint) -> Option<&'a Task> {
+    let Hint::Run(call) = again else { return None };
+    let named = call.names().iter().filter_map(|name| match name.place {
+        Some(Place::Read(nr)) => snap.at(name.source, nr),
+        _ => None,
+    });
+    // a done one is passed over, and stays
+    snap.first_held(named.filter(|t| t.state() != State::Done))
 }
 
 /// Completes each target. A task of the done file is accepted, and is a
@@ -107,7 +135,7 @@ fn finish_task(
         tx.pass(id, (why, None), hint);
         return Ok(());
     }
-    refuse_unready(tx, &env.actor, task, fin)?;
+    refuse_unready(tx, env, task, fin)?;
     let done = completion(env, line, opts.wontdo);
     tx.did(name.of(Of::Done(opts.wontdo, TaskWords::of(line))));
     let wontdo = done.has_wontdo();
@@ -126,7 +154,7 @@ fn finish_task(
 /// neither.
 fn refuse_unready(
     tx: &Tx,
-    actor: &Actor,
+    env: &Env<'_>,
     task: &Task,
     fin: &Finishing,
 ) -> Result<()> {
@@ -134,12 +162,15 @@ fn refuse_unready(
         return Ok(());
     }
     let id = task.task_id();
-    refuse_unstarted(tx, actor, (id, task))?;
+    refuse_unstarted(tx, &env.actor, (id, task))?;
     // A prerequisite of the call is done by the time its turn comes.
     if tx.snapshot().waits_outside(task, &fin.call) && !fin.opts.ignore_blocked
     {
-        let hint = || do_blocked_hint(tx, task);
-        refuse_blocked(tx, (id, task), hint, actor.is_human())?;
+        // the call hinted names no line of the done file, which could keep
+        // it from archiving
+        let archives = fin.opts.archive.resolve(env.config.auto_archive);
+        let hint = || do_blocked_hint(tx, task, archives);
+        refuse_blocked(tx, (id, task), hint, env.actor.is_human())?;
     }
     Ok(())
 }

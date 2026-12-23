@@ -3,7 +3,7 @@
 //! putting a line into the done file.
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    cell::{Cell, OnceCell},
     mem,
     sync::Arc,
 };
@@ -16,7 +16,7 @@ use super::{
 use crate::{
     errs::{Clause, File, Name, Nr, Result, Source},
     fsio,
-    list::{Snapshot, State, Task, TaskId},
+    list::{Snapshot, State, Task, TaskId, TaskSet},
     todotxt::{
         Day, Id, Kind, Line, Priority, day_of, is_claim_key, is_stamp,
         needs_date,
@@ -39,14 +39,14 @@ pub(super) enum Fit {
 thread_local! {
     /// How many lines were compared token by token, so that a test can hold
     /// a line that only shares an id to less.
-    pub(super) static COMPARED: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+    pub(super) static COMPARED: Cell<usize> =
+        const { Cell::new(0) };
     /// How many texts were hashed to file lines or look them up.
-    pub(super) static HASHED: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+    pub(super) static HASHED: Cell<usize> =
+        const { Cell::new(0) };
     /// How many lines were asked while none was filed.
-    pub(super) static UNFILED: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
+    pub(super) static UNFILED: Cell<usize> =
+        const { Cell::new(0) };
 }
 
 impl Fit {
@@ -619,7 +619,7 @@ impl Tx {
         let lines = todo.len() + done.len();
         // With no line in `source`, no copy elsewhere is asked for.
         if source.pick(todo, done).is_empty() {
-            self.crowded.extend((lines > 1).then_some((id, None)));
+            self.crowded.extend((lines > 1).then_some((id, false)));
             return None;
         }
         let line = snap.line(task);
@@ -636,16 +636,16 @@ impl Tx {
             let day = line.day().or_else(|| to.map(|sent| day_of(sent.raw)));
             self.only_copy(all, source, day)
         });
-        let found = found.map(Task::task_id);
-        self.paired.pair(id, found, snap.tasks().len());
-        if lines > 1 + usize::from(found.is_some()) {
+        let copy = found.map(Task::task_id);
+        self.paired.pair(id, copy, snap.tasks().len());
+        if lines > 1 + usize::from(copy.is_some()) {
             // The identical half of a move back may be no twin.
-            let half = |of: Option<TaskId>| of.filter(|_| to.is_none());
-            self.crowded.push((id, half(found)));
-            self.crowded
-                .extend(found.map(|copy| (copy, half(Some(id)))));
+            let same = |copy: &Task| snap.line(copy).raw() == line.raw();
+            let half = to.is_none() && found.is_some_and(same);
+            self.crowded.push((id, half));
+            self.crowded.extend(copy.map(|copy| (copy, half)));
         }
-        Some((found?, key.to_vec()))
+        Some((copy?, key.to_vec()))
     }
 
     /// The only other copy of the task in the two files, when it is a free
@@ -834,68 +834,80 @@ impl Tx {
     }
 }
 
-/// Whether a line of the todo file is the whole half of `task`, of the done
-/// file: reopening `task` finishes their move, whatever stays.
-pub(super) fn has_half(snap: &Snapshot, task: &Task) -> bool {
-    let key = snap.id_text(task).unwrap_or_default();
-    let line = snap.line(task);
-    // of two lines of its day there, neither is
-    let mut of_day = snap
-        .tasks_with_id(key)
-        .take_while(|t| t.source() == Source::Todo)
-        .map(|t| snap.line(t))
-        .filter(|copy| !copy.of_other_day(line.day()));
-    of_day.next().is_some_and(|copy| copy.raw() == line.raw())
-        && no_third(snap, key, line)
+/// Which lines are the halves of a stopped move that is whole, as one command
+/// asks it: of the lines of an id for the first who ask, of every line at
+/// once when more do.
+#[derive(Debug, Default)]
+pub struct Keeps {
+    walked: Cell<usize>,
+    whole: OnceCell<TaskSet>,
 }
 
-/// Whether at most two lines of the id `key` are no records of another day
-/// than `line` (see [`Line::of_other_day`]).
-fn no_third(snap: &Snapshot, key: &[u8], line: &Line) -> bool {
-    let of_day = |of: &&Line| !of.of_other_day(line.day());
-    let lines = snap.tasks_with_id(key).map(|task| snap.line(task));
-    lines.filter(of_day).nth(2).is_none()
-}
-
-/// The days the lines of each id record, in order (see
-/// [`Line::completed_day`]): none yet for an id asked about once.
-#[derive(Default)]
-pub(super) struct Days<'a>(HashMap<&'a [u8], Vec<u64>>);
-
-impl<'a> Days<'a> {
-    /// Whether `copy`, the half of `task` moving back, whose id is `key`,
-    /// holds its very bytes, and every other line of the id is a record of
-    /// another day than `task`'s (see [`Line::of_other_day`]): no twin.
-    pub(super) fn whole_half(
-        &mut self,
-        snap: &'a Snapshot,
-        key: &'a [u8],
-        [task, copy]: [&Task; 2],
-    ) -> bool {
-        let line = snap.line(task);
-        if line.raw() != snap.line(copy).raw() {
-            return false;
-        }
-        let days = match self.0.entry(key) {
-            Entry::Vacant(new) => {
-                new.insert(Vec::new());
-                return no_third(snap, key, line);
-            }
-            Entry::Occupied(days) => days.into_mut(),
-        };
-        if days.is_empty() {
-            let lines = snap.tasks_with_id(key).map(|task| snap.line(task));
-            days.extend(lines.map(Line::completed_day));
-            #[expect(
-                clippy::stable_sort_primitive,
-                reason = "it merges runs, and each file is one as a rule"
-            )]
-            days.sort();
-        }
-        // No line of the id is open, or the first task asked would have been
-        // the last. The two halves are the first two lines of their day.
-        let day = line.completed_day();
-        let at = days.partition_point(|&of| of < day);
-        days.get(at + 2) != Some(&day)
+impl Keeps {
+    /// Whether another line with the id of `task` keeps `task` in the done
+    /// file: none does when a line of the todo file is its whole half, as
+    /// reopening it finishes their move, whatever stays.
+    pub(super) fn held(&self, snap: &Snapshot, task: &Task) -> bool {
+        task.source() == Source::Done
+            && task.id_beside()
+            && !(task.id_across() && self.is_whole(snap, task))
     }
+
+    /// Whether a line of the other file holds the very bytes of `task`, one
+    /// of three lines or more with its id, and every other is a record of
+    /// another day than these two (see [`Line::of_other_day`]): no twin.
+    pub(super) fn is_whole(&self, snap: &Snapshot, task: &Task) -> bool {
+        let walked = self.walked.get();
+        if walked > snap.tasks().len() / 8 {
+            let whole = self.whole.get_or_init(|| whole_moves(snap));
+            return whole.contains(task.task_id());
+        }
+        let lines = snap.id_text(task).map(|id| snap.with_id(id));
+        let lines = lines.unwrap_or_default();
+        self.walked.set(walked + lines.len());
+        let day = snap.line(task).day();
+        let lines = lines.iter().filter_map(|&i| snap.sharer(i));
+        let mut of_day = lines.filter(|(_, line)| !line.of_other_day(day));
+        let two = of_day.next().zip(of_day.next());
+        of_day.next().is_none() && two.is_some_and(|(a, b)| is_move([a, b]))
+    }
+}
+
+/// The done line of each whole move (see [`Keeps::is_whole`]), the only half
+/// that is asked about.
+fn whole_moves(snap: &Snapshot) -> TaskSet {
+    let all = snap.tasks().len();
+    let (mut whole, mut days) = (TaskSet::default(), Vec::new());
+    for [todo, done] in snap.shared_runs() {
+        if todo.is_empty() || done.is_empty() {
+            continue;
+        }
+        let lines = snap.run_at(todo.start..done.end);
+        days.clear();
+        days.extend(lines.iter().map_while(|&i| {
+            let (task, line) = snap.sharer(i)?;
+            line.is_done().then(|| (line.completed_day(), (task, line)))
+        }));
+        // an open line may be a copy of any
+        if days.len() < lines.len() {
+            continue;
+        }
+        // it merges runs, and each file is one as a rule
+        days.sort_by_key(|&(day, _)| day);
+        for of_day in days.chunk_by(|a, b| a.0 == b.0) {
+            let &[(_, a), (_, b)] = of_day else {
+                continue;
+            };
+            if is_move([a, b]) {
+                whole.insert(b.0.task_id(), all);
+            }
+        }
+    }
+    whole
+}
+
+/// Whether the two, the first two of their id and day, are the halves of one
+/// move.
+fn is_move([(a, line), (b, copy)]: [(&Task, &Line); 2]) -> bool {
+    a.source() != b.source() && line.raw() == copy.raw()
 }

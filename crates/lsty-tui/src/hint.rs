@@ -70,10 +70,11 @@ impl Hint {
     /// way to the step that shows it. A line of todo.txt no row shows is
     /// first brought into view by the steps `show` gives for it, and it says
     /// so when another twin is a row. A renewal names its line by its row,
-    /// else by its line.
+    /// else by its line. Either `:id` comes after the `esc` times `<Esc>`
+    /// that end the selection it would be of.
     pub(crate) fn tail(
         &self,
-        places: &Places,
+        (places, esc): (&Places, usize),
         show: impl Fn(Option<&errs::At>) -> Show,
         said: impl Fn(&errs::Msg) -> errs::Msg,
     ) -> errs::Msg {
@@ -109,9 +110,9 @@ impl Hint {
                     return lone(Some(*at)).into();
                 }
                 let screen = if *shared {
-                    Screen::NewId(shown)
+                    Screen::NewId(shown, esc)
                 } else {
-                    Screen::RenewId(shown)
+                    Screen::RenewId(shown, esc)
                 };
                 return Clause::Screen(screen).into();
             }
@@ -123,7 +124,7 @@ impl Hint {
         let typed = |at: &errs::At| row(at).or_else(|| done(at));
         let named = acted.map_or_else(|| lines.iter().find_map(typed), typed);
         if let Some(at) = named {
-            return Clause::Screen(Screen::NewId(at)).into();
+            return Clause::Screen(Screen::NewId(at, esc)).into();
         }
         let other = lines.iter().any(|at| places.get(at).is_some());
         let unseen = if other { Unseen::Acted } else { Unseen::All };

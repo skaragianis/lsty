@@ -353,9 +353,10 @@ fn on_screen(screen: &mut Screen) -> Result<Vec<Part<'_>>, Unchecked> {
         Screen::Archived(at)
         | Screen::Closed(at)
         | Screen::NoId(at)
-        | Screen::IdFindsNone(at)
-        | Screen::NewId(at)
-        | Screen::RenewId(at) => vec![Part::Shown(at)],
+        | Screen::IdFindsNone(at) => vec![Part::Shown(at)],
+        Screen::NewId(at, esc) | Screen::RenewId(at, esc) => {
+            vec![Part::Shown(at), Part::Count(Lie::IdStepEsc, esc)]
+        }
         Screen::Hidden(show, unseen) => match unseen {
             Unseen::All | Unseen::Acted => vec![
                 Part::Sibling(Leaf::Hidden(show)),

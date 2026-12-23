@@ -3,6 +3,7 @@
 //! `pri`, not by a `pri:` tag.
 
 use super::{
+    finish::unarchived,
     lifecycle::{emptied, hollowed},
     pri::parse_letter,
     staged::{Path, Row},
@@ -134,7 +135,8 @@ impl Tx {
             Some(if own(old, cur, path, b"x") {
                 Hint::Words(Words::StampWord)
             } else {
-                run(Verb::Do)
+                let again = run(Verb::Do);
+                unarchived(&self.snap, &again, self.archives).unwrap_or(again)
             })
         } else if old.is_done() && !cur.is_done() {
             Some(run(Verb::Reopen))

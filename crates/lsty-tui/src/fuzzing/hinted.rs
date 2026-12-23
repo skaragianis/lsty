@@ -7,9 +7,34 @@ use lsty_core::{
 };
 
 use super::{
-    At, Press, Rows,
+    At, Focus, Keys, Press, Rows, Side,
     said::{Clause, Echo, Hinted, Kind, Name, Tagged, Unwritten},
 };
+
+impl Side {
+    /// How many `<Esc>` lead back to the list in NORMAL: one for the line
+    /// that has the keys and one for VISUAL while the list has the focus,
+    /// which the `:` line ends with it.
+    pub(super) fn escapes(&self) -> usize {
+        let line = matches!(self.model.keys_to(), Keys::Line);
+        let listed = self.model.focus == Focus::List;
+        let visual = self.model.visual.is_some() && listed && !self.on_colon();
+        usize::from(line) + usize::from(visual)
+    }
+
+    /// How many `<Esc>` end the selection, which a `:` line would be of: one
+    /// for a prompt, one for a panel that has the focus, and its own, which
+    /// is that of the `:` line too.
+    pub(super) fn ends(&self) -> usize {
+        let line = matches!(self.model.keys_to(), Keys::Line);
+        let panel = self.model.focus != Focus::List;
+        match (&self.model.visual, self.on_colon()) {
+            (None, _) => 0,
+            (_, true) => 1,
+            _ => 1 + usize::from(line) + usize::from(panel),
+        }
+    }
+}
 
 /// Whether the hint after `c` is the one the rule of its kind gives, none
 /// for a kind with no hint: of a task it would empty, `del` of it alone

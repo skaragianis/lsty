@@ -6,7 +6,6 @@ use std::{cell::OnceCell, collections::HashSet, mem, sync::Arc};
 use super::{
     env::Actor,
     holders::{Carried, slot},
-    moves::Days,
     refs::invalid_id,
     result::renewal,
     staged::{LineRef, Row},
@@ -40,20 +39,16 @@ impl Tx {
     /// Checks each id of a moved task once, at the first that moved.
     fn check_moved(&mut self) -> Result<()> {
         let mut seen = HashSet::new();
-        let mut days = Days::default();
         let crowded = mem::take(&mut self.crowded).into_iter();
-        let task = |id| self.snap.task(id);
-        for (moved, half) in crowded
-            .filter_map(|(id, half)| Some((task(id)?, half.and_then(task))))
-        {
+        let task = |(id, half)| Some((self.snap.task(id)?, half));
+        for (moved, half) in crowded.filter_map(task) {
             let Some(id) = self.snap.id_text(moved) else {
                 continue;
             };
             if seen.contains(id) || !self.has_left(moved) {
                 continue;
             }
-            let whole = |half| days.whole_half(&self.snap, id, [moved, half]);
-            if !half.is_some_and(whole) {
+            if !half || !self.keeps.is_whole(&self.snap, moved) {
                 seen.insert(id);
                 self.check_not_twinned(moved, id)?;
             }

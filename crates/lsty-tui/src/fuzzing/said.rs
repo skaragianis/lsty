@@ -309,7 +309,7 @@ impl Twins {
         let left = replace(&mut self.left, Left::Bare(None));
         self.left = match (after, left, &self.step) {
             (
-                Screen::NewId(at),
+                Screen::NewId(at, _),
                 left @ (Left::Named(_) | Left::Bare(None)),
                 None,
             ) => {
@@ -1031,6 +1031,8 @@ pub(super) struct Message {
     /// It was said where tasks are selected, which leaves out the names
     /// a selection gives and a hint of one task.
     pub(super) selected: bool,
+    /// How many `<Esc>` its `:id` step comes after, when it has one.
+    pub(super) ends: Option<usize>,
     pub(super) clauses: Vec<Clause>,
 }
 
@@ -1070,9 +1072,17 @@ impl Message {
             }
             read((c, role), selected, &mut clauses);
         }
+        let ends = all.iter().find_map(|(_, c, _)| {
+            let C::Screen(Screen::NewId(_, esc) | Screen::RenewId(_, esc)) = c
+            else {
+                return None;
+            };
+            Some(*esc)
+        });
         Self {
             way,
             selected,
+            ends,
             clauses,
         }
     }
@@ -1271,7 +1281,7 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
             }
             return None;
         }
-        Screen::NewId(_) | Screen::Hidden(..) => {
+        Screen::NewId(..) | Screen::Hidden(..) => {
             match (last(out), screen) {
                 (Some(Kind::Twins(twins)), _) => twins.then(screen),
                 (
@@ -1279,13 +1289,13 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
                         Kind::Blocked(Blocked { then, .. })
                         | Kind::Cycle(Cycle { then, .. }),
                     ),
-                    Screen::NewId(at),
+                    Screen::NewId(at, _),
                 ) => *then = Some(Then::NewId(Name::shown(at))),
                 (kind, _) => panic!("{screen:?} after {kind:?}"),
             }
             return None;
         }
-        Screen::RenewId(at) => Kind::Renew(Name::shown(at)),
+        Screen::RenewId(at, _) => Kind::Renew(Name::shown(at)),
         Screen::Sticky => return None,
         Screen::Notice(notice) => notice_kind(*notice),
         Screen::Busy(_) | Screen::Emptied(..) => Kind::Unmade,

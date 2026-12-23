@@ -612,7 +612,7 @@ const REOPENING: &[Case] = &[
     Case {
         name: "a record of another day keeps no stopped move from reopen",
         op: Op::Prepend("x"),
-        todo: "x 2026-09-28 A id:a\n",
+        todo: "x 2026-09-26 A id:a\nx 2026-09-28 A id:a\n",
         done: "x 2026-09-27 A id:a\nx 2026-09-28 A id:a\n",
         refs: "done:2",
         refused: Some(("done:2 is archived", "use lsty reopen done:2 first")),
@@ -628,9 +628,29 @@ const REOPENING: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "another text of its day is no half of a stopped move",
+        op: Op::Prepend("x"),
+        todo: "x 2026-09-28 B id:a\n",
+        done: "x 2026-09-27 A id:a\nx 2026-09-28 A id:a\n",
+        refs: "done:2",
+        refused: Some(("done:2 is archived", "use lsty id done:2 first")),
+        ..BASE
+    },
+    Case {
+        name: "a line alone with its id there is reopened, whatever keeps another",
+        op: Op::Prepend("x"),
+        todo: "B id:a\n",
+        done: "x 2026-09-28 A id:a\nx 2026-09-28 C id:b\n\
+               x 2026-09-28 D id:b\n",
+        refs: "done:1,done:2",
+        refused: Some(("done:1 is archived", "use lsty reopen done:1 first")),
+        ..BASE
+    },
+    Case {
         name: "two done file lines with an id, both named, are reopened",
         op: Op::Prepend("x"),
-        done: "x 2026-09-28 A id:a\nx 2026-09-28 B id:a\n",
+        done: "x 2026-09-28 A id:a\nx 2026-09-28 B id:a\n\
+               x 2026-09-28 C\nx 2026-09-28 D\n",
         refs: "done:1,done:2",
         refused: Some((
             "done:1 is archived",
@@ -964,4 +984,36 @@ fn the_tag_on_an_open_line_changes_nothing_else() {
         reopen(&dir.env(), &targets, ClaimOpts::default()).expect("reopen");
     assert_eq!(got.messages(), said(&["1 is already open"]));
     assert_eq!(dir.todo(), "A wontdo:true\n");
+}
+
+/// Each of many lines of the done file is told its own way back in one call:
+/// the half of a stopped move is reopened, any other that shares its id with
+/// one staying there takes a new id first.
+#[test]
+fn each_of_many_lines_of_an_id_is_told_its_own_way_back() {
+    let halves = "x 2026-09-01 A id:k\nx 2026-09-01 A id:z\n\
+                  x 2026-09-02 A id:k\nx 2026-09-03 B id:k\nx A id:k\n\
+                  x 2026-09-09 A id:y\n";
+    let done = "x 2026-09-05 A id:k\nx 2026-09-01 A id:k\n\
+                x 2026-09-02 A id:k\nx 2026-09-02 C id:k\n\
+                x 2026-09-03 A id:k\nx A id:k\nx 2026-09-01 A id:b\n\
+                x 2026-09-07 A id:b\nx 2026-09-01 A id:z\n\
+                x 2026-09-07 A id:z\nx 2026-09-08 A id:y\n\
+                x 2026-09-08 A id:y\n";
+    let told = |todo: &str, done: &str, back: &[usize]| {
+        let dir = folder(todo, Some(done));
+        let refs: Vec<_> = (1..=12).map(|n| format!("done:{n}")).collect();
+        let op = Op::Wontdo(Toggle::Config);
+        let got = call(&dir.env(), &dir, &refs.join(","), op).expect("passed");
+        let want = (1..=12).map(|n| {
+            let way = if back.contains(&n) { "reopen" } else { "id" };
+            format!("done:{n} is already done; use lsty {way} done:{n} first")
+        });
+        let want: Vec<_> = want.map(String::into_bytes).collect();
+        assert_eq!(got.messages().get(..12), Some(&*want), "{todo}");
+    };
+    told(halves, done, &[2, 6, 9]);
+    // an open line, in either file, may be a copy of any of them
+    told(&format!("{halves}A id:k\n"), done, &[9]);
+    told(halves, &format!("{done}A id:z\n"), &[2, 6]);
 }

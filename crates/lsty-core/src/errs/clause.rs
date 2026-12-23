@@ -928,11 +928,12 @@ pub enum Screen {
     Set(String, Option<String>),
     /// Tasks a step would name are not shown, and the steps that show them.
     Hidden(Show, Unseen),
-    /// The key that gives the twin, so named, a new id.
-    NewId(Shown),
-    /// The key that gives the task, so named, a new id: its own finds
-    /// none.
-    RenewId(Shown),
+    /// The command that gives the twin, so named, a new id, after so many
+    /// `<Esc>`: over a selection it would be of the tasks selected.
+    NewId(Shown, usize),
+    /// The command that gives the task, so named, a new id, after so many
+    /// `<Esc>`: its own finds none.
+    RenewId(Shown, usize),
     /// A theme was chosen, and saved to the path when it was.
     Theme(String, Option<String>),
     /// The task stopped matching the view: it hides soon.
