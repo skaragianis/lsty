@@ -9,7 +9,7 @@ use lsty_core::{
     dates::Date,
     errs::{Did, Notice, Source},
     keys::{Action, Category, Matcher, Mode},
-    list::{Snapshot, State, Task},
+    list::{Snapshot, State, Task, TaskId},
     ops::reopens_empty,
 };
 
@@ -142,6 +142,12 @@ pub(crate) struct Summary {
     /// ones `lsty do` refuses, which completes a prerequisite in the rows
     /// first.
     waiting: usize,
+    /// Open tasks on a loop, which take no write that leaves them on it.
+    looped: usize,
+    /// Those of them that `gD` would change.
+    looped_undue: usize,
+    /// Those of them underway.
+    looped_doing: usize,
 }
 
 impl Summary {
@@ -160,9 +166,10 @@ impl Summary {
         let chosen: HashSet<_> = rows.iter().map(|row| row.id).collect();
         for task in rows.iter().filter_map(|row| snap.task(row.id)) {
             s.total += 1;
-            s.waiting += usize::from(snap.waits_outside(task, &chosen));
+            let undue = usize::from(changes_due(task, snap, today));
+            s.undue += undue;
             let blocked = usize::from(task.blocked());
-            s.undue += usize::from(changes_due(task, snap, today));
+            s.count_blocked(snap, (task, undue), &chosen);
             let emptied = usize::from(emptied(snap, task));
             s.emptied += emptied;
             match task.state() {
@@ -179,6 +186,26 @@ impl Summary {
             }
         }
         s
+    }
+
+    /// Counts `task` when it is blocked, as waiting for a task outside
+    /// `chosen` and as on a loop, where `undue` of it is what `gD` would
+    /// change.
+    fn count_blocked(
+        &mut self,
+        snap: &Snapshot,
+        (task, undue): (&Task, usize),
+        chosen: &HashSet<TaskId>,
+    ) {
+        if !task.blocked() {
+            return;
+        }
+        self.waiting += usize::from(snap.waits_outside(task, chosen));
+        if task.cycle() {
+            self.looped += 1;
+            self.looped_undue += undue;
+            self.looped_doing += usize::from(task.state() == State::Doing);
+        }
     }
 }
 
@@ -321,7 +348,7 @@ const fn toggle_start(s: &Summary) -> Answer {
     if s.todo == 0 && s.doing == 0 {
         Answer::Refused(Refusal::AllDone)
     } else if s.todo == 0 {
-        Answer::Resolved(Command::Stop)
+        stop(s)
     } else if s.done > 0 {
         Answer::Refused(Refusal::SomeDone)
     } else if s.blocked_todo > 0 {
@@ -349,7 +376,7 @@ fn rewinds(m: &Model, top: Option<&Step>) -> bool {
 
 /// `stop`, bound by a user: `lsty stop`, which says so when none is underway.
 const fn stop(s: &Summary) -> Answer {
-    if s.doing == 0 {
+    if s.doing == 0 || s.looped_doing > 0 {
         Answer::CoreRefuses(Command::Stop)
     } else {
         Answer::Resolved(Command::Stop)
@@ -369,6 +396,8 @@ const fn wontdo(s: &Summary) -> Answer {
 const fn due_today(s: &Summary) -> Answer {
     if s.undue == 0 {
         Answer::Refused(Refusal::DueToday)
+    } else if s.looped_undue > 0 {
+        Answer::CoreRefuses(Command::Due)
     } else {
         Answer::Resolved(Command::Due)
     }
@@ -387,7 +416,7 @@ const fn step(s: &Summary, forward: bool) -> Answer {
     let command = Command::Step { forward };
     if s.todo + s.doing == 0 {
         Answer::Refused(Refusal::AllDone)
-    } else if s.done > 0 {
+    } else if s.done > 0 || s.looped > 0 {
         Answer::CoreRefuses(command)
     } else {
         Answer::Resolved(command)
