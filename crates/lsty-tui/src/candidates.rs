@@ -13,7 +13,7 @@ use lsty_core::{
     errs::{self, Nr, Source},
     list::{FoundId, Snapshot, Task, TaskId},
     query::{is_upper, split_sigil, write_name},
-    todotxt::{BREAKS, FileLink, Kind, Line, sigil},
+    todotxt::{FileLink, Kind, Line, sigil, word_of},
 };
 
 use crate::{
@@ -111,12 +111,6 @@ pub(crate) fn tokens_of(
     line.tokens()
         .filter(move |t| t.kind == kind)
         .map(|t| t.name_text())
-}
-
-/// `raw` as a word to put in a text: none when it is not UTF-8 or holds a
-/// line break, as the word put there would be another, or be refused.
-pub(crate) fn word_of(raw: &[u8]) -> Option<&str> {
-    str::from_utf8(raw).ok().filter(|w| !w.contains(BREAKS))
 }
 
 fn open_task(snap: &Snapshot, task: &Task, line: &Line, today: Today) -> Open {

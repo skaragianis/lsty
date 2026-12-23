@@ -20,6 +20,12 @@ pub fn one_line(text: &str) -> (String, usize) {
     (text.replace(BREAKS, " ").replace('\t', " "), breaks)
 }
 
+/// `raw` as a word to put in a text: none when it is not UTF-8 or holds a
+/// line break, as the word put there would be another, or be refused.
+pub fn word_of(raw: &[u8]) -> Option<&str> {
+    str::from_utf8(raw).ok().filter(|w| !w.contains(BREAKS))
+}
+
 /// `bytes` without the spaces and tabs around its words. A carriage
 /// return at the end is of the line end, not of the text.
 pub(crate) fn trim_gaps(bytes: &[u8]) -> &[u8] {

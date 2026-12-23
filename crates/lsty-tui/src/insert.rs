@@ -8,12 +8,12 @@ use lsty_core::{
     keys::{Action, Mods, Named, Stroke},
     list::{Snapshot, Task},
     ops::{self, AddParams, Landing, Outcome, Place as Where, Seen, Target},
-    todotxt::Kind,
+    todotxt::{Kind, word_of},
 };
 
 use crate::{
     actions::places,
-    candidates::{tokens_of, word_of},
+    candidates::tokens_of,
     complete::Completion,
     exact::{raw_of, same_word, text_of},
     field::{Field, is_sep},
