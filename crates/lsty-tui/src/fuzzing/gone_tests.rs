@@ -18,6 +18,21 @@ pub(super) fn recorded(from: &Files, to: &Files) -> Vec<Option<usize>> {
     lineid::remap(&from, &to)
 }
 
+/// `clip` after a key of the list whose write, from the first files to the
+/// second, put their rows where `moved` has them and left the undo and redo
+/// stacks `stacks`.
+fn followed(
+    mut clip: Clip,
+    moved: &Moved,
+    files: [&Files; 2],
+    stacks: ([usize; 2], Option<crate::history::Way>),
+) -> Clip {
+    for links in &mut clip.links {
+        links.follow(moved, files.into(), stacks);
+    }
+    clip
+}
+
 /// A line of the clipboard holds the dependents a write that took it out
 /// unlinked, until the clipboard changes, a paste, or a write that puts it
 /// back with its `dep:`.
@@ -45,12 +60,8 @@ pub(super) fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
     assert!(held(&kept) == [b"H"] && held(&again) == [b"H"]);
     let back = {
         let moved = rows_kept((&gone[0], &was[0]));
-        let mut back = cut.clone();
-        for links in &mut back.links {
-            let undo = Some(crate::history::Way::Undo);
-            links.follow(&moved, (&gone, &was), ([0, 1], undo));
-        }
-        back
+        let undo = Some(crate::history::Way::Undo);
+        followed(cut.clone(), &moved, [&gone, &was], ([0, 1], undo))
     };
     let pasted = step(cut.clone(), true, &gone, &gone, b"B id:b");
     let same = (false, ([1, 0], None), &*rows_kept((&gone[0], &gone[0])));
@@ -424,9 +435,7 @@ pub(super) fn pastes_count(files: &impl Fn(&[u8]) -> Files) {
         let [key, behind, wrote] = writes.map(|f| files(f.as_bytes()));
         if !writes[0].is_empty() {
             let moved = recorded(&now, &key);
-            for links in &mut clip.links {
-                links.follow(&moved, (&now, &key), ([2, 0], None));
-            }
+            clip = followed(clip, &moved, [&now, &key], ([2, 0], None));
             now = key;
         }
         if !writes[1].is_empty() {
@@ -481,7 +490,7 @@ enum Writer {
 /// `clip` after a key of the list, which wrote `to` over `now` and left the
 /// undo and redo stacks `stacks`: it added or took out the last lines alone.
 fn keyed(
-    mut clip: Clip,
+    clip: Clip,
     [now, to]: [&Files; 2],
     stacks: ([usize; 2], Option<crate::history::Way>),
 ) -> Clip {
@@ -489,9 +498,7 @@ fn keyed(
     let moved: Vec<_> = (0..lines(&now[0]).len())
         .map(|row| Some(row).filter(|r| *r < rows))
         .collect();
-    for links in &mut clip.links {
-        links.follow(&moved, (now, to), stacks);
-    }
+    let clip = followed(clip, &moved, [now, to], stacks);
     let board = (&b"B id:b\nC id:b\nD id:d"[..], 0);
     clip_after(clip, (false, stacks, &moved), (now, to), board)
 }
@@ -525,6 +532,15 @@ const REWORDED: &[Step<'_>] = &[
     (Key, "H +r\nK"),
 ];
 
+// `H` taken out, its twin then typed
+const TYPED: &[Step<'_>] = &[(Other, "K")];
+// a paste of `C id:b` undone, and then the first cut
+const PASTED: &[Step<'_>] = &[
+    (Key, "H\nK dep:b\nC id:b"),
+    (Undo, "H\nK"),
+    (Undo, "H dep:b\nK\nB id:b"),
+];
+
 /// The writes between the first cut and the last, the last, what the paste
 /// wrote and says, and the checks that refuse it.
 type Cuts = (
@@ -544,6 +560,11 @@ fn cuts() -> Vec<Cuts> {
     let (none, none_put) = ((Other, " "), " \nB id:b");
     let (first, first_put) = ((Key, "H\nK"), "H dep:b\nK\nB id:b");
     let (held, held_put) = ((Key, "H +r\nK"), "H +r dep:b\nK\nB id:b");
+    let (twin, twin_put) = ((Key, "K\nH"), "K\nH\nB id:b");
+    let (kept, kept_put) = (
+        (Other, "H dep:b\nK +x\nB id:b"),
+        "H dep:b\nK +x\nB id:b\nC id:b",
+    );
     vec![
         (OTHER, all, all_put, lost(2), ""),
         (OTHER, all, all_put, lost(1), "missing"),
@@ -566,6 +587,12 @@ fn cuts() -> Vec<Cuts> {
         // back to the words the first cut left it
         (REWORDED, first, first_put, vec![], ""),
         (UNSURE, first, first_put, vec![], ""),
+        // gone, though a line holds its words
+        (TYPED, twin, twin_put, gone(1), ""),
+        (TYPED, twin, twin_put, gone(2), "changed over"),
+        (TYPED, twin, twin_put, vec![], "changed missing"),
+        // what the undo of a paste unlinked, once the cut is undone too
+        (PASTED, kept, kept_put, vec![], ""),
     ]
 }
 
@@ -577,18 +604,18 @@ fn cuts_count(files: &impl Fn(&[u8]) -> Files) {
         let mut clip = Clip::default();
         let mut now = files(b"H dep:b\nK\nB id:b");
         let steps = [&[(Key, "H\nK")], steps, &[last]].concat();
-        let mut depth = 0;
+        let (mut depth, mut undone) = (0, 0);
         for (by, to) in &steps {
             let to = files(to.as_bytes());
             match by {
                 Key => {
-                    depth += 1;
+                    (depth, undone) = (depth + 1, 0);
                     clip = keyed(clip, [&now, &to], ([depth, 0], None));
                 }
                 Undo => {
-                    depth -= 1;
+                    (depth, undone) = (depth - 1, undone + 1);
                     let way = Some(crate::history::Way::Undo);
-                    clip = keyed(clip, [&now, &to], ([depth, 1], way));
+                    clip = keyed(clip, [&now, &to], ([depth, undone], way));
                 }
                 Other => clip.behind(&to),
             }
@@ -601,7 +628,8 @@ fn cuts_count(files: &impl Fn(&[u8]) -> Files) {
 
 /// `cut` after the list's own key blanked the dependent's row.
 pub(super) fn blanked(cut: &Clip, files: &impl Fn(&[u8]) -> Files) -> Clip {
-    stepped(cut, files, [b"H", b" "], ([2, 0], None))
+    let [h, blank] = [files(b"H"), files(b" ")];
+    followed(cut.clone(), &[Some(0)], [&h, &blank], ([2, 0], None))
 }
 
 /// `blanked` after a key that put its line back elsewhere; after the undo of
@@ -610,8 +638,10 @@ pub(super) fn blanked(cut: &Clip, files: &impl Fn(&[u8]) -> Files) -> Clip {
 /// again.
 fn reopened(blanked: &Clip, files: &impl Fn(&[u8]) -> Files) -> [Clip; 4] {
     let undo = Some(crate::history::Way::Undo);
-    let step =
-        |clip: &Clip, wrote, stacks| stepped(clip, files, wrote, stacks);
+    let step = |clip: &Clip, [read, wrote]: [&[u8]; 2], stacks| {
+        let files = [&files(read), &files(wrote)];
+        followed(clip.clone(), &[Some(0)], files, stacks)
+    };
     let [none, one, two]: [&[u8]; 3] = [b" ", b" \nH", b" \nH\nH"];
     let reopened = step(blanked, [none, one], ([3, 0], None));
     let undone = step(&reopened, [one, none], ([2, 1], undo));
@@ -622,22 +652,6 @@ fn reopened(blanked: &Clip, files: &impl Fn(&[u8]) -> Files) -> [Clip; 4] {
     let given = step(&taken, [none, one], ([3, 1], undo));
     let both = step(&given, [one, none], ([2, 2], undo));
     [reopened, undone, first, both]
-}
-
-/// `clip` after a key that wrote the second of `wrote` over the first, its
-/// first row where it was, and left the undo and redo stacks `stacks`.
-fn stepped(
-    clip: &Clip,
-    files: &impl Fn(&[u8]) -> Files,
-    wrote: [&[u8]; 2],
-    stacks: ([usize; 2], Option<crate::history::Way>),
-) -> Clip {
-    let mut clip = clip.clone();
-    let [read, wrote] = wrote.map(files);
-    for links in &mut clip.links {
-        links.follow(&[Some(0)], (&read, &wrote), stacks);
-    }
-    clip
 }
 
 /// `blanked` after a write behind the list `read`, and the undo that
@@ -653,10 +667,7 @@ pub(super) fn given_back(
     back.behind(&files(read));
     let [read, wrote] = [files(read), files(wrote)];
     let undo = ([1, 1], Some(crate::history::Way::Undo));
-    for links in &mut back.links {
-        links.follow(moved, (&read, &wrote), undo);
-    }
-    back
+    followed(back, moved, [&read, &wrote], undo)
 }
 
 /// A second delete of the line after the undo of its cut takes its
@@ -669,11 +680,9 @@ pub(super) fn taken_by_step(
     files: &impl Fn(&[u8]) -> Files,
 ) {
     let [was, gone] = [files(b"B id:b\nH dep:b"), files(b"H")];
-    let mut again = back.clone();
     let deleted = recorded(&was, &gone);
-    for links in &mut again.links {
-        links.follow(&deleted, (&was, &gone), ([1, 0], None));
-    }
+    let again =
+        followed(back.clone(), &deleted, [&was, &gone], ([1, 0], None));
     let delete = (false, ([1, 0], None), &*deleted);
     let again = clip_after(again, delete, (&was, &gone), (b"B id:b", 0));
     assert_eq!(again.usable().count(), 1);
@@ -685,21 +694,30 @@ pub(super) fn taken_by_step(
     let undone = (false, ([2, 1], undo), &[Some(0), None][..]);
     let undone = clip_after(paste, undone, (&wrote, &gone), (b"B id:b", 0));
     assert_eq!(undone.links.len(), 1);
+    let redo = Some(crate::history::Way::Redo);
     for (wrote, yanked) in [
         (&b"H dep:b\nB id:b"[..], (&b"B id:b"[..], 0)),
         (b"H dep:t1\nB id:t1", (b"B id:t1", 1)),
     ] {
         let wrote = files(wrote);
-        let paste = (true, ([2, 0], None), &[Some(0)][..]);
+        // a key between the cut and the paste
+        let paste = (true, ([3, 0], None), &[Some(0)][..]);
         let paste =
             clip_after(cut.clone(), paste, (&gone, &wrote), (b"B id:b", 0));
-        let undone = (false, ([1, 1], undo), &[Some(0), None][..]);
+        let undone = (false, ([2, 1], undo), &[Some(0), None][..]);
         let mut undone = clip_after(paste, undone, (&wrote, &gone), yanked);
         assert_eq!((undone.links.len(), undone.usable().count()), (1, 1));
-        for links in &mut undone.links {
-            links.follow(&[Some(1)], (&gone, &was), ([0, 2], undo));
+        // the undo of the cut ends it, as does a redo of the paste
+        for (moved, files, stacks, usable) in [
+            (&[Some(0)][..], [&gone, &gone], ([1, 2], undo), 1),
+            (&[Some(1)], [&gone, &was], ([0, 3], undo), 0),
+            (&[None, Some(0)], [&was, &gone], ([1, 2], redo), 1),
+            (&[Some(0)], [&gone, &gone], ([2, 1], redo), 1),
+            (&[Some(0)], [&gone, &wrote], ([3, 0], redo), 0),
+        ] {
+            undone = followed(undone, moved, files, stacks);
+            assert_eq!(undone.usable().count(), usable, "{stacks:?}");
         }
-        assert_eq!(undone.usable().count(), 0);
     }
 }
 

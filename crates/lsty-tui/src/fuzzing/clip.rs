@@ -1033,8 +1033,9 @@ fn gone_said(clip: &Clip, press: &Press<'_>, before: &Files) {
 
 /// How many dependents of `id` the clipboard holds are gone from the todo
 /// file of `before`: no write behind the list having moved or changed it,
-/// no task line stands where the list followed it and none holds its line;
-/// one a write behind the list surely took out ([`took_only`]) is so.
+/// no task line stands where the list followed it and none holds its line,
+/// but for one a write behind the list surely took out ([`took_only`]), as a
+/// line that holds it is then a twin's.
 pub(super) fn gone(clip: &Clip, id: &str, before: &Files) -> usize {
     let tasks = lines(&before[0]);
     let gone = |d: &&Dependent<'_>| {
