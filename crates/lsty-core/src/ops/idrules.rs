@@ -17,7 +17,7 @@ use super::{
 use crate::{
     errs::{
         Accepted, Clause, Code, Error, Fail, Field, Hint, Invalid, Name, Nr,
-        Of, Place, Ref, Refusal, Result, Source, Words, lossy,
+        Of, Place, Ref, Refusal, Result, Source, Staged, Words, lossy,
     },
     list::{
         FoundId, State, Task, TaskId, ambiguous, expect_arg, finds, looked,
@@ -285,21 +285,22 @@ impl Tx {
         let place = row.and_then(|r| r.nr).map(Place::Read);
         let mut name =
             Name::staged(typed.unwrap_or_default(), at.source, place);
-        name.row = Some(at);
-        name.added =
-            row.filter(|r| r.nr.is_none()).map(|r| Arc::clone(&r.raw));
+        name.row = Staged::Row(at);
         name
     }
 
     /// Gives `name`, when it names an id, the one its line was read with,
     /// when that finds it. A refused write leaves every line as read, so a
     /// refusal never names a task by an id the write would have given; a
-    /// line the write added keeps the one it has.
+    /// line the write added keeps the one it has, and the name its line.
     pub(super) fn as_read(&self, name: &mut Name) {
-        let row = name.row.and_then(|at| self.row_at(at));
+        let row = name.row().and_then(|at| self.row_at(at));
         let read = row.and_then(Row::was).and_then(|t| self.snap.task(t));
         if let (Some(task), true) = (read, name.id.is_some() || name.staged) {
             name.id = self.snap.found_id(task);
+        }
+        if let Some(row) = row.filter(|r| r.nr.is_none()) {
+            name.row = Staged::Added(Box::new(Arc::clone(&row.raw)));
         }
     }
 

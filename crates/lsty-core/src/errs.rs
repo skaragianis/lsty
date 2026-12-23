@@ -24,7 +24,7 @@ pub use clause::{
 pub(crate) use id::ID_ALPHABET;
 pub use id::{FoundId, Id};
 pub use quote::{quote, shell_word, shown};
-pub(crate) use said::LineRef;
+pub(crate) use said::{LineRef, Staged};
 pub use said::{Lsty, Msg, Name, Place, render_all};
 pub use words::{LIST_CHANGED, counted, pass_words};
 

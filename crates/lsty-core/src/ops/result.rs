@@ -10,7 +10,7 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Fixed, Hint, Msg, Name, Nr, Pass, Place, Source},
+    errs::{Fixed, Hint, Msg, Name, Nr, Pass, Place, Source, Staged},
     list::{FoundId, Snapshot, Task, TaskId, expect_arg},
     todotxt::own_id,
 };
@@ -300,9 +300,10 @@ impl Tx {
     fn place_names(&self, messages: &mut [Msg], after: &Snapshot) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
         for name in messages.iter_mut().flat_map(Msg::names_mut) {
-            let Some(at @ LineRef { source, index }) = name.row.take() else {
+            let Some(at @ LineRef { source, index }) = name.row() else {
                 continue;
             };
+            name.row = Staged::None;
             let staged = std::mem::take(&mut name.staged);
             let row = self.row_at(at);
             // A name read at a row a move reused is of the task it was, no
