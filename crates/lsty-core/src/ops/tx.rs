@@ -26,8 +26,8 @@ use crate::{
     dates::Date,
     discover::FileState,
     errs::{
-        After, Code, Error, Field, Fixed, Hint, Msg, Name, Nr, Of, Place,
-        Result, Source, Staged, StagedRow, Verb, Words,
+        After, Code, Error, Field, Fixed, Given, Hint, Msg, Name, Nr, Of,
+        Place, Result, Source, Staged, StagedRow, Verb, Words,
     },
     fsio,
     list::{FoundId, Snapshot, State, Task, TaskId, TaskSet},
@@ -150,6 +150,8 @@ pub(super) struct Tx {
     after: Option<Rebuilt>,
     /// The targets of the call being run, which a hint to repeat it names.
     called: Vec<Target>,
+    /// The options of that call, which the hint repeats.
+    given: Given,
     /// Who runs it: of an agent, a number its hint names carries a guard.
     pub(super) actor: Actor,
     /// What answers the questions about ids, once a second is asked since
@@ -237,6 +239,7 @@ impl Tx {
             finished: None,
             after: None,
             called: Vec::new(),
+            given: Given::default(),
             actor: Actor::Human,
             holders: RefCell::default(),
             asked: Cell::new(false),
@@ -604,6 +607,7 @@ impl Tx {
     pub(super) fn each_task<F>(
         &mut self,
         targets: &[Target],
+        given: Given,
         mut each: F,
     ) -> Result<()>
     where
@@ -611,7 +615,7 @@ impl Tx {
     {
         let mut seen = TaskSet::default();
         let tasks = self.snap.tasks().len();
-        self.call_on(targets);
+        self.call_on(targets, given);
         for target in targets {
             let Some(id) = self.pick(target)? else {
                 continue;
@@ -868,9 +872,10 @@ pub(super) fn hinted() {
 
 impl Tx {
     /// Notes `targets` as those of the call, which a hint to repeat it
-    /// names.
-    pub(super) fn call_on(&mut self, targets: &[Target]) {
+    /// names, and `given` as its options.
+    pub(super) fn call_on(&mut self, targets: &[Target], given: Given) {
         self.called = targets.to_vec();
+        self.given = given;
     }
 
     /// The task `id` as the caller typed it.
@@ -900,7 +905,8 @@ impl Tx {
     /// would take as a whole ([`step_of`]).
     pub(super) fn step(&self, task: &Task, want: Verb, after: After) -> Hint {
         let name = self.typed(task.task_id());
-        step_of((&self.snap, &self.actor), (want, after), (name, task), None)
+        let by = (&self.actor, self.given);
+        step_of((&self.snap, by), (want, after), (name, task), None)
     }
 
     /// The hint of the call that passes for `refused`, as `name` calls it,
@@ -932,7 +938,7 @@ impl Tx {
             self.called.iter().filter_map(named).collect()
         });
         step_of(
-            (&self.snap, &self.actor),
+            (&self.snap, (&self.actor, self.given)),
             (want, after),
             (name, refused),
             call,

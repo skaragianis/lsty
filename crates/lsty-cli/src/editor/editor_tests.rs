@@ -661,12 +661,15 @@ fn keeping_the_text_extends_a_hint() {
     // a command in the hint still starts as the call does
     let hinted = keep_text(
         Error::new(Code::WrongState, errs::Fail::of(&io::Error::other("no")))
-            .with_hint(errs::Words::Start),
+            .with_hint(errs::Words::Addm),
         path,
     );
     assert_eq!(
         hinted.hint(&Lsty::cli("--file a.txt ".into())).as_deref(),
-        Some("use lsty --file a.txt start; your text is in /tmp/x.txt")
+        Some(
+            "use lsty --file a.txt addm for several tasks; your text is \
+             in /tmp/x.txt"
+        )
     );
 }
 

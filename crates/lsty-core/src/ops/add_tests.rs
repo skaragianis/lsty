@@ -535,7 +535,7 @@ macro_rules! refusal {
 }
 
 const PRI_HINT_B: &str = "give the priority first, as (B)";
-const DONE_HINT: &str = "add it, then use lsty do";
+const DONE_HINT: &str = "add it, then do it";
 const ID_HINT: &str =
     "leave the id out; read it back with --print-id or --json";
 
@@ -644,7 +644,7 @@ const REFUSED: &[Refusal] = &[
         AGENT,
         texts(&["X started:2026-09-29T0900Z"]),
         Code::WrongState,
-        "use lsty start",
+        "add it, then start it",
         ""
     ),
     refusal!(
@@ -660,7 +660,7 @@ const REFUSED: &[Refusal] = &[
         AGENT,
         texts(&["X owner:agent1"]),
         Code::WrongState,
-        "use lsty start",
+        "add it, then start it",
         ""
     ),
     refusal!(

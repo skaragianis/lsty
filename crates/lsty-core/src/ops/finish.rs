@@ -61,7 +61,7 @@ pub fn finish(
         let guard = Guard {
             actor: &env.actor,
             mode: ClaimMode::Guarded,
-            opts: opts.claim,
+            given: opts.into(),
         };
         let mut fin = Finishing {
             opts,

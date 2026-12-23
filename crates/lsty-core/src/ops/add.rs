@@ -269,7 +269,7 @@ fn refuse_claim_tags(line: &Line) -> Result<()> {
         .with_hint(if tok.is_tag(b"ended") {
             Words::Ended
         } else {
-            Words::Start
+            Words::AddThenStart
         })
         .with_field("state", Field::Str("todo".to_owned())))
 }

@@ -34,10 +34,14 @@ pub fn restore(
         targets.iter().cloned().map(Target::archived).collect();
     run(env, "restore", true, |tx| {
         tx.dest = Some(Source::Todo);
+        // the refusal below repeats the options too
+        tx.call_on(&targets, opts.into());
         for target in &targets {
             need_archived(tx, target)?;
         }
-        tx.each_task(&targets, |tx, id| restore_task(tx, env, id, opts))
+        tx.each_task(&targets, opts.into(), |tx, id| {
+            restore_task(tx, env, id, opts)
+        })
     })
     .map(|out| out.with_new_id_hints(env))
 }

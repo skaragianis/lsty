@@ -1348,7 +1348,12 @@ fn restore_refuses_an_emptied_line() {
             ClaimOpts { takeover },
         )
         .unwrap_err();
-        let hint = "use lsty del done:1";
+        // the call it repeats had the option, so the hint has it too
+        let hint = if takeover {
+            "use lsty del done:1 --takeover"
+        } else {
+            "use lsty del done:1"
+        };
         assert_eq!(
             parts(&err),
             (Code::WrongState, "done:1 would be empty", hint),

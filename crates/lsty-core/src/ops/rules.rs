@@ -4,6 +4,7 @@
 use std::io::Write as _;
 
 use super::{
+    claim::other_holder,
     env::{Actor, Env},
     idrules::check_typed_ids,
     lifecycle::blocked_said,
@@ -14,8 +15,8 @@ use super::{
 use crate::{
     dates::{self, Date},
     errs::{
-        Accepted, Code, Error, Field, First, Fixed, Hint, Invalid, Msg, Name,
-        Of, Piece, Ref, Refusal, Result, Token, Words, lossy,
+        Accepted, After, Code, Error, Field, First, Fixed, Hint, Invalid, Msg,
+        Name, Of, Piece, Ref, Refusal, Result, Token, Verb, Words, lossy,
     },
     list::{Snapshot, Task, TaskId},
     todotxt::{Firsts, Key, Kind, Line, Rec, TokenView},
@@ -320,15 +321,36 @@ impl Tx {
             let new = claims.any(|t| !was.contains(t));
             return Ok(starts(task, old, &cur, new).then_some(id));
         }
-        let hint = if was.iter().filter(ended).ne(now.iter().filter(ended)) {
-            Words::Ended
-        } else if now.len() > was.len() {
-            Words::Start
-        } else {
-            Words::Stop
-        };
+        let hint: Msg =
+            if was.iter().filter(ended).ne(now.iter().filter(ended)) {
+                Words::Ended.into()
+            } else {
+                let stops = now.len() <= was.len();
+                self.claim_hint(actor, (id, task), stops)
+            };
         let said = self.name(id).of(Of::Fixed(Fixed::ClaimByText));
         Err(wrong_state(&self.snap, task, task.state(), said, hint))
+    }
+
+    /// What an agent runs in place of an edit of the claim of `task`: a
+    /// stop when the edit ends or changes it (`stops`), else a start.
+    fn claim_hint(
+        &self,
+        actor: &Actor,
+        (id, task): (TaskId, &Task),
+        stops: bool,
+    ) -> Msg {
+        let old = self.snap.line(task);
+        let held = !old.is_done()
+            && old.tags().underway
+            && other_holder(old, actor).is_none();
+        // its own: `start` would only say it is underway
+        if held && !stops {
+            return Msg::default();
+        }
+        let verb = if stops { Verb::Stop } else { Verb::Start };
+        self.call_step(verb, (task, self.typed(id)), After::None)
+            .into()
     }
 
     /// Refuses a start of a task that waits for another.

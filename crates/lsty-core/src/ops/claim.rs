@@ -12,8 +12,8 @@ use super::{
 };
 use crate::{
     errs::{
-        Clause, Code, Error, Field, Msg, Name, Of, Phrase, Result, Words,
-        lossy,
+        Clause, Code, Error, Field, Given, Msg, Name, Of, Phrase, Result,
+        Words, lossy,
     },
     list::{Snapshot, Task, TaskId},
     todotxt::Line,
@@ -31,8 +31,8 @@ pub(super) struct Guard<'a> {
     pub(super) actor: &'a Actor,
     /// How a claim of another is treated.
     pub(super) mode: ClaimMode,
-    /// The claim flags.
-    pub(super) opts: ClaimOpts,
+    /// The options of the call, `--takeover` among them.
+    pub(super) given: Given,
 }
 
 impl<'a> Guard<'a> {
@@ -41,7 +41,7 @@ impl<'a> Guard<'a> {
         Self {
             actor,
             mode: ClaimMode::Edit,
-            opts: ClaimOpts::default(),
+            given: Given::default(),
         }
     }
 }
@@ -100,9 +100,12 @@ impl Tx {
     where
         F: FnOnce(&mut Self) -> Result<()>,
     {
-        let Guard { actor, mode, opts } = guard;
+        let Guard { actor, mode, given } = guard;
         if mode != ClaimMode::Edit {
             let task = self.task(id).ok_or_else(gone)?;
+            let opts = ClaimOpts {
+                takeover: given.takeover,
+            };
             check_task_claim(&self.snap, actor, task, &self.handle(id), opts)?;
         }
         let passes = self.passes.len();
@@ -124,7 +127,7 @@ impl Tx {
     where
         F: FnMut(&mut Self, TaskId) -> Result<()>,
     {
-        self.each_task(targets, |tx, id| {
+        self.each_task(targets, guard.given, |tx, id| {
             tx.guarded(guard, id, |tx| each(tx, id))
         })
     }

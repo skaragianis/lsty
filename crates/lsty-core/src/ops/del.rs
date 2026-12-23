@@ -30,7 +30,7 @@ pub fn del(
         let guard = Guard {
             actor: &env.actor,
             mode: ClaimMode::Guarded,
-            opts,
+            given: opts.into(),
         };
         for target in targets {
             tx.clear_spaces(target);

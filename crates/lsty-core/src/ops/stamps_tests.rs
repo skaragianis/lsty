@@ -341,7 +341,7 @@ fn a_new_line_on_the_text_path_must_not_be_done() {
                 assert_eq!(err.message(), message, "{raw}");
                 assert_eq!(
                     err.hint(&Lsty::CLI).as_deref(),
-                    Some("add it open, then use lsty do")
+                    Some("add it open, then do it")
                 );
             }
             None => assert!(result.is_ok(), "{raw}"),

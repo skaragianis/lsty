@@ -90,7 +90,9 @@ fn call(env: &Env<'_>, refs: &str, op: Op) -> Result<Outcome, Error> {
         Op::Reopen(claim) => reopen(env, &targets, claim),
         Op::Replace(text, claim) => replace(env, &targets, text, claim),
         Op::Del(claim) => del(env, &targets, claim),
-        Op::DelTerm(term) => del_term(env, &targets, term),
+        Op::DelTerm(term) => {
+            del_term(env, &targets, term, ClaimOpts::default())
+        }
         Op::Pri(priority) => pri(env, &one(priority)),
         Op::Depri => depri(env, &targets),
         Op::Due(input) => due(env, &targets, input),
@@ -274,7 +276,7 @@ const AGENT_ROWS: &[Case] = &[
             "agent1",
             REF,
             Op::Do(TAKEOVER),
-            Want::WrongState("start it first: lsty start id:a"),
+            Want::WrongState("start it first: lsty start id:a --takeover"),
         )],
     },
     Case {

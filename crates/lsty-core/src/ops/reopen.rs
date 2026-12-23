@@ -37,7 +37,9 @@ pub fn reopen(
     // The done file is locked for writing: an archived task leaves it.
     run(env, "reopen", true, |tx| {
         tx.dest = Some(Source::Todo);
-        tx.each_task(&targets, |tx, id| reopen_task(tx, env, id, opts))
+        tx.each_task(&targets, opts.into(), |tx, id| {
+            reopen_task(tx, env, id, opts)
+        })
     })
     .map(|out| out.with_new_id_hints(env))
 }

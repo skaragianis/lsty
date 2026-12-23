@@ -1,10 +1,12 @@
 //! The `--expect` guard: "is task NR still the one I mean?".
 
+use std::collections::HashSet;
+
 use super::refs::{Target, resolve};
 use crate::{
     errs::{
-        ById, Clause, Code, Error, Field, Hint, Msg, Refusal, Result, Source,
-        Verb, lossy,
+        ById, Clause, Code, Error, Field, Given, Hint, Msg, Refusal, Result,
+        Source, Verb, lossy,
     },
     list::{FoundId, Snapshot, Task, expect_arg, seen_text},
     query::contains,
@@ -27,10 +29,9 @@ use crate::{
 pub fn id_hint(
     snap: &Snapshot,
     targets: &[&Target],
-    call: (&str, Option<&[String]>),
+    (command, plain, given): (&str, Option<&[String]>, Given),
     verb: impl Fn(&Target, &Task) -> Verb,
 ) -> Result<Msg> {
-    let (command, plain) = call;
     let tasks = targets.iter().map(|t| resolve(snap, t));
     let tasks: Vec<&Task> = tasks.collect::<Result<_>>()?;
     let ids = || {
@@ -51,7 +52,8 @@ pub fn id_hint(
                 .unwrap_or(first);
             let (verb, handle) = (verb(target, task), target.handle());
             let expect = expect_arg(snap, task);
-            return Ok(Hint::ById(ById::Use(verb, handle, expect)).into());
+            let by = ById::Use(verb, handle, expect, verb.takes(given));
+            return Ok(Hint::ById(by).into());
         }
     };
     if let (Some(rest), [id]) = (plain, &ids[..]) {
@@ -59,12 +61,11 @@ pub fn id_hint(
         return Ok(Hint::ById(call).into());
     }
     // A number given twice is named once.
-    let mut each = Vec::new();
-    for pair in ids.into_iter().zip(targets.iter().map(|t| t.handle())) {
-        if !each.contains(&pair) {
-            each.push(pair);
-        }
-    }
+    let mut seen = HashSet::new();
+    let handles = targets.iter().map(|t| t.handle());
+    let each = (ids.into_iter().zip(handles))
+        .filter(|(_, handle)| seen.insert(handle.clone()))
+        .collect();
     Ok(Hint::ById(ById::Each(each)).into())
 }
 
