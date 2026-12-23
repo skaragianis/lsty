@@ -292,7 +292,11 @@ fn a_term_of_only_projects_or_only_contexts_reads_as_names() {
         };
         assert_eq!(query.names_of(kind), Some(want), "{text}");
     }
-    // A name is written plain when that reads back as the same name.
+}
+
+#[test]
+fn a_name_is_written_plain_when_that_reads_back_as_the_same_name() {
+    use crate::todotxt::{Kind, holds_name};
     let written: &[(&[u8], &str)] = &[
         (b"a", "+a"),
         (b"v1.2", "+v1.2"),
@@ -317,5 +321,10 @@ fn a_term_of_only_projects_or_only_contexts_reads_as_names() {
     ];
     for &(name, want) in written {
         assert_eq!(write_name(Kind::Project, name), want);
+    }
+    // One that a task holds is quoted for these marks alone.
+    for (name, want) in written.iter().filter(|(name, _)| holds_name(name)) {
+        let marked = name.iter().any(|b| b"|\"\xff".contains(b));
+        assert_eq!(want.starts_with("+\""), marked, "{want}");
     }
 }

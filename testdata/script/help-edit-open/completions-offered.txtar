@@ -5,20 +5,20 @@ exec sh -c ': > "$(printf "\044ot1.txt")"'
 exec sh -c 'printf "export TODO_FILE=%s/other.txt\n" "$PWD" > cfg'
 
 # the rows: a term of a filter as the filter spells it, a word of a text as
-# the task holds it; no bad byte, no line break
+# the task holds it; no bad byte, no line break, no NUL
 exec sh names.sh
 env A='lsty --file names.txt'
 exec lsty completions complete -- $A ls +
 cmp stdout terms.want
-exec lsty completions complete -- $A lsa +cli
+exec lsty completions complete -- $A lsa +
 cmp stdout terms.want
-exec lsty completions complete -- $A lsp +cli
+exec lsty completions complete -- $A lsp +
 cmp stdout terms.want
-exec lsty completions complete -- $A lsc +cli
+exec lsty completions complete -- $A lsc +
 cmp stdout terms.want
-exec lsty completions complete -- $A lsprj +cli
+exec lsty completions complete -- $A lsprj +
 cmp stdout terms.want
-exec lsty completions complete -- $A command ls +cli
+exec lsty completions complete -- $A command ls +
 cmp stdout terms.want
 exec lsty completions complete -- $A add +
 cmp stdout words.want
@@ -28,8 +28,18 @@ exec lsty completions complete -- $A tag 1 +
 cmp stdout words.want
 exec lsty completions complete -- $A ls @
 stdout '^@"home\|x"$'
-exec lsty completions complete -- $A next --filter +cli
+! stdout nul
+exec lsty completions complete -- $A next --filter +
 cmp stdout terms.want
+# fish, which asks this, shows no name that only holds what is typed beside
+# one that starts with it: all of these are quoted when one has to be
+exec lsty completions complete -- $A ls +cli
+cmp stdout alike.want
+# a quote mark that is typed starts the filter's spelling
+exec lsty completions complete -- 'lsty --file quote.txt' ls '+\"fo'
+stdout '^\+"food\|x"$'
+exec lsty completions complete -- $A tag 1 +cli
+cmp stdout words.want
 exec lsty completions complete -- $A add --owner=+cli
 stdout '^--owner=\+client\|bar$'
 exec lsty completions complete -- $A add --filter=+cli
@@ -80,6 +90,8 @@ run +c$(touch${IFS}pwned)z @b +back\slash +x:y
 call +beta @work
 -- bs\x.txt --
 call +delta
+-- quote.txt --
+call +"foo +food|x
 -- --sort --
 call +sortfile
 -- --sort=dx --
@@ -530,7 +542,7 @@ function takes
         end
     end
 end
-takes 'lsty ls +clie' 'lsty ls +"clie' 'lsty ls \'+clie' 'lsty ls --filter=+clie' 'lsty ls +q' 'lsty ls +it' 'lsty ls +ba' 'lsty ls "+d' 'lsty ls @ho' 'lsty tag 2 +clie' 'lsty tag 2 +q'
+takes 'lsty ls +clie' 'lsty ls +cli' 'lsty ls +"clie' 'lsty ls \'+clie' 'lsty ls --filter=+clie' 'lsty ls +q' 'lsty ls +it' 'lsty ls +ba' 'lsty ls "+d' 'lsty ls @ho' 'lsty tag 2 +clie' 'lsty tag 2 +q'
 -- fish.want --
 lsty ad => add addm
 lsty ls => ls lsa lsc lsp lsprj
@@ -550,14 +562,14 @@ lsty ls --file --sort=d => --sort=dx
 lsty ls --file a=b => a=bc
 lsty add "+al => +alpha
 lsty ls +clie: +"client|bar" => 01 Review +client|bar
+lsty ls +cli: +"client|bar" => 01 Review +client|bar
+lsty ls +cli: +"cliff" => 03 Other +cliff
 lsty ls +"clie: +"client|bar" => 01 Review +client|bar
 lsty ls '+clie: +"client|bar" => 01 Review +client|bar
 lsty ls --filter=+clie: --filter=+"client|bar" => 01 Review +client|bar
 lsty ls +q: +"q\"b" => 05 Quote +q"b
-lsty ls +it: +"client|bar" => 01 Review +client|bar
 lsty ls +it: +"it's|x" => 07 Tick +it's|x
 lsty ls +ba: +"ba\\ck|y" => 08 Back +ba\ck|y
-lsty ls +ba: +"client|bar" => 01 Review +client|bar
 lsty ls "+d: +d$(touch${IFS}pwned)`e => 06 Dollar +d$(touch${IFS}pwned)`e
 lsty ls @ho: @"home|x" => 04 Call @home|x
 lsty tag 2 +clie: +client|bar => 2 tagged +client|bar
@@ -577,12 +589,13 @@ Colon +k:v|w
 Twin +tw|a
 Twin +tw|b
 EOF
-printf 'Bad +bad\377\nCtl +ctl\001x\nSep +lin\342\200\250e\nTab +ver\013t\nDash +ctl-b\n' >>names.txt
+printf 'Bad +bad\377\nCtl +ctl\001x\nSep +lin\342\200\250e\nTab +ver\013t\nDash +ctl-b\nCost +cost\342\202\2545\nNul +nul\000x @nul\000x\n' >>names.txt
 printf 'x 2026-01-01 Gone +finished\n' >done.txt
 cat >terms.want <<'EOF'
 +"ba\\ck|y"
 +"client|bar"
 +cliff
++cost€5
 EOF
 printf '+ctl\001x\n' >>terms.want
 cat >>terms.want <<'EOF'
@@ -595,10 +608,15 @@ cat >>terms.want <<'EOF'
 +"tw|a"
 +"tw|b"
 EOF
+cat >alike.want <<'EOF'
++"client|bar"
++"cliff"
+EOF
 cat >words.want <<'EOF'
 +ba\ck|y
 +client|bar
 +cliff
++cost€5
 EOF
 printf '+ctl\001x\n' >>words.want
 cat >>words.want <<'EOF'

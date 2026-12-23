@@ -18,9 +18,7 @@ mod model;
 mod parse;
 mod word;
 
-pub use atom::{
-    reads_plain, split_sigil, state_words, write_name, write_quoted,
-};
+pub use atom::{split_sigil, state_words, write_escaped, write_name};
 pub use builtin::{DOING_FILTER, Names};
 pub use model::{Category, Context, Query};
 pub(crate) use word::contains;

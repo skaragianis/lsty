@@ -7,13 +7,13 @@
 //! a first line `:files` asks the shell for file names. Whatever the line
 //! does not name, nothing is offered: a failing lookup is silence.
 
-use std::{ffi::OsString, io, path::Path};
+use std::{io, path::Path};
 
 use lsty_core::{
     errs::{Error, Invalid, Result},
     list::SortField,
-    query::{split_sigil, write_name},
-    todotxt::{Kind, sigil, word_of},
+    query::{split_sigil, write_escaped},
+    todotxt::{Kind, argument_of, sigil},
 };
 
 use crate::{
@@ -26,7 +26,8 @@ use crate::{
     tty::ColorMode,
 };
 
-/// The word of `completions` that asks for candidates.
+/// The word of `completions` that asks for candidates: the question of fish,
+/// which matches and ranks the rows itself.
 const ASK: &str = "complete";
 /// The question that carries the line itself, for a shell that breaks the
 /// words of the line at more than blanks.
@@ -237,14 +238,18 @@ fn tilde(home: Option<&str>, word: &str) -> String {
     }
 }
 
-/// The projects or contexts that `lsprj` or `lsc` lists, as the file the
-/// line would use holds them, read in this process with the variables of the
-/// line on top of the environment's; none when the file cannot be read.
-fn names_of(env: &Env<'_>, line: &Line, kind: Kind) -> Rows {
+/// The rows for the projects or contexts that `lsprj` or `lsc` lists, as the
+/// file the line would use holds them, read in this process with the
+/// variables of the line on top of the environment's; none when the file
+/// cannot be read. A name that lsty takes in no argument is left out.
+fn names_of(
+    env: &Env<'_>,
+    line: &Line,
+    kind: Kind,
+    rows: impl FnOnce(&[&str]) -> Rows,
+) -> Rows {
     let Line { parsed: line, set } = line;
-    let mut args: Vec<OsString> =
-        line.list_words().into_iter().map(Into::into).collect();
-    args.push("lsprj".into());
+    let args = line.list_words().into_iter().map(Into::into).collect();
     let (mut stdout, mut stderr) = (io::sink(), io::sink());
     let vars = |name: &str| {
         let set = set.iter().rfind(|v| v.name == name);
@@ -272,7 +277,9 @@ fn names_of(env: &Env<'_>, line: &Line, kind: Kind) -> Rows {
     let listed = commands::find("lsprj").and_then(|command| {
         let listed = dispatch::with_list(sub, command, |call| {
             Ok(Output {
-                lines: read::listed_names(call, kind)?,
+                lines: read::listed_names(call, kind, |names| {
+                    rows(&names.filter_map(argument_of).collect::<Vec<_>>())
+                })?,
                 ..Output::default()
             })
         });
@@ -352,8 +359,27 @@ struct Named<'a> {
     kind: Kind,
     /// The text of the word in front of the name.
     pre: &'a str,
+    /// What is typed of the name, after its sigil.
+    typed: &'a str,
     /// The word is a term of a filter, not a word of a task's text.
     term: bool,
+}
+
+impl Named<'_> {
+    /// Whether the word has to write `name`, one that a task holds, in
+    /// quotes: a filter reads only these two marks as more than the name.
+    fn quotes(&self, name: &str) -> bool {
+        self.term && name.bytes().any(|b| matches!(b, b'|' | b'"'))
+    }
+
+    /// Whether a quote hides one of `names` in fish, which shows no name that
+    /// only holds what is typed beside one that starts with it.
+    fn hides(&self, names: &[&str]) -> bool {
+        self.typed.starts_with(|c| c != '"')
+            && names
+                .iter()
+                .any(|name| name.starts_with(self.typed) && self.quotes(name))
+    }
 }
 
 /// Reads the word under the cursor from what the parser made of it: the
@@ -406,9 +432,14 @@ fn after_word<'a>(current: &'a str, line: &Parsed) -> Word<'a> {
 }
 
 /// A project or context, when `rest` starts like one, after `pre`.
-fn name<'a>(pre: &'a str, rest: &str, term: bool) -> Option<Word<'a>> {
-    let (kind, _) = split_sigil(rest)?;
-    Some(Word::Name(Named { kind, pre, term }))
+fn name<'a>(pre: &'a str, rest: &'a str, term: bool) -> Option<Word<'a>> {
+    let (kind, typed) = split_sigil(rest)?;
+    Some(Word::Name(Named {
+        kind,
+        pre,
+        typed,
+        term,
+    }))
 }
 
 /// The options the line takes.
@@ -429,45 +460,45 @@ fn options(line: &Parsed) -> Rows {
 }
 
 /// The words that name the projects or contexts of the file: a term of a
-/// filter as the filter spells it, a word of a text as the task holds it. A
-/// name that lsty takes in no argument is left out. With `typed`, only the
-/// names that start with it, in either spelling.
-fn name_rows(
-    env: &Env<'_>,
-    line: &Line,
-    named: Named<'_>,
-    typed: Option<&str>,
-) -> Rows {
-    let Named { kind, pre, term } = named;
-    let row = |raw: Vec<u8>| {
-        let plain = format!("{}{}", sigil(kind), word_of(&raw)?);
-        let spelled = if term {
-            write_name(kind, &raw)
-        } else {
-            plain.clone()
+/// filter as the filter spells it, a word of a text as the task holds it.
+fn name_rows(env: &Env<'_>, line: &Line, named: Named<'_>, ask: &str) -> Rows {
+    let Named {
+        kind, pre, typed, ..
+    } = named;
+    names_of(env, line, kind, |names| {
+        // when fish would hide a name, all that start with what is typed are
+        // offered in quotes, and only they
+        let alike = ask == ASK && named.hides(names);
+        let row = |name: &&str| {
+            let mut row = String::with_capacity(pre.len() + name.len() + 8);
+            row.push_str(pre);
+            row.push_str(sigil(kind));
+            let spelled = row.len();
+            if alike || named.quotes(name) {
+                row.push('"');
+                write_escaped(&mut row, name);
+                row.push('"');
+            } else {
+                row.push_str(name);
+            }
+            let kept = name.starts_with(typed)
+                || !alike
+                    && (ask != ASK_LINE || row[spelled..].starts_with(typed));
+            kept.then(|| row.into_bytes())
         };
-        typed
-            .is_none_or(|t| plain.starts_with(t) || spelled.starts_with(t))
-            .then(|| format!("{pre}{spelled}").into_bytes())
-    };
-    names_of(env, line, kind)
-        .into_iter()
-        .filter_map(row)
-        .collect()
+        names.iter().filter_map(row).collect()
+    })
 }
 
-/// What to offer for the word under the cursor, the last of `line`. With
-/// `filter`, only the rows that start with that word.
-fn offers(env: &Env<'_>, line: &Line, current: &str, filter: bool) -> Rows {
+/// What to offer for the word under the cursor, the last of `line`, to the
+/// question `ask`.
+fn offers(env: &Env<'_>, line: &Line, current: &str, ask: &str) -> Rows {
     let mut rows = match word(current, &line.parsed) {
         Word::Files(pre) => return vec![format!("{FILES}\t{pre}").into()],
         Word::Fixed(words, pre) => {
             words.iter().map(|w| format!("{pre}{w}").into()).collect()
         }
-        Word::Name(named) => {
-            let typed = filter.then(|| &current[named.pre.len()..]);
-            return name_rows(env, line, named, typed);
-        }
+        Word::Name(named) => return name_rows(env, line, named, ask),
         Word::Flag => options(&line.parsed),
         Word::Command(all) => {
             let rows = COMMANDS.iter().filter(|c| all || c.name != COMMAND);
@@ -477,7 +508,7 @@ fn offers(env: &Env<'_>, line: &Line, current: &str, filter: bool) -> Rows {
         }
         Word::Text => Rows::new(),
     };
-    if filter {
+    if ask == ASK_LINE {
         rows.retain(|r| r.starts_with(current.as_bytes()));
     }
     rows
@@ -604,7 +635,7 @@ fn answer(env: &Env<'_>, args: &[String]) -> Option<Rows> {
                 before.iter().map(|w| tilde(home, w)).collect();
             let current = lex(current, home).1.unwrap_or_default().word;
             let line = read_line(home, alias, &typed, &current);
-            Some(offers(env, &line, &current, false))
+            Some(offers(env, &line, &current, ask))
         }
         [ask, _] if ask == ASK => Some(Rows::new()),
         [ask, alias, line] if [ASK_LINE, ASK_TEXT].contains(&ask.as_str()) => {
@@ -613,7 +644,7 @@ fn answer(env: &Env<'_>, args: &[String]) -> Option<Rows> {
                 before.into_iter().skip(1).map(|t| t.word).collect();
             let current = open.unwrap_or_default().word;
             let line = read_line(home, alias, &before, &current);
-            Some(offers(env, &line, &current, ask == ASK_LINE))
+            Some(offers(env, &line, &current, ask))
         }
         _ => None,
     }
