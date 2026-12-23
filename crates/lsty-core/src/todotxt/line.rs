@@ -438,6 +438,32 @@ impl Line {
         })
     }
 
+    /// Whether a tag that counts is `want`, a `key:value` whose key ends
+    /// at `colon`; with no value, whether one has the key. `first`: only
+    /// the first tag of the key counts.
+    pub(crate) fn has_tag(
+        &self,
+        want: &[u8],
+        colon: usize,
+        first: bool,
+    ) -> bool {
+        let mut tags = self.tokens.iter().filter(|t| t.kind == Kind::Tag);
+        // The length first: most tags are told apart without a read.
+        let is = |t: &Token| {
+            t.end - t.start == want.len()
+                && self.raw.get(t.start..t.end) == Some(want)
+        };
+        let key = want.get(..=colon);
+        let keyed = |t: &Token| self.raw.get(t.start..=t.colon) == key;
+        if want.len() == colon + 1 {
+            tags.any(|t| keyed(&t))
+        } else if first {
+            tags.find(keyed).is_some_and(|t| is(&t))
+        } else {
+            tags.any(|t| is(&t))
+        }
+    }
+
     /// The tokens of the description, in order.
     pub fn tokens(&self) -> impl ExactSizeIterator<Item = TokenView<'_>> {
         self.tokens.iter().map(|t| self.view(t))

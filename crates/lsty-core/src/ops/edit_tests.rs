@@ -121,7 +121,7 @@ const ROWS: &[Row] = &[
         Ok((
             "Call due:2026-10-02 due:2026-10-03 class:a class:b\n",
             "1 Call due:2026-10-02 due:2026-10-03 class:a class:b\n\
-             1 already has due:2026-10-02, class:a; the first one counts",
+             1 already has due:2026-10-02; the first one counts",
         )),
     ),
     (

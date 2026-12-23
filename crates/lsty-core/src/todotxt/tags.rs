@@ -3,7 +3,6 @@ use std::{borrow::Cow, collections::HashSet, hash::Hash};
 use jiff::{Timestamp, civil::DateTime, tz::Offset};
 
 use super::{
-    keys,
     line::{Kind, Line, Priority, TokenView},
     parse::is_date,
 };
@@ -115,10 +114,11 @@ pub struct Tags<'a> {
     pub invalid: Vec<TokenView<'a>>,
 }
 
-/// The keys with a field of their own. `Id` stays last: `COUNT` follows
+/// A key lsty does something with. Any other key is the person's own.
+/// `Wontdo` stays the last of those with a single value: `SINGLE` follows
 /// it.
-#[derive(Clone, Copy)]
-enum Single {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Key {
     Due,
     Threshold,
     Rec,
@@ -127,12 +127,20 @@ enum Single {
     Ended,
     Owner,
     Id,
+    Wontdo,
+    Dep,
+    File,
 }
 
-impl Single {
-    const COUNT: usize = Self::Id as usize + 1;
+const _: () = assert!(Key::Dep as usize == Key::SINGLE);
 
-    fn of(key: &[u8]) -> Option<Self> {
+impl Key {
+    /// How many keys have a single value.
+    pub(crate) const SINGLE: usize = Self::Wontdo as usize + 1;
+    /// As many flags, rounded up: one store clears them for each line.
+    const FLAGS: usize = Self::SINGLE.next_power_of_two();
+
+    pub(crate) fn of(key: &[u8]) -> Option<Self> {
         match key {
             b"due" => Some(Self::Due),
             b"t" => Some(Self::Threshold),
@@ -142,12 +150,39 @@ impl Single {
             b"ended" => Some(Self::Ended),
             b"owner" => Some(Self::Owner),
             b"id" => Some(Self::Id),
+            b"wontdo" => Some(Self::Wontdo),
+            b"dep" => Some(Self::Dep),
+            b"file" => Some(Self::File),
             _ => None,
         }
     }
 
-    const fn index(self) -> usize {
+    /// The key when only the first tag with it counts.
+    pub(crate) fn single(key: &[u8]) -> Option<Self> {
+        Self::of(key).filter(|k| k.index() < Self::SINGLE)
+    }
+
+    pub(crate) const fn index(self) -> usize {
         self as usize
+    }
+}
+
+/// The text of the tag that counts for each key with a single value, as a
+/// line is read.
+#[derive(Clone, Default)]
+pub(crate) struct Firsts<'a>(pub(crate) [Option<&'a [u8]>; Key::SINGLE]);
+
+impl<'a> Firsts<'a> {
+    /// Reads the next tag of the line: whether one before it counts.
+    pub(crate) fn ignores(&mut self, tag: TokenView<'a>) -> bool {
+        let Some(key) = Key::single(tag.key) else {
+            return false;
+        };
+        let first = &mut self.0[key.index()];
+        first.is_some() || {
+            *first = Some(tag.text);
+            false
+        }
     }
 }
 
@@ -161,27 +196,14 @@ pub fn is_claim_key(key: &[u8]) -> bool {
     CLAIM_KEYS.iter().any(|k| k.as_bytes() == key)
 }
 
-/// Whether only the first tag of `key` counts: any key but a list key.
-pub(crate) fn is_single_valued(key: &[u8]) -> bool {
-    !LIST_KEYS.contains(&key)
-}
-
-/// As many tags as most lines have at most; [`Line::repeats`] looks at so
-/// few without an allocation.
-const MOST: usize = 32;
-
-/// The keys every tag of which on a line counts. Of any other key the
-/// first counts.
-pub(crate) const LIST_KEYS: [&[u8]; 2] = [b"dep", b"file"];
-
 /// Whether a tag has no line of its own in `show` and the detail panel:
 /// a key with a field of its own, `dep` or `file`, and `pri` on a done
 /// task.
 pub fn is_structural(key: &[u8], done: bool) -> bool {
-    if key == b"pri" {
-        done
-    } else {
-        Single::of(key).is_some() || LIST_KEYS.contains(&key)
+    match Key::of(key) {
+        Some(Key::Pri) => done,
+        Some(Key::Wontdo) | None => false,
+        Some(_) => true,
     }
 }
 
@@ -267,65 +289,66 @@ impl<'a> Tags<'a> {
         self.deps.push(value);
     }
 
-    fn add(&mut self, tok: TokenView<'a>, seen: &mut [bool; Single::COUNT]) {
+    fn add(&mut self, tok: TokenView<'a>, seen: &mut [bool; Key::FLAGS]) {
         if tok.key == b"dep" {
             self.add_dep(tok.value);
             return;
         }
-        let Some(single) = Single::of(tok.key) else {
+        let Some(key) = Key::single(tok.key) else {
             return;
         };
-        let flag = &mut seen[single.index()];
+        let flag = &mut seen[key.index()];
         if *flag {
-            let id = matches!(single, Single::Id);
+            let id = key == Key::Id;
             self.extra_ids.extend(id.then_some(tok.value));
             return;
         }
         *flag = true;
-        if !self.set(single, tok.value) {
+        if !self.set(key, tok.value) {
             self.invalid.push(tok);
         }
     }
 
     /// Stores a value; false when it is a bad one.
-    fn set(&mut self, key: Single, v: &'a [u8]) -> bool {
+    fn set(&mut self, key: Key, v: &'a [u8]) -> bool {
         match key {
-            Single::Due => {
+            Key::Due => {
                 self.due = date(v);
                 self.due.is_some()
             }
-            Single::Threshold => {
+            Key::Threshold => {
                 self.threshold = date(v);
                 self.threshold.is_some()
             }
-            Single::Rec => {
+            Key::Rec => {
                 self.rec = Rec::parse(v);
                 self.rec.is_some()
             }
-            Single::Pri => {
+            Key::Pri => {
                 self.pri = match v {
                     [letter] => Priority::new(*letter),
                     _ => None,
                 };
                 self.pri.is_some()
             }
-            Single::Started => {
+            Key::Started => {
                 self.underway = true;
                 self.started = instant(v);
                 self.started.is_some()
             }
-            Single::Ended => {
+            Key::Ended => {
                 self.ended = instant(v);
                 self.ended.is_some()
             }
-            Single::Owner => {
+            Key::Owner => {
                 self.owner = Some(v);
                 true
             }
-            Single::Id => {
+            Key::Id => {
                 self.id = Some(v);
                 true
             }
+            Key::Wontdo | Key::Dep | Key::File => true,
         }
     }
 }
@@ -381,7 +404,7 @@ impl Line {
     /// The typed view of the line's first-class tags.
     pub fn tags(&self) -> Tags<'_> {
         let mut tags = Tags::default();
-        let mut seen = [false; Single::COUNT];
+        let mut seen = [false; Key::FLAGS];
         for tok in self.tokens().filter(|t| t.kind == Kind::Tag) {
             tags.add(tok, &mut seen);
         }
@@ -394,31 +417,13 @@ impl Line {
         self.tokens().filter(|t| t.is_tag(b"dep")).map(|t| t.value)
     }
 
-    /// The tags that do not count: every tag of a key of which only the
-    /// first counts, after the first.
+    /// The tags that do not count: every tag of a key with a single value,
+    /// after the first.
     pub fn repeats(&self) -> Vec<TokenView<'_>> {
-        let tags = || self.of_kind(Kind::Tag);
-        let room = keys::room(tags().count());
-        let (mut few, mut many) = ([keys::FREE; keys::room(MOST)], Vec::new());
-        let slots = if room > few.len() {
-            many.resize(room, keys::FREE);
-            many.as_mut_slice()
-        } else {
-            few.as_mut_slice()
-        };
-        tags()
-            .filter(|tag| {
-                !keys::is_new(&self.raw, slots, tag)
-                    && is_single_valued(tag.key)
-            })
+        let mut firsts = Firsts::default();
+        self.of_kind(Kind::Tag)
+            .filter(|tag| firsts.ignores(*tag))
             .collect()
-    }
-
-    /// Whether the line has few tags and [`Line::repeats`] none, which this
-    /// tells without an allocation.
-    pub(crate) fn is_few_without_repeats(&self) -> bool {
-        self.of_kind(Kind::Tag).nth(MOST).is_none()
-            && self.repeats().is_empty()
     }
 
     /// The priority of the task whatever its state: the `(A)` field, or

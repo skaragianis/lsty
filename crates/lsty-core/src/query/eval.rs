@@ -9,7 +9,7 @@ use crate::{
     dates::{Date, Fuzzy},
     errs::Fail,
     list::{Snapshot, State, Task},
-    todotxt::{Line, is_single_valued},
+    todotxt::Line,
 };
 
 /// What an alternative reads: the snapshot, the task and the context.
@@ -91,7 +91,9 @@ impl Alt {
         match &self.test {
             Test::Token { kind, name } => line.carries(*kind, name),
             Test::Word(word) => word.found_in(line.description()),
-            Test::Tag { key, value } => has_tag(line, key, value),
+            Test::Tag { text, colon, first } => {
+                line.has_tag(text, *colon, *first)
+            }
             Test::State(state) => state_holds(*state, subject),
             Test::Priority { lo, hi } => in_priority(line, *lo, *hi),
             Test::HasDate(field) => field_date(*field, subject).is_some(),
@@ -99,18 +101,6 @@ impl Alt {
                 compare(*field, *op, *when, subject)
             }
         }
-    }
-}
-
-/// A tag with `key` and, unless `value` is empty, exactly `value`. Only
-/// the first token of a single-valued key counts.
-fn has_tag(line: &Line, key: &[u8], value: &[u8]) -> bool {
-    let mut tags = line.tokens().filter(|t| t.is_tag(key));
-    let fits = |v: &[u8]| value.is_empty() || v == value;
-    if is_single_valued(key) {
-        tags.next().is_some_and(|t| fits(t.value))
-    } else {
-        tags.any(|t| fits(t.value))
     }
 }
 

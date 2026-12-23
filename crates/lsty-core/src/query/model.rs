@@ -86,8 +86,12 @@ pub(super) enum Test {
     Word(Word),
     /// A tag with that key and, unless empty, that value.
     Tag {
-        key: Vec<u8>,
-        value: Vec<u8>,
+        /// `key:value`, or `key:`.
+        text: Vec<u8>,
+        /// Where the key ends.
+        colon: usize,
+        /// Whether only the first tag of the key counts.
+        first: bool,
     },
     State(StateTest),
     /// An effective priority from `lo` to `hi`, as letters.

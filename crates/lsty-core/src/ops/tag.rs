@@ -38,7 +38,7 @@ pub(super) enum Applied {
 }
 
 /// Adds each tag to each target. A date, `rec:` and `pri:` are set in
-/// place; a second value of another key but `dep:` and `file:` is warned
+/// place; a second value of another key with a single value is warned
 /// about.
 ///
 /// # Errors

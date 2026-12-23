@@ -212,7 +212,7 @@ const CASES: [Case; 24] = [
         said: &[
             "pasted 1 task",
             "2 has due:soon, t:later, which are not dates",
-            "2 already has due:soon, class:a; the first one counts",
+            "2 already has due:soon; the first one counts",
         ],
     },
     Case {

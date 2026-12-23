@@ -263,13 +263,7 @@ const APPEND: &[Case] = &[
         &[(
             "1",
             Op::Prepend("class:b"),
-            Want::Done(
-                "class:b Call class:a\n",
-                &[
-                    "1 class:b Call class:a",
-                    "1 already has class:a; class:b comes first and counts",
-                ],
-            ),
+            Want::Done("class:b Call class:a\n", &["1 class:b Call class:a"]),
         )],
     ),
     (
