@@ -1,5 +1,7 @@
 //! The interrupted moves a key finished, read by the lines they name.
 
+use lsty_core::todotxt::Line;
+
 use super::{
     At, Clause, Files, Kind, Name, Press, Rows, Spot, has_id, id_at, line_at,
     lines::done_of,
@@ -80,4 +82,48 @@ pub(super) fn finished(
         had.extend(was.into_iter().filter(|at| at.0 == 1));
     }
     had
+}
+
+/// A line seen before and after a key, and whether it is of done.txt.
+pub(super) type Seen<'a> = (&'a [u8], &'a [u8], bool);
+
+/// Each seen line as the key found it and left it, and whether it is of
+/// done.txt. A copy an interrupted move left, which the key finished the
+/// move of a task onto, is left as it was when the key reached it before
+/// that task and left it closed as it was; else it is that task, not seen
+/// again.
+pub(super) fn seen_lines<'a>(press: &Press<'a>) -> Vec<Seen<'a>> {
+    // each copy a move went over, its line before, the first in the file
+    // the first taken
+    let mut over: Vec<_> = press.joined(1).collect();
+    let mut taken = Vec::new();
+    let mut seen = Vec::new();
+    for &at in press.seen {
+        let Some(was) = line_at(press.files[0], at) else {
+            continue;
+        };
+        if taken.contains(&at) {
+            continue;
+        }
+        let copy = over.iter().any(|o| o.1 == at);
+        let left = press.left(at);
+        if !copy {
+            seen.push((was, left, at.0 == 1));
+        } else if shut(was) == shut(left) {
+            seen.push((was, was, true));
+        }
+        let from = |o: &(Spot, Spot)| press.sent(o.0).any(|l| l == was);
+        if at.0 == 0
+            && let Some(i) = over.iter().position(from)
+        {
+            taken.push(over.remove(i).1);
+        }
+    }
+    seen
+}
+
+/// Whether the line `l` is done, and whether it is won't do.
+fn shut(l: &[u8]) -> (bool, bool) {
+    let line = Line::parse(l);
+    (line.is_done(), line.has_wontdo())
 }

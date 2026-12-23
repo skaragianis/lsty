@@ -117,6 +117,8 @@ fn passes_leave(got: &mut Outcome, case: &Case) {
     let mut gone: Vec<bool> = (before.iter().zip(&tasks))
         .map(|(&b, &t)| line(got.read(), b) == line(got.after(), t))
         .collect();
+    let twice = (1..tasks.len()).any(|i| tasks[..i].contains(&tasks[i]));
+    assert_eq!(twice, case.twin, "{}: a line is given twice", case.name);
     if case.twin {
         gone = (0..before.len()).map(|i| i < count).collect();
     }
@@ -374,6 +376,56 @@ const DONE_FILE: &[Case] = &[
         msgs: &[
             "done:1 is already done",
             "1 done: A",
+            "archived to done.txt as done:1",
+            "finished an interrupted move of id:a",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "a won't do copy that do then goes over is not said to be so",
+        todo: "A id:a\nB\n",
+        done: "x 2026-09-29 A wontdo:true id:a\nx 2026-09-28 C\n",
+        refs: "done:1,done:2,1,2",
+        op: Op::Do,
+        auto_archive: true,
+        want: "\n\n",
+        want_done: "x 2026-09-29 A id:a\nx 2026-09-28 C\nx 2026-09-29 B\n",
+        msgs: &[
+            "done:2 is already done",
+            "1 done: A",
+            "archived to done.txt as done:1",
+            "finished an interrupted move of id:a",
+            "2 done: B",
+            "archived to done.txt as done:3",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "a won't do copy named after its open twin is said once",
+        todo: "A id:a\n",
+        done: "x 2026-09-29 A wontdo:true id:a\n",
+        refs: "1,done:1",
+        op: Op::Do,
+        auto_archive: true,
+        want: "\n",
+        want_done: "x 2026-09-29 A id:a\n",
+        msgs: &[
+            "1 done: A",
+            "archived to done.txt as done:1",
+            "finished an interrupted move of id:a",
+        ],
+        ..BASE
+    },
+    Case {
+        name: "a done copy that wontdo then goes over is not said to be so",
+        todo: "A id:a\n",
+        done: "x 2026-09-29 A id:a\n",
+        refs: "done:1,1",
+        auto_archive: true,
+        want: "\n",
+        want_done: "x 2026-09-29 A wontdo:true id:a\n",
+        msgs: &[
+            "1 won't do: A",
             "archived to done.txt as done:1",
             "finished an interrupted move of id:a",
         ],

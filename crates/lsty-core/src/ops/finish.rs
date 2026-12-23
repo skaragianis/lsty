@@ -160,13 +160,7 @@ pub(super) fn already_done(
     line: &Line,
     wontdo: bool,
 ) -> (Pass, Option<Hint>) {
-    let why = if !line.is_done() {
-        Pass::Archived
-    } else if line.has_wontdo() {
-        Pass::AlreadyWontdo
-    } else {
-        Pass::AlreadyDone
-    };
+    let why = closed_as(line);
     let repeats = if wontdo {
         Pass::AlreadyWontdo
     } else {
@@ -175,6 +169,17 @@ pub(super) fn already_done(
     let task = tx.task(id).filter(|_| why != repeats);
     let hint = task.map(|task| tx.step(task, Verb::Reopen, After::First));
     (why, hint)
+}
+
+/// What a command that passes over the closed task of `line` says it is.
+pub(super) fn closed_as(line: &Line) -> Pass {
+    if !line.is_done() {
+        Pass::Archived
+    } else if line.has_wontdo() {
+        Pass::AlreadyWontdo
+    } else {
+        Pass::AlreadyDone
+    }
 }
 
 /// Whether a target is an open line of the done file that spawns. The

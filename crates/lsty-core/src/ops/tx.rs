@@ -12,6 +12,7 @@ use rustix::fs::Mode as Perm;
 use super::{
     Pass,
     env::{Actor, Env},
+    finish::closed_as,
     holders::Holders,
     landing::{Landing, list_changed},
     moves::{Filed, FiledBy},
@@ -777,6 +778,22 @@ impl Tx {
         });
         let said = self.name(id).of(Of::Pass(why, due.map(Into::into)));
         self.say(hint.into_iter().fold(said, Msg::with));
+    }
+
+    /// Takes out the passes that are untrue once the plan is over: a move
+    /// of the call went over the line passed over, the copy an interrupted
+    /// move left, and left it closed otherwise than the pass says.
+    pub(super) fn untrue_passes(&mut self) -> Vec<Passed> {
+        let mut passes = std::mem::take(&mut self.passes);
+        let untrue = passes.extract_if(.., |pass| {
+            let was = self.primary.get(pass.at).and_then(|p| p.was);
+            was.filter(|&id| self.paired.contains(id))
+                .and_then(|id| self.current(id))
+                .is_some_and(|line| closed_as(&line) != pass.why)
+        });
+        let untrue = untrue.collect();
+        self.passes = passes;
+        untrue
     }
 
     /// Adds a message that is also a note.

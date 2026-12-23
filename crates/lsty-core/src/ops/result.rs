@@ -134,6 +134,16 @@ impl Outcome {
     /// why each was left, in the order the operation met them.
     pub fn take_passes(&mut self) -> Vec<Pass> {
         let passed = std::mem::take(&mut self.passes);
+        self.leave_out(&passed);
+        passed.iter().map(|p| p.why).collect()
+    }
+
+    /// Takes the tasks `passed` left out of those the operation read and
+    /// left, and their messages; the passes kept follow what is left.
+    fn leave_out(&mut self, passed: &[Passed]) {
+        if passed.is_empty() {
+            return;
+        }
         // The passes were met in order, so each list is walked once.
         let leave = |ids: &mut Vec<TaskId>| {
             let mut gone = passed.iter().map(|p| p.at).peekable();
@@ -147,7 +157,12 @@ impl Outcome {
         leave(&mut self.tasks);
         let said: Vec<usize> =
             passed.iter().filter_map(|p| p.message_at).collect();
-        for at in self.reports.iter_mut().chain(&mut self.heads) {
+        let kept = self.passes.iter_mut().filter_map(|p| {
+            p.at -= passed.partition_point(|gone| gone.at < p.at);
+            p.message_at.as_mut()
+        });
+        let places = self.reports.iter_mut().chain(&mut self.heads);
+        for at in places.chain(kept) {
             *at -= said.partition_point(|m| m < at);
         }
         let mut said = said.into_iter().peekable();
@@ -156,7 +171,6 @@ impl Outcome {
             at += 1;
             said.next_if_eq(&(at - 1)).is_none()
         });
-        passed.iter().map(|p| p.why).collect()
     }
 
     /// Says `said` in place of what the operation said of each task it
@@ -261,11 +275,12 @@ impl Sealed {
         }
         tx.place_names(&mut messages, &after);
         tx.place_names(&mut notes, &after);
+        let untrue = tx.untrue_passes();
         // A write that only took blank lines away has nothing to undo.
         let undo = (tx.records && !no_op)
             .then(|| tx.undo(action, written, (&todo, &done), &after))
             .filter(|rec| rec.files.iter().any(|f| !f.changes.is_empty()));
-        Outcome {
+        let mut outcome = Outcome {
             before: tx.tasks_before(),
             renumbered: tx.renumbered()
                 || tx.finished.as_ref().is_some_and(|f| !f.sources.is_empty()),
@@ -282,7 +297,9 @@ impl Sealed {
             undo,
             read: tx.snap,
             after,
-        }
+        };
+        outcome.leave_out(&untrue);
+        outcome
     }
 }
 
