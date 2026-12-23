@@ -39,7 +39,7 @@ use crate::{
 
 mod refound;
 
-use refound::{blocking, found_after, refind, refound};
+use refound::{blocking, found_after, refind, refound, say};
 
 /// What a line holds of a claim, as the core reads it: whether it is done,
 /// has `started:`, and who its first `owner:` names, if anyone. A deleted
@@ -677,7 +677,9 @@ type Step = (Counted, [Files; 2], bool);
 /// given or taken for or a stop waits for, where it found that task alone,
 /// that a retold clause finds again ([`refind`]); and the line of the task
 /// (of a stop's note, the stopped line) in the files its key left, until
-/// [`refound()`] follows it or a retold note drops it.
+/// [`refound()`] follows it or a retold note drops it. The tasks it links
+/// are in the order of their lines, those of them no row shows apart too
+/// (`hidden`; not of a stop, which `waits_on` reads), in the order said.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Head {
     kind: Kind,
@@ -685,6 +687,7 @@ pub(super) struct Head {
     task: Option<Vec<u8>>,
     at: Option<Spot>,
     linked: Vec<Vec<u8>>,
+    hidden: Vec<Vec<u8>>,
 }
 
 /// What a message counts: what a key did by count, and each other count
@@ -764,8 +767,8 @@ impl Counted {
         let lines = usize::from(counted) * self.lines;
         let tasks = self.tasks + lines == step.tasks;
         let left = self.leaves(step);
-        let unnamed = |h: &&Head| !counted || h.task.is_none();
-        let found = |h: &&Head| found_after(h, files[1]);
+        let unnamed = |h: &Head| !counted || h.task.is_none();
+        let found = |h: &Head| found_after(h, files[1]);
         // the files the step's key left are those an undo of it finds and a
         // redo leaves, but for what another writer changed since
         let after = |(file, at): Spot| {
@@ -774,10 +777,10 @@ impl Counted {
             let at = (file, lineid::follow(&old, &new, at)?);
             if redo { Some(at) } else { press.forth(at) }
         };
-        let said = refound(&self.heads[0], press, Some);
-        let key = refound(&step.heads[0], press, after);
-        let key = key.iter().filter(found).filter(unnamed);
-        let said = said.iter().filter(unnamed).eq(key);
+        let said = refound(&self.heads[0], press, Some).into_iter();
+        let key = refound(&step.heads[0], press, after).into_iter();
+        let said =
+            say(said.filter(unnamed), key.filter(found).filter(unnamed));
         let notes = self.notes_retell(step, redo.then_some(lines), files[1]);
         self.wrote == step.wrote && tasks && left && said && notes
     }
@@ -822,7 +825,8 @@ impl Counted {
             blocking(&mut h, (&step.files, wrote));
             again(&h)
         };
-        told.into_iter().map(again).eq(key.map(open)) && wheres.len() <= lines
+        say(told.into_iter().map(again), key.map(open))
+            && wheres.len() <= lines
     }
 }
 
@@ -952,7 +956,12 @@ pub(super) fn heads_of(
         }
         let by_id = matches!(c.kind, Kind::Waits(..));
         let linked = c.kind.linked().iter();
-        let linked = linked.map(|n| words(n, None, by_id).0).collect();
+        let linked = linked.map(|n| (n.row(), words(n, None, by_id)));
+        let mut linked: Vec<_> = linked.collect();
+        let no_row = linked.iter().filter(|(row, _)| !by_id && row.is_none());
+        let hidden = no_row.map(|(_, (words, _))| words.clone()).collect();
+        linked.sort_by_key(|(_, (_, at))| *at);
+        let linked = linked.into_iter().map(|(_, (words, _))| words).collect();
         let role = c.role;
         heads[usize::from(note)].push(Head {
             kind: c.kind.key(undo),
@@ -960,6 +969,7 @@ pub(super) fn heads_of(
             task,
             at,
             linked,
+            hidden,
         });
     }
     heads

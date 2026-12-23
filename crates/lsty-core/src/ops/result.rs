@@ -355,9 +355,9 @@ impl Tx {
     /// an id that does not find it is typed by its line.
     fn place_names(&self, messages: &mut [Msg], after: &Snapshot) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
-        for name in messages.iter_mut().flat_map(Msg::names_mut) {
+        let mut place = |name: &mut Name| {
             let Some(at @ LineRef { source, index }) = name.row() else {
-                continue;
+                return;
             };
             name.row = StagedRow::None;
             let staged = std::mem::take(&mut name.staged);
@@ -379,6 +379,9 @@ impl Tx {
                 }
                 _ => {}
             }
+        };
+        for msg in messages {
+            msg.each_name(&mut place);
         }
     }
 

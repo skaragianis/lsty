@@ -208,7 +208,7 @@ impl Refusal<'_> {
         let home = |p: (usize, usize)| at.iter().all(|a| a.0 == p.0);
         let moved = |p| home(p) && self.changes(p) && self.copied(p);
         let copy = || pressed.iter().any(|&&p| moved(p));
-        let first = |s| at.first() == Some(&s) && copy();
+        let first = |s| at.iter().min() == Some(&s) && copy();
         let own = |s| pressed.contains(&&s) && self.changes(s);
         assert!(step.is_none_or(|s| own(s) || first(s)), "{name}");
         let told = |l: &(usize, usize)| seen.contains(l) || at.contains(l);

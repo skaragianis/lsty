@@ -1,9 +1,9 @@
 //! The message in the status line: what it says, its tone, and the count
 //! that lets a timer clear only the message it was set for.
 
-use std::io::Write as _;
+use std::{fmt::NumBuffer, io::Write as _};
 
-use lsty_core::errs::{Lsty, Msg, Name, lossy, render_all};
+use lsty_core::errs::{Lsty, Msg, Name, Shown, lossy, render_all};
 
 use crate::messages::Tone;
 
@@ -133,6 +133,10 @@ impl Said {
 /// message is placed, else as the command line does.
 pub(crate) fn shown(name: &Name, out: &mut Vec<u8>) {
     match &name.shown {
+        Some(Shown::Row(row)) => {
+            let mut digits = NumBuffer::new();
+            out.extend_from_slice(row.format_into(&mut digits).as_bytes());
+        }
         // a write to memory does not fail
         Some(shown) => drop(write!(out, "{shown}")),
         None => name.cli(out),

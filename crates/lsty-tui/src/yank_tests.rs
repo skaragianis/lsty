@@ -767,6 +767,31 @@ const COUNTED_EDITS: &[Counted] = &[
             ),
         ],
     ),
+    // by the rows of a sort, which are not in the order of the file
+    (
+        "A id:a\n(C) B dep:a\n(A) C dep:a\n",
+        "sdd",
+        &[
+            (
+                "",
+                "Gp",
+                (
+                    &[],
+                    "\n(C) B dep:a\n(A) C dep:a\nA id:a\n",
+                    "moved 1 task; relinked 1, 2",
+                ),
+            ),
+            (
+                "",
+                ":append 1,2 +x<CR>Gp",
+                (
+                    &[],
+                    "\n(C) B +x\n(A) C +x\nA id:a\n",
+                    "moved 1 task; 1, 2 changed since; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
     (
         "A id:a\nP id:p\nB dep:a\nC dep:a\nD dep:p\nE\n",
         "Vjd",

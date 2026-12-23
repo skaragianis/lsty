@@ -158,7 +158,8 @@ fn links_back(files: &Files, at: Spot) -> Vec<Spot> {
 /// `already` (`waits`) and `no longer`, `does not` (not `waits`): its line
 /// after has a `dep:` on each task named exactly when it `waits`, and its
 /// line before had one exactly when it says (`had`). `stopped: waits for`:
-/// its line after has the `dep:`. A `now` never names its own task, and
+/// its line after has the `dep:`, and it names each open task the line waits
+/// for, as [`drawn`] puts them. A `now` never names its own task, and
 /// its `dep:` names the task named and no other line: the `holders` of
 /// the id are that task's line alone; and, for a key that is no undo or
 /// redo, it closes no loop: no path of `dep:`s, through open or done tasks,
@@ -184,7 +185,12 @@ pub(super) fn waits_on(
     let at = place(task);
     let [then, was] = sides(at);
     let (waits, had) = match link {
-        Link::Stopped(_) => (true, None),
+        Link::Stopped(_) => {
+            let said: Vec<_> = names.iter().map(place).collect();
+            let want = drawn(now, open_blockers(press.files[1], at));
+            assert_eq!(said, want, "{at:?} stopped: {key}");
+            (true, None)
+        }
         Link::Waits { waits, had } => (*waits, Some(*had)),
     };
     for w in names {
@@ -240,14 +246,21 @@ fn called(now: &Rows, files: &Files, b: Spot) -> Name {
     row.map_or_else(line, Name::Row)
 }
 
+/// The lines `spots` as a list of tasks says them: in the order of their
+/// rows, those with none after them in the order they had.
+fn drawn(now: &Rows, mut spots: Vec<Spot>) -> Vec<Spot> {
+    let row = |b| now.iter().find(|(_, s)| **s == b).map(|(row, _)| *row);
+    spots.sort_by_key(|&b| row(b).unwrap_or(usize::MAX));
+    spots
+}
+
 /// A task `task` said to be blocked names each open prerequisite of its
-/// line as the refused write staged it ([`Press::would`]), in the
-/// order of its `dep:` tags, each by its row, else as
-/// `called` has it, with its text; and whether the line is on a cycle. The
-/// hint of a do (`x`, `:do`) repeats it with `--ignore-blocked` over its
-/// targets, none in a selection; of a start (a field, a prompt, `t`, a `.`
-/// of either of the last two), says to finish what it waits for first. On
-/// a cycle, where nothing can be finished
+/// line as the refused write staged it ([`Press::would`]), as [`drawn`]
+/// puts them, each by its row, else as `called` has it, with its text; and
+/// whether the line is on a cycle. The hint of a do (`x`, `:do`) repeats it
+/// with `--ignore-blocked` over its targets, none in a selection; of a start
+/// (a field, a prompt, `t`, a `.` of either of the last two), says to finish
+/// what it waits for first. On a cycle, where nothing can be finished
 /// first, a do's hint only repeats it, and `t`'s opens it ([`undep`]). A
 /// text that starts one is refused as the loop.
 pub(super) fn blocked(
@@ -262,9 +275,8 @@ pub(super) fn blocked(
     let words = |b: Spot| {
         TaskWords::of(&Line::parse(line_at(listed, b).unwrap_or_default()))
     };
-    let by = open_blockers(listed, at)
-        .into_iter()
-        .map(|b| (name(b), words(b)));
+    let by = drawn(now, open_blockers(listed, at));
+    let by = by.into_iter().map(|b| (name(b), words(b)));
     let back = links_back(listed, at);
     let targets = match press.aim {
         Some(Action::ToggleComplete) => Some(press.seen),
@@ -305,7 +317,8 @@ fn undep(now: &Rows, files: &Files, from: Spot, on: &[Spot]) -> Then {
     if let Some(&shared) = on.iter().find(|&&b| own_id(files, b).is_none()) {
         return Then::NewId(name(shared));
     }
-    Then::Undep(name(from), on.iter().map(|&b| name(b)).collect())
+    let on = drawn(now, on.to_vec()).into_iter().map(name);
+    Then::Undep(name(from), on.collect())
 }
 
 /// `then`, or, where it would name a task by its line, which no command

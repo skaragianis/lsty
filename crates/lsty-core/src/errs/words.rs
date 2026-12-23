@@ -97,23 +97,13 @@ impl<'a> W<'a> {
         self
     }
 
-    fn list(mut self, names: impl IntoIterator<Item = &'a Name>) -> Self {
-        for (i, name) in names.into_iter().enumerate() {
-            if i > 0 {
-                self = self.t(", ");
-            }
-            self = self.n(name);
-        }
+    fn list(mut self, names: &'a [Name]) -> Self {
+        self.0.push(Part::Names(names));
         self
     }
 
     fn blockers(mut self, blockers: &'a [Blocker]) -> Self {
-        for (i, Blocker(name, text)) in blockers.iter().enumerate() {
-            if i > 0 {
-                self = self.t(", ");
-            }
-            self = self.n(name).t(" (").t(text).t(")");
-        }
+        self.0.push(Part::Blockers(blockers));
         self
     }
 

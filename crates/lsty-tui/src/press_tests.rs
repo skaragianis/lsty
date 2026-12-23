@@ -24,6 +24,7 @@ use crate::{
 };
 
 mod after_a_copy;
+mod in_rows;
 mod loops;
 
 /// The tasks, in the order of the rows. The first stays in the list, since
