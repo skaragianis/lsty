@@ -88,7 +88,7 @@ impl FoundId {
 
     /// The id as owned text.
     pub fn text(self) -> String {
-        self.0.to_string()
+        self.0.0
     }
 }
 
