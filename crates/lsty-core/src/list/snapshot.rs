@@ -15,7 +15,7 @@ use crate::{
     config::Config,
     dates::{Clock, format_elapsed},
     discover::Found,
-    errs::{LineRef, Name, Nr, Place, Ref, Source},
+    errs::{LineRef, Name, Nr, Place, Ref, Source, Staged},
     todotxt::{File, Line, Tags},
 };
 
@@ -479,7 +479,7 @@ impl Snapshot {
         let place = Some(Place::Read(task.nr));
         let mut name =
             Name::new(typed, task.source, place).by_found(self.found_id(task));
-        name.row = Some(task.line_ref());
+        name.row = Staged::Row(task.line_ref());
         name
     }
 

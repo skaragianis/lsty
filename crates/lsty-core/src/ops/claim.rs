@@ -204,7 +204,7 @@ impl Tx {
     /// left it, when it is done or when it has no `started:`: it holds no
     /// claim then, and a line that says so is not parsed.
     fn written(&self, name: &Name) -> Option<Line> {
-        let row = self.row_at(name.row?)?;
+        let row = self.row_at(name.row()?)?;
         let raw = &row.raw;
         let open = !raw.starts_with(b"x ");
         let started = || raw.windows(8).any(|w| w == b"started:");
@@ -220,7 +220,7 @@ impl Tx {
             return;
         };
         let was = std::mem::replace(was, now.clone());
-        let row = about(&was).and_then(|name| name.row);
+        let row = about(&was).and_then(Name::row);
         if let Some(i) = notes.first(&self.notes, row, |n| *n == was) {
             self.notes[i] = now;
         }
@@ -240,7 +240,7 @@ impl ByRow {
         let mut rows = HashMap::<_, Vec<usize>>::new();
         for (at, msg) in said.iter().enumerate() {
             if let Some(name) = about(msg) {
-                rows.entry(name.row).or_default().push(at);
+                rows.entry(name.row()).or_default().push(at);
             }
         }
         Self(rows)

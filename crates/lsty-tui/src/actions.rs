@@ -753,7 +753,7 @@ fn unshown(snap: &Snapshot, name: &errs::Name, by_id: bool) -> Shown {
     let nr = name.place.map(|place| match place {
         errs::Place::Written(nr) | errs::Place::Read(nr) => nr,
     });
-    let added = name.added.as_deref().map(Line::parse);
+    let added = name.added().map(Line::parse);
     snap.unplaced(name.source, nr, name.id.as_ref().filter(|_| by_id))
         .or_else(|| Some(Shown::Words(messages::words_of(&added?))))
         .unwrap_or_else(|| Shown::Typed(name.cli()))

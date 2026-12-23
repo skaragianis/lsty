@@ -51,22 +51,50 @@ pub struct Name {
     pub source: Source,
     /// The line, if it has one.
     pub place: Option<Place>,
-    /// The staged row it is, while the operation runs.
-    pub(crate) row: Option<LineRef>,
+    /// The staged row it is, while the operation runs, or the line a
+    /// refused write would have added.
+    pub(crate) row: Staged,
     /// The line the task had before the write, for a name that says where
     /// the task went.
     pub from: Option<(Source, Place)>,
     pub(crate) role: Role,
     /// How the list on screen names it, once it has.
     pub shown: Option<Shown>,
-    /// Its line, when the write would add it: no file holds it yet.
-    pub added: Option<Arc<[u8]>>,
+}
+
+/// The staged row a name is of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Staged {
+    /// None, or one the operation is done with.
+    #[default]
+    None,
+    /// This one, while the operation runs.
+    Row(LineRef),
+    /// The line of one a refused write would have added: no file holds it.
+    /// Boxed, as a write that names every task holds a name for each.
+    Added(Box<Arc<[u8]>>),
 }
 
 impl Name {
     /// How the command line names the task.
     pub fn cli(&self) -> String {
         self.typed.clone()
+    }
+
+    /// The staged row it is, while the operation runs.
+    pub(crate) const fn row(&self) -> Option<LineRef> {
+        match self.row {
+            Staged::Row(at) => Some(at),
+            Staged::None | Staged::Added(_) => None,
+        }
+    }
+
+    /// Its line, when a refused write would have added it.
+    pub fn added(&self) -> Option<&[u8]> {
+        match &self.row {
+            Staged::Added(line) => Some(line),
+            Staged::None | Staged::Row(_) => None,
+        }
     }
 
     /// Moves every line this name holds, each with its file, by `to`.
@@ -90,11 +118,10 @@ impl Name {
             staged: false,
             source,
             place,
-            row: None,
+            row: Staged::None,
             from: None,
             role: Role::Plain,
             shown: None,
-            added: None,
         }
     }
 
@@ -157,7 +184,7 @@ impl Name {
     /// line `nr` of it.
     pub(crate) fn written(mut self, nr: Nr, row: LineRef) -> Self {
         self.place = Some(Place::Written(nr));
-        self.row = Some(row);
+        self.row = Staged::Row(row);
         self
     }
 
@@ -166,7 +193,7 @@ impl Name {
     /// where it went starts with.
     #[must_use]
     pub(crate) fn read(mut self) -> Self {
-        self.row = None;
+        self.row = Staged::None;
         self
     }
 

@@ -1,6 +1,6 @@
 //! Giving the dependents of a moved task their `dep:` back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{
     cascade::follow,
@@ -67,11 +67,12 @@ pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
         positions: None,
     };
     let mut nrs = Vec::new();
+    let mut back = HashSet::new();
     let mut warns = Vec::new();
     for line in moved {
         for dependent in line.relink {
             match tx.restore(&mut shared, line, dependent) {
-                Ok(Some(nr)) if !nrs.contains(&nr) => nrs.push(nr),
+                Ok(Some(nr)) if back.insert(nr.row()) => nrs.push(nr),
                 Ok(_) => {}
                 Err(warning) => warns.push(warning),
             }
