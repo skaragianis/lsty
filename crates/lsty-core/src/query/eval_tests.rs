@@ -152,8 +152,10 @@ const DATES: &[Row] = &[
     ("greater", "due:>today", "X due:2026-09-30", true),
     ("greater equal", "due:>=today", "X due:2026-09-29", true),
     ("any dep", "dep:b", "X dep:a dep:b", true),
-    ("first class counts", "class:b", "X class:a class:b", false),
-    ("non-ascii key first", "é:2", "X é:1 é:2", false),
+    ("a url is no tag", "http://a.b", "X http://a.b", false),
+    ("any class", "class:b", "X class:a class:b", true),
+    ("no class", "-class:b", "X class:a class:b", false),
+    ("non-ascii key", "é:2", "X é:1 é:2", true),
     (
         "first wontdo counts",
         "wontdo:true",

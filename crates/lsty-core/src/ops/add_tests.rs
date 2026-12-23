@@ -353,8 +353,7 @@ const ADDED: &[Row] = &[
         texts(&["Meet 10:30 or 10:45 class:a class:b"]),
         "2026-09-29 Meet 10:30 or 10:45 class:a class:b id:aaaa\n",
         [
-            "1 added as id:aaaa: Meet 10:30 or 10:45",
-            "1 already has class:a; the first one counts"
+            "1 added as id:aaaa: Meet 10:30 or 10:45"
         ],
         false
     ), // a time is text; an unknown key twice

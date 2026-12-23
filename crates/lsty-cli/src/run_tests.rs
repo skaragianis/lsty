@@ -906,12 +906,12 @@ fn show_prints_every_fact_in_local_time() {
         "  blocked by: 1 Write parser (id:parser)",
         "  missing prerequisite: zz",
         "  tag: color:red",
+        "  tag: color:blue",
         "  extra: due:2026-11-01 (ignored, the first due: counts)",
-        "  extra: color:blue (ignored, the first color: counts)",
     ];
     assert_eq!(second.lines().skip(1).collect::<Vec<_>>(), want);
     let json = fake.run(&["show", "2", "--no-config", "--json"]).out;
-    let extra = r#""extra":[["due","2026-11-01"],["color","blue"]]"#;
+    let extra = r#""extra":[["due","2026-11-01"]]"#;
     assert!(json.contains(extra), "{json}");
     assert!(
         show("3").contains("  claimed (by you) since 2026-09-29 07:00 (1h)\n")

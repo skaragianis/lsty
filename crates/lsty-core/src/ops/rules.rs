@@ -18,7 +18,7 @@ use crate::{
         Of, Piece, Ref, Refusal, Result, Token, Words, lossy,
     },
     list::{Snapshot, Task, TaskId},
-    todotxt::{ByKey, Kind, Line, Rec, TokenView, is_single_valued},
+    todotxt::{Firsts, Key, Kind, Line, Rec, TokenView},
 };
 
 /// The keys `tag` sets in place.
@@ -134,85 +134,101 @@ pub(super) fn blocked_error(
         .with_field("blockers", Field::Refs(blockers))
 }
 
-/// The single-value keys that `new` repeats more often than `old`, or
-/// whose tag that counts it changes to another of its tags: the tag of
-/// each that counts, in the order of their first tags, with the one that
-/// counted in `old` when the write put another before it.
+/// The keys with a single value of which the write from `old` to `new`
+/// leaves a tag ignored that was not: the tag of each that counts, in the
+/// order of the line, with the one that counted in `old` when the write put
+/// another before it.
 pub(super) fn repeated_keys(old: &Line, new: &Line) -> Vec<First> {
-    let (was, now) =
-        past_equal(old.of_kind(Kind::Tag), new.of_kind(Kind::Tag));
-    let (was, now) = past_equal(was.rev(), now.rev());
-    // A key none of whose tags changed is as it was.
-    let changed = was.chain(now).filter(|t| is_single_valued(t.key));
-    if changed.clone().next().is_none() || new.is_few_without_repeats() {
+    // The tags up to the first that differs are as they were.
+    let mut was = old.of_kind(Kind::Tag);
+    let differs =
+        |t: TokenView<'_>| was.next().map(|w| w.text) != Some(t.text);
+    let Some(equal) = new.of_kind(Kind::Tag).position(differs) else {
+        return Vec::new();
+    };
+    let mut same = Firsts::default();
+    let mut now = new.of_kind(Kind::Tag);
+    for tag in now.by_ref().take(equal) {
+        same.ignores(tag);
+    }
+    let (mut had, mut counts) = (same.clone(), same);
+    let mut now = now.filter(|t| counts.ignores(*t)).peekable();
+    if now.peek().is_none() {
         return Vec::new();
     }
-    let mut keys: ByKey<'_, Seen<'_>> = ByKey::new(changed);
-    for tag in old.of_kind(Kind::Tag) {
-        if let Some(seen) = keys.get_mut(tag.key) {
-            seen.had.get_or_insert(tag.text);
-            seen.before += 1;
-        }
+    // The ignored tags both lines start with say nothing.
+    let was = old.of_kind(Kind::Tag).skip(equal);
+    let mut was = was.filter(|t| had.ignores(*t)).peekable();
+    while let Some(tag) = now.peek()
+        && was.next_if(|w| w.text == tag.text).is_some()
+    {
+        now.next();
     }
-    for tag in new.of_kind(Kind::Tag) {
-        let Some(seen) = keys.get_mut(tag.key) else {
-            continue;
-        };
-        if seen.first.is_some() {
-            seen.repeats += 1;
-            seen.kept |= seen.had == Some(tag.text);
-        } else {
-            seen.first = Some(tag);
-        }
-    }
-    let mut seen = keys.into_values();
-    seen.sort_unstable_by_key(|s| s.first.as_ref().map(|t| t.start));
-    seen.iter().filter_map(Seen::said).collect()
+    let (was, now): (Vec<_>, Vec<_>) = (was.collect(), now.collect());
+    let mut said = Said::default();
+    put_behind(&mut said, &had, &counts, new);
+    newly_ignored(&mut said, was, now);
+    warnings(said, new)
 }
 
-/// What [`repeated_keys`] sees of one key.
-#[derive(Default)]
-struct Seen<'a> {
-    /// The first tag of the key on the old line.
-    had: Option<&'a [u8]>,
-    /// How many the old line has.
-    before: usize,
-    /// The first on the new line.
-    first: Option<TokenView<'a>>,
-    /// How many the new line has after it.
-    repeats: usize,
-    /// Whether `had` is one of those.
-    kept: bool,
+/// What the warning says of each key with a single value: nothing, or the
+/// tag that counted before when the write put another before it.
+type Said<'a> = [Option<Option<&'a [u8]>>; Key::SINGLE];
+
+/// Notes each key whose tag that counted, `had`, is in `new` behind
+/// another.
+fn put_behind<'a>(
+    said: &mut Said<'a>,
+    had: &Firsts<'a>,
+    counts: &Firsts<'_>,
+    new: &Line,
+) {
+    for ((said, &had), &counts) in said.iter_mut().zip(&had.0).zip(&counts.0) {
+        let other = had.filter(|_| had != counts);
+        if other.is_some_and(|h| new.of_kind(Kind::Tag).any(|t| t.text == h)) {
+            *said = Some(other);
+        }
+    }
 }
 
-impl Seen<'_> {
-    /// The tag that counts, when the warning names the key.
-    fn said(&self) -> Option<First> {
-        let first = self.first.as_ref()?;
-        let was = self.had.filter(|&t| self.kept && t != first.text);
-        let more = self.repeats >= self.before.max(1);
-        (was.is_some() || more).then(|| First {
+/// Notes each key with a tag ignored `now` that `was` not, a copy of one
+/// counting for itself.
+fn newly_ignored(
+    said: &mut Said<'_>,
+    mut was: Vec<TokenView<'_>>,
+    mut now: Vec<TokenView<'_>>,
+) {
+    was.sort_unstable_by_key(|t| t.text);
+    now.sort_unstable_by_key(|t| t.text);
+    let mut was = was.into_iter().map(|t| t.text).peekable();
+    for tag in now {
+        while was.next_if(|w| *w < tag.text).is_some() {}
+        if was.next_if(|w| *w == tag.text).is_none()
+            && let Some(key) = Key::single(tag.key)
+        {
+            said[key.index()].get_or_insert(None);
+        }
+    }
+}
+
+/// The tag of `new` that counts for each key in `said`, in the order of
+/// the line.
+fn warnings(mut said: Said<'_>, new: &Line) -> Vec<First> {
+    let many = said.iter().flatten().count();
+    let first = |tag: TokenView<'_>| {
+        let was = said[Key::single(tag.key)?.index()].take()?;
+        Some(First {
             tag: Token {
-                key: first.key.to_vec(),
-                text: first.text.to_vec(),
+                key: tag.key.to_vec(),
+                text: tag.text.to_vec(),
             },
             was: was.map(<[u8]>::to_vec),
         })
-    }
-}
-
-/// `was` and `now` from the first tag on that differs.
-fn past_equal<'a, I>(mut was: I, mut now: I) -> (I, I)
-where
-    I: Iterator<Item = TokenView<'a>> + Clone,
-{
-    loop {
-        let (mut old, mut new) = (was.clone(), now.clone());
-        match (old.next(), new.next()) {
-            (Some(a), Some(b)) if a.text == b.text => (was, now) = (old, new),
-            _ => return (was, now),
-        }
-    }
+    };
+    new.of_kind(Kind::Tag)
+        .filter_map(first)
+        .take(many)
+        .collect()
 }
 
 impl Tx {

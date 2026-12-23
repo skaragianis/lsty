@@ -15,8 +15,8 @@ show_sidebar = false
 │                                                                                  ││ due    2026-10-01                │
 │                                                                                  ││        (in 2d)                   │
 │                                                                                  ││ class  a                         │
+│                                                                                  ││ class  b                         │
 │                                                                                  ││ extra  due:2026-11-01 (ignored)  │
-│                                                                                  ││ extra  class:b (ignored)         │
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │

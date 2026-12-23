@@ -7,7 +7,7 @@ use super::{
 use crate::{
     dates::Fuzzy,
     errs::{Error, Filter},
-    todotxt::{Kind, holds_name, sigil, starts_key, trim_name},
+    todotxt::{Key, Kind, holds_name, sigil, starts_key, trim_name},
 };
 
 const OPERATORS: [(&str, Op); 5] = [
@@ -213,8 +213,9 @@ fn tag_form(text: &str) -> Option<(&str, &str)> {
 
 fn tag(key: &str, value: &str) -> Alt {
     Alt::new(Test::Tag {
-        key: key.as_bytes().to_vec(),
-        value: value.as_bytes().to_vec(),
+        text: format!("{key}:{value}").into_bytes(),
+        colon: key.len(),
+        first: Key::single(key.as_bytes()).is_some(),
     })
 }
 

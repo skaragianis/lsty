@@ -703,10 +703,47 @@ const REPEATS: &[Repeat] = &[
         "a due:1 due:2",
         Some(" already has due:1; the first one counts"),
     ),
+    ("a foo:1 foo:2", "a", None),
+    ("a foo:1 foo:3", "a foo:1 foo:2", None),
     (
-        "a foo:1 foo:2",
-        "a",
-        Some(" already has foo:1; the first one counts"),
+        "a due:1 due:3",
+        "a due:1 due:2",
+        Some(" already has due:1; the first one counts"),
+    ),
+    (
+        "a due:1 due:4 due:3",
+        "a due:1 due:2 due:3",
+        Some(" already has due:1; the first one counts"),
+    ),
+    (
+        "a due:1 due:1",
+        "a due:1 due:2",
+        Some(" already has due:1; the first one counts"),
+    ),
+    (
+        "a due:1 due:2 due:2",
+        "a due:1 due:3 due:2",
+        Some(" already has due:1; the first one counts"),
+    ),
+    (
+        "a due:1 due:1 t:1",
+        "a t:1 due:1",
+        Some(" already has due:1; the first one counts"),
+    ),
+    ("a due:1 due:3 due:2", "a due:1 due:2 due:3", None),
+    ("a due:1 due:2 due:3", "a due:1 due:3 due:2", None),
+    ("a due:1 due:3", "a due:1 due:2 due:3", None),
+    (
+        "a class:b due:1 due:2 due:2",
+        "a due:1 due:2",
+        Some(" already has due:1; the first one counts"),
+    ),
+    ("a due:2", "a due:1 due:2", None),
+    ("a due:2 due:3", "a due:1 due:2 due:3", None),
+    (
+        "a due:1 due:3 t:1 t:3",
+        "a due:1 due:2 t:1 t:2",
+        Some(" already has due:1, t:1; the first one counts"),
     ),
     (
         "a pri:A t:1 t:2",
@@ -726,9 +763,7 @@ const REPEATS: &[Repeat] = &[
     (
         "a x:0 owner:bob due:1 owner:a1 due:2 x:1",
         "a owner:a1 due:1 x:1",
-        Some(
-            " already has x:1, owner:a1, due:1; x:0, owner:bob come first and count",
-        ),
+        Some(" already has owner:a1, due:1; owner:bob comes first and counts"),
     ),
     (
         "a started:1 ended:1 started:2 ended:2",
@@ -749,7 +784,7 @@ const REPEATS: &[Repeat] = &[
     (
         "a class:b due:1 dep:x class:c dep:x due:2 Class:d 1:2 1:3",
         "a",
-        Some(" already has class:b, due:1; the first one counts"),
+        Some(" already has due:1; the first one counts"),
     ),
 ];
 

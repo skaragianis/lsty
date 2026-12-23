@@ -349,31 +349,22 @@ fn deps_and_id() {
 
 #[test]
 fn untyped_tags_stay_tokens() {
-    // `jfv` meets `color` where keys are looked up, and has an even hash.
-    let line = Line::parse("Review color:red jfv:1 color:blue file:a file:b");
+    let text = "Review color:red color:blue file:a file:b wontdo:true";
+    let line = Line::parse(text);
     let got = line.tags();
     assert!(got.invalid.is_empty() && got.extra_ids.is_empty());
     let repeats: Vec<_> = line.repeats().iter().map(|t| t.text).collect();
-    assert_eq!(repeats, [b"color:blue"]);
+    assert_eq!(repeats, [] as [&[u8]; 0]);
     assert_eq!(line.tokens().len(), 6);
-    // The same at any number of tags: each key once, then each again, and
-    // every key the start of the ones before it.
-    for n in [1, 16, 17, 70] {
-        let key = |i: usize| "k".repeat(n - i);
-        let tags = |v| (0..n).map(move |i| format!("{}:{v}", key(i)));
-        let raw = tags("a").chain(tags("b")).collect::<Vec<_>>().join(" ");
-        let got = texts(&Line::parse(raw).repeats());
-        assert!(got.into_iter().eq(tags("b")), "{n} keys");
-    }
 }
 
 #[test]
 fn single_valued_keys() {
-    for key in ["due", "t", "rec", "id", "owner", "Due", "color", "wontdo"] {
-        assert!(super::is_single_valued(key.as_bytes()), "{key}");
+    for key in ["due", "t", "rec", "id", "owner", "pri", "wontdo"] {
+        assert!(super::tags::Key::single(key.as_bytes()).is_some(), "{key}");
     }
-    for key in ["dep", "file"] {
-        assert!(!super::is_single_valued(key.as_bytes()), "{key}");
+    for key in ["dep", "file", "Due", "color", "h"] {
+        assert!(super::tags::Key::single(key.as_bytes()).is_none(), "{key}");
     }
 }
 
@@ -400,7 +391,7 @@ fn done_and_blank_lines_have_tags() {
 fn a_claim_key_is_a_single_valued_key() {
     for key in super::tags::CLAIM_KEYS {
         assert!(super::is_claim_key(key.as_bytes()), "{key}");
-        assert!(super::is_single_valued(key.as_bytes()), "{key}");
+        assert!(super::tags::Key::single(key.as_bytes()).is_some(), "{key}");
     }
     assert!(!super::is_claim_key(b"id"));
     assert!(!super::is_claim_key(b"started:"));
