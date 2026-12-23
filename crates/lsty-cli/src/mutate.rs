@@ -20,11 +20,20 @@ impl Call<'_> {
     ///
     /// # Errors
     ///
-    /// Whatever the operation refuses with.
+    /// Whatever the operation refuses with; for an agent's number, that
+    /// or else the refusal of the number, with nothing written.
     pub(crate) fn mutate(
         &self,
         run: impl FnOnce(&ops::Env<'_>) -> Result<Outcome>,
     ) -> Result<Written> {
+        if let Some((snap, refusal)) = self.by_number.take() {
+            let dry = ops::Env {
+                dry: true,
+                aim: Some(&snap),
+                ..self.ops.clone()
+            };
+            return run(&dry).and(Err(refusal));
+        }
         let outcome = run(&self.ops)?;
         let output = Output::either(
             self.json(),

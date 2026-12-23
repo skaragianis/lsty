@@ -1,11 +1,11 @@
 //! The command table: names, aliases and the options each command
 //! takes.
 
-use std::path::Path;
+use std::{cell::Cell, path::Path};
 
 use lsty_core::{
     case::lower,
-    errs,
+    errs::{self, Error},
     list::Snapshot,
     ops::{self, Outcome, Target, Toggle},
     query::Query,
@@ -51,6 +51,9 @@ pub(crate) struct Call<'a> {
     pub tasks: Option<&'a [Target]>,
     /// Whether `TODOTXT_VERBOSE` not above 0 leaves out confirmations.
     pub quiet: bool,
+    /// The refusal of an agent's number, when an id finds each task, with
+    /// the list it was read from: told only when the call meets no other.
+    pub by_number: Cell<Option<(Snapshot, Error)>>,
 }
 
 impl Call<'_> {

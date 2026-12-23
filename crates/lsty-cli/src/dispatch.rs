@@ -2,6 +2,7 @@
 //! argument is not a command.
 
 use std::{
+    cell::Cell,
     ffi::OsString,
     fs,
     os::unix::ffi::OsStrExt as _,
@@ -194,6 +195,7 @@ impl<'a> Session<'a> {
         ops.actor = actor;
         let call = Call {
             paint,
+            by_number: Cell::default(),
             command,
             home: self.env.home.as_deref(),
             parsed: &self.parsed,
