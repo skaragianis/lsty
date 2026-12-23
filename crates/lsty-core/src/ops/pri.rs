@@ -12,7 +12,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Field, Fixed, Invalid, Name, Of, Result},
+    errs::{Code, Error, Field, Fixed, Given, Invalid, Name, Of, Result},
     list::{State, TaskId},
     todotxt::{Line, Parts, Priority, anchored},
 };
@@ -34,7 +34,7 @@ pub fn pri(env: &Env<'_>, pairs: &[PriPair]) -> Result<Outcome> {
         let mut given: HashMap<TaskId, Option<Priority>> = HashMap::new();
         let called: Vec<Target> =
             pairs.iter().map(|p| p.target.clone()).collect();
-        tx.call_on(&called);
+        tx.call_on(&called, Given::default());
         for pair in pairs {
             let Some(id) = tx.pick(&pair.target)? else {
                 continue;

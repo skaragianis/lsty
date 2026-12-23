@@ -834,6 +834,29 @@ impl Tx {
     }
 }
 
+/// Whether a line of the todo file is the whole half of `task`, of the done
+/// file: reopening `task` finishes their move, whatever stays.
+pub(super) fn has_half(snap: &Snapshot, task: &Task) -> bool {
+    let key = snap.id_text(task).unwrap_or_default();
+    let line = snap.line(task);
+    // of two lines of its day there, neither is
+    let mut of_day = snap
+        .tasks_with_id(key)
+        .take_while(|t| t.source() == Source::Todo)
+        .map(|t| snap.line(t))
+        .filter(|copy| !copy.of_other_day(line.day()));
+    of_day.next().is_some_and(|copy| copy.raw() == line.raw())
+        && no_third(snap, key, line)
+}
+
+/// Whether at most two lines of the id `key` are no records of another day
+/// than `line` (see [`Line::of_other_day`]).
+fn no_third(snap: &Snapshot, key: &[u8], line: &Line) -> bool {
+    let of_day = |of: &&Line| !of.of_other_day(line.day());
+    let lines = snap.tasks_with_id(key).map(|task| snap.line(task));
+    lines.filter(of_day).nth(2).is_none()
+}
+
 /// The days the lines of each id record, in order (see
 /// [`Line::completed_day`]): none yet for an id asked about once.
 #[derive(Default)]
@@ -853,17 +876,16 @@ impl<'a> Days<'a> {
         if line.raw() != snap.line(copy).raw() {
             return false;
         }
-        let lines = || snap.tasks_with_id(key).map(|task| snap.line(task));
         let days = match self.0.entry(key) {
             Entry::Vacant(new) => {
                 new.insert(Vec::new());
-                let of_day = |of: &&Line| !of.of_other_day(line.day());
-                return lines().filter(of_day).nth(2).is_none();
+                return no_third(snap, key, line);
             }
             Entry::Occupied(days) => days.into_mut(),
         };
         if days.is_empty() {
-            days.extend(lines().map(Line::completed_day));
+            let lines = snap.tasks_with_id(key).map(|task| snap.line(task));
+            days.extend(lines.map(Line::completed_day));
             #[expect(
                 clippy::stable_sort_primitive,
                 reason = "it merges runs, and each file is one as a rule"

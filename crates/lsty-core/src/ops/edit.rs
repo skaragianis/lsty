@@ -85,7 +85,8 @@ pub fn prepare_edit(
         let name = snap.name(task, handle);
         let typed = target.naming(name.clone());
         let want = (Verb::Reopen, After::First);
-        let hint = step_of((snap, actor), want, (typed, task), None);
+        let by = (actor, opts.into());
+        let hint = step_of((snap, by), want, (typed, task), None);
         return Err(closed(snap, task, name, hint));
     }
     check_task_claim(snap, actor, task, &handle, opts)?;
@@ -144,12 +145,13 @@ pub fn edit(
     refuse_new_break(text, &plan.raw)?;
     let text = resolve_line(text, env.clock.today())?;
     run(env, "edit", false, |tx| {
+        tx.call_on(&[], opts.into());
         let id = followed(tx, plan)?;
         tx.mark_primary(id)?;
         let guard = Guard {
             actor: &env.actor,
             mode: ClaimMode::Guarded,
-            opts,
+            given: opts.into(),
         };
         tx.guarded(guard, id, |tx| {
             write_typed(tx, env, id, (text.clone(), Path::Line))

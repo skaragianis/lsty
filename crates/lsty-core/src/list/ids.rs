@@ -181,6 +181,14 @@ impl Snapshot {
             .is_some_and(|w| w.held[source.pick(0, 1)] > 0)
     }
 
+    /// Whether `task` is a line of the done file and another line there
+    /// carries its id.
+    pub(crate) fn twinned_in_done(&self, task: &Task) -> bool {
+        let id = self.id_of(task).filter(|_| task.source() == Source::Done);
+        let run = id.and_then(|id| self.id_run(id));
+        run.is_some_and(|(_, [_, done])| done > 1)
+    }
+
     /// The warnings about the ids that `tasks` carry, in warning order.
     pub fn warnings_for<'a>(
         &self,

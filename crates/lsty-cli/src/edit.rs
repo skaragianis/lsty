@@ -113,10 +113,10 @@ pub(crate) fn untag(call: &Call<'_>) -> Result<Written> {
 /// `lsty del`: blanks tasks, or removes a term from them.
 pub(crate) fn del(call: &Call<'_>) -> Result<Written> {
     let bound = call.refs_and_rest(0)?;
+    let opts = claim(call);
     if bound.rest.is_empty() {
-        let opts = claim(call);
         return call.mutate(|env| ops::del(env, &bound.targets, opts));
     }
     let term = bound.rest.join(" ");
-    call.mutate(|env| ops::del_term(env, &bound.targets, &term))
+    call.mutate(|env| ops::del_term(env, &bound.targets, &term, opts))
 }

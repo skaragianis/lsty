@@ -660,7 +660,17 @@ pub struct Call {
     verb: Verb,
     names: Vec<Name>,
     guards: Vec<String>,
+    given: Given,
     after: After,
+}
+
+/// The options of a call that a command a hint gives repeats.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Given {
+    /// `--takeover`.
+    pub takeover: bool,
+    /// `--archive` or `--no-archive`, the one given.
+    pub archive: Option<bool>,
 }
 
 impl Call {
@@ -671,12 +681,24 @@ impl Call {
         guards: Vec<String>,
         after: After,
     ) -> Self {
+        let given = Given {
+            takeover: false,
+            archive: None,
+        };
         Self {
             verb,
             names,
             guards,
+            given,
             after,
         }
+    }
+
+    /// The call, with the options `given` to the refused one that its
+    /// command takes.
+    pub(crate) const fn repeating(mut self, given: Given) -> Self {
+        self.given = self.verb.takes(given);
+        self
     }
 
     /// The command.
@@ -699,7 +721,12 @@ impl Call {
         &self.guards
     }
 
-    /// The words after the names and guards.
+    /// The options after the guards: those the command takes.
+    pub const fn given(&self) -> Given {
+        self.given
+    }
+
+    /// The words after the names, guards and options.
     pub const fn after(&self) -> After {
         self.after
     }
@@ -711,6 +738,7 @@ impl Call {
             verb,
             names,
             guards: Vec::new(),
+            given: Given::default(),
             after,
         }
     }
@@ -725,8 +753,9 @@ impl Call {
 /// How a hint names tasks by id in place of their numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ById {
-    /// Run the command by id, on the handle, with the text.
-    Use(Verb, String, String),
+    /// Run the command by id, on the handle, with the text and the
+    /// options it takes.
+    Use(Verb, String, String, Given),
     /// Run the call again with the id in place of its number: the id, the
     /// command and the words after the number.
     Call(String, String, Vec<String>),
@@ -755,9 +784,29 @@ pub enum Verb {
     Id,
     Restore,
     Start,
+    Stop,
 }
 
 impl Verb {
+    /// The options of `given` this command takes.
+    pub const fn takes(self, given: Given) -> Given {
+        match self {
+            Self::Do => given,
+            Self::Reopen
+            | Self::Restore
+            | Self::Del
+            | Self::Start
+            | Self::Stop => Given {
+                takeover: given.takeover,
+                archive: None,
+            },
+            Self::Pri | Self::Id => Given {
+                takeover: false,
+                archive: None,
+            },
+        }
+    }
+
     /// The command's name.
     pub const fn name(self) -> &'static str {
         match self {
@@ -768,6 +817,7 @@ impl Verb {
             Self::Id => "id",
             Self::Restore => "restore",
             Self::Start => "start",
+            Self::Stop => "stop",
         }
     }
 }
@@ -826,8 +876,6 @@ pub enum Words {
     Claimed,
     Takeover,
     NextWrite,
-    Start,
-    Stop,
     IdEachLine,
     PrefixWord,
     StampWord,
@@ -843,6 +891,7 @@ pub enum Words {
     Addm,
     AddThenDo,
     AddOpenThenDo,
+    AddThenStart,
     OwnerOrHuman,
     OwnerPerWorker,
     CheckFile,

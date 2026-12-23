@@ -29,7 +29,9 @@ pub fn start(
     opts: ClaimOpts,
 ) -> Result<Outcome> {
     run(env, "start", false, |tx| {
-        tx.each_task(targets, |tx, id| start_task(tx, env, id, opts))
+        tx.each_task(targets, opts.into(), |tx, id| {
+            start_task(tx, env, id, opts)
+        })
     })
 }
 

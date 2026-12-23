@@ -5,9 +5,9 @@ use std::mem::replace;
 
 use lsty_core::{
     errs::{
-        self, Added, After, Back as Whose, Clause as C, Fixed, Hint, Notice,
-        Of as O, Phrase, Role, Screen, Show, Shown, Source, TaskWords, Unseen,
-        Verb, Waits, Way, Words, lossy,
+        self, Added, After, Back as Whose, Clause as C, Fixed, Given, Hint,
+        Notice, Of as O, Phrase, Role, Screen, Show, Shown, Source, TaskWords,
+        Unseen, Verb, Waits, Way, Words, lossy,
     },
     ops::Pass,
     todotxt::Line,
@@ -1327,11 +1327,12 @@ fn tail((hint, role): (&Hint, Role), out: &mut Vec<Clause>, selected: bool) {
 fn hinted(hint: &Hint, out: &mut [Clause], selected: bool) {
     let Some(last) = out.last_mut() else { return };
     last.hint = Some(match hint {
-        Hint::Run(call) => Hinted::Run(
-            call.verb(),
-            Name::called(call.names(), selected),
-            call.after(),
-        ),
+        Hint::Run(call) => {
+            // a key gives its command no option, so its hint repeats none
+            assert!(call.given() == Given::default(), "{call:?}");
+            let names = Name::called(call.names(), selected);
+            Hinted::Run(call.verb(), names, call.after())
+        }
         Hint::Words(words) => Hinted::Words(*words),
         Hint::Undep(..)
         | Hint::Blocked(_)

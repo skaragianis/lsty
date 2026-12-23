@@ -5,8 +5,9 @@
 use lsty_core::{
     errs::{
         Added, After, Back, Blocker, ById, Clause as C, Count, Did, File,
-        First, Fixed, Hint, Name, Notice, Of as O, Pass, Phrase, Screen, Show,
-        Shown, TaskWords, Tasks, Token, Unseen, Verb, Waits, Way, Words,
+        First, Fixed, Given, Hint, Name, Notice, Of as O, Pass, Phrase,
+        Screen, Show, Shown, TaskWords, Tasks, Token, Unseen, Verb, Waits,
+        Way, Words,
     },
     priority::Priority,
     todotxt::Holder,
@@ -323,11 +324,15 @@ fn run_after(after: &mut After) -> Part<'_> {
 /// The parts of a hint that names tasks by id, `by`.
 fn by_id(by: &mut ById) -> Vec<Part<'_>> {
     match by {
-        ById::Use(verb, handle, text) => vec![
-            Part::Sibling(Leaf::Verb(verb)),
-            Part::Text(Lie::ByIdText, handle),
-            Part::Text(Lie::ByIdText, text),
-        ],
+        ById::Use(verb, handle, text, given) => {
+            let none = Given::default();
+            assert!(*given == none, "a key gives no option: {given:?}");
+            vec![
+                Part::Sibling(Leaf::Verb(verb)),
+                Part::Text(Lie::ByIdText, handle),
+                Part::Text(Lie::ByIdText, text),
+            ]
+        }
         ById::Call(id, command, rest) => {
             let id = Part::Id(Lie::ByIdId, id);
             let command = Part::Text(Lie::ByIdText, command);

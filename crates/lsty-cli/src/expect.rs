@@ -2,14 +2,17 @@
 //! each number.
 
 use lsty_core::{
-    errs::{After, At, Code, Error, Result, Source, Usage, Verb, Words},
+    errs::{
+        After, At, Code, Error, Given, Result, Source, Usage, Verb, Words,
+    },
     list::Task,
-    ops::{Target, id_hint, parse_some, passing},
+    ops::{DoOpts, Target, id_hint, parse_some, passing},
 };
 
 use crate::{
     commands::Call,
     parse::{Opt, Scope, needs, usage},
+    reflist::claim,
 };
 
 /// The commands an agent may give a number to, when each number has an
@@ -136,6 +139,11 @@ impl Call<'_> {
             return Ok(());
         }
         let targets: Vec<&Target> = nrs.iter().map(|t| &**t).collect();
+        let given = Given::from(DoOpts {
+            claim: claim(self),
+            archive: self.toggle(Opt::Archive, Opt::NoArchive),
+            ..DoOpts::default()
+        });
         let hint = self.ops.load().and_then(|snap| {
             // A line of the todo file takes an id; one of the done file the
             // call that passes for the command, which is the reopening's
@@ -146,11 +154,10 @@ impl Call<'_> {
                     (true, "restore") => Verb::Restore,
                     (true, _) => Verb::Reopen,
                 };
-                let actor = &self.ops.actor;
-                passing(&snap, task, (want, After::None), actor)
-                    .unwrap_or(want)
+                let by = (&self.ops.actor, given);
+                passing(&snap, task, (want, After::None), by).unwrap_or(want)
             };
-            let call = (name, self.plain_call(&targets));
+            let call = (name, self.plain_call(&targets), given);
             id_hint(&snap, &targets, call, verb)
         });
         match hint {

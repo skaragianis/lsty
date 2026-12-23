@@ -8,9 +8,9 @@ use super::{
     Name, Source,
     clause::{
         Added, After, Back, Blocker, ById, Call, Clause, Count, Did, Fail,
-        Failed, File, First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase,
-        Screen, Settle, Show, Shown, Skip, Status, Tasks, Unseen, Waits, Way,
-        Words,
+        Failed, File, First, Fixed, Given, Hidden, Hint, Notice, Of, Pass,
+        Phrase, Screen, Settle, Show, Shown, Skip, Status, Tasks, Unseen,
+        Waits, Way, Words,
     },
     quote,
     said::Part,
@@ -626,6 +626,7 @@ fn hinted<'a>(w: W<'a>, hint: &'a Hint) -> W<'a> {
 fn ran<'a>(w: W<'a>, call: &'a Call) -> W<'a> {
     let w = call.names().iter().fold(w.t(call.verb().name()), W::n);
     let w = call.guards().iter().fold(w, |w, g| w.t(format!(" {g}")));
+    let w = options(w, call.given());
     match call.after() {
         After::None => w,
         After::First => w.t(" first"),
@@ -634,13 +635,30 @@ fn ran<'a>(w: W<'a>, call: &'a Call) -> W<'a> {
     }
 }
 
+/// The options of the refused call that the command repeats.
+fn options(w: W<'_>, given: Given) -> W<'_> {
+    let w = if given.takeover {
+        w.t(" --takeover")
+    } else {
+        w
+    };
+    match given.archive {
+        Some(true) => w.t(" --archive"),
+        Some(false) => w.t(" --no-archive"),
+        None => w,
+    }
+}
+
 /// A hint that names tasks by id in place of their numbers.
 fn by_id<'a>(w: W<'a>, by: &'a ById) -> W<'a> {
     match by {
-        ById::Use(verb, handle, expect) => w
-            .t("use id: \u{2014} ")
-            .lsty()
-            .t(format!("{} {handle} {expect}", verb.name())),
+        ById::Use(verb, handle, expect, given) => {
+            let w = w
+                .t("use id: \u{2014} ")
+                .lsty()
+                .t(format!("{} {handle} {expect}", verb.name()));
+            options(w, *given)
+        }
         ById::Call(id, command, rest) => {
             let words = rest.iter().map(|word| shell_word(word));
             let line = [command.clone(), format!("id:{id}")].into_iter();
@@ -677,8 +695,6 @@ fn hint_words<'a>(words: Words) -> W<'a> {
             .t("next; pass --takeover only when told to"),
         Words::Takeover => w.t("use --takeover"),
         Words::NextWrite => w.t("the next write finishes it"),
-        Words::Start => run("start"),
-        Words::Stop => run("stop"),
         Words::Addm => run("addm for several tasks"),
         Words::IdEachLine => w.t("write id:ID in each line"),
         Words::PrefixWord => {
@@ -698,8 +714,9 @@ fn hint_words<'a>(words: Words) -> W<'a> {
         Words::IdKept => w.t(id_kept!()),
         Words::Bar => w.t("write a|b, without spaces around the bar"),
         Words::Dd => w.t("use dd to delete"),
-        Words::AddThenDo => w.t("add it, then use ").lsty().t("do"),
-        Words::AddOpenThenDo => w.t("add it open, then use ").lsty().t("do"),
+        Words::AddThenDo => w.t("add it, then do it"),
+        Words::AddOpenThenDo => w.t("add it open, then do it"),
+        Words::AddThenStart => w.t("add it, then start it"),
         Words::OwnerOrHuman => w.t("set LSTY_OWNER, or pass --human"),
         Words::OwnerPerWorker => w.t("set LSTY_OWNER, one name per worker"),
         Words::CheckFile => w.t("check the path given with --file"),
@@ -1294,6 +1311,7 @@ mod tests {
                     Verb::Do,
                     "k3".into(),
                     "--expect 't'".into(),
+                    Given::default(),
                 ))
                 .into(),
                 "use id: — lsty do k3 --expect 't'",
@@ -1306,11 +1324,6 @@ mod tests {
                     .with(Clause::Of(n("1"), Of::Fixed(Fixed::Stopped)))
                     .with(Clause::Tail(Hint::Words(Words::Dd))),
                 "undid: 1 stopped — use dd to delete",
-            ),
-            (
-                of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(Screen::NewId(Shown::Row(2)))),
-                "1 is done — :id 2 gives one a new id",
             ),
         ]
     }
@@ -1495,6 +1508,11 @@ mod tests {
     /// of one that does not find its task.
     fn rows_7() -> Vec<(Msg, &'static str)> {
         vec![
+            (
+                of("1", Of::Fixed(Fixed::IsDone))
+                    .with(Clause::Screen(Screen::NewId(Shown::Row(2)))),
+                "1 is done — :id 2 gives one a new id",
+            ),
             (
                 of("1", Of::IsNowId("vpa1".into(), "old/key".into()))
                     .with(Clause::Followed(vec![n("2")], "vpa1".into()))

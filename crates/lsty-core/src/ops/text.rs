@@ -134,7 +134,7 @@ pub fn replace(
         let guard = Guard {
             actor: &env.actor,
             mode: ClaimMode::Guarded,
-            opts,
+            given: opts.into(),
         };
         tx.each_guarded(targets, guard, |tx, id| {
             let old = tx.line_of(id)?;
@@ -215,7 +215,8 @@ fn kept_tokens(old: &Line, next: &Line) -> Vec<u8> {
 
 /// Removes `term` from the description of each target where it stands as
 /// a whole word (or a run of whole words): between the start or end of
-/// the description or spaces or tabs.
+/// the description or spaces or tabs. It needs no claim: `opts` is what a
+/// hint of the call repeats.
 ///
 /// # Errors
 ///
@@ -226,10 +227,15 @@ pub fn del_term(
     env: &Env<'_>,
     targets: &[Target],
     term: &str,
+    opts: ClaimOpts,
 ) -> Result<Outcome> {
     let term = term_text(term)?;
     run(env, "del", false, |tx| {
-        tx.each_edit(targets, &env.actor, |tx, id| {
+        let guard = Guard {
+            given: opts.into(),
+            ..Guard::edit(&env.actor)
+        };
+        tx.each_guarded(targets, guard, |tx, id| {
             delete_term(tx, env, id, term)
         })
     })

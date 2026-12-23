@@ -9,6 +9,7 @@ use lsty_core::{errs::lossy, todotxt::Line};
 
 use super::{
     commands::COMMANDS,
+    parse::Opt,
     run_tests::{Fake, Ran},
 };
 
@@ -51,6 +52,33 @@ const REFUSED: &[Refused] = &[
         3,
         "lsty: h: a text edit can't change a stamp\n\
          hint: pick another task with lsty next; pass --takeover only when told to\n",
+    ),
+    // the retry keeps the options, so pasting it is not refused as claimed
+    (
+        &["do", "id:d", "--takeover", "--owner", "agent2"],
+        3,
+        "lsty: task d is blocked by id:c (C) (dependency cycle)\n\
+         hint: use lsty --owner agent2 do id:d --takeover --ignore-blocked\n",
+    ),
+    (
+        &["--human", "do", "id:h,id:b", "--takeover", "--archive"],
+        3,
+        "lsty: task b is blocked by 2 (Add CLI ls)\n\
+         hint: finish what it waits for first, or use lsty --human do id:h \
+         id:b --takeover --archive --ignore-blocked\n",
+    ),
+    // a task of the call that do would not take is not left to a do of it
+    (
+        &["prepend", "id:k3f9,id:h", "x "],
+        3,
+        "lsty: k3f9: a text edit can't change a stamp\n\
+         hint: start it first: lsty start id:k3f9\n",
+    ),
+    (
+        &["--human", "prepend", "id:b,id:d", "x "],
+        3,
+        "lsty: b: a text edit can't change a stamp\n\
+         hint: finish what it waits for first\n",
     ),
     // a text edit that would mark a task done hints what do hints there
     (
@@ -610,9 +638,18 @@ fn call_in(said: &str) -> Option<(bool, Vec<String>)> {
     Some((by_id, shell_words(call)))
 }
 
+/// The options a hint's command repeats, when its command takes them.
+const REPEATED: &[(&str, Opt)] = &[
+    ("--takeover", Opt::Takeover),
+    ("--archive", Opt::Archive),
+    ("--no-archive", Opt::NoArchive),
+];
+
 /// Each call `ran` prints (its hint, a `use lsty …` of its output) runs
 /// on `fake` as it was: to exit 0, or, repeating the refused call by id,
 /// to be no usage error, its own calls held the same way, `depth` deep.
+/// Each repeats the options of `case` its command takes, and no message
+/// tells a call that gave `--takeover` to pass it only when told to.
 fn runs_as_printed(
     fake: &Fake,
     ran: &Ran,
@@ -622,10 +659,22 @@ fn runs_as_printed(
     let hints = ran.err.lines().filter_map(|l| l.strip_prefix("hint: "));
     let uses = ran.out.lines().filter(|l| l.contains("use lsty "));
     let saved = files(&fake.path());
+    let said = ran.err.clone() + &ran.out;
+    let told = said.contains("pass --takeover only");
+    assert!(!(told && case.contains(&"--takeover")), "{case:?}: {said}");
     let mut run = 0;
     for (by_id, words) in hints.chain(uses).filter_map(call_in) {
         put_back(&fake.path(), &saved);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let command = words
+            .iter()
+            .find_map(|w| COMMANDS.iter().find(|c| c.name == *w));
+        let opts = command.expect("a printed call runs a command").opts;
+        for (flag, opt) in REPEATED {
+            let repeated = case.contains(flag) && opts.contains(opt);
+            let given = words.contains(flag);
+            assert_eq!(given, repeated, "{flag}: {case:?} -> {words:?}");
+        }
         let again = fake.run(&words);
         run += 1;
         let case = format!("{case:?} -> {words:?}");
@@ -782,7 +831,8 @@ fn a_guard_on_a_line_that_cannot_exist_has_the_task_shape() {
 /// id, blocked, on a cycle (started by this agent and not), done, done with
 /// nothing to reopen, won't do with nothing to reopen, claimed by another
 /// agent, started by this one; two lines with one id, which a done line
-/// has too; a cycle through an id lsty may not write.
+/// has too, and two done.txt lines with one id; a cycle through an id lsty
+/// may not write.
 const SWEPT: &str = "Open\nWith id id:a\nB dep:a id:b\nC dep:d id:c\n\
     D dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
     x 2026-09-20 Done\nx 2026-09-20 pri:A\n\
@@ -792,20 +842,22 @@ const SWEPT: &str = "Open\nWith id id:a\nB dep:a id:b\nC dep:d id:c\n\
     Twin id:z\nTwin id:z\n\
     P id:a+b dep:w\nQ id:w dep:a+b\n";
 const SWEPT_DONE: &str = "x 2026-09-01 Old\nx 2026-09-01 pri:A\n\
-    x 2026-09-01 Kept id:o\nx 2026-09-01 Twin done id:z\n";
+    x 2026-09-01 Kept id:o\nx 2026-09-01 Twin done id:z\n\
+    x 2026-09-01 Pair id:u\nx 2026-09-01 Pair two id:u\n";
 
-/// The words each synopsis placeholder but a reference stands for.
-const ARGUMENTS: &[(&str, &str)] = &[
-    ("TEXT…", "y"),
-    ("TERM…", "x"),
-    ("PRIORITY", "A"),
-    ("PRIORITY…", "A"),
-    ("DATE", "2026-10-01"),
-    ("TAG…", "k:v"),
-    ("ID", "nw"),
-    ("N", "1"),
-    ("POS", "1"),
-    ("on", "on"),
+/// The words each synopsis placeholder but a reference stands for, in
+/// turn.
+const ARGUMENTS: &[(&str, &[&str])] = &[
+    ("TEXT…", &["y", "x now", "owner:bob", "started:2026-10-01"]),
+    ("TERM…", &["x"]),
+    ("PRIORITY", &["A"]),
+    ("PRIORITY…", &["A"]),
+    ("DATE", &["2026-10-01"]),
+    ("TAG…", &["k:v", "owner:bob", "started:2026-10-01"]),
+    ("ID", &["nw"]),
+    ("N", &["1"]),
+    ("POS", &["1"]),
+    ("on", &["on"]),
 ];
 
 /// The argument lists of `synopsis` for `named`: each optional part left
@@ -817,24 +869,34 @@ fn calls(synopsis: &str, named: &str) -> Vec<Vec<String>> {
     for word in synopsis.split(' ') {
         let bare = word.trim_matches(['[', ']']);
         let found = ARGUMENTS.iter().find(|(p, _)| *p == bare);
-        let arg = match (after_on, found) {
-            (true, _) => "id:a",
-            (false, Some((_, arg))) => arg,
-            (false, None) if bare.starts_with("REF") => named,
+        let args = match (after_on, found) {
+            (true, _) => vec!["id:a"],
+            (false, Some((_, args))) => args.to_vec(),
+            (false, None) if bare.starts_with("REF") => vec![named],
             (false, None) => panic!("{bare}: no argument stands for it"),
         };
         after_on = bare == "on";
         if word.starts_with('[') {
-            group = Some(vec![]);
+            group = Some(vec![vec![]]);
         }
+        let grow = |forms: &[Vec<String>]| -> Vec<Vec<String>> {
+            let each =
+                args.iter().flat_map(|a| forms.iter().map(move |f| (f, a)));
+            let grown = |(f, a): (&Vec<String>, &&str)| {
+                [&f[..], &[(*a).to_owned()]].concat()
+            };
+            each.map(grown).collect()
+        };
         match &mut group {
-            Some(group) => group.push(arg.to_owned()),
-            None => forms.iter_mut().for_each(|f| f.push(arg.to_owned())),
+            Some(group) => *group = grow(group),
+            None => forms = grow(&forms),
         }
         if let Some(group) = group.take_if(|_| word.ends_with(']')) {
-            let given =
-                forms.iter().map(|f| [f.clone(), group.clone()].concat());
-            forms.extend(given.collect::<Vec<_>>());
+            let given = forms.iter().flat_map(|f| {
+                group.iter().map(move |g| [f.clone(), g.clone()].concat())
+            });
+            let given: Vec<_> = given.collect();
+            forms.extend(given);
         }
     }
     forms
@@ -899,7 +961,18 @@ fn sweep() -> Vec<(Vec<String>, bool)> {
         next.iter().map(|c| (owned(c), false)).collect();
     for command in COMMANDS.iter().filter(|c| c.writes && c.tasks) {
         let (name, synopsis) = command.synopsis.split_once(' ').unwrap();
-        for (reference, guard, cycle) in &swept() {
+        let taken = REPEATED.iter().filter(|(_, o)| command.opts.contains(o));
+        let flags: Vec<Vec<String>> = [vec![]]
+            .into_iter()
+            .chain(taken.map(|(flag, _)| vec![(*flag).to_owned()]))
+            .collect();
+        // each line alone, and beside one of another's claim on no task
+        let beside = swept().into_iter().flat_map(|(r, guard, cycle)| {
+            let two = format!("{r},id:f");
+            let two = (r != "id:f").then(|| (two, guard.clone(), cycle));
+            [(r, guard, cycle)].into_iter().chain(two)
+        });
+        for (reference, guard, cycle) in &beside.collect::<Vec<_>>() {
             // an agent, and a person where nothing is guarded
             let actors: &[&[&str]] = if guard.is_empty() {
                 &[&["--no-config"], &["--no-config", "--human"]]
@@ -907,9 +980,10 @@ fn sweep() -> Vec<(Vec<String>, bool)> {
                 &[&["--no-config"]]
             };
             let forms = calls(synopsis, reference);
-            let args = forms
-                .iter()
-                .map(|f| [&[name.to_owned()], &f[..], guard].concat());
+            let args = forms.iter().flat_map(|f| {
+                let line = [&[name.to_owned()], &f[..], guard].concat();
+                flags.iter().map(move |flag| [&line[..], flag].concat())
+            });
             let args: Vec<Vec<String>> = args.collect();
             for actor in actors {
                 let actor = actor.iter().map(|a| (*a).to_owned());

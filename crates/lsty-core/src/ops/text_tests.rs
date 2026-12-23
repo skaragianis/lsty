@@ -45,7 +45,7 @@ fn call(env: &super::Env<'_>, refs: &str, op: Op) -> Result<Outcome, Error> {
         Op::Append(t) => append(env, &targets, t),
         Op::Prepend(t) => prepend(env, &targets, t),
         Op::Replace(t) => replace(env, &targets, t, ClaimOpts::default()),
-        Op::Del(t) => del_term(env, &targets, t),
+        Op::Del(t) => del_term(env, &targets, t, ClaimOpts::default()),
         Op::Tag(t) => tag(env, &targets, &strings(t)),
         Op::Untag(t) => untag(env, &targets, &strings(t)),
         Op::Due(t) => due(env, &targets, t),
@@ -106,8 +106,10 @@ const STAMP_1: Want =
     Want::Refused(WS, "1: a text edit can't change a stamp", STAMP_HINT);
 const STAMP_2: Want =
     Want::Refused(WS, "2: a text edit can't change a stamp", STAMP_HINT);
-const STOP_1: Want =
-    Want::Refused(WS, "1: a text edit can't change a claim", "use lsty stop");
+const fn claim_kept(hint: &'static str) -> Want {
+    Want::Refused(WS, "1: a text edit can't change a claim", hint)
+}
+const STOP_1: Want = claim_kept("use lsty stop 1 --expect 'Call'");
 
 const APPEND: &[Case] = &[
     (
@@ -770,7 +772,11 @@ const DEL: &[Case] = &[
         "an agent ending its own claim by a text edit is told to stop, stamp-like text or not",
         "owner:a started:2026-09-29T0800Z 2026-01-01 Work\n",
         "a",
-        &[("1", Op::Del("started:2026-09-29T0800Z"), STOP_1)],
+        &[(
+            "1",
+            Op::Del("started:2026-09-29T0800Z"),
+            claim_kept("use lsty stop 1 --expect '2026-01-01 Work'"),
+        )],
     ),
     (
         "a priority with only white space left is empty",
@@ -1074,18 +1080,21 @@ const CLAIMS: &[Case] = &[
         &[(
             "1",
             Op::Tag(&[START]),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a claim",
-                "use lsty start",
-            ),
+            claim_kept("use lsty start 1 --expect 'Call'"),
         )],
     ),
     (
-        "remove owner by tag refused",
+        "remove owner by tag refused: the claim is another agent's",
         "Call started:2026-09-29T0800Z owner:agent2\n",
         "agent1",
-        &[("1", Op::Untag(&["owner:agent2"]), STOP_1)],
+        &[(
+            "1",
+            Op::Untag(&["owner:agent2"]),
+            claim_kept(
+                "pick another task with lsty next; pass --takeover only when \
+                 told to",
+            ),
+        )],
     ),
     (
         "start and owner by tag",
@@ -1110,11 +1119,7 @@ const CLAIMS: &[Case] = &[
         &[(
             "1",
             Op::Tag(&["ended:2026-09-29T0900Z"]),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a claim",
-                "ended: is written by lsty do",
-            ),
+            claim_kept("ended: is written by lsty do"),
         )],
     ),
     (
@@ -1124,11 +1129,7 @@ const CLAIMS: &[Case] = &[
         &[(
             "1",
             Op::Untag(&["ended:"]),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a claim",
-                "ended: is written by lsty do",
-            ),
+            claim_kept("ended: is written by lsty do"),
         )],
     ),
     (
@@ -1684,7 +1685,8 @@ fn refusals_name_the_field() {
         refused(untag(&env, &targets, one).expect_err("refused"), "a tag");
         refused(untag(&env, &targets, &key).expect_err("refused"), "a tag");
         refused(
-            del_term(&env, &targets, &text).expect_err("refused"),
+            del_term(&env, &targets, &text, ClaimOpts::default())
+                .expect_err("refused"),
             "a term",
         );
         let beside = [b"\xff".as_slice(), text.as_bytes()].concat();

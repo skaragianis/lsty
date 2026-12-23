@@ -60,7 +60,9 @@ fn call(env: &Env<'_>, dir: &Dir, refs: &str, op: Op) -> Result<Outcome> {
         Op::Append(text) => append(env, &targets, text),
         Op::Prepend(text) => prepend(env, &targets, text),
         Op::Replace(text) => replace(env, &targets, text, claim),
-        Op::DelTerm(term) => del_term(env, &targets, term),
+        Op::DelTerm(term) => {
+            del_term(env, &targets, term, ClaimOpts::default())
+        }
         Op::Edit(text) => {
             let snap = snapshot(dir, dir.todo().as_bytes(), b"");
             let target = targets.first().ok_or_else(super::tx::gone)?;
@@ -596,6 +598,58 @@ const REOPENING: &[Case] = &[
         op: Op::Untag,
         todo: "wontdo:true 2026-01-01 A\n",
         refused: Some(("1: a text edit can't change a stamp", STAMP)),
+        ..BASE
+    },
+    Case {
+        name: "an id on a todo file line too keeps no done line from reopen",
+        op: Op::Prepend("x"),
+        todo: "B id:a\n",
+        done: "x 2026-09-28 A id:a\n",
+        refs: "done:1",
+        refused: Some(("done:1 is archived", "use lsty reopen done:1 first")),
+        ..BASE
+    },
+    Case {
+        name: "a record of another day keeps no stopped move from reopen",
+        op: Op::Prepend("x"),
+        todo: "x 2026-09-28 A id:a\n",
+        done: "x 2026-09-27 A id:a\nx 2026-09-28 A id:a\n",
+        refs: "done:2",
+        refused: Some(("done:2 is archived", "use lsty reopen done:2 first")),
+        ..BASE
+    },
+    Case {
+        name: "the record itself has no half and is kept from it",
+        op: Op::Prepend("x"),
+        todo: "x 2026-09-28 A id:a\n",
+        done: "x 2026-09-27 A id:a\nx 2026-09-28 A id:a\n",
+        refs: "done:1",
+        refused: Some(("done:1 is archived", "use lsty id done:1")),
+        ..BASE
+    },
+    Case {
+        name: "a third line of its day keeps a stopped move from reopen",
+        op: Op::Prepend("x"),
+        todo: "x 2026-09-28 A id:a\n",
+        done: "x 2026-09-28 B id:a\nx 2026-09-28 A id:a\n",
+        refs: "done:2",
+        refused: Some(("done:2 is archived", "use lsty id done:2")),
+        ..BASE
+    },
+    Case {
+        name: "the same line twice in the done file is no stopped move",
+        op: Op::Prepend("x"),
+        done: "x 2026-09-28 A id:a\nx 2026-09-28 A id:a\n",
+        refs: "done:1",
+        refused: Some(("done:1 is archived", "use lsty id done:1")),
+        ..BASE
+    },
+    Case {
+        name: "two done file lines with an id keep no todo file line from it",
+        op: Op::Restore,
+        todo: "x 2026-09-28 A id:a\n",
+        done: "x 2026-09-28 B id:a\nx 2026-09-28 C id:a\n",
+        refused: Some(("1 is not archived", "use lsty reopen 1")),
         ..BASE
     },
     Case {

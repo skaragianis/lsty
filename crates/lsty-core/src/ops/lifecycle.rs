@@ -13,8 +13,8 @@ use super::{
 };
 use crate::{
     errs::{
-        After, Blocker, Clause, Error, Fixed, Hint, Msg, Name, Of, Result,
-        TaskWords, Verb,
+        After, Blocker, Clause, Error, Fixed, Given, Hint, Msg, Name, Of,
+        Result, TaskWords, Verb,
     },
     list::{Claim, Snapshot, Task, TaskId},
     todotxt::{Holds, Line, anchored_line},
@@ -39,6 +39,29 @@ pub struct DoOpts {
     /// Finish the task as won't do: with the tag, without a blocked check
     /// and without a next occurrence.
     pub wontdo: bool,
+}
+
+impl From<ClaimOpts> for Given {
+    fn from(opts: ClaimOpts) -> Self {
+        Self {
+            takeover: opts.takeover,
+            archive: None,
+        }
+    }
+}
+
+impl From<DoOpts> for Given {
+    fn from(opts: DoOpts) -> Self {
+        let archive = match opts.archive {
+            Toggle::Config => None,
+            Toggle::On => Some(true),
+            Toggle::Off => Some(false),
+        };
+        Self {
+            archive,
+            ..opts.claim.into()
+        }
+    }
 }
 
 /// Whether `new`, written on `path`, holds less than `old` did: a task keeps

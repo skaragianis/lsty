@@ -34,7 +34,7 @@ pub fn stop(
         let guard = Guard {
             actor: &env.actor,
             mode: ClaimMode::Guarded,
-            opts,
+            given: opts.into(),
         };
         tx.each_guarded(targets, guard, |tx, id| stop_task(tx, env, id))
     })

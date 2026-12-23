@@ -14,8 +14,8 @@ use super::{
 };
 use crate::{
     errs::{
-        Clause, Code, Count, Error, Field, Fixed, Invalid, Nr, Of, Result,
-        Source,
+        Clause, Code, Count, Error, Field, Fixed, Given, Invalid, Nr, Of,
+        Result, Source,
     },
     list::{Task, TaskId},
     todotxt::Line,
@@ -150,7 +150,7 @@ impl Tx {
     /// The tasks the targets name, in file order, and the other lines.
     fn lift(&mut self, targets: &[Target]) -> Result<Block> {
         let mut picked = Vec::new();
-        self.call_on(targets);
+        self.call_on(targets, Given::default());
         for target in targets {
             if let Some(id) = self.pick(target)? {
                 picked.push((self.line_ref(id)?.index, id));

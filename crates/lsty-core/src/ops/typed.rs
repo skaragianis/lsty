@@ -9,7 +9,7 @@ use super::{
     claim::{ClaimMode, Guard},
     env::Env,
     grant::{Grant, grant_ids},
-    lifecycle::{ClaimOpts, hollowed},
+    lifecycle::hollowed,
     newline::refuse_new_break,
     refs::Target,
     result::Outcome,
@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     dates::{self, Date},
-    errs::{Error, Fixed, Name, Of, Result, Words, lossy},
+    errs::{Error, Fixed, Given, Name, Of, Result, Words, lossy},
     list::TaskId,
     todotxt::{Holds, Kind, Line, Rec, TokenView, trim_gaps_end},
 };
@@ -50,7 +50,7 @@ pub fn edit_typed(
         let guard = Guard {
             actor: &env.actor,
             mode: ClaimMode::Guarded,
-            opts: ClaimOpts::default(),
+            given: Given::default(),
         };
         tx.guarded(guard, id, |tx| stage_typed(tx, env, id, draft))?;
         grant_ids(tx, env, grants)
