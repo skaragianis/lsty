@@ -213,6 +213,11 @@ const REFUSED: &[Refused] = &[
     ),
     // the number is the last thing told: two priorities for one task first
     (
+        &["pri", "2", "A", "2", "B"],
+        2,
+        "lsty: k3f9 is given two different priorities\n",
+    ),
+    (
         &["pri", "id:k3f9", "A", "2", "B", "4", "C", "2", "D"],
         2,
         "lsty: k3f9 is given two different priorities\n",
