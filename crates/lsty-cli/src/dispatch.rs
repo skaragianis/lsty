@@ -560,6 +560,16 @@ impl<'a> Session<'a> {
     }
 }
 
+/// What `handler` makes of the list of the line in `env`, after the steps
+/// `command` shares with every command.
+pub(crate) fn with_list(
+    env: Env<'_>,
+    command: &'static Command,
+    handler: impl FnOnce(&Call<'_>) -> Result<Output>,
+) -> Result<Output> {
+    Session::new(env).run_list(command, |call, _| handler(call))
+}
+
 /// Parses the arguments, with each invalid byte of a non-UTF-8 argument
 /// read as U+FFFD, so that `--json`, `-V` and `-h` are still seen. A
 /// non-UTF-8 argument is a usage error once the parse found no other.

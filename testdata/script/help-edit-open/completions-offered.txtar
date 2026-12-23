@@ -4,6 +4,52 @@ exec sh -c 'printf "call +tabby\n" > "$(printf "tab\tf.txt")"'
 exec sh -c ': > "$(printf "\044ot1.txt")"'
 exec sh -c 'printf "export TODO_FILE=%s/other.txt\n" "$PWD" > cfg'
 
+# the rows: a term of a filter as the filter spells it, a word of a text as
+# the task holds it; no bad byte, no line break
+exec sh names.sh
+env A='lsty --file names.txt'
+exec lsty completions complete -- $A ls +
+cmp stdout terms.want
+exec lsty completions complete -- $A lsa +cli
+cmp stdout terms.want
+exec lsty completions complete -- $A lsp +cli
+cmp stdout terms.want
+exec lsty completions complete -- $A lsc +cli
+cmp stdout terms.want
+exec lsty completions complete -- $A lsprj +cli
+cmp stdout terms.want
+exec lsty completions complete -- $A command ls +cli
+cmp stdout terms.want
+exec lsty completions complete -- $A add +
+cmp stdout words.want
+exec lsty completions complete -- $A del 1 +
+cmp stdout words.want
+exec lsty completions complete -- $A tag 1 +
+cmp stdout words.want
+exec lsty completions complete -- $A ls @
+stdout '^@"home\|x"$'
+exec lsty completions complete -- $A next --filter +cli
+cmp stdout terms.want
+exec lsty completions complete -- $A add --owner=+cli
+stdout '^--owner=\+client\|bar$'
+exec lsty completions complete -- $A add --filter=+cli
+! stdout .
+# a file that is missing or cannot be read offers nothing, and says nothing
+exec lsty completions complete -- 'lsty --file nothere' add +
+! stdout .
+! stderr .
+exec lsty completions complete -- 'lsty --file empty' ls +
+! stdout .
+! stderr .
+exec lsty completions complete-line -- $A 'lsty next --filter=+clie'
+stdout '^--filter=\+"client\|bar"$'
+exec lsty completions complete-line -- $A 'lsty ls +clie'
+stdout '^\+"client\|bar"$'
+exec lsty completions complete-line -- $A 'lsty ls ''+"clie'
+stdout '^\+"client\|bar"$'
+exec lsty completions complete-line -- $A 'lsty ls +"clie'
+stdout '^\+"client\|bar"$'
+
 [!exec:bash] skip 'needs bash'
 exec bash probe.bash
 ! stderr .
@@ -53,12 +99,25 @@ call +atilde
 -- probe.bash --
 eval "$(lsty completions bash)"
 check() {  # what readline hands the function: the line, and the word it replaces
-    local l="$*" cur
+    l="$*"
     COMP_LINE=$l$after COMP_POINT=${#l} COMPREPLY=()
     cur=${CUR-${l##*[[:space:]"$COMP_WORDBREAKS"]}}
     [[ ${l%"$cur"} == *@ ]] && cur=@$cur
     _lsty "$1" "$cur"
     echo "$* => ${COMPREPLY[*]}"
+}
+tasks() { sed '/^--/d' | tr '\n' ';'; }
+selects() {  # the line each row makes, and what Enter on it says
+    local r q line
+    check "$@" >/dev/null
+    for r in "${COMPREPLY[@]}"; do
+        [[ -n $r ]] || { echo '[]'; continue; }
+        line=${l%"$cur"}$r q=
+        case ${l%"$cur"} in *\$\'|*\') q=\' ;; *\") q=\" ;; esac
+        [[ -z $q || $line == *"$q" ]] || line+=$q
+        cp names.txt taken.txt
+        echo "$line => $(TODO_FILE=$PWD/taken.txt; export TODO_FILE; lsty() { command lsty --human "$@"; }; eval "$line" | tasks)"
+    done
 }
 (cd empty && check lsty -d ../cfg add + && check lsty -d../cfg add + && check lsty command -d ../cfg add +)
 check ' lsty' ls --so
@@ -173,6 +232,37 @@ if ((BASH_VERSINFO[0] > 3)); then
     BASH_ALIASES[m]='\TODO_FILE=~/h.txt lsty'
     { check v add +; check u add +; check s add +; (cd empty && check o add +); check p add +; check n add +; check m add +; check e add +; check l ls --so; check w add +; check t add +; check r add +; check q add --pr; check k --pr; } > alias.got
 fi
+export TODO_FILE=$PWD/names.txt
+selects "lsty ls +clie"
+selects "lsty ls +\"clie"
+CUR='+\"clie' selects 'lsty ls +\"clie'
+# inside a completion compgen takes the backslash off: the rows are left to readline
+(compgen() { printf '%s\n' two/a1 two/a2; }; CUR='tw\o/' check 'lsty --file tw\o/')
+selects "lsty ls '+clie"
+selects "lsty ls \"+clie"
+CUR='+"clie' selects "lsty ls '+\"clie"
+selects "lsty ls \$'+clie"
+selects "lsty ls +cli"
+selects "lsty ls --filter=+clie"
+selects "lsty ls +q"
+selects "lsty ls +\"q"
+selects "lsty ls '+q"
+selects "lsty ls +d"
+selects "lsty ls +\"d"
+selects "lsty ls +it"
+selects "lsty ls +\"it"
+selects "lsty ls '+it"
+selects "lsty ls \$'+it"
+selects "lsty ls \$'+ba"
+selects "lsty ls +ba"
+selects "lsty ls +\"ba"
+selects "lsty ls \"+hi"
+selects "lsty ls @ho"
+selects "lsty ls @\"ho"
+selects "lsty ls +k:"
+selects "lsty tag 2 +clie"
+selects "lsty tag 2 +\"clie"
+selects "lsty tag 2 +\"q"
 -- bash.want --
 lsty -d ../cfg add + => +beta
 lsty -d../cfg add + => +beta
@@ -278,6 +368,36 @@ lsty --file $'oth\
 er.txt' add + => 
 lsty --file $'ot => other.txt
 lsty ls --sort $'d => due done
+lsty ls +\"client\|bar\" => 01 Review +client|bar;
+lsty ls +"\"client|bar\"" => 01 Review +client|bar;
+lsty ls +\"client\|bar\" => 01 Review +client|bar;
+lsty --file tw\o/ => two/a1 two/a2
+lsty ls '+"client|bar"' => 01 Review +client|bar;
+lsty ls "+\"client|bar\"" => 01 Review +client|bar;
+lsty ls '+"client|bar"' => 01 Review +client|bar;
+lsty ls $'+"client|bar"' => 01 Review +client|bar;
+lsty ls +\"client\|bar\" => 01 Review +client|bar;
+lsty ls +cliff => 03 Other +cliff;
+[]
+lsty ls --filter=+\"client\|bar\" => 01 Review +client|bar;
+lsty ls +\"q\\\"b\" => 05 Quote +q"b;
+lsty ls +"\"q\\\"b\"" => 05 Quote +q"b;
+lsty ls '+"q\"b"' => 05 Quote +q"b;
+lsty ls +d\$\(touch\$\{IFS\}pwned\)\`e => 06 Dollar +d$(touch${IFS}pwned)`e;
+lsty ls +"d\$(touch\${IFS}pwned)\`e" => 06 Dollar +d$(touch${IFS}pwned)`e;
+lsty ls +\"it\'s\|x\" => 07 Tick +it's|x;
+lsty ls +"\"it's|x\"" => 07 Tick +it's|x;
+lsty ls '+"it'\''s|x"' => 07 Tick +it's|x;
+lsty ls $'+"it\'s|x"' => 07 Tick +it's|x;
+lsty ls $'+"ba\\\\ck|y"' => 08 Back +ba\ck|y;
+lsty ls +\"ba\\\\ck\|y\" => 08 Back +ba\ck|y;
+lsty ls +"\"ba\\\\ck|y\"" => 08 Back +ba\ck|y;
+lsty ls "+\"hi"\!"x|z\"" => 09 Bang +hi!x|z;
+lsty ls @\"home\|x\" => 04 Call @home|x;
+lsty ls @"\"home|x\"" => 04 Call @home|x;
+lsty tag 2 +client\|bar => 2 tagged +client|bar;
+lsty tag 2 +"client|bar" => 2 tagged +client|bar;
+lsty tag 2 +"q\"b" => 2 tagged +q"b;
 -- alias.want --
 v add + => +hometask
 u add + => 
@@ -317,6 +437,21 @@ rows() {
     done
 }
 rows 'lsty ad' 'lsty ls' 'lsty --file my\ tasks.txt add +' 'lsty --file ~/h.txt add +' 'lsty --file $'\''my tasks.txt'\'' add +' 'lsty LS' 'lsty -d cfg add --pr' 'lsty ls --sort d' 'lsty ls --sort=d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' "lsty --file 'other.txt' add +" '/usr/bin/lsty add @h' 'lsty add -done +' 't add +' 'lsty --file=ot' 'lsty -dcf' 'lsty add --expect -- --pr' 'lsty --file -- ls --so' 'lsty ls --file --sort=d' 'lsty add "+al' "lsty --file '~/h.txt' add +" 'lsty --file $'\''tab\tf.txt'\'' add +' 'lsty add $'\''+al' 'lsty add $'\''+al'\'''
+# the real Tab, then Enter: what the finished line says
+zpty -w z 'bindkey "^I" expand-or-complete'
+zpty -w z "export TODO_FILE=$PWD/taken.txt"
+takes() {
+    local line
+    for line; do
+        cp names.txt taken.txt
+        rm -f ran done
+        zpty -w -n z "$line"$'\t'
+        zpty -w z ' >| ran; print > done'
+        wait_for done
+        print -r -- "${line//$'\t'/<Tab>} => $(sed '/^--/d' ran | tr '\n' ';')"
+    done
+}
+takes "lsty ls +clie" "lsty ls +\\\"clie" "lsty ls \"+\\\"clie" "lsty ls +\"clie" "lsty ls '+clie" "lsty ls \"+clie" "lsty ls '+\"clie" "lsty ls \$'+clie" "lsty ls '+cli"$'\t' "lsty ls +cli"$'\t' "lsty ls +tw"$'\t\t' "lsty ls +ct"$'\t'- "lsty ls --filter=+clie" "lsty ls +q" "lsty ls +\"q" "lsty ls '+q" "lsty ls +d" "lsty ls +\"d" "lsty ls +it" "lsty ls +\"it" "lsty ls '+it" "lsty ls \$'+it" "lsty ls \$'+ba" "lsty ls +ba" "lsty ls +\"ba" "lsty ls \"+hi" "lsty ls @ho" "lsty ls @\"ho" "lsty ls +k:" "lsty tag 2 +clie" "lsty tag 2 +\"clie" "lsty tag 2 +\"q"
 zpty -d z
 -- zsh.want --
 lsty ad => add addm
@@ -345,6 +480,38 @@ lsty --file '~/h.txt' add + =>
 lsty --file $'tab\tf.txt' add + => +tabby
 lsty add $'+al => +alpha
 lsty add $'+al' => +alpha
+lsty ls +clie => 01 Review +client|bar;
+lsty ls +\"clie => 01 Review +client|bar;
+lsty ls "+\"clie => 01 Review +client|bar;
+lsty ls +"clie => 01 Review +client|bar;
+lsty ls '+clie => 01 Review +client|bar;
+lsty ls "+clie => 01 Review +client|bar;
+lsty ls '+"clie => 01 Review +client|bar;
+lsty ls $'+clie => 01 Review +client|bar;
+lsty ls '+cli<Tab> => 01 Review +client|bar;
+lsty ls +cli<Tab> => 01 Review +client|bar;
+lsty ls +tw<Tab><Tab> => 12 Twin +tw|b;
+lsty ls +ct<Tab>- => 17 Dash +ctl-b;
+lsty ls --filter=+clie => 01 Review +client|bar;
+lsty ls +q => 05 Quote +q"b;
+lsty ls +"q => 05 Quote +q"b;
+lsty ls '+q => 05 Quote +q"b;
+lsty ls +d => 06 Dollar +d$(touch${IFS}pwned)`e;
+lsty ls +"d => 06 Dollar +d$(touch${IFS}pwned)`e;
+lsty ls +it => 07 Tick +it's|x;
+lsty ls +"it => 07 Tick +it's|x;
+lsty ls '+it => 07 Tick +it's|x;
+lsty ls $'+it => 07 Tick +it's|x;
+lsty ls $'+ba => 08 Back +ba\ck|y;
+lsty ls +ba => 08 Back +ba\ck|y;
+lsty ls +"ba => 08 Back +ba\ck|y;
+lsty ls "+hi => 09 Bang +hi!x|z;
+lsty ls @ho => 04 Call @home|x;
+lsty ls @"ho => 04 Call @home|x;
+lsty ls +k: => 10 Colon +k:v|w;
+lsty tag 2 +clie => 2 tagged +client|bar;
+lsty tag 2 +"clie => 2 tagged +client|bar;
+lsty tag 2 +"q => 2 tagged +q"b;
 -- probe.fish --
 lsty completions fish | source
 alias t='lsty --file other.txt'
@@ -354,6 +521,16 @@ end
 for line in 'lsty ad' 'lsty ls' 'lsty --file my\ tasks.txt add +' 'lsty --file ~/h.txt add +' 'lsty ls --sort d' 'lsty add +' 'lsty command --file other.txt add +' 'lsty add --file=other.txt +' 'lsty add -done +' 't add +' 'lsty --conf' 'lsty -fd cf' 'lsty add --expect -- --pr' 'lsty --file -- ls --so' 'lsty ls --file --sort=d' 'lsty ls --file a=b' 'lsty add "+al'
     row $line
 end
+set -x TODO_FILE $PWD/taken.txt
+function takes
+    for line in $argv
+        for c in (complete -C "$line" | string replace -r '\t.*' '')
+            cp names.txt taken.txt
+            echo "$line: $c => "(lsty --human (string split ' ' -- $line)[2..-2] $c | string match -v -- '--*' | string join ';')
+        end
+    end
+end
+takes 'lsty ls +clie' 'lsty ls +"clie' 'lsty ls \'+clie' 'lsty ls --filter=+clie' 'lsty ls +q' 'lsty ls +it' 'lsty ls +ba' 'lsty ls "+d' 'lsty ls @ho' 'lsty tag 2 +clie' 'lsty tag 2 +q'
 -- fish.want --
 lsty ad => add addm
 lsty ls => ls lsa lsc lsp lsprj
@@ -372,3 +549,65 @@ lsty --file -- ls --so => --sort
 lsty ls --file --sort=d => --sort=dx
 lsty ls --file a=b => a=bc
 lsty add "+al => +alpha
+lsty ls +clie: +"client|bar" => 01 Review +client|bar
+lsty ls +"clie: +"client|bar" => 01 Review +client|bar
+lsty ls '+clie: +"client|bar" => 01 Review +client|bar
+lsty ls --filter=+clie: --filter=+"client|bar" => 01 Review +client|bar
+lsty ls +q: +"q\"b" => 05 Quote +q"b
+lsty ls +it: +"client|bar" => 01 Review +client|bar
+lsty ls +it: +"it's|x" => 07 Tick +it's|x
+lsty ls +ba: +"ba\\ck|y" => 08 Back +ba\ck|y
+lsty ls +ba: +"client|bar" => 01 Review +client|bar
+lsty ls "+d: +d$(touch${IFS}pwned)`e => 06 Dollar +d$(touch${IFS}pwned)`e
+lsty ls @ho: @"home|x" => 04 Call @home|x
+lsty tag 2 +clie: +client|bar => 2 tagged +client|bar
+lsty tag 2 +q: +q"b => 2 tagged +q"b
+-- names.sh --
+cat >names.txt <<'EOF'
+Review +client|bar
+Unrelated bar report
+Other +cliff
+Call @home|x
+Quote +q"b
+Dollar +d$(touch${IFS}pwned)`e
+Tick +it's|x
+Back +ba\ck|y
+Bang +hi!x|z
+Colon +k:v|w
+Twin +tw|a
+Twin +tw|b
+EOF
+printf 'Bad +bad\377\nCtl +ctl\001x\nSep +lin\342\200\250e\nTab +ver\013t\nDash +ctl-b\n' >>names.txt
+printf 'x 2026-01-01 Gone +finished\n' >done.txt
+cat >terms.want <<'EOF'
++"ba\\ck|y"
++"client|bar"
++cliff
+EOF
+printf '+ctl\001x\n' >>terms.want
+cat >>terms.want <<'EOF'
++ctl-b
++d$(touch${IFS}pwned)`e
++"hi!x|z"
++"it's|x"
++"k:v|w"
++"q\"b"
++"tw|a"
++"tw|b"
+EOF
+cat >words.want <<'EOF'
++ba\ck|y
++client|bar
++cliff
+EOF
+printf '+ctl\001x\n' >>words.want
+cat >>words.want <<'EOF'
++ctl-b
++d$(touch${IFS}pwned)`e
++hi!x|z
++it's|x
++k:v|w
++q"b
++tw|a
++tw|b
+EOF

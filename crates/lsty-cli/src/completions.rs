@@ -12,13 +12,17 @@ use std::{ffi::OsString, io, path::Path};
 use lsty_core::{
     errs::{Error, Invalid, Result},
     list::SortField,
+    query::{split_sigil, write_name},
+    todotxt::{Kind, sigil, word_of},
 };
 
 use crate::{
-    commands::{Bare, COMMAND, COMMANDS},
+    commands::{self, Bare, COMMAND, COMMANDS},
+    dispatch,
     env::Env,
     output::Output,
     parse::{CONFIG_SHORT, Last, Opt, Parsed, Scope, needs, parse, too_many},
+    read,
     tty::ColorMode,
 };
 
@@ -233,10 +237,15 @@ fn tilde(home: Option<&str>, word: &str) -> String {
     }
 }
 
-/// The lines `lsty ARGS` prints, run in this process with the variables
-/// `set` on top of the environment's; nothing when it fails.
-fn run_lines(env: &Env<'_>, set: &[Var], args: Vec<OsString>) -> Rows {
-    let (mut stdout, mut stderr) = (Vec::new(), io::sink());
+/// The projects or contexts that `lsprj` or `lsc` lists, as the file the
+/// line would use holds them, read in this process with the variables of the
+/// line on top of the environment's; none when the file cannot be read.
+fn names_of(env: &Env<'_>, line: &Line, kind: Kind) -> Rows {
+    let Line { parsed: line, set } = line;
+    let mut args: Vec<OsString> =
+        line.list_words().into_iter().map(Into::into).collect();
+    args.push("lsprj".into());
+    let (mut stdout, mut stderr) = (io::sink(), io::sink());
     let vars = |name: &str| {
         let set = set.iter().rfind(|v| v.name == name);
         set.map(|v| v.value.as_str().into())
@@ -260,29 +269,16 @@ fn run_lines(env: &Env<'_>, set: &[Var], args: Vec<OsString>) -> Rows {
         watch: env.watch,
         run_tui: None,
     };
-    if crate::run(sub) != 0 {
-        return Rows::new();
-    }
-    stdout
-        .split(|&b| b == b'\n')
-        .filter(|l| !l.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect()
-}
-
-/// The projects or contexts, of the file the line would use.
-fn names_of(env: &Env<'_>, line: &Line, names: Names) -> Rows {
-    let Line { parsed: line, set } = line;
-    let mut args: Vec<OsString> =
-        line.list_words().into_iter().map(Into::into).collect();
-    args.push(
-        match names {
-            Names::Projects => "listproj",
-            Names::Contexts => "listcon",
-        }
-        .into(),
-    );
-    run_lines(env, set, args)
+    let listed = commands::find("lsprj").and_then(|command| {
+        let listed = dispatch::with_list(sub, command, |call| {
+            Ok(Output {
+                lines: read::listed_names(call, kind)?,
+                ..Output::default()
+            })
+        });
+        listed.ok()
+    });
+    listed.map_or_default(|o| o.lines)
 }
 
 /// A row for each name, with its sentence.
@@ -336,13 +332,6 @@ fn read_line(
     }
 }
 
-/// Which names a word starting with `+` or `@` can be.
-#[derive(Clone, Copy)]
-enum Names {
-    Projects,
-    Contexts,
-}
-
 /// What the word under the cursor is, by the parser's reading of the line.
 enum Word<'a> {
     /// A file name, after the text that is not part of it.
@@ -350,11 +339,21 @@ enum Word<'a> {
     /// One of the words a value can be, each after the text in front.
     Fixed(Vec<String>, &'a str),
     /// Projects or contexts, after the text in front.
-    Name(Names, &'a str),
+    Name(Named<'a>),
     Flag,
     /// The commands; `false` leaves out `command`.
     Command(bool),
     Text,
+}
+
+/// Where a project or context is named.
+#[derive(Clone, Copy)]
+struct Named<'a> {
+    kind: Kind,
+    /// The text of the word in front of the name.
+    pre: &'a str,
+    /// The word is a term of a filter, not a word of a task's text.
+    term: bool,
 }
 
 /// Reads the word under the cursor from what the parser made of it: the
@@ -389,7 +388,7 @@ fn value(current: &str, opt: Opt, n: usize) -> Word<'_> {
     match (opt, values(opt)) {
         (Opt::File, _) => Word::Files(pre),
         (_, Some(words)) => Word::Fixed(words, pre),
-        _ => name(pre, rest).unwrap_or(Word::Text),
+        _ => name(pre, rest, opt == Opt::Filter).unwrap_or(Word::Text),
     }
 }
 
@@ -399,19 +398,17 @@ fn after_word<'a>(current: &'a str, line: &Parsed) -> Word<'a> {
         (None, 1) | (Some(_), 0) => Word::Command(true),
         // after `command` only a built-in other than itself, then nothing
         (Some(c), 1) if c.name == COMMAND => Word::Command(false),
-        (c, _) if c.is_none_or(|c| c.name == COMMAND) => Word::Text,
-        _ => name("", current).unwrap_or(Word::Text),
+        (Some(c), _) if c.name != COMMAND => {
+            name("", current, c.takes(Opt::Filter)).unwrap_or(Word::Text)
+        }
+        _ => Word::Text,
     }
 }
 
 /// A project or context, when `rest` starts like one, after `pre`.
-fn name<'a>(pre: &'a str, rest: &str) -> Option<Word<'a>> {
-    let names = match rest.chars().next()? {
-        '+' => Names::Projects,
-        '@' => Names::Contexts,
-        _ => return None,
-    };
-    Some(Word::Name(names, pre))
+fn name<'a>(pre: &'a str, rest: &str, term: bool) -> Option<Word<'a>> {
+    let (kind, _) = split_sigil(rest)?;
+    Some(Word::Name(Named { kind, pre, term }))
 }
 
 /// The options the line takes.
@@ -431,6 +428,34 @@ fn options(line: &Parsed) -> Rows {
     described(named)
 }
 
+/// The words that name the projects or contexts of the file: a term of a
+/// filter as the filter spells it, a word of a text as the task holds it. A
+/// name that lsty takes in no argument is left out. With `typed`, only the
+/// names that start with it, in either spelling.
+fn name_rows(
+    env: &Env<'_>,
+    line: &Line,
+    named: Named<'_>,
+    typed: Option<&str>,
+) -> Rows {
+    let Named { kind, pre, term } = named;
+    let row = |raw: Vec<u8>| {
+        let plain = format!("{}{}", sigil(kind), word_of(&raw)?);
+        let spelled = if term {
+            write_name(kind, &raw)
+        } else {
+            plain.clone()
+        };
+        typed
+            .is_none_or(|t| plain.starts_with(t) || spelled.starts_with(t))
+            .then(|| format!("{pre}{spelled}").into_bytes())
+    };
+    names_of(env, line, kind)
+        .into_iter()
+        .filter_map(row)
+        .collect()
+}
+
 /// What to offer for the word under the cursor, the last of `line`. With
 /// `filter`, only the rows that start with that word.
 fn offers(env: &Env<'_>, line: &Line, current: &str, filter: bool) -> Rows {
@@ -439,10 +464,10 @@ fn offers(env: &Env<'_>, line: &Line, current: &str, filter: bool) -> Rows {
         Word::Fixed(words, pre) => {
             words.iter().map(|w| format!("{pre}{w}").into()).collect()
         }
-        Word::Name(names, pre) => names_of(env, line, names)
-            .into_iter()
-            .map(|n| [pre.as_bytes(), &n].concat())
-            .collect(),
+        Word::Name(named) => {
+            let typed = filter.then(|| &current[named.pre.len()..]);
+            return name_rows(env, line, named, typed);
+        }
         Word::Flag => options(&line.parsed),
         Word::Command(all) => {
             let rows = COMMANDS.iter().filter(|c| all || c.name != COMMAND);
@@ -462,21 +487,50 @@ fn offers(env: &Env<'_>, line: &Line, current: &str, filter: bool) -> Rows {
 const CONFIG_ABOUT: &str = "use this config file of todo.sh";
 
 const BASH: &str = r#"_lsty() {
-    local line=${COMP_LINE:0:COMP_POINT} cur=$2 als= w x q pre y
+    local line=${COMP_LINE:0:COMP_POINT} cur=$2 als= w x o= r v b pre y files=
     pre=${line%"$cur"} pre=${pre##*[[:space:]]}
     [[ $pre == *\\\$[\"\']* ]] || pre=${pre//\$[\"\']}
     pre=${pre//[\\\"\']}
+    # the quote the word under the cursor is in, `$` for `$'`
+    y=${line%"$cur"}
+    [[ $y != *\$\' ]] || o=\$
+    [[ -n $o || $y != *[\"\'] ]] || o=${y: -1}
     ((BASH_VERSINFO[0] > 3)) && als=${BASH_ALIASES[$1]}
     while IFS=$'\t' read -r w x; do
         if [[ $w == :files ]]; then
+            files=1
             compopt -o filenames 2>/dev/null
             y=${pre#"$x"} x=${x:${#pre}}
             while IFS= read -r w; do [[ -n $x && -d $w ]] && { w+=/; compopt -o nospace 2>/dev/null; }; COMPREPLY+=("$x${w#"$y"}"); done < <(compgen -f -- "$y${cur#"$x"}")
         else
-            printf -v q %q "${w#"$pre"}"
-            COMPREPLY+=("$q")
+            # readline replaces the word from where it starts, no sooner
+            [[ $w == "$pre"* ]] || continue
+            w=${w#"$pre"}
+            # backslashes are doubled by cutting at each one: a replacement
+            # that holds two is not read alike by every bash
+            if [[ $o == [\"\$] ]]; then
+                v= b='\'
+                while [[ $w == *"$b"* ]]; do v+=${w%%"$b"*}$b$b w=${w#*"$b"}; done
+                w=$v$w
+            fi
+            case $o in
+                '"') w=${w//\"/\\\"} w=${w//\$/\\\$} w=${w//\`/\\\`} w=${w//\!/\"\\!\"} ;;
+                \') w=${w//\'/\'\\\'\'} ;;
+                \$) w=${w//\'/\\\'} ;;
+                *) printf -v w %q "$w" ;;
+            esac
+            # readline leaves a quote open after a word that ends with one
+            r=${o/\$/\'}
+            [[ -z $o || $w != *"$r" ]] || w+=$r
+            COMPREPLY+=("$w")
         fi
     done < <(lsty completions complete-line -- "$als" "$line" 2>/dev/null)
+    # rows that agree on less than the word would cut it short: an empty one
+    # makes readline leave it
+    [[ -n $files ]] || ((${#COMPREPLY[@]} < 2)) && return
+    for w in "${COMPREPLY[@]}"; do
+        [[ $w == "$cur"* ]] || { COMPREPLY+=(""); return; }
+    done
 }
 complete -F _lsty lsty"#;
 
@@ -496,9 +550,26 @@ _lsty() {
         return
     fi
     compset -P '--[^=]#='
-    offers=("${(@)${(@)${(@)offers#$IPREFIX}//\\/\\\\}//:/\\:}")
+    offers=("${(@)offers#$IPREFIX}")
+    local -a quoted
+    # a name in the filter's quotes is matched by what is inside them
+    quoted=("${(@M)offers:#[+@]\"*\"}")
+    offers=("${(@)offers:#[+@]\"*\"}")
+    offers=("${(@)${(@)offers//\\/\\\\}//:/\\:}")
     offers=("${(@)offers/$'\t'/:}")
     _describe -t offers lsty offers
+    # -P goes on the line as it stands, -s is quoted for where the cursor is
+    if [[ -n $quoted ]] && compset -P '[+@]'; then
+        local q='"'
+        local -a expl
+        [[ $compstate[quote] == \' ]] || q='\"'
+        _description offers expl lsty
+        # what several names start with leaves out the quote: the word stays as
+        # it is, and the names are listed
+        compadd "$expl[@]" -d quoted -P $q -s '"' -- "${(@)${(@)quoted#?\"}%\"}" &&
+            ((compstate[nmatches] > 1)) &&
+            [[ $compstate[insert] == *unambiguous ]] && compstate[insert]=
+    fi
 }
 
 if [[ $funcstack[1] == _lsty ]]; then
