@@ -1369,8 +1369,6 @@ const TODO_HELD: &str = "done.txt was written, todo.txt was not; held — the \
                          next write finishes it";
 const DONE_HELD: &str = "todo.txt was written, done.txt was not; held — the \
                          next write finishes it";
-const DONE_UNFINISHED: &str = "todo.txt was written, done.txt was not; held";
-const NO_RECORD: &str = "done.txt was written, todo.txt was not; held";
 const FINISHED: &str = "finished the write that stopped: todo.txt; undid: 1 \
                         done: A";
 const REDONE: &str = "redid: 1 done: A; archived to done.txt; hides at the \
@@ -1389,15 +1387,18 @@ enum Do {
     WriteDone(&'static str),
     /// The watch reads the files.
     Read,
-    /// Nothing can be kept to finish a write by.
-    NoRecord,
+    /// A folder comes to the record's name, or goes: while it is there
+    /// nothing can be kept to finish a write by.
+    Folder(bool),
     /// The clipboard takes nothing from here on.
     NoBoard,
     /// Keys, what is said then, and how many steps undo and redo hold.
     Keys(&'static str, &'static str, (usize, usize)),
+    /// Keys refused for that folder, which write nothing.
+    Blocked(&'static str, (usize, usize)),
 }
 
-use Do::{Hold, Keys, NoBoard, NoRecord, Read, Write, WriteDone};
+use Do::{Blocked, Folder, Hold, Keys, NoBoard, Read, Write, WriteDone};
 
 /// The todo file, what happens, and the todo and the done file then.
 type Stops = (&'static str, &'static [Do], [&'static str; 2]);
@@ -1587,17 +1588,17 @@ const STOPS: &[Stops] = &[
         ],
         ["A\nB\nZ\n", ""],
     ),
-    // What no later write finishes is a step of the files it wrote.
+    // What no later write could finish writes nothing, and runs once the
+    // way is clear.
     (
         "A\nB\n",
         &[
-            NoRecord,
-            Hold(Some(&Held("todo.txt"))),
-            Keys("x", NO_RECORD, (1, 0)),
-            Hold(None),
-            Keys("u", "undid: 1 done: A", (0, 1)),
+            Folder(true),
+            Blocked("x", (0, 0)),
+            Folder(false),
+            Keys("x", DONE, (1, 0)),
         ],
-        ["A\nB\n", ""],
+        ["\nB\n", "x 2026-09-29 A\n"],
     ),
     // Stopped before its first file it wrote nothing, and redo stays; past
     // it, it empties redo, as any write.
@@ -1682,25 +1683,6 @@ const STOPS: &[Stops] = &[
         ],
         ["\nB\n", "x 2026-09-29 A\n"],
     ),
-    // An undo that no later write finishes is redone after an edit from
-    // outside elsewhere.
-    (
-        "A\nB\n",
-        &[
-            Keys("x", DONE, (1, 0)),
-            NoRecord,
-            Hold(Some(&Held("done.txt"))),
-            Keys("u", DONE_UNFINISHED, (0, 1)),
-            Hold(None),
-            Write("A\nB\nZ\n"),
-            Keys(
-                "<C-r>",
-                "redid: 1 done: A; archived to done.txt as done:1",
-                (1, 0),
-            ),
-        ],
-        ["\nB\nZ\n", "x 2026-09-29 A\n"],
-    ),
     // An archive, one of whose tasks the done file held before: its undo,
     // stopped with the todo file alone written, is redone.
     (
@@ -1725,14 +1707,14 @@ const STOPS: &[Stops] = &[
                  seconds",
                 (1, 0),
             ),
-            NoRecord,
             Hold(Some(&Held("done.txt"))),
-            Keys("u", DONE_UNFINISHED, (0, 1)),
+            Keys("u", DONE_HELD, (0, 1)),
             Hold(None),
             Keys(
                 "<C-r>",
-                "redid: archived 2 tasks to done.txt; finished an \
-                 interrupted move of id:p",
+                "finished the write that stopped: done.txt; redid: archived \
+                 2 tasks to done.txt; finished an interrupted move of id:p; \
+                 hides at the next key or in 2 seconds",
                 (1, 0),
             ),
         ],
@@ -1796,17 +1778,6 @@ const STOPS: &[Stops] = &[
     (
         "A\nB\nC\n",
         &[
-            NoRecord,
-            Hold(Some(&Held("todo.txt"))),
-            Keys("x", NO_RECORD, (1, 0)),
-            Hold(None),
-            Keys("dd", "2 deleted", (2, 0)),
-        ],
-        ["A\n\nC\n", "x 2026-09-29 A\n"],
-    ),
-    (
-        "A\nB\nC\n",
-        &[
             Keys(
                 "jx",
                 "2 done: B; archived to done.txt; hides at the next key or \
@@ -1823,19 +1794,6 @@ const STOPS: &[Stops] = &[
             ),
         ],
         ["A\n\nC\n", ""],
-    ),
-    (
-        "A\nB\nC\n",
-        &[
-            Keys("x", DONE, (1, 0)),
-            Keys("u", "undid: 1 done: A", (0, 1)),
-            NoRecord,
-            Hold(Some(&Held("todo.txt"))),
-            Keys("<C-r>", NO_RECORD, (1, 0)),
-            Hold(None),
-            Keys("jdd", "2 deleted", (2, 0)),
-        ],
-        ["A\n\nC\n", "x 2026-09-29 A\n"],
     ),
     // A field ends, and adds its task or its text once.
     (
@@ -1913,8 +1871,26 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
             Write(text) => write("todo.txt", text),
             WriteDone(text) => write("done.txt", text),
             Read => drop(reload(model)),
-            NoRecord => fs::create_dir(dir.join(".todo.txt.lsty-pending"))
-                .unwrap_or_else(|e| panic!("{e}")),
+            Folder(there) => {
+                let at = dir.join(".todo.txt.lsty-pending");
+                let done = if *there {
+                    fs::create_dir(at)
+                } else {
+                    fs::remove_dir(at)
+                };
+                done.unwrap_or_else(|e| panic!("{e}"));
+            }
+            Blocked(typed, steps) => {
+                let before = files(&dir);
+                board.take(&keys(model, typed));
+                let name = format!("{row}: {typed}");
+                let said = model.message.text().unwrap_or_default();
+                let at = ".todo.txt.lsty-pending: file exists";
+                assert!(said.ends_with(at), "{name}: {said}");
+                assert_eq!(files(&dir), before, "{name}");
+                let held = (model.hist.undo.len(), model.hist.redo.len());
+                assert_eq!(held, *steps, "{name}");
+            }
             NoBoard => board.fail_writes("no clipboard"),
             Keys(typed, said, steps) => {
                 board.take(&keys(model, typed));
@@ -2062,51 +2038,43 @@ const STOPPED_CUTS: &[StoppedCut] = &[
             "x 2026-09-01 pri:B\nx 2026-09-01 Other\n",
         ],
     ),
-    // What no later write finishes is undone as far as it went.
+    // A cut that could keep no record writes nothing: the yank before it
+    // stays.
     (
         TEXT,
         &[
-            NoRecord,
             Keys("yy", "yanked 1 task", (0, 0)),
-            Hold(Some(&Held("done.txt"))),
-            Keys("jVjjd", DONE_UNFINISHED, (1, 0)),
-            Hold(None),
-            Keys("<Esc>u", "undid: 3 tasks changed", (0, 1)),
-            Keys("p", "pasted 3 tasks", (1, 0)),
+            Folder(true),
+            Blocked("jVjjd", (0, 0)),
+            Folder(false),
+            Keys("<Esc>p", "pasted 1 task", (1, 0)),
         ],
         [
-            "Old\nAlpha id:a\n2026-09-29 Alpha id:t001\n2026-09-29 Beta \
-             dep:a id:t002\n(B) 2026-09-29 id:t003\nBeta dep:a\n",
+            "Old\nAlpha id:a\nBeta dep:a\n2026-09-29 Old id:t001\n",
             DONE_LIST,
         ],
     ),
+    // Nor does its undo or redo: the step stays, with every line, while a
+    // write of one file goes on.
     (
         TEXT,
         &[
-            NoRecord,
-            Keys("yy", "yanked 1 task", (0, 0)),
-            Hold(Some(&Held("done.txt"))),
-            Keys("jVjjd", DONE_UNFINISHED, (1, 0)),
-            Hold(None),
-            Keys("<Esc>p", "pasted 3 tasks (2 tasks moved)", (2, 0)),
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Keys("<Esc>ggyy", "yanked 1 task", (1, 0)),
+            Folder(true),
+            Blocked("u", (1, 0)),
+            Keys("p", "pasted 1 task", (2, 0)),
+            Keys("u", "undid: pasted 1 task", (1, 1)),
+            Blocked("u", (1, 1)),
+            Folder(false),
+            Keys("u", "undid: 3 tasks changed", (0, 2)),
+            Folder(true),
+            Blocked("<C-r>", (0, 2)),
+            Folder(false),
+            Keys("<C-r>", "redid: 3 tasks changed", (1, 1)),
+            Keys("u", "undid: 3 tasks changed", (0, 2)),
         ],
-        [
-            "Old\n\n\nAlpha id:a\nBeta dep:a\n(B) 2026-09-29 id:t001\n",
-            DONE_LIST,
-        ],
-    ),
-    // An edit from outside on another line is kept.
-    (
-        TEXT,
-        &[
-            NoRecord,
-            Hold(Some(&Held("done.txt"))),
-            Keys("jVjjd", DONE_UNFINISHED, (1, 0)),
-            Hold(None),
-            Write("Old and more\n\n\n"),
-            Keys("<Esc>u", "undid: 3 tasks changed", (0, 1)),
-        ],
-        ["Old and more\nAlpha id:a\nBeta dep:a\n", DONE_LIST],
+        [TEXT, DONE_LIST],
     ),
     // One file that is in place, but not known to be on disk.
     (
@@ -2285,24 +2253,6 @@ const STOPPED_CUTS: &[StoppedCut] = &[
     (
         LINKS,
         &[
-            NoRecord,
-            Hold(Some(&Held("done.txt"))),
-            Keys("jjVjd", DONE_UNFINISHED, (1, 0)),
-            Hold(None),
-            Keys(
-                "<Esc>p",
-                "pasted 2 tasks (1 task moved); relinked 2",
-                (2, 0),
-            ),
-        ],
-        [
-            "Old\nBeta dep:a\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
-            DONE_LIST,
-        ],
-    ),
-    (
-        LINKS,
-        &[
             Hold(Some(&Unsynced("todo.txt"))),
             Keys("jjdd", "unsynced", (1, 0)),
             Hold(None),
@@ -2433,19 +2383,6 @@ const STOPPED_CUTS: &[StoppedCut] = &[
              2026-09-29 id:t002\n",
             DONE_LIST,
         ],
-    ),
-    (
-        LINKS,
-        &[
-            Keys("jjVjd", "2 tasks changed; unblocked 2", (1, 0)),
-            Keys("u", "undid: 2 tasks changed; unblocked 2", (0, 1)),
-            NoRecord,
-            Hold(Some(&Held("done.txt"))),
-            Keys("<C-r>", DONE_UNFINISHED, (1, 0)),
-            Hold(None),
-            Keys("u", "undid: 2 tasks changed; unblocked 2", (0, 1)),
-        ],
-        [LINKS, DONE_LIST],
     ),
     // What keeps the copy from the clipboard follows why it stopped.
     (

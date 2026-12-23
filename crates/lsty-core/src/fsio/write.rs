@@ -80,16 +80,19 @@ pub(crate) struct Planned<'a> {
 #[derive(Debug)]
 pub(crate) struct Halted {
     pub(crate) error: errs::Error,
-    /// How many of the files, from the first, hold their new bytes, or
-    /// will once the next write has finished this one.
-    pub(crate) stands: usize,
+    /// Whether the files hold their new bytes, or will once the next write
+    /// has finished this one; else none was replaced.
+    pub(crate) wrote: bool,
 }
 
 impl Halted {
     /// `error`, which came before the first rename. There is no `From`, so
     /// that a failure after one says what stands.
     const fn unwritten(error: errs::Error) -> Self {
-        Self { error, stands: 0 }
+        Self {
+            error,
+            wrote: false,
+        }
     }
 }
 
@@ -150,7 +153,7 @@ fn write_all_within<'a, H: Hooks + ?Sized>(
             replace_within(target, f.data, hooks, max)
                 .map_err(Halted::unwritten)?;
             settle(folder, f.kept.path, hooks)
-                .map_err(|error| Halted { error, stands: 1 })?;
+                .map_err(|error| Halted { error, wrote: true })?;
         }
         return Ok(());
     }
@@ -229,14 +232,14 @@ impl<'a, H: Hooks + ?Sized> Several<'a, '_, H> {
         };
         let bytes = self.staged.bytes();
         let name = pending_name(self.pending);
-        // Anything but a file at the record's name is not lsty's: the
-        // write goes on without a record and leaves it. A file there is
-        // gone, for the finish before the write removed it.
+        // Anything but a file at the record's name is not lsty's: it stays,
+        // and the write stops here, for no later one could finish it. A
+        // file there is gone: the finish before the write removed it.
         let filled = fill_temp(record, &name, &bytes, self.hooks);
         if filled.is_ok() || !is_other(record.folder, &name) {
             self.recorded = Some(name);
-            filled?;
         }
+        filled?;
         for (n, (dir, fd)) in self.folders.0.iter().enumerate() {
             if n != self.slots[0] {
                 sync_folder(fd.as_fd(), dir, self.hooks)?;
@@ -277,14 +280,12 @@ impl<'a, H: Hooks + ?Sized> Several<'a, '_, H> {
 
     /// `e`, which stopped the write after `renamed` of its files: when
     /// that is some and not all, it says which were written and which not,
-    /// with the written ones as a field, and the hint when the record of
-    /// the rest is on disk, by which every file will stand.
+    /// with the written ones as a field, and that the next write finishes
+    /// it.
     fn stopped(&self, renamed: usize, error: errs::Error) -> Halted {
-        if renamed == 0 || renamed == self.files.len() {
-            return Halted {
-                error,
-                stands: renamed,
-            };
+        let wrote = renamed > 0;
+        if !wrote || renamed == self.files.len() {
+            return Halted { error, wrote };
         }
         let (written, left) = self.files.split_at(renamed);
         let names = |files: &[Planned<'_>]| {
@@ -293,18 +294,9 @@ impl<'a, H: Hooks + ?Sized> Several<'a, '_, H> {
         let paths = written.iter().map(|f| lossy_path(f.kept.path)).collect();
         let error = error
             .led_by(Clause::Stopped(names(written), names(left)))
-            .with_field("written", Field::Strs(paths));
-        if self.recorded.is_some() {
-            Halted {
-                error: error.with_hint(Words::NextWrite),
-                stands: self.files.len(),
-            }
-        } else {
-            Halted {
-                error,
-                stands: renamed,
-            }
-        }
+            .with_field("written", Field::Strs(paths))
+            .with_hint(Words::NextWrite);
+        Halted { error, wrote }
     }
 
     fn drop_record(&self) {

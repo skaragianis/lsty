@@ -426,8 +426,7 @@ impl Tx {
     ) -> UndoRecord {
         let own = self.own_lines();
         // a file written over is recorded though its bytes stay, so that
-        // the line written over must stand for an undo or redo; one that
-        // a write that stopped did not get to is not
+        // the line written over must stand for an undo or redo
         let over = [Source::Todo, Source::Done].into_iter().filter(|s| {
             !s.pick(todo, done).writes
                 && self.over.iter().any(|r| r.source == *s)

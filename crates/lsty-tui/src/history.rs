@@ -336,7 +336,7 @@ impl Model {
         // what it says only as its own write finds it
         let own = outcome.take_said();
         let was = self.accept_read(outcome.read(), &clock);
-        let touched = moves_of(&record, &step.pairs, outcome.read());
+        let touched = moves_of(&record, &step.pairs);
         let files = (outcome.read(), outcome.after());
         let retelling = Retelling::new(way, &step.rec, &record, files);
         let mut said = step.said;
@@ -526,14 +526,9 @@ pub(crate) fn pairs_of(
 }
 
 /// The lines a record wrote, each done line with the todo place it came
-/// from in the list `read` when it moved there.
-fn moves_of(
-    rec: &UndoRecord,
-    pairs: &[Pair],
-    read: &Snapshot,
-) -> Vec<Touched> {
-    let mut origins =
-        (!pairs.is_empty()).then(|| Origins::new(rec, pairs, read));
+/// from when it moved there.
+fn moves_of(rec: &UndoRecord, pairs: &[Pair]) -> Vec<Touched> {
+    let mut origins = (!pairs.is_empty()).then(|| Origins::new(rec, pairs));
     touched_by(rec)
         .into_iter()
         .map(|now| Touched {
@@ -553,18 +548,13 @@ type Texts<'a> = Vec<&'a [u8]>;
 struct Origins<'a> {
     /// The todo text paired with a done text, in order.
     todo_of: HashMap<&'a [u8], Texts<'a>>,
-    /// The places of the todo lines the record emptied, or of every one
-    /// when its write did not get to the todo file, by their text, in file
-    /// order. A place is taken once.
+    /// The places of the todo lines the record emptied, by their text, in
+    /// file order. A place is taken once.
     emptied: HashMap<&'a [u8], VecDeque<Place>>,
 }
 
 impl<'a> Origins<'a> {
-    fn new(
-        rec: &'a UndoRecord,
-        pairs: &'a [Pair],
-        read: &'a Snapshot,
-    ) -> Self {
+    fn new(rec: &'a UndoRecord, pairs: &'a [Pair]) -> Self {
         let mut todo_of: HashMap<&[u8], Texts<'_>> = HashMap::new();
         for pair in pairs {
             todo_of.entry(&*pair.done).or_default().push(&*pair.todo);
@@ -576,13 +566,9 @@ impl<'a> Origins<'a> {
             emptied.entry(text).or_default().extend(at);
         };
         let todo = rec.files.iter().find(|f| f.source == Source::Todo);
-        if let Some(todo) = todo {
-            let gone = todo.changes.iter().filter(|c| c.after.is_empty());
-            gone.for_each(|c| empty(c.nr_before, &*c.before));
-        } else {
-            let lines = read.todo().lines.iter().enumerate();
-            lines.for_each(|(i, l)| empty(Nr::from_index(i), l.raw()));
-        }
+        let gone = todo.into_iter().flat_map(|f| &f.changes);
+        gone.filter(|c| c.after.is_empty())
+            .for_each(|c| empty(c.nr_before, &*c.before));
         Self { todo_of, emptied }
     }
 
