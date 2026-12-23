@@ -5,7 +5,7 @@
 use lsty_core::{
     errs::{TaskWords, lossy},
     keys::Action,
-    todotxt::Line,
+    todotxt::{Id, Line},
 };
 
 use super::{
@@ -235,10 +235,11 @@ fn now_waits(
 }
 
 /// How a message names the task on the line `b` of `files`: by its row in
-/// `now`, else by the `id:` that finds it, else by its line.
+/// `now`, else by the `id:` that finds it, one lsty may write, else by its
+/// line.
 fn called(now: &Rows, files: &Files, b: Spot) -> Name {
     let row = now.iter().find(|(_, s)| **s == b).map(|(row, _)| *row);
-    let id = own_id(files, b);
+    let id = own_id(files, b).filter(|id| Id::new(id).is_some());
     let line = || match (b, id) {
         (_, Some(id)) => Name::Id(id),
         ((0, at), None) => Name::Line(at + 1),

@@ -4,11 +4,15 @@
 use lsty_core::errs::{After, Call, Verb};
 
 use super::*;
-use crate::fuzzing::{
-    PromptKind, START,
-    said::Name,
-    waits::{blocked, cycle_in, cycle_opens, waits_on},
-    wrote_each,
+use crate::{
+    fuzzing::{
+        PromptKind, START,
+        said::Name,
+        waits::{blocked, cycle_in, cycle_opens, waits_on},
+        wrote_each,
+    },
+    msg::Msg,
+    test_util::screen,
 };
 
 /// A refusal of the selection is of the command the range the `:` line ran
@@ -455,5 +459,42 @@ fn unblocked_in_row_order() {
             let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
             assert_eq!(held, holds, "{to:?}");
         }
+    }
+}
+
+/// A refusal over a blocker with an id lsty may not write names its row, or
+/// its line when the Later switch hides it.
+pub(super) fn a_blocker_no_id_finds_is_named_by_its_line() {
+    let list = "A id:a dep:old/key\nB id:old/key dep:a";
+    let hidden = format!("{list} t:2099-01-01");
+    let said = |by: &str, then: &str| {
+        format!("blocked by {by} (dependency cycle){then}")
+    };
+    let undep = " — use :undep 1 on 2 first";
+    let switch = ", not shown — the Later switch in [5] Filters shows it";
+    let rows = [
+        (list, &["t"][..], said("2 (B)", undep)),
+        (list, &["x"], said("2 (B)", " — use :do 1 --ignore-blocked")),
+        (list, &["V", "t"], said("2 (B)", "")),
+        (
+            list,
+            &["j", "t"],
+            said("1 (A)", " — use :undep 2 on 1 first"),
+        ),
+        (&hidden, &["t"], said("line 2 (B)", switch)),
+        (
+            list,
+            &["gD"],
+            format!("1 → 2 → 1 is a dependency cycle{undep}"),
+        ),
+    ];
+    for (todo, pressed, says) in rows {
+        let mut side = Side::new(todo.as_bytes(), 0);
+        side.model.update(Msg::Resize(150, 16));
+        for key in pressed {
+            side.checked(key, &[]);
+        }
+        let shown = screen(&side.model, 150, 16).join("\n");
+        assert!(shown.contains(&says), "{todo}: {pressed:?}: {shown}");
     }
 }

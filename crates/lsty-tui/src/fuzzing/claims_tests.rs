@@ -564,6 +564,7 @@ fn a_press_says_only_what_it_did() {
     a_prompt_a_move_and_a_yank_count_what_they_did();
     counts::a_paste_counts_the_lines_it_moved();
     counts::moved_tasks_count_by_their_text();
+    refused::a_blocker_no_id_finds_is_named_by_its_line();
 }
 
 /// Another program rewrites a selected task and puts it back, with a line
