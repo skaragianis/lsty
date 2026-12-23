@@ -12,6 +12,33 @@ use super::{
     Files, Head, Kind, Link, Press, Spot, line_at,
 };
 
+impl Head {
+    /// Whether this says `key` again: the same tasks linked, each as many
+    /// times, in any order: that of their rows now, which the key's need not
+    /// have had, is read by [`named_places`](super::super::named_places).
+    /// Those no row shows are in the order of the key's lines.
+    fn says(&self, key: &Self) -> bool {
+        let mut left = key.linked.iter();
+        let in_order = self.hidden.iter().all(|h| left.any(|l| l == h));
+        let [said, key] = [self, key].map(|h| {
+            let mut h = h.clone();
+            h.linked.sort_unstable();
+            h.hidden.clear();
+            h
+        });
+        in_order && said == key
+    }
+}
+
+/// Whether the clauses `said` say those of `key` again, in order.
+pub(super) fn say(
+    said: impl Iterator<Item = Head>,
+    key: impl Iterator<Item = Head>,
+) -> bool {
+    let (said, key): (Vec<_>, Vec<_>) = (said.collect(), key.collect());
+    said.len() == key.len() && said.iter().zip(&key).all(|(s, k)| s.says(k))
+}
+
 /// Whether `h`, if a move finished, is said again by an undo or a redo that
 /// left `files`: while its id finds one task there (`refound` in retell.rs).
 pub(super) fn found_after(h: &Head, files: &Files) -> bool {
@@ -114,6 +141,7 @@ fn no_tasks(h: &Head, redo: bool, wrote: &Files) -> Vec<Head> {
         task: None,
         at: None,
         linked: Vec::new(),
+        hidden: Vec::new(),
     };
     h.linked.iter().filter(lost).map(no_task).collect()
 }

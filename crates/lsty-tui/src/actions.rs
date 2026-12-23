@@ -89,7 +89,7 @@ impl Namer<'_> {
         }
         // `id:t001 is id:t001` would not say which task it is
         let by_id = !matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(..))));
-        msg.each_name(&mut |name| self.name(name, by_id));
+        msg.show(|name| self.name(name, by_id));
         msg
     }
 }

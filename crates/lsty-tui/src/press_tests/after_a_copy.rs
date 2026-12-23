@@ -1,6 +1,6 @@
 //! The rows of a message after a write over the copy an interrupted move left.
 
-use super::{Board, keys, watched, write};
+use super::{Board, in_rows::IN_ROWS, keys, watched, write};
 
 /// What is in todo.txt and done.txt, what another program then writes to
 /// todo.txt, the keys and the message: the row the copy of an interrupted
@@ -11,6 +11,9 @@ type Row = (
     &'static str,
     &'static str,
 );
+/// The same with no done.txt.
+pub(super) type Said =
+    (&'static str, &'static str, &'static str, &'static str);
 const AFTER_A_COPY: [Row; 6] = [
     (
         ("B id:b\n", STOPS),
@@ -66,16 +69,14 @@ const STOPS: &str = "x 2026-09-01 B wontdo:true id:b\n\
     x 2026-09-01 H dep:b started:2026-09-28T0900Z\nx 2026-09-01 Z pri:A\n";
 const PASSED: &str = "x 2026-09-01 Z\nx 2026-09-29 W id:b\nx 2026-09-01 Y\n";
 
-/// The rows of `a_message_names_tasks_by_their_place` (no done.txt) and
-/// these: press the keys, write what another program writes to todo.txt
-/// behind the list, press the rest (`|` parts them), and read the message.
-pub(super) fn says(
-    rows: impl IntoIterator<
-        Item = (&'static str, &'static str, &'static str, &'static str),
-    >,
-) {
+/// The rows of `a_message_names_tasks_by_their_place` (no done.txt), those
+/// of `IN_ROWS` and these: press the keys, write what another program
+/// writes to todo.txt behind the list, press the rest (`|` parts them), and
+/// read the message.
+pub(super) fn says(rows: impl IntoIterator<Item = Said>) {
     let rows = rows
         .into_iter()
+        .chain(IN_ROWS)
         .map(|(todo, o, key, said)| ((todo, ""), o, key, said));
     for ((todo, done), outside, key, said) in rows.chain(AFTER_A_COPY) {
         let name = format!("{key} on {todo:?} {done:?}");

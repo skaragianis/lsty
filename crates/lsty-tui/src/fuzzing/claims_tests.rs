@@ -1321,6 +1321,7 @@ fn closed_loops_are_seen(files: &impl Fn(&[u8]) -> Files) {
     refused::cycles_are_staged();
     refused::cycles_of_a_reopen_are_staged();
     refused::cycles_of_a_dep_are_in_the_files();
+    refused::lists_are_in_row_order();
     retold::undos_take_waits_off_loops(files);
     retold::undos_find_links_by_id(files);
 }

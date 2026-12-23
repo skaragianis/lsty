@@ -5,7 +5,10 @@ use lsty_core::errs::{After, Call, Verb};
 
 use super::*;
 use crate::fuzzing::{
-    PromptKind, START, said::Name, waits::cycle_in, wrote_each,
+    PromptKind, START,
+    said::Name,
+    waits::{blocked, cycle_in, cycle_opens, waits_on},
+    wrote_each,
 };
 
 /// A refusal of the selection is of the command the range the `:` line ran
@@ -297,5 +300,90 @@ pub(super) fn cycles_of_a_dep_are_in_the_files() {
         (&[4, 3, 4], Some("no staging")),
     ] {
         loop_held(&dep, [&files; 2], None, (0, &on_rows(path), want));
+    }
+}
+
+/// A list of tasks a message says, those a line waits for, by a refusal or a
+/// stop, and those its loops lead back through, is in the order of the rows,
+/// not of the lines; a task no row shows is after them.
+pub(super) fn lists_are_in_row_order() {
+    let files = both(
+        "A id:a dep:w\nB id:b dep:w\nC id:c dep:w\nW id:w dep:a dep:b dep:c",
+        "",
+    );
+    let shown: Rows = [(1, (0, 2)), (2, (0, 1)), (3, (0, 3))].into();
+    let rows = |to: &[usize]| {
+        let name = |&n: &usize| match n {
+            0 => (Name::Id("a".into()), "A"),
+            n => (Name::Row(n), ["C", "B"][n - 1]),
+        };
+        to.iter().map(name).collect::<Vec<_>>()
+    };
+    let holds = |to: &[usize]| {
+        let mut press = press(&shown, &[(0, 3)]);
+        (press.files, press.listed) = ([&files; 2], &files);
+        let words = |(n, w): (Name, &str)| {
+            (n, TaskWords::of(&Line::parse(w.as_bytes())))
+        };
+        let on = || rows(to).into_iter().map(|(n, _)| n).collect();
+        let then = Some(Then::Undep(Name::Row(3), on()));
+        let by = rows(to).into_iter().map(words).collect();
+        let path = vec![Name::Row(3), Name::Id("a".into()), Name::Row(3)];
+        let (blocks, cycle) = (
+            Blocked {
+                by,
+                cycle: true,
+                then: then.clone(),
+            },
+            Cycle {
+                path,
+                there: true,
+                then,
+            },
+        );
+        press.aim = Some(Action::ToggleStart);
+        let held = || blocked(&press, &shown, &Name::Row(3), &blocks);
+        let blocks = catch_unwind(AssertUnwindSafe(held)).is_ok();
+        press.aim = Some(Action::CyclePriority);
+        let held = || cycle_opens(&press, &shown, &cycle);
+        let opens = catch_unwind(AssertUnwindSafe(held)).is_ok();
+        let stops = [None, Some(Action::Redo)].map(|aim| {
+            press.aim = aim;
+            let stop = (&Name::Row(3), &on()[..], &Link::Stopped(None));
+            let held = || waits_on(&press, &shown, stop);
+            catch_unwind(AssertUnwindSafe(held)).is_ok()
+        });
+        [blocks, opens, stops[0], stops[1]]
+    };
+    assert_eq!(holds(&[1, 2, 0]), [true; 4]);
+    for to in [
+        &[0, 2, 1][..],
+        &[2, 1, 0],
+        &[0, 1, 2],
+        &[1, 2],
+        &[1, 2, 2, 0],
+    ] {
+        assert_eq!(holds(to), [false; 4], "{to:?}");
+    }
+    unblocked_in_row_order();
+}
+
+/// The rows of `unblocked` rise, of a key and of its undo; a task no row
+/// shows is after them.
+fn unblocked_in_row_order() {
+    for (to, holds) in [
+        (&[1, 2, 0][..], true),
+        (&[1, 0, 0], true),
+        (&[2, 1, 0], false),
+        (&[0, 1, 2], false),
+        (&[1, 1, 2], false),
+    ] {
+        let name = |&n: &usize| if n == 0 { line(1, false) } else { row(n) };
+        let said = read([C::Unblocked(to.iter().map(name).collect())]);
+        for undo in [false, true] {
+            let held = || crate::fuzzing::named_places(&said, undo).len();
+            let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+            assert_eq!(held, holds, "{to:?}");
+        }
     }
 }

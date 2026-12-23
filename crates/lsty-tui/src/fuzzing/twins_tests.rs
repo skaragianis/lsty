@@ -54,8 +54,9 @@ type Shown = (Lines, Lines, Option<Command>);
 /// pressed, beside the row of line 0, its first twin; line 7 of done.txt
 /// alone; then the todo line and the done copy of `m` pressed, the key
 /// running `reopen`, and a `:` command over the done copy of `m` and a todo
-/// line of another id.
-const SHOWN: [Shown; 21] = [
+/// line of another id; then the first done copy of `m`, above the two others
+/// in a sort that draws the last of them first.
+const SHOWN: [Shown; 22] = [
     (&[(0, 0)], &[(0, 0), (0, 2), (0, 3)], None),
     (&[(0, 0)], &[(0, 0)], None),
     (&[], &[(0, 0), (0, 2), (0, 3)], None),
@@ -81,6 +82,7 @@ const SHOWN: [Shown; 21] = [
         Some(Command::Reopen),
     ),
     (&[(0, 1), (1, 0)], &[(0, 11), (0, 12), (1, 0)], None),
+    (&[(1, 0)], &[(1, 0), (1, 5), (1, 4)], None),
 ];
 
 /// Every switch off.
@@ -166,7 +168,7 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
 }
 
 #[rustfmt::skip]
-const CASES: [Case; 85] = [
+const CASES: [Case; 87] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
     (0, OFF, "b", 3, &[R(2), R(3)], NewId(2), false),
@@ -251,6 +253,9 @@ const CASES: [Case; 85] = [
     // a move of line done:1, whose copy is on 12: the first twin named
     (5, OFF, "m", 3, &[D(5), D(6)], NewIdDone(5), true),
     (5, OFF, "m", 3, &[D(5), D(6)], NewIdDone(6), false),
+    // the first by its line, wherever a sort draws it
+    (21, OFF, "m", 3, &[R(2), R(3)], NewId(3), true),
+    (21, OFF, "m", 3, &[R(2), R(3)], NewId(2), false),
     // line done:8 has no copy: only its own new id
     (7, OFF, "u", 2, &[R(1)], NewId(1), false),
     (7, OFF, "u", 2, &[R(1)], NewId(2), true),
