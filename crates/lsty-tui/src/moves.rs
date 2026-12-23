@@ -11,7 +11,7 @@ use crate::{
     counts::ids_of,
     history::Again,
     model::Model,
-    press::{Answer, Summary, decide},
+    press::{Answer, decide},
 };
 
 /// The rows `lo` to `hi` a move takes and the row it goes past, if any.
@@ -95,7 +95,7 @@ impl Model {
             Again::Task { action, count }
         };
         let rows = self.rows_between(lo, hi);
-        let s = Summary::of(&self.snap, self.clock.today(), lo, rows);
+        let s = self.summary_of(lo, rows);
         let answer = decide(again.action(), self, &s);
         let tasks = ids_of(rows);
         if let Answer::Refused(why) = answer {

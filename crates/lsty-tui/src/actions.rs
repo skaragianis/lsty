@@ -17,8 +17,8 @@ use lsty_core::{
     keys::Action,
     list::{Claim, Snapshot, TaskId},
     ops::{
-        self, ClaimOpts, DoOpts, Env, FileRecord, Outcome, Pass, PriPair,
-        Target, UndoRecord, Unmarked,
+        self, ClaimOpts, DoOpts, Env, FileRecord, Keeps, Outcome, Pass,
+        PriPair, Target, UndoRecord, Unmarked, held_back,
     },
     todotxt::{Line, Priority},
 };
@@ -717,21 +717,23 @@ impl Model {
             {
                 self.emptied(tasks)
             }
+            Refusal::Closed
+            | Refusal::Archived
+            | Refusal::NoId(_)
+            | Refusal::AllDone
+                if self.stays_closed(tasks) =>
+            {
+                let answer = Answer::CoreRefuses(Command::Reopen);
+                self.answered(answer, tasks, self.visual.is_some());
+                return;
+            }
             Refusal::Closed | Refusal::Archived => {
                 self.named(tasks, Screen::Archived, archived)
             }
-            Refusal::NoId(has_id) => {
-                let twins = tasks.first().and_then(|id| self.snap.task(*id));
-                if let Some(e) = twins.and_then(|t| self.snap.twins_error(t)) {
-                    return self.fail(&e);
-                }
-                let one = if has_id {
-                    Screen::IdFindsNone
-                } else {
-                    Screen::NoId
-                };
-                self.named(tasks, one, archived)
-            }
+            Refusal::NoId(has_id) => match self.no_id(tasks, has_id) {
+                Ok(said) => said,
+                Err(twins) => return self.fail(&twins),
+            },
             Refusal::AllDone => {
                 self.named(tasks, Screen::Closed, Notice::AllDone)
             }
@@ -745,6 +747,36 @@ impl Model {
         } else {
             self.alert(said);
         }
+    }
+
+    /// The words of why no id finds the task pressed, or the error of the
+    /// lines that share it.
+    fn no_id(
+        &self,
+        tasks: &[TaskId],
+        has_id: bool,
+    ) -> Result<Screen, errs::Error> {
+        let task = tasks.first().and_then(|id| self.snap.task(*id));
+        let one = match task.and_then(|task| self.snap.twins_error(task)) {
+            Some(e) => return Err(e),
+            None if has_id => Screen::IdFindsNone,
+            None => Screen::NoId,
+        };
+        Ok(self.named(tasks, one, Notice::SomeArchived))
+    }
+
+    /// Whether a refused press is over one closed task that `x` cannot reopen,
+    /// for another line with its id: words that name `x` would be untrue.
+    fn stays_closed(&self, tasks: &[TaskId]) -> bool {
+        let [id] = tasks else { return false };
+        self.snap.task(*id).is_some_and(|task| {
+            held_back(
+                (&self.snap, &Keeps::default()),
+                task,
+                Source::Todo,
+                |t| t == task,
+            ) == Some(true)
+        })
     }
 
     /// Whether the task is done, with nothing to reopen.

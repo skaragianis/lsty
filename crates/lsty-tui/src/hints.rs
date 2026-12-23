@@ -198,7 +198,12 @@ pub(crate) fn label(
             Action::ToggleStart | Action::Wontdo,
             Answer::Refused(Refusal::AllDone | Refusal::Closed),
         ) => return None,
-        (_, _, Answer::Resolved(Command::Reopen))
+        (
+            _,
+            _,
+            Answer::Resolved(Command::Reopen)
+            | Answer::CoreRefuses(Command::Reopen),
+        )
         | (
             _,
             Action::ToggleComplete,

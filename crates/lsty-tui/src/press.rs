@@ -3,14 +3,12 @@
 //! do in some state, asked by the key itself and by its hint. The core keeps
 //! its own checks, for the CLI and for files changed on disk.
 
-use std::collections::HashSet;
-
 use lsty_core::{
     dates::Date,
     errs::{Did, Notice, Source},
     keys::{Action, Category, Matcher, Mode},
-    list::{Snapshot, State, Task, TaskId},
-    ops::reopens_empty,
+    list::{Snapshot, State, Task, TaskSet},
+    ops::{Keeps, held_back, reopens_empty},
 };
 
 use crate::{
@@ -148,14 +146,27 @@ pub(crate) struct Summary {
     looped_undue: usize,
     /// Those of them underway.
     looped_doing: usize,
+    /// Whether `reopen` of the done rows leaves a line with the id of one
+    /// in the done file, which refuses it.
+    held_done: bool,
+    /// Whether finishing the open rows, where it archives, leaves one in
+    /// the todo file.
+    held_open: bool,
+}
+
+/// Whether `x` alone on `task` reopens it: a line of the done file, or one
+/// done where it is.
+fn closed(task: &Task) -> bool {
+    task.source() == Source::Done || task.state() == State::Done
 }
 
 impl Summary {
     /// One pass over the tasks of `rows`, the first at row `lo`, reading
-    /// fields only.
-    pub(crate) fn of(
+    /// fields only, but for a task that shares its id. `archives` says
+    /// that finishing a task moves it to the done file.
+    fn of(
         snap: &Snapshot,
-        today: Date,
+        (today, archives): (Date, bool),
         lo: usize,
         rows: &[Row],
     ) -> Self {
@@ -163,7 +174,10 @@ impl Summary {
             lo,
             ..Self::default()
         };
-        let chosen: HashSet<_> = rows.iter().map(|row| row.id).collect();
+        let (keeps, mut chosen) = (Keeps::default(), TaskSet::default());
+        for row in rows {
+            chosen.insert(row.id, snap.tasks().len());
+        }
         for task in rows.iter().filter_map(|row| snap.task(row.id)) {
             s.total += 1;
             let undue = usize::from(changes_due(task, snap, today));
@@ -172,6 +186,7 @@ impl Summary {
             s.count_blocked(snap, (task, undue), &chosen);
             let emptied = usize::from(emptied(snap, task));
             s.emptied += emptied;
+            s.count_held(((snap, &keeps), task), archives, &chosen);
             match task.state() {
                 _ if task.source() == Source::Done => {
                     s.archived += 1;
@@ -195,17 +210,37 @@ impl Summary {
         &mut self,
         snap: &Snapshot,
         (task, undue): (&Task, usize),
-        chosen: &HashSet<TaskId>,
+        chosen: &TaskSet,
     ) {
         if !task.blocked() {
             return;
         }
         self.waiting +=
-            usize::from(snap.waits_outside(task, |t| chosen.contains(&t)));
+            usize::from(snap.waits_outside(task, |t| chosen.contains(t)));
         if task.cycle() {
             self.looped += 1;
             self.looped_undue += undue;
             self.looped_doing += usize::from(task.state() == State::Doing);
+        }
+    }
+
+    /// Notes that a twin of `task` outside the rows, all `chosen`, keeps it
+    /// in the file the press takes it out of.
+    fn count_held(
+        &mut self,
+        (asked, task): ((&Snapshot, &Keeps), &Task),
+        archives: bool,
+        chosen: &TaskSet,
+    ) {
+        let goes = |t: &Task| chosen.contains(t.task_id());
+        if closed(task) {
+            self.held_done = self.held_done
+                || held_back(asked, task, Source::Todo, goes) == Some(true);
+        } else if archives {
+            self.held_open = self.held_open
+                || held_back(asked, task, Source::Done, |t| {
+                    goes(t) && !closed(t)
+                }) == Some(true);
         }
     }
 }
@@ -213,8 +248,7 @@ impl Summary {
 /// Whether `task` is done, in either file, and reopening it would leave
 /// nothing of its line.
 pub(crate) fn emptied(snap: &Snapshot, task: &Task) -> bool {
-    let done = task.source() == Source::Done || task.state() == State::Done;
-    done && reopens_empty(snap.line(task))
+    closed(task) && reopens_empty(snap.line(task))
 }
 
 impl Model {
@@ -244,14 +278,18 @@ impl Model {
 
     /// What a press with `count` reads.
     pub(crate) fn summary(&self, count: usize) -> Summary {
-        let snap = &self.snap;
-        let today = self.clock.today();
         let (lo, rows) = match self.selected_rows() {
             Some((lo, hi)) => (lo, self.rows_between(lo, hi)),
             None => self.picked(count),
         };
-        let s = Summary::of(snap, today, lo, rows);
+        let s = self.summary_of(lo, rows);
         Summary { count, ..s }
+    }
+
+    /// What a press over `rows`, the first at row `lo`, reads.
+    pub(crate) fn summary_of(&self, lo: usize, rows: &[Row]) -> Summary {
+        let archives = self.deps.config.auto_archive;
+        Summary::of(&self.snap, (self.clock.today(), archives), lo, rows)
     }
 
     /// The count typed so far; 0 when none, or where a digit is no count.
@@ -334,9 +372,11 @@ pub(crate) fn opens_field(action: Action) -> bool {
 const fn complete(s: &Summary) -> Answer {
     if s.todo + s.doing == 0 && s.emptied > 0 {
         Answer::Refused(Refusal::Emptied)
+    } else if s.todo + s.doing == 0 && s.held_done {
+        Answer::CoreRefuses(Command::Reopen)
     } else if s.todo + s.doing == 0 {
         Answer::Resolved(Command::Reopen)
-    } else if s.waiting > 0 {
+    } else if s.waiting > 0 || s.held_open {
         Answer::CoreRefuses(Command::Do)
     } else {
         Answer::Resolved(Command::Do)
@@ -386,7 +426,9 @@ const fn stop(s: &Summary) -> Answer {
 
 /// `T`: any open task, `lsty wontdo`.
 const fn wontdo(s: &Summary) -> Answer {
-    if s.todo + s.doing > 0 {
+    if s.todo + s.doing > 0 && s.held_open {
+        Answer::CoreRefuses(Command::Wontdo)
+    } else if s.todo + s.doing > 0 {
         Answer::Resolved(Command::Wontdo)
     } else {
         Answer::Refused(Refusal::AllDone)
@@ -406,8 +448,8 @@ const fn due_today(s: &Summary) -> Answer {
 
 /// Whether `gD` changes `task`: it is not done, and not due today already.
 pub(crate) fn changes_due(task: &Task, snap: &Snapshot, today: Date) -> bool {
-    let due = snap.line(task).tags().due.and_then(Date::parse);
-    task.state() != State::Done && due != Some(today)
+    let due = || snap.line(task).tags().due.and_then(Date::parse);
+    task.state() != State::Done && due() != Some(today)
 }
 
 /// `<C-a>` and `<C-x>`: a step is never already there, and `lsty pri`
