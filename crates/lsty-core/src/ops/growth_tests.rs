@@ -223,6 +223,22 @@ fn lines_no_message_says(n: usize) -> usize {
     usize::try_from(calls.sum::<u64>()).expect("count")
 }
 
+/// The allocation calls made referring to `n` tasks by their ids, past one
+/// for each.
+fn tasks_referred_to(n: usize) -> usize {
+    let todo = chain(n);
+    let dir = folder(&todo, None);
+    let snap = snapshot(&dir, todo.as_bytes(), b"");
+    let refer = || {
+        for task in snap.tasks() {
+            assert!(snap.ref_of(task).id.is_some());
+        }
+    };
+    refer(); // what the first look for an id builds is not each task's
+    let calls = usize::try_from(counted(refer).calls).expect("count");
+    calls.saturating_sub(n)
+}
+
 /// `n` tasks in a chain: each has an id and waits for the one before.
 fn chain(n: usize) -> String {
     let each = |i: usize| match i {
@@ -286,6 +302,10 @@ const FLAT_ROWS: &[Flat] = &[
         blockers_named_to_an_agent,
     ),
     ("lines no message says: calls", lines_no_message_says),
+    (
+        "tasks referred to: calls past one for each id",
+        tasks_referred_to,
+    ),
     (
         "the undo record of tasks sharing an id: looked for each",
         |n| {
