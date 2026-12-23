@@ -8,6 +8,7 @@ use crate::{
     },
     list::{FoundId, Snapshot, Task, expect_arg},
     query::contains,
+    todotxt::Kind,
 };
 
 /// The hint that gives an agent the way to name `targets` by id. When an
@@ -16,28 +17,33 @@ use crate::{
 /// id to use for each number. Otherwise, for the first other target,
 /// `verb` of it with the task's own text as its guard, so that running it
 /// as given works: `lsty id` for a task with no such id, and the step
-/// that reaches a done.txt line by number. None when a target names no
-/// task.
+/// that reaches a done.txt line by number.
+///
+/// # Errors
+///
+/// Of the first target that [`resolve`] refuses: `expect_mismatch` when
+/// its guard does not hold, `no_task` when it has none and names no task.
 pub fn id_hint(
     snap: &Snapshot,
     targets: &[&Target],
     call: Option<(&str, &[String])>,
     verb: impl Fn(&Target) -> &'static str,
-) -> Option<Msg> {
-    let tasks = targets.iter().map(|t| resolve(snap, t).ok());
-    let tasks: Vec<&Task> = tasks.collect::<Option<_>>()?;
-    let found = |task: &Task| {
+) -> Result<Msg> {
+    let tasks = targets.iter().map(|t| resolve(snap, t));
+    let tasks: Vec<&Task> = tasks.collect::<Result<_>>()?;
+    let ids = targets.iter().zip(&tasks).map(|(target, task)| {
         let id = snap.found_id(task);
         id.filter(|_| task.source() == Source::Todo)
             .map(FoundId::text)
-    };
-    let Some(ids) = tasks.iter().map(|t| found(t)).collect::<Option<Vec<_>>>()
-    else {
-        let (target, task) = (targets.iter().zip(&tasks))
-            .find(|(_, task)| found(task).is_none())?;
-        let (verb, handle) = (verb(target).to_owned(), target.handle());
-        let expect = expect_arg(snap, task);
-        return Some(Hint::ById(ById::Use(verb, handle, expect)).into());
+            .ok_or((target, task))
+    });
+    let ids: Vec<_> = match ids.collect::<std::result::Result<_, _>>() {
+        Ok(ids) => ids,
+        Err((target, task)) => {
+            let (verb, handle) = (verb(target).to_owned(), target.handle());
+            let expect = expect_arg(snap, task);
+            return Ok(Hint::ById(ById::Use(verb, handle, expect)).into());
+        }
     };
     let by = match (call, &ids[..]) {
         (Some((name, rest)), [id]) => {
@@ -49,7 +55,7 @@ pub fn id_hint(
                 .collect(),
         ),
     };
-    Some(Hint::ById(by).into())
+    Ok(Hint::ById(by).into())
 }
 
 /// The text a caller expects a task to have, and how strictly.
@@ -72,6 +78,15 @@ impl Expect {
 
     fn holds(&self, snap: &Snapshot, task: &Task) -> bool {
         let line = snap.line(task);
+        // the whole text, as a hint gives it: nothing to copy or squash
+        let mut words = line.of_kind(Kind::Word).map(|t| t.text);
+        let first = words.next().and_then(|w| self.text.strip_prefix(w));
+        let rest = words.try_fold(first, |rest, w| {
+            Some(rest?.strip_prefix(b" ")?.strip_prefix(w))
+        });
+        if rest.flatten().is_some_and(<[u8]>::is_empty) {
+            return true;
+        }
         let want = squash_bytes(&self.text);
         let text = squash_bytes(&line.text());
         if self.exact {

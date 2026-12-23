@@ -1,15 +1,22 @@
 //! Identity and `--expect` through the whole command line.
 
+use std::fs;
+
 use super::run_tests::Fake;
 
 const LIST: &str = "Call client +work\nAdd CLI ls id:k3f9\nWrite docs\n";
 
+const FILES: [(&str, &str); 5] = [
+    ("todo.txt", LIST),
+    ("done.txt", "x 2026-09-01 Old id:o\n"),
+    ("my list/todo.txt", "Other\nSub task id:s1\n"),
+    ("two.txt", "A id:a1\nB id:b2\n"),
+    ("two.done.txt", "x 2026-09-01 Old id:o\n"),
+];
+
 fn fake() -> Fake {
-    Fake::new()
-        .file("todo.txt", LIST)
-        .file("done.txt", "x 2026-09-01 Old id:o\n")
-        .file("my list/todo.txt", "Other\nSub task id:s1\n")
-        .var("TODO_FILE", "todo.txt")
+    let fake = Fake::new().var("TODO_FILE", "todo.txt");
+    (FILES.iter()).fold(fake, |fake, (name, text)| fake.file(name, text))
 }
 
 /// A command line, and the exit code and output it earns.
@@ -35,6 +42,79 @@ const REFUSED: &[Refused] = &[
         "lsty: agents name tasks by id\n\
          hint: use id:k3f9 \u{2014} lsty pri id:k3f9 A\n",
     ),
+    // a guard that does not hold is told as that, the first in the call
+    (
+        &["pri", "2", "A", "--expect", "Write docs"],
+        3,
+        "lsty: task 2 is \"Add CLI ls\", expected \"Write docs\"\n",
+    ),
+    (
+        &[
+            "--file", "two.txt", "pri", "1,2", "A", "--expect", "A",
+            "--expect", "A",
+        ],
+        3,
+        "lsty: task 2 is \"B\", expected \"A\"\n",
+    ),
+    (
+        &[
+            "--file", "two.txt", "reopen", "1,done:1", "--expect", "A",
+            "--expect", "New",
+        ],
+        3,
+        "lsty: task done:1 is \"Old\", expected \"New\"\n",
+    ),
+    (
+        &[
+            "--file", "two.txt", "reopen", "done:1,1", "--expect", "New",
+            "--expect", "A",
+        ],
+        3,
+        "lsty: task done:1 is \"Old\", expected \"New\"\n",
+    ),
+    (
+        &[
+            "--file", "two.txt", "restore", "1,done:1", "--expect", "A",
+            "--expect", "New",
+        ],
+        3,
+        "lsty: task done:1 is \"Old\", expected \"New\"\n",
+    ),
+    (
+        &[
+            "--file", "two.txt", "restore", "done:1,1", "--expect", "New",
+            "--expect", "A",
+        ],
+        3,
+        "lsty: task done:1 is \"Old\", expected \"New\"\n",
+    ),
+    (
+        &[
+            "--file", "two.txt", "del", "1,done:1", "--expect", "A",
+            "--expect", "New",
+        ],
+        3,
+        "lsty: task done:1 is \"Old\", expected \"New\"\n",
+    ),
+    (
+        &[
+            "--file", "two.txt", "del", "done:1,1", "--expect", "New",
+            "--expect", "A",
+        ],
+        3,
+        "lsty: task done:1 is \"Old\", expected \"New\"\n",
+    ),
+    (
+        &["del", "2,done:1", "--expect", "Add", "--expect", "New"],
+        3,
+        "lsty: task 2 is \"Add CLI ls\", expected \"Add\"\n",
+    ),
+    (
+        &["pri", "9", "A", "--expect", "Write docs"],
+        3,
+        "lsty: task 9 does not exist, expected \"Write docs\"\n",
+    ),
+    (&["pri", "9", "A"], 2, "lsty: agents name tasks by id\n"),
     (
         &["append", "2", "it's done", "=1"],
         2,
@@ -87,6 +167,18 @@ const REFUSED: &[Refused] = &[
         2,
         "lsty: agents name tasks by id\n\
          hint: use id: \u{2014} lsty id 1 --expect 'Call client'\n",
+    ),
+    (
+        &["pri", "done:1", "A"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty reopen done:1 --expect 'Old'\n",
+    ),
+    (
+        &["restore", "done:1"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id: \u{2014} lsty restore done:1 --expect 'Old'\n",
     ),
     (
         &["reopen", "1", "--expect", "Call client"],
@@ -151,7 +243,10 @@ fn a_refusal_hints_a_call_that_runs() {
         let ran = fake.run(args);
         let said = ran.err + &ran.out;
         assert_eq!((ran.code, said.as_str()), (*code, *err), "{args:?}");
-        assert_eq!(fake.todo(), LIST, "{args:?}");
+        for (name, text) in FILES {
+            let now = fs::read_to_string(fake.path().join(name)).unwrap();
+            assert_eq!(now, text, "{args:?}: {name}");
+        }
         // a command the hint gives runs as printed, on the same list
         let hint = err.split_once("hint: ").map_or("", |(_, h)| h);
         let hint = Some(hint).filter(|h| !h.starts_with("usage: "));

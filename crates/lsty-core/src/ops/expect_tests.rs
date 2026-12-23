@@ -36,6 +36,7 @@ const HOLDS: &[Row] = &[
     ("  Call client ", true, 1, true),
     ("Call", true, 1, false),
     ("call client", true, 1, false),
+    ("Callclient", true, 1, false),
     ("Call client +work", true, 1, false),
     ("Add CLI ls", true, 2, true),
     ("client", false, 1, true),
