@@ -1001,6 +1001,13 @@ impl Clause {
             hint: None,
         }
     }
+
+    /// Whether it is no line of a task its key counted: a note an undo
+    /// drops and a redo says again on a task already named or counted, or
+    /// one the undo or the redo says of the files it finds.
+    pub(super) const fn noted(&self) -> bool {
+        matches!(self.role, Role::Redone | Role::Renewed)
+    }
 }
 
 /// A message, read once: its clauses before its sticky note.

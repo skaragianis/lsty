@@ -670,7 +670,7 @@ impl Counted {
             ..Self::default()
         };
         for c in &said.clauses {
-            if c.name.is_some() && c.role != Role::Redone {
+            if c.name.is_some() && !c.noted() {
                 counted.left.push(c.kind.left());
             }
             let Kind::Count(n, count) = &c.kind else {
@@ -786,10 +786,9 @@ impl Counted {
 
 /// The tasks an undo or a redo names by their lines, each once: a key that
 /// counted tasks may name each again by its own line (a count of one comes
-/// back as a name), but not by a note an undo drops and a redo says again
-/// on a task already named or counted ([`Role::Redone`]).
+/// back as a name), but not by a note ([`Clause::noted`]).
 fn lines_named(said: &Message) -> usize {
-    let lines = said.clauses.iter().filter(|c| c.role != Role::Redone);
+    let lines = said.clauses.iter().filter(|c| !c.noted());
     let mut names: Vec<&Name> = Vec::new();
     for name in lines.filter_map(|c| c.name.as_ref()) {
         if !names.contains(&name) {

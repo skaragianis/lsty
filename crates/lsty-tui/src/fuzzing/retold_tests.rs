@@ -64,6 +64,11 @@ fn undid(clauses: &[C]) -> Vec<C> {
     again(Way::Undo, clauses.to_vec())
 }
 
+/// `id:b is on 2 lines of todo.txt`.
+fn twins() -> C {
+    C::IdOnLinesOf("b".into(), 2, file(Source::Todo))
+}
+
 /// [`retold`] of keys that counted.
 fn retold_counts() -> Vec<Retold> {
     vec![
@@ -86,6 +91,21 @@ fn retold_counts() -> Vec<Retold> {
             counted(),
             &[],
             undid(&[done(1, "A"), of(2, O::Done(true, task_words("B")))]),
+            &["A", "B"],
+            ([0, 1], false),
+        ),
+        // what the undo finds of an id is no task it names
+        (
+            counted(),
+            &[],
+            undid(&[done(1, "A"), done(2, "B"), twins()]),
+            &["A", "B", "B"],
+            ([0, 1], true),
+        ),
+        (
+            counted(),
+            &[],
+            undid(&[done(1, "A"), twins()]),
             &["A", "B"],
             ([0, 1], false),
         ),
