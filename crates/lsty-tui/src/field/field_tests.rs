@@ -5,6 +5,7 @@ use std::{
 };
 
 use lsty_core::{
+    errs::lossy,
     keys::{Action, Mods, Named, Stroke},
     theme::Parts,
 };
@@ -17,7 +18,7 @@ use super::{
 use crate::{
     exact::{raw_of, text_of},
     segments::{Segments, cleared, cluster_edges, line_field},
-    text::width_of,
+    text::{Span, width_of},
     wrap::Cell,
 };
 
@@ -977,6 +978,32 @@ fn the_text_of_a_line_gives_its_bytes_back() {
     for raw in pairs.chain(more.map(<[u8]>::to_vec)) {
         assert_eq!(raw_of(&text_of(&raw)), raw, "{}", raw.escape_ascii());
     }
+    // Real characters that stand for bytes, the mark itself and bad bytes
+    // beside them, whole and cut where the cursor can go.
+    let pieces: [&[u8]; 7] = [
+        b"a",
+        b"\xa9",
+        b"\xf4\x8f",
+        "\u{10ffa9}".as_bytes(),
+        "\u{10ffff}".as_bytes(),
+        "\u{e01ef}".as_bytes(),
+        b"\x07",
+    ];
+    let mut runs = vec![Vec::new()];
+    for _ in 0..4 {
+        runs = runs
+            .iter()
+            .flat_map(|run| pieces.map(|p| [run.as_slice(), p].concat()))
+            .collect();
+        for raw in &runs {
+            let text = text_of(raw);
+            for at in cluster_edges(&text) {
+                let (head, tail) = text.split_at(at);
+                let back = [raw_of(head), raw_of(tail)].concat();
+                assert_eq!(&back, raw, "{} at {at}", raw.escape_ascii());
+            }
+        }
+    }
 }
 
 #[test]
@@ -1305,7 +1332,9 @@ fn only_text_and_the_editing_keys_are_typed() {
     assert_eq!(field.text(), "a");
     // No line separator, and no character that stands for a byte; the one
     // just before those is a character like any other.
-    for c in ['\u{2028}', '\u{2029}', '\u{10ff80}', '\u{10ffff}'] {
+    let refused = ['\u{2028}', '\u{2029}', '\u{10ff80}', '\u{10ffff}'];
+    // Nor the mark `text_of` puts after such a character.
+    for c in refused.into_iter().chain(['\u{e01ef}']) {
         field.typed(Stroke::char(c));
     }
     field.typed(Stroke::char('\u{10ff7f}'));
@@ -1378,6 +1407,23 @@ fn replacing_a_word_moves_the_read_only_part() {
     assert_eq!(field.text(), "id:1 id:2");
 }
 
+/// The bytes of a line that `text_of` changes, and the cells they take.
+const MARKED: &[(&[u8], usize)] = &[
+    (b"a\xe9b", 3),
+    ("a\u{10ffa9}b".as_bytes(), 3),
+    ("a\u{e01ef}b".as_bytes(), 2),
+    ("a\u{e01ef}\u{e01ef}b".as_bytes(), 2),
+    ("\u{2764}\u{e01ef}\u{fe0f}abc".as_bytes(), 4),
+    ("\u{2764}\u{fe0f}\u{e01ef}a".as_bytes(), 3),
+    (b"\xe9\xf3\xa0\x87\xafa", 2),
+    (b"\xf3\xa0\x87\xaf\xe9a", 2),
+    ("\u{10ffa9}\u{e01ef}a".as_bytes(), 2),
+    ("\u{6f22}\u{e01ef}a".as_bytes(), 3),
+    ("\u{1f468}\u{e01ef}\u{200d}\u{1f469}a".as_bytes(), 5),
+    // the mark after the joiner parts the two
+    ("\u{1f468}\u{200d}\u{e01ef}\u{1f469}a".as_bytes(), 5),
+];
+
 #[test]
 fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
     use lsty_core::{
@@ -1392,14 +1438,28 @@ fn a_row_is_drawn_in_one_span_for_each_run_of_one_style() {
     let (text, muted) = (Some(Slot::Text), Some(Slot::Muted));
     let project = Some(Slot::Project);
     // A character that cannot be typed is drawn as one cell, as wide as it
-    // is counted.
-    let held = "a\u{2028}b\u{2029}\u{10ff80}\u{10ffff}\u{85}\u{7}c";
+    // is counted. A mark with no pair, as the prompt's history can hold, is
+    // drawn.
+    let held = "a\u{2028}b\u{2029}\u{10ff80}\u{10ffff}\u{85}\u{7}\u{e01ef}c";
     let pictured = Field::new(held);
     let row = pictured.lines(40, Parts::default()).remove(0);
     let shown: String = row.iter().map(|s| s.text.as_ref()).collect();
-    assert_eq!(shown, "a\u{fffd}b\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{2407}c");
+    assert_eq!(
+        shown,
+        "a\u{fffd}b\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{2407}\u{e01ef}c"
+    );
     let col = pictured.layout(40).cell(pictured.cursor()).col;
     assert_eq!((pictured.cells(), col, width_of(&shown)), (9, 9, 9));
+    // The bytes of a line are drawn as a row of the list draws them, and
+    // the cells counted are those of what is drawn.
+    for (raw, cells) in MARKED {
+        let marked = Field::new(&text_of(raw));
+        let row = marked.lines(40, Parts::default()).remove(0);
+        let shown: String = row.iter().map(|s| s.text.as_ref()).collect();
+        let listed = Span::new(lossy(raw), None).text;
+        let got = (shown.as_str(), marked.cells(), width_of(&shown));
+        assert_eq!(got, (&*listed, *cells, *cells), "{}", raw.escape_ascii());
+    }
     let want = [
         ("A ", text),
         ("+w", project),

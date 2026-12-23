@@ -15,7 +15,7 @@ use crate::{
     actions::places,
     candidates::{tokens_of, word_of},
     complete::Completion,
-    exact::{raw_of, text_of},
+    exact::{raw_of, same_word, text_of},
     field::{Field, is_sep},
     focus::Keys,
     line::{Line, LineKind},
@@ -92,6 +92,16 @@ impl Draft {
             text_of(text.as_bytes())
         } else {
             text
+        }
+    }
+
+    /// A word of the field as the file has it, `as_held` taken back:
+    /// none when that of a task is not UTF-8.
+    pub(crate) fn as_file(&self, word: String) -> Option<String> {
+        if self.is_task() && !same_word(&word) {
+            String::from_utf8(raw_of(&word)).ok()
+        } else {
+            Some(word)
         }
     }
 
