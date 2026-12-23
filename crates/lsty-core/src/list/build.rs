@@ -160,9 +160,10 @@ fn derive(todo: &File, done: &File, params: &Params, serial: u32) -> Derived {
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
     let warned = ids::groups(&by_id, todo_tasks, key, &mut lines.tasks);
     link(&mut lines, &by_id, serial);
-    let cyclic = cycle::members(&lines.tasks);
-    for (task, in_cycle) in lines.tasks.iter_mut().zip(cyclic) {
-        task.cycle = in_cycle;
+    for at in cycle::members(&lines.tasks) {
+        if let Some(task) = lines.tasks.get_mut(at) {
+            task.cycle = true;
+        }
     }
     lines.extra_ids.sort_unstable();
     // Blank lines reserved room that the snapshot would keep.

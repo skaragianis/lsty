@@ -11,9 +11,9 @@ use super::snapshot::{Snapshot, Task, TaskId};
 /// Which links of a task a walk follows: `Task::waits` or `Task::blockers`.
 pub(crate) type Links = fn(&Task) -> &[TaskId];
 
-/// Whether each task is part of a cycle: a path of one or more blocker
-/// edges leads from it back to itself. Linear in tasks and edges.
-pub(super) fn members(tasks: &[Task]) -> Vec<bool> {
+/// The places of the tasks that are part of a cycle: a path of one or more
+/// blocker edges leads from each back to itself. Linear in tasks and edges.
+pub(super) fn members(tasks: &[Task]) -> Vec<usize> {
     let mut search = Tarjan::new(tasks, Task::blockers);
     search.cyclic = Some(Vec::new());
     // A task without blockers is a component of its own and on no cycle:
@@ -23,11 +23,7 @@ pub(super) fn members(tasks: &[Task]) -> Vec<bool> {
             search.search(root);
         }
     }
-    let mut out = vec![false; tasks.len()];
-    for m in search.cyclic.into_iter().flatten() {
-        out.get_mut(m).into_iter().for_each(|c| *c = true);
-    }
-    out
+    search.cyclic.unwrap_or_default()
 }
 
 /// Where a task is in a search, as its number and its low-link. Number
