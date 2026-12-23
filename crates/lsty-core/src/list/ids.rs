@@ -144,9 +144,12 @@ impl Snapshot {
     ) -> impl Iterator<Item = Msg> {
         let shared = tasks.into_iter().filter(|t| t.twins != Twins::None);
         let ids = shared.filter_map(|t| self.id_of(t));
-        let warned = ids.filter_map(|id| self.warned(id)).collect();
+        let warned: Vec<_> = ids.filter_map(|id| self.warned(id)).collect();
         let key = |i| self.id_at(i);
-        warnings(warned, key, [&self.found.todo, &self.found.done])
+        let names = [&*self.found.todo, &*self.found.done];
+        // No warning costs nothing: the files are named only for one.
+        let said = (!warned.is_empty()).then(|| warnings(warned, key, names));
+        said.into_iter().flatten()
     }
 
     /// Ids found in both files or on several lines of one.
