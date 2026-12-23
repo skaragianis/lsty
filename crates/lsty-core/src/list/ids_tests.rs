@@ -1,5 +1,7 @@
+use allocation_counter::measure;
+
 use super::{
-    Task,
+    LOOKED, Task,
     test_util::{snapshot, snapshot_of},
 };
 use crate::errs::{Code, Error, Field, Id, Nr, Ref, Source};
@@ -208,6 +210,16 @@ fn warnings_for_tasks_that_carry_the_id() {
         ]
     );
     assert_eq!(pick(&[]).len(), 0);
+    // A task without an id costs its question nothing: no name of a file
+    // is made and no line is looked at.
+    let plain = snapshot(&["A", "B"], &["x 2026-09-28 C"]);
+    let asked = measure(|| {
+        assert_eq!(plain.warnings_for(plain.tasks()).count(), 0);
+    });
+    assert_eq!(asked.count_total, 0);
+    LOOKED.set(0);
+    assert!(plain.tasks().iter().all(|t| plain.found_id(t).is_none()));
+    assert_eq!(LOOKED.get(), 0);
 }
 
 #[test]

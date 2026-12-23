@@ -500,8 +500,10 @@ impl Snapshot {
 
     /// The `id:` of `task`, if it has one.
     pub fn id_of(&self, task: &Task) -> Option<&[u8]> {
+        self.check(task.key);
+        let id = task.id.clone()?;
         ids::looked();
-        self.line(task).raw().get(task.id.clone()?)
+        self.line(task).raw().get(id)
     }
 
     /// The `dep:` ids of `task` that are found in neither file.
