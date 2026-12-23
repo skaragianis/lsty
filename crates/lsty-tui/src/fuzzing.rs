@@ -492,7 +492,6 @@ impl Side {
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let (before, day) = (self.kept(), self.model.day_behind().is_some());
         self.keep_before(&before.0);
-        self.clip.behind(&before.0);
         // The strokes before the last wait for it, and, like any key, let go
         // of the sticky tasks: a message names the rows left after them. A
         // count among them covers the rows of the key.
@@ -513,6 +512,7 @@ impl Side {
         let h = &self.model.hist;
         let top = self.steps.at(way_of(aim), [h.undo.len(), h.redo.len()]);
         let (shift, pairs, onto) = pressed::moved(h, top, (&before.0, &wrote));
+        let draft = pressed::draft(&self.model, typed, [&before.0, &wrote]);
         let mut press = Press {
             said: Message::shown(&self.model.message),
             escapes: self.escapes(),
@@ -533,10 +533,11 @@ impl Side {
             pairs: &pairs,
             onto: &onto,
             typed,
+            draft: draft.as_ref().map(|(at, line)| (*at, &**line)),
             staged: staged.as_ref(),
         };
         let now = shown(&self.model);
-        finished::name_finished(&mut press, &now);
+        press.name_tasks(&now);
         self.judge(&press, &now, [&before.0, &wrote]);
         #[cfg(test)]
         lies::gate(self, &press, (&now, [&before.0, &wrote]), key);

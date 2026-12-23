@@ -264,6 +264,76 @@ pub(super) fn cycles_are_staged() {
     loop_held(&[(0, 0), (0, 1)], [&read; 2], Some(&staged), said);
 }
 
+/// A line a refused paste would have added is named by its words: the
+/// line of the clipboard with them holds what it says. One a refused new
+/// task would have is named by the place of its open field, and the line
+/// typed there holds it, whatever the clipboard does.
+pub(super) fn a_line_not_added_is_named_by_its_words(rows: &Rows) {
+    let board = Board::default();
+    board.set("A id:a id:b\nX id:c");
+    let added = |shown, draft| {
+        let mut press = press(rows, &[]);
+        let name = lsty_core::errs::Name::on_screen(shown);
+        let one = C::Hint(Hint::Words(Words::OneId));
+        press.said = read([C::Of(name, O::AlreadyHasId("a".into())), one]);
+        press.draft = draft;
+        press.name_draft();
+        let held = || echoes_held(&press, rows, &board);
+        catch_unwind(AssertUnwindSafe(held)).is_ok()
+    };
+    let pasted = |words: &str| added(Shown::Words(words.into()), None);
+    assert!(pasted("A") && !pasted("X"));
+    for (row, draft, want) in [
+        (2, Some((2, "N id:a id:b")), true),
+        (2, Some((2, "N id:b")), false),
+        (2, Some((2, "A id:c")), false),
+        (1, Some((2, "N id:a id:b")), false),
+        (3, Some((2, "N id:a id:b")), false),
+        (2, None, false),
+    ] {
+        assert_eq!(added(Shown::Row(row), draft), want, "{row} {draft:?}");
+    }
+    // a clause no refused commit says still names a row
+    let mut press = press(rows, &[]);
+    press.said = read([of(2, O::Reopened(None, None))]);
+    press.draft = Some((2, "N id:a id:b"));
+    press.name_draft();
+    assert_eq!(press.said.clauses[0].name, Some(Name::Row(2)));
+}
+
+/// A loop of a new task a refused commit says is of the line typed in the
+/// open field, named by its place, in the files the commit staged; nothing
+/// opens it.
+pub(super) fn cycles_of_a_new_task_are_staged() {
+    let typed = "X with more words than a name shows id:x dep:b";
+    let read_todo = both("B id:b dep:x", "");
+    let staged = both(&format!("B id:b dep:x\n{typed}"), "");
+    let shown: Rows = [(1, (0, 0))].into();
+    let holds = |path: &[usize], draft| {
+        let mut press = press(&shown, &[]);
+        (press.files, press.staged) = ([&read_todo; 2], Some(&staged));
+        press.draft = draft;
+        let path = path.iter().map(|&n| row(n)).collect();
+        press.said = read([C::Cycle(path, false)]);
+        press.name_draft();
+        let said = &press.said.clauses[0];
+        let Kind::Cycle(cycle) = &said.kind else {
+            panic!("{said:?} is no loop");
+        };
+        let held = || {
+            cycle_in(&press, &shown, (said.name.as_ref(), &cycle.path));
+            cycle_opens(&press, &shown, cycle);
+        };
+        catch_unwind(AssertUnwindSafe(held)).is_ok()
+    };
+    assert!(holds(&[2, 1, 2], Some((2, typed))));
+    for path in [&[1, 2, 1][..], &[2, 1], &[2, 2], &[3, 1, 3]] {
+        assert!(!holds(path, Some((2, typed))), "{path:?}");
+    }
+    assert!(!holds(&[2, 1, 2], Some((2, "Y id:x dep:b"))));
+    assert!(!holds(&[2, 1, 2], None));
+}
+
 /// A loop a refused `reopen` says is of a task it took from the done file; it
 /// is said of its first task, and nothing was written.
 pub(super) fn cycles_of_a_reopen_are_staged() {

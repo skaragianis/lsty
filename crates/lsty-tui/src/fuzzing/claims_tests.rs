@@ -86,6 +86,7 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         pairs: &[],
         onto: &[],
         typed: false,
+        draft: None,
         staged: None,
     }
 }
@@ -861,24 +862,7 @@ fn edits_say_their_row(files: &Files) {
     let first = |t, was| echo(vec![first(t, was)], [&before, &twice]);
     assert!(first(b"id:a", None) && !first(b"id:b", None));
     assert!(first(b"id:a", Some(b"id:b")) && !first(b"id:a", Some(b"id:c")));
-    a_refused_paste_names_a_clipboard_line(&rows);
-}
-
-/// A line a refused paste would have added is named by its words: the
-/// line of the clipboard with them holds what it says.
-fn a_refused_paste_names_a_clipboard_line(rows: &Rows) {
-    let board = Board::default();
-    board.set("A id:a id:b\nX id:c");
-    let added = |words: &str| {
-        let mut press = press(rows, &[]);
-        let name =
-            lsty_core::errs::Name::on_screen(Shown::Words(words.into()));
-        let one = C::Hint(Hint::Words(Words::OneId));
-        press.said = read([C::Of(name, O::AlreadyHasId("a".into())), one]);
-        let held = || echoes_held(&press, rows, &board);
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
-    };
-    assert!(added("A") && !added("X"));
+    refused::a_line_not_added_is_named_by_its_words(&rows);
 }
 
 /// A key counts the lines it changed and left, each in its state.
@@ -1319,6 +1303,7 @@ fn closed_loops_are_seen(files: &impl Fn(&[u8]) -> Files) {
         assert!(holds(looped, after), "{}", String::from_utf8_lossy(after));
     }
     refused::cycles_are_staged();
+    refused::cycles_of_a_new_task_are_staged();
     refused::cycles_of_a_reopen_are_staged();
     refused::cycles_of_a_dep_are_in_the_files();
     refused::lists_are_in_row_order();
