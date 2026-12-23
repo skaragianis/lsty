@@ -1,9 +1,10 @@
 use std::time::Duration;
 
+use allocation_counter::measure;
 use jiff::Timestamp;
 
 use super::{
-    Claim, ENTERED, REACHED, Snapshot, State, Task, TaskId,
+    Claim, ENTERED, REACHED, Snapshot, State, Task, TaskId, cycle,
     test_util::{clock, snapshot},
 };
 use crate::errs::{Nr, Ref, Source};
@@ -294,6 +295,13 @@ fn cycles() {
             assert_eq!(has, task.cycle, "{} {}", row.name, task.nr);
         }
     }
+    // Lines that wait for nothing get no answer each: the search asks only
+    // for its nodes.
+    let plain = snapshot(&["A", "B"], &[]);
+    let asked = measure(|| {
+        assert_eq!(cycle::members(plain.tasks()).len(), 0);
+    });
+    assert_eq!(asked.count_total, 1);
 }
 
 #[test]
