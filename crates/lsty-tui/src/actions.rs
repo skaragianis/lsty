@@ -170,7 +170,7 @@ impl Model {
         }
         let again = self.count_for(count, tasks.len());
         let toggles = action == Action::ToggleStart;
-        let stops = answer == Answer::Resolved(Command::Stop);
+        let stops = matches!(answer.runs(), Some((Command::Stop, _)));
         let back = toggles && !stops && self.just_stopped(count);
         let selected = self.visual.is_some();
         let ran = self.ending(&ids, |m| {
