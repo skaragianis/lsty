@@ -1,5 +1,7 @@
 //! A message as data: its clauses and the tasks they name.
 
+use std::{borrow::Borrow, ops::Deref};
+
 use super::{
     FoundId, Nr, Source,
     clause::{Clause, Count, Fail, Fixed, Hint, Of, Shown, Words},
@@ -242,13 +244,13 @@ impl Part {
     fn said(
         self,
         name: &impl Fn(&Name) -> String,
-        lsty: &Lsty,
+        lsty: &impl Deref<Target: Borrow<Lsty>>,
         selected: bool,
     ) -> Option<Vec<u8>> {
         Some(match self {
             Self::Text(text) => text,
             Self::Name(n) => n.said(name, selected)?.into_bytes(),
-            Self::Lsty => lsty.bytes(),
+            Self::Lsty => (**lsty).borrow().bytes(),
         })
     }
 }
@@ -343,13 +345,13 @@ impl Msg {
     }
 
     /// The bytes of the message, with `name` writing each task and `lsty`
-    /// starting each command. Where the person has `selected` tasks, a
-    /// command is aimed at them: the targets of a call are left out, and a
-    /// message for one task alone says nothing.
+    /// starting each command, read only for one. Where the person has
+    /// `selected` tasks, a command is aimed at them: the targets of a call
+    /// are left out, and a message for one task alone says nothing.
     pub fn render(
         &self,
         name: impl Fn(&Name) -> String,
-        lsty: &Lsty,
+        lsty: impl Deref<Target: Borrow<Lsty>>,
         selected: bool,
     ) -> Vec<u8> {
         render_all(std::slice::from_ref(self), name, lsty, selected)
@@ -371,7 +373,7 @@ impl Msg {
     fn parts(
         &self,
         name: &impl Fn(&Name) -> String,
-        lsty: &Lsty,
+        lsty: &impl Deref<Target: Borrow<Lsty>>,
         selected: bool,
     ) -> Option<Vec<u8>> {
         let mut out = Vec::new();
@@ -401,13 +403,13 @@ fn append(out: &mut Vec<u8>, bytes: Vec<u8>) {
 pub fn render_all(
     msgs: &[Msg],
     name: impl Fn(&Name) -> String,
-    lsty: &Lsty,
+    lsty: impl Deref<Target: Borrow<Lsty>>,
     selected: bool,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     let mut prev: Option<&Clause> = None;
     for msg in msgs {
-        let Some(said) = msg.parts(&name, lsty, selected) else {
+        let Some(said) = msg.parts(&name, &lsty, selected) else {
             continue;
         };
         let (Some(first), Some(last)) = (msg.0.first(), msg.0.last()) else {

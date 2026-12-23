@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::{
     matrix::MATRIX,
+    parse::SPELLED,
     run_tests::{Fake, hide_ids},
 };
 
@@ -387,6 +388,18 @@ fn a_bad_command_line_is_a_usage_error() {
         let text = text.replacen("lsty ", "lsty --no-config --human ", 1);
         assert!(ran.err.contains(&text), "{args:?}: {}", ran.err);
         assert_eq!(fake.todo(), FIXTURE, "{args:?}");
+    }
+    // spelled once for all the commands a write says, never for none
+    let reopen = "reopen done:1 done:2 --expect A --expect C --owner bot";
+    for (line, commands) in [("pri 2 A --human", 0), (reopen, 2)] {
+        let fake = fake("B id:a\nD id:c\n");
+        let fake = fake.file("done.txt", "x A id:a\nx C id:c\n");
+        SPELLED.set(0);
+        let ran = fake.run(&line.split(' ').collect::<Vec<_>>());
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        let said = ran.out.matches("use lsty --owner bot id ").count();
+        assert_eq!(said, commands, "{}", ran.out);
+        assert_eq!(SPELLED.get(), commands.min(1), "{line}");
     }
 }
 

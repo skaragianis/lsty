@@ -1,5 +1,7 @@
 //! What a write command hands to the operations and prints after them.
 
+use std::cell::LazyCell;
+
 use lsty_core::{
     errs::{Msg, Name, Result},
     list::{Snapshot, Task, TaskId},
@@ -33,11 +35,12 @@ impl Call<'_> {
     }
 
     /// What `said` tells the caller, as the command line prints it: each
-    /// command it gives starts as the call's did.
+    /// command it gives starts as the call's did. Most say none, so the
+    /// start is spelled for the first that does.
     pub(crate) fn spoken(&self, said: &[Msg]) -> Vec<Vec<u8>> {
-        let lsty = self.parsed.lsty();
+        let lsty = LazyCell::new(|| self.parsed.lsty());
         said.iter()
-            .map(|m| m.render(Name::cli, &lsty, false))
+            .map(|m| m.render(Name::cli, LazyCell::new(|| &*lsty), false))
             .collect()
     }
 
