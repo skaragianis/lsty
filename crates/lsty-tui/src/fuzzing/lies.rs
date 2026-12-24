@@ -736,7 +736,7 @@ impl Leaf<'_> {
                 j,
             ),
             Self::Verb(verb) => {
-                flip(verb, Lie::RunVerb, [Verb::Do, Verb::Reopen], j)
+                flip(verb, Lie::RunVerb, [Verb::Reopen, Verb::Id], j)
             }
             Self::After(after) => {
                 flip(after, Lie::RunAfter, [After::None, After::First], j)
