@@ -246,7 +246,7 @@ impl Tx {
         line: &Line,
         now: &Line,
     ) {
-        for &i in said.each(Some(at)) {
+        for i in said.each(Some(at)) {
             if let Some(Clause::Of(name, Of::Line(text))) =
                 self.messages.get(i).and_then(Msg::clause)
                 && text == line.raw()

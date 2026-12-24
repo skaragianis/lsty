@@ -1,7 +1,7 @@
 //! The claim guard: who may act on a task that is underway, and what a
 //! note says when the action takes the claim of another.
 
-use std::{borrow::Cow, cell::OnceCell, collections::HashMap};
+use std::{borrow::Cow, cell::OnceCell};
 
 use super::{
     env::Actor,
@@ -227,22 +227,22 @@ impl Tx {
     }
 }
 
-/// Where the one-clause messages of a list are, by the row of the task
-/// each is about, so that a message is found again by its row. A message
-/// is only ever replaced by one about the same task, and one pushed after
-/// is never sought, so the index holds while the write says more.
-pub(super) struct ByRow(HashMap<Option<LineRef>, Vec<usize>>);
+/// Where the one-clause messages of a list are, sorted by the row of the
+/// task each is about, then in the order said, so that a message is found
+/// again by its row. A message is only ever replaced by one about the same
+/// task, and one pushed after is never sought, so the index holds while the
+/// write says more.
+pub(super) struct ByRow(Vec<(Option<LineRef>, usize)>);
 
 impl ByRow {
     /// The index of `said`.
     pub(super) fn of(said: &[Msg]) -> Self {
         sought(said.len());
-        let mut rows = HashMap::<_, Vec<usize>>::new();
-        for (at, msg) in said.iter().enumerate() {
-            if let Some(name) = about(msg) {
-                rows.entry(name.row()).or_default().push(at);
-            }
-        }
+        let said = said.iter().enumerate();
+        let mut rows: Vec<_> = said
+            .filter_map(|(at, msg)| Some((about(msg)?.row(), at)))
+            .collect();
+        rows.sort_unstable();
         Self(rows)
     }
 
@@ -254,15 +254,18 @@ impl ByRow {
         row: Option<LineRef>,
         is: impl Fn(&Msg) -> bool,
     ) -> Option<usize> {
-        let mut at = self.each(row).iter().copied();
-        at.find(|&at| said.get(at).is_some_and(&is))
+        self.each(row).find(|&at| said.get(at).is_some_and(&is))
     }
 
     /// Every message about the task at `row`, in the order said.
-    pub(super) fn each(&self, row: Option<LineRef>) -> &[usize] {
-        let at = self.0.get(&row).map_or(&[][..], Vec::as_slice);
-        sought(at.len());
-        at
+    pub(super) fn each(
+        &self,
+        row: Option<LineRef>,
+    ) -> impl Iterator<Item = usize> {
+        let from = self.0.partition_point(|(of, _)| *of < row);
+        let of_row =
+            self.0[from..].iter().take_while(move |(of, _)| *of == row);
+        of_row.map(|&(_, at)| at).inspect(|_| sought(1))
     }
 }
 

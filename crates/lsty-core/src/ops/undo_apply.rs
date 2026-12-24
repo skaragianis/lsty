@@ -64,7 +64,7 @@ impl FileRecord {
     /// operation staged are followed by number; the others by a diff.
     #[must_use]
     pub fn pre_to_post(&self) -> Vec<Option<usize>> {
-        let mut map = self.diff_pre_to_post().to_vec();
+        let mut map = self.diff_pre_to_post();
         for change in &self.changes {
             let Some(before) = change.nr_before else {
                 continue;
@@ -285,7 +285,7 @@ struct Plan<'a> {
     /// it. `None` when the file is as the record left it.
     kept: Option<Vec<Option<usize>>>,
     /// For a row, the line of the record's `pre` it is.
-    pre_of: HashMap<usize, usize>,
+    pre_of: Vec<Option<usize>>,
 }
 
 impl<'a> Plan<'a> {
@@ -297,11 +297,11 @@ impl<'a> Plan<'a> {
         } else {
             (0..now.len()).map(Some).collect()
         };
-        let mut pre_of = HashMap::new();
+        let mut pre_of = vec![None; now.len()];
         for (pre, post) in rec.pre_to_post().into_iter().enumerate() {
             let row = post.and_then(|p| at.get(p).copied().flatten());
-            if let Some(row) = row {
-                pre_of.insert(row, pre);
+            if let Some(of) = row.and_then(|row| pre_of.get_mut(row)) {
+                *of = Some(pre);
             }
         }
         Self {
@@ -331,7 +331,7 @@ impl<'a> Plan<'a> {
             .filter(|&s| rows.contains(&order[s]))
             .collect();
         let mut back: Vec<usize> = slots.iter().map(|&s| order[s]).collect();
-        back.sort_by_key(|row| self.pre_of.get(row));
+        back.sort_by_key(|&row| self.pre_of.get(row).copied().flatten());
         for (slot, row) in slots.into_iter().zip(back) {
             order[slot] = row;
         }
@@ -453,10 +453,10 @@ struct Places {
 }
 
 impl Places {
-    fn new(order: &[usize], pre_of: &HashMap<usize, usize>) -> Self {
+    fn new(order: &[usize], pre_of: &[Option<usize>]) -> Self {
         let known = order
             .iter()
-            .filter_map(|row| Some((*pre_of.get(row)?, *row)))
+            .filter_map(|&row| Some(((*pre_of.get(row)?)?, row)))
             .collect();
         Self {
             known,

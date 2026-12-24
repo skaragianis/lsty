@@ -310,7 +310,7 @@ impl Model {
     /// write was given first and in the warning tone: the status line then
     /// gives it the whole width, before the line it echoes.
     fn put_said(&mut self, msgs: &[Msg], was: &Places) -> Vec<Msg> {
-        let warns = |m: &Msg| {
+        let warns = |m: &&Msg| {
             m.clauses().iter().any(|c| {
                 matches!(
                     c,
@@ -321,7 +321,7 @@ impl Model {
                 )
             })
         };
-        let mut msgs = msgs.to_vec();
+        let mut msgs: Vec<&Msg> = msgs.iter().collect();
         msgs.sort_by_key(|m| !warns(m));
         if msgs.first().is_some_and(warns) {
             self.message.tone = self.message.tone.max(Tone::Warning);
@@ -348,6 +348,8 @@ impl Model {
         let at =
             |(place, row): (Place, usize)| Some((moves.follow(place)?, row));
         let was = self.lines().into_iter().filter_map(at).collect();
+        // `accept` works the moves out again: not both held at once.
+        drop(moves);
         self.accept(read.clone(), clock.clone());
         was
     }
