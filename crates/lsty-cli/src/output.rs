@@ -6,7 +6,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{self, Error, Field as ErrField, Lsty, Ref},
+    errs::{self, Error, Field as ErrField, Ref},
     visible::{is_raw, visible_bytes},
 };
 
@@ -294,14 +294,14 @@ pub(crate) fn json_object(fields: &[Field]) -> String {
     out
 }
 
-/// The fields of the `error` object of the envelope; each command the hint
-/// gives starts with `lsty`.
-pub(crate) fn error_fields(err: &Error, lsty: &Lsty) -> Vec<Field> {
+/// The fields of the `error` object of the envelope, with the `hint` of
+/// `err` as the call prints it.
+pub(crate) fn error_fields(err: &Error, hint: Option<&str>) -> Vec<Field> {
     let mut fields = vec![
         Field::string("code", err.code().as_str()),
         Field::int("exit", i64::from(err.exit())),
         Field::string("message", err.message()),
-        Field::opt_string("hint", err.hint(lsty).as_deref()),
+        Field::opt_string("hint", hint),
     ];
     if let Some(task) = err.task() {
         fields.extend(ref_fields(task));

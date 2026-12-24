@@ -1,7 +1,8 @@
 //! The error type and the code table.
 
 use std::{
-    collections::BTreeMap, fmt, io, os::unix::ffi::OsStrExt as _, path::Path,
+    borrow::Borrow, collections::BTreeMap, fmt, io, ops::Deref,
+    os::unix::ffi::OsStrExt as _, path::Path,
 };
 
 mod clause;
@@ -486,7 +487,10 @@ impl Error {
 
     /// The hint, if there is one, with each command it gives started by
     /// `lsty`.
-    pub fn hint(&self, lsty: &Lsty) -> Option<String> {
+    pub fn hint(
+        &self,
+        lsty: impl Deref<Target: Borrow<Lsty>>,
+    ) -> Option<String> {
         let hint = self.0.hinted.as_ref();
         hint.map(|m| lossy(&m.render(Name::cli, lsty, false)))
     }

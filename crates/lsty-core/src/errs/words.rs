@@ -97,8 +97,8 @@ impl<'a> W<'a> {
     }
 
     /// The refused call given again, where a shell can read it back.
-    fn again(mut self, call: String, rest: &'a [String]) -> Self {
-        self.0.push(Part::Again(call, rest));
+    fn again(mut self, call: &'a ById) -> Self {
+        self.0.push(Part::Again(call));
         self
     }
 
@@ -664,9 +664,7 @@ fn by_id<'a>(w: W<'a>, by: &'a ById) -> W<'a> {
                 .t(format!("{} {handle} {expect}", verb.name()));
             options(w, *given)
         }
-        ById::Call(id, command, rest) => w
-            .t(format!("use id:{id}"))
-            .again(format!("{command} id:{id}"), rest),
+        ById::Call(id, ..) => w.t(format!("use id:{id}")).again(by),
         ById::Each(each) => {
             let mut list = String::new();
             for (id, handle) in each {
@@ -1520,6 +1518,15 @@ mod tests {
     /// of one that does not find its task.
     fn rows_7() -> Vec<(Msg, &'static str)> {
         vec![
+            (
+                Hint::ById(ById::Call(
+                    "k3".into(),
+                    "append".into(),
+                    vec!["a\tb".into()],
+                ))
+                .into(),
+                "use id:k3 — lsty append id:k3 \"$(printf 'a\\011b')\"",
+            ),
             (
                 of("1", Of::Fixed(Fixed::IsDone))
                     .with(Clause::Screen(Screen::NewId(Shown::Row(2), 0))),

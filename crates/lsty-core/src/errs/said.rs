@@ -8,7 +8,9 @@ use std::{
 
 use super::{
     FoundId, Nr, Source,
-    clause::{Clause, Count, Fail, Fixed, Hint, Of, Settle, Shown, Words},
+    clause::{
+        ById, Clause, Count, Fail, Fixed, Hint, Of, Settle, Shown, Words,
+    },
     quote::shell_words,
     words,
 };
@@ -325,8 +327,12 @@ pub(crate) enum Part<'a> {
     Lsty,
     /// The refused call given again: its command and target, then its other
     /// words. Nothing where a shell would not read those back.
-    Again(String, &'a [String]),
+    Again(&'a ById),
 }
+
+/// A part is no larger than the text most are: every message is a row of
+/// them.
+const _: () = assert!(size_of::<Part<'_>>() == size_of::<Cow<'_, [u8]>>());
 
 /// How a command a message names starts: the program (`lsty ` on the
 /// command line, `:` in the TUI), then the options of the call that choose
@@ -334,27 +340,35 @@ pub(crate) enum Part<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lsty {
     program: &'static str,
-    options: Vec<String>,
+    /// The options as a command gives them, each and a space; `…` for
+    /// options no shell reads back: no command, and one that lsty refuses
+    /// when it is run.
+    options: String,
     json: bool,
 }
 
 impl Lsty {
     /// The bare program of the command line.
-    pub const CLI: Self = Self::cli(Vec::new(), false);
+    pub const CLI: Self = Self {
+        program: "lsty ",
+        options: String::new(),
+        json: false,
+    };
     /// The TUI's command line.
     pub const TUI: Self = Self {
         program: ":",
-        options: Vec::new(),
+        options: String::new(),
         json: false,
     };
 
     /// The command line's, with the options of the call that choose its
     /// list and its actor, in the `json` that escapes raw characters or on
     /// a terminal.
-    pub const fn cli(options: Vec<String>, json: bool) -> Self {
+    pub fn cli(options: &[String], json: bool) -> Self {
+        let options = shell_words(options, json);
         Self {
             program: "lsty ",
-            options,
+            options: options.unwrap_or_else(|| "\u{2026} ".to_owned()),
             json,
         }
     }
@@ -365,11 +379,10 @@ impl Lsty {
         shell_words(words, self.json)
     }
 
-    /// The program and its options, `…` for options no shell reads back:
-    /// no command, and one that lsty refuses when it is run.
-    fn start(&self) -> String {
-        let options = self.words(&self.options);
-        self.program.to_owned() + options.as_deref().unwrap_or("\u{2026} ")
+    /// Puts the program and its options after `out`.
+    fn start(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.program.as_bytes());
+        out.extend_from_slice(self.options.as_bytes());
     }
 }
 
@@ -399,15 +412,16 @@ impl Part<'_> {
                     out.push(b')');
                 }
             }
-            Self::Lsty => {
-                append(out, (**lsty).borrow().start().into_bytes().into());
-            }
-            Self::Again(call, rest) => {
+            Self::Lsty => (**lsty).borrow().start(out),
+            Self::Again(call) => {
                 let lsty = (**lsty).borrow();
-                if let Some(rest) = lsty.words(rest) {
-                    let call =
-                        format!(" \u{2014} {}{call} {rest}", lsty.start());
-                    out.extend(call.trim_end().bytes());
+                if let ById::Call(id, command, rest) = call
+                    && let Some(rest) = lsty.words(rest)
+                {
+                    out.extend_from_slice(" \u{2014} ".as_bytes());
+                    lsty.start(out);
+                    let call = format!("{command} id:{id} {rest}");
+                    out.extend_from_slice(call.trim_end().as_bytes());
                 }
             }
         }
