@@ -6,8 +6,7 @@ use lsty_core::{
     errs::{
         Added, After, Back, Blocker, ById, Clause as C, Count, Did, File,
         First, Fixed, Given, Hint, Name, Notice, Of as O, Pass, Phrase,
-        Screen, Show, Shown, TaskWords, Tasks, Token, Unseen, Verb, Waits,
-        Way, Words,
+        Screen, Show, Shown, TaskWords, Tasks, Token, Verb, Waits, Way, Words,
     },
     priority::Priority,
     todotxt::Holder,
@@ -73,7 +72,6 @@ pub(super) enum Leaf<'a> {
     Added(&'a mut Added),
     Did(&'a mut Did),
     Hidden(&'a mut Show),
-    Others(&'a mut Unseen),
     /// `SomeDone` or `SomeArchived`.
     Notice(&'a mut Notice),
     Verb(&'a mut Verb),
@@ -359,14 +357,9 @@ fn on_screen(screen: &mut Screen) -> Result<Vec<Part<'_>>, Unchecked> {
         Screen::NewId(at, esc) | Screen::RenewId(at, esc) => {
             vec![Part::Shown(at), Part::Count(Lie::IdStepEsc, esc)]
         }
-        Screen::Hidden(show, unseen) => match unseen {
-            Unseen::All | Unseen::Acted => vec![
-                Part::Sibling(Leaf::Hidden(show)),
-                Part::Sibling(Leaf::Others(unseen)),
-            ],
-            // the reader passes over it
-            Unseen::Lone => Vec::new(),
-        },
+        Screen::Shows(show, at) => {
+            vec![Part::Shown(at), Part::Sibling(Leaf::Hidden(show))]
+        }
         Screen::Notice(some @ (Notice::SomeDone | Notice::SomeArchived)) => {
             vec![Part::Sibling(Leaf::Notice(some))]
         }
@@ -374,6 +367,8 @@ fn on_screen(screen: &mut Screen) -> Result<Vec<Part<'_>>, Unchecked> {
         Screen::Notice(
             Notice::AllDone | Notice::DueToday | Notice::NoLink,
         ) => Vec::new(),
+        #[expect(unused_variables, reason = "the reader passes over it")]
+        Screen::Hidden(show) => Vec::new(),
         Screen::Notice(
             notice @ (Notice::Refused
             | Notice::DepRefused

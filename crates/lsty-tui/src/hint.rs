@@ -1,30 +1,25 @@
 //! What follows the message of a refusal on the status line.
 
+use std::iter::once;
+
 use lsty_cli::Places;
-use lsty_core::errs::{self, Clause, Screen, Show, Shown, Unseen};
+use lsty_core::errs::{self, Clause, Screen, Show, Shown};
 
 /// What follows a refusal on the status line: the hint of the core, or for
-/// a twin the line acted on, none when its id was looked up, and the lines
-/// it is on in file order, or the line of a task that needs a new id,
-/// named once the list they were read from shows. Each line of a twin is
-/// a twin, so `:id` may change it. `Renew` is of a task whose own id finds
-/// none, or, `shared`, of one another line has too.
+/// a twin the line its step is of, and the lines after it that the step may
+/// take instead, those of an id looked up, or the line of a task that needs
+/// a new id, named once the list they were read from shows. Each line of a
+/// twin is a twin, so `:id` may change it. `Renew` is of a task whose own id
+/// finds none, or, `shared`, of one another line has too.
 pub(crate) enum Hint {
     Said(errs::Msg),
-    Twin {
-        acted: Option<errs::At>,
-        lines: Vec<errs::At>,
-    },
-    Renew {
-        at: errs::At,
-        shared: bool,
-    },
+    Twin(errs::At, Vec<errs::At>),
+    Renew { at: errs::At, shared: bool },
 }
 
 impl Hint {
     /// The hint of `e`, which the tail words as the TUI does, its lines by
-    /// their places in the list the core read. A refusal that names the
-    /// other lines of a twin is of a task acted on, the one its hint names.
+    /// their places in the list the core read.
     pub(crate) fn of(e: &errs::Error) -> Option<Self> {
         let hint = e.hint_said()?;
         let twins = e.code() == errs::Code::Ambiguous;
@@ -45,49 +40,52 @@ impl Hint {
         if !twins {
             return Some(Self::Said(hint.clone()));
         }
-        let refs = match e.field("refs") {
-            Some(errs::Field::Refs(refs)) => refs.as_slice(),
-            _ => &[],
+        Self::twin(e, hint)
+    }
+
+    /// The hint of the twin refusal `e`, whose core hint is `hint`. One that
+    /// names the other lines of the twin is of a task acted on: its hint
+    /// names that one, or one of the others, whose new id lets an
+    /// interrupted move finish.
+    fn twin(e: &errs::Error, hint: &errs::Msg) -> Option<Self> {
+        let others =
+            |c: &Clause| matches!(c, Clause::Twins(_, _, x) if !x.is_empty());
+        if e.said().clauses().iter().any(others) {
+            let step = at(&errs::Msg::first_name(hint)?)?;
+            return Some(Self::Twin(step, Vec::new()));
+        }
+        let Some(errs::Field::Refs(refs)) = e.field("refs") else {
+            return None;
         };
-        let lines = refs.iter().map(|r| errs::At {
+        let mut lines = refs.iter().map(|r| errs::At {
             source: r.source,
             nr: r.nr,
         });
-        let others =
-            |c: &Clause| matches!(c, Clause::Twins(_, _, x) if !x.is_empty());
-        let acted = e.said().clauses().iter().any(others);
-        let acted = acted.then(|| errs::Msg::first_name(hint)).flatten();
-        Some(Self::Twin {
-            acted: acted.and_then(|n| at(&n)),
-            lines: lines.collect(),
-        })
+        Some(Self::Twin(lines.next()?, lines.collect()))
     }
 
     /// What follows the message, a hint placed by `said`. `:id` takes the
-    /// line acted on, never another twin, or the first line of an id looked
-    /// up that it can take: by its row in `places`, else by its line of the
-    /// done file. A command that would name a task by a line or words gives
-    /// way to the step that shows it. A line of todo.txt no row shows is
-    /// first brought into view by the steps `show` gives for it, and it says
-    /// so when another line of todo.txt with its id is a row, which
-    /// `twin_shown` tells. A renewal names its line by its row, else by its
-    /// line. Either `:id` comes after the `esc` times `<Esc>` that end the
-    /// selection it would be of.
+    /// line its step is of, never another twin, or the first line of an id
+    /// looked up that it can take: by its row in `places`, else by its line
+    /// of the done file. When it can take none, the steps `show` gives show
+    /// that line, or the first. A command that would name a task by a line
+    /// or words gives way to the step that shows it. A renewal names its
+    /// line by its row, else by its line. Either `:id` comes after the `esc`
+    /// times `<Esc>` that end the selection it would be of.
     pub(crate) fn tail(
         &self,
-        (places, esc, twin_shown): (
-            &Places,
-            usize,
-            impl FnOnce(&errs::At) -> bool,
-        ),
+        (places, esc): (&Places, usize),
         show: impl Fn(Option<&errs::At>) -> Show,
         said: impl Fn(&errs::Msg) -> errs::Msg,
     ) -> errs::Msg {
-        let hidden = |at: Option<errs::At>, unseen| {
-            Clause::Screen(Screen::Hidden(show(at.as_ref()), unseen))
+        let lone = |at: Option<errs::At>| {
+            Clause::Screen(Screen::Hidden(show(at.as_ref())))
         };
-        let lone = |at| hidden(at, Unseen::Lone);
-        let (acted, lines) = match self {
+        let shown = |at: &errs::At| {
+            let row = places.get(at).map(|&row| Shown::Row(row));
+            row.unwrap_or_else(|| Shown::unrowed(at.source, at.nr))
+        };
+        let screen = match self {
             Self::Said(hint) => {
                 let mut said = said(hint);
                 if let Some(first) = said.clauses_mut().first_mut()
@@ -106,34 +104,20 @@ impl Hint {
                 }
                 return said;
             }
-            Self::Twin { acted, lines } => (acted.as_ref(), lines),
-            Self::Renew { at, shared } => {
-                let row = places.get(at).map(|&row| Shown::Row(row));
-                let shown =
-                    row.unwrap_or_else(|| Shown::unrowed(at.source, at.nr));
-                if !shown.typed() {
-                    return lone(Some(*at)).into();
-                }
-                let screen = if *shared {
-                    Screen::NewId(shown, esc)
-                } else {
-                    Screen::RenewId(shown, esc)
-                };
-                return Clause::Screen(screen).into();
+            Self::Twin(step, rest) => {
+                let mut lines = once(step).chain(rest).map(shown);
+                lines.find(Shown::typed).map_or_else(
+                    || Screen::Shows(show(Some(step)), shown(step)),
+                    |at| Screen::NewId(at, esc),
+                )
             }
+            Self::Renew { at, shared } => match shown(at) {
+                named if !named.typed() => return lone(Some(*at)).into(),
+                named if *shared => Screen::NewId(named, esc),
+                named => Screen::RenewId(named, esc),
+            },
         };
-        let row = |at: &errs::At| places.get(at).map(|&row| Shown::Row(row));
-        let done = |at: &errs::At| {
-            (at.source == errs::Source::Done).then_some(Shown::Done(at.nr))
-        };
-        let typed = |at: &errs::At| row(at).or_else(|| done(at));
-        let named = acted.map_or_else(|| lines.iter().find_map(typed), typed);
-        if let Some(at) = named {
-            return Clause::Screen(Screen::NewId(at, esc)).into();
-        }
-        let other = acted.is_some_and(twin_shown);
-        let unseen = if other { Unseen::Acted } else { Unseen::All };
-        hidden(acted.or_else(|| lines.first()).copied(), unseen).into()
+        Clause::Screen(screen).into()
     }
 }
 

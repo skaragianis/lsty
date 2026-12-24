@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use lsty_core::{
     config::Config,
     dates::Date,
-    errs::{Clause as C, Screen, Show, Shown as Place, Source, Unseen},
+    errs::{Clause as C, Screen, Show, Shown as Place, Source},
 };
 
 use super::*;
@@ -55,8 +55,9 @@ type Shown = (Lines, Lines, Option<Command>);
 /// alone; then the todo line and the done copy of `m` pressed, the key
 /// running `reopen`, and a `:` command over the done copy of `m` and a todo
 /// line of another id; then the first done copy of `m`, above the two others
-/// in a sort that draws the last of them first.
-const SHOWN: [Shown; 22] = [
+/// in a sort that draws the last of them first; then line 11 alone, copied
+/// in done.txt, its twin hidden.
+const SHOWN: [Shown; 23] = [
     (&[(0, 0)], &[(0, 0), (0, 2), (0, 3)], None),
     (&[(0, 0)], &[(0, 0)], None),
     (&[], &[(0, 0), (0, 2), (0, 3)], None),
@@ -83,6 +84,7 @@ const SHOWN: [Shown; 22] = [
     ),
     (&[(0, 1), (1, 0)], &[(0, 11), (0, 12), (1, 0)], None),
     (&[(1, 0)], &[(1, 0), (1, 5), (1, 4)], None),
+    (&[(0, 11)], &[(0, 11)], None),
 ];
 
 /// Every switch off.
@@ -116,20 +118,19 @@ enum At {
 }
 
 /// What a refusal says after the lines it names: nothing, the step that
-/// gives the row, or the line of the done file, a new id, what shows the
-/// others (`gc` or switches), or the file of its lines.
+/// gives the row, or the line of the done file, a new id, the switches, or
+/// `gc` with none, that show the line of the todo file, or the file of its
+/// lines.
 #[derive(Clone, Copy, Debug)]
 enum After {
     Bare,
     NewId(usize),
     NewIdDone(u32),
-    Gc,
-    Switch(&'static [Hidden]),
-    Acted(&'static [Hidden]),
+    Step(&'static [Hidden], u32),
     Of(Source),
 }
 
-use After::{Acted, Bare, Gc, NewId, NewIdDone, Of, Switch};
+use After::{Bare, NewId, NewIdDone, Of, Step};
 
 use self::At::{D, L, R};
 
@@ -145,10 +146,6 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
         D(n) => typed::line(n, true),
     };
     let twins = C::Twins(id.into(), lines, also.iter().map(at).collect());
-    let hidden = |switches: &[Hidden], unseen| {
-        let show = Show::new(0, false, Vec::from(switches));
-        Some(C::Screen(Screen::Hidden(show, unseen)))
-    };
     let then = match after {
         Bare => None,
         NewId(n) => Some(C::Screen(Screen::NewId(Place::Row(n), 0))),
@@ -157,9 +154,11 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
             let at = Place::unrowed(Source::Done, nr);
             Some(C::Screen(Screen::NewId(at, 0)))
         }
-        Gc => hidden(&[], Unseen::All),
-        Switch(what) => hidden(what, Unseen::All),
-        Acted(what) => hidden(what, Unseen::Acted),
+        Step(switches, n) => {
+            let nr = lsty_core::todotxt::Nr::new(n).unwrap();
+            let show = Show::new(0, false, Vec::from(switches));
+            Some(C::Screen(Screen::Shows(show, Place::Line(nr))))
+        }
         Of(source) => {
             let file = typed::file(source);
             return typed::read([C::IdOnLinesOf(id.into(), lines, file)]);
@@ -169,7 +168,7 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
 }
 
 #[rustfmt::skip]
-const CASES: [Case; 87] = [
+const CASES: [Case; 91] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
     (0, OFF, "b", 3, &[R(2), R(3)], NewId(2), false),
@@ -196,52 +195,58 @@ const CASES: [Case; 87] = [
     // the first it counts that a row shows
     (10, OFF, "b", 3, &[], NewId(1), true),
     (10, OFF, "b", 3, &[], NewId(2), false),
-    (0, OFF, "b", 3, &[R(2), R(3)], Gc, false),
-    (3, OFF, "b", 3, &[], Gc, true),
-    (3, OFF, "b", 2, &[], Gc, false),
-    (1, OFF, "b", 3, &[], Gc, false),
-    (3, OFF, "b", 3, &[], Switch(&[Hidden::Done]), false),
-    (3, OFF, "e", 2, &[], Switch(&[Hidden::Done]), true),
-    (3, OFF, "e", 2, &[], Switch(&[Hidden::Later]), false),
-    (3, OFF, "e", 2, &[], Gc, false),
-    (3, &[], "e", 2, &[], Gc, true),
-    (3, OFF, "l", 2, &[], Switch(&[Hidden::Later]), true),
-    (3, OFF, "k", 2, &[], Switch(&[Hidden::Blocked]), true),
-    (4, OFF, "m", 2, &[], Switch(&[Hidden::Done]), true),
-    (4, OFF, "m", 2, &[], Gc, false),
-    (3, OFF, "p", 2, &[], Switch(&[Hidden::Later]), true),
-    (3, OFF, "s", 2, &[], Gc, true),
-    (3, OFF, "s", 2, &[], Switch(&[Hidden::Blocked]), false),
-    (3, OFF, "w", 2, &[], Gc, true),
-    (3, OFF, "y", 2, &[], Switch(&[Hidden::Later]), false),
-    (3, OFF, "y", 2, &[], Switch(&[Hidden::Done, Hidden::Later]), true),
-    (3, &[Hidden::Later, Hidden::Blocked, Hidden::Archive], "y", 2, &[], Switch(&[Hidden::Later]), true),
-    (3, &[], "y", 2, &[], Gc, true),
-    (3, OFF, "j", 2, &[], Switch(&[Hidden::Later, Hidden::Blocked]), true),
-    (3, OFF, "j", 2, &[], Switch(&[Hidden::Later]), false),
-    (3, OFF, "j", 2, &[], Switch(&[Hidden::Blocked]), false),
-    (3, OFF, "h", 2, &[], Gc, true),
-    (3, OFF, "h", 2, &[], Switch(&[Hidden::Blocked]), false),
+    (0, OFF, "b", 3, &[R(2), R(3)], Step(&[], 1), false),
+    (3, OFF, "b", 3, &[], Step(&[], 1), true),
+    (3, OFF, "b", 2, &[], Step(&[], 1), false),
+    (1, OFF, "b", 3, &[], Step(&[], 1), false),
+    (3, OFF, "b", 3, &[], Step(&[Hidden::Done], 1), false),
+    (3, OFF, "e", 2, &[], Step(&[Hidden::Done], 5), true),
+    (3, OFF, "e", 2, &[], Step(&[Hidden::Later], 5), false),
+    (3, OFF, "e", 2, &[], Step(&[], 5), false),
+    (3, &[], "e", 2, &[], Step(&[], 5), true),
+    (3, OFF, "l", 2, &[], Step(&[Hidden::Later], 7), true),
+    (3, OFF, "k", 2, &[], Step(&[Hidden::Blocked], 9), true),
+    (4, OFF, "m", 2, &[], Step(&[Hidden::Done], 12), true),
+    (4, OFF, "m", 2, &[], Step(&[], 12), false),
+    (3, OFF, "p", 2, &[], Step(&[Hidden::Later], 14), true),
+    (3, OFF, "s", 2, &[], Step(&[], 16), true),
+    (3, OFF, "s", 2, &[], Step(&[Hidden::Blocked], 16), false),
+    (3, OFF, "w", 2, &[], Step(&[], 18), true),
+    (3, OFF, "y", 2, &[], Step(&[Hidden::Later], 20), false),
+    (3, OFF, "y", 2, &[], Step(&[Hidden::Done, Hidden::Later], 20), true),
+    (3, &[Hidden::Later, Hidden::Blocked, Hidden::Archive], "y", 2, &[], Step(&[Hidden::Later], 20), true),
+    (3, &[], "y", 2, &[], Step(&[], 20), true),
+    (3, OFF, "j", 2, &[], Step(&[Hidden::Later, Hidden::Blocked], 22), true),
+    (3, OFF, "j", 2, &[], Step(&[Hidden::Later], 22), false),
+    (3, OFF, "j", 2, &[], Step(&[Hidden::Blocked], 22), false),
+    (3, OFF, "h", 2, &[], Step(&[], 26), true),
+    (3, OFF, "h", 2, &[], Step(&[Hidden::Blocked], 26), false),
     // the other lines named, none a row, and what shows the first
-    (13, OFF, "b", 3, &[L(3), L(4)], Gc, true),
-    (13, OFF, "b", 3, &[L(3), L(4)], Switch(&[Hidden::Done]), false),
-    (13, OFF, "b", 3, &[L(3)], Gc, false),
-    // the line acted on is no row, another twin is: it is the one hidden
-    (14, OFF, "b", 3, &[R(1), L(4)], Acted(&[]), true),
-    (14, OFF, "b", 3, &[R(1), L(4)], Gc, false),
-    // it is the line pressed, not the first twin, that is hidden
-    (16, OFF, "b", 3, &[R(1), L(3)], Acted(&[]), true),
-    (16, OFF, "b", 3, &[R(1), L(3)], Gc, false),
-    (10, OFF, "b", 3, &[], Acted(&[]), false),
-    (10, OFF, "b", 3, &[], Gc, false),
-    // and when the line acted on is a row, nothing is none shown
-    (1, OFF, "b", 3, &[L(3), L(4)], Gc, false),
-    (9, OFF, "j", 2, &[L(22)], Switch(&[Hidden::Later]), false),
-    (15, OFF, "j", 2, &[R(1)], Acted(&[Hidden::Later, Hidden::Blocked]), true),
-    (15, OFF, "j", 2, &[R(1)], Acted(&[Hidden::Later]), false),
-    (15, OFF, "j", 2, &[R(1)], Acted(&[Hidden::Blocked]), false),
-    (15, OFF, "j", 2, &[R(1)], Switch(&[Hidden::Later]), false),
-    (9, OFF, "j", 2, &[L(22)], Gc, false),
+    (13, OFF, "b", 3, &[L(3), L(4)], Step(&[], 1), true),
+    (13, OFF, "b", 3, &[L(3), L(4)], Step(&[Hidden::Done], 1), false),
+    (13, OFF, "b", 3, &[L(3)], Step(&[], 1), false),
+    // the line acted on is no row, another twin is: the step shows it
+    (14, OFF, "b", 3, &[R(1), L(4)], Step(&[], 1), true),
+    (14, OFF, "b", 3, &[R(1), L(4)], Step(&[], 4), false),
+    // it is the line pressed, not the first twin, that the step shows
+    (16, OFF, "b", 3, &[R(1), L(3)], Step(&[], 4), true),
+    (16, OFF, "b", 3, &[R(1), L(3)], Step(&[], 3), false),
+    (10, OFF, "b", 3, &[], Step(&[], 1), false),
+    // and when the line acted on is a row, no step shows it
+    (1, OFF, "b", 3, &[L(3), L(4)], Step(&[], 1), false),
+    (9, OFF, "j", 2, &[L(22)], Step(&[Hidden::Later], 23), false),
+    (15, OFF, "j", 2, &[R(1)], Step(&[Hidden::Later, Hidden::Blocked], 22), true),
+    (15, OFF, "j", 2, &[R(1)], Step(&[Hidden::Later], 22), false),
+    (15, OFF, "j", 2, &[R(1)], Step(&[Hidden::Blocked], 22), false),
+    (9, OFF, "j", 2, &[L(22)], Step(&[], 23), false),
+    // the line acted on is a row, and copied: the step shows the first
+    // other, and only then
+    (22, OFF, "m", 2, &[L(13)], Step(&[Hidden::Done], 13), true),
+    (22, OFF, "m", 2, &[L(13)], Step(&[], 13), false),
+    (22, OFF, "m", 2, &[L(13)], Step(&[Hidden::Done], 12), false),
+    (12, OFF, "m", 2, &[R(2)], Step(&[Hidden::Done], 13), false),
+    (1, OFF, "b", 3, &[L(3), L(4)], Step(&[], 3), false),
+    (3, OFF, "b", 3, &[], Step(&[], 3), false),
     (3, OFF, "m", 2, &[], Bare, true),
     (3, OFF, "m", 3, &[], Bare, false),
     (3, OFF, "v", 2, &[], Bare, true),

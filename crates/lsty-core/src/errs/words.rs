@@ -9,8 +9,8 @@ use super::{
     clause::{
         Added, After, Back, Blocker, ById, Call, Clause, Count, Did, Fail,
         Failed, File, First, Fixed, Given, Hidden, Hint, Notice, Of, Pass,
-        Phrase, Screen, Settle, Show, Shown, Skip, Status, Tasks, Unseen,
-        Waits, Way, Words,
+        Phrase, Screen, Settle, Show, Shown, Skip, Status, Tasks, Waits, Way,
+        Words,
     },
     quote,
     said::Part,
@@ -27,7 +27,10 @@ pub(super) const fn between(prev: &Clause, next: &Clause) -> &'static str {
             _,
             Clause::Tail(_)
             | Clause::Screen(
-                Screen::Hidden(..) | Screen::NewId(..) | Screen::RenewId(..),
+                Screen::Hidden(_)
+                | Screen::Shows(..)
+                | Screen::NewId(..)
+                | Screen::RenewId(..),
             ),
         ) => "",
         _ => "; ",
@@ -757,9 +760,8 @@ fn after_esc(esc: usize, then: &str) -> String {
     }
 }
 
-/// What the tail of a refusal says when no row shows what a step would
-/// name, and the steps that show it.
-fn hidden(show: &Show, unseen: Unseen) -> String {
+/// The steps that show a task no row shows: `gc shows`, before the task.
+fn shows(show: &Show) -> String {
     let names: Vec<_> = show.switches().iter().map(|w| w.label()).collect();
     let switches = names.split_last().map(|(last, rest)| {
         if rest.is_empty() {
@@ -775,13 +777,7 @@ fn hidden(show: &Show, unseen: Unseen) -> String {
     let step = after_esc(show.esc(), then) + &steps.join(" and ");
     let many = usize::from(show.gc()) + names.len() > 1;
     let shows = if many { "show" } else { "shows" };
-    match unseen {
-        Unseen::All => format!(", none shown — {step} {shows} them"),
-        Unseen::Acted => {
-            format!(", the line it acted on is not shown — {step} {shows} it")
-        }
-        Unseen::Lone => format!(", not shown — {step} {shows} it"),
-    }
+    format!("{step} {shows}")
 }
 
 fn on_screen<'a>(w: W<'a>, screen: &'a Screen) -> W<'a> {
@@ -816,7 +812,8 @@ fn on_screen<'a>(w: W<'a>, screen: &'a Screen) -> W<'a> {
         Screen::Theme(name, path) => {
             saved(&format!("theme {name}"), path.as_deref())
         }
-        Screen::Hidden(show, unseen) => hidden(show, *unseen),
+        Screen::Hidden(show) => format!(", not shown — {} it", shows(show)),
+        Screen::Shows(show, at) => format!(" — {} {at}", shows(show)),
         Screen::NewId(at, esc) => {
             let esc = after_esc(*esc, ", then");
             format!(" — {esc}:id {at} gives one a new id")
@@ -1093,11 +1090,6 @@ mod tests {
             source,
             name: name.into(),
         }
-    }
-
-    fn gone(switch: Option<Hidden>, unseen: Unseen) -> Screen {
-        let switches = switch.into_iter().collect();
-        Screen::Hidden(Show::new(0, false, switches), unseen)
     }
 
     /// Rows of [`each_clause_says_its_words`], part 1.
@@ -1425,15 +1417,6 @@ mod tests {
                 "theme dark saved to c.toml",
             ),
             (
-                of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(gone(None, Unseen::All))),
-                "1 is done, none shown — gc shows them",
-            ),
-            (
-                screen(gone(Some(Hidden::Done), Unseen::All)),
-                ", none shown — the Done switch in [5] Filters shows them",
-            ),
-            (
                 screen(Screen::Sticky),
                 "hides at the next key or in 2 seconds",
             ),
@@ -1468,51 +1451,47 @@ mod tests {
     }
 
     /// Rows of [`each_clause_says_its_words`], part 9: the steps that show
-    /// tasks no row shows.
+    /// a task no row shows.
     fn rows_9() -> Vec<(Msg, &'static str)> {
-        let steps = |esc, gc, switches: &[Hidden], unseen| {
-            screen(Screen::Hidden(
-                Show::new(esc, gc, switches.to_vec()),
-                unseen,
-            ))
+        let show = |esc, gc, switches: &[Hidden]| {
+            Show::new(esc, gc, switches.to_vec())
         };
+        let hidden = |show| screen(Screen::Hidden(show));
+        let two = Nr::new(2).unwrap();
+        let shows = |show| Screen::Shows(show, Shown::Line(two));
+        let all = &[Hidden::Done, Hidden::Later, Hidden::Blocked];
         vec![
             (
-                steps(
-                    0,
-                    false,
-                    &[Hidden::Later, Hidden::Blocked],
-                    Unseen::All,
-                ),
-                ", none shown — the Later and Blocked switches in [5] \
-                 Filters show them",
+                of("1", Of::Fixed(Fixed::IsDone))
+                    .with(Clause::Screen(Screen::Hidden(show(0, false, &[])))),
+                "1 is done, not shown — gc shows it",
             ),
             (
-                steps(0, true, &[Hidden::Done], Unseen::Lone),
+                hidden(show(0, true, &[Hidden::Done])),
                 ", not shown — gc and the Done switch in [5] Filters show it",
             ),
             (
-                steps(
-                    1,
-                    true,
-                    &[Hidden::Done, Hidden::Later, Hidden::Blocked],
-                    Unseen::Acted,
-                ),
-                ", the line it acted on is not shown — <Esc>, then gc and \
-                 the Done, Later and Blocked switches in [5] Filters show it",
+                of("1", Of::Fixed(Fixed::IsDone))
+                    .with(Clause::Screen(shows(show(0, false, &[])))),
+                "1 is done — gc shows line 2",
             ),
             (
-                screen(gone(None, Unseen::Lone)),
-                ", not shown — gc shows it",
+                screen(shows(show(0, false, &[Hidden::Later]))),
+                " — the Later switch in [5] Filters shows line 2",
             ),
             (
-                screen(gone(None, Unseen::Acted)),
-                ", the line it acted on is not shown — gc shows it",
+                screen(shows(show(
+                    0,
+                    false,
+                    &[Hidden::Later, Hidden::Blocked],
+                ))),
+                " — the Later and Blocked switches in [5] Filters show \
+                 line 2",
             ),
             (
-                screen(gone(Some(Hidden::Later), Unseen::Acted)),
-                ", the line it acted on is not shown — the Later switch in \
-                 [5] Filters shows it",
+                screen(shows(show(1, true, all))),
+                " — <Esc>, then gc and the Done, Later and Blocked switches \
+                 in [5] Filters show line 2",
             ),
         ]
     }
