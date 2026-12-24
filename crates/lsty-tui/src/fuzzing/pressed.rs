@@ -7,7 +7,7 @@ use lsty_core::{dates::Date, errs::Shown, keys::Action};
 
 #[cfg(test)]
 use super::said::ClauseKind;
-use super::{Files, Message, Rows, Spot, clip::Moved};
+use super::{Files, Message, Rows, Spot, clip::Moved, line_at};
 use crate::{history::Way, press::Command};
 
 /// A press and what it said.
@@ -108,6 +108,19 @@ impl Press<'_> {
     pub(super) fn back(&self, (file, at): Spot) -> Option<Spot> {
         let was = self.moved[file].iter().position(|&to| to == Some(at));
         was.map(|was| (file, was))
+    }
+
+    /// Whether the line `at` of `after` is not a line of `before` as it was,
+    /// followed as its file moved: its twins do not count. A press that
+    /// wrote nothing rewrote none, at a row of a list that has not read
+    /// the files too.
+    pub(super) fn rewrote(
+        &self,
+        (before, after): (&Files, &Files),
+        at: Spot,
+    ) -> bool {
+        let was = self.back(at).and_then(|was| line_at(before, was));
+        before != after && was != line_at(after, at)
     }
 
     /// Whether the key moves a task up or down its file.
