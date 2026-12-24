@@ -79,14 +79,14 @@ impl FileRecord {
     /// Where each line of `pre` is in `post`, or `None`. The lines the
     /// operation staged are followed by number; the others by a diff.
     #[must_use]
-    pub fn pre_to_post(&self) -> Vec<Option<usize>> {
-        let mut map = self.diff_pre_to_post();
+    pub fn pre_to_post(&self) -> Vec<Option<Nr>> {
+        let mut map = self.diff_pre_to_post().to_vec();
         for change in &self.changes {
             let Some(before) = change.nr_before else {
                 continue;
             };
             if let Some(slot) = map.get_mut(before.index()) {
-                *slot = change.nr_after.map(Nr::index);
+                *slot = change.nr_after;
             }
         }
         map
@@ -368,7 +368,7 @@ impl<'a> Plan<'a> {
         };
         let mut pre_of = vec![None; now.len()];
         for (pre, post) in rec.pre_to_post().into_iter().enumerate() {
-            let row = post.and_then(|p| at.get(p).copied().flatten());
+            let row = post.and_then(|p| at.get(p.index()).copied().flatten());
             if let Some(slot) = row.and_then(|r| pre_of.get_mut(r)) {
                 *slot = Some(pre);
             }
