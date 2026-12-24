@@ -299,7 +299,7 @@ fn link(
     for (task, row) in tasks.filter(|(_, row)| !row.deps.is_empty()) {
         let (start, gone) = (at(&store), at(&dangling));
         for &dep in lines.deps.get(row.deps.clone()).unwrap_or_default() {
-            let Some(pre) = ids::first(by_id, dep, key) else {
+            let Some(&pre) = ids::run(by_id, dep, key).first() else {
                 dangling.extend(tag_value(row.line, b"dep", dep));
                 continue;
             };

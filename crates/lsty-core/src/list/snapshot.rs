@@ -316,7 +316,7 @@ impl Task {
     }
 
     /// Whether typing the task's id, when it has one, finds it.
-    pub(crate) fn found(&self) -> bool {
+    pub fn found(&self) -> bool {
         !matches!(self.twins, Twins::Hidden(_))
     }
 

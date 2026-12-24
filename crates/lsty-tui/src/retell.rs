@@ -9,7 +9,7 @@ use std::{
 };
 
 use lsty_core::{
-    errs::{self, Clause, Code, Msg, Nr, Source},
+    errs::{self, Clause, Msg, Nr, Source},
     lineid,
     list::Snapshot,
     ops::{self, Change, FileRecord, UndoRecord},
@@ -201,7 +201,7 @@ impl<'a> Retelling<'a> {
         match said.clause() {
             Some(Clause::FinishedMove(task, id)) => {
                 let mut task = task.clone();
-                let found = refind(&mut task, id, self.files.1).is_ok();
+                let found = refind(&mut task, id, self.files.1);
                 let msg = Clause::FinishedMove(task, id.clone()).into();
                 found.then_some(Cow::Owned(msg))
             }
@@ -249,7 +249,7 @@ impl<'a> Retelling<'a> {
         missing: &mut Missing,
     ) -> bool {
         let (read, left) = self.files;
-        let errs::Of::Waits(waits, names) = of else {
+        let errs::Of::Waits(waits, names, by) = of else {
             return true;
         };
         let Some(taken) = takes(self.way, *waits) else {
@@ -258,8 +258,10 @@ impl<'a> Retelling<'a> {
         // a `dep:` edit moves no line: a task in the list read is on the
         // same line in the list left
         let snap = if taken { read } else { left };
-        let mut missing = (!taken).then_some(missing);
-        names.retain_mut(|name| found_in(name, snap, missing.as_deref_mut()));
+        let by = by.as_deref();
+        names.retain_mut(|name| {
+            found_in(name, by, snap, (!taken).then_some(&mut *missing))
+        });
         if names.is_empty() {
             let Some(line) = line_in(left, waiter).filter(|_| taken) else {
                 return false;
@@ -274,7 +276,7 @@ impl<'a> Retelling<'a> {
 /// find no single task now, each id once.
 #[derive(Default)]
 pub(crate) struct Missing {
-    ids: HashSet<errs::FoundId, BuildHasherDefault<Fnv>>,
+    ids: HashSet<Box<[u8]>, BuildHasherDefault<Fnv>>,
     said: Vec<Msg>,
 }
 
@@ -297,17 +299,16 @@ impl Hasher for Fnv {
 }
 
 impl Missing {
-    /// Adds what an edit says of `id`, unless it is said: `e`, or the lines
-    /// of `snap` that share it.
-    fn add(&mut self, snap: &Snapshot, id: errs::FoundId, e: &errs::Error) {
-        let twins =
-            (e.code() != Code::NoTask).then(|| snap.first_with(id.bytes()));
-        if !self.ids.insert(id) {
+    /// Adds what an edit says of `id`, which finds no single task in `snap`,
+    /// unless it is said: that no line has it, or how many share it.
+    fn add(&mut self, snap: &Snapshot, id: &[u8]) {
+        if !self.ids.insert(id.into()) {
             return;
         }
-        match twins {
-            None => self.said.push(e.said().clone()),
-            Some(first) => self.said.extend(snap.warnings_for(first)),
+        if let Some(first) = snap.first_with(id) {
+            self.said.extend(snap.warnings_for([first]));
+        } else if let Err(e) = snap.by_id(id) {
+            self.said.push(e.said().clone());
         }
     }
 
@@ -317,40 +318,40 @@ impl Missing {
     }
 }
 
-/// Names `name` as its id finds it in `snap`, and tells whether it does;
-/// when it does not, what an edit says of the id goes to `missing`, if
-/// there is one. A name without an id stays as it is.
+/// Names `name` as its id, else `by` (an id lsty may not write), finds it
+/// in `snap`, and tells whether it does; when it does not, what an edit
+/// says of the id goes to `missing`, if there is one. A name with neither
+/// stays as it is.
 fn found_in(
     name: &mut errs::Name,
+    by: Option<&[u8]>,
     snap: &Snapshot,
     missing: Option<&mut Missing>,
 ) -> bool {
-    let Some(id) = name.id.take() else {
+    let own = name.id.take().map(|id| Cow::Owned(id.text().into_bytes()));
+    let Some(id) = own.or_else(|| by.map(Cow::Borrowed)) else {
         return true;
     };
-    let Err(e) = refind(name, id.bytes(), snap) else {
-        return true;
-    };
-    if let Some(missing) = missing {
-        missing.add(snap, id, &e);
+    let found = refind(name, &id, snap);
+    if let Some(missing) = missing.filter(|_| !found) {
+        missing.add(snap, &id);
     }
-    false
+    found
 }
 
-/// Names `name` as `id` finds it in `snap`, where it is there; why,
-/// when `id` finds no single task.
-fn refind<'s>(
-    name: &mut errs::Name,
-    id: &[u8],
-    snap: &'s Snapshot,
-) -> Result<&'s lsty_core::list::Task, errs::Error> {
-    let task = snap.by_id(id)?;
+/// Names `name` as `id` finds it in `snap`, and tells whether it does:
+/// asked for each clause of a step, so without the error of
+/// [`Snapshot::by_id`], which lists every line that shares the id.
+fn refind(name: &mut errs::Name, id: &[u8], snap: &Snapshot) -> bool {
+    let Some(task) = snap.first_with(id).filter(|t| t.found()) else {
+        return false;
+    };
     name.typed = task.handle();
     name.id = snap.found_id(task);
     name.source = task.source();
     name.place = Some(errs::Place::Written(task.nr()));
     name.shown = None;
-    Ok(task)
+    true
 }
 
 /// Whether the write `way` takes off the `dep:` a clause that it `waits`

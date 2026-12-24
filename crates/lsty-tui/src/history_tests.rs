@@ -337,6 +337,9 @@ const LINK: &str = "ccA id:b<Esc>:dep 3 on 1<CR>";
 const AGAIN: &str = "ccA id:b<Esc>:dep 3 on 1<CR>u";
 const UNLINK: &str = "ccA id:b<Esc>:dep 3 on 1<CR>:undep 3 on 1<CR>";
 const AGAIN_UNLINK: &str = "ccA id:b<Esc>:dep 3 on 1<CR>:undep 3 on 1<CR>u";
+const OLD_KEY: &str = "A id:old/key\nB\nC dep:old/key\n";
+const UNLINK_OLD: &str = ":undep 3 on 1<CR>";
+const AGAIN_UNLINK_OLD: &str = ":undep 3 on 1<CR>u";
 
 /// The list, the keys, the file another writer leaves, the key, and what it
 /// says.
@@ -407,6 +410,90 @@ const RETOLD: &[Retold] = &[
         "Y\nA id:b!\nB\n",
         "u",
         "undid: 3 no longer waits for 2",
+    ],
+    // and by the task it finds now, or none, as an id lsty may write
+    [
+        OLD_KEY,
+        UNLINK_OLD,
+        "A\nB id:old/key\nC\n",
+        "u",
+        "undid: 3 no longer waits for 2",
+    ],
+    [
+        OLD_KEY,
+        UNLINK_OLD,
+        "A\nB id:old/key\nC\n",
+        "u<C-r>u",
+        "undid: 3 no longer waits for 2",
+    ],
+    [
+        OLD_KEY,
+        UNLINK_OLD,
+        "A\nB\nC\n",
+        "u",
+        "undid: no task id:old/key",
+    ],
+    [
+        OLD_KEY,
+        UNLINK_OLD,
+        "A id:old/key\nB id:old/key\nC\n",
+        "u",
+        "undid: id:old/key is on 2 lines of todo.txt",
+    ],
+    [
+        OLD_KEY,
+        AGAIN_UNLINK_OLD,
+        "A\nB id:old/key\nC dep:old/key\n",
+        "<C-r>",
+        "redid: 3 no longer waits for 2",
+    ],
+    [
+        OLD_KEY,
+        AGAIN_UNLINK_OLD,
+        "A\nB\nC dep:old/key\n",
+        "<C-r>",
+        "redid: 3 C",
+    ],
+    [
+        OLD_KEY,
+        AGAIN_UNLINK_OLD,
+        "A id:old/key\nB id:old/key\nC dep:old/key\n",
+        "<C-r>",
+        "redid: 3 C",
+    ],
+    // in the done file by its line there: `id:b!` is no name to type
+    [
+        "A id:b!\nB\nC dep:b!\n|x 2026-09-29 D id:b!\n",
+        ":undep 3 on 1<CR>",
+        "A\nB\nC\n",
+        "u",
+        "undid: 3 no longer waits for done:1",
+    ],
+    // beside one lsty may write
+    [
+        "A id:b!\nB id:c\nC dep:b! dep:c\nD\nE\n",
+        ":undep 3 on 1,2<CR>",
+        "A\nB\nC\nD id:b!\nE id:c\n",
+        "u",
+        "undid: 3 no longer waits for 4; 3 no longer waits for 5",
+    ],
+    // each of more than a few
+    [
+        "P1 id:p/1\nP2 id:p/2\nP3 id:p/3\nP4 id:p/4\n\
+         P5 id:p/5\nP6 id:p/6\nP7 id:p/7\nP8 id:p/8\n\
+         P9 id:p/9\n\
+         W dep:p/1 dep:p/2 dep:p/3 dep:p/4 dep:p/5 \
+         dep:p/6 dep:p/7 dep:p/8 dep:p/9\n",
+        ":undep 10 on 1,2,3,4,5,6,7,8,9<CR>",
+        "P1\nP2 id:p/2\nP3 id:p/3\nP4 id:p/4\n\
+         P5 id:p/5\nP6 id:p/6\nP7 id:p/7\nP8 id:p/8\n\
+         P9 id:p/9\nW\nZ id:p/1\n",
+        "u",
+        "undid: 10 no longer waits for 11; 10 no longer waits for 2; \
+         10 no longer waits for 3; 10 no longer waits for 4; \
+         10 no longer waits for 5; 10 no longer waits for 6; \
+         10 no longer waits for 7; 10 no longer waits for 8; \
+         10 no longer waits for 9",
     ],
     // shared when read, the id is on 2 alone once the undo takes it off 1
     [

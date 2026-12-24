@@ -1366,7 +1366,9 @@ fn of_task(name: Name, (of, role): (&O, Role), out: &mut Vec<Clause>) {
         O::Started(by) => Kind::Echo(Echo::Underway(true, by.clone())),
         O::Done(wontdo, text) => done(*wontdo, text),
         O::Due(day) => tag(Tagged::Due(day.to_string()), true, false),
-        O::Waits(how, names) => Kind::Waits(Name::list(names), Link::of(*how)),
+        O::Waits(how, names, _) => {
+            Kind::Waits(Name::list(names), Link::of(*how))
+        }
         O::Stopped(names, holder) => {
             let holder = holder.as_deref().map(lossy);
             Kind::Waits(Name::list(names), Link::Stopped(holder))

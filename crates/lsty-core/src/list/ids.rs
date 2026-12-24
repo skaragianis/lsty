@@ -42,17 +42,8 @@ pub(super) fn sorted(ids: &[&[u8]]) -> Vec<usize> {
     order
 }
 
-/// The first task of `order` that carries `id`: the one a `dep:` and
-/// typing the id look at.
-pub(super) fn first<'k>(
-    order: &[usize],
-    id: &[u8],
-    key: impl Fn(usize) -> &'k [u8],
-) -> Option<usize> {
-    run(order, id, key).first().copied()
-}
-
-/// The run of `order` whose tasks carry `id`, in file order.
+/// The run of `order` whose tasks carry `id`, in file order: a `dep:` and
+/// typing the id look at the first.
 pub(super) fn run<'o, 'k>(
     order: &'o [usize],
     id: &[u8],
@@ -372,10 +363,12 @@ impl Snapshot {
     }
 
     /// The first task that carries `id`, the todo file's first: the one a
-    /// `dep:` on `id` waits for.
+    /// `dep:` on `id` waits for. Found without the end of its run, as an
+    /// undo asks for each clause of its step.
     pub fn first_with(&self, id: &[u8]) -> Option<&Task> {
-        let first = first(&self.by_id, id, |i| self.id_at(i));
-        self.tasks.get(first?)
+        let lo = self.by_id.partition_point(|&i| self.id_at(i) < id);
+        let first = self.tasks.get(*self.by_id.get(lo)?)?;
+        (self.id_of(first) == Some(id)).then_some(first)
     }
 
     /// Whether typing `id` finds the line `at`: `None` when no line holds

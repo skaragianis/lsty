@@ -164,10 +164,10 @@ fn add_deps(
         for (&pre, id) in pres.iter().zip(ids) {
             let (name, prereq) = (tx.name(task), tx.name(pre));
             if has(id.bytes()) {
-                tx.say(name.of(Of::Waits(Waits::Already, vec![prereq])));
+                tx.say(name.of(Of::Waits(Waits::Already, vec![prereq], None)));
             } else {
                 push_word(&mut words, &id.dep_word());
-                tx.did(name.of(Of::Waits(Waits::Now, vec![prereq])));
+                tx.did(name.of(Of::Waits(Waits::Now, vec![prereq], None)));
             }
         }
     }
@@ -245,13 +245,20 @@ fn drop_few(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
         })?;
         line = next;
         if removed == 0 {
-            tx.say(name.of(Of::Waits(Waits::DoesNot, vec![prereq])));
+            tx.say(name.of(Of::Waits(Waits::DoesNot, vec![prereq], None)));
         } else {
-            tx.did(name.of(Of::Waits(Waits::NoLonger, vec![prereq])));
+            let by = unwritable(id);
+            tx.did(name.of(Of::Waits(Waits::NoLonger, vec![prereq], by)));
         }
     }
     tx.set_line_filed(task, line, Path::Action);
     Ok(())
+}
+
+/// `id`, when lsty may not write it: a name never has it, so the clause
+/// of the `dep:` taken off says it.
+fn unwritable(id: impl AsRef<[u8]> + Into<Vec<u8>>) -> Option<Vec<u8>> {
+    (!Id::is_valid(&id)).then(|| id.into())
 }
 
 /// The ids the `dep:` tags on `pres` name, joined by a space, which an id
@@ -283,9 +290,10 @@ fn drop_many(
     for (&pre, id) in pres.iter().zip(ids.split(|&b| b == b' ')) {
         let (name, prereq) = (tx.name(task), tx.name(pre));
         if waited.contains(id) {
-            tx.did(name.of(Of::Waits(Waits::NoLonger, vec![prereq])));
+            let by = unwritable(id);
+            tx.did(name.of(Of::Waits(Waits::NoLonger, vec![prereq], by)));
         } else {
-            tx.say(name.of(Of::Waits(Waits::DoesNot, vec![prereq])));
+            tx.say(name.of(Of::Waits(Waits::DoesNot, vec![prereq], None)));
         }
     }
     tx.set_line_filed(task, cut, Path::Action);
