@@ -47,9 +47,9 @@ impl Tx {
         let lines = sharing.len();
         let found = sharing
             .filter(|task| task.source() == source)
-            .filter(|task| self.snap.line(task).copy_of(mine))
-            .map(Task::task_id)
-            .find(|id| !self.paired.contains(id));
+            .filter(|task| !self.paired.contains(&task.task_id()))
+            .find(|task| self.snap.line(task).copy_of(mine))
+            .map(Task::task_id);
         if let Some(copy) = found {
             self.paired.extend([id, copy]);
         }
