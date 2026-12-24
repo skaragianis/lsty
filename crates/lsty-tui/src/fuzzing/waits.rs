@@ -9,7 +9,9 @@ use lsty_core::{
 };
 
 use super::{
-    At, Files, Link, Name, Press, Rows, Spot, done_of, id_at, line_at,
+    At, Files, Kind, Link, Name, Press, Rows, Spot,
+    claims::twins,
+    done_of, id_at, line_at,
     said::{Blocked, Cycle, Then},
 };
 use crate::messages::words_of;
@@ -601,6 +603,29 @@ fn staged_loop(press: &Press<'_>, path: &[Name], at: &[Option<Spot>]) {
         wrote && acted || led.is_some_and(|led| led != on)
     });
     assert!(!loops.is_empty(), "{at:?} is not the key's: {key}");
+}
+
+/// Whether an undo or a redo that wrote nothing and said a loop was refused
+/// as the rule allows: a line its step writes, one its file now holds fewer
+/// of, waits for itself in the files the step gives back (`back`).
+pub(super) fn onto_loop(
+    press: &Press<'_>,
+    back: &Files,
+    [now, wrote]: [&Files; 2],
+) -> bool {
+    let writes = |&at: &Spot| {
+        let line = line_at(back, at);
+        let held = |f: &Files| twins(&f[at.0], |l| Some(l) == line);
+        held(back) > held(now)
+    };
+    let looped = |at| {
+        let mut on = prereqs(back, at).into_iter();
+        on.any(|b| reaches(back, b, at, prereqs))
+    };
+    let said = &press.said.clauses;
+    now == wrote
+        && said.iter().any(|c| matches!(c.kind, Kind::Cycle(_)))
+        && spots(back).filter(writes).any(looped)
 }
 
 /// A `dep:` of a line with an `id:`: that id, the dep's, the line, and the
