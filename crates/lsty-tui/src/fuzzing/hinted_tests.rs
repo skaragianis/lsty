@@ -125,6 +125,51 @@ pub(super) fn a_selection_ends_before_a_new_id() {
     ]);
 }
 
+/// A done task a command refuses or passes over is reopened first; one
+/// whose id another line of done.txt keeps is given a new one, one a reopen
+/// would empty is deleted. Over a selection a `:reopen` is of all of it, so
+/// one of a single task is not said. The gate says each `:reopen` as `:id`
+/// and each `:id` as `:reopen` too, which the check refuses.
+pub(super) fn a_done_task_is_taken_back_by_the_step_that_works() {
+    let done = "x 2026-09-01 A id:t\nx 2026-09-02 B id:t\n\
+                x 2026-09-03 C id:c\nx 2026-09-03 wontdo:true\n\
+                x 2026-09-04 D id:w wontdo:true\n\
+                x 2026-09-05 E id:w wontdo:true";
+    let all = ":set hidden_tasks=<CR>";
+    let due = ":due 2027-01-01<CR>";
+    let refused = |says: &str| format!("is archived{says}");
+    let passed = |says: &str| format!("is already won't do; use {says}");
+    each_says_over(
+        done,
+        &[
+            (
+                "G",
+                &[all, ":dep 2 on 1<CR>"],
+                refused(" — use :id 2 first"),
+            ),
+            (
+                "G",
+                &[all, ":dep 4 on 1<CR>"],
+                refused(" — use :reopen 4 first"),
+            ),
+            (
+                "G",
+                &[all, "j", "V", "j", due],
+                refused(" — use :reopen first"),
+            ),
+            (
+                "G",
+                &[all, "2j", "V", "j", due],
+                refused(" — use :id 3 first"),
+            ),
+            ("G", &[all, "3j", "V", "j", due], refused("\n")),
+            ("G", &[all, "4j", "V", "j", due], refused(" — use :del 5")),
+            ("G", &[all, ":do 5<CR>"], passed(":del 5")),
+            ("G", &[all, ":do 6<CR>"], passed(":id 6 first")),
+        ],
+    );
+}
+
 /// The step to a task the Later switch hides.
 const SWITCH: &str = ", not shown — the Later switch in [5] Filters shows it";
 
@@ -133,13 +178,45 @@ type Said<'a> = (&'a str, &'a [&'a str], String);
 
 /// Presses the keys of each row, checked, and reads what the screen says.
 fn each_says(rows: &[Said<'_>]) {
+    each_says_over("", rows);
+}
+
+/// [`each_says`] with the done file `done`, the usual one when empty.
+fn each_says_over(done: &str, rows: &[Said<'_>]) {
     for (todo, pressed, says) in rows {
         let mut side = Side::new(todo.as_bytes(), 0);
         side.model.update(Msg::Resize(150, 16));
+        if !done.is_empty() {
+            std::fs::write(side.dir.path().join("done.txt"), done).unwrap();
+            drop(crate::test_util::reload(&mut side.model));
+        }
         for key in *pressed {
-            side.checked(key, &[]);
+            press(&mut side, key);
         }
         let shown = screen(&side.model, 150, 16).join("\n");
         assert!(shown.contains(says), "{todo}: {pressed:?}: {shown}");
     }
+}
+
+/// Presses `key`, or runs a whole `:` line on the rows selected or those
+/// it names.
+fn press(side: &mut Side, key: &str) {
+    let typed = key.strip_prefix(':');
+    let Some(text) = typed.and_then(|text| text.strip_suffix("<CR>")) else {
+        return side.checked(key, &[]);
+    };
+    side.checked(":", &[]);
+    let selected = side.ranged().is_some();
+    keys(&mut side.model, text);
+    let (model, rows) = (&side.model, shown(&side.model));
+    let row = |n: &str| rows.get(&n.parse().ok()?).copied();
+    side.opened = if selected {
+        let rows = model.rows_of(0);
+        rows.iter()
+            .map(|r| crate::fuzzing::line(r.place()))
+            .collect()
+    } else {
+        text.split(' ').filter_map(row).collect()
+    };
+    side.checked("<CR>", &[]);
 }

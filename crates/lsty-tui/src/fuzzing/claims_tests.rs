@@ -570,6 +570,7 @@ fn a_press_says_only_what_it_did() {
     hinted::a_blocker_no_id_finds_is_named_by_its_line();
     hinted::a_blocked_twin_is_given_a_new_id();
     hinted::a_selection_ends_before_a_new_id();
+    hinted::a_done_task_is_taken_back_by_the_step_that_works();
 }
 
 /// Another program rewrites a selected task and puts it back, with a line
