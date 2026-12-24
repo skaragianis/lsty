@@ -99,7 +99,11 @@ impl<'a> Moves<'a> {
                 let paired = sources.map(|source| pair(&readings, source));
                 // The sets go before the maps are indexed.
                 drop(readings);
-                (Some(landing), Remap::outside(old, plain), Some(paired))
+                (
+                    Some(landing),
+                    Remap::outside((old, new), plain),
+                    Some(paired),
+                )
             }
             Some(_) => (None, Remap::new(old, new, record), None),
         };
@@ -547,48 +551,48 @@ struct FileMap {
 }
 
 impl FileMap {
-    fn plain(plain: Vec<Option<usize>>) -> Self {
-        let mut map = Self {
-            plain,
-            gone: Vec::new(),
-            taken: Vec::new(),
-            nearest: Vec::new(),
-        };
-        map.index();
-        map
-    }
-
-    /// The map of a file that `file` wrote, which is the file now. Every
-    /// line the write kept is followed exactly, twinned or not: the quick
-    /// diff pairs the task lines it did not stage.
-    fn written(file: &FileRecord) -> Self {
-        let followed = exact(file);
-        let mut plain = file.diff_pre_to_post();
-        let lines = followed.lines.iter().zip(&followed.recorded);
-        for (at, (to, recorded)) in plain.iter_mut().zip(lines) {
-            if *recorded {
-                *at = *to;
-            }
-        }
-        let mut map = Self::plain(plain);
-        map.gone = followed.gone;
-        map
-    }
-
-    /// Works out the lookups `track` and `place` use.
-    fn index(&mut self) {
-        let size = self.plain.iter().flatten().max().map_or(0, |m| m + 1);
-        self.taken = vec![false; size];
+    /// The map `plain` to a file of `after` lines, with the lookups that
+    /// `track` and `place` use.
+    fn plain(plain: Vec<Option<usize>>, after: usize) -> Self {
+        let mut taken = vec![false; after];
+        let mut nearest = Vec::with_capacity(plain.len() + 1);
         let mut last = None;
-        self.nearest = Vec::with_capacity(self.plain.len() + 1);
-        for to in &self.plain {
-            self.nearest.push(last);
+        for to in &plain {
+            nearest.push(last);
             if let Some(j) = *to {
-                self.taken[j] = true;
+                taken[j] = true;
                 last = Some(j);
             }
         }
-        self.nearest.push(last);
+        nearest.push(last);
+        Self {
+            plain,
+            gone: Vec::new(),
+            taken,
+            nearest,
+        }
+    }
+
+    /// The map of a file that `file` wrote, which is the file now. Every
+    /// line the write kept is followed exactly, twinned or not: by its
+    /// record where the write moved or changed it, else as a diff pairs the
+    /// lines it did not stage.
+    fn written(file: &FileRecord) -> Self {
+        let lines = file.pre_to_post();
+        let gone = lines.iter().map(|&to| vanished(file, to)).collect();
+        let to = lines.into_iter().map(|to| to.map(Nr::index));
+        let mut plain: Vec<_> = to.collect();
+        let kept = [ChangeKind::Moved, ChangeKind::Changed];
+        let out = file.changes.iter().filter(|c| !kept.contains(&c.kind));
+        for nr in out.filter_map(|c| c.nr_before) {
+            if let Some(to) = plain.get_mut(nr.index()) {
+                *to = None;
+            }
+        }
+        Self {
+            gone,
+            ..Self::plain(plain, file.post().len())
+        }
     }
 
     /// The 0-based index of the line with 0-based `index` now: its own
@@ -633,23 +637,28 @@ impl Remap {
                         );
                         FileMap::written(file)
                     }
-                    None => FileMap::plain(map_file(before, after)),
+                    None => FileMap::plain(
+                        map_file(before, after),
+                        after.lines.len(),
+                    ),
                 }
             }),
         }
     }
 
-    /// Maps the lines of `old` by the `plain` map of each file an outside
-    /// edit changed ([`Landing::read`]); `None` for a file it left alone.
+    /// Maps the lines of `old` to those of `new` by the `plain` map of
+    /// each file an outside edit changed ([`Landing::read`]); `None` for
+    /// a file it left alone.
     fn outside(
-        old: &Snapshot,
+        (old, new): (&Snapshot, &Snapshot),
         plain: [Option<Vec<Option<usize>>>; 2],
     ) -> Self {
         let [todo, done] = plain;
         let map = |source: Source, plain: Option<_>| {
             let lines = old.file(source).lines.len();
             walked(lines);
-            FileMap::plain(plain.unwrap_or_else(|| unmoved(lines)))
+            let plain = plain.unwrap_or_else(|| unmoved(lines));
+            FileMap::plain(plain, new.file(source).lines.len())
         };
         Self {
             files: [map(Source::Todo, todo), map(Source::Done, done)],
@@ -710,43 +719,13 @@ fn unmoved(lines: usize) -> Vec<Option<usize>> {
     (0..lines).map(Some).collect()
 }
 
-/// Where each line of an old reading went through the operation that
-/// wrote a file.
-struct Through {
-    /// The place of each line, or `None`.
-    lines: Vec<Option<usize>>,
-    /// Which lines the operation took out of the list.
-    gone: Vec<bool>,
-    /// Which lines the record places: moved or changed in place.
-    recorded: Vec<bool>,
-}
-
-fn exact(file: &FileRecord) -> Through {
-    let lines = file.pre_to_post();
-    let mut recorded = vec![false; file.pre().len()];
-    for at in file
-        .changes
-        .iter()
-        .filter(|c| matches!(c.kind, ChangeKind::Moved | ChangeKind::Changed))
-        .filter_map(|c| c.nr_before)
-        .map(Nr::index)
-    {
-        if let Some(slot) = recorded.get_mut(at) {
-            *slot = true;
-        }
-    }
-    Through {
-        gone: lines.iter().map(|&to| vanished(file, to)).collect(),
-        lines,
-        recorded,
-    }
-}
-
 pub(crate) fn same(lines: &[Line], kept: &[Arc<[u8]>]) -> bool {
     lines.iter().map(Line::raw).eq(kept.iter().map(|k| &**k))
 }
 
 /// Whether a line of the record went nowhere, or to a blank line.
-fn vanished(file: &FileRecord, to: Option<usize>) -> bool {
-    to.is_none_or(|t| file.post().get(t).is_some_and(|line| line.is_empty()))
+fn vanished(file: &FileRecord, to: Option<Nr>) -> bool {
+    let blank =
+        |t: Nr| file.post().get(t.index()).is_some_and(|l| l.is_empty());
+    to.is_none_or(blank)
 }

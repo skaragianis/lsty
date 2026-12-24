@@ -14,7 +14,7 @@ use crate::{
 /// while done.txt grows; only of the write it recorded, as are the lines
 /// the step moved between the files.
 pub(super) fn lines_follow_the_step_that_wrote_them() {
-    let nr = lsty_core::errs::Nr::new;
+    let nr = Nr::new;
     let file =
         |source, [pre, post]: [&[u8]; 2], kind, [from, to]: [u32; 2]| {
             let change = Change {
@@ -156,9 +156,7 @@ pub(super) fn lines_are_named_on_the_list_their_clause_reads() {
             vec![((0, 1), At::After)],
         ),
         (
-            vec![C::Screen(Screen::RenewId(Shown::Line(
-                lsty_core::errs::Nr::new(4).unwrap(),
-            )))],
+            vec![C::Screen(Screen::RenewId(Shown::Line(Nr::new(4).unwrap())))],
             false,
             vec![((0, 3), At::After)],
         ),

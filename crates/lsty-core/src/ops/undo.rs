@@ -134,8 +134,8 @@ impl FileRecord {
     /// is known by number, so they only slow the diff and take
     /// partners from twins. The diff runs once per record.
     #[must_use]
-    pub fn diff_pre_to_post(&self) -> Vec<Option<usize>> {
-        let diff = self.diff.get_or_init(|| {
+    pub(super) fn diff_pre_to_post(&self) -> &[Option<Nr>] {
+        self.diff.get_or_init(|| {
             let pre =
                 unstaged(&self.pre, self.changes.iter().map(|c| c.nr_before));
             let post =
@@ -146,8 +146,7 @@ impl FileRecord {
                 map[i] = to.and_then(|j| Nr::from_index(post.at[j]));
             }
             map
-        });
-        diff.iter().map(|to| to.map(Nr::index)).collect()
+        })
     }
 }
 

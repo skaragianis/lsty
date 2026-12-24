@@ -5,7 +5,7 @@ use std::iter::{Peekable, repeat_n};
 
 use lsty_core::{
     clip::Pasteboard,
-    errs::{Id, Role, Shown, Source, TaskWords, lossy},
+    errs::{Id, Nr, Role, Shown, Source, TaskWords, lossy},
     keys::Action,
     lineid,
     links::link_in,
@@ -1255,7 +1255,11 @@ pub(super) fn rows_moved(
 ) -> Shift {
     [0, 1].map(|f| {
         let kept = || rows_kept((&read[f], &wrote[f]));
-        recs[f].map_or_else(kept, FileRecord::pre_to_post)
+        let wrote = |rec: &FileRecord| {
+            let to = rec.pre_to_post().into_iter();
+            to.map(|to| to.map(Nr::index)).collect()
+        };
+        recs[f].map_or_else(kept, wrote)
     })
 }
 

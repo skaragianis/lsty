@@ -1188,8 +1188,12 @@ fn a_moved_block_leaves_the_unstaged_lines_paired() {
         Vec::new(),
         vec![change(1, 4)],
     );
-    assert_eq!(rec.diff_pre_to_post(), [None, Some(0), Some(1), Some(2)]);
-    assert_eq!(rec.pre_to_post(), [Some(3), Some(0), Some(1), Some(2)]);
+    let at = |map: &[Option<Nr>]| {
+        map.iter().map(|to| to.map(Nr::index)).collect::<Vec<_>>()
+    };
+    let (diff, all) = (at(rec.diff_pre_to_post()), at(&rec.pre_to_post()));
+    assert_eq!(diff, [None, Some(0), Some(1), Some(2)]);
+    assert_eq!(all, [Some(3), Some(0), Some(1), Some(2)]);
 }
 
 /// The own changes of a record as `source kind text`, then the number
