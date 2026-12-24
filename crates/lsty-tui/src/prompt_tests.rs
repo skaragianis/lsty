@@ -425,6 +425,13 @@ const COUNTED: &[Counted] = &[
         "/C<CR>Vgtdep:k<CR>",
         "id:k is on 2 lines, none shown \u{2014} <Esc><Esc> gc shows them",
     ),
+    // the refusal names the lines that stay, not another one selected
+    (
+        "Fix +A id:b\nTwo +A id:b\nOld id:b\n",
+        ":set auto_archive<CR>/+A<CR>:untag 1 +A<CR>2x",
+        "id:b is on 2 lines, also on line 3, the line it acted on is not \
+         shown \u{2014} gc shows it",
+    ),
     // VISUAL takes an `<Esc>` only while the list has the focus: from [2]
     // the one that leaves the panel keeps it
     (
@@ -1292,7 +1299,8 @@ fn a_hint_shows_the_step_only_for_a_task_that_cannot_be_typed() {
             let later = at.filter(|at| at.nr == nr(2)).map(|_| Hidden::Later);
             Show::new(0, false, later.into_iter().collect())
         };
-        let got = hint.tail((&Places::new(), 0), show, Clone::clone);
+        let places = (&Places::new(), 0, |_: &_| false);
+        let got = hint.tail(places, show, Clone::clone);
         let got =
             errs::render_all(&[got], crate::said::shown, &Lsty::TUI, false);
         assert_eq!(errs::lossy(&got), want);
