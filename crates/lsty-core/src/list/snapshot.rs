@@ -128,6 +128,21 @@ impl Span {
 pub struct TaskSet(Vec<u64>);
 
 impl TaskSet {
+    /// The indexes of its tasks, in order.
+    pub(super) fn indexes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().enumerate().flat_map(|(at, &word)| {
+            std::iter::successors(Some(word), |w| Some(w & w.wrapping_sub(1)))
+                .take_while(|&w| w != 0)
+                .map(move |w| at * 64 + w.trailing_zeros() as usize)
+        })
+    }
+
+    /// Whether no task was ever put in the set.
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Whether `id` is in the set.
     #[inline]
     pub fn contains(&self, id: TaskId) -> bool {

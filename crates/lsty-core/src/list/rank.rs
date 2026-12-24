@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::snapshot::{Snapshot, Task, TaskId};
+use super::snapshot::{Snapshot, Task, TaskId, TaskSet};
 use crate::{
     errs::Source,
     todotxt::{Line, Priority},
@@ -46,15 +46,15 @@ pub(crate) struct Wanted {
     /// it asks the same of every task, so every lender hands over the
     /// same tasks and none is noted.
     narrows: bool,
-    bits: Vec<u64>,
+    tasks: TaskSet,
 }
 
 impl Wanted {
     /// None yet, for a filter that `narrows` or does not.
-    pub(crate) const fn new(narrows: bool) -> Self {
+    pub(crate) fn new(narrows: bool) -> Self {
         Self {
             narrows,
-            bits: Vec::new(),
+            tasks: TaskSet::default(),
         }
     }
 
@@ -63,34 +63,12 @@ impl Wanted {
         if !self.narrows || !task.blocked() {
             return;
         }
-        if self.bits.is_empty() {
-            let tasks = snap.in_source(Source::Todo).len();
-            self.bits.resize(tasks / 64 + 1, 0);
-        }
-        let at = task.key.index();
-        if let Some(word) = self.bits.get_mut(at / 64) {
-            *word |= 1 << (at % 64);
-        }
-    }
-
-    fn has(&self, task: &Task) -> bool {
-        let at = task.key.index();
-        self.bits
-            .get(at / 64)
-            .is_some_and(|w| w & (1 << (at % 64)) != 0)
-    }
-
-    /// The places in the todo file of the tasks noted, in file order.
-    fn places(&self) -> impl Iterator<Item = usize> + '_ {
-        self.bits.iter().enumerate().flat_map(|(at, &word)| {
-            std::iter::successors(Some(word), |w| Some(w & w.wrapping_sub(1)))
-                .take_while(|&w| w != 0)
-                .map(move |w| at * 64 + w.trailing_zeros() as usize)
-        })
+        let tasks = snap.in_source(Source::Todo).len();
+        self.tasks.insert(task.key, tasks);
     }
 
     fn lender(&self, task: &Task) -> Lender {
-        if self.has(task) {
+        if self.tasks.contains(task.key) {
             Lender::Wanted
         } else {
             Lender::Other
@@ -141,7 +119,7 @@ impl Snapshot {
         if self.links.is_empty() {
             return None;
         }
-        if best.is_none() && wanted.bits.is_empty() {
+        if best.is_none() && wanted.tasks.is_empty() {
             return None;
         }
         let cut = best.map_or(Rank::LAST, |best| {
@@ -174,7 +152,8 @@ impl Snapshot {
         // kind of lender does: this one's seen bits come first.
         let mut work = Vec::new();
         let at = task.key.index();
-        wanted.places().filter_map(|at| tasks.get(at)).any(|src| {
+        let mut noted = wanted.tasks.indexes().filter_map(|at| tasks.get(at));
+        noted.any(|src| {
             lenders.walk(src, Lender::Other, &mut work);
             work.get(at / 64).is_some_and(|w| w & (1 << (at % 64)) != 0)
         })
