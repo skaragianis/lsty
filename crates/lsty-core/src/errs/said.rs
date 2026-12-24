@@ -9,6 +9,7 @@ use std::{
 use super::{
     FoundId, Nr, Source,
     clause::{Clause, Count, Fail, Fixed, Hint, Of, Settle, Shown, Words},
+    quote::shell_words,
     words,
 };
 
@@ -322,37 +323,53 @@ pub(crate) enum Part<'a> {
     /// How a command a message names starts: the program, then the
     /// options of the call that choose its list and its actor.
     Lsty,
+    /// The refused call given again: its command and target, then its other
+    /// words. Nothing where a shell would not read those back.
+    Again(String, &'a [String]),
 }
 
 /// How a command a message names starts: the program (`lsty ` on the
 /// command line, `:` in the TUI), then the options of the call that choose
-/// its list and its actor, each word and a space.
+/// its list and its actor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lsty {
     program: &'static str,
-    options: String,
+    options: Vec<String>,
+    json: bool,
 }
 
 impl Lsty {
     /// The bare program of the command line.
-    pub const CLI: Self = Self::cli(String::new());
+    pub const CLI: Self = Self::cli(Vec::new(), false);
     /// The TUI's command line.
     pub const TUI: Self = Self {
         program: ":",
-        options: String::new(),
+        options: Vec::new(),
+        json: false,
     };
 
     /// The command line's, with the options of the call that choose its
-    /// list and its actor.
-    pub const fn cli(options: String) -> Self {
+    /// list and its actor, in the `json` that escapes raw characters or on
+    /// a terminal.
+    pub const fn cli(options: Vec<String>, json: bool) -> Self {
         Self {
             program: "lsty ",
             options,
+            json,
         }
     }
 
-    fn bytes(&self) -> Vec<u8> {
-        [self.program, &self.options].concat().into_bytes()
+    /// `words` as a command gives them, each and a space; `None` when a
+    /// shell would not read them back.
+    fn words(&self, words: &[String]) -> Option<String> {
+        shell_words(words, self.json)
+    }
+
+    /// The program and its options, `…` for options no shell reads back:
+    /// no command, and one that lsty refuses when it is run.
+    fn start(&self) -> String {
+        let options = self.words(&self.options);
+        self.program.to_owned() + options.as_deref().unwrap_or("\u{2026} ")
     }
 }
 
@@ -382,7 +399,17 @@ impl Part<'_> {
                     out.push(b')');
                 }
             }
-            Self::Lsty => append(out, (**lsty).borrow().bytes().into()),
+            Self::Lsty => {
+                append(out, (**lsty).borrow().start().into_bytes().into());
+            }
+            Self::Again(call, rest) => {
+                let lsty = (**lsty).borrow();
+                if let Some(rest) = lsty.words(rest) {
+                    let call =
+                        format!(" \u{2014} {}{call} {rest}", lsty.start());
+                    out.extend(call.trim_end().bytes());
+                }
+            }
         }
         Some(())
     }

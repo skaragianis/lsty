@@ -14,7 +14,6 @@ use super::{
     },
     quote,
     said::Part,
-    shell_word,
 };
 
 /// What sets `next` apart from the clause `prev` before it: a colon after
@@ -94,6 +93,12 @@ impl<'a> W<'a> {
     /// A command the caller runs, as the call ran: its list and its actor.
     fn lsty(mut self) -> Self {
         self.0.push(Part::Lsty);
+        self
+    }
+
+    /// The refused call given again, where a shell can read it back.
+    fn again(mut self, call: String, rest: &'a [String]) -> Self {
+        self.0.push(Part::Again(call, rest));
         self
     }
 
@@ -659,14 +664,9 @@ fn by_id<'a>(w: W<'a>, by: &'a ById) -> W<'a> {
                 .t(format!("{} {handle} {expect}", verb.name()));
             options(w, *given)
         }
-        ById::Call(id, command, rest) => {
-            let words = rest.iter().map(|word| shell_word(word));
-            let line = [command.clone(), format!("id:{id}")].into_iter();
-            let line: Vec<String> = line.chain(words).collect();
-            w.t(format!("use id:{id} \u{2014} "))
-                .lsty()
-                .t(line.join(" "))
-        }
+        ById::Call(id, command, rest) => w
+            .t(format!("use id:{id}"))
+            .again(format!("{command} id:{id}"), rest),
         ById::Each(each) => {
             let mut list = String::new();
             for (id, handle) in each {

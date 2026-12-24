@@ -680,7 +680,9 @@ fn keeping_the_text_extends_a_hint() {
         path,
     );
     assert_eq!(
-        hinted.hint(&Lsty::cli("--file a.txt ".into())).as_deref(),
+        hinted
+            .hint(&Lsty::cli(vec!["--file".into(), "a.txt".into()], false))
+            .as_deref(),
         Some(
             "use lsty --file a.txt addm for several tasks; your text is \
              in /tmp/x.txt"
