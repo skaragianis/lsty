@@ -25,7 +25,7 @@ use super::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
         Of, Over, PASSES, Said, Shut, Unkept, Unwritten, Via, left_by,
     },
-    waits::holders,
+    waits::{holders, onto_loop},
     with_id,
 };
 use crate::{
@@ -991,13 +991,15 @@ impl Steps {
     /// it again ([`Counted::retells`]), or leaves it there when refused for
     /// an id now on another line. Each step gives back the files `before`
     /// its key while no other writer changed them since: while each key
-    /// found them as the one before it left them ([`Steps::push`]).
+    /// found them as the one before it left them ([`Steps::push`]), or is
+    /// refused for a loop it would put back ([`onto_loop`]).
     pub(super) fn held(
         &self,
         press: &Press<'_>,
-        (stacks, [before, wrote]): ([usize; 2], [&Files; 2]),
+        (stacks, files): ([usize; 2], [&Files; 2]),
         heads: impl FnOnce() -> [Vec<Head>; 2],
     ) {
+        let [before, wrote] = files;
         let lens = self.0.each_ref().map(Vec::len);
         let from = usize::from(press.aim == Some(Action::Redo));
         let stale = self.1.as_ref().is_some_and(|last| last != before);
@@ -1005,7 +1007,9 @@ impl Steps {
         let top =
             top.map(|(step, [back, _], kept)| (step, back, *kept && !stale));
         assert!(
-            top.is_none_or(|(_, back, kept)| !kept || back == wrote),
+            top.is_none_or(|(_, back, kept)| {
+                !kept || back == wrote || onto_loop(press, back, files)
+            }),
             "not given back: {}",
             press.name
         );

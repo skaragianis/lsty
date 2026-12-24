@@ -334,6 +334,53 @@ pub(super) fn cycles_of_a_new_task_are_staged() {
     assert!(!holds(&[2, 1, 2], None));
 }
 
+/// An undo or a redo gives back the files before its step, or is refused for
+/// a loop when the step writes a line of it: not for one that stands on
+/// other lines, nor for another reason, nor when it wrote.
+pub(super) fn steps_onto_a_loop_are_refused() {
+    let cycle = C::Cycle(vec![row(1), row(1)], true);
+    let changed = C::Said(Fixed::ListChanged);
+    let (r, done) = ("R id:p dep:p\nB", "x R id:p dep:p");
+    let archived = ["\nB", done];
+    let unlinked = ["A id:a\nB id:b dep:a", done];
+    // the files before the step, those it left, those after the press, and
+    // why it is refused
+    let rows = [
+        ([r, ""], archived, archived, &cycle, true),
+        ([r, ""], archived, archived, &changed, false),
+        ([r, ""], archived, ["\n", done], &cycle, false),
+        (["R id:p dep:q\nB", ""], archived, archived, &cycle, false),
+        // the loop of the done line, which the step leaves
+        (["A\nB", done], archived, archived, &cycle, false),
+        // and one the step writes a line of beside it
+        (
+            ["A id:a dep:b\nB id:b dep:a", done],
+            unlinked,
+            unlinked,
+            &cycle,
+            true,
+        ),
+    ];
+    let shown = Rows::new();
+    let heads = || [Vec::new(), Vec::new()];
+    for (back, left, after, why, holds) in rows {
+        let files = [back, left, after].map(|[todo, done]| both(todo, done));
+        let [before, now, wrote] = files.each_ref();
+        for (from, aim) in [Action::Undo, Action::Redo].into_iter().enumerate()
+        {
+            let mut steps = Steps::default();
+            let mut press = press(&shown, &[]);
+            steps.push(&press, ([1, 0], [before, now]), heads);
+            steps.0.swap(0, from);
+            press.aim = Some(aim);
+            press.said = read([why.clone()]);
+            let held = || steps.held(&press, ([0, 0], [now, wrote]), heads);
+            let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+            assert_eq!(held, holds, "{aim:?} to {back:?} said {why:?}");
+        }
+    }
+}
+
 /// A loop a refused `reopen` says is of a task it took from the done file; it
 /// is said of its first task, and nothing was written.
 pub(super) fn cycles_of_a_reopen_are_staged() {
