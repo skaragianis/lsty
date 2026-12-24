@@ -52,20 +52,22 @@ pub(super) fn found_after(h: &Head, files: &Files) -> bool {
 /// its words on the one line its id finds in the files that hold the `dep:`,
 /// none when it finds no single line, and a clause left naming none is not
 /// said, but one that took its `dep:` off says the waiting line as it leaves
-/// it. After them all, `no task id:b` for each id that finds no line of a
-/// clause that gives the `dep:` back (what it says of an id on several lines
-/// no step keeps). `after` is where the line a clause names is after the
-/// press.
+/// it, once for all of its clauses. After them all, `no task id:b` for each
+/// id that finds no line of a clause that gives the `dep:` back (what it
+/// says of an id on several lines no step keeps). `after` is where the line
+/// a clause names is after the press.
 pub(super) fn refound(
     heads: &[Head],
     press: &Press<'_>,
     after: impl Fn(Spot) -> Option<Spot>,
 ) -> Vec<Head> {
     let redo = press.aim == Some(Action::Redo);
+    let mut lines = Vec::new();
     let kept = heads.iter().filter_map(|h| {
         let mut h = h.clone();
         let at = h.at.take();
-        relinked(&mut h, redo, press, || after(at?)).then_some(h)
+        let at = || after(at?);
+        relinked(&mut h, redo, press, (at, &mut lines)).then_some(h)
     });
     let mut gone: Vec<Head> = Vec::new();
     for h in heads.iter().flat_map(|h| no_tasks(h, redo, press.files[1])) {
@@ -77,12 +79,13 @@ pub(super) fn refound(
 }
 
 /// Whether the clause `h`, of the task on the line `at` after the press, is
-/// said again, with the tasks it names refound (see [`refound`]).
+/// said again, with the tasks it names refound (see [`refound`]); a line
+/// said in place of a clause goes to `lines`, and none there is said again.
 fn relinked(
     h: &mut Head,
     redo: bool,
     press: &Press<'_>,
-    at: impl FnOnce() -> Option<Spot>,
+    (at, lines): (impl FnOnce() -> Option<Spot>, &mut Vec<Spot>),
 ) -> bool {
     let Kind::Waits(_, Link::Waits { waits, had }) = h.kind else {
         return true;
@@ -92,7 +95,11 @@ fn relinked(
     if waits == had || !h.linked.is_empty() {
         return true;
     }
-    let left = at().and_then(|at| unlinked(press, at, &ids));
+    let left = at().filter(|at| !lines.contains(at)).and_then(|at| {
+        let line = unlinked(press, at, &ids)?;
+        lines.push(at);
+        Some(line)
+    });
     left.map(|line| h.kind = Kind::Edited(line)).is_some()
 }
 

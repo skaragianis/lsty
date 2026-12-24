@@ -694,6 +694,27 @@ fn lines_unlinked() -> Vec<Relinked> {
     ]
 }
 
+/// A line three `dep:`s were taken off, retold once for all whose ids find
+/// no task, beside the one still found.
+fn line_unlinked_once() -> Vec<Relinked> {
+    let l = |n: u32| line(n, false);
+    let waits = |on| C::Of(l(4), O::Waits(Waits::Now, vec![l(on)], None));
+    let edited = || C::Of(l(4), O::Line("G".into()));
+    vec![(
+        [
+            "B id:b\nC id:c\nD id:d\nG dep:b dep:c dep:d",
+            "B\nC\nD id:d\nG dep:b dep:c dep:d",
+            "B\nC\nD id:d\nG",
+        ],
+        vec![waits(1), waits(2), waits(3)],
+        vec![
+            (undid(&[edited(), waits(3)]), true),
+            (undid(&[edited()]), false),
+            (undid(&[edited(), edited(), waits(3)]), false),
+        ],
+    )]
+}
+
 /// An undo or a redo names the tasks of a `dep:` or a stop as their ids
 /// find them in the files it reads or leaves, and the line it took a `dep:`
 /// off by that very line, never by one with its words.
@@ -711,6 +732,7 @@ pub(super) fn undos_find_links_by_id(files: &impl Fn(&[u8]) -> Files) {
         .chain(stops_done())
         .chain(finishes_refound())
         .chain(lines_unlinked())
+        .chain(line_unlinked_once())
         .chain(twins_unlinked())
     {
         let [left, before, after] = lists.map(|l| files(l.as_bytes()));

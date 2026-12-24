@@ -495,6 +495,22 @@ const RETOLD: &[Retold] = &[
          10 no longer waits for 7; 10 no longer waits for 8; \
          10 no longer waits for 9",
     ],
+    // the line of the task once for all it finds no task for
+    [
+        "A id:b!\nB id:c\nC id:d\nD id:e\nE dep:b! dep:c dep:d dep:e\n",
+        ":undep 5 on 1,2,3,4<CR>u",
+        "A\nB\nC id:d\nD\nE dep:b! dep:c dep:d dep:e\n",
+        "<C-r>",
+        "redid: 5 E; 5 no longer waits for 3",
+    ],
+    // and of each task that waited, also when an undo takes them off
+    [
+        "A id:b\nB id:c\nC\nD\n",
+        ":dep 3,4 on 1,2<CR>",
+        "A\nB\nC dep:b dep:c\nD dep:b dep:c\n",
+        "u",
+        "undid: 3 C; 4 D",
+    ],
     // shared when read, the id is on 2 alone once the undo takes it off 1
     [
         ABC,
