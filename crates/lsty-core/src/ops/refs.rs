@@ -132,7 +132,8 @@ impl Target {
     }
 
     /// A bare number read as the place of a row in a list shown: the target
-    /// at the line `line` gives for it, still as the caller wrote it.
+    /// at the line `line` gives for it. Its reference is then that line's,
+    /// except of a number written `012`, which keeps its text.
     /// `done:` and `id:` references stay as they are.
     ///
     /// # Errors
@@ -191,6 +192,14 @@ impl Target {
     /// The reference as written, none when it was built in code.
     pub fn given(&self) -> Option<&str> {
         self.given.as_deref()
+    }
+
+    /// Whether [`Target::reference`] is [`Target::handle`] after `id:`.
+    pub(super) fn is_id_typed(&self) -> bool {
+        match self.given() {
+            Some(given) => given.starts_with("id:"),
+            None => self.id().is_some(),
+        }
     }
 
     /// How messages name the target: the reference as written without

@@ -54,8 +54,8 @@ pub(super) struct Row {
     /// numbers fit.
     pub(super) anchor: Option<u32>,
     pub(super) handle: Option<String>,
-    /// The reference as the caller wrote it, when it was given.
-    pub(super) given: Option<String>,
+    /// Whether the caller wrote the handle with `id:` before it.
+    pub(super) id_typed: bool,
     pub(super) added: bool,
     pub(super) blanked: bool,
     pub(super) moved: bool,
@@ -112,7 +112,7 @@ impl Row {
             path: Path::Action,
             anchor: None,
             handle: None,
-            given: None,
+            id_typed: false,
             added: false,
             blanked: false,
             moved: false,
@@ -136,7 +136,7 @@ impl Row {
             path,
             anchor,
             handle: None,
-            given: None,
+            id_typed: false,
             added: true,
             blanked: false,
             moved: false,
@@ -636,3 +636,8 @@ fn reads_back(raw: &[u8], eol: Eol) -> bool {
     };
     whole && !raw.contains(&b'\n') && !raw.starts_with(&BOM)
 }
+
+/// Every row of the list is held at once: a field more is paid per line.
+/// Counted where a pointer has 64 bits; the size is another elsewhere.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Row>() == 112);

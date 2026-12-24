@@ -321,6 +321,18 @@ fn the_plan_carries_the_line_and_the_name_the_target_used() {
         plan_for(&dir, &Actor::Human, &target, ClaimOpts::default()).unwrap();
     assert_eq!(by_id.raw(), b"Call client id:k3f9");
     assert_eq!(by_id.unchanged().cli(), b"k3f9 unchanged");
+    // a refusal after the editor names the task as it was typed
+    for (typed, want) in [
+        ("id:k3f9", "use lsty pri id:k3f9 A"),
+        ("01", "use lsty pri 01 A"),
+    ] {
+        let target = parse_one("edit", typed).unwrap();
+        let opts = ClaimOpts::default();
+        let plan = plan_for(&dir, &Actor::Human, &target, opts).unwrap();
+        let text = b"Call client id:k3f9 pri:A";
+        let err = edit(&dir.env(), &plan, text, opts).unwrap_err();
+        assert_eq!(err.hint(&Lsty::CLI).as_deref(), Some(want));
+    }
 }
 
 #[test]

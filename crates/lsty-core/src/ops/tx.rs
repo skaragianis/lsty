@@ -260,12 +260,12 @@ impl Tx {
     /// The reference as the caller wrote it; the handle when it was not
     /// given.
     pub(super) fn given(&self, id: TaskId) -> String {
-        let given = self
-            .snap
-            .task(id)
-            .and_then(|task| self.row(task))
-            .and_then(|row| row.given.clone());
-        given.unwrap_or_else(|| self.handle(id))
+        let handle = self.handle(id);
+        let row = self.snap.task(id).and_then(|task| self.row(task));
+        if row.is_some_and(|row| row.id_typed) {
+            return ["id:", &handle].concat();
+        }
+        handle
     }
 
     /// The line of a task as staged now.
@@ -332,7 +332,7 @@ impl Tx {
             && row.handle.is_none()
         {
             row.handle = Some(handle);
-            row.given = Some(target.reference());
+            row.id_typed = target.is_id_typed();
         }
         Ok(Picked::Task(id))
     }
