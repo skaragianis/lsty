@@ -1,6 +1,8 @@
 env TODO_FILE=$WORK/todo.txt
 exec lsty next --filter +spec02 --no-config
-stdout '^2 \(B\) Write docs'
+stdout '^4 \(A\) Write parser'
+stdout '^3 waits for parser$'
+! stdout 'Write docs'
 ! stdout 'Add CLI'
 ! stdout 'Review PR'
 

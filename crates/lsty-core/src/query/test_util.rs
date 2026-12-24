@@ -19,6 +19,13 @@ pub(super) fn hits(query: &Query, line: &str) -> bool {
     hits_bytes(query, line.as_bytes())
 }
 
+/// Whether the negated terms of `query` let the one task `line` by.
+pub(super) fn admits(query: &Query, line: &str) -> bool {
+    let snap = snapshot(&[line], &[]);
+    let task = snap.tasks().first().expect("task");
+    query.admits(&snap, task, &Context::from_clock(&clock()))
+}
+
 pub(super) fn hits_on(
     query: &Query,
     line: &str,

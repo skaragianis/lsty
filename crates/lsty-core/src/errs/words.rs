@@ -439,6 +439,7 @@ const fn phrase(how: Phrase) -> &'static str {
 
 const fn waits(how: Waits) -> &'static str {
     match how {
+        Waits::Does => " waits for ",
         Waits::Now => " now waits for ",
         Waits::Already => " already waits for ",
         Waits::NoLonger => " no longer waits for ",
@@ -1120,6 +1121,10 @@ mod tests {
             ),
             (of("1", Of::Done(true, tw(b"t"))), "1 won't do: t"),
             (of("1", Of::Due(day())), "1 due 2026-01-02"),
+            (
+                of("1", Of::Waits(Waits::Does, vec![n("2")])),
+                "1 waits for 2",
+            ),
             (
                 of("1", Of::Waits(Waits::NoLonger, vec![n("2"), n("3")])),
                 "1 no longer waits for 2, 3",

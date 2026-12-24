@@ -1,9 +1,10 @@
-# with --start nothing is claimed and the blocked count is still said
+# a blocker a negated term shuts out is not handed over: with --start
+# nothing is claimed and the blocked count is still said
 env TODO_FILE=$WORK/todo.txt
 env LSTY_OWNER=agent1
-exec lsty next --start --filter +a --no-config
+exec lsty next --start --filter '+a -+b' --no-config
 cmp stdout want
-exec lsty next --start --filter +a --json --no-config
+exec lsty next --start --filter '+a -+b' --json --no-config
 stdout '"later_count":0,"blocked_count":1,"claimed_count":0,"resumed":false,"lent_by":null,"messages":\["nothing ready \(1 task blocked\)"\]'
 cmp todo.txt want-todo
 

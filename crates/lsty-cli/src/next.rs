@@ -99,14 +99,17 @@ fn start(call: &Call<'_>, params: &NextParams) -> Result<Output> {
     Ok(call.print_ids(output, after, started.outcome.tasks_after()))
 }
 
-/// `lent_by`: null, or the waiting task whose letter ranked the chosen one,
-/// as a reference with its `priority`.
-fn lent_by_field(lent: Option<(Priority, Ref)>) -> Field {
+/// `lent_by`: null, or the waiting task that ranked the chosen one, as a
+/// reference with its `priority`, null for no letter.
+fn lent_by_field(lent: Option<(Option<Priority>, Ref)>) -> Field {
     Field::new(
         "lent_by",
         lent.map_or_else(Json::null, |(letter, task)| {
             let mut fields = ref_fields(&task).to_vec();
-            fields.push(Field::string("priority", &letter.to_string()));
+            fields.push(letter.map_or_else(
+                || Field::new("priority", Json::null()),
+                |letter| Field::string("priority", &letter.to_string()),
+            ));
             Json::object(&fields)
         }),
     )

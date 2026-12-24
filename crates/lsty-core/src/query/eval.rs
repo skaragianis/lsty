@@ -61,6 +61,24 @@ impl Query {
         self.terms.iter().all(|t| t.matches(&subject))
     }
 
+    /// Whether no negated term shuts `task`, which comes from `snap`,
+    /// out: the terms that are not negated are not asked.
+    pub fn admits(
+        &self,
+        snap: &Snapshot,
+        task: &Task,
+        ctx: &Context<'_>,
+    ) -> bool {
+        let subject = Subject { snap, task, ctx };
+        self.terms.iter().all(|t| !t.negated || t.matches(&subject))
+    }
+
+    /// Whether a term is not negated, so that [`Query::matches`] asks
+    /// more than [`Query::admits`].
+    pub fn narrows(&self) -> bool {
+        self.terms.iter().any(|t| !t.negated)
+    }
+
     /// The categories the query asks for in a term that is not negated,
     /// in the order the variants of [`Category`] are declared.
     pub fn overrides(&self) -> Vec<Category> {

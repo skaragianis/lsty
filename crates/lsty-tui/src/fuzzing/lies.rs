@@ -863,7 +863,7 @@ const fn other_phrase(how: Phrase) -> Option<(Lie, Phrase)> {
 const fn other_waits(how: Waits) -> Waits {
     match how {
         Waits::Now => Waits::Already,
-        Waits::Already => Waits::Now,
+        Waits::Does | Waits::Already => Waits::Now,
         Waits::NoLonger => Waits::DoesNot,
         Waits::DoesNot => Waits::NoLonger,
     }

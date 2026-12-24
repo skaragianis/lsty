@@ -16,11 +16,11 @@ cmp todo.txt want-todo
 Waits +a dep:b
 Later +a t:2099-10-05
 Busy +a started:2026-09-29T0900Z owner:agent9
-Other +b id:b
+Other +b id:b started:2026-09-29T0900Z owner:agent9
 -- want-todo --
 Waits +a dep:b
 Later +a t:2099-10-05
 Busy +a started:2026-09-29T0900Z owner:agent9
-Other +b id:b
+Other +b id:b started:2026-09-29T0900Z owner:agent9
 -- want --
 nothing ready (1 task blocked, 1 task later, 1 task claimed)

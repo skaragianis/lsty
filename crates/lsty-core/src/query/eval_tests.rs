@@ -2,7 +2,7 @@ use jiff::tz::TimeZone;
 
 use super::{
     Category, Context, Query,
-    test_util::{date, hits, hits_bytes, hits_on, parse},
+    test_util::{admits, date, hits, hits_bytes, hits_on, parse},
 };
 use crate::{
     list::test_util::{clock, snapshot},
@@ -463,6 +463,23 @@ fn and_needs_every_query() {
     assert_eq!(q.overrides(), [Category::Later]);
     assert!(!hits(&q, "A +work"));
     assert!(hits(&Query::and([]), "A"));
+    // query, line, whether it matches, whether its negated terms alone
+    // let the line by, whether it has a term that is not negated
+    let rows = [
+        ("", "A @h", true, true, false),
+        ("+work", "A", false, true, true),
+        ("-@h", "A", true, true, false),
+        ("-@h", "A @h", false, false, false),
+        ("+work -@h", "A", false, true, true),
+        ("+work -@h", "A +work @h", false, false, true),
+        ("-@h -+x|+y", "A +y", false, false, false),
+        ("pri:A -is:later", "A t:2026-10-05", false, false, true),
+    ];
+    for (query, line, all, negated, narrows) in rows {
+        let q = parse(query);
+        let got = (hits(&q, line), admits(&q, line), q.narrows());
+        assert_eq!(got, (all, negated, narrows), "{query} on {line}");
+    }
 }
 
 #[test]

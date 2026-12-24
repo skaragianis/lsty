@@ -16,9 +16,12 @@ use super::{
 use crate::{
     errs::{
         Clause, Count, Fixed, Hint, Msg, Name, Of, Ref, Result, Skip, Source,
-        TaskWords, Words,
+        TaskWords, Waits, Words,
     },
-    list::{FoundId, Order, Snapshot, SortField, State, Task, TaskId},
+    list::{
+        FoundId, Lender, Order, Snapshot, SortField, State, Task, TaskId,
+        Wanted,
+    },
     priority::Priority,
     query::{Context, Query},
 };
@@ -37,7 +40,8 @@ fn nothing_ready(chosen: &Chosen) -> Msg {
 /// The flags of `next`.
 #[derive(Clone, Debug)]
 pub struct NextParams {
-    /// Only tasks the filter matches are chosen.
+    /// The tasks to choose among. One that waits hands over what it
+    /// waits on, though only the negated terms allow that.
     pub filter: Query,
     /// How the candidates are ordered; the first is chosen.
     pub sort: SortField,
@@ -69,8 +73,7 @@ pub struct Reading {
     pub snapshot: Snapshot,
     /// The chosen task, if there is one.
     pub task: Option<TaskId>,
-    /// The waiting task whose letter the chosen task ranks by, when it is
-    /// not the chosen task's own.
+    /// The waiting task the chosen task ranks by, when not itself.
     lender: Option<TaskId>,
     /// What was seen on the way.
     pub seen: Survey,
@@ -81,7 +84,7 @@ pub struct Reading {
 impl Reading {
     /// The waiting task the chosen one ranks by and its letter, named
     /// only when asked: a text answer never needs it.
-    pub fn lent_by(&self) -> Option<(Priority, Ref)> {
+    pub fn lent_by(&self) -> Option<(Option<Priority>, Ref)> {
         lent_by(&self.snapshot, self.lender)
     }
 }
@@ -100,8 +103,8 @@ impl Reading {
 pub struct Started {
     /// What was written; its tasks are the claimed task, if there was one.
     pub outcome: Outcome,
-    /// The waiting task whose letter the claimed task ranks by, in
-    /// `outcome.read()`, when it is not its own.
+    /// The waiting task the claimed task ranks by, in `outcome.read()`,
+    /// when not itself.
     lender: Option<TaskId>,
     /// What was seen on the way.
     pub seen: Survey,
@@ -110,7 +113,7 @@ pub struct Started {
 impl Started {
     /// The waiting task the claimed one ranks by and its letter, named in
     /// the lists that chose, only when asked.
-    pub fn lent_by(&self) -> Option<(Priority, Ref)> {
+    pub fn lent_by(&self) -> Option<(Option<Priority>, Ref)> {
         lent_by(self.outcome.read(), self.lender)
     }
 }
@@ -121,6 +124,9 @@ struct Chosen {
     task: Option<TaskId>,
     /// The waiting task the chosen one ranks by, when not itself.
     lender: Option<TaskId>,
+    /// The filter does not match the chosen task: the lender's match
+    /// brought it.
+    outside: bool,
     /// The own claim does not match the filter.
     mismatch: bool,
     seen: Survey,
@@ -130,9 +136,9 @@ struct Chosen {
 fn lent_by(
     snap: &Snapshot,
     lender: Option<TaskId>,
-) -> Option<(Priority, Ref)> {
+) -> Option<(Option<Priority>, Ref)> {
     let lender = snap.task(lender?)?;
-    Some((snap.line(lender).priority()?, snap.ref_of(lender)))
+    Some((snap.line(lender).priority(), snap.ref_of(lender)))
 }
 
 /// Reads the lists under shared locks and chooses; nothing is written.
@@ -149,6 +155,7 @@ pub fn next_read(env: &Env<'_>, params: &NextParams) -> Result<Reading> {
         Some(task) => {
             let name = snapshot.name(task, handle_of(&snapshot, task));
             said.extend(self_notes(&snapshot, task, &chosen, &name));
+            said.extend(outside_note(&snapshot, &chosen, name));
         }
         None => said.push(nothing_ready(&chosen)),
     }
@@ -240,7 +247,9 @@ fn claim(
     let mut name = snap.name(task, task.nr().to_string());
     // the id this write gives it, which a hint then names it by
     name.id = name.id.or_else(|| given.map(FoundId::new));
-    let notes = self_notes(snap, task, chosen, &name.clone().typed(&handle));
+    let named = name.clone().typed(&handle);
+    let mut notes = self_notes(snap, task, chosen, &named);
+    notes.extend(outside_note(snap, chosen, named));
     if !chosen.seen.resumed {
         line = with_claim(&line, env);
         let by = Of::StartedBy(env.actor.name().to_owned(), text);
@@ -285,6 +294,14 @@ fn self_notes(
     notes
 }
 
+/// Why the chosen task, `named`, comes though the filter does not match
+/// it: its lender waits for it.
+fn outside_note(snap: &Snapshot, chosen: &Chosen, named: Name) -> Option<Msg> {
+    let lender = snap.task(chosen.lender.filter(|_| chosen.outside)?)?;
+    let name = snap.name(lender, handle_of(snap, lender));
+    Some(name.of(Of::Waits(Waits::Does, vec![named])))
+}
+
 /// The agent's own `task`, `named`, is blocked by its blockers, by id;
 /// then the step it can take: on a cycle, where no blocker can be worked
 /// on, to take off its `dep:` on each that leads back.
@@ -312,6 +329,8 @@ struct Scan<'a> {
     seen: Survey,
     /// The first ready task by the sort, ties in file order.
     best: Option<(Order<'a>, &'a Task)>,
+    /// The waiting tasks the filter matches.
+    wanted: Wanted,
 }
 
 fn choose(snap: &Snapshot, env: &Env<'_>, params: &NextParams) -> Chosen {
@@ -322,6 +341,7 @@ fn choose(snap: &Snapshot, env: &Env<'_>, params: &NextParams) -> Chosen {
         own: None,
         seen: Survey::default(),
         best: None,
+        wanted: Wanted::new(params.filter.narrows()),
     };
     for task in snap.in_source(Source::Todo) {
         scan.visit(snap, task);
@@ -354,6 +374,7 @@ impl<'a> Scan<'a> {
                 self.offer(snap, task);
             }
         }
+        self.wanted.note(snap, task);
     }
 
     /// Keeps `task`, which is ready, when it sorts before the best so far.
@@ -364,38 +385,57 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// Whether `own`, a claim the filter does not match, is still the
+    /// wanted work: a task the filter matches waits on it.
+    fn handed(&self, snap: &Snapshot, own: &Task) -> bool {
+        self.params.sort == SortField::Priority
+            && self.params.filter.admits(snap, own, &self.ctx)
+            && snap.wanted_by(own, &self.wanted)
+    }
+
     fn finish(self, snap: &'a Snapshot) -> Chosen {
-        let Self {
-            own,
-            mut seen,
-            best,
-            params,
-            ctx,
-            ..
-        } = self;
-        if let Some((own, matches)) = own {
+        if let Some((own, matches)) = self.own {
+            let mismatch = !matches && !self.handed(snap, own);
+            let mut seen = self.seen;
             seen.resumed = true;
             return Chosen {
                 task: Some(own.task_id()),
                 lender: None,
-                mismatch: !matches,
+                outside: false,
+                mismatch,
                 seen,
             };
         }
+        let Self {
+            seen,
+            best,
+            params,
+            ctx,
+            wanted,
+            ..
+        } = self;
         let best = best.map(|(_, task)| task);
-        let lent = best
-            .filter(|_| params.sort == SortField::Priority)
-            .and_then(|best| {
-                snap.lent(best, |t| {
-                    t.state() == State::Todo
-                        && !t.later()
-                        && params.filter.matches(snap, t, &ctx)
-                })
-            });
+        let ready = |t: &Task, by| {
+            t.state() == State::Todo
+                && !t.later()
+                && match by {
+                    Lender::Wanted => params.filter.admits(snap, t, &ctx),
+                    Lender::Other => params.filter.matches(snap, t, &ctx),
+                }
+        };
+        let lent = if params.sort == SortField::Priority {
+            snap.lent(best, &wanted, &ready)
+        } else {
+            None
+        };
+        let outside = lent
+            .and_then(|l| snap.task(l.task))
+            .is_some_and(|t| !params.filter.matches(snap, t, &ctx));
         Chosen {
             task: lent
                 .map_or_else(|| best.map(Task::task_id), |l| Some(l.task)),
             lender: lent.map(|l| l.lender),
+            outside,
             mismatch: false,
             seen,
         }

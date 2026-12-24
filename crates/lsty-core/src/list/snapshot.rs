@@ -596,6 +596,12 @@ impl Snapshot {
             .unwrap_or_default()
     }
 
+    /// The first of [`Snapshot::waits`] of `task`, which waits: its
+    /// blocker, when it has one.
+    pub(crate) fn first_wait(&self, task: &Task) -> Option<TaskId> {
+        self.links.get(index(task.links.start)).copied()
+    }
+
     /// The prerequisites of `task`, the open ones first, then the done
     /// ones, each in the order of the `dep:` tokens.
     pub(crate) fn waits(&self, task: &Task) -> &[TaskId] {
