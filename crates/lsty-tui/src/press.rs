@@ -3,11 +3,13 @@
 //! do in some state, asked by the key itself and by its hint. The core keeps
 //! its own checks, for the CLI and for files changed on disk.
 
+use std::cell::LazyCell;
+
 use lsty_core::{
     dates::Date,
     errs::{Did, Notice, Source},
     keys::{Action, Category, Matcher, Mode},
-    list::{Snapshot, State, Task, TaskSet},
+    list::{Snapshot, State, Task, TaskId, TaskSet},
     ops::{Keeps, held_back, reopens_empty},
 };
 
@@ -154,12 +156,6 @@ pub(crate) struct Summary {
     held_open: bool,
 }
 
-/// Whether `x` alone on `task` reopens it: a line of the done file, or one
-/// done where it is.
-fn closed(task: &Task) -> bool {
-    task.source() == Source::Done || task.state() == State::Done
-}
-
 impl Summary {
     /// One pass over the tasks of `rows`, the first at row `lo`, reading
     /// fields only, but for a task that shares its id. `archives` says
@@ -174,19 +170,25 @@ impl Summary {
             lo,
             ..Self::default()
         };
-        let (keeps, mut chosen) = (Keeps::default(), TaskSet::default());
-        for row in rows {
-            chosen.insert(row.id, snap.tasks().len());
-        }
+        let keeps = Keeps::default();
+        // only a blocker or a twin asks
+        let chosen = LazyCell::new(|| {
+            let mut set = TaskSet::default();
+            for row in rows {
+                set.insert(row.id, snap.tasks().len());
+            }
+            set
+        });
+        let goes = |id| chosen.contains(id);
         for task in rows.iter().filter_map(|row| snap.task(row.id)) {
             s.total += 1;
             let undue = usize::from(changes_due(task, snap, today));
             s.undue += undue;
             let blocked = usize::from(task.blocked());
-            s.count_blocked(snap, (task, undue), &chosen);
+            s.count_blocked(snap, (task, undue), goes);
             let emptied = usize::from(emptied(snap, task));
             s.emptied += emptied;
-            s.count_held(((snap, &keeps), task), archives, &chosen);
+            s.count_held(((snap, &keeps), task), archives, goes);
             match task.state() {
                 _ if task.source() == Source::Done => {
                     s.archived += 1;
@@ -203,20 +205,19 @@ impl Summary {
         s
     }
 
-    /// Counts `task` when it is blocked, as waiting for a task outside
-    /// `chosen` and as on a loop, where `undue` of it is what `gD` would
-    /// change.
+    /// Counts `task` when it is blocked, as waiting for a task outside the
+    /// rows, which are what `goes`, and as on a loop, where `undue` of it is
+    /// what `gD` would change.
     fn count_blocked(
         &mut self,
         snap: &Snapshot,
         (task, undue): (&Task, usize),
-        chosen: &TaskSet,
+        goes: impl Fn(TaskId) -> bool,
     ) {
         if !task.blocked() {
             return;
         }
-        self.waiting +=
-            usize::from(snap.waits_outside(task, |t| chosen.contains(t)));
+        self.waiting += usize::from(snap.waits_outside(task, goes));
         if task.cycle() {
             self.looped += 1;
             self.looped_undue += undue;
@@ -224,22 +225,22 @@ impl Summary {
         }
     }
 
-    /// Notes that a twin of `task` outside the rows, all `chosen`, keeps it
-    /// in the file the press takes it out of.
+    /// Notes that a twin of `task` outside the rows, which are what `goes`,
+    /// keeps it in the file the press takes it out of.
     fn count_held(
         &mut self,
         (asked, task): ((&Snapshot, &Keeps), &Task),
         archives: bool,
-        chosen: &TaskSet,
+        goes: impl Fn(TaskId) -> bool,
     ) {
-        let goes = |t: &Task| chosen.contains(t.task_id());
-        if closed(task) {
+        let goes = |t: &Task| goes(t.task_id());
+        if task.state() == State::Done {
             self.held_done = self.held_done
                 || held_back(asked, task, Source::Todo, goes) == Some(true);
         } else if archives {
             self.held_open = self.held_open
                 || held_back(asked, task, Source::Done, |t| {
-                    goes(t) && !closed(t)
+                    goes(t) && t.state() != State::Done
                 }) == Some(true);
         }
     }
@@ -248,7 +249,7 @@ impl Summary {
 /// Whether `task` is done, in either file, and reopening it would leave
 /// nothing of its line.
 pub(crate) fn emptied(snap: &Snapshot, task: &Task) -> bool {
-    closed(task) && reopens_empty(snap.line(task))
+    task.state() == State::Done && reopens_empty(snap.line(task))
 }
 
 impl Model {
