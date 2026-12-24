@@ -69,6 +69,8 @@ const WORDS: &[(&str, &str)] = &[
     ("my/a-b_c.txt", "my/a-b_c.txt"),
     ("-x", "-x"),
     ("100%", "100%"),
+    ("%self", "'%self'"),
+    ("a%self", "a%self"),
     ("", "''"),
     ("a b", "'a b'"),
     ("it's", r"'it'\''s'"),

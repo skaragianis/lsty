@@ -26,7 +26,8 @@ pub fn quote(text: impl AsRef<[u8]>) -> String {
 }
 
 /// `words`, each and a space, as bash, zsh, fish and sh read them back:
-/// bare when a word holds nothing a shell reads apart, else quoted. Unless
+/// bare when a word holds nothing a shell reads apart, else quoted, as one
+/// that starts with `%` is: fish reads `%self` as its process id. Unless
 /// `raw`, which JSON escapes, a word with a raw character is printed by
 /// `printf` (in fish since 3.4). `None` when one ends in a newline, which a
 /// command substitution drops.
@@ -39,7 +40,7 @@ pub(super) fn shell_words(words: &[String], raw: bool) -> Option<String> {
                 return None;
             }
             push_printf(&mut out, word);
-        } else if !word.is_empty() && word.chars().all(safe) {
+        } else if word.starts_with(|c| c != '%') && word.chars().all(safe) {
             out.push_str(word);
         } else {
             out.push_str(&quoted(word));
