@@ -192,6 +192,7 @@ const PRINTED: &[&[u8]] = &[
     b"Call \x1b[31mred\x1b[0m now id:k",
     b"a\0b id:k",
     b"say 'so' id:k",
+    b"a\\'b\\ id:k",
     b"a\tb id:k",
     "a\u{2028}b id:k".as_bytes(),
     "a\u{85}b\u{202e}c id:k".as_bytes(),
@@ -208,7 +209,8 @@ fn the_guard_printed_for_a_task_holds_on_it() {
         let arg = expect_arg(&snap, task);
         assert!(!arg.chars().any(char::is_control), "{arg:?}");
         let quoted = arg.strip_prefix("--expect '").unwrap();
-        let printed = quoted.strip_suffix('\'').unwrap().replace("'\\''", "'");
+        let printed = quoted.strip_suffix('\'').unwrap();
+        let printed = printed.replace("'\\''", "'").replace("'\\\\'", "\\");
         // What an agent and a person read back, the true bytes of the
         // text, the text as the JSON and the list show it, and a fragment:
         // the line as a person saw it, and its bytes.

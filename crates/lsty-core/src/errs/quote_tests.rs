@@ -1,4 +1,7 @@
-use super::quote::quote;
+use std::{io, process::Command};
+
+use super::quote::{quote, shell_words};
+use crate::visible::is_raw;
 
 /// Text, quoted.
 const ROWS: &[(&str, &str)] = &[
@@ -58,5 +61,79 @@ fn invalid_bytes_are_escaped_one_at_a_time() {
     ];
     for &(bytes, want) in rows {
         assert_eq!(quote(bytes), want, "{bytes:?}");
+    }
+}
+
+/// Words, and each in a command printed on a terminal.
+const WORDS: &[(&str, &str)] = &[
+    ("my/a-b_c.txt", "my/a-b_c.txt"),
+    ("-x", "-x"),
+    ("100%", "100%"),
+    ("", "''"),
+    ("a b", "'a b'"),
+    ("it's", r"'it'\''s'"),
+    ("say \"so\"", "'say \"so\"'"),
+    (r"a\b", r"'a'\\'b'"),
+    (r"a\\'", r"'a'\\''\\''\'''"),
+    (r"a\", r"'a'\\''"),
+    ("!hi!", "'!hi!'"),
+    ("$HOME `id`", "'$HOME `id`'"),
+    ("~a*?[b]{c,d}#;&|<>()", "'~a*?[b]{c,d}#;&|<>()'"),
+    ("caf\u{e9}\u{fffd}", "'caf\u{e9}\u{fffd}'"),
+    // raw
+    ("a\tlist.txt", r#""$(printf 'a\011list.txt')""#),
+    ("\t11", r#""$(printf '\01111')""#),
+    ("a\nb", r#""$(printf 'a\012b')""#),
+    ("a\u{202e}b", r#""$(printf 'a\342\200\256b')""#),
+    ("\u{1b}[31m\u{85}", r#""$(printf '\033[31m\302\205')""#),
+    ("-\t-", r#""$(printf '\055\011-')""#),
+    (
+        r"%s\n'!\0	\",
+        r#""$(printf '\045s\134n\047\041\1340\011\134')""#,
+    ),
+    ("$HOME `id` \")(\t", r#""$(printf '$HOME `id` ")(\011')""#),
+    ("caf\u{e9}\t", "\"$(printf 'caf\u{e9}\\011')\""),
+];
+
+/// The shells a printed command is read back in, those installed.
+const SHELLS: &[&[&str]] = &[
+    &["sh"],
+    &["bash", "--norc"],
+    &["zsh", "-f"],
+    &["fish", "--no-config"],
+];
+
+/// The words `shell` reads from `line`, a NUL after each; `None` when a
+/// shell other than `sh` is not installed.
+fn read_back(shell: &[&str], line: &str) -> Option<String> {
+    let script = format!("printf '%s\\0' {line}");
+    let mut call = Command::new(shell[0]);
+    match call.args(&shell[1..]).args(["-c", &script]).output() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && shell != ["sh"] => {
+            None
+        }
+        ran => Some(String::from_utf8(ran.unwrap().stdout).unwrap()),
+    }
+}
+
+#[test]
+fn a_shell_reads_a_printed_word_back() {
+    let words: Vec<String> = WORDS.iter().map(|w| w.0.into()).collect();
+    let newline = ["a\n".to_owned()];
+    let printed = shell_words(&words, false).unwrap();
+    let want: String = WORDS.iter().map(|w| w.1.to_owned() + " ").collect();
+    assert_eq!(printed, want);
+    assert!(!printed.contains(is_raw));
+    // a command substitution would drop it; JSON holds it as it is
+    assert_eq!(shell_words(&newline, false), None);
+    let all = [&words[..], &newline].concat();
+    let json = shell_words(&all, true).unwrap();
+    for (words, line) in [(&words, printed), (&all, json)] {
+        let want: String = words.iter().map(|w| w.clone() + "\0").collect();
+        for shell in SHELLS {
+            if let Some(got) = read_back(shell, &line) {
+                assert_eq!(got, want, "{shell:?}: {line}");
+            }
+        }
     }
 }

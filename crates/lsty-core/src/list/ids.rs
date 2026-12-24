@@ -7,7 +7,7 @@ use super::snapshot::{Snapshot, Task, TaskSet, Twins};
 use crate::{
     errs::{
         Clause, Code, Error, Field, FoundId, Hint, Id, Msg, Name, Nr, Ref,
-        Result, Shown, Source, lossy, squash_bytes,
+        Result, Shown, Source, lossy, quoted, squash_bytes,
     },
     fsio,
     todotxt::Line,
@@ -519,7 +519,7 @@ pub(crate) fn seen_text(text: &[u8]) -> Vec<u8> {
 /// quoted so that a shell reads it back as that text.
 pub(crate) fn expect_arg(snap: &Snapshot, task: &Task) -> String {
     let text = lossy(&seen_text(&snap.line(task).text()));
-    format!("--expect '{}'", text.replace('\'', "'\\''"))
+    format!("--expect {}", quoted(&text))
 }
 
 pub(crate) fn no_task(id: &[u8]) -> Error {

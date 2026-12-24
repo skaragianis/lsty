@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use super::quote_table::NOT_PRINTABLE;
+use crate::visible::is_raw;
 
 /// Whether `c` is printed as itself inside a quoted string.
 fn is_printable(c: char) -> bool {
@@ -24,14 +25,60 @@ pub fn quote(text: impl AsRef<[u8]>) -> String {
     out
 }
 
-/// `word` as a shell reads it back: bare when it holds nothing a shell
-/// reads apart, else in single quotes.
-pub fn shell_word(word: &str) -> String {
+/// `words`, each and a space, as bash, zsh, fish and sh read them back:
+/// bare when a word holds nothing a shell reads apart, else quoted. Unless
+/// `raw`, which JSON escapes, a word with a raw character is printed by
+/// `printf` (in fish since 3.4). `None` when one ends in a newline, which a
+/// command substitution drops.
+pub(super) fn shell_words(words: &[String], raw: bool) -> Option<String> {
     let safe = |c: char| c.is_ascii_alphanumeric() || "_./:@+-,%".contains(c);
-    if !word.is_empty() && word.chars().all(safe) {
-        return word.to_owned();
+    let mut out = String::new();
+    for word in words {
+        if !raw && word.contains(is_raw) {
+            if word.ends_with('\n') {
+                return None;
+            }
+            push_printf(&mut out, word);
+        } else if !word.is_empty() && word.chars().all(safe) {
+            out.push_str(word);
+        } else {
+            out.push_str(&quoted(word));
+        }
+        out.push(' ');
     }
-    format!("'{}'", word.replace('\'', "'\\''"))
+    Some(out)
+}
+
+/// `word` in single quotes, each `'` and `\` outside them: fish reads `\'`
+/// and `\\` inside.
+pub(crate) fn quoted(word: &str) -> String {
+    let mut out = String::from("'");
+    for c in word.chars() {
+        if matches!(c, '\'' | '\\') {
+            out.extend(["'\\", c.encode_utf8(&mut [0; 4]), "'"]);
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Puts the `printf` of `word` after `out`: in octal each raw character and
+/// each that its format, its quotes or a history would read.
+fn push_printf(out: &mut String, word: &str) {
+    let octal = |c| is_raw(c) || "'\\%!".contains(c);
+    out.push_str("\"$(printf '");
+    for (at, c) in word.char_indices() {
+        if octal(c) || (at, c) == (0, '-') {
+            for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                write!(out, "\\{b:03o}").ok();
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out.push_str("')\"");
 }
 
 /// A config key as a message prints it: escaped like a quoted string,

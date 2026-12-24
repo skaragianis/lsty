@@ -24,7 +24,7 @@ const LIST: &str = "Call client +work\nAdd CLI ls id:k3f9\nWrite docs\n\
     C dep:d id:c\nD dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
     Twin id:z\nTwin id:z\n";
 
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 7] = [
     ("todo.txt", LIST),
     (
         "done.txt",
@@ -34,6 +34,8 @@ const FILES: [(&str, &str); 5] = [
     ("my list/todo.txt", "Other\nSub task id:s1\nBad id:_a\n"),
     ("two.txt", "A id:a1\nB id:b2\n"),
     ("two.done.txt", "x 2026-09-01 Old id:o\n"),
+    ("a\tb\\.txt", "Sub task id:s1\n"),
+    ("a\n", "Sub task id:s1\n"),
 ];
 
 fn fake() -> Fake {
@@ -433,6 +435,33 @@ const REFUSED: &[Refused] = &[
         "lsty: s1 is not started\n\
          hint: start it first: lsty --file 'my list/todo.txt' start id:s1\n",
     ),
+    // no raw character is printed, nor a picture in its place
+    (
+        &["--file", "a\tb\\.txt", "do", "id:s1"],
+        3,
+        "lsty: s1 is not started\n\
+         hint: start it first: lsty --file \"$(printf 'a\\011b\\134.txt')\" \
+         start id:s1\n",
+    ),
+    (
+        &["append", "2", "a\tb"],
+        2,
+        "lsty: agents name tasks by id\n\
+         hint: use id:k3f9 \u{2014} lsty append id:k3f9 \
+         \"$(printf 'a\\011b')\"\n",
+    ),
+    // a newline no shell reads back: no command is given
+    (
+        &["--file", "a\n", "do", "id:s1"],
+        3,
+        "lsty: s1 is not started\n\
+         hint: start it first: lsty \u{2026} start id:s1\n",
+    ),
+    (
+        &["append", "2", "a\n"],
+        2,
+        "lsty: agents name tasks by id\nhint: use id:k3f9\n",
+    ),
     (
         &["do", "id:b"],
         3,
@@ -587,6 +616,19 @@ const REFUSED: &[Refused] = &[
         2,
         "lsty: tui does not take --sort\nhint: usage: lsty tui [FILE]\n",
     ),
+    // JSON escapes a raw character, so its hint holds the word as it is
+    (
+        &["--file", "a\tb\\.txt", "--json", "bogus"],
+        2,
+        concat!(
+            r#"{"version":3,"file":null,"done_file":null,"#,
+            r#""today":"2026-09-29","error":{"code":"unknown_command","#,
+            r#""exit":2,"message":"unknown command \"bogus\"","#,
+            r#""hint":"run \"lsty --file 'a\tb'\\\\'.txt' help\" for the "#,
+            r#"commands","command":"bogus"}}"#,
+            "\n",
+        ),
+    ),
     // not refused: its own claim on a cycle says how to go on
     (&["next"], 0, NEXT),
     (&["next", "--start"], 0, NEXT),
@@ -714,7 +756,8 @@ const TAILS: &[&str] =
 fn call_in(said: &str) -> Option<Vec<String>> {
     let (before, call) = said.split_once("lsty ")?;
     let prose = ["usage: ", "pick another task with "];
-    if prose.iter().any(|p| before.ends_with(p)) {
+    let elided = call.starts_with('\u{2026}');
+    if elided || prose.iter().any(|p| before.ends_with(p)) {
         return None;
     }
     let call = TAILS
@@ -789,7 +832,7 @@ fn put_back(dir: &Path, saved: &[(PathBuf, Vec<u8>)]) {
     }
 }
 
-/// The words a shell reads from `line`: quotes and backslashes only.
+/// The words a shell reads from `line`: quotes, backslashes and `printf`.
 fn shell_words(line: &str) -> Vec<String> {
     let (mut words, mut word, mut quoted) = (vec![], String::new(), false);
     let mut chars = line.chars();
@@ -797,6 +840,13 @@ fn shell_words(line: &str) -> Vec<String> {
         match c {
             '\'' => quoted = !quoted,
             '\\' if !quoted => word.extend(chars.next()),
+            '"' if !quoted => {
+                let call = chars.as_str().strip_prefix("$(printf '");
+                let (text, rest) =
+                    call.and_then(|c| c.split_once("')\"")).expect(line);
+                word += &printf(text);
+                chars = rest.chars();
+            }
             ' ' if !quoted => words.push(std::mem::take(&mut word)),
             c => word.push(c),
         }
@@ -804,6 +854,18 @@ fn shell_words(line: &str) -> Vec<String> {
     assert!(!quoted, "{line}: a quote is left open");
     words.push(word);
     words
+}
+
+/// What `printf` prints for `format`, whose escapes are three octal digits.
+fn printf(format: &str) -> String {
+    let mut parts = format.split('\\');
+    let mut out = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let (octal, text) = part.split_at(3);
+        out.push(u8::from_str_radix(octal, 8).unwrap());
+        out.extend(text.bytes());
+    }
+    String::from_utf8(out).unwrap()
 }
 
 #[test]

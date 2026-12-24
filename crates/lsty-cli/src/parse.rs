@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use lsty_core::{
     errs::{
         Code, Error, Fail, Field, Hint, Invalid, Lsty, Msg, Result, Usage,
-        help_hint, shell_word,
+        help_hint,
     },
     list::SortField,
 };
@@ -250,7 +250,7 @@ impl Parsed {
                 words.push("--human".into());
             }
         }
-        Lsty::cli(words.iter().map(|w| shell_word(w) + " ").collect())
+        Lsty::cli(words, self.opts.has(Opt::Json))
     }
 }
 
