@@ -299,7 +299,7 @@ fn self_notes(
 fn outside_note(snap: &Snapshot, chosen: &Chosen, named: Name) -> Option<Msg> {
     let lender = snap.task(chosen.lender.filter(|_| chosen.outside)?)?;
     let name = snap.name(lender, handle_of(snap, lender));
-    Some(name.of(Of::Waits(Waits::Does, vec![named])))
+    Some(name.of(Of::Waits(Waits::Does, vec![named], None)))
 }
 
 /// The agent's own `task`, `named`, is blocked by its blockers, by id;

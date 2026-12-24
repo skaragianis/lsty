@@ -768,7 +768,7 @@ impl Clause {
 impl Of {
     fn each_part<'a>(&'a mut self, each: &mut impl FnMut(Names<'a>)) {
         match self {
-            Self::Waits(_, names) | Self::Stopped(names, _) => {
+            Self::Waits(_, names, _) | Self::Stopped(names, _) => {
                 each(Names::Set(names));
             }
             Self::BlockedBy(blockers, _) => {

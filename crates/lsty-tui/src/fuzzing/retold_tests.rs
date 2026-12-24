@@ -300,7 +300,7 @@ fn retold_archives() -> Vec<Retold> {
 
 /// [`retold`] of keys that gave or took a `dep:`.
 fn retold_waits() -> Vec<Retold> {
-    let waits = |how| of(2, O::Waits(how, vec![row(1)]));
+    let waits = |how| of(2, O::Waits(how, vec![row(1)], None));
     vec![
         (
             vec![waits(Waits::NoLonger)],
@@ -586,9 +586,10 @@ fn stops_done() -> Vec<Relinked> {
 /// Twins a `dep:` was taken off, each retold by its own line.
 fn twins_unlinked() -> Vec<Relinked> {
     let l = |n: u32| line(n, false);
-    let waits = |n, on| C::Of(l(n), O::Waits(Waits::Now, vec![l(on)]));
+    let waits = |n, on| C::Of(l(n), O::Waits(Waits::Now, vec![l(on)], None));
     let edited = |n, to: &str| C::Of(l(n), O::Line(to.into()));
-    let no_longer = || C::Of(l(2), O::Waits(Waits::NoLonger, vec![l(1)]));
+    let no_longer =
+        || C::Of(l(2), O::Waits(Waits::NoLonger, vec![l(1)], None));
     vec![
         // said in another order than their lines
         (
@@ -637,7 +638,7 @@ fn twins_unlinked() -> Vec<Relinked> {
 /// Lines a `dep:` was taken off, retold by that very line.
 fn lines_unlinked() -> Vec<Relinked> {
     let l = |n: u32| line(n, false);
-    let waits = |n, on| C::Of(l(n), O::Waits(Waits::Now, vec![l(on)]));
+    let waits = |n, on| C::Of(l(n), O::Waits(Waits::Now, vec![l(on)], None));
     let edited = |n, to: &str| C::Of(l(n), O::Line(to.into()));
     vec![
         // said in another order than their lines
@@ -756,7 +757,7 @@ pub(super) fn undos_take_waits_off_loops(files: &impl Fn(&[u8]) -> Files) {
     let rows = HashMap::new();
     let now = read([C::Of(
         line(1, false),
-        O::Waits(Waits::Now, vec![line(2, false)]),
+        O::Waits(Waits::Now, vec![line(2, false)], None),
     )]);
     let Some(Clause {
         name: Some(task),

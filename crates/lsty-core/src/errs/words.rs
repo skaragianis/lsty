@@ -318,7 +318,7 @@ fn of_task<'a>(w: W<'a>, of: &'a Of) -> W<'a> {
             w.t(if *wontdo { " won't do: " } else { " done: " }).t(text)
         }
         Of::Due(day) => w.t(format!(" due {day}")),
-        Of::Waits(how, names) => w.t(waits(*how)).list(names),
+        Of::Waits(how, names, _) => w.t(waits(*how)).list(names),
         Of::Stopped(names, holder) => task_stopped(w, names, holder.as_ref()),
         Of::BlockedBy(blockers, cycle) => w.blocked(blockers, *cycle),
         Of::Line(raw) => w.t(" ").t(raw),
@@ -1102,6 +1102,7 @@ mod tests {
 
     /// Rows of [`each_clause_says_its_words`], part 1.
     fn rows_1() -> Vec<(Msg, &'static str)> {
+        let no_longer = Of::Waits(Waits::NoLonger, vec![n("2"), n("3")], None);
         vec![
             (of("1", Of::Fixed(Fixed::Deleted)), "1 deleted"),
             (of("1", Of::Started(Some("a1".into()))), "1 started by a1"),
@@ -1122,13 +1123,10 @@ mod tests {
             (of("1", Of::Done(true, tw(b"t"))), "1 won't do: t"),
             (of("1", Of::Due(day())), "1 due 2026-01-02"),
             (
-                of("1", Of::Waits(Waits::Does, vec![n("2")])),
+                of("1", Of::Waits(Waits::Does, vec![n("2")], None)),
                 "1 waits for 2",
             ),
-            (
-                of("1", Of::Waits(Waits::NoLonger, vec![n("2"), n("3")])),
-                "1 no longer waits for 2, 3",
-            ),
+            (of("1", no_longer), "1 no longer waits for 2, 3"),
             (
                 of("1", Of::Stopped(vec![n("2")], Some(b"a1".to_vec()))),
                 "1 stopped: waits for 2 (was claimed by a1)",

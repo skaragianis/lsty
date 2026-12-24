@@ -224,7 +224,7 @@ impl Of {
             | Self::Resumed(_)
             | Self::Done(..)
             | Self::Due(_)
-            | Self::Waits(Waits::Now | Waits::NoLonger, _)
+            | Self::Waits(Waits::Now | Waits::NoLonger, ..)
             | Self::Line(_)
             | Self::Untagged(_)
             | Self::Tagged(_)
@@ -237,7 +237,7 @@ impl Of {
             | Self::Added(Added::Added | Added::Named, ..) => Role::Line,
             Self::Stopped(..) | Self::Claim(..) => Role::Redone,
             Self::StartsOn(_)
-            | Self::Waits(Waits::Does | Waits::Already | Waits::DoesNot, _)
+            | Self::Waits(Waits::Does | Waits::Already | Waits::DoesNot, ..)
             | Self::BlockedBy(..)
             | Self::HasNo(_)
             | Self::HasNoTerm(_)
@@ -389,8 +389,10 @@ pub enum Of {
     Done(bool, TaskWords),
     /// It is due on this date.
     Due(Date),
-    /// How it waits for the tasks named.
-    Waits(Waits, Vec<Name>),
+    /// How it waits for the tasks named; the id the `dep:` taken off
+    /// named the task by, when lsty may not write it, so that no name
+    /// has it (only with [`Waits::NoLonger`]).
+    Waits(Waits, Vec<Name>, Option<Vec<u8>>),
     /// It lost its claim for waiting on the tasks named; whose the claim
     /// was, when not the actor's.
     Stopped(Vec<Name>, Option<Vec<u8>>),

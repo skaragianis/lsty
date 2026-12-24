@@ -188,8 +188,10 @@ fn of_task(of: &mut O) -> Result<Vec<Part<'_>>, Unchecked> {
             Part::Text(Lie::DoneText, text),
         ],
         O::Due(day) => vec![Part::Date(Lie::DueDate, day)],
-        O::Waits(how, names) => {
-            named(names, [Part::Sibling(Leaf::Waits(how))])
+        O::Waits(how, names, by) => {
+            let by = by.as_mut().map(Part::NotInWords);
+            let how = Part::Sibling(Leaf::Waits(how));
+            named(names, [how].into_iter().chain(by))
         }
         O::Stopped(names, holder) => {
             named(names, [Part::Holder(Lie::StoppedHolder, holder)])

@@ -763,19 +763,19 @@ fn waits_name_their_tasks() {
         ),
         (O::Stopped(typed(&[1]), None), stop(rows(&[1]), None)),
         (
-            O::Waits(Waits::Now, typed(&[1])),
+            O::Waits(Waits::Now, typed(&[1]), None),
             waits(rows(&[1]), true, false),
         ),
         (
-            O::Waits(Waits::Already, typed(&[1])),
+            O::Waits(Waits::Already, typed(&[1]), None),
             waits(rows(&[1]), true, true),
         ),
         (
-            O::Waits(Waits::NoLonger, vec![id("a")]),
+            O::Waits(Waits::NoLonger, vec![id("a")], None),
             waits(vec![Name::Id("a".into())], false, true),
         ),
         (
-            O::Waits(Waits::DoesNot, typed(&[1])),
+            O::Waits(Waits::DoesNot, typed(&[1]), None),
             waits(rows(&[1]), false, false),
         ),
         (O::BlockedBy(by, false), Kind::Blocked(blocked)),
@@ -815,7 +815,7 @@ fn reopens_are_read_once() {
         (
             vec![
                 reopened(3, Some(2), None),
-                of(2, O::Waits(Waits::Now, vec![row(1)])),
+                of(2, O::Waits(Waits::Now, vec![row(1)], None)),
             ],
             Some((Name::Row(2), None)),
         ),
