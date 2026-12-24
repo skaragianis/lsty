@@ -904,7 +904,18 @@ impl Model {
                 |t| scope.shown_by(&self.snap, t, esc),
             )
         };
-        hint.tail((places, ends), show, said)
+        // the refusal counts the lines of todo.txt
+        let twin_shown = |at: &errs::At| {
+            let key = task(at).and_then(|t| self.snap.id_text(t));
+            let mut twins =
+                key.into_iter().flat_map(|key| self.snap.tasks_with_id(key));
+            twins.any(|t| {
+                let (source, nr) = (Source::Todo, t.nr());
+                t.source() == source
+                    && places.contains_key(&errs::At { source, nr })
+            })
+        };
+        hint.tail((places, ends, twin_shown), show, said)
     }
 }
 

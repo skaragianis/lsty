@@ -69,12 +69,17 @@ impl Hint {
     /// done file. A command that would name a task by a line or words gives
     /// way to the step that shows it. A line of todo.txt no row shows is
     /// first brought into view by the steps `show` gives for it, and it says
-    /// so when another twin is a row. A renewal names its line by its row,
-    /// else by its line. Either `:id` comes after the `esc` times `<Esc>`
-    /// that end the selection it would be of.
+    /// so when another line of todo.txt with its id is a row, which
+    /// `twin_shown` tells. A renewal names its line by its row, else by its
+    /// line. Either `:id` comes after the `esc` times `<Esc>` that end the
+    /// selection it would be of.
     pub(crate) fn tail(
         &self,
-        (places, esc): (&Places, usize),
+        (places, esc, twin_shown): (
+            &Places,
+            usize,
+            impl FnOnce(&errs::At) -> bool,
+        ),
         show: impl Fn(Option<&errs::At>) -> Show,
         said: impl Fn(&errs::Msg) -> errs::Msg,
     ) -> errs::Msg {
@@ -126,7 +131,7 @@ impl Hint {
         if let Some(at) = named {
             return Clause::Screen(Screen::NewId(at, esc)).into();
         }
-        let other = lines.iter().any(|at| places.get(at).is_some());
+        let other = acted.is_some_and(twin_shown);
         let unseen = if other { Unseen::Acted } else { Unseen::All };
         hidden(acted.or_else(|| lines.first()).copied(), unseen).into()
     }
