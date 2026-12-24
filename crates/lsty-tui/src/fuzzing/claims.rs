@@ -1064,7 +1064,8 @@ pub(super) fn said_of_lines(
             .of(c.of.as_deref())
             .any(|l| read.is_some_and(|at| l.changed_since(at)));
         let said = c.kind.said();
-        let held = said_held(said, touched(before, after, at), outside);
+        let wrote = press.rewrote((before, after), at);
+        let held = said_held(said, wrote, outside);
         assert!(held, "{:?} said {said:?}: {}", c.name, press.name);
     }
 }

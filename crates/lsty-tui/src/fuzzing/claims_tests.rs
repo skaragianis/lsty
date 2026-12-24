@@ -600,30 +600,27 @@ fn places_say_what_their_clause_does() {
 /// of a file that is `A\nB` now and was `before`: a row the key did not act
 /// on is refused when its clause says the key left the task as it was, and a
 /// row it changed is a line that changed; a key that wrote nothing changed or
-/// left none.
+/// left none. A twin the key took out elsewhere leaves a line as it was.
 fn places_hold_of_their_rows() {
     let (first, second, same) = (b"X\nB", b"A\nX", b"A\nB");
     let already = || vec![of(1, O::Pass(Pass::AlreadyDone, None))];
     let edit = || vec![of(1, O::Line(b"zz".to_vec()))];
     let deleted = || vec![fixed(1, Fixed::Deleted)];
     let since = fixed(1, Fixed::ChangedSince);
-    let rows: [Seen; 11] = [
+    let unrestored = vec![since.clone(), C::Unrestored("b".into())];
+    let rows: [Seen; 12] = [
         (already(), second, &[(0, 1)], false),
         (already(), second, &[(0, 0)], true),
         (edit(), second, &[], false),
         (edit(), first, &[], true),
         (deleted(), same, &[], false),
-        (vec![since.clone()], same, &[(0, 1)], false),
-        (
-            vec![since, C::Unrestored("b".into())],
-            second,
-            &[(0, 1)],
-            true,
-        ),
+        (vec![since], same, &[(0, 1)], false),
+        (unrestored, second, &[(0, 1)], true),
         (deleted(), first, &[(0, 1)], false),
         (deleted(), first, &[(0, 0)], true),
         (deleted(), first, &[], false),
         (already(), same, &[], false),
+        (already(), b"A\nA\nB", &[(0, 0)], true),
     ];
     let mut side = Side::new(b"A\nB", 9);
     // A cut unlinked `Z` from `b`, and a write behind the list made it

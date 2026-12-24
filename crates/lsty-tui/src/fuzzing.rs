@@ -816,11 +816,10 @@ impl Side {
             let rows: Vec<_> =
                 lists.iter().filter_map(|r| r.get(&n)).collect();
             assert!(!rows.is_empty(), "no row {n}: {}", press.name);
-            let changed = |&row| match at {
-                At::Before => self.wrote_row(press, (before, after), row),
-                At::After | At::Placed => touched(before, after, row),
-            };
-            let moved = rows.iter().any(|r| changed(*r));
+            let files = (before, after);
+            let moved = rows
+                .iter()
+                .any(|r| self.changed((press, files), (said, at), **r));
             // `named` checks the line of a task that moved from a row to
             // another; one that stayed on its row changed like any other.
             let row = Name::Row(n);
@@ -858,6 +857,22 @@ impl Side {
             );
         }
         said_of_lines(press, (before, after), &self.clip, body);
+    }
+
+    /// Whether the key changed the line at `row` of the list `at` names, as
+    /// what it `said` of its task means it: a task it says it left as it was
+    /// may have a twin that it changed.
+    fn changed(
+        &self,
+        (press, files): (&Press<'_>, (&Files, &Files)),
+        (said, at): (Said, At),
+        row: Spot,
+    ) -> bool {
+        match at {
+            At::Before => self.wrote_row(press, files, row),
+            _ if said == Said::Already => press.rewrote(files, row),
+            At::After | At::Placed => touched(files.0, files.1, row),
+        }
     }
 
     /// Whether the key changed the line on disk of the row at `row` of the
