@@ -905,6 +905,24 @@ const COUNTED_EDITS: &[Counted] = &[
             ),
         )],
     ),
+    // cut again and lost by an outside edit: a redo of the later cut finds
+    // the line for that cut, not for the one it took the link from
+    (
+        "2026-09-29 A id:a\nB dep:a\nE\n",
+        "dd",
+        &[(
+            "GoA id:a<CR><Esc>:append 1 dep:a<CR>:del 3<CR>u\n",
+            "<C-r>Gp",
+            (
+                &[
+                    ("\nZ\nE\n2026-09-29 A id:a\n", None),
+                    ("\nB dep:a\nE\n2026-09-29 A id:a\n", None),
+                ],
+                "\nB dep:a\nE\n\n2026-09-29 A id:a\n",
+                "moved 1 task; relinked 1",
+            ),
+        )],
+    ),
     // an undone cut gives no words to the next
     (
         "2026-09-29 A id:a\nB dep:a\nE\n",
