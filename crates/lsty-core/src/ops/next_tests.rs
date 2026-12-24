@@ -50,6 +50,13 @@ const BASE: Case = Case {
     claimed: 0,
 };
 
+/// The base of a row with a list of its own, one task of it blocked.
+const WAITS: Case = Case {
+    stale: &[],
+    later: 0,
+    ..BASE
+};
+
 const READS: &[Case] = &[
     Case {
         name: "preview takes the first priority A",
@@ -59,10 +66,11 @@ const READS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "a filter skips the blocked and the claimed",
+        name: "a filter skips the claimed, and the blocked one lends",
         filter: "+spec02",
-        nr: Some(2),
-        messages: &["1 stale claim skipped"],
+        nr: Some(4),
+        lender: Some(3),
+        messages: &["3 waits for parser", "1 stale claim skipped"],
         later: 0,
         ..BASE
     },
@@ -253,7 +261,8 @@ const READS: &[Case] = &[
     },
     Case {
         name: "blocked and later counts in both",
-        todo: "Both +x dep:b t:2026-10-05\nOther +y id:b\n",
+        todo: "Both +x dep:b t:2026-10-05\n\
+               Other +y id:b t:2026-10-05\n",
         filter: "+x",
         messages: &["nothing ready (1 task blocked, 1 task later)"],
         stale: &[],
@@ -264,7 +273,7 @@ const READS: &[Case] = &[
     Case {
         name: "a claimed blocked task is not counted",
         todo: "Waits dep:b started:2026-09-29T0800Z owner:agent9\n\
-               Other id:b\n",
+               Other id:b t:2026-10-05\n",
         filter: "Waits",
         messages: &["nothing ready (1 task claimed)"],
         stale: &[],
@@ -424,9 +433,10 @@ const READS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "a task without a letter lends nothing",
+        name: "a task without a letter lends by its place",
         todo: "Waits dep:r\nFree\nRoot id:r\n",
-        nr: Some(2),
+        nr: Some(3),
+        lender: Some(1),
         messages: &[],
         stale: &[],
         later: 0,
@@ -526,6 +536,231 @@ const READS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "what a wanted task waits on comes first, whatever its tags",
+        todo: "(A) Ship +app @agent id:aaa dep:bbb\n\
+               (C) Cut +infra @human id:bbb dep:ccc\n\
+               Buy +money id:ccc\n\
+               (B) Free +app @agent\n",
+        filter: "+app @agent",
+        nr: Some(3),
+        lender: Some(1),
+        messages: &["aaa waits for ccc"],
+        ..WAITS
+    },
+    Case {
+        name: "a blocker a negated term shuts out is not handed over",
+        todo: "(A) Ship +app dep:bbb\n\
+               (C) Cut +infra @human id:bbb\n\
+               (B) Free +app\n",
+        filter: "+app -@human",
+        nr: Some(3),
+        ..WAITS
+    },
+    Case {
+        name: "a chain goes through a task a negated term shuts out",
+        todo: "(A) Ship +app id:aaa dep:bbb\n\
+               (C) Cut @human id:bbb dep:ccc\n\
+               Buy +money id:ccc\n\
+               (B) Free +app\n",
+        filter: "+app -@human",
+        nr: Some(3),
+        lender: Some(1),
+        messages: &["aaa waits for ccc"],
+        ..WAITS
+    },
+    Case {
+        name: "nothing is ready when the only blocker is shut out",
+        todo: "(A) Ship +app dep:bbb\n\
+               (C) Cut +infra @human id:bbb\n",
+        filter: "+app -@human",
+        messages: &["nothing ready (1 task blocked)"],
+        ..WAITS
+    },
+    Case {
+        name: "a negated term is negated whole",
+        todo: "(A) Want +x dep:b dep:c\n\
+               Bee +y id:b\n\
+               Cee @h id:c\n\
+               (B) Free +x\n",
+        filter: "+x -+y|@h",
+        nr: Some(4),
+        ..WAITS
+    },
+    Case {
+        name: "what another lender may not hand over, a wanted one may",
+        todo: "(A) Other +y dep:m\n\
+               (B) Want +x dep:m\n\
+               Mid id:m dep:r\n\
+               Root +z id:r\n\
+               (C) Free +x\n",
+        filter: "+x",
+        nr: Some(4),
+        lender: Some(2),
+        messages: &["2 waits for r"],
+        ..WAITS
+    },
+    Case {
+        name: "a lender outside the filter hands over nothing outside it",
+        todo: "(A) Other +y dep:r\n\
+               Root +z id:r\n\
+               (C) Free +x\n",
+        filter: "+x",
+        nr: Some(3),
+        blocked: 0,
+        ..WAITS
+    },
+    Case {
+        name: "a wanted task without a letter lends when nothing else is ready",
+        todo: "Waits +a dep:b\n\
+               Other +b id:b\n",
+        filter: "+a",
+        nr: Some(2),
+        lender: Some(1),
+        messages: &["1 waits for b"],
+        ..WAITS
+    },
+    Case {
+        name: "a wanted task without a letter lends by its place",
+        todo: "Waits +a dep:r\n\
+               Free +a\n\
+               Root id:r\n",
+        filter: "+a",
+        nr: Some(3),
+        lender: Some(1),
+        messages: &["1 waits for r"],
+        ..WAITS
+    },
+    Case {
+        name: "a wanted task without a letter ranks after an earlier one",
+        todo: "Free +a\n\
+               Waits +a dep:r\n\
+               Root id:r\n",
+        filter: "+a",
+        nr: Some(1),
+        ..WAITS
+    },
+    Case {
+        name: "another sort lends nothing under a filter",
+        todo: "(A) Want +x dep:r\n\
+               Root +z id:r\n\
+               Free +x\n",
+        filter: "+x",
+        sort: SortField::File,
+        nr: Some(3),
+        ..WAITS
+    },
+    Case {
+        name: "a wanted task's later, claimed or cyclic blocker is not chosen",
+        todo: "(A) Ann +app dep:b\n\
+               Bee id:b t:2026-10-05\n\
+               (B) Cat +app dep:d\n\
+               Dee id:d started:2026-09-29T0800Z owner:agent9\n\
+               (C) Eve +app id:e dep:f\n\
+               Fay id:f dep:e\n\
+               (D) Free +app\n",
+        filter: "+app",
+        nr: Some(7),
+        blocked: 3,
+        ..WAITS
+    },
+    Case {
+        name: "a later wanted task lends",
+        todo: "(B) Soon +app t:2026-10-05 dep:c\n\
+               Cee +money id:c\n\
+               (C) Free +app\n",
+        filter: "+app",
+        nr: Some(2),
+        lender: Some(1),
+        messages: &["1 waits for c"],
+        later: 1,
+        ..WAITS
+    },
+    Case {
+        name: "a claimed wanted task lends",
+        todo: "(B) Held +app dep:c started:2026-09-29T0800Z owner:agent9\n\
+               Cee +money id:c\n\
+               (C) Free +app\n",
+        filter: "+app",
+        nr: Some(2),
+        lender: Some(1),
+        messages: &["1 waits for c"],
+        blocked: 0,
+        claimed: 1,
+        ..WAITS
+    },
+    Case {
+        name: "an own claim that a wanted task waits on is the wanted work",
+        todo: "(A) Want +app dep:free\n\
+               (A) Want more +app dep:ccc\n\
+               Free +app id:free\n\
+               Cee +money id:ccc started:2026-09-29T0800Z owner:agent1\n",
+        owner: "agent1",
+        filter: "+app",
+        nr: Some(4),
+        messages: &["ccc resumed: Cee"],
+        blocked: 2,
+        ..WAITS
+    },
+    Case {
+        name: "so is one that waits itself, further down the chain",
+        todo: "(A) Want +app dep:bbb\n\
+               Bee id:bbb dep:ccc\n\
+               Cee id:ccc dep:ddd started:2026-09-29T0800Z owner:agent1\n\
+               Dee id:ddd\n",
+        owner: "agent1",
+        filter: "+app",
+        nr: Some(3),
+        messages: &[
+            "ccc resumed: Cee",
+            "ccc is blocked by id:ddd (Dee); work on the blocker or stop the claim",
+        ],
+        ..WAITS
+    },
+    Case {
+        name: "an own claim no wanted task waits on",
+        todo: "(A) Want +app dep:ddd\n\
+               Dee id:ddd\n\
+               Cee id:ccc started:2026-09-29T0800Z owner:agent1\n",
+        owner: "agent1",
+        filter: "+app",
+        nr: Some(3),
+        messages: &["ccc resumed: Cee", "ccc no longer matches the filter"],
+        ..WAITS
+    },
+    Case {
+        name: "an own claim a negated term shuts out",
+        todo: "(A) Want +app dep:ccc\n\
+               Cee @human id:ccc started:2026-09-29T0800Z owner:agent1\n",
+        owner: "agent1",
+        filter: "+app -@human",
+        nr: Some(2),
+        messages: &["ccc resumed: Cee", "ccc no longer matches the filter"],
+        ..WAITS
+    },
+    Case {
+        name: "an own claim only a task outside the filter waits on",
+        todo: "(A) Other dep:ccc\n\
+               (B) Want +app dep:ddd\n\
+               Cee id:ccc started:2026-09-29T0800Z owner:agent1\n\
+               Dee id:ddd\n",
+        owner: "agent1",
+        filter: "+app",
+        nr: Some(3),
+        messages: &["ccc resumed: Cee", "ccc no longer matches the filter"],
+        ..WAITS
+    },
+    Case {
+        name: "an own claim a wanted task waits on, by another sort",
+        todo: "(A) Want +app dep:ccc\n\
+               Cee id:ccc started:2026-09-29T0800Z owner:agent1\n",
+        owner: "agent1",
+        filter: "+app",
+        sort: SortField::File,
+        nr: Some(2),
+        messages: &["ccc resumed: Cee", "ccc no longer matches the filter"],
+        ..WAITS
+    },
+    Case {
         name: "sort by due",
         todo: "(A) Late +x due:2026-10-09\nMid +x due:2026-10-02\n\
                Early +x due:2026-10-01\nNo due +x\n",
@@ -551,10 +786,18 @@ fn by_priority() -> NextParams {
     }
 }
 
+/// The lines of `todo`, `step` apart, with done tasks between them.
+fn spread(todo: &str, step: usize) -> String {
+    let gone = "x 2026-09-28 Gone\n".repeat(step - 1);
+    todo.replace('\n', &format!("\n{gone}"))
+}
+
 #[test]
 fn next_reads_the_first_ready_task() {
-    for case in READS {
-        let dir = folder(case.todo, None);
+    // 64 apart, every task has the same bit of another word of seen bits
+    for (case, step) in READS.iter().flat_map(|c| [(c, 1), (c, 64)]) {
+        let todo = spread(case.todo, step);
+        let dir = folder(&todo, None);
         let mut env = dir.env();
         env.actor = Actor::named(case.owner).expect("actor");
         let params = NextParams {
@@ -566,18 +809,24 @@ fn next_reads_the_first_ready_task() {
             id.and_then(|id| got.snapshot.task(id))
                 .map(|i| i.nr().get())
         };
+        let at = |nr: u32| (nr - 1) * u32::try_from(step).expect("step") + 1;
         let chosen = (nr(got.task), got.lent_by().map(|l| l.1.nr.get()));
-        assert_eq!(chosen, (case.nr, case.lender), "{}", case.name);
-        assert_eq!(got.messages(), said(case.messages), "{}", case.name);
+        let want = (case.nr.map(at), case.lender.map(at));
+        assert_eq!(chosen, want, "{}, {step} apart", case.name);
+        if step == 1 {
+            assert_eq!(got.messages(), said(case.messages), "{}", case.name);
+        }
+        assert_eq!(got.said.len(), case.messages.len(), "{}", case.name);
         let stale: Vec<u32> =
             got.seen.stale.iter().map(|r| r.nr.get()).collect();
-        assert_eq!(stale, case.stale, "{}", case.name);
-        assert_eq!(got.seen.later, case.later, "{}", case.name);
-        assert_eq!(got.seen.blocked, case.blocked, "{}", case.name);
-        assert_eq!(got.seen.claimed, case.claimed, "{}", case.name);
+        let want: Vec<u32> = case.stale.iter().map(|&nr| at(nr)).collect();
+        assert_eq!(stale, want, "{}", case.name);
+        let counts = (got.seen.later, got.seen.blocked, got.seen.claimed);
+        let want = (case.later, case.blocked, case.claimed);
+        assert_eq!(counts, want, "{}: later, blocked, claimed", case.name);
         let resumed = case.messages.iter().any(|m| m.contains(" resumed: "));
         assert_eq!(got.seen.resumed, resumed, "{}", case.name);
-        assert_eq!(dir.todo(), case.todo, "{}", case.name);
+        assert_eq!(dir.todo(), todo, "{}", case.name);
     }
 }
 
@@ -593,28 +842,29 @@ fn next_ignores_the_done_file() {
 
 #[test]
 fn start_claims_and_gives_an_id() {
-    let dir = folder(L, None);
-    let ids = Sequence::list(["k3f9"]);
+    // the twin makes the start give the task it hands over a new id
+    let dir = folder(format!("{L}Twin id:parser\n"), None);
     let mut env = dir.env();
-    env.ids = &ids;
     env.actor = Actor::named("agent1").expect("actor");
     let params = NextParams {
         filter: query("+spec02"),
         sort: SortField::Priority,
     };
     let started = next_start(&env, &params).expect("start");
-    assert!(!started.seen.resumed);
+    let lender = started.lent_by().map(|l| l.1.nr.get());
+    assert_eq!((started.seen.resumed, lender), (false, Some(3)));
     let outcome = started.outcome;
     let todo = dir.todo();
     assert!(todo.contains(
-        "(B) Write docs +spec02 started:2026-09-29T0900Z \
-         owner:agent1 id:k3f9\n"
+        "(A) Write parser +spec01 id:45rk file:specs/01-parser.md \
+         started:2026-09-29T0900Z owner:agent1\n"
     ));
     assert_eq!(
         outcome.messages(),
         said(&[
-            "2 is id:k3f9",
-            "k3f9 started by agent1: Write docs",
+            "4 is now id:45rk (was id:parser); 3 now waits for id:45rk",
+            "45rk started by agent1: Write parser",
+            "3 waits for 45rk",
             "1 stale claim skipped",
         ])
     );
@@ -624,9 +874,7 @@ fn start_claims_and_gives_an_id() {
 #[test]
 fn start_again_returns_the_same_claim() {
     let dir = folder(L, None);
-    let ids = Sequence::list(["k3f9"]);
     let mut env = dir.env();
-    env.ids = &ids;
     env.actor = Actor::named("agent1").expect("actor");
     let params = NextParams {
         filter: query("+spec02"),
@@ -641,7 +889,7 @@ fn start_again_returns_the_same_claim() {
     assert!(again.no_op());
     assert_eq!(
         again.messages(),
-        said(&["k3f9 resumed: Write docs", "1 stale claim skipped"])
+        said(&["parser resumed: Write parser", "1 stale claim skipped"])
     );
 }
 

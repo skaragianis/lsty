@@ -233,7 +233,7 @@ impl Link {
     const fn of(how: Waits) -> Self {
         let (waits, had) = match how {
             Waits::Now => (true, false),
-            Waits::Already => (true, true),
+            Waits::Does | Waits::Already => (true, true),
             Waits::NoLonger => (false, true),
             Waits::DoesNot => (false, false),
         };

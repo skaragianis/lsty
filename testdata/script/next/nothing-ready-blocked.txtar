@@ -1,5 +1,5 @@
-# the filter matches only blocked tasks: the count is said, in the human
-# output and in the json messages
+# the filter matches only blocked tasks and their blocker is claimed: the
+# count is said, in the human output and in the json messages
 env TODO_FILE=$WORK/todo.txt
 exec lsty next --filter +a --no-config
 cmp stdout want
@@ -11,7 +11,7 @@ cmp stdout want-plain
 -- todo.txt --
 Waits +a dep:b
 Waits too +a dep:b
-Other +b id:b
+Other +b id:b started:2026-09-29T0900Z owner:agent9
 -- want --
 nothing ready (2 tasks blocked)
 -- want-plain --

@@ -1,3 +1,5 @@
+# the retry resumes the claim, which a task the filter matches waits on:
+# it is not said to be outside the filter
 env TODO_FILE=$WORK/todo.txt
 env LSTY_OWNER=agent1
 exec lsty next --start --filter +spec02 --no-config
@@ -11,16 +13,16 @@ cmp todo.txt after1
 Buy milk +home
 (B) Write docs +spec02
 (A) Add CLI ls +spec02 dep:parser
-(A) Write parser +spec01 id:parser file:specs/01-parser.md
+(A) Write parser +spec01 id:parser
 (A) Plan offsite +team t:2026-10-05
 (C) Review PR +spec02 started:2026-09-29T0100Z owner:agent9
 x 2026-09-28 Old +spec02
 -- out1 --
-2 (B) Write docs +spec02 started:2026-09-29T0900Z owner:agent1 id:<id1>
-2 is id:<id1>
-<id1> started by agent1: Write docs
+4 (A) Write parser +spec01 started:2026-09-29T0900Z owner:agent1 id:parser
+parser started by agent1: Write parser
+3 waits for parser
 1 stale claim skipped
 -- out2 --
-2 (B) Write docs +spec02 started:2026-09-29T0900Z owner:agent1 id:<id1>
-<id1> resumed: Write docs
+4 (A) Write parser +spec01 started:2026-09-29T0900Z owner:agent1 id:parser
+parser resumed: Write parser
 1 stale claim skipped

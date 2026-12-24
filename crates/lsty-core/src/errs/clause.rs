@@ -237,7 +237,7 @@ impl Of {
             | Self::Added(Added::Added | Added::Named, ..) => Role::Line,
             Self::Stopped(..) | Self::Claim(..) => Role::Redone,
             Self::StartsOn(_)
-            | Self::Waits(Waits::Already | Waits::DoesNot, _)
+            | Self::Waits(Waits::Does | Waits::Already | Waits::DoesNot, _)
             | Self::BlockedBy(..)
             | Self::HasNo(_)
             | Self::HasNoTerm(_)
@@ -492,6 +492,7 @@ pub enum Fixed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the words say each")]
 pub enum Waits {
+    Does,
     Now,
     Already,
     NoLonger,
