@@ -495,7 +495,8 @@ impl Model {
         let Some(ends) = self.selection_ends() else {
             return run(self);
         };
-        let (old, rows) = (self.snap.clone(), self.rows.clone());
+        let old = self.snap.clone();
+        let rows: Vec<Place> = self.rows.iter().map(Row::place).collect();
         self.exit_visual();
         if let Some(i) = tasks.first().and_then(|id| self.row_of(*id)) {
             self.cursor = i;
@@ -507,7 +508,7 @@ impl Model {
             self.cursor = ends.1;
         } else {
             let landing = Landing::of(&old, &self.snap);
-            let at = |i: usize| landed_at(&landing, rows.get(i)?.place());
+            let at = |i: usize| landed_at(&landing, *rows.get(i)?);
             self.resume(Some(Selected::of(ends, at)));
         }
         self.reset_keys();

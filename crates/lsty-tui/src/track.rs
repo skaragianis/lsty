@@ -436,7 +436,7 @@ impl FileMap {
     /// diff pairs the task lines it did not stage.
     fn written(file: &FileRecord) -> Self {
         let followed = exact(file);
-        let mut plain = file.diff_pre_to_post().to_vec();
+        let mut plain = file.diff_pre_to_post();
         let lines = followed.lines.iter().zip(&followed.recorded);
         for (at, (to, recorded)) in plain.iter_mut().zip(lines) {
             if *recorded {
