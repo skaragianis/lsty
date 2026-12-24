@@ -1,13 +1,11 @@
 //! What a message says: its clauses, each read once into what it says of the
 //! tasks it names.
 
-use std::mem::replace;
-
 use lsty_core::{
     errs::{
         self, Added, After, Back as Whose, Clause as C, Fixed, Given, Hint,
         Notice, Of as O, Phrase, Role, Screen, Show, Shown, Source, TaskWords,
-        Unseen, Verb, Waits, Way, Words, lossy,
+        Verb, Waits, Way, Words, lossy,
     },
     ops::Pass,
     todotxt::Line,
@@ -248,8 +246,10 @@ impl Link {
 pub(super) struct Twins {
     pub(super) lines: usize,
     pub(super) left: Left,
-    /// The twin the `:id` step names, when the hint has one.
+    /// The twin the step names: the one `:id` takes, or `show` shows.
     pub(super) step: Option<Name>,
+    /// The steps that show that twin, in place of its `:id`.
+    pub(super) show: Option<Show>,
 }
 
 /// What a refusal of a twin says of the other lines of the id.
@@ -261,20 +261,13 @@ pub(super) enum Left {
     /// and the step; or ` of todo.txt` (the file 0, or 1 for done.txt),
     /// which only tells.
     Bare(Option<usize>),
-    /// `, none shown`: the step that shows them; or, when `true`, `, the
-    /// line it acted on is not shown`.
-    Hidden(Show, bool),
-    /// `, also on line 2, none shown`: the other lines, and the step that
-    /// shows them; `true` for the line acted on not shown beside a row.
-    Unshown(Vec<Name>, Show, bool),
 }
 
 impl Twins {
     /// The tasks the hint names: the other lines of the id, then the twin
-    /// the `:id` step names.
+    /// the step names.
     pub(super) fn names(&self) -> Vec<&Name> {
-        let (Left::Named(names) | Left::Unshown(names, ..)) = &self.left
-        else {
+        let Left::Named(names) = &self.left else {
             return self.step.iter().collect();
         };
         names.iter().chain(&self.step).collect()
@@ -286,6 +279,7 @@ impl Twins {
             lines,
             left: Left::Bare(Some(file.pick(0, 1))),
             step: None,
+            show: None,
         }
     }
 
@@ -300,34 +294,23 @@ impl Twins {
             lines,
             left,
             step: None,
+            show: None,
         }
     }
 
-    /// Reads the screen words `after` it: the `:id` step, or what hides
-    /// the other lines when it names none.
+    /// Reads the screen words `after` it: the `:id` step, or the steps that
+    /// show the twin it would take.
     fn then(&mut self, after: &Screen) {
-        let left = replace(&mut self.left, Left::Bare(None));
-        self.left = match (after, left, &self.step) {
-            (
-                Screen::NewId(at, _),
-                left @ (Left::Named(_) | Left::Bare(None)),
-                None,
-            ) => {
-                self.step = Some(Name::shown(at));
-                left
-            }
-            (Screen::Hidden(show, unseen), Left::Bare(None), None) => {
-                Left::Hidden(show.clone(), *unseen == Unseen::Acted)
-            }
-            (Screen::Hidden(show, unseen), Left::Named(names), None) => {
-                Left::Unshown(names, show.clone(), *unseen == Unseen::Acted)
-            }
-            (_, left, _) => {
-                panic!(
-                    "unknown twin refusal: {left:?} {self:?}, then {after:?}"
-                )
-            }
+        let (Screen::NewId(at, _) | Screen::Shows(_, at)) = after else {
+            panic!("{after:?} after {self:?}");
         };
+        let last = self.step.is_none()
+            && matches!(self.left, Left::Named(_) | Left::Bare(None));
+        assert!(last, "unknown twin refusal: {self:?}, then {after:?}");
+        self.step = Some(Name::shown(at));
+        if let Screen::Shows(show, _) = after {
+            self.show = Some(show.clone());
+        }
     }
 }
 
@@ -1266,8 +1249,12 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
         Screen::IdFindsNone(at) => Kind::Closed(at.clone(), Shut::IdFindsNone),
         // in place of a command, so a hint of the clause before it, where
         // that one names its task by a line
-        Screen::Hidden(show, Unseen::Lone) => {
+        Screen::Hidden(show) => {
             match out.last_mut() {
+                Some(Clause {
+                    kind: Kind::Twins(twins),
+                    ..
+                }) => panic!("{screen:?} after {twins:?}"),
                 Some(Clause {
                     kind:
                         Kind::Blocked(Blocked { then, .. })
@@ -1281,7 +1268,7 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
             }
             return None;
         }
-        Screen::NewId(..) | Screen::Hidden(..) => {
+        Screen::NewId(..) | Screen::Shows(..) => {
             match (last(out), screen) {
                 (Some(Kind::Twins(twins)), _) => twins.then(screen),
                 (

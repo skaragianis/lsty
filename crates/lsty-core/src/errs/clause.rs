@@ -929,8 +929,10 @@ pub enum Screen {
     Opened(String),
     /// A setting was set, and saved to the path when it was.
     Set(String, Option<String>),
-    /// Tasks a step would name are not shown, and the steps that show them.
-    Hidden(Show, Unseen),
+    /// The task a step would name is not shown, and the steps that show it.
+    Hidden(Show),
+    /// The steps that show the twin, so named, no row shows.
+    Shows(Show, Shown),
     /// The command that gives the twin, so named, a new id, after so many
     /// `<Esc>`: over a selection it would be of the tasks selected.
     NewId(Shown, usize),
@@ -954,7 +956,7 @@ pub enum Screen {
     Value(String),
 }
 
-/// The steps that show tasks no row shows.
+/// The steps that show a task no row shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Show {
     esc: usize,
@@ -989,17 +991,6 @@ impl Show {
     pub fn switches(&self) -> &[Hidden] {
         &self.switches
     }
-}
-
-/// What no row shows of a refusal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unseen {
-    /// Every twin of the task.
-    All,
-    /// The twin acted on, though another twin is shown.
-    Acted,
-    /// The task a command would name, and no id finds it.
-    Lone,
 }
 
 /// What failed on screen.

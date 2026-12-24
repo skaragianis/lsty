@@ -75,7 +75,7 @@ pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
 /// line `on`, both as on disk after the key (none when another writer
 /// changed it), against the `files` and `rows` after it. A refusal that
 /// names the other lines of an id names `waits` when it holds that id, as a
-/// new id for it clears nothing, and its `:id` step names `on`, whose new
+/// new id for it clears nothing, and its step names `on`, whose new
 /// id clears the refusal: a `:dep` moves nothing, so a copy of `on` in the
 /// other file is no interrupted move to finish.
 pub(super) fn dep_held(
@@ -89,8 +89,7 @@ pub(super) fn dep_held(
         else {
             continue;
         };
-        let (Left::Named(names) | Left::Unshown(names, ..)) = &twins.left
-        else {
+        let Left::Named(names) = &twins.left else {
             continue;
         };
         let at = |n| line_named(n, rows, files, name);
@@ -102,7 +101,7 @@ pub(super) fn dep_held(
     }
 }
 
-/// The line the `:id` step of a refusal names, if it has one.
+/// The line the step of a refusal names, if it has one.
 type Step = Option<(usize, usize)>;
 
 /// A twin refusal of the task `id`, which the press acted on `press.seen`.
@@ -114,36 +113,39 @@ struct Refusal<'a> {
 }
 
 impl Refusal<'_> {
-    /// The refusal must name every other line of the id, each once and by
-    /// the row it has now or else by its line; or, when none is a row, the
-    /// switch that hides the first of them, or `gc` when none does. A bare
-    /// one counts the lines of its file, or of the first file that has more
-    /// than one, todo.txt first, as a lookup by the id finds them; it acted
-    /// on none of them, so it never says one is hidden while another is a
-    /// row. The `:id` step must name a line whose new id clears the refusal:
-    /// for one that names the other lines, a line pressed that it does not
-    /// name and the command the key runs, if it runs one, does not pass over
-    /// (a line a key moves is one it changes), every line of its file that
-    /// holds the id and was not pressed being named, or, when every line
-    /// named is in the file of a pressed line the command changes and that
-    /// line has a copy with the id in the other file, which a move finishes,
-    /// the first line named; for a bare one, the first line it counts that
-    /// `:id` can take, a row or a line of done.txt. A `:` command runs none
-    /// here, so a pressed twin it leaves in place is checked by the command
-    /// itself (`dep_held` for `:dep`).
+    /// The refusal must name every other line of the id, each once and by the
+    /// row it has now or else by its line. A bare one counts the lines of its
+    /// file, or of the first file that has more than one, todo.txt first, as a
+    /// lookup by the id finds them. The step must name a line whose new id
+    /// clears the refusal, by its line of todo.txt only where it is what shows
+    /// that line: for one that names the other lines, a line pressed that it
+    /// does not name and the command the key runs, if it runs one, does not
+    /// pass over (a line a key moves is one it changes), every line of its
+    /// file that holds the id and was not pressed being named, or, when every
+    /// line named is in the file of a pressed line the command changes and
+    /// that line has a copy with the id in the other file, which a move
+    /// finishes, the first line named; for a bare one, the first line it
+    /// counts that `:id` can take, a row or a line of done.txt, else the
+    /// first. A `:` command runs none here, so a pressed twin it leaves in
+    /// place is checked by the command itself (`dep_held` for `:dep`).
     fn read(&self, twins: &Twins) {
+        let name = self.press.name;
+        let by_line = matches!(twins.step, Some(Name::Line(_)));
+        assert!(by_line == twins.show.is_some(), "{twins:?}: {name}");
         let at = twins.step.as_ref().map(|s| self.line(s));
-        match &twins.left {
-            Left::Named(names) => self.named(twins.lines, names, at),
-            Left::Hidden(show, other) => {
-                assert!(!other, "acted on none: {}", self.press.name);
-                self.hidden(twins.lines, show);
-            }
-            Left::Unshown(names, show, other) => {
+        let other = match &twins.left {
+            Left::Named(names) => {
                 self.named(twins.lines, names, at);
-                self.acted_hidden(show, *other);
+                names.iter().any(|n| Some(self.line(n)) == at)
             }
-            Left::Bare(file) => self.bare(twins.lines, *file, at),
+            Left::Bare(file) => {
+                self.bare(twins.lines, *file, at);
+                false
+            }
+        };
+        if let (Some(show), Some(at)) = (&twins.show, at) {
+            assert!(other || at == self.acted(None), "{at:?}: {name}");
+            self.shown_by(show, at);
         }
     }
 
@@ -181,7 +183,8 @@ impl Refusal<'_> {
         assert!(n == lines, "{n}, not {lines} lines: {name}");
         let shown =
             |at: &&(usize, usize)| self.rows.values().any(|r| r == *at);
-        let first = held.iter().find(|at| at.0 == 1 || shown(at)).copied();
+        let typed = held.iter().find(|at| at.0 == 1 || shown(at));
+        let first = typed.or_else(|| held.first()).copied();
         assert!(step.is_none_or(|at| Some(at) == first), "{name}");
     }
 
@@ -237,14 +240,6 @@ impl Refusal<'_> {
         other.any(|c| line.as_ref().is_some_and(|l| c.copy_of(l)))
     }
 
-    /// The lines of todo.txt that hold the id are `lines`, and the hint
-    /// is of the one the key acted on.
-    fn hidden(&self, lines: usize, show: &Show) {
-        let held = self.on(0);
-        assert!(held.len() == lines, "{lines} lines: {}", self.press.name);
-        self.acted_hidden(show, false);
-    }
-
     /// The line the key acted on: the one the `step` names, else the first
     /// pressed of todo.txt that holds the id, else the first that does.
     fn acted(&self, step: Step) -> Spot {
@@ -256,18 +251,15 @@ impl Refusal<'_> {
             .unwrap_or_else(|| panic!("no line: {}", self.press.name))
     }
 
-    /// The line of todo.txt the key acted on is no row, and `show` has
-    /// each switch that is off and hides it, `gc` when none does, after
-    /// the `<Esc>` to the list; `other` says whether a row shows another twin.
-    fn acted_hidden(&self, show: &Show, other: bool) {
+    /// The line `at` of todo.txt is no row, and `show` has each switch that
+    /// is off and hides it, `gc` when none does, after the `<Esc>` to the
+    /// list.
+    fn shown_by(&self, show: &Show, at: Spot) {
         let name = self.press.name;
         assert_eq!(show.esc(), self.press.escapes, "{name}");
-        let acted = self.acted(None);
-        assert!(!self.rows.values().any(|r| *r == acted), "shown: {name}");
-        let others = self.rows.values().any(|r| r.0 == 0 && self.holds(*r));
-        assert_eq!(others, other, "{name}");
-        let line = line_at(self.press.files[1], acted)
-            .unwrap_or_else(|| panic!("no line {acted:?}: {name}"));
+        assert!(!self.rows.values().any(|r| *r == at), "shown: {name}");
+        let line = line_at(self.press.files[1], at)
+            .unwrap_or_else(|| panic!("no line {at:?}: {name}"));
         assert_eq!(self.hiding(&Line::parse(line)), show.switches(), "{name}");
     }
 

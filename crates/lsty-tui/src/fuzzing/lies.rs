@@ -14,7 +14,7 @@ use lsty_core::{
     errs::{
         self, Added, After, Back, Clause as C, Count, Did, Fixed, Lsty,
         Notice, Of as O, Pass, Phrase, Screen, Show, Shown, Source, TaskWords,
-        Tasks, Unseen, Verb, Waits, Way, Words, render_all,
+        Tasks, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
     todotxt::{Holder, Line, Nr, Tags, TokenView},
@@ -180,7 +180,6 @@ pub(crate) enum Lie {
     IdFindsNoneAsNoId,
     IdStepEsc,
     HiddenSwitch,
-    HiddenAsOtherShown,
     TakesNoTasksCommand,
     NoTaskHeld,
     RunVerb,
@@ -729,12 +728,6 @@ impl Leaf<'_> {
                 ];
                 nth(show, others.map(|other| (Lie::HiddenSwitch, other)), j)
             }
-            Self::Others(other) => flip(
-                other,
-                Lie::HiddenAsOtherShown,
-                [Unseen::All, Unseen::Acted],
-                j,
-            ),
             Self::Verb(verb) => {
                 flip(verb, Lie::RunVerb, [Verb::Reopen, Verb::Id], j)
             }
@@ -1015,7 +1008,8 @@ fn shut_sibling(screen: &Screen, press: &Press<'_>) -> Option<(Lie, Screen)> {
         | Screen::Sorted(_)
         | Screen::Opened(_)
         | Screen::Set(..)
-        | Screen::Hidden(..)
+        | Screen::Hidden(_)
+        | Screen::Shows(..)
         | Screen::NewId(..)
         | Screen::RenewId(..)
         | Screen::Theme(..)
