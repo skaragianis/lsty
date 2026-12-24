@@ -190,8 +190,8 @@ impl<'a> Retelling<'a> {
     /// gives the `dep:` back, what an edit says of such an id (`no task
     /// id:b`, or the lines that share it) goes to `missing`, to say once
     /// after every clause, as an edit does; when it takes the `dep:` off,
-    /// the waiting line as it leaves it is said in its place, as the undo
-    /// of an edit says its line (`undid: 3 C`).
+    /// the waiting line as it leaves it is said in its place, once for all
+    /// its clauses, as the undo of an edit says its line (`undid: 3 C`).
     /// Any other message is said as it is, not copied.
     pub(crate) fn refound<'m>(
         &self,
@@ -241,8 +241,8 @@ impl<'a> Retelling<'a> {
     }
 
     /// Whether the clause `of` of what `waiter` waits for is still said
-    /// (see [`Self::refound`]); each id it names that finds no single task
-    /// goes to `missing`.
+    /// (see [`Self::refound`]); each id it names that finds no single task,
+    /// or the waiting line said in its place, goes to `missing`.
     fn relinked(
         &self,
         (waiter, of): (&errs::Name, &mut errs::Of),
@@ -262,22 +262,23 @@ impl<'a> Retelling<'a> {
         names.retain_mut(|name| {
             found_in(name, by, snap, (!taken).then_some(&mut *missing))
         });
-        if names.is_empty() {
-            let Some(line) = line_in(left, waiter).filter(|_| taken) else {
-                return false;
-            };
-            *of = errs::Of::Line(line);
+        if !names.is_empty() {
+            return true;
         }
-        true
+        let line = taken.then(|| missing.line_of(left, waiter)).flatten();
+        line.map(|line| *of = errs::Of::Line(line)).is_some()
     }
 }
 
-/// What an edit says of the ids that the clauses of a step name and that
-/// find no single task now, each id once.
+/// What is said, once each, in place of the clauses of a step whose ids
+/// find no single task now: what an edit says of each id, or the line of
+/// the task that waited for them, the last one said at `line`: a step says
+/// the clauses of one task together.
 #[derive(Default)]
 pub(crate) struct Missing {
     ids: HashSet<Box<[u8]>, BuildHasherDefault<Fnv>>,
     said: Vec<Msg>,
+    line: Option<Place>,
 }
 
 /// FNV-1a, for the few bytes of an id: the standard hash would cost a redo
@@ -310,6 +311,25 @@ impl Missing {
         } else if let Err(e) = snap.by_id(id) {
             self.said.push(e.said().clone());
         }
+    }
+
+    /// The line `waiter` has in `snap`, where the list shows it, unless it
+    /// is the last one said.
+    fn line_of(
+        &mut self,
+        snap: &Snapshot,
+        waiter: &errs::Name,
+    ) -> Option<Vec<u8>> {
+        let Some(errs::Place::Written(nr)) = waiter.place else {
+            return None;
+        };
+        let source = waiter.source;
+        let at = Some(Place { source, nr });
+        if self.line == at {
+            return None;
+        }
+        self.line = at;
+        Some(snap.line(snap.at(source, nr)?).raw().to_vec())
     }
 
     /// What is said, in the order the ids came.
@@ -367,14 +387,6 @@ const fn takes(way: Way, waits: errs::Waits) -> Option<bool> {
         }
         _ => None,
     }
-}
-
-/// The line `name` has in `snap`, where the list shows it.
-fn line_in(snap: &Snapshot, name: &errs::Name) -> Option<Vec<u8>> {
-    let Some(errs::Place::Written(nr)) = name.place else {
-        return None;
-    };
-    Some(snap.line(snap.at(name.source, nr)?).raw().to_vec())
 }
 
 /// Refines where each line the record `rec` read is in the list its undo
