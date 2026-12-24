@@ -4,7 +4,7 @@
 
 use std::{
     cell::OnceCell,
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
 };
 
 use lsty_core::{
@@ -112,7 +112,11 @@ impl Links {
     /// Finds the dependents that the undo or redo `step` took the link `off`
     /// again, where an outside edit had lost them: the write names their
     /// lines anew. One surely gone comes last, on a line no other has.
-    fn found_again(&mut self, off: &Unlinked, step: StepId) {
+    fn found_again<'a>(
+        &mut self,
+        off: impl Fn() -> &'a Unlinked,
+        step: StepId,
+    ) {
         let ours = self.kept.iter_mut();
         let ours = ours.filter(|k| k.usable() && k.by(step));
         let (mut lost, held): (Vec<_>, Vec<_>) =
@@ -123,6 +127,7 @@ impl Links {
         }
         let mut held: HashSet<_> = held.iter().map(|k| k.link.nr).collect();
         let mut free: HashMap<_, VecDeque<_>> = HashMap::new();
+        let off = off();
         let took = self.names.iter().filter_map(|id| off.get(id));
         for link in took.flatten().filter(|l| held.insert(l.nr)) {
             free.entry(&link.after).or_default().push_back(link.nr);
@@ -495,19 +500,19 @@ impl Yank {
     /// them yet. What the undo of a paste unlinks is off by the cut that the
     /// paste took it from, as `given` says.
     fn keep(&mut self, changes: &[Change], step: Stepped, given: &[Given]) {
-        let mut unlinked = unlinked_by_id(changes);
+        // Each line that lost a link is parsed, and most writes need none.
+        let off = OnceCell::new();
+        let unlinked = || off.get_or_init(|| unlinked_by_id(changes));
         // A new step has none to turn, and the yank may hold many.
         if step.rewound() {
-            for links in self.links.values_mut() {
-                links.kept.iter_mut().for_each(|k| k.rewound(step.id()));
-                links.found_again(&unlinked, step.id());
-            }
+            self.rewound(step.id(), unlinked);
         }
         self.gave_back(changes, step.id());
-        // Most writes unlink none, and each line they took out is parsed.
-        if unlinked.is_empty() {
+        // Each line it took out is parsed.
+        if !changes.iter().any(took_out) || unlinked().is_empty() {
             return;
         }
+        let mut unlinked = off.into_inner().unwrap_or_default();
         let ids: HashMap<&[u8], Vec<u8>> = (changes.iter())
             .filter(|c| took_out(c))
             .filter_map(|c| Some((&c.before[..], id_of(&c.before)?)))
@@ -538,12 +543,25 @@ impl Yank {
         }
     }
 
+    /// Turns what `step`, undone or redone, did to the dependents it holds,
+    /// and finds those that the write took the link `off` again.
+    fn rewound<'a>(
+        &mut self,
+        step: StepId,
+        off: impl Fn() -> &'a Unlinked + Copy,
+    ) {
+        for links in self.links.values_mut() {
+            links.kept.iter_mut().for_each(|k| k.rewound(step));
+            links.found_again(off, step);
+        }
+    }
+
     /// Notes with each dependent a paste would be given that `changes`, the
     /// write `step`, left its line with the link, by any id that has named:
     /// it is the file's again, and the person's to take off.
     fn gave_back(&mut self, changes: &[Change], step: StepId) {
         let linked = changes.iter().filter(|c| may_wait(&c.after));
-        let wrote: HashMap<_, _> =
+        let wrote: BTreeMap<_, _> =
             linked.map(|c| (c.nr_after, &c.after)).collect();
         for Links { names, kept, .. } in self.links.values_mut() {
             let gave = |kept: &&mut Kept| {
