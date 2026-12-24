@@ -13,6 +13,7 @@ use super::{
     has_id, id_at, in_todo, line_at,
     pressed::line_named,
     said::{By, Kind, Left, Name, Twins},
+    waits::on_file,
 };
 use crate::{rows::Shows, sidebar::TOGGLES};
 
@@ -167,9 +168,7 @@ impl Refusal<'_> {
 
     /// The lines of file `f` after the press that hold the id.
     fn on(&self, f: usize) -> Vec<(usize, usize)> {
-        let lines = self.press.files[1][f].split(|b| *b == b'\n').enumerate();
-        let held = lines.filter(|(_, l)| has_id(l, self.id));
-        held.map(|(at, _)| (f, at)).collect()
+        on_file(self.press.files[1], f, self.id.as_bytes())
     }
 
     fn bare(&self, lines: usize, file: Option<usize>, step: Step) {
