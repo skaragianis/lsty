@@ -32,18 +32,20 @@ pub(super) fn waits_on_one(files: &Files, at: Spot, of: &[Spot]) -> bool {
         .any(|&b| waits_for(files, at, id_at(files, b).as_deref()))
 }
 
+/// The lines of `file` that carry `id:` `id`.
+pub(super) fn on_file(files: &Files, file: usize, id: &[u8]) -> Vec<Spot> {
+    let lines = files[file].split(|b| *b == b'\n').enumerate();
+    lines
+        .filter(|(_, l)| Line::parse(l).tags().id == Some(id))
+        .map(|(at, _)| (file, at))
+        .collect()
+}
+
 /// The lines that carry `id:` `id` in the file a `dep:` on it names:
 /// todo.txt when one of its lines does, else done.txt.
 pub(super) fn holders(files: &Files, id: &[u8]) -> Vec<Spot> {
-    let in_file = |file: usize| {
-        let lines = files[file].split(|b| *b == b'\n').enumerate();
-        lines
-            .filter(|(_, l)| Line::parse(l).tags().id == Some(id))
-            .map(|(at, _)| (file, at))
-            .collect::<Vec<_>>()
-    };
     (0..files.len())
-        .map(in_file)
+        .map(|file| on_file(files, file, id))
         .find(|held| !held.is_empty())
         .unwrap_or_default()
 }
