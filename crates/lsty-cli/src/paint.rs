@@ -6,7 +6,7 @@ use std::{borrow::Cow, ops::Range};
 use lsty_core::{
     config::Warning,
     dates::Date,
-    errs::{Error, Lsty, Source},
+    errs::{Error, Source},
     list::{State, Task},
     theme::{Colour, Parts, Profile, Slot, Style, Theme, Today},
     todotxt::{Line, trim_range},
@@ -168,13 +168,13 @@ impl Painter {
     }
 
     /// The lines of an error for people: what the command did before it was
-    /// refused, if anything, then `lsty: message`, then the hint,
-    /// the first word in `error` and the rest in `text`; each command the
-    /// hint gives starts with `lsty`.
+    /// refused, if anything, then `lsty: message`, then the `hint` of
+    /// `err` as the call prints it, the first word in `error` and the rest
+    /// in `text`.
     pub(crate) fn error_lines(
         &self,
         err: &Error,
-        lsty: &Lsty,
+        hint: Option<&str>,
     ) -> Vec<Vec<u8>> {
         let mut head = self.paint(Slot::Error, b"lsty:");
         head.push(b' ');
@@ -190,7 +190,7 @@ impl Painter {
         let note = err.note().map(|m| visible_bytes(&m.cli()).into_owned());
         let mut lines: Vec<_> = note.into_iter().collect();
         lines.push(head);
-        if let Some(hint) = err.hint(lsty) {
+        if let Some(hint) = hint {
             lines.push(
                 self.paint(Slot::Text, format!("hint: {hint}").as_bytes()),
             );

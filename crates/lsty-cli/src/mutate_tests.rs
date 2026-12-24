@@ -607,16 +607,24 @@ fn a_bad_command_line_is_a_usage_error() {
         assert!(ran.err.contains(&text), "{args:?}: {}", ran.err);
         assert_eq!(fake.todo(), FIXTURE, "{args:?}");
     }
-    // spelled once for all the commands a write says, never for none
+    // spelled once for all the commands a call says, never for none
     let reopen = "reopen done:1 done:2 --expect A --expect C --owner bot";
-    for (line, commands) in [("pri 2 A --human", 0), (reopen, 2)] {
+    let rows = [
+        ("pri 2 A --human", 0, "use lsty --owner bot id ", 0),
+        (reopen, 0, "use lsty --owner bot id ", 2),
+        ("do 9 --human", 3, "lsty --human ", 0),
+        ("do a,b --human", 2, "lsty --human ", 0),
+        ("pri --human", 2, "usage: lsty --human pri ", 1),
+        ("do 1 --owner bot", 3, "lsty --owner bot start id:a", 1),
+    ];
+    for (line, code, start, commands) in rows {
         let fake = fake("B id:a\nD id:c\n");
         let fake = fake.file("done.txt", "x A id:a\nx C id:c\n");
         SPELLED.set(0);
         let ran = fake.run(&line.split(' ').collect::<Vec<_>>());
-        assert_eq!(ran.code, 0, "{}", ran.err);
-        let said = ran.out.matches("use lsty --owner bot id ").count();
-        assert_eq!(said, commands, "{}", ran.out);
+        assert_eq!(ran.code, code, "{}", ran.err);
+        let said = [ran.out, ran.err].concat().matches(start).count();
+        assert_eq!(said, commands, "{line}");
         assert_eq!(SPELLED.get(), commands.min(1), "{line}");
     }
 }

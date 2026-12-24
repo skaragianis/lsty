@@ -250,7 +250,7 @@ impl Parsed {
                 words.push("--human".into());
             }
         }
-        Lsty::cli(words, self.opts.has(Opt::Json))
+        Lsty::cli(&words, self.opts.has(Opt::Json))
     }
 }
 

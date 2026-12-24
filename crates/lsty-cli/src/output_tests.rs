@@ -69,7 +69,7 @@ fn error_fields_with_an_task() {
     .with_task(task)
     .with_field("nr", ErrField::Int(5));
     assert_eq!(
-        json_object(&error_fields(&err, &Lsty::CLI)),
+        json_object(&error_fields(&err, err.hint(&Lsty::CLI).as_deref())),
         concat!(
             r#"{"code":"no_task","exit":3,"message":"no task 5","hint":null,"#,
             r#""nr":5,"source":"todo","id":"k3f9","nr":5}"#
@@ -88,7 +88,7 @@ fn a_task_without_an_id_has_a_null_id() {
         Error::new(Code::NoTask, errs::Fail::of(&std::io::Error::other("x")))
             .with_task(task);
     assert!(
-        json_object(&error_fields(&err, &Lsty::CLI))
+        json_object(&error_fields(&err, err.hint(&Lsty::CLI).as_deref()))
             .ends_with(r#""nr":2,"source":"done","id":null}"#)
     );
 }
@@ -111,7 +111,7 @@ fn extra_fields_of_every_kind() {
             .with_field("f_refs", ErrField::Refs(vec![r(2), r(3)]))
             .with_field("g_none", ErrField::Refs(vec![]));
     assert_eq!(
-        json_object(&error_fields(&err, &Lsty::CLI)),
+        json_object(&error_fields(&err, err.hint(&Lsty::CLI).as_deref())),
         concat!(
             r#"{"code":"blocked","exit":3,"message":"m","hint":"your text is in h","#,
             r#""a_null":null,"b_int":-3,"c_str":"s\"","#,

@@ -147,7 +147,7 @@ fn errors_and_warnings_have_their_first_words_painted() {
     let err =
         Error::new(Code::Usage, errs::Fail::of(&std::io::Error::other("bad")))
             .with_hint(errs::Words::Dd);
-    let lines = p.error_lines(&err, &Lsty::CLI);
+    let lines = p.error_lines(&err, err.hint(&Lsty::CLI).as_deref());
     assert_eq!(text(lines[0].clone()), "\x1b[1;91mlsty:\x1b[m bad");
     assert_eq!(text(lines[1].clone()), "hint: use dd to delete");
     let warning =

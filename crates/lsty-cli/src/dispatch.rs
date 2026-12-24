@@ -2,7 +2,7 @@
 //! argument is not a command.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, LazyCell},
     ffi::OsString,
     fs,
     os::unix::ffi::OsStrExt as _,
@@ -519,24 +519,31 @@ impl<'a> Session<'a> {
         written.map_or(errs::EXIT_IO, |()| 0)
     }
 
+    /// Prints `err`, each command it gives started as the call was, so that
+    /// it runs as printed.
     fn fail(&mut self, err: &Error) -> u8 {
-        self.refuse(err, &self.parsed.lsty())
+        let hint = err.hint(LazyCell::new(|| self.parsed.lsty()));
+        self.refused(err, hint.as_deref())
     }
 
-    /// Prints `err` with the commands of its hint and its `usage:` line
-    /// after `lsty`: the options lsty accepted, none for a refusal of the
-    /// call's options, so that each runs as printed.
+    /// Prints `err`, each command it gives started by `lsty`: the bare
+    /// program for a refusal of the call's options.
     fn refuse(&mut self, err: &Error, lsty: &Lsty) -> u8 {
+        self.refused(err, err.hint(lsty).as_deref())
+    }
+
+    /// Prints `err` with its `hint`.
+    fn refused(&mut self, err: &Error, hint: Option<&str>) -> u8 {
         let written = if self.has(Opt::Json) {
             self.write_envelope(
                 &[Field::new(
                     "error",
-                    Json::object(&output::error_fields(err, lsty)),
+                    Json::object(&output::error_fields(err, hint)),
                 )],
                 None,
             )
         } else {
-            let lines = self.error_painter().error_lines(err, lsty);
+            let lines = self.error_painter().error_lines(err, hint);
             self.env.err(&lines)
         };
         written.map_or(errs::EXIT_IO, |()| err.exit())

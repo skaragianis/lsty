@@ -681,7 +681,7 @@ fn keeping_the_text_extends_a_hint() {
     );
     assert_eq!(
         hinted
-            .hint(&Lsty::cli(vec!["--file".into(), "a.txt".into()], false))
+            .hint(&Lsty::cli(&["--file".into(), "a.txt".into()], false))
             .as_deref(),
         Some(
             "use lsty --file a.txt addm for several tasks; your text is \
