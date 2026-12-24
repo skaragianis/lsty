@@ -361,6 +361,55 @@ pub(super) fn pastes_say_gone(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     }
 }
 
+/// A paste says `changed since` of a dependent `J` moved and a priority
+/// then changed, of one whose priority changed with its twins', which
+/// leaves the same lines in another order, of two with one text, each given
+/// a priority of its own, and of one below a line `O` added; and `is gone`
+/// of one that was the last line, with no line break, which `d` may also
+/// cut with the prerequisite. One it put back on a claimed dependent stops
+/// it: both are said of the one line.
+fn changes_are_said() {
+    let five = "B id:b\nH dep:b\n(A) H\n(B) H\n(C) H\n(D) H\nX";
+    let three = "B id:b\nH dep:b\nX";
+    // the setup 16 archives done tasks
+    for ((setup, todo), pressed, said) in [
+        ((0, three), &["dd", "J", "+", "p"][..], "2 changed"),
+        ((0, five), &["dd", "5+", "p"], "1 changed"),
+        (
+            (0, "B id:b\nH dep:b\nH dep:b\nX"),
+            &["dd", "+", "j", "+", "+", "p"],
+            "1, 2 changed since; dep:b not restored",
+        ),
+        (
+            (0, three),
+            &["dd", "O", "A", "<CR>", "j", "+", "p"],
+            "2 changed since",
+        ),
+        (
+            (16, "B id:b\nH dep:b\nH dep:b"),
+            &["dd", "k", "G", "x", "u", "x", "p"],
+            "relinked 1; a dependent of b is gone",
+        ),
+        (
+            (0, "H dep:b\nB id:b\nC dep:b"),
+            &["j", "V", "j", "d"],
+            "2 tasks changed; unblocked 1",
+        ),
+        (
+            (0, "A\nB id:b\nC dep:b started:2026-09-29T0700Z owner:a"),
+            &["gg", "j", "dd", "p"],
+            "relinked 2; 2 stopped: waits for 3 (was claimed by a)",
+        ),
+    ] {
+        let mut side = Side::new(todo.as_bytes(), setup);
+        for key in pressed {
+            side.checked(key, &[]);
+        }
+        let text = side.model.message.text().unwrap_or_default();
+        assert!(text.contains(said), "{pressed:?} said {text}");
+    }
+}
+
 /// The clipboard cut, what the list's own key then left, then a write
 /// behind it, and the paste; what it says, and the checks that refuse it.
 type Counted = (&'static str, [&'static str; 3], Vec<C>, &'static str);
@@ -452,6 +501,7 @@ pub(super) fn pastes_count(files: &impl Fn(&[u8]) -> Files) {
         assert_eq!(got, refused, "{cut:?} {writes:?} {said:?}");
     }
     cuts_count(files);
+    changes_are_said();
 }
 
 /// The checks that refuse what a paste of `clip`, from the first files to

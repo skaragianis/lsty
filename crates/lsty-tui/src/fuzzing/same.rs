@@ -3,7 +3,7 @@
 use lsty_core::{
     dates::Date,
     errs::lossy,
-    todotxt::{Kind as Token, Line, TokenView, is_claim_key},
+    todotxt::{Kind as Token, Line, is_claim_key},
 };
 
 use super::{but_deps, but_tags};
@@ -23,7 +23,7 @@ pub(super) enum Same {
     /// It was given this id, in place of the one it says if it does, on
     /// this day (see `given_id`).
     Id(String, Option<String>, Date),
-    /// It is its line before without its claim tags (see `claim_cut`): a
+    /// It is its line before without its claim tags (see `but_claim`): a
     /// dependent stopped.
     Cut,
 }
@@ -47,7 +47,9 @@ impl Same {
                     > Line::parse(was).deps().count()
             }
             Self::Followed => true,
-            Self::Cut => claim_cut(now, was),
+            Self::Cut => {
+                now.split(|b| *b == b' ').collect::<Vec<_>>() == but_claim(was)
+            }
             Self::Id(id, old, today) => {
                 given_id(now, was, id, *today)
                     && old
@@ -68,12 +70,23 @@ pub(super) fn follows(now: &[u8], id: &str) -> bool {
     line.deps().filter(|d| *d == id.as_bytes()).count() == 1
 }
 
-/// A dependent stopped that the key did not act on is its line before
-/// without its claim tags.
-pub(super) fn claim_cut(now: &[u8], was: &[u8]) -> bool {
-    let claim =
-        |t: &TokenView<'_>| t.kind == Token::Tag && is_claim_key(t.key);
-    now.split(|b| *b == b' ').collect::<Vec<_>>() == but_tags(was, claim)
+/// Whether the line `now` differs from `was` by what all of `said` say of
+/// it, together, and by nothing else: of a line stopped and named by
+/// another clause too, the claim tags, which it had, are off before the
+/// other is judged.
+pub(super) fn all_hold(said: &[&Same], now: &[u8], was: &[u8]) -> bool {
+    let (cut, rest): (Vec<&Same>, Vec<_>) =
+        said.iter().partition(|s| matches!(s, Same::Cut));
+    if cut.is_empty() || rest.is_empty() {
+        return said.iter().all(|s| s.holds(now, was));
+    }
+    let left = but_claim(was).join(&b' ');
+    left != was && rest.iter().all(|s| s.holds(now, &left))
+}
+
+/// The words of a line but its claim tags.
+fn but_claim(line: &[u8]) -> Vec<&[u8]> {
+    but_tags(line, |t| t.kind == Token::Tag && is_claim_key(t.key))
 }
 
 /// A line a press says it wrote, with how it may differ.

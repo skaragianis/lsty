@@ -68,7 +68,7 @@ pub(crate) use said::{
     ClauseKind, Is, KindName, Over, Shut, Sub, Unkept, Unwritten,
     clause_kinds, unchecked,
 };
-use same::{Same, Written, follows};
+use same::{Same, Written, all_hold, follows};
 use waits::{
     blocked, cycle_in, cycle_opens, found_by, no_loop_closed, waits_on,
     waits_on_one,
@@ -1296,7 +1296,7 @@ fn minute(model: &mut Model) {
 /// it adds may go anywhere. A `written` line, a dependent the press says it
 /// unblocked or relinked (by its line after the write), may change in its
 /// `dep:` but nowhere else; one it says it stopped, in its claim tags; one
-/// two clauses name, as each says.
+/// two clauses name, as they say together (see `all_hold`).
 fn kept_lines(
     before: &[Vec<u8>; 2],
     after: &[Vec<u8>; 2],
@@ -1312,10 +1312,9 @@ fn kept_lines(
             .enumerate()
             .filter(|(i, _)| !seen.contains(&(file, *i)));
         let same = |line: &[u8], (j, now): (usize, &[u8])| {
-            let mut said = written.iter().filter(|(at, _)| *at == (file, j));
-            now == line
-                || said.clone().next().is_some()
-                    && said.all(|(_, same)| same.holds(now, line))
+            let said = written.iter().filter(|(at, _)| *at == (file, j));
+            let said: Vec<_> = said.map(|(_, same)| same).collect();
+            now == line || !said.is_empty() && all_hold(&said, now, line)
         };
         if in_place && was.len() == now.len() {
             others.all(|(i, line)| same(line, (i, now[i])))
