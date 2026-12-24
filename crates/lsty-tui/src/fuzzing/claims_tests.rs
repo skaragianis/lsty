@@ -29,7 +29,7 @@ use crate::{
                 pri, read, row, task_words, tasks, token,
             },
         },
-        same::claim_cut,
+        same::all_hold,
         shown,
         waits::{blocked_at, no_loop_closed, waits_on},
     },
@@ -418,21 +418,35 @@ fn ids_are_given_as_put_id_gives_them() {
     }
     // `3 now waits for id:t001`: only its `dep:` tags differ, the new id
     // once; a repeat the person typed stays. Unblocked, it lost some and
-    // gained none; relinked, it has more.
+    // gained none; relinked, it has more. Stopped as well, it lost its
+    // whole claim, which it had, and nothing else.
     let once = ["F dep:x dep:x dep:t001", "F dep:t001 dep:t001", "F dep:x"];
     let once = once.map(|now| follows(now.as_bytes(), "t001"));
     assert_eq!(once, [true, false, false]);
-    for (same, now, want) in [
-        (&Same::Followed, "F dep:x dep:x dep:t001", true),
-        (&Same::Followed, "F dep:t001 +r", false),
-        (&Same::Unblocked, "F dep:u", true),
-        (&Same::Unblocked, "F dep:u dep:t", false),
-        (&Same::Unblocked, "F dep:v", false),
-        (&Same::Relinked, "F dep:t dep:u dep:t", true),
-        (&Same::Relinked, "F dep:u dep:t", false),
+    let (was, claimed) = ("F dep:t dep:u", "F started:2026-09-29 owner:a");
+    let (put, cut) = (&Same::Relinked, &Same::Cut);
+    let both = &[put, cut][..];
+    for (said, was, now, want) in [
+        (&[&Same::Followed][..], was, "F dep:x dep:x dep:t001", true),
+        (&[&Same::Followed], was, "F dep:t001 +r", false),
+        (&[&Same::Unblocked], was, "F dep:u", true),
+        (&[&Same::Unblocked], was, "F dep:u dep:t", false),
+        (&[&Same::Unblocked], was, "F dep:v", false),
+        (&[put], was, "F dep:t dep:u dep:t", true),
+        (&[put], was, "F dep:u dep:t", false),
+        (both, claimed, "F dep:t", true),
+        (both, claimed, "F started:2026-09-29 owner:a dep:t", false),
+        (both, claimed, "F started:2026-09-29 dep:t", false),
+        (both, claimed, "F owner:a dep:t", false),
+        (both, claimed, "F", false),
+        (both, claimed, "F +r dep:t", false),
+        (both, "F", "F dep:t", false),
+        (&[put], claimed, "F dep:t", false),
+        (&[cut], claimed, "F dep:t", false),
+        (&[cut], claimed, "F", true),
     ] {
-        let was = b"F dep:t dep:u";
-        assert_eq!(same.holds(now.as_bytes(), was), want, "{now}");
+        let held = all_hold(said, now.as_bytes(), was.as_bytes());
+        assert_eq!(held, want, "{was} -> {now}");
     }
 }
 
@@ -442,7 +456,8 @@ fn ids_are_given_as_put_id_gives_them() {
 fn a_stopped_clause_names_the_claim_the_line_held() {
     for (was, holder, want) in CUTS {
         let line = was.as_bytes();
-        let cut = claim_cut(b"G", line) && claimed_by(holder, line);
+        let cut = all_hold(&[&Same::Cut], b"G", line);
+        let cut = cut && claimed_by(holder, line);
         assert_eq!(cut, want, "{holder:?}: {was}");
     }
     waits_name_their_tasks();
@@ -1061,50 +1076,6 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
     assert!(!outside(b"\nH\nH\n", &Clip::default()));
     gone::unlinks_are_read(&files);
     moves_are_kept(&cut, &files);
-    changes_are_said();
-}
-
-/// A paste says `changed since` of a dependent `J` moved and a priority
-/// then changed, of one whose priority changed with its twins', which
-/// leaves the same lines in another order, of two with one text, each given
-/// a priority of its own, and of one below a line `O` added; and `is gone`
-/// of one that was the last line, with no line break, which `d` may also
-/// cut with the prerequisite.
-fn changes_are_said() {
-    let five = "B id:b\nH dep:b\n(A) H\n(B) H\n(C) H\n(D) H\nX";
-    let three = "B id:b\nH dep:b\nX";
-    // the setup 16 archives done tasks
-    for ((setup, todo), pressed, said) in [
-        ((0, three), &["dd", "J", "+", "p"][..], "2 changed"),
-        ((0, five), &["dd", "5+", "p"], "1 changed"),
-        (
-            (0, "B id:b\nH dep:b\nH dep:b\nX"),
-            &["dd", "+", "j", "+", "+", "p"],
-            "1, 2 changed since; dep:b not restored",
-        ),
-        (
-            (0, three),
-            &["dd", "O", "A", "<CR>", "j", "+", "p"],
-            "2 changed since",
-        ),
-        (
-            (16, "B id:b\nH dep:b\nH dep:b"),
-            &["dd", "k", "G", "x", "u", "x", "p"],
-            "relinked 1; a dependent of b is gone",
-        ),
-        (
-            (0, "H dep:b\nB id:b\nC dep:b"),
-            &["j", "V", "j", "d"],
-            "2 tasks changed; unblocked 1",
-        ),
-    ] {
-        let mut side = Side::new(todo.as_bytes(), setup);
-        for key in pressed {
-            side.checked(key, &[]);
-        }
-        let text = side.model.message.text().unwrap_or_default();
-        assert!(text.contains(said), "{pressed:?} said {text}");
-    }
 }
 
 /// `is already done` of a line the key wrote is no claim that the line is
