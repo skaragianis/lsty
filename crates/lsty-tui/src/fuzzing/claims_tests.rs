@@ -454,14 +454,10 @@ fn ids_are_given_as_put_id_gives_them() {
 /// names the owner of the line.
 #[test]
 fn a_stopped_clause_names_the_claim_the_line_held() {
+    let today = Date::parse("2026-09-30").unwrap();
     for (was, holder, want) in CUTS {
         let line = was.as_bytes();
-        let cut = all_hold(
-            &[&Same::Cut],
-            b"G",
-            line,
-            Date::parse("2026-09-30").unwrap(),
-        );
+        let cut = all_hold(&[&Same::Cut], b"G", line, today);
         let cut = cut && claimed_by(holder, line);
         assert_eq!(cut, want, "{holder:?}: {was}");
     }

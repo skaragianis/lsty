@@ -150,15 +150,30 @@ fn an_undo_says_each_claim_its_write_changed() {
 /// put in front, and off again when they come back.
 pub(super) fn dated_lines_hold() {
     let today = Date::parse("2026-09-30").unwrap();
+    let (cut, freed, back) = (&Same::Cut, &Same::Unblocked, &Same::Relinked);
     for (said, was, now, want) in [
-        (&[&Same::Cut][..], "owner:a x F", "2026-09-30 x F", true),
-        (&[&Same::Cut], "owner:a x F", "2026-09-29 x F", false),
-        (&[&Same::Cut], "owner:a F", "2026-09-30 F", false),
-        (&[&Same::Unblocked], "dep:t x F", "2026-09-30 x F", true),
-        (&[&Same::Relinked], "2026-09-30 x F", "dep:t x F", true),
-        (&[&Same::Relinked], "2026-09-29 x F", "dep:t x F", false),
+        (cut, "owner:a x F", "2026-09-30 x F", true),
+        (cut, "owner:a x F", "2026-09-29 x F", false),
+        (cut, "owner:a F", "2026-09-30 F", false),
+        (freed, "dep:t x F", "2026-09-30 x F", true),
+        (back, "2026-09-30 x F", "dep:t x F", true),
+        (back, "2026-09-29 x F", "dep:t x F", false),
+        // a line with a date of its own gets no other, and no other day's
+        // date is put
+        (
+            freed,
+            "2026-09-29 dep:t F",
+            "2026-09-30 2026-09-29 F",
+            false,
+        ),
+        (
+            freed,
+            "x 2026-09-01 dep:t F",
+            "x 2026-09-30 2026-09-29 2026-09-01 F",
+            false,
+        ),
     ] {
-        let held = all_hold(said, now.as_bytes(), was.as_bytes(), today);
+        let held = all_hold(&[said], now.as_bytes(), was.as_bytes(), today);
         assert_eq!(held, want, "{was} -> {now}");
     }
 }
