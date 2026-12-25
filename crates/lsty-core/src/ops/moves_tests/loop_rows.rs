@@ -70,4 +70,36 @@ pub(super) const ROWS: &[Case] = &[
         op: Op::Restore(false),
         ..BASE
     },
+    // archived without its mark: its text is not changed, and it is open
+    Case {
+        name: "reopen of an unmarked archived task that waits for itself",
+        todo: "",
+        done: Some("T10 id:c dep:c\n"),
+        refs: "done:1",
+        err: Some((Code::Cycle, "done:1 → done:1 is a dependency cycle", "")),
+        op: Op::Reopen,
+        ..BASE
+    },
+    Case {
+        name: "restore of an unmarked archived task that waits for itself",
+        todo: "",
+        done: Some("T10 id:c dep:c\n"),
+        refs: "done:1",
+        err: Some((Code::Cycle, "done:1 → done:1 is a dependency cycle", "")),
+        op: Op::Restore(false),
+        ..BASE
+    },
+    Case {
+        name: "reopen of an unmarked archived task that an open one waits for",
+        todo: "U id:d dep:c\n",
+        done: Some("T10 id:c dep:d\n"),
+        refs: "done:1",
+        err: Some((
+            Code::Cycle,
+            "done:1 → 1 → done:1 is a dependency cycle",
+            "use lsty undep 1 on done:1 first",
+        )),
+        op: Op::Reopen,
+        ..BASE
+    },
 ];

@@ -281,8 +281,10 @@ impl Look<'_> {
             let was = |_: &_| tx.led(task).is_some_and(|t| tx.was_on_loop(t));
             return found.filter(|path| !was(path));
         }
-        // a text put back as it was read is no write
-        if read.is_some_and(|t| *tx.snap.line(t).raw() == *row.raw) {
+        // a text put back as it was read is no write, where it was read: one
+        // archived without its mark comes back as it is, and is open there
+        let same = |t| *tx.snap.line(t).raw() == *row.raw;
+        if !row.added && read.is_some_and(same) {
             return None;
         }
         if named || task.cycle() {
