@@ -11,14 +11,14 @@ use lsty_cli::{Inline, Places};
 use lsty_core::{
     dates::Clock,
     errs::{
-        self, Clause, Code, Count, Did, Fixed, Msg, Notice, Nr, Of, Role,
-        Screen, Show, Shown, Source, Tasks,
+        self, After, Clause, Code, Count, Did, Fixed, Given, Msg, Notice, Nr,
+        Of, Role, Screen, Show, Shown, Source, Tasks, Verb,
     },
     keys::Action,
     list::{Claim, Snapshot, TaskId},
     ops::{
-        self, ClaimOpts, DoOpts, Env, FileRecord, Keeps, Outcome, Pass,
-        PriPair, Target, UndoRecord, Unmarked, held_back,
+        self, Actor, ClaimOpts, DoOpts, Env, FileRecord, Keeps, Outcome, Pass,
+        PriPair, Target, UndoRecord, Unmarked, held_back, passing,
     },
     todotxt::{Line, Priority},
 };
@@ -777,16 +777,19 @@ impl Model {
     }
 
     /// Whether a refused press is over one closed task that `x` cannot reopen,
-    /// for another line with its id: words that name `x` would be untrue.
+    /// for another line with its id or a loop it would be on: words that name
+    /// `x` would be untrue.
     fn stays_closed(&self, tasks: &[TaskId]) -> bool {
         let [id] = tasks else { return false };
+        let reopen = (Verb::Reopen, After::None);
+        let by = (&Actor::Human, Given::default());
+        let keeps = Keeps::default();
+        let asked = (&self.snap, &keeps);
         self.snap.task(*id).is_some_and(|task| {
-            held_back(
-                (&self.snap, &Keeps::default()),
-                task,
-                Source::Todo,
-                |t| t == task,
-            ) == Some(true)
+            // of a line of the todo file, `passing` leaves it to the reopening
+            // to name the twin
+            held_back(asked, task, Source::Todo, |t| t == task) == Some(true)
+                || passing(asked, task, reopen, by) != Ok(Verb::Reopen)
         })
     }
 

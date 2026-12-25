@@ -99,7 +99,8 @@ pub(super) fn unfinished(
 /// can only delete.
 pub fn reopens_empty(line: &Line) -> bool {
     let leaves = leaves(line);
-    line.holds() > Holds::Nothing && line.texts().all(|t| leaves(&t))
+    // most lines end this at their first word
+    line.texts().all(|t| leaves(&t)) && line.holds() > Holds::Nothing
 }
 
 /// Whether `open` is the line that reopening `line` gives, on whatever day

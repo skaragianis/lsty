@@ -115,7 +115,7 @@ impl Side {
 /// Whether the task of `line` is done as `(state, text)` says: named by
 /// `text` as core names it, by the line before the key (`was`; for an undo,
 /// which puts the line back, `line`), and (but for an undo) in `state`, as it
-/// was not before the key.
+/// was not before the key, with the words it had.
 pub(super) fn done_held(
     (state, text): (Pass, &TaskWords),
     [line, was]: [&Line; 2],
@@ -123,12 +123,13 @@ pub(super) fn done_held(
 ) -> bool {
     let named = if undo { line } else { was };
     let done = |l: &Line| in_state(state, l, false, "");
-    TaskWords::of(named) == *text && (undo || done(line) && !done(was))
+    TaskWords::of(named) == *text
+        && (undo || done(line) && !done(was) && line.text() == was.text())
 }
 
 /// Whether the key archived a done line in `state` for the task `task`,
 /// named by `text` as core names it, by the line before the key; the
-/// archived line is held to the state only.
+/// archived line is held to the state and to those words.
 pub(super) fn archived_held(
     press: &Press<'_>,
     task: &Name,

@@ -136,6 +136,14 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "reopen of a done line that is its mark alone",
+        todo: "x \nB\n",
+        ops: &[Op::Reopen],
+        want: "\nB\n",
+        msgs: &["1 reopened"],
+        ..BASE
+    },
+    Case {
         name: "a claimed line of tags is named without its claim",
         todo: "+proj started:2026-09-29T0800Z owner:a1 id:k\n",
         ops: &[Op::Do],

@@ -7,7 +7,7 @@ use super::*;
 
 /// An archived echo says a done line the files did not have before, and
 /// names its task by the line before the key, whose words a line of only a
-/// claim tag does not keep once done.
+/// claim tag does not keep once done; the line done keeps the words it had.
 pub(super) fn echoes_say_the_line_before(
     echo: impl Fn(Vec<C>, [&Files; 2]) -> bool,
 ) {
@@ -34,6 +34,14 @@ pub(super) fn echoes_say_the_line_before(
     let open = [owner.to_vec(), Vec::new()];
     let shut = [b"x 2026-09-29 owner:agent3".to_vec(), Vec::new()];
     assert!(echo(vec![done(1, "owner:agent3")], [&open, &shut]));
+    // A line done with other words than it had is not the task done.
+    let after_g = closed(b"x 2026-09-29 G id:e");
+    assert!(!echo(archived_done("E"), [&fresh, &after_g]));
+    let [e, g] = [b"x 2026-09-29 E id:e", b"x 2026-09-29 G id:e"]
+        .map(|l| [l.to_vec(), Vec::new()]);
+    let open = [b"E id:e".to_vec(), Vec::new()];
+    assert!(echo(vec![done(1, "E")], [&open, &e]));
+    assert!(!echo(vec![done(1, "E")], [&open, &g]));
 }
 
 /// A done line the press's step paired with todo lines is judged on each
