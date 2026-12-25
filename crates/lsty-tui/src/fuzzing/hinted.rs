@@ -2,7 +2,7 @@
 //! clause's kind.
 
 use lsty_core::{
-    errs::{After, Verb, Words},
+    errs::{After, Before, Verb, Words},
     ops::Pass,
 };
 
@@ -23,17 +23,31 @@ impl Side {
         usize::from(line) + usize::from(visual)
     }
 
-    /// How many `<Esc>` end the selection, which a `:` line would be of: one
-    /// for a prompt, one for a panel that has the focus, and its own, which
-    /// is that of the `:` line too.
-    pub(super) fn ends(&self) -> usize {
-        let line = matches!(self.model.keys_to(), Keys::Line);
-        let panel = self.model.focus != Focus::List;
-        match (&self.model.visual, self.on_colon()) {
-            (None, _) => 0,
-            (_, true) => 1,
-            _ => 1 + usize::from(line) + usize::from(panel),
+    /// The keys a command comes after, `aimed` at the tasks selected or
+    /// not. A line and a field take what is typed, so they end first: the
+    /// `:` line takes the selection with it, which `gv` gives back to an
+    /// aimed command. One that names its tasks would be of the selection:
+    /// that ends too, after the panel that has the focus.
+    pub(super) fn ends(&self, aimed: bool) -> Before {
+        let ends = if aimed { 0 } else { self.selection_ends() };
+        match self.model.keys_to() {
+            Keys::Line if self.on_colon() => {
+                [Before::Esc(1), Before::EscGv][usize::from(aimed)]
+            }
+            Keys::Line => Before::Esc(ends + 1),
+            Keys::List => Before::Esc(ends),
+            Keys::Field => Before::Discard,
+            Keys::Picker | Keys::Theme | Keys::Output => {
+                panic!("a hint under a popup or the output view")
+            }
         }
+    }
+
+    /// How many `<Esc>` end the selection, when there is one: its own, and
+    /// one for the panel that has the focus.
+    fn selection_ends(&self) -> usize {
+        let panel = usize::from(self.model.focus != Focus::List);
+        self.model.visual.as_ref().map_or(0, |_| 1 + panel)
     }
 }
 

@@ -96,10 +96,12 @@ pub enum Clause {
     NothingReady(Vec<(usize, Skip)>),
     /// Fixed words that name no task.
     Said(Fixed),
-    /// What to do about it.
-    Hint(Hint),
-    /// What to do about a refusal, after it on the status line.
-    Tail(Hint),
+    /// What to do about it: the keys before its command, none but on
+    /// screen, and the hint.
+    Hint(Before, Hint),
+    /// What to do about a refusal, after it on the status line: the keys
+    /// before its command, and the hint.
+    Tail(Before, Hint),
     /// What an undo or a redo says before the clauses of its key, or
     /// (`false`) before why it can't run.
     Way(Way, bool),
@@ -193,8 +195,8 @@ impl Clause {
             | Self::ChangedSince(_)
             | Self::NothingReady(_)
             | Self::Said(_)
-            | Self::Hint(_)
-            | Self::Tail(_)
+            | Self::Hint(..)
+            | Self::Tail(..)
             | Self::Way(..)
             | Self::Screen(_)
             | Self::TakesNoTasks(_)
@@ -933,12 +935,11 @@ pub enum Screen {
     Hidden(Show),
     /// The steps that show the twin, so named, no row shows.
     Shows(Show, Shown),
-    /// The command that gives the twin, so named, a new id, after so many
-    /// `<Esc>`: over a selection it would be of the tasks selected.
-    NewId(Shown, usize),
-    /// The command that gives the task, so named, a new id, after so many
-    /// `<Esc>`: its own finds none.
-    RenewId(Shown, usize),
+    /// The command that gives the twin, so named, a new id, after its keys.
+    NewId(Shown, Before),
+    /// The command that gives the task, so named, a new id, after its keys:
+    /// its own finds none.
+    RenewId(Shown, Before),
     /// A theme was chosen, and saved to the path when it was.
     Theme(String, Option<String>),
     /// The task stopped matching the view: it hides soon.
@@ -954,6 +955,24 @@ pub enum Screen {
     Filter(String),
     /// An option as `:set NAME?` shows it, as `:set` takes it back.
     Value(String),
+}
+
+/// The keys that lead from where a message is read to where the command it
+/// names runs as printed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Before {
+    /// So many `<Esc>`.
+    Esc(usize),
+    /// `<Esc>gv`: the `:` line and VISUAL end, and the selection is back.
+    EscGv,
+    /// `<C-g>`: the field closes, and its text is dropped.
+    Discard,
+}
+
+impl Default for Before {
+    fn default() -> Self {
+        Self::Esc(0)
+    }
 }
 
 /// The steps that show a task no row shows.

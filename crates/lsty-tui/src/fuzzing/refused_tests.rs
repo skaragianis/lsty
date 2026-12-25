@@ -41,7 +41,10 @@ pub(super) fn writes_nothing() {
     let lines: &[u8] = b"dep:b\nA x\n(A) a (B)\n+p dep:b\nE id:b";
     let files: Files = [lines.to_vec(), Vec::new()];
     let wrote: Files = [[lines, b"\nB"].concat(), Vec::new()];
-    let now_on = vec![C::Tail(Hint::NowOn("b".into(), vec![row(5)]))];
+    let now_on = vec![C::Tail(
+        Before::default(),
+        Hint::NowOn("b".into(), vec![row(5)]),
+    )];
     let one = |said| vec![said];
     let holds = |said: &[C], aim, after| {
         let mut press = press(&behind, &[(0, 1)]);
@@ -51,15 +54,18 @@ pub(super) fn writes_nothing() {
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     // a kind no hint follows says none
-    let one_id = C::Tail(Hint::Words(Words::OneId));
+    let one_id = C::Tail(Before::default(), Hint::Words(Words::OneId));
     let there_hinted = vec![fixed(2, Fixed::AlreadyThere), one_id];
     let stamp = |n| {
-        let words = C::Tail(Hint::Words(Words::StampWord));
+        let words = C::Tail(Before::default(), Hint::Words(Words::StampWord));
         vec![fixed(n, Fixed::StampByText), words]
     };
     let emptied = |n| {
         let del = Hint::Run(Call::test(Verb::Del, vec![row(n)], After::None));
-        vec![fixed(n, Fixed::WouldBeEmpty), C::Tail(del)]
+        vec![
+            fixed(n, Fixed::WouldBeEmpty),
+            C::Tail(Before::default(), del),
+        ]
     };
     // a stamp is changed by text only, and a word becomes one only right
     // after the stamps of its line; a task is emptied of tags only; a move
@@ -274,7 +280,7 @@ pub(super) fn a_line_not_added_is_named_by_its_words(rows: &Rows) {
     let added = |shown, draft| {
         let mut press = press(rows, &[]);
         let name = lsty_core::errs::Name::on_screen(shown);
-        let one = C::Hint(Hint::Words(Words::OneId));
+        let one = C::from(Hint::Words(Words::OneId));
         press.said = read([C::Of(name, O::AlreadyHasId("a".into())), one]);
         press.draft = draft;
         press.name_draft();

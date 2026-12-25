@@ -28,8 +28,10 @@ fn a_key_is_dim_on_a_loop_only_where_the_press_is_refused() {
         A started:2026-09-29T0900Z id:a dep:b\n";
     const ON_A: &str =
         "2 → 3 → 2 is a dependency cycle — use :undep 2 on 3 first";
+    const ON_A_V: &str = "2 → 3 → 2 is a dependency cycle — use <Esc>, then :undep 2 on 3 first";
     const ON_DOING: &str =
         "3 → 1 → 3 is a dependency cycle — use :undep 3 on 1 first";
+    const ON_DOING_V: &str = "3 → 1 → 3 is a dependency cycle — use <Esc>, then :undep 3 on 1 first";
     const UP: Command = Command::Step { forward: true };
     let back = Command::Step { forward: false };
     let dim_by = Answer::CoreRefuses;
@@ -41,8 +43,8 @@ fn a_key_is_dim_on_a_loop_only_where_the_press_is_refused() {
         (LOOP, "j", Up, "<C-a>", dim_by(UP), ON_A),
         (LOOP, "j", Down, "<C-x>", dim_by(back), ON_A),
         (LOOP, "j", DueToday, "gD", dim_by(Command::Due), ON_A),
-        (LOOP, "Vj", Up, "<C-a>", dim_by(UP), ON_A),
-        (LOOP, "Vj", DueToday, "gD", dim_by(Command::Due), ON_A),
+        (LOOP, "Vj", Up, "<C-a>", dim_by(UP), ON_A_V),
+        (LOOP, "Vj", DueToday, "gD", dim_by(Command::Due), ON_A_V),
         (LOOP, "<C-a>j", Repeat, ".", dim_by(UP), ON_A),
         (LOOP, "", Up, "<C-a>", lit(UP), ""),
         (LOOP, "", DueToday, "gD", lit(Command::Due), ""),
@@ -51,7 +53,7 @@ fn a_key_is_dim_on_a_loop_only_where_the_press_is_refused() {
         (LOOP, "Vj", Wontdo, "T", lit(Command::Wontdo), ""),
         (LOOP, "Vj", Delete, "d", lit(Command::Delete), ""),
         (DOING, "jj", Toggle, "t", dim_by(Command::Stop), ON_DOING),
-        (DOING, "jVj", Toggle, "t", dim_by(Command::Stop), ON_DOING),
+        (DOING, "jVj", Toggle, "t", dim_by(Command::Stop), ON_DOING_V),
         (DOING, "jj", Stop, "<F9>", dim_by(Command::Stop), ON_DOING),
         (DOING, "j", Toggle, "t", lit(Command::Stop), ""),
         // the task of the loop is not underway

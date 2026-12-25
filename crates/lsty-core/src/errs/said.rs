@@ -9,7 +9,8 @@ use std::{
 use super::{
     FoundId, Nr, Source,
     clause::{
-        ById, Clause, Count, Fail, Fixed, Hint, Of, Settle, Shown, Words,
+        Before, ById, Clause, Count, Fail, Fixed, Hint, Of, Settle, Shown,
+        Words,
     },
     quote::shell_words,
     words,
@@ -663,13 +664,13 @@ impl From<Fail> for Msg {
 
 impl From<Hint> for Clause {
     fn from(hint: Hint) -> Self {
-        Self::Hint(hint)
+        Self::Hint(Before::default(), hint)
     }
 }
 
 impl From<Hint> for Msg {
     fn from(hint: Hint) -> Self {
-        Clause::Hint(hint).into()
+        Clause::from(hint).into()
     }
 }
 
@@ -742,7 +743,7 @@ impl Clause {
                 each(Names::One(name));
                 each(Names::Blockers(blockers));
             }
-            Self::Hint(hint) | Self::Tail(hint) => hint.each_part(each),
+            Self::Hint(_, hint) | Self::Tail(_, hint) => hint.each_part(each),
             Self::IdInBoth(..)
             | Self::IdOnLinesOf(..)
             | Self::IdLeftIn(..)

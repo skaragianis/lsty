@@ -41,7 +41,7 @@ const AFTER_A_COPY: [Row; 6] = [
         ),
         "",
         "s:reopen 2 3 4<CR>",
-        "4 → 1 → 4 is a dependency cycle — use :undep 1 on 4 first",
+        "4 → 1 → 4 is a dependency cycle — use <Esc>, then :undep 1 on 4 first",
     ),
     (
         ("B id:b\nQ\n", STOPS),

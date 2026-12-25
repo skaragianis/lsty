@@ -503,7 +503,7 @@ impl Model {
             Err(e) => {
                 let hint = e.hint_said().and_then(Msg::clause);
                 let taken =
-                    matches!(hint, Some(Clause::Hint(Hint::NowOn(..))));
+                    matches!(hint, Some(Clause::Hint(_, Hint::NowOn(..))));
                 if !taken
                     && matches!(e.code(), Code::ExpectMismatch | Code::Cycle)
                 {

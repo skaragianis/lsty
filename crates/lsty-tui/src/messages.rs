@@ -2,7 +2,7 @@
 //! operations.
 
 use lsty_core::{
-    errs::{self, Clause, Msg, Notice, Screen},
+    errs::{self, Before, Clause, Msg, Notice, Screen},
     todotxt::Line,
 };
 
@@ -26,8 +26,8 @@ pub(crate) enum Tone {
 pub(crate) fn hinted(e: &errs::Error) -> Msg {
     let hint = e.hint_said().map_or(&[][..], Msg::clauses);
     hint.iter().fold(e.said().clone(), |msg, clause| {
-        msg.with(if let Clause::Hint(hint) = clause {
-            Clause::Tail(hint.clone())
+        msg.with(if let Clause::Hint(_, hint) = clause {
+            Clause::Tail(Before::default(), hint.clone())
         } else {
             clause.clone()
         })

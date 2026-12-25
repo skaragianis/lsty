@@ -3,9 +3,9 @@
 
 use lsty_core::{
     errs::{
-        self, Added, After, Back as Whose, Clause as C, Fixed, Given, Hint,
-        Notice, Of as O, Phrase, Role, Screen, Show, Shown, Source, TaskWords,
-        Verb, Waits, Way, Words, lossy,
+        self, Added, After, Back as Whose, Before, Clause as C, Fixed, Given,
+        Hint, Notice, Of as O, Phrase, Role, Screen, Show, Shown, Source,
+        TaskWords, Verb, Waits, Way, Words, lossy,
     },
     ops::Pass,
     todotxt::Line,
@@ -1014,8 +1014,9 @@ pub(super) struct Message {
     /// It was said where tasks are selected, which leaves out the names
     /// a selection gives and a hint of one task.
     pub(super) selected: bool,
-    /// How many `<Esc>` its `:id` step comes after, when it has one.
-    pub(super) ends: Option<usize>,
+    /// The keys each command it names comes after, and whether the command
+    /// is aimed at the tasks selected.
+    pub(super) keys: Vec<(Before, bool)>,
     pub(super) clauses: Vec<Clause>,
 }
 
@@ -1055,17 +1056,22 @@ impl Message {
             }
             read((c, role), selected, &mut clauses);
         }
-        let ends = all.iter().find_map(|(_, c, _)| {
-            let C::Screen(Screen::NewId(_, esc) | Screen::RenewId(_, esc)) = c
+        let keys = all.iter().filter_map(|(_, c, _)| {
+            if let C::Hint(keys, hint) | C::Tail(keys, hint) = c {
+                return Some((*keys, aimed(hint, selected)?));
+            }
+            let C::Screen(Screen::NewId(_, keys) | Screen::RenewId(_, keys)) =
+                c
             else {
                 return None;
             };
-            Some(*esc)
+            Some((*keys, false))
         });
+        let keys = keys.collect();
         Self {
             way,
             selected,
-            ends,
+            keys,
             clauses,
         }
     }
@@ -1110,6 +1116,32 @@ impl Message {
             (Kind::Deleted, Of::Deleted) => c.name.as_slice(),
             _ => &[],
         })
+    }
+}
+
+/// Whether the command of `hint` is aimed at the tasks `selected`: whether
+/// it leaves its own out; `None` for a hint that is no command to type.
+pub(super) fn aimed(mut hint: &Hint, selected: bool) -> Option<bool> {
+    while let Hint::Blocked(Some(or)) = hint {
+        hint = or;
+    }
+    match hint {
+        Hint::Run(call) | Hint::StartFirst(call) => {
+            Some(Name::called(call.names(), selected).is_empty())
+        }
+        Hint::Undep(..)
+        | Hint::NewId(..)
+        | Hint::RenewId(..)
+        | Hint::ById(_)
+        | Hint::Words(
+            Words::Help | Words::HelpCommands | Words::Claimed | Words::Addm,
+        ) => Some(false),
+        Hint::Blocked(_)
+        | Hint::PriorityFirst(_)
+        | Hint::Usage(_)
+        | Hint::Words(_)
+        | Hint::KeptIn(_)
+        | Hint::NowOn(..) => None,
     }
 }
 
@@ -1168,8 +1200,8 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
             Some(kind) => (None, kind),
             None => return,
         },
-        C::Tail(hint) => return tail((hint, role), out, selected),
-        C::Hint(hint) => return hinted(hint, out, selected),
+        C::Tail(_, hint) => return tail((hint, role), out, selected),
+        C::Hint(_, hint) => return hinted(hint, out, selected),
         C::Way(_, true) => return,
         C::DependentChanged(i, n) => (None, Kind::ChangedSince(i.clone(), *n)),
         C::ChangedSince(names) => return left(names, role, out),

@@ -3,7 +3,9 @@
 
 use std::{fmt::NumBuffer, io::Write as _};
 
-use lsty_core::errs::{Lsty, Msg, Name, Shown, lossy, render_all};
+use lsty_core::errs::{
+    Before, Clause, Lsty, Msg, Name, Shown, lossy, render_all,
+};
 
 use crate::messages::Tone;
 
@@ -127,6 +129,17 @@ impl Said {
         all.push_str(&owned(text));
         self.text = Some(all);
         self.msgs.extend(note);
+    }
+
+    /// Puts `keys` before the command of each hint.
+    pub(crate) fn key(&mut self, keys: Before) {
+        let mut said = std::mem::take(&mut self.msgs);
+        for clause in said.iter_mut().flat_map(Msg::clauses_mut) {
+            if let Clause::Hint(before, _) = clause {
+                *before = keys;
+            }
+        }
+        self.rename(said, self.selected);
     }
 
     /// Clears the message and its tone.
