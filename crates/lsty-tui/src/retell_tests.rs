@@ -162,7 +162,7 @@ const LINE_LOOP_LOST: &str = "can't undo: line 1 → 1 → line 1 would be a \
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is what `p` pastes.
-const REFUSED: [Row<'_>; 70] = [
+const REFUSED: [Row<'_>; 76] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -748,6 +748,86 @@ const REFUSED: [Row<'_>; 70] = [
         "moved 2 tasks; relinked 1; a dependent of b changed since; \
          dep:b not restored; 2 dependents of a changed since; \
          dep:a not restored",
+    ),
+    (
+        "A id:a\nB id:b\nC id:c\nH dep:c dep:a dep:b\nJ dep:c dep:b dep:a\n",
+        &[
+            Keys(":del 3<CR>:del 1<CR>:del 1<CR>"),
+            Outside("\n\n\nH dep:b\nJ\n"),
+            Keys("uuu"),
+            Keys("Gp"),
+        ],
+        "moved 3 tasks; relinked 1, 2; a dependent of b changed since; \
+         dep:b not restored; a dependent of a changed since; \
+         dep:a not restored; 2 dependents of c changed since; \
+         dep:c not restored",
+    ),
+    // also where the line had no link between the cuts
+    (
+        "A id:a\nB id:b\nH dep:a\nK dep:b\nM dep:a\n",
+        &[
+            Keys(":del 1<CR>:tag 2 dep:b<CR>:del 1<CR>"),
+            Outside("\n\nH\nK now\nM now\n"),
+            Keys("uuu"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; relinked 1; a dependent of b changed since; \
+         dep:b not restored; a dependent of a changed since; \
+         dep:a not restored",
+    ),
+    // and of a cut of the task that the refused step made a line wait for:
+    // a line put back to what the cut left is a changed one
+    (
+        "A id:a\nH id:h dep:x\nJ dep:a\nM dep:a\nX id:x\n",
+        &[
+            Keys(":del 1<CR>:append 2 z<CR>GoA id:a<CR><Esc>"),
+            Keys(":replace 1 H id:h dep:a<CR>"),
+            Outside(
+                "\nH id:h dep:a\nJ\nM now\nX id:x dep:h\n\
+                 2026-09-29 A id:a\n",
+            ),
+            Keys("u"),
+            Keys("u"),
+            Keys("u"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 1 task; 2 dependents of a changed since; dep:a not restored",
+    ),
+    // a step refused with no link of its own leaves those as they were
+    (
+        "A id:a\nB id:b\nH dep:b dep:a\nJ dep:b dep:a\n",
+        &[
+            Keys(":del 1,2<CR>:append 1 z<CR>"),
+            Outside("\n\nH\nJ z\n"),
+            Keys("uu"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; relinked 1; a dependent of a changed since; \
+         dep:a not restored; a dependent of b changed since; \
+         dep:b not restored",
+    ),
+    // a link given since, put back by another program and undone
+    (
+        "A id:a\nH dep:a\nI dep:a\nJ dep:a\nD\n",
+        &[
+            Keys("dd"),
+            Keys("GoA id:a<CR><Esc>:tag 2 dep:a<CR>"),
+            Outside("\nH dep:a\nI\nJ\nD\nA id:a\n"),
+            Keys("j"),
+            Outside("Q\nH dep:a\nI dep:a\nJ\nD now\nA id:a\n"),
+            Keys("uuu"),
+            Keys("Gp"),
+        ],
+        "pasted 1 task; relinked 3, 4; a dependent of a changed since; \
+         dep:a not restored",
+    ),
+    // each of many cut at once keeps its own
+    (
+        "A id:a\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\n\
+         H id:h\nI id:i\nJ id:j\nWaits dep:j\n",
+        &[Keys("10dd"), Keys("Gp")],
+        "moved 10 tasks; relinked 1",
     ),
     // a tag lsty has no meaning for is the person's text, as a `file:`
     (
