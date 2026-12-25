@@ -7,7 +7,7 @@ use super::{
     Actor,
     claim::held_by_other,
     lifecycle::{cut_step, undep_hint},
-    moves::{Keeps, Reopened, held_back, may_leave_twin, reopens},
+    moves::{self, Keeps, Reopened, held_back, may_leave_twin},
     refs::Target,
     reopen::reopens_empty,
     tx::hinted,
@@ -15,7 +15,8 @@ use super::{
 use crate::{
     errs::{After, Call, Given, Hint, Name, Source, Verb, Words},
     list::{
-        Alone, Claim, Opening, Snapshot, State, Task, TaskSet, expect_arg,
+        Alone, Claim, Opening, Snapshot, State, Task, TaskId, TaskSet,
+        expect_arg,
     },
 };
 
@@ -70,6 +71,20 @@ fn passing_if(
     } else {
         Ok(verb)
     }
+}
+
+/// Whether a reopen of the closed `tasks` in one call is proven to go
+/// through: no line left behind has the id of one, and none is on a loop
+/// once all are open.
+pub fn reopens(snap: &Snapshot, tasks: &[TaskId]) -> bool {
+    let keeps = Keeps::default();
+    let tasks = tasks.iter().filter_map(|id| snap.task(*id));
+    let back =
+        |task| held_back((snap, &keeps), task, Source::Todo, |t| t == task);
+    tasks.clone().all(|task| back(task) == Some(false))
+        && snap
+            .opening()
+            .together(tasks.map(|task| half_or((snap, &keeps), task)))
 }
 
 /// The task a reopen of the closed `task` leaves open: for an archived one
@@ -260,7 +275,7 @@ pub(super) type Called<'t> = (Option<&'t Target>, &'t Task);
 
 /// `call` when each task of it passes as `want` with all of them in it, and
 /// what each is once open is near to find, in an order that runs: as typed, or
-/// else with the lines of the todo file first (see [`reopens`]).
+/// else with the lines of the todo file first (see [`moves::reopens`]).
 fn each_passes<'t>(
     (snap, keeps, by): (&'t Snapshot, &Keeps, (&Actor, Given)),
     (want, after): (Verb, After),
@@ -318,7 +333,7 @@ fn in_order<'t>(
             return lone.leaves(asked);
         }
         let tasks = call.iter().map(|&(_, task)| task);
-        reopens(asked, tasks, lone.held(asked))
+        moves::reopens(asked, tasks, lone.held(asked))
     };
     match leaves(&call) {
         Reopened::Runs => return Some(call),
@@ -362,7 +377,7 @@ impl<'t> Lone<'t> {
     }
 
     fn leaves(&self, (snap, keeps): (&'t Snapshot, &Keeps)) -> Reopened<'t> {
-        let ask = || reopens((snap, keeps), once(self.refused), 0);
+        let ask = || moves::reopens((snap, keeps), once(self.refused), 0);
         *self.left.get_or_init(ask)
     }
 

@@ -45,6 +45,23 @@ fn over_a_pair() -> impl Iterator<Item = Said> {
         )
 }
 
+/// The keys refused on a closed task that `x` is refused on too, for the loop
+/// it would be on: each says that refusal, none that `x` reopens it. No
+/// `:undep` writes a line of the done file.
+fn on_a_loop() -> impl Iterator<Item = Said> {
+    const SHUT: &str = "P id:p dep:t\nx 2026-09-01 T id:t dep:p\n";
+    const OPEN: &str = "P id:p dep:t\n";
+    const DONE: &str = "x 2026-09-01 T id:t dep:p\n";
+    const ON_SHUT: &str =
+        "2 → 1 → 2 is a dependency cycle — use :undep 2 on 1 first";
+    const ON_OPEN: &str =
+        "2 → 1 → 2 is a dependency cycle — use :undep 1 on 2 first";
+    let shut = ["x", "t"].map(|key| (SHUT, "", "j", key, ON_SHUT, true));
+    let open = ["x", "t", "I", "dd", "gO"]
+        .map(|key| (OPEN, DONE, "j", key, ON_OPEN, true));
+    shut.into_iter().chain(open)
+}
+
 /// What each key says when the rule refuses it, and in which style. Now that
 /// they ask the rule, a refusal must still reach the status line as before.
 #[test]
@@ -91,7 +108,8 @@ fn a_refused_key_says_what_it_always_said() {
         ("x pri:A\n", "", "", ":pri 1 A<CR>", DEL, true),
         ("x pri:A\nB\n", "", "Vj", ":pri A<CR>", DEL, true),
     ];
-    let rows = one.into_iter().chain(over_a_pair()).chain(some).chain(rows);
+    let rows = rows.into_iter().chain(one).chain(over_a_pair()).chain(some);
+    let rows = rows.chain(on_a_loop());
     for (todo, done, first, key, said, alert) in rows {
         let name = format!("{key} on {todo:?} {done:?} after {first}");
         let (dir, mut model, _) = watched((todo, done), &Board::default());

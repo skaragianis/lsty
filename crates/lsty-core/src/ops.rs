@@ -81,7 +81,7 @@ pub use result::Outcome;
 pub use seen::Seen;
 pub use staged::ChangeKind;
 pub use start::start;
-pub use step::{Stop, passing};
+pub use step::{Stop, passing, reopens};
 pub use stop::stop;
 pub use tag::{tag, untag};
 pub use text::{append, del_term, prepend, replace};
