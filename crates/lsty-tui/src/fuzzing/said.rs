@@ -999,6 +999,27 @@ impl Clause {
         }
     }
 
+    /// Gives `each` the names the command of a refusal of a twin, or of a
+    /// loop, takes.
+    pub(super) fn each_typed(&mut self, mut each: impl FnMut(&mut Name)) {
+        if let Kind::Twins(Twins {
+            step: Some(name), ..
+        })
+        | Kind::Renew(name)
+        | Kind::Cycle(Cycle {
+            then: Some(Then::NewId(name)),
+            ..
+        }) = &mut self.kind
+        {
+            each(name);
+        } else if let Kind::Cycle(cycle) = &mut self.kind
+            && let Some(Then::Undep(name, on)) = &mut cycle.then
+        {
+            each(name);
+            on.iter_mut().for_each(each);
+        }
+    }
+
     /// Whether it is no line of a task its key counted: a note an undo
     /// drops and a redo says again on a task already named or counted, or
     /// one the undo or the redo says of the files it finds.

@@ -861,6 +861,29 @@ const COUNTED: &[Counted] = &[
         "1: a text edit can't change a stamp \
          \u{2014} <C-g>, then :id 1 gives one a new id",
     ),
+    // the field of a new task is a row of its own until its keys close it
+    (
+        "A id:k\nC\nB id:k\n",
+        "ggOZ dep:k<CR>",
+        "id:k is on 2 lines \u{2014} <C-g>, then :id 1 gives one a new id",
+    ),
+    (
+        "A id:k\nC\nB id:k\n",
+        "ggoZ dep:k<CR>",
+        "id:k is on 2 lines \u{2014} <C-g>, then :id 1 gives one a new id",
+    ),
+    (
+        "A id:a dep:w\nB id:w dep:a\nC id:c\n",
+        "gggOZ<CR>",
+        "2 \u{2192} 3 \u{2192} 2 is a dependency cycle \
+         \u{2014} use <C-g>, then :undep 1 on 2 first",
+    ),
+    (
+        "A id:a dep:w\nB id:w dep:a\nC id:c\n",
+        "jgOZ<CR>",
+        "3 \u{2192} 1 \u{2192} 3 is a dependency cycle \
+         \u{2014} use <C-g>, then :undep 2 on 1 first",
+    ),
     (
         "A\nB\n",
         "gtpri:B<CR>",
@@ -1444,7 +1467,7 @@ fn a_hint_shows_the_step_only_for_a_task_that_cannot_be_typed() {
     let hint = Hint::Twin(gone, Vec::new());
     let (_dir, model) =
         crate::test_util::workdir_model("A\n", Config::default());
-    let got = model.hint_tail(&hint, &Places::new());
+    let got = model.hint_tail(&hint, Places::new());
     let got = errs::render_all(&[got], crate::said::shown, &Lsty::TUI, false);
     assert_eq!(errs::lossy(&got), " \u{2014} gc shows line 9");
 }
@@ -1454,6 +1477,13 @@ fn several_tasks_are_counted() {
     for &(list, typed, want) in COUNTED {
         let got = said_of(list, 41, typed);
         assert_eq!(got.as_deref(), Some(want), "{typed}");
+        // the command after the keys, typed as printed, clears the refusal
+        if let Some((_, call)) = want.split_once("<C-g>, then ") {
+            let call = call.split(" gives ").next().unwrap_or(call);
+            let call = call.trim_end_matches(" first");
+            let again = format!("{typed}<C-g>{call}<CR>{typed}");
+            assert_ne!(said_of(list, 41, &again), got, "{again}");
+        }
     }
 }
 
