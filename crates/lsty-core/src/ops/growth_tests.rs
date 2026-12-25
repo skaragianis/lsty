@@ -6,7 +6,7 @@ use super::{
     claim::ByRow,
     del, dep,
     env::Env,
-    finish, id, parse_refs, reorder,
+    finish, id, parse_refs, reopen, reorder,
     staged::LineRef,
     start,
     test_util::{Counted, Dir, counted, folder, grows_linearly, snapshot},
@@ -59,6 +59,22 @@ fn looked_at(n: usize) -> Counted {
         outside(&dir, &(dir.todo() + "Z\n"), "");
         undo_it(&dir.env(), &gone.take_undo().expect("record")).expect("undo");
         assert_eq!(dir.todo(), todo + "Z\n");
+    })
+}
+
+/// The open tasks `refs` reopened, in a list of the `n` lines `todo` gives
+/// and the `n` that `done` does.
+fn reopened(
+    n: usize,
+    todo: fn(usize) -> String,
+    done: fn(usize) -> String,
+    refs: &str,
+) -> Counted {
+    let text = |line| (1..=n).map(line).collect::<String>();
+    let dir = folder(text(todo), Some(&text(done)));
+    counted(|| {
+        let opts = ClaimOpts::default();
+        reopen(&dir.env(), &target(refs), opts).expect("reopen");
     })
 }
 
@@ -150,6 +166,13 @@ fn fan_beside_a_chain(n: usize) -> Counted {
         looked: 0,
         ..counts
     }
+}
+
+/// A claim, one of `n`, on each odd line.
+fn claim(i: usize, n: usize) -> String {
+    let hour = i % n;
+    let claim = format!(" started:2026-09-27T0{hour}00Z owner:o{hour}");
+    if i % 2 == 1 { claim } else { String::new() }
 }
 
 /// `X`, which waits for the `n` tasks `t0` on.
@@ -490,6 +513,34 @@ type Flat = (&'static str, fn(usize) -> usize);
 /// and a loop is looked for in the class of a link, not in the list.
 const GROWTH_ROWS: &[Growth] = &[
     ("one id on many lines", looked_at),
+    ("lines reopened beside done ones of other claims", |n| {
+        let open = |i| format!("A{} id:k\n", claim(i, 7));
+        let done = |_| {
+            "x 2026-09-28 A started:2026-09-27T0800Z owner:al id:k\n".into()
+        };
+        reopened(n, open, done, &numbers(1..=n))
+    }),
+    (
+        "done lines reopened beside open ones, some with no claim",
+        |n| {
+            let open = |i| format!("A{} id:k\n", claim(i, 7));
+            let shut =
+                |i| format!("x 2026-09-28 A{} id:k\n", claim(2 * i + 1, 5));
+            let refs = numbers(1..=n).replace(',', ",done:");
+            reopened(n, open, shut, &format!("done:{refs}"))
+        },
+    ),
+    ("lines archived beside the copies of their words", |n| {
+        let text = |tag: &str| -> String {
+            let line = |i| format!("x 2026-09-28 A{i} id:k{tag}\n");
+            (1..=n).map(line).collect()
+        };
+        let dir = folder(text(""), Some(&text(" t:1")));
+        counted(|| {
+            archive_named(&dir.env(), &target(&numbers(1..=n)))
+                .expect("archive");
+        })
+    }),
     ("a chain deleted and undone", chain_undone),
     ("tasks sharing two ids deleted", |n| {
         shared_ids_deleted(n, &["a", "b"], true)
@@ -537,7 +588,10 @@ const LINEAR_ROWS: &[Flat] =
 /// and of one that asks once; the tasks a refused `dep` walks to its loop;
 /// the calls that naming blockers by id makes past naming them by number,
 /// and those of rows a cascade changes that no message says; the lines the
-/// undo record of a delete looks at for each task that shares one id.
+/// undo record of a delete looks at for each task that shares one id, and
+/// those that a `reopen` does for each open task whose id no other has; the
+/// lines a `reopen` compares token by token with the one it is about, and
+/// what it asks of a whole line to tell the tags it takes off.
 const FLAT_ROWS: &[Flat] = &[
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered
@@ -566,6 +620,46 @@ const FLAT_ROWS: &[Flat] = &[
             let looked =
                 |recorded| shared_ids_deleted(n, &["a"], recorded).looked;
             (looked(true) - looked(false)) / n
+        },
+    ),
+    (
+        "open tasks with an id of their own reopened: looked for each",
+        |n| {
+            let open = |i| format!("A id:t{i}\n");
+            let looked = |refs: &str| {
+                reopened(n, open, |_| "x B\n".into(), refs).looked
+            };
+            (looked(&numbers(1..=n)) - looked("1")) / (n - 1)
+        },
+    ),
+    (
+        "a line reopened beside done ones of other words: compared",
+        |n| {
+            let done = |i| format!("x 2026-09-28 B{i} id:k\n");
+            reopened(n, |i| format!("A{i} id:k\n"), done, "1").compared
+        },
+    ),
+    ("a line reopened beside its copies: compared", |n| {
+        let open = |_| "A started:2026-09-28T0800Z owner:bo id:k\n".into();
+        let done = |i| match i {
+            1 => "x 2026-09-28 A started:2026-09-27T0800Z id:k\n".into(),
+            _ => "x B\n".into(),
+        };
+        reopened(n, open, done, "1").compared
+    }),
+    ("a line of many owners reopened: facts asked", |n| {
+        let done = |i| match i {
+            1 => "x 2026-09-28 A wontdo:true".into(),
+            _ => format!(" owner:b{i}"),
+        };
+        reopened(n, |_| String::new(), done, "done:1").asked
+    }),
+    (
+        "lines without a tag it decides reopened: facts asked",
+        |n| {
+            let done = |i| format!("x 2026-09-28 B{i} pri:B\n");
+            let refs = numbers(1..=n).replace(',', ",done:");
+            reopened(n, |_| String::new(), done, &format!("done:{refs}")).asked
         },
     ),
 ];

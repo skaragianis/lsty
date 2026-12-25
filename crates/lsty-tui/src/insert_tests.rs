@@ -65,6 +65,12 @@ fn a_line_that_is_not_utf8_is_left_alone_when_unchanged() {
     let mut model = model_of(dir.path());
     keys(&mut model, "i<CR>");
     assert_eq!(fs::read(dir.path().join("todo.txt")).unwrap(), raw);
+    // nor where a gap the field opened before a twin's id is taken out
+    let raw = b"id:k caf\xe9\nid:k\n";
+    let dir = workdir(raw);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "i<C-d><CR>");
+    assert_eq!(fs::read(dir.path().join("todo.txt")).unwrap(), raw);
     let raw = "A x\u{2028}y\n";
     let dir = workdir(raw);
     let mut model = model_of(dir.path());
@@ -654,5 +660,80 @@ fn the_field_shows_its_number_only_with_the_numbers_on() {
         model.update(Msg::Resize(30, 8));
         keys(&mut model, typed);
         assert_eq!(screen(&model, 30, 8)[2], want, "{numbers:?} {typed}");
+    }
+}
+
+// An id on two lines is text, so the field keeps the cursor off it with a
+// gap; the gap alone is no change.
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table")]
+fn a_field_opens_a_gap_before_a_twins_id() {
+    const EMPTY: &str = "empty task — use dd to delete";
+    let t = "x 2026-09-01 Twin id:k\n";
+    let s = "";
+    let a = "(A) id:k";
+    let d = "x 2026-12-01 id:k";
+    let fix = "(A) Fix id:k";
+    // `A` stops before the last `id:`, so against the end of the first
+    let two = "id:k id:j";
+    // the line, the line below it, the keys, the field then, and the line
+    // after `<Esc>`
+    for (line, below, typed, shows, want) in [
+        ("id:k", t, "A!", "! id:k", "! id:k"),
+        ("id:k", t, "i!", "! id:k", "! id:k"),
+        ("id:k", t, "I!", "! id:k", "! id:k"),
+        (a, t, "A!", "(A) ! id:k", "(A) ! id:k"),
+        (a, t, "i!", "(A) ! id:k", "(A) ! id:k"),
+        (d, t, "A!", "x 2026-12-01 ! id:k", "x 2026-12-01 ! id:k"),
+        ("x id:k", t, "I!", "x ! id:k", "x ! id:k"),
+        ("id:k Fix", t, "i!", "! id:k Fix", "! id:k Fix"),
+        ("id:k Fix", t, "I!", "! id:k Fix", "! id:k Fix"),
+        ("id:k Fix", t, "A!", "id:k Fix!", "id:k Fix!"),
+        (a, t, "I!", "!(A) id:k", "!(A) id:k"),
+        ("id:k", t, "A", " id:k", "id:k"),
+        ("id:k", t, "A!<BS>", " id:k", "id:k"),
+        (a, t, "I!<BS>", a, a),
+        ("id:k", s, "A!", "! id:k", "! id:k"),
+        ("id:k", s, "cc!", "! id:k", "! id:k"),
+        (a, s, "A!", "(A) ! id:k", "(A) ! id:k"),
+        (a, s, "cc!", "(A) ! id:k", "(A) ! id:k"),
+        ("id:k", t, "cc", " id:k", "id:k"),
+        ("id:k", s, "cc", " id:k", "id:k"),
+        (a, t, "cc", "(A)  id:k", a),
+        (a, s, "cc", "(A)  id:k", a),
+        ("+p @c", s, "cc", " +p @c", "+p @c"),
+        (fix, t, "cc", "(A)  id:k", fix),
+        (fix, s, "cc", "(A)  id:k", fix),
+        (two, t, "Ax", "id:k x id:j", "id:k x id:j"),
+        (two, t, "A!", "id:k ! id:j", "id:k ! id:j"),
+        (two, t, "A", "id:k  id:j", two),
+        (two, t, "A<BS>", two, two),
+        ("F id:k id:j", t, "Ax", "F id:k x id:j", "F id:k x id:j"),
+        ("id:k id:k", t, "Ax", "id:k x id:k", "id:k x id:k"),
+        (
+            "(A) id:k id:j",
+            t,
+            "Ax",
+            "(A) id:k x id:j",
+            "(A) id:k x id:j",
+        ),
+        // the id of a twin is still text, and so is the gap before it
+        ("id:k", t, "A<Right>!", " !id:k", " !id:k"),
+        ("id:k", t, "A<C-d>!", "!id:k", "!id:k"),
+    ] {
+        let case = format!("{line:?} {typed} {below:?}");
+        let todo = format!("{line}\n{below}");
+        let (dir, mut model) = with_archive(&todo, "", "");
+        keys(&mut model, typed);
+        assert_eq!(field_of(&model).as_deref(), Some(shows), "{case}");
+        keys(&mut model, "<Esc>");
+        let after = format!("{want}\n{below}");
+        assert_eq!(todo_of(dir.path()), after, "{case}");
+        let refused = shows.starts_with("(A)  ") && line == fix;
+        assert_eq!(model.cursor_at().is_some(), refused, "{case}");
+        if line == want {
+            let said = refused.then_some(EMPTY);
+            assert_eq!(model.message.text(), said, "{case}");
+        }
     }
 }

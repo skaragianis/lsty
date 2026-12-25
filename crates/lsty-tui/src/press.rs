@@ -14,7 +14,7 @@ use lsty_core::{
 };
 
 use crate::{
-    cmdline::split_line,
+    cmdline::{NamedRows, split_line},
     field::Field,
     focus::Focus,
     hints,
@@ -208,8 +208,8 @@ impl Model {
         count: usize,
         lost: &Lost,
     ) -> bool {
-        let keys = matches!(lost, Lost::Keys(..)) && action.counts_tasks();
-        *lost != Lost::None
+        let keys = lost.keys().is_some() && action.counts_tasks();
+        !lost.is_none()
             && (keys || writes_line(self.aimed(action)))
             && !hints::dim(self.answers_at(count)(action))
     }
@@ -540,10 +540,12 @@ fn focus_last(m: &Model) -> Answer {
 /// Running the command line: one with a recalled range takes the last
 /// selection, as `gv` does, and is lit as `gv` is; any other always runs.
 fn execute(m: &Model) -> Answer {
-    if recalls_range(m) {
-        reselect_visual(m)
-    } else {
-        Answer::Applies
+    if !recalls_range(m) {
+        return Answer::Applies;
+    }
+    match m.named_rows() {
+        NamedRows::Rows(..) | NamedRows::Lost => Answer::Applies,
+        NamedRows::Refused(why) => Answer::Refused(why),
     }
 }
 

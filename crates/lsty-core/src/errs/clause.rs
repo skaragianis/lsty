@@ -114,6 +114,23 @@ pub enum Clause {
     Logged(String),
     /// The name of the command a step of the history ran.
     Command(String),
+    /// What became of a write of several files that stopped: the files it
+    /// names, each without its folder.
+    Pending(Vec<String>, Settle),
+    /// A write of several files that stopped after some: the files it
+    /// wrote and the ones it did not, each without its folder.
+    Stopped(Vec<String>, Vec<String>),
+}
+
+/// What became of a write that stopped between its files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settle {
+    /// The files it still had to write were written.
+    Finished,
+    /// The files changed since, so it was given up.
+    Changed,
+    /// A file it still had to write was not written, for another reason.
+    Failed,
 }
 
 /// What an undo or a redo does with a message of the step it takes, by the
@@ -152,9 +169,11 @@ impl Clause {
             Self::Archived(..)
             | Self::FinishedMove(..)
             | Self::Relinked(_) => Role::Redone,
-            Self::Looped(_) | Self::IdInBoth(..) | Self::IdOnLinesOf(..) => {
-                Role::Renewed
-            }
+            Self::Looped(_)
+            | Self::IdInBoth(..)
+            | Self::IdOnLinesOf(..)
+            | Self::Pending(..)
+            | Self::Stopped(..) => Role::Renewed,
             // a count of the tasks a step passed over
             Self::Count(Count::Tasks(
                 _,
@@ -794,6 +813,7 @@ pub enum Words {
     Unstarted,
     Claimed,
     Takeover,
+    NextWrite,
     Start,
     Stop,
     IdEachLine,

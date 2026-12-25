@@ -4,9 +4,9 @@ use super::refs::{Target, resolve};
 use crate::{
     errs::{
         ById, Clause, Code, Error, Field, Hint, Msg, Refusal, Result, Source,
-        Verb, lossy, squash_bytes,
+        Verb, lossy,
     },
-    list::{FoundId, Snapshot, Task, expect_arg},
+    list::{FoundId, Snapshot, Task, expect_arg, seen_text},
     query::contains,
     todotxt::Kind,
 };
@@ -77,12 +77,14 @@ pub(crate) struct Expect {
 impl Expect {
     /// A guard for `text`. An exact guard holds when the text equals the
     /// task's text; a loose one when it is a fragment of the raw line or
-    /// of the text.
+    /// of the text. Both are compared as seen (`seen_text`). A guard with
+    /// nothing to see is exact: it is for a task with no text.
     pub(crate) fn new(text: impl Into<Vec<u8>>, exact: bool) -> Self {
-        Self {
-            text: text.into(),
-            exact,
-        }
+        let text = text.into();
+        // `seen_text` draws each character and drops only white space.
+        let blank = |t: &str| t.trim().is_empty();
+        let exact = exact || str::from_utf8(&text).is_ok_and(blank);
+        Self { text, exact }
     }
 
     fn holds(&self, snap: &Snapshot, task: &Task) -> bool {
@@ -96,12 +98,12 @@ impl Expect {
         if rest.flatten().is_some_and(<[u8]>::is_empty) {
             return true;
         }
-        let want = squash_bytes(&self.text);
-        let text = squash_bytes(&line.text());
+        let want = seen_text(&self.text);
+        let text = seen_text(&line.text());
         if self.exact {
             return text == want;
         }
-        contains(&squash_bytes(line.raw()), &want, <[u8]>::eq)
+        contains(&seen_text(line.raw()), &want, <[u8]>::eq)
             || contains(&text, &want, <[u8]>::eq)
     }
 }

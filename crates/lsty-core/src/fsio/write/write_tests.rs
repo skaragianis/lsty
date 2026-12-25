@@ -7,9 +7,12 @@ use std::{
         unix::fs::{OpenOptionsExt, symlink},
     },
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
-use super::{Kept, Target, temp_path, write, write_within};
+use super::{
+    Kept, Planned, Target, temp_path, write, write_all_within, write_within,
+};
 use crate::{
     errs::{self, Code, Error},
     fsio::{
@@ -22,9 +25,10 @@ use crate::{
 
 /// Hooks that record every call and can fail at one point.
 #[derive(Default)]
-struct Spy {
-    calls: RefCell<Vec<&'static str>>,
-    crash_at: Option<&'static str>,
+pub(super) struct Spy {
+    pub(super) calls: RefCell<Vec<&'static str>>,
+    /// The point to stop at, and how many calls of it go through first.
+    crash_at: Option<(&'static str, usize)>,
     fail_sync_file: bool,
     seen_temps: RefCell<Vec<PathBuf>>,
 }
@@ -32,7 +36,8 @@ struct Spy {
 impl Spy {
     fn at(&self, point: &'static str) -> io::Result<()> {
         self.calls.borrow_mut().push(point);
-        if self.crash_at == Some(point) {
+        let seen = self.calls.borrow().iter().filter(|&&c| c == point).count();
+        if self.crash_at == Some((point, seen - 1)) {
             return Err(crash());
         }
         Ok(())
@@ -54,16 +59,65 @@ impl Hooks for Spy {
     fn after_dir_sync(&self, _: &Path) -> io::Result<()> {
         self.at("after folder sync")
     }
-    fn sync_file(&self, _: &File) -> io::Result<()> {
-        self.calls.borrow_mut().push("temp sync");
+    /// Sets the time of the temp's last write apart from its status time,
+    /// as a rename does later, so a stamp shows which of them it holds.
+    fn sync_file(&self, temp: &File) -> io::Result<()> {
+        temp.set_modified(SystemTime::UNIX_EPOCH)?;
         if self.fail_sync_file {
+            self.calls.borrow_mut().push("temp sync");
             return Err(io::Error::other("sync failed"));
         }
-        Ok(())
+        self.at("temp sync")
     }
     fn sync_dir(&self, _: &File) -> io::Result<()> {
         self.at("folder sync")
     }
+}
+
+/// A file to write with `data`, as read when it was not there.
+pub(super) fn planned<'a>(path: &'a Path, data: &'a [u8]) -> Planned<'a> {
+    Planned {
+        kept: new_file(path),
+        read: None,
+        data,
+    }
+}
+
+/// The files `todo.txt`, `done.txt` and `more.txt` of `d`, `count` of them,
+/// each holding `old`.
+pub(super) fn old_files(d: &Path, count: usize) -> Vec<PathBuf> {
+    let paths: Vec<_> = ["todo.txt", "done.txt", "more.txt"]
+        .iter()
+        .take(count)
+        .map(|n| d.join(n))
+        .collect();
+    for p in &paths {
+        put(p, "old", 0o644);
+    }
+    paths
+}
+
+/// Writes `new` over each of `paths`, as read, through `hooks`.
+pub(super) fn write_new<H: Hooks>(
+    paths: &[PathBuf],
+    hooks: &H,
+) -> errs::Result<()> {
+    let files: Vec<_> = paths
+        .iter()
+        .map(|path| Planned {
+            kept: Kept {
+                path,
+                mode: Some(rustix::fs::Mode::from_bits_truncate(0o644)),
+            },
+            read: read(path).ok().and_then(|f| f.stamp),
+            data: b"new",
+        })
+        .collect();
+    write_all(&paths[0], &files, hooks)
+}
+
+pub(super) fn texts(paths: &[PathBuf]) -> Vec<String> {
+    paths.iter().map(|p| text(p)).collect()
 }
 
 /// A path to write that was not there before.
@@ -71,9 +125,14 @@ fn new_file(path: &Path) -> Kept<'_> {
     Kept { path, mode: None }
 }
 
-fn crash_at(point: &'static str) -> Spy {
+pub(super) fn crash_at(point: &'static str) -> Spy {
+    crash_at_nth(point, 0)
+}
+
+/// Stops at the call of `point` that `skip` calls of it precede.
+pub(super) fn crash_at_nth(point: &'static str, skip: usize) -> Spy {
     Spy {
-        crash_at: Some(point),
+        crash_at: Some((point, skip)),
         ..Spy::default()
     }
 }
@@ -118,15 +177,26 @@ fn a_write_over_the_limit_is_refused_and_leaves_nothing() {
     let path = d.join("todo.txt");
     write_within(new_file(&path), b"0123456789", &OsHooks, 10).unwrap();
     assert_eq!(read(&path).unwrap().data, b"0123456789");
-    let other = d.join("other.txt");
-    let err = write_within(new_file(&other), b"0123456789a", &OsHooks, 10)
-        .unwrap_err();
-    assert_eq!(err.code(), Code::Io);
-    let want =
-        format!("write {0}: write {0}: file too large", other.display());
-    assert_eq!(err.message(), want);
-    assert!(!other.exists());
-    assert_eq!(temps(&d), Vec::<String>::new());
+    for count in [1, 2, 3] {
+        last_over_the_limit(count);
+    }
+}
+
+/// A write of `count` files whose last is over the limit writes none.
+fn last_over_the_limit(count: usize) {
+    let (_tmp, d) = dir();
+    let paths = old_files(&d, count);
+    let big = &paths[count - 1];
+    let files: Vec<_> = paths
+        .iter()
+        .map(|p| planned(p, if p == big { b"0123456789a" } else { b"new" }))
+        .collect();
+    let err = write_all_within(&paths[0], &files, &OsHooks, 10).unwrap_err();
+    assert_eq!(err.code(), Code::Io, "{count}");
+    let want = format!("write {}: file too large", big.display());
+    assert_eq!(err.message(), want, "{count}");
+    assert_eq!(texts(&paths), vec!["old"; count]);
+    assert_eq!(temps(&d), Vec::<String>::new(), "{count}");
 }
 
 #[test]
@@ -173,53 +243,52 @@ fn no_temp_file_is_left() {
     assert_eq!(temps(&d), Vec::<String>::new());
 }
 
-#[test]
-fn a_crash_before_the_rename_keeps_the_old_content() {
-    let (_tmp, d) = dir();
-    let path = d.join("todo.txt");
-    put(&path, "old", 0o644);
-    let err = write(new_file(&path), b"new", &crash_at("before rename"))
-        .unwrap_err();
-    assert!(is_crash(&err), "{err}");
-    assert_eq!(text(&path), "old");
-}
+const RENAME: [&str; 4] = [
+    "before rename",
+    "after rename",
+    "folder sync",
+    "after folder sync",
+];
 
-#[test]
-fn a_crash_after_the_rename_keeps_the_new_content() {
-    let (_tmp, d) = dir();
-    let path = d.join("todo.txt");
-    put(&path, "old", 0o644);
-    let err =
-        write(new_file(&path), b"new", &crash_at("after rename")).unwrap_err();
-    assert!(is_crash(&err), "{err}");
-    assert_eq!(text(&path), "new");
-}
-
-#[test]
-fn a_crash_after_the_folder_sync_is_reported() {
-    let (_tmp, d) = dir();
-    let path = d.join("todo.txt");
-    let err = write(new_file(&path), b"x", &crash_at("after folder sync"))
-        .unwrap_err();
-    assert!(is_crash(&err));
-    assert_eq!(text(&path), "x");
-}
+/// A name, how many files, whether the second is in another folder, the
+/// steps.
+type Row = (&'static str, usize, bool, Vec<&'static str>);
 
 #[test]
 fn the_order_of_the_steps() {
-    let (_tmp, d) = dir();
-    let spy = Spy::default();
-    write(new_file(&d.join("todo.txt")), b"x", &spy).unwrap();
-    assert_eq!(
-        *spy.calls.borrow(),
-        [
-            "temp sync",
-            "before rename",
-            "after rename",
-            "folder sync",
-            "after folder sync"
-        ]
-    );
+    // One file writes no record. Two write every temp and the record
+    // first, and sync the folder of a later file before the first rename,
+    // since that of the first is synced after it.
+    let rows: [Row; 3] = [
+        ("one file", 1, false, [&["temp sync"][..], &RENAME].concat()),
+        (
+            "two files in a folder",
+            2,
+            false,
+            [&["temp sync"; 3][..], &RENAME, &RENAME].concat(),
+        ),
+        (
+            "two files in two folders",
+            2,
+            true,
+            [&["temp sync"; 3][..], &["folder sync"], &RENAME, &RENAME]
+                .concat(),
+        ),
+    ];
+    for (name, count, apart, want) in rows {
+        let (_tmp, d) = dir();
+        if apart {
+            fs::create_dir(d.join("sub")).unwrap();
+        }
+        let more = d.join(if apart { "sub/done.txt" } else { "done.txt" });
+        let all = [d.join("todo.txt"), more];
+        let spy = Spy::default();
+        let files: Vec<_> =
+            all[..count].iter().map(|p| planned(p, b"x")).collect();
+        write_all(&all[0], &files, &spy).unwrap();
+        assert_eq!(*spy.calls.borrow(), want, "{name}");
+        assert_eq!(temps(&d), Vec::<String>::new(), "{name}");
+    }
 }
 
 #[test]
@@ -303,13 +372,14 @@ fn a_folder_swapped_for_a_link_before_the_rename_is_not_followed() {
     // The second file of the folder goes through the folder opened for the
     // first, not through the link now at its path.
     let (todo, done) = (sub.join("todo.txt"), sub.join("done.txt"));
-    let files = [(new_file(&todo), &b"new"[..]), (new_file(&done), b"more")];
-    write_all(&files, &swap).unwrap();
+    let files = [planned(&todo, b"new"), planned(&done, b"more")];
+    write_all(&todo, &files, &swap).unwrap();
     assert_eq!(text(&other.join("todo.txt")), "keep");
     assert_eq!(text(&other.join("done.txt")), "keep");
     assert_eq!(text(&d.join("sub.real/todo.txt")), "new");
     assert_eq!(text(&d.join("sub.real/done.txt")), "more");
     assert_eq!(temps(&other), Vec::<String>::new());
+    assert_eq!(temps(&d.join("sub.real")), Vec::<String>::new());
 }
 
 #[test]
@@ -336,40 +406,68 @@ fn hundred_sequential_writes() {
 
 #[test]
 fn a_failed_sync_leaves_the_target_unchanged() {
-    for old in [Some("old"), None] {
-        let (_tmp, d) = dir();
-        let path = d.join("todo.txt");
-        if let Some(old) = old {
-            put(&path, old, 0o644);
+    for count in [1, 2, 3] {
+        for old in [Some("old"), None] {
+            failed_sync(count, old);
         }
-        let spy = Spy {
-            fail_sync_file: true,
-            ..Spy::default()
-        };
-        let err = write(new_file(&path), b"new", &spy).unwrap_err();
-        assert_eq!(err.code(), Code::Io);
-        let want = format!(
-            "write {}: sync {}: sync failed",
-            path.display(),
-            temp_path(&path).display()
-        );
-        assert_eq!(err.message(), want);
-        assert_eq!(temps(&d), Vec::<String>::new());
-        let got = read(&path).unwrap();
-        assert_eq!(got.data, old.unwrap_or_default().as_bytes());
-        assert_eq!(path.exists(), old.is_some(), "{old:?}");
     }
 }
 
+/// A write of `count` files, each holding `old` or not there, whose first
+/// temp fails to sync.
+fn failed_sync(count: usize, old: Option<&str>) {
+    let (_tmp, d) = dir();
+    let paths = old_files(&d, count);
+    for p in paths.iter().filter(|_| old.is_none()) {
+        fs::remove_file(p).unwrap();
+    }
+    let spy = Spy {
+        fail_sync_file: true,
+        ..Spy::default()
+    };
+    let err = write_new(&paths, &spy).unwrap_err();
+    assert_eq!(err.code(), Code::Io);
+    let want = format!(
+        "write {}: sync {}: sync failed",
+        paths[0].display(),
+        temp_path(&paths[0]).display()
+    );
+    assert_eq!(err.message(), want);
+    assert_eq!(temps(&d), Vec::<String>::new());
+    for p in &paths {
+        let got = read(p).unwrap();
+        assert_eq!(got.data, old.unwrap_or_default().as_bytes());
+        assert_eq!(p.exists(), old.is_some(), "{old:?}");
+    }
+}
+
+/// A stale temp file is replaced; a folder at the temp's name, which
+/// cannot be removed so, fails the write and is left.
 #[test]
 fn a_stale_temp_file_is_replaced() {
-    let (_tmp, d) = dir();
-    let path = d.join("todo.txt");
-    put(&path, "old", 0o644);
-    put(&temp_path(&path), "stale", 0o600);
-    write(new_file(&path), b"new", &OsHooks).unwrap();
-    assert_eq!(text(&path), "new");
-    assert_eq!(temps(&d), Vec::<String>::new());
+    for folder in [false, true] {
+        let (_tmp, d) = dir();
+        let path = d.join("todo.txt");
+        let temp = temp_path(&path);
+        put(&path, "old", 0o644);
+        if folder {
+            fs::create_dir(&temp).unwrap();
+            let err = write(new_file(&path), b"new", &OsHooks).unwrap_err();
+            let want = format!(
+                "write {}: remove {}: ",
+                path.display(),
+                temp.display()
+            );
+            assert!(err.message().starts_with(&want), "{}", err.message());
+            assert_eq!(text(&path), "old");
+            assert!(temp.is_dir());
+            continue;
+        }
+        put(&temp, "stale", 0o600);
+        write(new_file(&path), b"new", &OsHooks).unwrap();
+        assert_eq!(text(&path), "new");
+        assert_eq!(temps(&d), Vec::<String>::new());
+    }
 }
 
 #[test]
@@ -456,23 +554,20 @@ fn a_write_over_a_folder_names_both_paths_of_the_rename() {
     let err = write(new_file(&path), b"x", &OsHooks).unwrap_err();
     let temp = temp_path(&path);
     let want = format!(
-        "rename {0}: rename {0} {1}: file exists",
-        temp.display(),
-        path.display()
+        "write {}: rename {}: file exists",
+        path.display(),
+        temp.display()
     );
     assert_eq!(err.message(), want);
     assert_eq!(temps(&d), Vec::<String>::new());
 }
 
 #[test]
-fn clean_orphans_in_a_missing_folder_names_both_layers() {
+fn clean_orphans_in_a_missing_folder_names_it_once() {
     let (_tmp, d) = dir();
     let gone = d.join("gone");
     let err = clean_orphans(&gone.join("todo.txt")).unwrap_err();
-    let want = format!(
-        "read {0}: open {0}: no such file or directory",
-        gone.display()
-    );
+    let want = format!("read {}: no such file or directory", gone.display());
     assert_eq!(err.message(), want);
 }
 

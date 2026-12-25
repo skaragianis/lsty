@@ -4,7 +4,7 @@ use std::{borrow::Borrow, ops::Deref, sync::Arc};
 
 use super::{
     FoundId, Nr, Source,
-    clause::{Clause, Count, Fail, Fixed, Hint, Of, Shown, Words},
+    clause::{Clause, Count, Fail, Fixed, Hint, Of, Settle, Shown, Words},
     words,
 };
 
@@ -356,6 +356,12 @@ impl Msg {
         said.names_mut().into_iter().next().cloned()
     }
 
+    /// Whether it says that a write that stopped was finished, not given up.
+    pub fn says_finish(&self) -> bool {
+        let clause = self.clause();
+        matches!(clause, Some(Clause::Pending(_, Settle::Finished)))
+    }
+
     /// The one clause of a message that has one.
     pub fn clause(&self) -> Option<&Clause> {
         match self.0.as_slice() {
@@ -591,7 +597,9 @@ impl Clause {
             | Self::TakesNoTasks(_)
             | Self::Fail(_)
             | Self::Logged(_)
-            | Self::Command(_) => {}
+            | Self::Command(_)
+            | Self::Pending(..)
+            | Self::Stopped(..) => {}
         }
     }
 }

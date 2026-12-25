@@ -10,6 +10,8 @@ use crate::{
         Result, Shown, Source, lossy, squash_bytes,
     },
     fsio,
+    todotxt::Line,
+    visible::visible_bytes,
 };
 
 impl Name {
@@ -147,17 +149,22 @@ impl Snapshot {
         run(&self.by_id, id, |i| self.id_at(i))
     }
 
-    /// The first task that carries `id`, and how many lines of each file
-    /// do, the todo file's first.
-    pub(crate) fn id_run(&self, id: &[u8]) -> Option<(usize, [usize; 2])> {
+    /// The indices of the tasks that carry `id` in each file, in file order.
+    pub(crate) fn sharers(&self, id: &[u8]) -> (&[usize], &[usize]) {
         let run = self.with_id(id);
-        let first = *run.first()?;
-        let todo = run.partition_point(|&i| {
+        run.split_at(run.partition_point(|&i| {
             self.tasks
                 .get(i)
                 .is_some_and(|t| t.source() == Source::Todo)
-        });
-        Some((first, [todo, run.len() - todo]))
+        }))
+    }
+
+    /// The first task that carries `id`, and how many lines of each file
+    /// do, the todo file's first.
+    pub(crate) fn id_run(&self, id: &[u8]) -> Option<(usize, [usize; 2])> {
+        let (todo, done) = self.sharers(id);
+        let first = *todo.first().or_else(|| done.first())?;
+        Some((first, [todo.len(), done.len()]))
     }
 
     /// The id several lines carry that is `id`, each entry compared a look.
@@ -212,12 +219,22 @@ impl Snapshot {
     pub fn tasks_with_id<'a>(
         &'a self,
         id: &[u8],
-    ) -> impl ExactSizeIterator<Item = &'a Task> + use<'a> {
+    ) -> impl DoubleEndedIterator<Item = &'a Task>
+    + ExactSizeIterator
+    + Clone
+    + use<'a> {
         let found = self.with_id(id);
         found.iter().map(|&i| {
             looked();
             &self.tasks[i]
         })
+    }
+
+    /// The task at an index of [`Snapshot::sharers`], and its line.
+    pub(crate) fn sharer(&self, index: usize) -> Option<(&Task, &Line)> {
+        looked();
+        let task = self.tasks.get(index)?;
+        Some((task, self.line(task)))
     }
 
     /// Whether `task` has an id lsty may write that does not find it (see
@@ -359,7 +376,7 @@ pub(super) fn finds<T: Copy + PartialEq>(
 /// `finds` by counts: whether the id finds `own`, a line of `source`,
 /// when `others` is how many other lines of each file carry it, the todo
 /// file's first.
-pub(crate) const fn finds_among(source: Source, others: [usize; 2]) -> bool {
+pub const fn finds_among(source: Source, others: [usize; 2]) -> bool {
     others[0] == 0 && (matches!(source, Source::Todo) || others[1] == 0)
 }
 
@@ -419,10 +436,16 @@ pub(crate) fn twin_error(
         .with_field("refs", Field::Refs(refs))
 }
 
+/// A task's text as a person sees it, its whitespace squashed: the one
+/// form a guard is printed and compared in.
+pub(crate) fn seen_text(text: &[u8]) -> Vec<u8> {
+    visible_bytes(&squash_bytes(text)).into_owned()
+}
+
 /// The `--expect` argument a hint gives to guard `task` by its own text,
 /// quoted so that a shell reads it back as that text.
 pub(crate) fn expect_arg(snap: &Snapshot, task: &Task) -> String {
-    let text = lossy(&squash_bytes(&snap.line(task).text()));
+    let text = lossy(&seen_text(&snap.line(task).text()));
     format!("--expect '{}'", text.replace('\'', "'\\''"))
 }
 

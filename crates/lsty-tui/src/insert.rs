@@ -19,7 +19,7 @@ use crate::{
     focus::Keys,
     line::{Line, LineKind},
     messages::{self, notice},
-    model::{Lost, Model},
+    model::{Model, Owed},
     segments::{at_end, cleared, described, line_field},
     track::{Moves, Place, landed_at},
 };
@@ -31,6 +31,9 @@ enum Subject {
     Task {
         /// The line the draft started from.
         raw: Vec<u8>,
+        /// The text the field opened with, when it is that line with
+        /// other gaps.
+        opened: Option<String>,
     },
     /// A new task.
     New {
@@ -41,6 +44,11 @@ enum Subject {
         /// The task at the anchor waits for the new task.
         blocks: bool,
     },
+}
+
+/// The words of `s`, without the gaps between them.
+fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split(is_sep).filter(|w| !w.is_empty())
 }
 
 /// A line being edited: a task's, or a new task's.
@@ -125,9 +133,6 @@ impl Draft {
 
     /// Whether a new task has nothing typed beyond its prefill.
     fn blank(&self) -> bool {
-        fn words(s: &str) -> impl Iterator<Item = &str> {
-            s.split(is_sep).filter(|w| !w.is_empty())
-        }
         let Subject::New { prefill, .. } = &self.subject else {
             return false;
         };
@@ -136,11 +141,15 @@ impl Draft {
     }
 
     /// Whether committing writes nothing: a new task is [`Self::blank`], or
-    /// a task's line is as it opened.
+    /// a task's field shows its line, or is as it opened with the words of
+    /// that line.
     pub(crate) fn unchanged(&self) -> bool {
-        self.blank()
-            || matches!(&self.subject, Subject::Task { raw }
-                if self.field.text() == unbroken(&errs::lossy(raw)))
+        let Subject::Task { raw, opened } = &self.subject else {
+            return self.blank();
+        };
+        let line = unbroken(&errs::lossy(raw));
+        let text = self.field.text();
+        text == line || opened.as_deref() == Some(text)
     }
 
     /// Takes the draft to a later reading. A line that is not kept is lost
@@ -213,7 +222,11 @@ impl Model {
         let at = row.place();
         let text = unbroken(&errs::lossy(&raw));
         let field = field_for(action, &text, !self.snap.twinned(task));
-        self.begin(Draft::new(field, Some(at), Subject::Task { raw }));
+        let shown = field.text();
+        let gapped = shown != text && words(shown).eq(words(&text));
+        let opened = gapped.then(|| shown.to_owned());
+        let subject = Subject::Task { raw, opened };
+        self.begin(Draft::new(field, Some(at), subject));
     }
 
     /// `insert_below` and `insert_above`: opens the field of a new task
@@ -382,7 +395,7 @@ impl Model {
         // A field opened after a reading took what the person saw says so
         // at a commit that writes on a line: its own, or one it gives an id.
         let lines = draft.bound() || !draft.live_grants(&text).is_empty();
-        if self.lost == Lost::Seen && lines {
+        if self.lost.owed() == Owed::Seen && lines {
             return self.say_changed();
         }
         match &draft.subject {
@@ -479,8 +492,8 @@ impl Model {
     /// below the task added when `again`.
     fn finish(&mut self, result: errs::Result<(Outcome, Clock)>, again: bool) {
         match result {
-            Err(e) => {
-                let e = match self.regrant(&e) {
+            Err(mut e) => {
+                let e = match self.regrant(&mut e) {
                     Ok(true) => return self.commit(),
                     Ok(false) => e,
                     Err(other) => other,

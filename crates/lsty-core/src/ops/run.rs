@@ -1,15 +1,22 @@
 //! The steps of an operation: lock, read, plan, check, write, report.
 
-use std::path::Path;
-
-use rustix::fs::Mode as Perm;
+use std::{
+    collections::HashMap,
+    iter,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use super::{
-    env::Env, landing::Landing, result::Outcome, staged::SealedFile, tx::Tx,
+    env::Env,
+    landing::Landing,
+    result::Outcome,
+    staged::SealedFile,
+    tx::{Finished, Read, Tx},
 };
 use crate::{
     discover::{self, FileState},
-    errs::{Result, Source},
+    errs::{Error, Result, Settle, Source},
     fsio,
     list::Snapshot,
     lock::{self, Mode, Want},
@@ -43,6 +50,18 @@ pub(super) enum Rules {
     WarnCycles,
 }
 
+/// The stamps of the todo file and the done file.
+type Stood = [Option<fsio::Stamp>; 2];
+
+/// How a pass of [`run_with`] goes.
+struct Pass {
+    /// How it holds the done file.
+    done: Mode,
+    /// How both files stood when the pass before it saw a stopped write,
+    /// which another command may have settled since.
+    saw: Option<Stood>,
+}
+
 /// Like [`run`], with a choice of rules. A plan that turns out to write
 /// the done file while it is locked only for reading (an id renewed that a
 /// done task waits for) runs again with it locked for writing, as `id`
@@ -59,10 +78,13 @@ where
 {
     // A dry run on the reading shown takes no lock.
     let unlocked = env.dry && env.aim.is_some();
-    let mut done_mode = if writes_done || unlocked {
-        Mode::Exclusive
-    } else {
-        Mode::Shared
+    let mut pass = Pass {
+        done: if writes_done || unlocked {
+            Mode::Exclusive
+        } else {
+            Mode::Shared
+        },
+        saw: None,
     };
     loop {
         let wants = [
@@ -72,7 +94,7 @@ where
             },
             Want {
                 file: env.found.done.clone(),
-                mode: done_mode,
+                mode: pass.done,
             },
         ];
         let mut held = if unlocked {
@@ -80,22 +102,22 @@ where
         } else {
             Some(lock::acquire(&wants, env.timeout, &env.cancel)?)
         };
-        let result = run_locked(env, action, done_mode, rules, &mut plan);
+        let result = run_locked(env, action, &mut pass, rules, &mut plan);
         let released = held.as_mut().map_or(Ok(()), lock::Held::release);
         match (result, released) {
             (Ok(Some(outcome)), Ok(())) => return Ok(outcome),
-            (Ok(None), Ok(())) => done_mode = Mode::Exclusive,
+            (Ok(None), Ok(())) => pass.done = Mode::Exclusive,
             (Err(e), _) | (_, Err(e)) => return Err(e),
         }
     }
 }
 
-/// Runs `plan` with the lock held, `done_mode` on the done file; `None`
-/// when it stages the done file and holds it only for reading.
+/// Runs `plan` with the lock held as `pass` says; `None` when it stages
+/// the done file and holds it only for reading.
 fn run_locked<F>(
     env: &Env<'_>,
     action: &str,
-    done_mode: Mode,
+    pass: &mut Pass,
     rules: Rules,
     plan: F,
 ) -> Result<Option<Outcome>>
@@ -103,9 +125,8 @@ where
     F: FnOnce(&mut Tx) -> Result<()>,
 {
     let held = env.aim.filter(|_| env.dry);
-    let mut tx = match held {
-        Some(snap) => Tx::new(snap.clone(), false),
-        None => open(env, done_mode)?,
+    let Some(mut tx) = begin(env, pass, held)? else {
+        return Ok(None);
     };
     tx.actor = env.actor.clone();
     tx.records = env.record_undo && !env.dry;
@@ -114,18 +135,19 @@ where
         // Only a reading made here is worth showing: it says what is there.
         // The names in the error are lines of it.
         if held.is_none() {
-            env.give_back(tx.snap);
+            env.give_back(Arc::unwrap_or_clone(tx.snap));
         }
-        return Err(e);
+        return Err(told(e, tx.finished.as_ref()));
     }
     let sealed = tx.seal();
-    if done_mode == Mode::Shared && sealed.stages_done() {
+    if pass.done == Mode::Shared && sealed.stages_done() {
         return Ok(None);
     }
     let written = if env.dry {
         Vec::new()
     } else {
-        sealed.write(env)?
+        let written = sealed.write(env);
+        written.map_err(|e| told(e, sealed.tx.finished.as_ref()))?
     };
     Ok(Some(sealed.report(env, action, &written)))
 }
@@ -137,9 +159,11 @@ where
     F: FnOnce(&mut Tx) -> Result<()>,
 {
     for target in env.aimed {
-        tx.landed(target)?;
+        tx.land(target)?;
     }
     plan(tx)?;
+    // Nothing pairs lines after the plan.
+    tx.filed = HashMap::new();
     if rules != Rules::Skip {
         tx.cascade(env);
         let started = tx.check_claims(env)?;
@@ -161,15 +185,61 @@ where
     Ok(())
 }
 
+/// The transaction of the reading `held` for a dry run, else of the files
+/// read again; none when a write that stopped between its files is to be
+/// finished first, which needs both files held for writing: `pass` then
+/// tells the next one.
+fn begin(
+    env: &Env<'_>,
+    pass: &mut Pass,
+    held: Option<&Snapshot>,
+) -> Result<Option<Tx>> {
+    if let Some(snap) = held {
+        return Ok(Some(Tx::new(snap.clone(), false)));
+    }
+    // A dry run writes nothing, so it neither cleans nor finishes.
+    let pending = !env.dry && fsio::clean_orphans(&env.found.todo)?;
+    if pending && pass.done == Mode::Shared {
+        pass.saw = Some(stood(env));
+        return Ok(None);
+    }
+    // Asked before the finish, which changes them.
+    let elsewhere = pass.saw.is_some_and(|saw| saw != stood(env));
+    let mut tx = open(env, pass.done, pending)?;
+    tx.landing = landing(env, &tx, elsewhere);
+    Ok(Some(tx))
+}
+
+/// How both files stand now.
+fn stood(env: &Env<'_>) -> Stood {
+    [&env.found.todo, &env.found.done].map(|path| fsio::Stamp::at(path))
+}
+
+/// Finishes the write that stopped when one is `pending`, then opens the
+/// list.
+fn open(env: &Env<'_>, done_mode: Mode, pending: bool) -> Result<Tx> {
+    let finished = if pending {
+        finish(env, discover::report_file(env.found))?
+    } else {
+        None
+    };
+    let mut tx =
+        read(env, done_mode).map_err(|e| told(e, finished.as_ref()))?;
+    tx.finished = finished;
+    Ok(tx)
+}
+
 /// Reads both files again and builds the snapshot the plan sees.
-fn open(env: &Env<'_>, done_mode: Mode) -> Result<Tx> {
-    let (todo, todo_perm) = read_file(&env.found.todo)?;
-    let todo_exists = todo_perm.is_some();
+fn read(env: &Env<'_>, done_mode: Mode) -> Result<Tx> {
+    let (todo, todo_read) = read_file(&env.found.todo)?;
+    let todo_exists = todo_read.mode.is_some();
     if !todo_exists && !env.create {
         return Err(env.found.no_file());
     }
-    let (done, done_perm) = read_file(&env.found.done)?;
-    clean(env, done_mode)?;
+    let (done, done_read) = read_file(&env.found.done)?;
+    if done_mode == Mode::Exclusive && !env.dry {
+        fsio::clean_orphans(&env.found.done)?;
+    }
     let mut found = env.found.clone();
     // The caller may show this reading: it says what is there now.
     found.state = if todo_exists {
@@ -178,27 +248,72 @@ fn open(env: &Env<'_>, done_mode: Mode) -> Result<Tx> {
         discover::locate(&found.todo)?.1
     };
     let snap = Snapshot::build(found, todo, done, &env.params());
-    let landing = env.aim.map(|from| Landing::of(from, &snap));
     let mut tx = Tx::new(snap, !todo_exists);
-    tx.landing = landing;
-    tx.modes = (todo_perm, done_perm);
+    tx.reads = (todo_read, done_read);
     Ok(tx)
 }
 
-/// The file, and its permission bits when it exists; a missing file is an
-/// empty one.
-fn read_file(path: &Path) -> Result<(File, Option<Perm>)> {
-    let fsio::Fetched { data, mode } = fsio::read(path)?;
-    Ok((File::parse(&data), mode))
+/// How the reading the action was aimed from stands in `tx`, the finish
+/// included; with none, a number in a file the finish renamed names no
+/// line, nor one in either file when another command wrote one since the
+/// stopped write was seen (`elsewhere`).
+fn landing(env: &Env<'_>, tx: &Tx, elsewhere: bool) -> Landing {
+    match env.aim {
+        Some(from) => Landing::of(from, &tx.snap),
+        None if elsewhere => Landing::unread(&[Source::Todo, Source::Done]),
+        None => {
+            Landing::unread(tx.finished.as_ref().map_or(&[], |f| &f.sources))
+        }
+    }
 }
 
-/// Removes the temp files of the files this operation may write.
-fn clean(env: &Env<'_>, done_mode: Mode) -> Result<()> {
-    fsio::clean_orphans(&env.found.todo)?;
-    if done_mode == Mode::Exclusive {
-        fsio::clean_orphans(&env.found.done)?;
+/// `e` with what was said of a write that stopped. One given up is said
+/// with every error, as a task may now stand in both files; one finished
+/// left them right, so [`Error::note`] says it only where it explains `e`.
+fn told(e: Error, finished: Option<&Finished>) -> Error {
+    match finished {
+        Some(f) => e.with_note(f.said.clone()),
+        None => e,
     }
-    Ok(())
+}
+
+/// What a finish did, to say first, and the files it renamed.
+fn finished(env: &Env<'_>, settled: fsio::Settled) -> Finished {
+    let said = settled.said().into();
+    let fsio::Settled(settle, files) = settled;
+    let renamed = |&s: &Source| {
+        settle == Settle::Finished
+            && files.iter().any(|f| f == env.found.path(s))
+    };
+    let sources = [Source::Todo, Source::Done];
+    Finished {
+        sources: sources.into_iter().filter(renamed).collect(),
+        said,
+    }
+}
+
+/// Finishes the write that stopped, of the files this list writes: the
+/// todo file, the done file and the `report` file.
+pub(super) fn finish(
+    env: &Env<'_>,
+    report: Result<PathBuf>,
+) -> Result<Option<Finished>> {
+    let report = fsio::known(report)?;
+    let others: Vec<&Path> = iter::once(env.found.done.as_path())
+        .chain(report.as_deref())
+        .collect();
+    let settled = fsio::finish_pending(&env.found.todo, &others, env.hooks)?;
+    let settled = settled.map(|settled| finished(env, settled));
+    // The record kept every temp: those of no file it named go now.
+    fsio::clean_orphans(&env.found.todo)
+        .map_err(|e| told(e, settled.as_ref()))?;
+    Ok(settled)
+}
+
+/// The file, and how it was read; a missing file is an empty one.
+fn read_file(path: &Path) -> Result<(File, Read)> {
+    let fsio::Fetched { data, mode, stamp } = fsio::read(path)?;
+    Ok((File::parse(&data), Read { mode, stamp }))
 }
 
 /// A plan that is over: nothing can be staged any more, and the bytes
@@ -246,23 +361,35 @@ impl Sealed {
         if order.len() == 2 && Some(Source::Done) == self.tx.dest {
             order.reverse();
         }
-        let (todo, done) = self.tx.modes;
+        let (todo, done) = self.tx.reads;
         let log = self.tx.log.iter();
         let files: Vec<_> = order
             .iter()
             .map(|&s| {
-                let (path, mode) = (env.found.path(s), s.pick(todo, done));
-                (fsio::Kept { path, mode }, self.file(s).bytes.as_slice())
+                let (path, read) = (env.found.path(s), s.pick(todo, done));
+                let kept = fsio::Kept {
+                    path,
+                    mode: read.mode,
+                };
+                fsio::Planned {
+                    kept,
+                    read: read.stamp,
+                    data: self.file(s).bytes.as_slice(),
+                }
             })
             .chain(log.map(|f| {
                 let kept = fsio::Kept {
                     path: &f.path,
                     mode: f.file.mode,
                 };
-                (kept, f.file.data.as_slice())
+                fsio::Planned {
+                    kept,
+                    read: f.file.stamp,
+                    data: f.file.data.as_slice(),
+                }
             }))
             .collect();
-        fsio::write_all(&files, env.hooks)?;
+        fsio::write_all(&env.found.todo, &files, env.hooks)?;
         Ok(order)
     }
 }

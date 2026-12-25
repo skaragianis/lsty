@@ -928,6 +928,9 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
         | C::Fail(_)
         | C::Logged(_)
         | C::Command(_) => None,
+        C::Pending(..) | C::Stopped(..) => {
+            panic!("no press stops a write: {c:?}")
+        }
     }
 }
 

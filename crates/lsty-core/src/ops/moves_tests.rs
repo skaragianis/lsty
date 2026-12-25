@@ -1,17 +1,27 @@
 use std::{cell::Cell, fs, io, path::Path as FsPath, time::Duration};
 
+use rustix::io::Errno;
+
 use super::{
-    Actor, ClaimOpts, DoOpts, Env, NextParams, Outcome, Toggle, archive,
-    archive_named, del, finish, id, next_start, parse_refs, reopen, restore,
+    Actor, AddParams, ClaimOpts, DoOpts, Env, LIST_CHANGED, NextParams,
+    Outcome, Toggle, add, archive, archive_named, del, finish, id,
+    landing::list_changed,
+    next_start, parse_refs, reopen, report, restore,
+    run::{self, run},
     test_util::{Dir, Order, folder, lines, parts, said},
+    tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Field, Lsty, Result, Source},
+    discover::Found,
+    errs::{self, Code, Field, Lsty, Msg, Result, Source},
     fsio::{self, Hooks},
     list::SortField,
     lock::{Mode, tests::held_lock},
     query::Query,
 };
+
+mod copy_rows;
+mod settled_elsewhere;
 
 const B: &str = "x 2026-09-28 B";
 const C: &str = "x 2026-09-27 C";
@@ -27,6 +37,7 @@ enum Op {
     Del,
     Id(Option<&'static str>),
     Next,
+    Report,
 }
 
 fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
@@ -54,6 +65,7 @@ fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
             };
             next_start(env, &params).map(|started| started.outcome)
         }
+        Op::Report => report(env),
     }
 }
 
@@ -395,21 +407,6 @@ const ARCHIVE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "named: twins that all move leave none behind",
-        todo: "x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n",
-        done: Some("x 2026-09-28 B id:k\n"),
-        op: Op::ArchiveNamed,
-        refs: "1,2",
-        want_todo: "\n\n",
-        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
-        msgs: &[
-            "archived 2 tasks to done.txt",
-            "finished an interrupted move of done:1",
-            "id:k is on 2 lines of done.txt",
-        ],
-        ..BASE
-    },
-    Case {
         name: "a twin is left beside the copy of an interrupted move",
         todo: "x 2026-09-28 B id:k\nB id:k\nx 2026-09-27 C\n",
         done: Some("x 2026-09-28 B id:k\n"),
@@ -505,7 +502,7 @@ const ARCHIVE_ROWS: &[Case] = &[
 
 #[test]
 fn archive_rows() {
-    for case in ARCHIVE_ROWS {
+    for case in ARCHIVE_ROWS.iter().chain(copy_rows::ARCHIVE) {
         check(case);
     }
 }
@@ -597,15 +594,11 @@ const DO_ROWS: &[Case] = &[
         err: Some((
             Code::Ambiguous,
             "id:k is on 2 lines, also on 1",
-            TWIN_HINT,
+            "use lsty id 2 --expect 'B' to give one a new id",
         )),
-        want_todo: "B id:2gx1\n\n",
-        want_done: Some("x 2026-09-29 B id:k\n"),
-        msgs: &[
-            "2 done: B",
-            "archived to done.txt as done:1",
-            "finished an interrupted move of id:k",
-        ],
+        want_todo: "B id:k\n\n",
+        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-29 B id:aaaa\n"),
+        msgs: &["2 done: B", "archived to done.txt as done:2"],
         ..BASE
     },
     Case {
@@ -713,7 +706,7 @@ const DO_ROWS: &[Case] = &[
 
 #[test]
 fn do_with_archive_rows() {
-    for case in DO_ROWS {
+    for case in DO_ROWS.iter().chain(copy_rows::DO) {
         check(case);
     }
 }
@@ -823,14 +816,14 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "2",
         op: Op::Reopen,
-        err: Some((
-            Code::Ambiguous,
-            "id:k is on 2 lines, also on done:2",
-            "use lsty id done:2 --expect 'B' to give one a new id",
-        )),
         want_todo: "A\nB id:k\n",
-        want_done: Some("\nx 2026-09-27 B id:aaaa\n"),
-        msgs: &["finished an interrupted move of id:k"],
+        want_done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
+        msgs: &[
+            "2 is already open",
+            "id:k is in todo.txt and done.txt; using the todo.txt copy",
+            "id:k is on 2 lines of done.txt",
+        ],
+        no_op: true,
         ..BASE
     },
     Case {
@@ -839,13 +832,14 @@ const RESTORE_ROWS: &[Case] = &[
         done: Some("x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n"),
         refs: "2,done:2",
         op: Op::Reopen,
-        want_todo: "A\nB id:k\nB id:k\n",
-        want_done: Some("\n\n"),
-        msgs: &[
-            "finished an interrupted move of 2",
-            "done:2 reopened as 3",
-            "id:k is on 2 lines of todo.txt",
-        ],
+        err: Some((
+            Code::Ambiguous,
+            "id:k is on 2 lines, also on done:1",
+            "use lsty id done:1 --expect 'B' to give one a new id",
+        )),
+        want_todo: "A\nB id:k\n",
+        msgs: &["finished an interrupted move of id:k"],
+        want_done: Some("x 2026-09-28 B id:aaaa\n\n"),
         ..BASE
     },
     Case {
@@ -1162,8 +1156,59 @@ const RESTORE_ROWS: &[Case] = &[
 
 #[test]
 fn restore_rows() {
-    for case in RESTORE_ROWS {
+    for case in RESTORE_ROWS.iter().chain(copy_rows::RESTORE) {
         check(case);
+    }
+    // The line a restore gives, of whatever day, is the half that a later
+    // one of the same done line finds beside a line with a token more; and
+    // so is the one a takeover gives, whoever tries again and how.
+    for (done, given) in copy_rows::STAMP_TEXTS {
+        let dir = folder("", Some(&lines(&[done])));
+        repeat(&dir.env(), Op::Restore(false), "done:1", 1);
+        assert_eq!(dir.plain_todo(), lines(&[given]), "{done}");
+        let dir = folder("", Some(&lines(&[done])));
+        let mut env = dir.env();
+        env.actor = Actor::named("bob").expect("actor");
+        repeat(&env, Op::Restore(true), "done:1", 1);
+        let taken = dir.plain_todo();
+        let claim = " started:2026-09-29T0900Z owner:bob";
+        assert!(taken.contains(claim), "{done}: {taken}");
+        for given in [given, taken.trim_end()] {
+            finds_half(done, given);
+        }
+    }
+    // The line a move once gave, its first word as the priority.
+    finds_half("x 2026-09-28 (B) Fix id:k", "(B) Fix id:k");
+    // The line a takeover gave, whose claim is another one.
+    finds_half(
+        "x 2026-09-28 Fix started:2026-09-27T0800Z owner:al id:k",
+        "Fix started:2026-09-29T0900Z owner:bob id:k",
+    );
+}
+
+/// Whatever takes `done` back finds `given`, written today or the day
+/// before, not the line with a token more, however many share the id.
+fn finds_half(done: &str, given: &str) {
+    for (day, actor, takeover, others) in [
+        ("2026-09-29", "bob", true, 0),
+        ("2026-09-28", "al", true, 20),
+        ("2026-09-28", "al", false, 0),
+        ("2026-09-29", "", false, 20),
+    ] {
+        let given = &given.replace("2026-09-29", day);
+        let more = format!("{given} t:1\n").repeat(1 + others);
+        // Twice, so that no line is the only copy.
+        let todo = more + &lines(&[given, given]);
+        for op in [restore, reopen] {
+            let dir = folder(&todo, Some(&lines(&[done])));
+            let mut env = dir.env();
+            env.actor = Actor::named(actor).expect("actor");
+            let refs = parse_refs("done:1").unwrap();
+            op(&env, &refs, ClaimOpts { takeover }).expect("operation");
+            let name = format!("{done}: {given}: {actor} {takeover}");
+            assert_eq!(dir.plain_todo(), todo, "{name}");
+            assert_eq!(read_done(&dir).as_deref(), Some("\n"), "{name}");
+        }
     }
 }
 
@@ -1271,7 +1316,7 @@ fn a_move_locks_both_folders() {
     let (_other, other_dir) = fsio::test_util::dir();
     dir.found.done = other_dir.join("done.txt");
     let mut env = dir.env();
-    env.timeout = Duration::from_millis(200);
+    env.timeout = Duration::from_millis(50);
     let mut held = held_lock(&dir.found.done, Mode::Exclusive);
     let err = archive(&env).unwrap_err();
     assert_eq!(err.code(), Code::LockTimeout);
@@ -1288,6 +1333,27 @@ fn a_move_locks_both_folders() {
     held.release().unwrap();
     apply(&env, Op::Id(None), "1").unwrap();
     assert_eq!(dir.done(), "x 2026-09-28 E dep:h8wz\n");
+    // So does any write after one that stopped between the files, which it
+    // finishes first.
+    fs::write(&dir.found.todo, "C id:old/key\n").unwrap();
+    fs::write(&dir.found.done, "x 2026-09-28 E dep:old/key\n").unwrap();
+    let hooks = Crashing::new(Crash::AfterFirst);
+    let stopping = Env {
+        hooks: &hooks,
+        ..env.clone()
+    };
+    apply(&stopping, Op::Id(None), "1").unwrap_err();
+    let add_one = AddParams {
+        texts: vec!["Y".into()],
+        ..AddParams::default()
+    };
+    let mut held = held_lock(&dir.found.done, Mode::Shared);
+    let err = add(&env, &add_one).unwrap_err();
+    assert_eq!(err.code(), Code::LockTimeout);
+    held.release().unwrap();
+    let out = add(&env, &add_one).unwrap();
+    let note = "finished the write that stopped: todo.txt";
+    assert_eq!(out.messages()[0], note.as_bytes());
 }
 
 #[test]
@@ -1296,6 +1362,13 @@ fn do_without_archive_cleans_done_orphans() {
     let orphan = dir.dir().join(".done.txt.lsty-99.tmp");
     fs::write(&orphan, "junk").unwrap();
     let env = dir.env();
+    // A run that only reads the done file leaves them.
+    let params = AddParams {
+        texts: vec!["Y".into()],
+        ..AddParams::default()
+    };
+    add(&env, &params).unwrap();
+    assert!(orphan.exists());
     finish(&env, &parse_refs("done:2").unwrap(), DoOpts::default()).unwrap();
     assert!(!orphan.exists());
 }
@@ -1358,6 +1431,80 @@ fn moved_lines_sharing_an_id_are_all_kept() {
     restore(&dir.env(), &targets, ClaimOpts::default()).unwrap();
     assert_eq!(dir.todo(), lines(&["Fix id:k", "B id:k", "C id:k"]));
     assert_eq!(dir.done(), "\n\n");
+
+    // Each of many goes over its own copy: the first line it gives, or else
+    // the only one with its words.
+    let line = |head: &str, nr: usize, tag: &str| {
+        let words = if nr == 39 {
+            "(A) (B) N39"
+        } else {
+            &format!("N{nr}")
+        };
+        format!("{head}{words} id:k{}\n", if nr % 2 == 1 { tag } else { "" })
+    };
+    let todo: String = (2..=40).rev().map(|nr| line("", nr, "")).collect();
+    let todo = todo + "N2  id:k\n" + &line("", 1, "");
+    let done: String = (1..=40)
+        .map(|nr| line("x 2026-09-28 ", nr, " t:1"))
+        .collect();
+    let dir = folder(&todo, Some(&done));
+    let out = restore_forty(&dir);
+    let mut want: Vec<_> = [41]
+        .into_iter()
+        .chain((1..=39).rev())
+        .map(|nr| format!("finished an interrupted move of {nr}"))
+        .collect();
+    want.push("id:k is on 41 lines of todo.txt".into());
+    let want: Vec<_> = want.iter().map(String::as_str).collect();
+    assert_eq!(out.messages(), said(&want));
+    assert_eq!(dir.todo(), todo);
+    assert_eq!(dir.done(), "\n".repeat(40));
+}
+
+/// Restores the first forty lines of the done file.
+fn restore_forty(dir: &Dir) -> Outcome {
+    let targets: Vec<_> = (1..=40).map(|nr| format!("done:{nr}")).collect();
+    let targets = parse_refs(&targets.join(",")).unwrap();
+    restore(&dir.env(), &targets, ClaimOpts::default()).unwrap()
+}
+
+#[test]
+fn many_lines_of_an_id_beyond_their_halves_are_all_kept() {
+    // Whether the halves are the first lines, taken out of order, or stand
+    // behind others.
+    let open = |head: &str, nr| format!("{head} id:k\n").repeat(nr);
+    let shut = |head: &str, nr| open(&format!("x 2026-09-28 {head}"), nr);
+    let (a, e) = ("2026-09-01 A", "2026-09-02 E");
+    for (todo, done, more) in [
+        (
+            open("B", 1) + &open("A", 37),
+            shut("A", 1) + &shut("B", 1) + &shut("A", 37) + &shut("B", 1),
+            open("A", 1) + &open("B", 1),
+        ),
+        (
+            open("C", 1)
+                + &open("2026-09-01 D", 1)
+                + &open(a, 18)
+                + &open(e, 19),
+            shut(a, 20) + &shut(e, 20),
+            open(a, 2) + &open(e, 1),
+        ),
+    ] {
+        let dir = folder(&todo, Some(&done));
+        restore_forty(&dir);
+        assert_eq!(dir.todo(), todo + &more);
+        assert_eq!(dir.done(), "\n".repeat(40));
+    }
+
+    // All lines of one id are done, but one of each other's is not: the
+    // last, or the first past those read for each line.
+    let gone = shut("A", 20);
+    let few = shut("A", super::moves::FEW) + &open("A", 1) + &shut("A", 3);
+    let kept = (gone.clone() + &open("A", 1)).replace("id:k", "id:j")
+        + &few.replace("id:k", "id:i");
+    let dir = folder(&(gone.clone() + &kept), None);
+    archive(&dir.env()).unwrap();
+    assert_eq!((dir.todo(), dir.done()), (kept, gone));
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1407,6 +1554,8 @@ struct CrashRow {
     name: &'static str,
     todo: &'static str,
     done: Option<&'static str>,
+    /// The report file, when there is one before the run.
+    report: Option<&'static str>,
     auto: bool,
     drop_priority: bool,
     agent: &'static str,
@@ -1419,9 +1568,12 @@ struct CrashRow {
     between: Option<(&'static str, &'static [&'static str])>,
     /// The references of the retry, when they differ.
     retry_refs: Option<&'static str>,
+    /// What the first call after the stop says of the finish when it is
+    /// refused, as the list changed: it names a line by number of the file
+    /// the finish renamed.
+    look_again: Option<&'static str>,
     retry: (&'static str, Option<&'static str>),
     msgs: &'static [&'static str],
-    no_op: bool,
 }
 
 const AGENT_A: &str = "A started:2026-09-29T0800Z owner:agent1 id:a\n";
@@ -1434,6 +1586,7 @@ const CRASH_BASE: CrashRow = CrashRow {
     name: "",
     todo: "",
     done: None,
+    report: None,
     auto: false,
     drop_priority: false,
     agent: "",
@@ -1443,12 +1596,27 @@ const CRASH_BASE: CrashRow = CrashRow {
     after: ("", None),
     between: None,
     retry_refs: None,
+    look_again: None,
     retry: ("", None),
     msgs: &[],
-    no_op: false,
 };
 
 const CRASH_ROWS: &[CrashRow] = &[
+    CrashRow {
+        name: "report, crash before its log",
+        todo: "x 2026-09-28 B\n",
+        report: Some("2026-09-28T09:00:00 1 0\n"),
+        op: Op::Report,
+        at: Crash::AfterSecond,
+        after: ("", Some("x 2026-09-28 B\n")),
+        retry: ("", Some("x 2026-09-28 B\n")),
+        msgs: &[
+            "finished the write that stopped: report.txt",
+            "nothing to archive",
+            "2026-09-29T09:00:00 0 1",
+        ],
+        ..CRASH_BASE
+    },
     CrashRow {
         name: "next --start renews the id a done task waits on",
         todo: "A id:t\nB id:t\n",
@@ -1460,7 +1628,10 @@ const CRASH_ROWS: &[CrashRow] = &[
             "A started:2026-09-29T0900Z owner:agent1 id:33ey\nB id:t\n",
             Some("x 2026-09-28 E dep:33ey\n"),
         ),
-        msgs: &["1 is now id:33ey (was id:t)", "33ey started by agent1: A"],
+        msgs: &[
+            "finished the write that stopped: todo.txt",
+            "33ey resumed: A",
+        ],
         ..CRASH_BASE
     },
     CrashRow {
@@ -1470,7 +1641,8 @@ const CRASH_ROWS: &[CrashRow] = &[
         op: Op::Id(Some("fixed")),
         after: ("A id:old/key\n", Some("x 2026-09-28 E dep:fixed\n")),
         retry: ("A id:fixed\n", Some("x 2026-09-28 E dep:fixed\n")),
-        msgs: &["1 is now id:fixed (was id:old/key)"],
+        msgs: &["1 is id:fixed (unchanged)"],
+        look_again: Some("finished the write that stopped: todo.txt"),
         ..CRASH_BASE
     },
     CrashRow {
@@ -1480,7 +1652,8 @@ const CRASH_ROWS: &[CrashRow] = &[
         op: Op::Id(None),
         after: ("A id:old/key\n", Some("x 2026-09-28 E dep:h8wz\n")),
         retry: ("A id:h8wz\n", Some("x 2026-09-28 E dep:h8wz\n")),
-        msgs: &["1 is now id:h8wz (was id:old/key)"],
+        msgs: &["1 is id:h8wz (unchanged)"],
+        look_again: Some("finished the write that stopped: todo.txt"),
         ..CRASH_BASE
     },
     // A call may repair lines whose dependents make it write the same
@@ -1499,10 +1672,8 @@ const CRASH_ROWS: &[CrashRow] = &[
             "A id:h8wz\nB id:c215\nC dep:c215\n",
             Some("x 2026-09-28 E dep:h8wz\n"),
         ),
-        msgs: &[
-            "1 is now id:h8wz (was id:old/key)",
-            "2 is now id:c215 (was id:bad/x); 3 now waits for id:c215",
-        ],
+        msgs: &["1 is id:h8wz (unchanged)", "2 is id:c215 (unchanged)"],
+        look_again: Some("finished the write that stopped: todo.txt"),
         ..CRASH_BASE
     },
     // Only the line a `dep:` finds draws from the old id: a line repaired
@@ -1516,10 +1687,13 @@ const CRASH_ROWS: &[CrashRow] = &[
             "A id:old/key\nB\nC id:old/key\n",
             Some("x 2026-09-28 E dep:h8wz\n"),
         ),
-        between: Some(("3", &["3 is now id:aaaa (was id:old/key)"])),
-        // (`id:aaaa`, drawn as a line without one draws, is left out.)
-        retry: ("A id:h8wz\nB\nC\n", Some("x 2026-09-28 E dep:h8wz\n")),
-        msgs: &["1 is now id:h8wz (was id:old/key)"],
+        between: Some(("3", &["3 is now id:vpa1 (was id:old/key)"])),
+        retry: (
+            "A id:h8wz\nB\nC id:vpa1\n",
+            Some("x 2026-09-28 E dep:h8wz\n"),
+        ),
+        msgs: &["1 is id:h8wz (unchanged)"],
+        look_again: Some("finished the write that stopped: todo.txt"),
         ..CRASH_BASE
     },
     CrashRow {
@@ -1533,11 +1707,9 @@ const CRASH_ROWS: &[CrashRow] = &[
             Some("x 2026-09-28 E dep:h8wz\n"),
         ),
         retry_refs: Some("1"),
-        retry: (
-            "A id:h8wz\nB\nC id:old/key\n",
-            Some("x 2026-09-28 E dep:h8wz\n"),
-        ),
-        msgs: &["1 is now id:h8wz (was id:old/key)"],
+        retry: ("A id:h8wz\nB\nC\n", Some("x 2026-09-28 E dep:h8wz\n")),
+        msgs: &["1 is id:h8wz (unchanged)"],
+        look_again: Some("finished the write that stopped: todo.txt"),
         ..CRASH_BASE
     },
     CrashRow {
@@ -1549,8 +1721,8 @@ const CRASH_ROWS: &[CrashRow] = &[
         ),
         retry: ("", Some("x 2026-09-28 x Fix id:k\n")),
         msgs: &[
-            "archived 1 task to done.txt",
-            "finished an interrupted move of id:k",
+            "finished the write that stopped: todo.txt",
+            "nothing to archive",
         ],
         ..CRASH_BASE
     },
@@ -1563,8 +1735,8 @@ const CRASH_ROWS: &[CrashRow] = &[
         ),
         retry: ("", Some("x 2026-09-28 Fix id:old/key\n")),
         msgs: &[
-            "archived 1 task to done.txt",
-            "finished an interrupted move of done:1",
+            "finished the write that stopped: todo.txt",
+            "nothing to archive",
         ],
         ..CRASH_BASE
     },
@@ -1577,8 +1749,8 @@ const CRASH_ROWS: &[CrashRow] = &[
         ),
         retry: ("B\n", Some("x 2026-09-28 Fix id:old/key\n")),
         msgs: &[
-            "archived 1 task to done.txt",
-            "finished an interrupted move of done:1",
+            "finished the write that stopped: todo.txt",
+            "nothing to archive",
         ],
         ..CRASH_BASE
     },
@@ -1592,9 +1764,8 @@ const CRASH_ROWS: &[CrashRow] = &[
         ),
         retry: ("", Some("x 2026-09-27 B id:k\nx 2026-09-28 Fix id:k\n")),
         msgs: &[
-            "archived 1 task to done.txt",
-            "finished an interrupted move of done:2",
-            "id:k is on 2 lines of done.txt",
+            "finished the write that stopped: todo.txt",
+            "nothing to archive",
         ],
         ..CRASH_BASE
     },
@@ -1609,20 +1780,18 @@ const CRASH_ROWS: &[CrashRow] = &[
             Some("x 2026-09-28 Fix id:old/key\nx 2026-09-28 Two id:t\n"),
         ),
         retry: ("A\nFix id:old/key\n", Some("\nx 2026-09-28 Two id:t\n")),
-        msgs: &["finished an interrupted move of 2"],
+        msgs: &["done:1 already gone"],
+        look_again: Some("finished the write that stopped: done.txt"),
         ..CRASH_BASE
     },
     CrashRow {
         name: "archive, crash after the first",
         todo: ARCH_IN,
         after: (ARCH_IN, Some(ARCH_IN)),
-        retry: (
-            "",
-            Some("x 2026-09-28 B id:k\nx 2026-09-27 C\nx 2026-09-27 C\n"),
-        ),
+        retry: ("", Some("x 2026-09-28 B id:k\nx 2026-09-27 C\n")),
         msgs: &[
-            "archived 2 tasks to done.txt",
-            "finished an interrupted move of id:k",
+            "finished the write that stopped: todo.txt",
+            "nothing to archive",
         ],
         ..CRASH_BASE
     },
@@ -1633,7 +1802,6 @@ const CRASH_ROWS: &[CrashRow] = &[
         after: ("", Some(ARCH_IN)),
         retry: ("", Some(ARCH_IN)),
         msgs: &["nothing to archive"],
-        no_op: true,
         ..CRASH_BASE
     },
     CrashRow {
@@ -1646,9 +1814,8 @@ const CRASH_ROWS: &[CrashRow] = &[
         after: (AGENT_A, Some(DONE_A)),
         retry: ("\n", Some(DONE_A)),
         msgs: &[
-            "a done: A",
-            "archived to done.txt as done:1",
-            "finished an interrupted move of id:a",
+            "finished the write that stopped: todo.txt",
+            "a is already done",
         ],
         ..CRASH_BASE
     },
@@ -1663,7 +1830,6 @@ const CRASH_ROWS: &[CrashRow] = &[
         after: ("\n", Some(DONE_A)),
         retry: ("\n", Some(DONE_A)),
         msgs: &["a is already done"],
-        no_op: true,
         ..CRASH_BASE
     },
     CrashRow {
@@ -1676,9 +1842,8 @@ const CRASH_ROWS: &[CrashRow] = &[
         after: ("(A) (B) Fix id:k\n", Some("x 2026-09-29 (B) Fix id:k\n")),
         retry: ("\n", Some("x 2026-09-29 (B) Fix id:k\n")),
         msgs: &[
-            "k done: (B) Fix",
-            "archived to done.txt as done:1",
-            "finished an interrupted move of id:k",
+            "finished the write that stopped: todo.txt",
+            "k is already done",
         ],
         ..CRASH_BASE
     },
@@ -1694,15 +1859,11 @@ const CRASH_ROWS: &[CrashRow] = &[
             Some("x 2026-09-01 Z\nOther rec:1w\n"),
         ),
         retry: (
-            "x 2026-09-29 A\n2026-09-29 Other rec:1w due:2026-10-06\n\
-             2026-09-29 Other rec:1w due:2026-10-06\n",
+            "x 2026-09-29 A\n2026-09-29 Other rec:1w due:2026-10-06\n",
             Some("x 2026-09-01 Z\nx 2026-09-29 Other rec:1w\n"),
         ),
-        msgs: &[
-            "1 is already done",
-            "done:2 done: Other",
-            "3 next: Other (due 2026-10-06)",
-        ],
+        msgs: &["1 is already done", "done:2 is already done"],
+        look_again: Some("finished the write that stopped: done.txt"),
         ..CRASH_BASE
     },
     CrashRow {
@@ -1713,7 +1874,10 @@ const CRASH_ROWS: &[CrashRow] = &[
         refs: "id:k",
         after: ("A\nFix id:k\n", Some(FIX_DONE)),
         retry: ("A\nFix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of id:k"],
+        msgs: &[
+            "finished the write that stopped: done.txt",
+            "k is already in todo.txt",
+        ],
         ..CRASH_BASE
     },
     CrashRow {
@@ -1727,7 +1891,10 @@ const CRASH_ROWS: &[CrashRow] = &[
             Some("x 2026-09-28 (B) Fix id:k\n"),
         ),
         retry: ("A\n2026-09-29 (B) Fix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of id:k"],
+        msgs: &[
+            "finished the write that stopped: done.txt",
+            "k is already in todo.txt",
+        ],
         ..CRASH_BASE
     },
     CrashRow {
@@ -1741,7 +1908,8 @@ const CRASH_ROWS: &[CrashRow] = &[
             Some("x 2026-09-28 (B) Fix id:k\n"),
         ),
         retry: ("A\n2026-09-29 (B) Fix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of id:k"],
+        msgs: &["done:1 already gone"],
+        look_again: Some("finished the write that stopped: done.txt"),
         ..CRASH_BASE
     },
     CrashRow {
@@ -1755,7 +1923,10 @@ const CRASH_ROWS: &[CrashRow] = &[
             Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
         ),
         retry: ("A\n(C) (B) Fix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of id:k"],
+        msgs: &[
+            "finished the write that stopped: done.txt",
+            "k is already in todo.txt",
+        ],
         ..CRASH_BASE
     },
     CrashRow {
@@ -1769,7 +1940,8 @@ const CRASH_ROWS: &[CrashRow] = &[
             Some("x 2026-09-28 pri:C (B) Fix id:k\n"),
         ),
         retry: ("A\n(C) (B) Fix id:k\n", Some("\n")),
-        msgs: &["finished an interrupted move of id:k"],
+        msgs: &["done:1 already gone"],
+        look_again: Some("finished the write that stopped: done.txt"),
         ..CRASH_BASE
     },
     CrashRow {
@@ -1782,13 +1954,16 @@ const CRASH_ROWS: &[CrashRow] = &[
         after: ("A\nFix id:k\n", Some("\n")),
         retry: ("A\nFix id:k\n", Some("\n")),
         msgs: &["k is already in todo.txt"],
-        no_op: true,
         ..CRASH_BASE
     },
 ];
 
 fn crash_dir(row: &CrashRow) -> Dir {
     let mut dir = folder(row.todo, row.done);
+    if let Some(report) = row.report {
+        fs::write(dir.found.todo.with_file_name("report.txt"), report)
+            .unwrap();
+    }
     dir.config.auto_archive = row.auto;
     dir.config.keep_priority = !row.drop_priority;
     dir
@@ -1804,6 +1979,43 @@ fn expect_files(dir: &Dir, want: (&str, Option<&str>), name: &str) {
     assert_eq!(done.as_deref(), want.1, "{name}: done");
 }
 
+/// The first call after the stop, of a row that names a line of a file the
+/// finish renamed: refused, as the list changed.
+fn look_again(env: &Env<'_>, row: &CrashRow, refs: &str) {
+    if let Some(note) = row.look_again {
+        let first = row.between.map_or(refs, |(refs, _)| refs);
+        let err = apply(env, row.op, first).unwrap_err();
+        let want = (Some(note), LIST_CHANGED);
+        let note = err.note().map(Msg::text);
+        assert_eq!((note.as_deref(), err.message()), want, "{}", row.name);
+    }
+}
+
+/// The retry finds the files whole, with nothing left to do: it renumbers
+/// only when it finished the write of a list.
+fn quiet_retry(row: &CrashRow, out: &Outcome) {
+    assert!(out.no_op(), "{}: retry no-op", row.name);
+    let finished = (row.msgs.first())
+        .and_then(|m| m.strip_prefix("finished the write that stopped: "));
+    let list = finished.is_some_and(|f| f != "report.txt");
+    assert_eq!(out.renumbered(), list, "{}: renumbered", row.name);
+}
+
+/// The hint is there when the crash left some files written and some not:
+/// the retry of the row finishes them.
+fn says_the_next_write_finishes(row: &CrashRow, err: &errs::Error) {
+    let renamed = match row.at {
+        Crash::BeforeFirst => 0,
+        Crash::AfterFirst => 1,
+        Crash::AfterSecond => 2,
+    };
+    let count = 2 + usize::from(row.report.is_some());
+    let hint = err.hint(&Lsty::CLI);
+    let want = (0 < renamed && renamed < count)
+        .then_some("the next write finishes it");
+    assert_eq!(hint.as_deref(), want, "{}: hint", row.name);
+}
+
 #[test]
 fn a_crash_after_a_rename_then_a_retry() {
     for row in CRASH_ROWS {
@@ -1814,17 +2026,222 @@ fn a_crash_after_a_rename_then_a_retry() {
         env.hooks = &hooks;
         let err = apply(&env, row.op, row.refs).unwrap_err();
         assert!(fsio::is_crash(&err), "{}: {err}", row.name);
+        says_the_next_write_finishes(row, &err);
         expect_files(&dir, row.after, row.name);
         env.hooks = &fsio::OsHooks;
+        // A dry run takes no part in it.
+        env.dry = true;
+        drop(apply(&env, row.op, row.refs));
+        env.dry = false;
+        expect_files(&dir, row.after, row.name);
+        let record = dir.found.todo.with_file_name(".todo.txt.lsty-pending");
+        assert!(record.is_file(), "{}", row.name);
+        let refs = row.retry_refs.unwrap_or(row.refs);
+        look_again(&env, row, refs);
         if let Some((refs, msgs)) = row.between {
             let out = apply(&env, row.op, refs).expect(row.name);
             assert_eq!(out.messages(), said(msgs), "{}: between", row.name);
         }
-        let refs = row.retry_refs.unwrap_or(row.refs);
         let out = apply(&env, row.op, refs).expect(row.name);
         expect_files(&dir, row.retry, row.name);
         assert_eq!(out.messages(), said(row.msgs), "{}: retry", row.name);
-        assert_eq!(out.no_op(), row.no_op, "{}: retry no-op", row.name);
+        quiet_retry(row, &out);
+        if row.between.is_none() && row.retry_refs.is_none() {
+            let clean = crash_dir(row);
+            let mut env = clean.env();
+            env.actor = Actor::named(row.agent).unwrap();
+            apply(&env, row.op, row.refs).expect(row.name);
+            assert_eq!(files_of(&dir), files_of(&clean), "{}", row.name);
+        }
+    }
+}
+
+/// The row of an archive that stopped between its files.
+fn stopped_archive() -> &'static CrashRow {
+    let name = "archive, crash after the first";
+    CRASH_ROWS.iter().find(|r| r.name == name).unwrap()
+}
+
+/// The list of `stop` after its write stopped, with the todo file then
+/// written as `edit` when given.
+fn stopped(stop: &CrashRow, edit: Option<&str>) -> Dir {
+    stopped_in(crash_dir(stop), stop, edit)
+}
+
+/// [`stopped`] of the list `dir`.
+fn stopped_in(dir: Dir, stop: &CrashRow, edit: Option<&str>) -> Dir {
+    let hooks = Crashing::new(stop.at);
+    let mut env = dir.env();
+    env.hooks = &hooks;
+    apply(&env, stop.op, stop.refs).unwrap_err();
+    if let Some(text) = edit {
+        fs::write(&dir.found.todo, text).unwrap();
+    }
+    dir
+}
+
+/// Runs `fault` on the list once the finish renamed its file, and fails
+/// the sync of every new temp.
+struct Failing<'a> {
+    found: &'a Found,
+    fault: fn(&Found) -> io::Result<()>,
+}
+
+impl Hooks for Failing<'_> {
+    fn after_dir_sync(&self, _: &FsPath) -> io::Result<()> {
+        (self.fault)(self.found)
+    }
+
+    fn sync_file(&self, _: &fs::File) -> io::Result<()> {
+        Err(io::Error::other("no sync"))
+    }
+}
+
+fn folder_at(path: &FsPath) -> io::Result<()> {
+    fs::remove_file(path)?;
+    fs::create_dir(path)
+}
+
+/// A write that finishes a stopped one and then fails, in the last step of
+/// the finish or at each later call that can: its error says the finish,
+/// or that the stopped one was given up, apart from why it failed, and
+/// the next write does not.
+#[test]
+fn a_write_that_fails_after_a_finish_says_the_finish() {
+    type Row = (&'static str, fn(&Found) -> io::Result<()>);
+    let rows: [Row; 7] = [
+        ("the finish", |_| Err(io::Error::other("no sync"))),
+        ("read todo.txt", |f| folder_at(&f.todo)),
+        ("read done.txt", |f| folder_at(&f.done)),
+        ("the folder of done.txt", |f| {
+            fs::remove_dir_all(f.done.parent().unwrap())
+        }),
+        ("the folder of todo.txt", |f| {
+            fs::remove_dir_all(f.todo.parent().unwrap())
+        }),
+        ("the write", |_| Ok(())),
+        ("the write after one given up", |_| Ok(())),
+    ];
+    let finished = "finished the write that stopped: todo.txt";
+    let given_up =
+        "did not finish the write that stopped: todo.txt changed since";
+    let stop = stopped_archive();
+    let params = AddParams {
+        texts: vec!["Y".into()],
+        date: Toggle::Off,
+        ..AddParams::default()
+    };
+    for (name, fault) in rows {
+        let mut dir = crash_dir(stop);
+        dir.found.done = dir.dir().join("sub/done.txt");
+        fs::create_dir(dir.dir().join("sub")).unwrap();
+        let (edit, note, next) = match name {
+            "the finish" => (None, finished, Some("aaaa")),
+            "the write" => (None, finished, Some("bbbb")),
+            "the write after one given up" => {
+                (Some(""), given_up, Some("bbbb"))
+            }
+            _ => (None, finished, None),
+        };
+        let dir = stopped_in(dir, stop, edit);
+        let found = &dir.found;
+        let hooks = Failing { found, fault };
+        let mut env = dir.env();
+        env.hooks = &hooks;
+        let err = add(&env, &params).unwrap_err();
+        assert_eq!(err.code(), Code::Io, "{name}: {err}");
+        let first = err.note().map(Msg::text);
+        assert_eq!(first.as_deref(), Some(note), "{name}: {err}");
+        assert!(!err.message().contains(note), "{name}: {err}");
+        if let Some(id) = next {
+            env.hooks = &fsio::OsHooks;
+            let out = add(&env, &params).unwrap();
+            let want = said(&[&format!("1 added as id:{id}: Y")]);
+            assert_eq!(out.messages(), want, "{name}: said once");
+        }
+    }
+}
+
+/// The report file of the list cannot be told: for want of a descriptor
+/// the finish waits for the next write, else it goes on without that file.
+#[test]
+fn a_finish_waits_when_the_report_file_cannot_be_told_for_now() {
+    for (errno, waits) in [(Errno::MFILE, true), (Errno::ACCESS, false)] {
+        let dir = stopped(stopped_archive(), None);
+        let at = dir.found.todo.with_file_name("report.txt");
+        let report = errs::io(errs::Op::Read, &at, errno.into());
+        let got = run::finish(&dir.env(), Err(report));
+        assert_eq!(got.is_err(), waits, "{errno:?}");
+        let record = dir.found.todo.with_file_name(".todo.txt.lsty-pending");
+        assert_eq!(record.is_file(), waits, "{errno:?}");
+        assert_eq!(dir.todo().is_empty(), !waits, "{errno:?}");
+    }
+}
+
+/// An archive that stopped between its files, then another command's
+/// write, with or without an edit of the file still to rename: it finishes
+/// the stop first, or drops it when that file changed since, and then
+/// removes the stale temps the record kept.
+#[test]
+fn a_stopped_archive_then_an_add() {
+    let stop = stopped_archive();
+    let edited = "x 2026-09-28 B id:k\nx 2026-09-27 C\nE\n";
+    let rows = [
+        (None, "Y\n", "finished the write that stopped: todo.txt"),
+        (
+            Some(edited),
+            "x 2026-09-28 B id:k\nx 2026-09-27 C\nE\nY\n",
+            "did not finish the write that stopped: todo.txt changed since",
+        ),
+    ];
+    for (edit, todo, note) in rows {
+        // A write with nothing to say says the finish alone.
+        let dir = stopped(stop, edit);
+        let out = run(&dir.env(), "x", false, |_: &mut Tx| Ok(())).unwrap();
+        assert_eq!(out.messages(), said(&[note]), "{note}");
+        // Every refusal says one given up; only one of what the person read
+        // says a finish. No later write says either.
+        let refusals = [(list_changed(), true), (gone(), edit.is_some())];
+        for (refusal, says) in refusals {
+            let dir = stopped(stop, edit);
+            let mut refusal = Some(refusal);
+            let refuse = |_: &mut Tx| Err(refusal.take().expect("one plan"));
+            let err = run(&dir.env(), "x", false, refuse).unwrap_err();
+            let want = says.then(|| note.to_owned());
+            assert_eq!(err.note().map(Msg::text), want, "{note}: {err}");
+            let out = run(&dir.env(), "x", false, |_: &mut Tx| Ok(()));
+            assert_eq!(
+                out.unwrap().messages(),
+                said(&["nothing changed"]),
+                "{note}: {err}"
+            );
+        }
+        let dir = stopped(stop, edit);
+        let env = dir.env();
+        // A stale temp of another process, which the record keeps.
+        let stale = dir.found.todo.with_file_name(".todo.txt.lsty-99.tmp");
+        fs::write(&stale, "stale").unwrap();
+        let params = AddParams {
+            texts: vec!["Y".into()],
+            date: Toggle::Off,
+            ..AddParams::default()
+        };
+        let out = add(&env, &params).expect(note);
+        expect_files(&dir, (todo, Some(ARCH_IN)), note);
+        // Only a finish renames the file the person read.
+        assert_eq!(out.renumbered(), edit.is_none(), "{note}");
+        let y = if edit.is_some() { "4" } else { "1" };
+        assert_eq!(
+            out.messages(),
+            said(&[note, &format!("{y} added as id:aaaa: Y")]),
+            "{note}"
+        );
+        let folder = dir.found.todo.parent().unwrap();
+        assert_eq!(
+            fsio::test_util::temps(folder),
+            [] as [String; 0],
+            "{note}"
+        );
     }
 }
 

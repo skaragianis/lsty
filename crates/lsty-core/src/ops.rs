@@ -65,7 +65,7 @@ pub use finish::finish;
 pub use grant::{DEAD_DEP, Grant};
 pub use id::id;
 pub use ids::{IdSource, OsIds, fresh_id};
-pub use landing::{LIST_CHANGED, Landing, Stand};
+pub use landing::{Compared, LIST_CHANGED, Landing, Stand};
 pub use lifecycle::{ClaimOpts, DoOpts};
 pub use next::{NextParams, Reading, Started, Survey, next_read, next_start};
 pub use order::{Placement, deduplicate, down, reorder, up};

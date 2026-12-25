@@ -22,7 +22,7 @@ use crate::{
     counts::ids_of,
     deps::Now,
     hint::Hint,
-    model::{Lost, Model},
+    model::{Lost, Model, Owed},
     motion::View,
     msg::{Cmd, Msg},
     rows::Row,
@@ -145,6 +145,9 @@ pub(crate) struct Live {
     /// The lists the core read when it refused a write, and the clock it
     /// read them by, shown once the input is over.
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
+    /// What a write of the input said first, of a write that stopped
+    /// before it, put on the status line once the input is over.
+    pub(crate) lead: Cell<Option<errs::Msg>>,
     /// The message of the last refusal, with the count of the status
     /// message that said it, to name by places once they are shown while
     /// it still shows; and what follows it on the status line, read
@@ -329,6 +332,14 @@ impl Model {
         self.name_refusal();
     }
 
+    /// Puts what a write said first, of a write that stopped, beside
+    /// the message the input left, said or not.
+    pub(crate) fn show_lead(&mut self) {
+        if let Some(lead) = self.live.lead.take() {
+            self.message.lead(lead);
+        }
+    }
+
     /// Starts a reload now, or after the one under way. The minute does
     /// this watched or not, since a watch can miss events (network and
     /// shared folders).
@@ -406,7 +417,7 @@ impl Model {
         self.check_typed(typed, Some(&moves));
         if wrote.is_some() {
             // The person sees the list their own write left.
-            self.lost = Lost::None;
+            self.lost = Lost::default();
         }
         if reveal {
             self.scroll();
@@ -497,10 +508,17 @@ impl Model {
         moves: Option<&Moves<'_>>,
     ) {
         self.split_prompt();
-        if let Lost::Keys(count, held) = &self.lost {
-            self.lost = Lost::Keys(*count, self.hold(held, moves));
+        let kept = self
+            .lost
+            .keys()
+            .map(|(c, held)| (c, self.hold(held, moves)));
+        if let Some((count, held)) = kept {
+            self.lost.hold_keys(count, held);
         }
-        let (Lost::None, Some(typed)) = (&self.lost, typed) else {
+        // A selection a reading ended holds no keys: its prompt is on no
+        // task.
+        let typed = typed.filter(|_| self.lost.owed() != Owed::Selection);
+        let (None, Some(typed)) = (self.lost.keys(), typed) else {
             return;
         };
         let count = self.typed_count();
@@ -517,7 +535,7 @@ impl Model {
             return;
         }
         let held = alone.then(|| self.hold(&typed, moves));
-        self.lost = Lost::Keys(count, held.unwrap_or_default());
+        self.lost.hold_keys(count, held.unwrap_or_default());
     }
 
     /// Where the tasks of `lines` are after a reading, while they stand

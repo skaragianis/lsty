@@ -6,7 +6,7 @@ use super::{
     claim::{ClaimMode, Guard, check_task_claim},
     env::{Actor, Env},
     lifecycle::ClaimOpts,
-    refs::{Target, resolve},
+    refs::{Landed, Target, resolve},
     result::Outcome,
     rules::edit_line,
     run::run,
@@ -15,7 +15,9 @@ use super::{
     tx::{Picked, Tx, closed},
 };
 use crate::{
-    errs::{After, Code, Error, Fixed, Msg, Name, Of, Result, Source, Verb},
+    errs::{
+        After, Code, Error, Fixed, Msg, Name, Nr, Of, Result, Source, Verb,
+    },
     lineid::follow,
     list::{Snapshot, TaskId},
     todotxt::{BREAKS, Line, trim},
@@ -153,11 +155,13 @@ fn followed(tx: &mut Tx, plan: &EditPlan) -> Result<TaskId> {
         .iter()
         .map(Line::raw)
         .collect();
-    let at = follow(&plan.before, &now, plan.index)
+    let task = follow(&plan.before, &now, plan.index)
+        .and_then(Nr::from_index)
+        .and_then(|nr| tx.snapshot().at(Source::Todo, nr))
         .ok_or_else(|| conflict(plan))?;
-    let target = Target::todo(i64::try_from(at + 1).unwrap_or(i64::MAX))
-        .written(&plan.given);
-    match tx.target(&target)? {
+    // The line was followed into the reading now.
+    let target = Landed::of_task(task, &plan.given);
+    match tx.picked(&target)? {
         Picked::Task(id) => Ok(id),
         Picked::Gone(_) => Err(conflict(plan)),
     }

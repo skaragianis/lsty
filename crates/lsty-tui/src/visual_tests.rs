@@ -8,15 +8,14 @@ use lsty_core::{
 };
 
 use crate::{
-    messages,
     model::Model,
     test_util::{
-        alone, deps, keys, model_of, press, reload, screen, settled, started,
-        todo_of, workdir,
+        above, alone, deps, keys, model_of, press, reload, screen, settled,
+        started, todo_of, workdir,
     },
 };
 
-const LIST: &str = "A\nB\nC\nD\nE\n";
+pub(crate) const LIST: &str = "A\nB\nC\nD\nE\n";
 
 /// The keys, the rows selected, as `(first, last)`.
 type Case = (&'static str, &'static str, Option<(usize, usize)>);
@@ -909,8 +908,9 @@ const WAITS_Z: &str = "A dep:z\nZ id:z\n";
 const SOME_ARCHIVED: Option<&str> = Some(Notice::SomeArchived.words());
 
 /// The file, the done file after a `|`, keys to where they are typed, those
-/// typed before the reading, what it reads, each reading after a `|`, those
-/// typed after, the file left, and the word said.
+/// typed before each reading, split by `|` as the readings are, what it
+/// reads, each reading after a `|`, those typed after, the file left, and
+/// the word said.
 type Under = (
     &'static str,
     &'static str,
@@ -1585,6 +1585,47 @@ const UNDER_WAY: &[Under] = &[
         "A +k\nB\nC +k\n",
         LOOK,
     ),
+    // A count typed across a reading, after an earlier reading ended a
+    // selection, opens on the tasks it covered, or on none; the refusal
+    // owed outlives the keys.
+    (
+        ABC,
+        "",
+        "vj|j3",
+        "C\n|C\nN\n",
+        "gdfri<CR><CR>",
+        "C due:2026-10-02\nN\n",
+        None,
+    ),
+    (ABC, "", "vj|j3", "\n|N\n", "gdfri<CR><CR>", "N\n", KEPT),
+    (ABC, "", "vj|j3", "C\n|C\nN\n", "jx", "C\nN\n", LOOK),
+    (
+        ABCD,
+        "j",
+        "2",
+        ZABCD,
+        "jx",
+        "Z\nA\nB\nC\nx 2026-09-29 D\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "2",
+        "Z\nA\nB\nC\nD\n|Y\nZ\nA\nB\nC\nD\n",
+        "gdfri<CR><CR>",
+        "Y\nZ\nA\nB due:2026-10-02\nC due:2026-10-02\nD\n",
+        None,
+    ),
+    (
+        ABCD,
+        "j",
+        "vj",
+        "A\nB +k\nC\nD\n|A\nD\n",
+        "jgdfri<CR><CR>",
+        "A\nD due:2026-10-02\n",
+        None,
+    ),
 ];
 
 // Keys typed on a task refuse at the last of them when a reading took the
@@ -1604,8 +1645,9 @@ fn a_reading_taking_the_line_from_under_the_keys_typed_refuses_the_last() {
         };
         let mut model = started(deps(dir.path(), config));
         to.split('|').for_each(|part| settled(&mut model, part));
-        keys(&mut model, typed);
+        let mut before = typed.split('|');
         for reading in outside.split('|') {
+            keys(&mut model, before.next().unwrap_or(""));
             fs::write(dir.path().join("todo.txt"), reading)
                 .unwrap_or_else(|e| panic!("{e}"));
             reload(&mut model);
@@ -1793,11 +1835,11 @@ fn a_range_runs_the_command_on_the_selected_tasks() {
         assert_eq!(typed(&model).as_deref(), line, "{name}");
         assert_eq!(model.selected_rows(), rows, "{name}");
         // A row or a message the table leaves out is not checked; a line
-        // kept with a message says it in the alert tone.
+        // kept with a message draws it above.
         let (said, at) = (model.message.text(), model.cursor);
-        let tone = model.message.tone;
-        let alert = line.and(says).map(|_| messages::Tone::Alert);
-        assert_eq!(alert.unwrap_or(tone), tone, "{name}: tone");
+        let shown = above(&model);
+        let kept = line.and(says).is_none_or(|s| shown.contains(s));
+        assert!(kept, "{name}: above: {shown}");
         assert_eq!(says.or(said), said, "{name}");
         assert_eq!(cursor.unwrap_or(at), at, "{name}: cursor");
         // A line kept open takes `u` as text.
@@ -1805,41 +1847,5 @@ fn a_range_runs_the_command_on_the_selected_tasks() {
             press(&mut model, "u");
             assert_eq!(todo_of(dir.path()), list, "{name}: one undo step");
         }
-    }
-}
-
-/// The range of an open command line is the very lines it was typed over:
-/// the live selection or the one `'<,'>` names, any of its lines.
-#[test]
-fn a_range_after_an_outside_edit_says_the_list_changed() {
-    let rows = [
-        ("jvj:", "", "A\nC\nD\nE\n"),
-        ("jvjj:", "", "A\nB\nC more\nD\nE\n"),
-        ("jvjj:", "", "A\nB\nC\nD more\nE\n"),
-        // An older range does not stand for a live selection.
-        ("vj<Esc>jjvj:", "", "A\nB\nC\nD\nE more\n"),
-        ("jvjj<Esc>:", "'<,'>", "A\nB more\nC\nD\nE\n"),
-        ("jvjj<Esc>:", "'<,'>", "A\nB\nC more\nD\nE\n"),
-        ("jvjj<Esc>:", "'<,'>", "A\nB\nC\nD more\nE\n"),
-        // A line put between the last selection's tasks before `:`, or
-        // one of them taken.
-        ("jvj<Esc>", ":'<,'>", "A\nB\nX\nC\nD\nE\n"),
-        ("jvjj<Esc>", ":'<,'>", "A\nB\nD\nE\n"),
-    ];
-    for (open, range, text) in rows {
-        let dir = workdir(LIST);
-        let mut model = model_of(dir.path());
-        keys(&mut model, open);
-        fs::write(dir.path().join("todo.txt"), text)
-            .unwrap_or_else(|e| panic!("{e}"));
-        reload(&mut model);
-        press(&mut model, &format!("{range}append z"));
-        keys(&mut model, "<CR>");
-        assert_eq!(todo_of(dir.path()), text, "{open} {text:?}");
-        assert_eq!(model.message.text(), Some(LIST_CHANGED), "{text:?}");
-        assert_eq!(model.message.tone, messages::Tone::Alert, "{text:?}");
-        let kept = range == ":'<,'>";
-        assert_eq!(model.line.is_some(), kept, "{text:?}: the line kept");
-        assert_eq!(model.visual, None);
     }
 }

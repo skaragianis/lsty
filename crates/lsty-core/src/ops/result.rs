@@ -35,6 +35,7 @@ pub struct Outcome {
     spawned: Vec<TaskId>,
     changed: Vec<TaskId>,
     renumbered: bool,
+    note: Option<Msg>,
     messages: Vec<Msg>,
     notes: Vec<Msg>,
     reports: Vec<usize>,
@@ -42,7 +43,7 @@ pub struct Outcome {
     passes: Vec<Passed>,
     no_op: bool,
     undo: Option<UndoRecord>,
-    read: Snapshot,
+    read: Arc<Snapshot>,
     after: Arc<Snapshot>,
 }
 
@@ -77,12 +78,28 @@ impl Outcome {
         self.renumbered
     }
 
-    /// What the operation said, then the warnings about touched tasks,
-    /// each command after a bare `lsty`, for tests; the command line
-    /// repeats the call's options.
+    /// The note of a write that stopped and was settled first, then what
+    /// the operation said and the warnings about touched tasks, each
+    /// command after a bare `lsty`, for tests; the command line repeats
+    /// the call's options.
     #[cfg(test)]
     pub(crate) fn messages(&self) -> Vec<Vec<u8>> {
-        self.messages.iter().map(Msg::cli).collect()
+        self.note
+            .iter()
+            .chain(&self.messages)
+            .map(Msg::cli)
+            .collect()
+    }
+
+    /// What is said first, before what the operation said: of a write
+    /// that stopped, which it settled before it read the files.
+    pub const fn note(&self) -> Option<&Msg> {
+        self.note.as_ref()
+    }
+
+    /// Takes the note ([`Outcome::note`]) out of it.
+    pub const fn take_note(&mut self) -> Option<Msg> {
+        self.note.take()
     }
 
     /// The indices in [`Outcome::said`], in ascending order, of the
@@ -175,12 +192,14 @@ impl Outcome {
 
     /// The lists as the operation left them, moved out of the outcome.
     pub fn into_after(self) -> Snapshot {
+        // The same list when nothing was staged: it is moved then too.
+        drop(self.read);
         Arc::unwrap_or_clone(self.after)
     }
 
     /// The lists as the operation read them, which `before` points
     /// into.
-    pub const fn read(&self) -> &Snapshot {
+    pub fn read(&self) -> &Snapshot {
         &self.read
     }
 
@@ -221,7 +240,8 @@ impl Sealed {
             .into_iter()
             .flatten()
             .filter_map(|id| after.task(*id));
-        let silent = tx.messages.is_empty();
+        // A write that settled one that stopped says so.
+        let silent = tx.messages.is_empty() && tx.finished.is_none();
         // An undo (the one to say its own lines) says them of each line it
         // put back, as an edit does of the line it touched.
         let task = tx.task_after(&after);
@@ -247,7 +267,9 @@ impl Sealed {
             .filter(|rec| rec.files.iter().any(|f| !f.changes.is_empty()));
         Outcome {
             before: tx.tasks_before(),
-            renumbered: tx.renumbered(),
+            renumbered: tx.renumbered()
+                || tx.finished.as_ref().is_some_and(|f| !f.sources.is_empty()),
+            note: tx.finished.map(|f| f.said),
             tasks,
             spawned,
             changed,
@@ -346,14 +368,30 @@ impl Tx {
     /// Whether a line that was read, and is not primary, has another
     /// number.
     fn renumbered(&self) -> bool {
+        let none = HashSet::new();
         [Source::Todo, Source::Done].into_iter().any(|source| {
+            let file = self.file(source);
+            // Most writes shift no line: no line is then looked up.
+            if !file.shifted(&none) {
+                return false;
+            }
             let skip: HashSet<usize> = self
                 .primary
                 .iter()
                 .filter(|p| p.line.source == source)
                 .map(|p| p.line.index)
                 .collect();
-            self.file(source).shifted(&skip)
+            if skip.is_empty() {
+                return true;
+            }
+            // Only a line that has shifted is looked up: that costs more
+            // than the rest of the pass.
+            let positions = file.positions();
+            file.rows().iter().enumerate().any(|(index, row)| {
+                let at = positions.get(index).filter(|_| row.task.is_some());
+                at.is_some_and(|at| Nr::from_index(at) != row.nr)
+                    && !skip.contains(&index)
+            })
         })
     }
 

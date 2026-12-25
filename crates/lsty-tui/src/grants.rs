@@ -32,8 +32,12 @@ impl Draft {
 impl Model {
     /// Answers a refusal that names an id another writer took from a
     /// grant of the draft: the grant gets a fresh id, in the draft and
-    /// in the grant. Whether it did.
-    pub(crate) fn regrant(&mut self, e: &errs::Error) -> errs::Result<bool> {
+    /// in the grant, and the retry says first what the refused write
+    /// did before it. Whether it did.
+    pub(crate) fn regrant(
+        &mut self,
+        e: &mut errs::Error,
+    ) -> errs::Result<bool> {
         let Some(taken) =
             e.text("taken").filter(|_| e.code() == Code::IdTaken)
         else {
@@ -51,6 +55,10 @@ impl Model {
         else {
             return Ok(false);
         };
+        // Before the id, which can fail: that failure says the note too.
+        if let Some(note) = e.take_note() {
+            self.live.lead.set(Some(note));
+        }
         let id = ops::fresh_id(&self.snap, &held, self.deps.ids.as_ref())?;
         let taken = grant.id().dep_word();
         grant.set_id(id);

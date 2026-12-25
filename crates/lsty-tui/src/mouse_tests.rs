@@ -2,7 +2,8 @@ use std::{cell::Cell, fs, path::Path, rc::Rc};
 
 use jiff::{SignedDuration, Timestamp};
 use lsty_core::{
-    config::{Config, Hidden},
+    config::{Config, Hidden, Warning},
+    errs::Invalid,
     keys::Mode,
 };
 use ratatui::{
@@ -22,8 +23,9 @@ use crate::{
     segments::line_field,
     terminal::mouse_of,
     test_util::{
-        NOW, SAMPLE, alone, click, cursor_text, deps, expiry, instant, keys,
-        load_of, press, reload, started, todo_of, workdir, workdir_model,
+        NOW, SAMPLE, above, alone, click, cursor_text, deps, expiry, instant,
+        keys, load_of, press, reload, start, started, started_from, todo_of,
+        workdir, workdir_model,
     },
 };
 
@@ -545,15 +547,182 @@ fn a_key_ends_the_press_and_its_release_clicks_nothing() {
     assert_eq!(cursor_text(&m), "D");
 }
 
-// An up that the command line swallows leaves no press set.
-#[test]
+/// The `k` of the `(k of 12)` a start warning shows on the status line,
+/// or the row above it, when one does.
+fn step(m: &Model) -> Option<usize> {
+    let lines = crate::test_util::screen(m, 80, 24);
+    let tail = lines[lines.len() - 2..].join("\n");
+    let (head, _) = tail.split_once(" of 12)")?;
+    head.rsplit('(').next()?.parse().ok()
+}
+
+/// The input of that name, at a cell of the list.
+fn input(name: &str) -> Msg {
+    let gesture = match name {
+        "paste" => return Msg::Paste("zz".to_owned()),
+        "right" => Gesture::Down(Button::Other),
+        "left" => Gesture::Down(Button::Left),
+        "up" => Gesture::Up,
+        "drag" => Gesture::Drag(Button::Left),
+        "wheel" => Gesture::Wheel { up: false },
+        _ => panic!("{name}"),
+    };
+    let (at, shift) = (Position::new(20, 5), false);
+    Msg::Mouse(Mouse { gesture, at, shift })
+}
+
+fn twelve_warnings(todo: &str) -> (TempDir, Model) {
+    twelve_in(todo, Config::default())
+}
+
+fn twelve_in(todo: &str, config: Config) -> (TempDir, Model) {
+    let dir = workdir(todo);
+    let d = deps(dir.path(), config);
+    let mut s = start(dir.path());
+    s.warnings = (0..12)
+        .map(|_| Warning::config(Invalid::HomeOnly))
+        .collect();
+    (dir, started_from(s, d))
+}
+
+// A press on the line is a click that finds no row: the line's own
+// release leaves no press set.
 fn a_release_the_command_line_swallows_leaves_no_press() {
     let (_dir, mut m, _) = held_after("jjx");
     send(&mut m, Gesture::Down(Button::Left), 4);
-    keys(&mut m, ":");
+    keys(&mut m, ":foo<CR>");
+    assert!(above(&m).contains("unknown command"));
+    // Only a press acts: a wheel notch leaves the message.
+    send(&mut m, Gesture::Wheel { up: false }, 4);
+    assert!(above(&m).contains("unknown command"));
+    // A press on a row takes down the message over the line.
+    send(&mut m, Gesture::Down(Button::Left), 4);
+    assert!(!above(&m).contains("unknown command"));
     send(&mut m, Gesture::Up, 4);
     keys(&mut m, "<Esc>");
     assert!(!m.pointer.pressed());
+}
+
+// A key, a paste or a press takes the message down wherever the person
+// is, and the next start warning shows once the input is over; a drag, a
+// release alone and the wheel leave it.
+#[test]
+fn a_key_a_paste_or_a_press_takes_the_message_in_every_place() {
+    a_release_the_command_line_swallows_leaves_no_press();
+    let places = [
+        ("", "list"),
+        ("?", "help"),
+        ("?/", "help filter"),
+        (":theme<CR>", "theme"),
+        (":theme<CR>/", "theme filter"),
+        ("gx", "file picker"),
+        ("A", "field"),
+        (":", "line"),
+    ];
+    for (open, place) in places {
+        for name in ["key", "paste", "right", "left", "up", "drag", "wheel"] {
+            one_input_in_a_place(open, place, name);
+        }
+    }
+    what_is_no_press_shows_nothing();
+    a_drag_takes_the_message_at_its_release();
+    the_strip_keeps_a_waiting_message();
+    a_link_says_its_own_word_at_the_release();
+}
+
+fn one_input_in_a_place(open: &str, place: &str, name: &str) {
+    let (_dir, mut m) = twelve_warnings("Open file:a.md file:b.md\nB +p\n");
+    keys(&mut m, open);
+    let k = step(&m).unwrap_or_else(|| panic!("{place}: up"));
+    if name == "key" {
+        keys(&mut m, "<F12>");
+    } else {
+        m.update(input(name));
+    }
+    let took = matches!(name, "key" | "paste" | "right" | "left");
+    // The list's press shows nothing until its release.
+    let held = place == "list" && name == "left";
+    let want = if held {
+        None
+    } else {
+        Some(k + usize::from(took))
+    };
+    assert_eq!(step(&m), want, "{place} {name}");
+    if held {
+        m.update(input("up"));
+        assert_eq!(step(&m), Some(k + 1), "{place} click");
+    }
+}
+
+// With no message and no button held, what is no press shows nothing.
+fn what_is_no_press_shows_nothing() {
+    for name in ["up", "drag", "wheel"] {
+        let (_dir, mut m) = twelve_warnings("A\nB\n");
+        m.update(Msg::Expire(m.message.count()));
+        assert_eq!(m.message.text(), None);
+        m.update(input(name));
+        assert_eq!(step(&m), None, "{name} after the message expired");
+    }
+    // With a warning up, a minute tick or a focus change leaves it.
+    for name in ["minute", "blur", "focus"] {
+        let msg = match name {
+            "minute" => Msg::Minute,
+            "blur" => Msg::Focus(false),
+            _ => Msg::Focus(true),
+        };
+        let (_dir, mut m) = twelve_warnings("A\nB\n");
+        let k = step(&m).unwrap();
+        m.update(msg);
+        assert_eq!(step(&m), Some(k), "{name} with a warning up");
+    }
+}
+
+// A press and a drag over rows: one warning, at the release.
+fn a_drag_takes_the_message_at_its_release() {
+    use Gesture::{Down, Drag, Up};
+    let (_dir, mut m) = twelve_warnings("A\nB\nC\n");
+    let k = step(&m).unwrap();
+    send(&mut m, Down(Button::Left), 1);
+    for y in [2, 3] {
+        send(&mut m, Drag(Button::Left), y);
+        assert_eq!(step(&m), None, "held at {y}");
+    }
+    send(&mut m, Up, 3);
+    assert_eq!(step(&m), Some(k + 1), "after the drag");
+}
+
+// A line's strip hides the message: a press leaves it waiting.
+fn the_strip_keeps_a_waiting_message() {
+    for name in ["right", "left"] {
+        let (_dir, mut m) = twelve_warnings("A +p\nB +q\n");
+        keys(&mut m, ":ls +<Tab>");
+        // The strip is open and nothing is up: a press has none to show.
+        m.update(input(name));
+        assert_eq!(m.message.text(), None, "strip {name}: none shown");
+        m.next_warning();
+        let said = m.message.text().map(str::to_owned);
+        assert!(said.is_some(), "strip {name}: a message waits");
+        m.update(input(name));
+        assert_eq!(m.message.text().map(str::to_owned), said, "strip {name}");
+    }
+}
+
+// A click that acts on button down says its own word at the release, and
+// the next key takes it down for the next warning.
+fn a_link_says_its_own_word_at_the_release() {
+    let config = Config {
+        sidebar_min_width: 20,
+        detail_min_width: 20,
+        ..Config::default()
+    };
+    let (_dir, mut m) = twelve_in("(A) Call file:gone.md\n", config);
+    m.update(Msg::Resize(60, 16));
+    click(&mut m, 45, 2);
+    assert!(m.message.text().unwrap().contains("does not exist"));
+    keys(&mut m, "<F12>");
+    assert!(m.message.text().unwrap().contains("(2 of 12)"));
+    keys(&mut m, "<F12>");
+    assert!(m.message.text().unwrap().contains("(3 of 12)"));
 }
 
 #[test]

@@ -9,7 +9,7 @@ use super::{
     clause::{
         Added, After, Back, Blocker, ById, Call, Clause, Count, Did, Fail,
         Failed, File, First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase,
-        Screen, Shown, Skip, Status, Tasks, Waits, Way, Words,
+        Screen, Settle, Shown, Skip, Status, Tasks, Waits, Way, Words,
     },
     quote,
     said::Part,
@@ -212,6 +212,8 @@ fn said(clause: &Clause) -> W {
         }
         Clause::Count(count) => w.t(counting(count)),
         Clause::Logged(text) | Clause::Command(text) => w.t(text),
+        Clause::Pending(files, settle) => w.t(pending(files, *settle)),
+        Clause::Stopped(written, left) => w.t(stopped(written, left)),
         Clause::Fail(fail) => w.t(fail::words(fail)),
         Clause::TakesNoTasks(name) => w.t(name).t(" takes no selected tasks"),
         Clause::NothingReady(skips) => w.t(nothing_ready(skips)),
@@ -224,6 +226,37 @@ fn said(clause: &Clause) -> W {
         }
         Clause::Screen(screen) => on_screen(w, screen),
     }
+}
+
+/// What became of the write that stopped, of `files`.
+fn pending(files: &[String], settle: Settle) -> String {
+    let files = files.join(", ");
+    match settle {
+        Settle::Finished => {
+            format!("finished the write that stopped: {files}")
+        }
+        Settle::Changed => {
+            format!(
+                "did not finish the write that stopped: {files} changed since"
+            )
+        }
+        Settle::Failed => {
+            format!("did not finish the write that stopped: {files}")
+        }
+    }
+}
+
+/// What a write that stopped wrote, and what it did not: `done.txt was
+/// written, todo.txt was not`.
+fn stopped(written: &[String], left: &[String]) -> String {
+    let was = |files: &[String]| if files.len() == 1 { "was" } else { "were" };
+    format!(
+        "{} {} written, {} {} not",
+        written.join(" and "),
+        was(written),
+        left.join(" and "),
+        was(left),
+    )
 }
 
 /// ` moved` (`back` or not) of a task, then where to, or back from.
@@ -627,6 +660,7 @@ fn hint_words(words: Words) -> W {
             .lsty()
             .t("next; pass --takeover only when told to"),
         Words::Takeover => w.t("use --takeover"),
+        Words::NextWrite => w.t("the next write finishes it"),
         Words::Start => run("start"),
         Words::Stop => run("stop"),
         Words::Addm => run("addm for several tasks"),
@@ -1403,6 +1437,56 @@ mod tests {
                 Hint::NowOn("k".into(), vec![n("1"), n("done:2")]).into(),
                 "id:k is now on 1, done:2",
             ),
+            (
+                Clause::Pending(vec!["todo.txt".into()], Settle::Finished)
+                    .into(),
+                "finished the write that stopped: todo.txt",
+            ),
+            (
+                Clause::Pending(
+                    vec!["todo.txt".into(), "done.txt".into()],
+                    Settle::Changed,
+                )
+                .into(),
+                "did not finish the write that stopped: todo.txt, done.txt \
+                 changed since",
+            ),
+        ]
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 8: a write that stopped.
+    fn rows_8() -> Vec<(Msg, &'static str)> {
+        vec![
+            (
+                Clause::Pending(vec!["todo.txt".into()], Settle::Failed)
+                    .into(),
+                "did not finish the write that stopped: todo.txt",
+            ),
+            (
+                Clause::Stopped(
+                    vec!["done.txt".into()],
+                    vec!["todo.txt".into()],
+                )
+                .into(),
+                "done.txt was written, todo.txt was not",
+            ),
+            (
+                Clause::Stopped(
+                    vec!["todo.txt".into()],
+                    vec!["done.txt".into(), "report.txt".into()],
+                )
+                .into(),
+                "todo.txt was written, done.txt and report.txt were not",
+            ),
+            (
+                Clause::Stopped(
+                    vec!["todo.txt".into(), "done.txt".into()],
+                    vec!["report.txt".into()],
+                )
+                .into(),
+                "todo.txt and done.txt were written, report.txt was not",
+            ),
+            (Words::NextWrite.into(), "the next write finishes it"),
         ]
     }
 
@@ -1419,6 +1503,7 @@ mod tests {
             rows_5(),
             rows_6(),
             rows_7(),
+            rows_8(),
         ]
         .concat();
         for (mut msg, want) in table {

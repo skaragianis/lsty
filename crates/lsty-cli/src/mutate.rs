@@ -29,7 +29,7 @@ impl Call<'_> {
         let output = Output::either(
             self.json(),
             || self.mutation_fields(&outcome, &[], &[]),
-            || self.said(self.spoken(outcome.said()), outcome.reports()),
+            || self.told(&outcome),
         );
         Ok(Written { output, outcome })
     }
@@ -44,20 +44,18 @@ impl Call<'_> {
             .collect()
     }
 
-    /// The lines of `messages`. With `TODOTXT_VERBOSE` not above 0 those
-    /// at the indices `reports`, which report a change, are left out.
-    pub(crate) fn said(
-        &self,
-        messages: Vec<Vec<u8>>,
-        reports: &[usize],
-    ) -> Vec<Vec<u8>> {
-        messages
+    /// The lines of what `outcome` says: its note, then what it said.
+    /// With `TODOTXT_VERBOSE` not above 0 the lines that report a change
+    /// are left out.
+    pub(crate) fn told(&self, outcome: &Outcome) -> Vec<Vec<u8>> {
+        let said = self.spoken(outcome.said()).into_iter().enumerate();
+        let said = said.filter(|(at, _)| {
+            !(self.quiet && outcome.reports().binary_search(at).is_ok())
+        });
+        let said = said.map(|(_, m)| m).collect();
+        noted(outcome, said)
             .into_iter()
-            .enumerate()
-            .filter(|(at, _)| {
-                !(self.quiet && reports.binary_search(at).is_ok())
-            })
-            .map(|(_, m)| visible_bytes(&m).into_owned())
+            .map(|m| visible_bytes(&m).into_owned())
             .collect()
     }
 
@@ -87,7 +85,9 @@ impl Call<'_> {
         fields.extend_from_slice(before_messages);
         fields.push(Field::array(
             "messages",
-            self.spoken(outcome.said()).iter().map(|m| Json::bytes(m)),
+            noted(outcome, self.spoken(outcome.said()))
+                .iter()
+                .map(|m| Json::bytes(m)),
         ));
         fields
     }
@@ -117,4 +117,10 @@ impl Call<'_> {
             ids.iter().filter_map(|id| snap.task(*id)).collect();
         self.task_json(snap).objects(&tasks)
     }
+}
+
+/// The lines `said` of `outcome`, after its note, which gives no command.
+fn noted(outcome: &Outcome, mut said: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    said.splice(0..0, outcome.note().map(Msg::cli));
+    said
 }

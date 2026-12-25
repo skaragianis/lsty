@@ -1,4 +1,4 @@
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 
 use super::{
     Parts, is_gap,
@@ -105,6 +105,12 @@ pub struct TokenView<'a> {
 /// Whether the word is the tag `wontdo:true`.
 pub(crate) fn is_wontdo(tok: &TokenView<'_>) -> bool {
     tok.is_tag(b"wontdo") && tok.value == b"true"
+}
+
+/// Whether `word`, the first of a text, reads as a stamp at the start of a
+/// line.
+pub(crate) fn is_stamp(word: &[u8]) -> bool {
+    matches!(word, b"x" | [b'(', b'A'..=b'Z', b')']) || parse::is_date(word)
 }
 
 impl<'a> TokenView<'a> {
@@ -227,6 +233,12 @@ impl Line {
         self.created.as_ref().map(Stamp::as_str)
     }
 
+    /// The creation date as a number, its century aside, 0 for none.
+    pub(crate) fn created_day(&self) -> u64 {
+        let day = self.created.map(|Stamp([_, _, day @ ..])| day);
+        day.map_or(0, u64::from_be_bytes)
+    }
+
     /// Everything before the description: the done mark, priority and
     /// dates, as stored.
     pub fn head(&self) -> &[u8] {
@@ -328,29 +340,52 @@ impl Line {
     /// `reopen` keep it; a move once wrote it as the priority of a line
     /// without one, which then counts as that word.
     pub fn copy_of(&self, other: &Self) -> bool {
-        fn words(
-            line: &Line,
-            priority: bool,
-        ) -> impl Iterator<Item = Cow<'_, [u8]>> {
-            let head = line.priority().filter(|_| priority);
-            let head = head.map(|p| Cow::Owned(vec![b'(', p.letter(), b')']));
-            let tokens = line.tokens().filter(|t| t.kind != Kind::Tag);
-            head.into_iter()
-                .chain(tokens.map(|t| Cow::Borrowed(t.text)))
-        }
         let as_word = |line: &Self, of: &Self| {
-            of.priority().is_none() && words(line, true).eq(words(of, false))
+            let head = line.priority().filter(|_| of.priority().is_none());
+            head.is_some_and(|p| {
+                let mut words = of.words();
+                words.next() == Some(&[b'(', p.letter(), b')'])
+                    && words.eq(line.words())
+            })
         };
-        words(self, false).eq(words(other, false))
+        self.words().eq(other.words())
             || as_word(self, other)
             || as_word(other, self)
+    }
+
+    /// Words that every copy of this task has (see [`Line::copy_of`]): all
+    /// but the first ones that may stand for a priority.
+    pub(crate) fn copy_words(&self) -> impl Iterator<Item = &[u8]> {
+        let is_priority = |w: &&[u8]| matches!(w, [b'(', b'A'..=b'Z', b')']);
+        self.words().skip_while(is_priority)
+    }
+
+    /// The kind and text of each token, in order.
+    pub(crate) fn texts(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (Kind, &[u8])> {
+        let text = |t: Token| self.raw.get(t.start..t.end);
+        let tokens = self.tokens.iter();
+        tokens.map(move |t| (t.kind, text(t).unwrap_or_default()))
+    }
+
+    /// The first token's text, when it is a word.
+    pub(crate) fn first_word(&self) -> Option<&[u8]> {
+        let first = self.texts().next();
+        first.filter(|t| t.0 == Kind::Word).map(|t| t.1)
+    }
+
+    /// The text of each token that is no tag.
+    fn words(&self) -> impl Iterator<Item = &[u8]> {
+        let words = self.texts().filter(|(kind, _)| *kind != Kind::Tag);
+        words.map(|(_, text)| text)
     }
 
     /// The `(X)` field, or else the first valid `pri:`.
     pub(crate) fn restored_priority(&self) -> Option<Priority> {
         self.priority().or_else(|| {
-            self.tokens().find_map(|t| match t.value {
-                [letter] if t.is_tag(b"pri") => Priority::new(*letter),
+            self.of_kind(Kind::Tag).find_map(|t| match t.value {
+                [letter] if t.key == b"pri" => Priority::new(*letter),
                 _ => None,
             })
         })

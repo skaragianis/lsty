@@ -7,7 +7,7 @@ use lsty_core::{
 
 use crate::{
     test_util::{at, snapshot},
-    track::{Moves, Place, Remap, Went},
+    track::{Moves, Place, Remap, Went, text},
 };
 
 const NOW: &str = "2026-09-29T0900Z";
@@ -71,7 +71,7 @@ type Pairing = (
     Went,
 );
 
-const PAIRING: [Pairing; 30] = [
+const PAIRING: [Pairing; 57] = [
     // An unchanged line, beside lines that came, changed or went.
     ("A\nB\nC\n", "", "A\nB\nC\n", "", 2, Went::To(1)),
     ("A\nB\nC\n", "", "X\nA\nB\nC\n", "", 2, Went::To(2)),
@@ -95,6 +95,8 @@ const PAIRING: [Pairing; 30] = [
     ("A\nB\nC\nD\n", "", "A\n\nC more\nD\n", "", 3, Went::To(2)),
     ("A\nB\nC\nD\n", "", "A\n\nC more\nD\n", "", 2, Went::Near(1)),
     ("A\n\nB\nC\n", "", "A\nX\nB\nC\n", "", 2, Went::Near(1)),
+    // A blank line that went or came is no text the other reading finds.
+    ("A\n\nB\nZ\n\n", "", "A2\n\nB2\nZ\n", "", 1, Went::To(0)),
     // The same id follows its task, to another place and another text.
     (
         "A id:a\nB id:b\nC\n",
@@ -111,6 +113,113 @@ const PAIRING: [Pairing; 30] = [
         "",
         1,
         Went::To(2),
+    ),
+    // A run pairs a line with the one at its own offset only when it stands
+    // in place: at every offset an id pair with each other, or two lines
+    // with no pair that the other reading does not find, by an id in use
+    // there or by a changed line there of the same text. An id moved
+    // across the run, out of it or into it, in this file or the other,
+    // or among its own lines, leaves the others of the run unpaired.
+    (
+        "x K id:a\nx B\nC\n",
+        "",
+        "x K\nx B id:a\nC\n",
+        "",
+        2,
+        Went::Near(0),
+    ),
+    (
+        "x B\nx K id:a\nC\n",
+        "",
+        "x B id:a\nx K\nC\n",
+        "",
+        1,
+        Went::Near(1),
+    ),
+    (
+        "A\nB id:b\nC\n",
+        "",
+        "A2\nB2 id:b\nC2\n",
+        "",
+        3,
+        Went::To(2),
+    ),
+    (
+        "A\nB id:b\nC\nM\nD\n",
+        "",
+        "A2\nC2\nM\nD\nB2 id:b\n",
+        "",
+        3,
+        Went::Near(1),
+    ),
+    (
+        "x K id:a\nx B\nC\n",
+        "",
+        "x K\nC\nx B id:a\n",
+        "",
+        2,
+        Went::Near(0),
+    ),
+    (
+        "U\nx K id:a\nx B\n",
+        "",
+        "x B id:a\nU\nx K\n",
+        "",
+        3,
+        Went::Near(2),
+    ),
+    (
+        "x K id:a\nU\nx B\n",
+        "",
+        "U\nx B id:a\nx K\n",
+        "",
+        3,
+        Went::Near(2),
+    ),
+    (
+        "S\nK id:a\nx B\nT\nM id:m\n",
+        "",
+        "K2 id:a\nS\nC\nM2 id:m\nT\n",
+        "",
+        3,
+        Went::Near(2),
+    ),
+    ("K id:a\nB\n", "", "B2\nN\n", "x K id:a\n", 2, Went::Near(1)),
+    ("B\nC\n", "x A id:a\n", "A id:a\nB2\n", "", 2, Went::Near(1)),
+    (
+        "K id:a\nB\nM\n",
+        "",
+        "B2\nN\nM\nK2 id:a\nW id:a\n",
+        "",
+        2,
+        Went::Near(1),
+    ),
+    ("T\nB\nM\nT\n", "", "B2\nN\nM\nT\n", "", 2, Went::Near(1)),
+    ("x K\nB\nC\n", "", "B2\nN\nC\n", "x K\n", 2, Went::Near(1)),
+    ("B\nC\n", "x A\n", "x A\nB2\n", "", 2, Went::Near(1)),
+    (
+        "x A\nD\n",
+        "x B\nx C\nx A\n",
+        "x A2\nD\n",
+        "x C\nx B\nx A\n",
+        1,
+        Went::Near(0),
+    ),
+    (
+        "x Q\nD\n",
+        "x B\nx C\nx A\n",
+        "x Q2\nD\n",
+        "x C\nx B\nx A\n",
+        1,
+        Went::To(0),
+    ),
+    (
+        "a id:a\nb id:b\nL\nZ\n",
+        "",
+        "b2 id:b\na2 id:a\nL2\nZ\n",
+        "",
+        3,
+        Went::Near(2),
     ),
     // A line that moved without an id, or has a twin id, pairs nothing and
     // is not shown gone.
@@ -160,12 +269,75 @@ const PAIRING: [Pairing; 30] = [
     // id there is no pair for the line that took its place.
     ("A\nB\nC\n", "", "A\nC\n", "x B\n", 2, Went::Gone),
     ("A id:a\nB\n", "", "N\nB\n", "x A id:a\n", 1, Went::Near(0)),
+    // A line of the other file that did not change finds no text.
+    ("x A\nC\n", "x A\nx D\n", "N\nC\n", "x A\n", 1, Went::To(0)),
+    // A line of only a form feed is a task to the core, as to the diff, so
+    // it went to the done file and B is no pair of B2.
+    ("B\n\x0c\n", "", "B2\nN\n", "\x0c\n", 1, Went::Near(0)),
     // A task moved in from the done file does not take the place of a line
     // that had no id: its id was another task's.
     (
         "A\nTail\n",
         "x B id:b\n",
         "B id:b\nTail\n",
+        "",
+        1,
+        Went::Near(0),
+    ),
+    // A line kept unchanged is its own task, so its id finds the twin that
+    // changed, on its line or moved; never when more than one stays untold.
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "A2 id:b\nB id:b\n",
+        "",
+        1,
+        Went::To(0),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "A id:b\nB2 id:b\n",
+        "",
+        2,
+        Went::To(1),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "B id:b\nA2 id:b\n",
+        "",
+        1,
+        Went::To(1),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "x C id:b\n",
+        "A2 id:b\nB id:b\n",
+        "x C id:b\n",
+        1,
+        Went::To(0),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "A2 id:b\nB id:b\nZ id:b\n",
+        "",
+        1,
+        Went::Near(0),
+    ),
+    (
+        "A id:b\nB id:b\n",
+        "",
+        "A2 id:b\nB2 id:b\n",
+        "",
+        1,
+        Went::Near(0),
+    ),
+    (
+        "A id:b\nB id:b\nC\n",
+        "",
+        "A2 id:b\nC\n",
         "",
         1,
         Went::Near(0),
@@ -188,12 +360,35 @@ fn a_task_is_paired_after_an_outside_edit() {
             Went::Near(_) | Went::Gone | Went::Unknown => None,
         };
         assert_eq!(moves.follow(place), to, "{name}");
+        // A place is held only on its task, or on its very line when the
+        // task is not told.
+        let same = |now| text(&new_snap, now) == text(&old_snap, place);
+        let held = moves.held(place);
+        let unknown = went == Went::Unknown;
+        assert!(held == to || (unknown && held.is_some_and(same)), "{name}");
         assert_eq!(moves.went(place), went, "{name}");
     }
     // The other file does not change a line of this one.
     let snap = snapshot("A\nB\n", "x C\n", NOW);
     let moves = Moves::new(&snap, &snap, None);
     assert_eq!(moves.follow(at(Source::Todo, 2)), Some(at(Source::Todo, 2)));
+    // A done line follows its id only while no other line carries it that
+    // the edit changed, in either file: (old todo, old done, new todo, new
+    // done, where done line 1 went).
+    let done = Some(at(Source::Done, 1));
+    let table = [
+        ("", "x A id:b\n", "", "x A2 id:b\n", done),
+        ("", "x A id:b\n", "C id:b\n", "x A2 id:b\n", None),
+        ("C id:b\n", "x A id:b\n", "C id:b\n", "x A2 id:b\n", done),
+        ("", "x A id:b\n", "", "x A2 id:b\nx Z id:b\n", None),
+        ("", "x A id:b\nx B id:b\n", "", "x A2 id:b\n", None),
+    ];
+    for (old_todo, old_done, todo, new_done, to) in table {
+        let old = snapshot(old_todo, old_done, NOW);
+        let new = snapshot(todo, new_done, NOW);
+        let moves = Moves::new(&old, &new, None);
+        assert_eq!(moves.follow(at(Source::Done, 1)), to, "{new_done:?}");
+    }
 }
 
 fn lines(text: &str) -> Vec<Arc<[u8]>> {

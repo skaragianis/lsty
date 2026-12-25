@@ -61,9 +61,7 @@ fn run_edit(
         .map_err(|e| keep_text(e, &path))?;
     // The edit is saved; a temp file that stays is only litter.
     drop(fs::remove_file(&path));
-    Ok(Output::lines(
-        call.said(call.spoken(outcome.said()), outcome.reports()),
-    ))
+    Ok(Output::lines(call.told(&outcome)))
 }
 
 /// Writes the raw line to a new private temp file and returns its path.

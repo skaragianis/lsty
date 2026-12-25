@@ -31,7 +31,7 @@ use crate::{
     live::{self, Live},
     motion::{Step, View},
     mouse::Pointer,
-    msg::{Cmd, Msg},
+    msg::{Cmd, Msg, Take},
     output::Output,
     panel::Panel,
     picker::Picker,
@@ -57,19 +57,26 @@ const NANOS_PER_MINUTE: i128 = 60_000_000_000;
 pub(crate) const MESSAGE_LIFE: Duration = Duration::from_secs(2);
 
 /// What a reading took from under the person, which the next key that
-/// writes, or `y`, says instead of acting.
+/// writes, or `y`, says instead of acting: a refusal owed and the keys
+/// typed, two facts, so nothing that ends the keys ends the refusal.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub(crate) enum Lost {
-    #[default]
-    None,
+pub(crate) struct Lost {
+    owed: Owed,
     /// The lines of the keys typed so far: lost with those keys. Holds the
     /// count typed, and the lines of it that are still shown and stand in
     /// one run (as a selection narrows at each reading); none when none
     /// are, or when a selection or an open command line holds the keys
     /// and knows them.
-    Keys(usize, Vec<Place>),
+    keys: Option<(usize, Vec<Place>)>,
+}
+
+/// The refusal a reading left owed.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) enum Owed {
+    #[default]
+    None,
     /// The selection a reading ended: a prompt the next key opens has no
-    /// task; any other key leaves it [`Lost::Seen`].
+    /// task; any other key leaves it [`Owed::Seen`].
     Selection,
     /// What the person saw, under the keys lost or a field they opened:
     /// lost through keys that write nothing, until an own write or a new
@@ -78,21 +85,61 @@ pub(crate) enum Lost {
 }
 
 impl Lost {
+    /// What the person saw is lost, with no keys typed.
+    pub(crate) fn seen() -> Self {
+        Self {
+            owed: Owed::Seen,
+            keys: None,
+        }
+    }
+
+    /// Whether nothing is owed and no keys are lost.
+    pub(crate) fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The refusal owed.
+    pub(crate) fn owed(&self) -> Owed {
+        self.owed
+    }
+
+    /// The count typed and the lines it still holds, when keys were lost.
+    pub(crate) fn keys(&self) -> Option<(usize, &[Place])> {
+        self.keys
+            .as_ref()
+            .map(|(count, held)| (*count, held.as_slice()))
+    }
+
+    /// Holds the keys typed, lost by a reading.
+    pub(crate) fn hold_keys(&mut self, count: usize, held: Vec<Place>) {
+        self.keys = Some((count, held));
+    }
+
+    /// Ends the keys lost; the refusal owed stays.
+    pub(crate) fn end_keys(&mut self) {
+        self.keys = None;
+    }
+
+    /// Owes a refusal; a selection ended drops the keys it held.
+    pub(crate) fn owe(&mut self, owed: Owed) {
+        if owed == Owed::Selection {
+            self.keys = None;
+        }
+        self.owed = owed;
+    }
+
     /// The lines of the tasks a press with `count` is about: those the
     /// count typed before a reading still covers, when it covers any.
     pub(crate) fn held(&self, count: usize) -> Option<&[Place]> {
-        match self {
-            Self::Keys(typed, held) if *typed == count && !held.is_empty() => {
-                Some(held)
-            }
-            Self::None | Self::Keys(..) | Self::Selection | Self::Seen => None,
-        }
+        self.keys()
+            .filter(|&(typed, held)| typed == count && !held.is_empty())
+            .map(|(_, held)| held)
     }
 
     /// Whether the keys typed are lost and `count` covers none of what
     /// they held: none was left, or digits came after the reading.
     pub(crate) fn covers_none(&self, count: usize) -> bool {
-        matches!(self, Self::Keys(..)) && self.held(count).is_none()
+        self.keys.is_some() && self.held(count).is_none()
     }
 }
 
@@ -333,15 +380,17 @@ impl Model {
     }
 
     /// Handles one message. A message in the status line is cleared after
-    /// a while, whatever its tone and whatever put it up, unless the `:`
-    /// line or a prompt is open (its error has a row of its own).
+    /// a while, whatever its tone and whatever put it up, unless a line is
+    /// open, where it shows above the line; one the line hid gets its
+    /// timer when the line closes.
     pub(crate) fn update(&mut self, msg: Msg) -> Vec<Cmd> {
         if matches!(msg, Msg::Mouse(_)) && !self.deps.config.mouse {
             return Vec::new();
         }
         let input = msg.is_input();
         let said = self.message.count();
-        let typing = input && self.before_input(msg.scrolls());
+        let was_open = self.line.is_some();
+        let typing = input && self.before_input();
         self.unseen |= msg.changes_the_list();
         if matches!(msg, Msg::Key(_)) {
             self.pointer.let_go();
@@ -350,32 +399,36 @@ impl Model {
         self.live.wrote = false;
         self.live.unranged = false;
         self.live.no_op = None;
-        let mut cmds = self.dispatch(msg);
+        let mut cmds = self.acting(msg.take(), |m| m.dispatch(msg));
         self.show_read();
         self.note_candidates();
         cmds.extend(self.refilter.timer(step));
         if input {
             self.after_input(typing, said);
         }
+        self.show_lead();
         self.drop_peek();
-        if self.message.is_new(said) && self.line.is_none() {
+        if self.line.is_none() && self.shows(said, was_open) {
             cmds.push(self.life());
         }
         cmds
     }
 
+    /// Tells whether the message is one the status line has not shown:
+    /// a newer one than `said`, or one that waited under a line that
+    /// closed.
+    fn shows(&self, said: u64, was_open: bool) -> bool {
+        self.message.is_new(said)
+            || (was_open && self.message.text().is_some())
+    }
+
     /// What comes before a key or a gesture acts. What is typed into a field
     /// or a line reads the new day; a key on the list reads the rows as drawn,
     /// and the new day follows it. Tells which it was.
-    fn before_input(&mut self, wheel: bool) -> bool {
+    fn before_input(&mut self) -> bool {
         let typing = self.edit.is_some() || self.line.is_some();
         if typing {
             self.catch_up_day();
-        }
-        // Anything done in an open field but a turn of the wheel takes the
-        // message down, as a key does, and the rows it kept with it.
-        if self.edit.is_some() && !wheel {
-            self.clear_message();
         }
         self.sticky.age();
         typing
@@ -408,7 +461,7 @@ impl Model {
     }
 
     /// Clears the message line before a key or a gesture acts.
-    pub(crate) fn clear_message(&mut self) {
+    fn clear_message(&mut self) {
         self.message.clear();
     }
 
@@ -430,7 +483,7 @@ impl Model {
                 self.resize(w, h);
                 Vec::new()
             }
-            Msg::Key(stroke) => self.press(stroke),
+            Msg::Key(stroke) => self.feed(stroke),
             Msg::Paste(text) => {
                 self.paste(&text);
                 Vec::new()
@@ -479,13 +532,41 @@ impl Model {
             .map_or_default(errs::lossy_path)
     }
 
-    fn press(&mut self, stroke: Stroke) -> Vec<Cmd> {
-        self.clear_message();
-        let cmds = self.feed(stroke);
-        if self.message.text().is_none() {
+    /// Runs a change that an input asks for. A press takes the message
+    /// that was on screen down first; one the line hides waits. The next
+    /// start warning shows when the input is over: no button held, no
+    /// message up and none waiting.
+    fn acting<T>(
+        &mut self,
+        take: Take,
+        change: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let held = take == Take::Release && self.pointer.pressed();
+        if take == Take::Press && !self.message_waits() {
+            self.clear_message();
+        }
+        let out = change(self);
+        if self.over(take, held) {
             self.next_warning();
         }
-        cmds
+        out
+    }
+
+    /// Whether the input `take` names is over, and the next start warning
+    /// is to show: nothing is up, held or waiting.
+    fn over(&self, take: Take, held: bool) -> bool {
+        let ended = match take {
+            Take::Press => true,
+            Take::Release => held,
+            Take::Leave => false,
+        };
+        // The warnings left come first: once they are out, an input costs
+        // one compare here, not the reads below.
+        ended
+            && self.shown < self.warnings.len()
+            && !self.pointer.pressed()
+            && self.message.text().is_none()
+            && !self.message_waits()
     }
 
     fn feed(&mut self, stroke: Stroke) -> Vec<Cmd> {
@@ -559,10 +640,10 @@ impl Model {
     /// list ends it once it has read the tasks still covered.
     fn lost_keys(&mut self, outcome: Outcome, keys: Keys) -> Lost {
         if matches!(outcome, Outcome::Pending) {
-            return Lost::None;
+            return Lost::default();
         }
         let lost = self.lost.clone();
-        if keys == Keys::List && matches!(lost, Lost::Keys(..)) {
+        if keys == Keys::List && lost.keys().is_some() {
             return lost;
         }
         self.end_lost_keys();
@@ -590,8 +671,8 @@ impl Model {
         }
         let alone = self.visual.is_none() && self.line.is_none();
         let cmds = self.run(action, count);
-        if alone && matches!(self.lost, Lost::Keys(..)) {
-            self.lost = Lost::None;
+        if alone {
+            self.lost.end_keys();
         }
         cmds
     }
@@ -605,9 +686,11 @@ impl Model {
         count: usize,
         lost: Lost,
     ) -> Vec<Cmd> {
-        self.lost = Lost::Seen;
-        let (held, kind) = match (lost, PromptKind::of(action)) {
-            (Lost::Keys(typed, held), Some(kind)) if self.visual.is_none() => {
+        self.lost = Lost::seen();
+        let (held, kind) = match (lost.owed, lost.keys, PromptKind::of(action))
+        {
+            (Owed::Selection, _, Some(kind)) => (Vec::new(), kind),
+            (_, Some((typed, held)), Some(kind)) if self.visual.is_none() => {
                 // Digits typed after the reading make no count of it.
                 if typed != count {
                     self.say_changed();
@@ -615,7 +698,6 @@ impl Model {
                 }
                 (held, kind)
             }
-            (Lost::Selection, Some(kind)) => (Vec::new(), kind),
             _ => return self.run(action, count),
         };
         // With no task held there is none to refuse: its `<CR>` says why.

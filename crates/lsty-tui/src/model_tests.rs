@@ -14,8 +14,8 @@ use crate::{
     msg::{Cmd, Msg},
     sizes::Sizes,
     test_util::{
-        NOW, SAMPLE, alone, deps, expiry, instant, keys, press, screen, start,
-        started, started_from, todo_of, workdir, workdir_model,
+        NOW, SAMPLE, above, alone, deps, expiry, instant, keys, press, screen,
+        start, started, started_from, todo_of, workdir, workdir_model,
     },
     text::Span,
     watch::Notice,
@@ -343,6 +343,8 @@ fn warnings_are_shown_one_per_key_press() {
     s.warnings = [
         Invalid::Renamed("wrap".into(), "list_lines"),
         Invalid::HomeOnly,
+        Invalid::Renamed("more".into(), "more_lines"),
+        Invalid::Renamed("less".into(), "less_lines"),
     ]
     .map(Warning::config)
     .to_vec();
@@ -350,12 +352,26 @@ fn warnings_are_shown_one_per_key_press() {
     let status = |m: &Model| screen(m, 80, 24).pop().unwrap_or_default();
     assert!(
         status(&model)
-            .contains("config.toml: wrap is now list_lines (1 of 2)")
+            .contains("config.toml: wrap is now list_lines (1 of 4)")
     );
+    // A line open draws the next warning above it, and a typed key takes
+    // it down.
+    let cmds = keys(&mut model, ":");
+    assert!(
+        above(&model)
+            .contains("only the home config sets it, ignored (2 of 4)")
+    );
+    assert_eq!(expiry(&cmds), None);
+    keys(&mut model, "d");
+    assert!(above(&model).contains("more is now more_lines (3 of 4)"));
+    // The strip hides the fourth: no key takes it, and the strip's own
+    // message does not lose it.
+    keys(&mut model, "<Tab>");
+    assert!(!above(&model).contains("(4 of 4)"));
+    keys(&mut model, "<CR>");
+    assert!(model.line.is_none());
     press(&mut model, "j");
-    assert!(status(&model).contains(
-        "config.toml: only the home config sets it, ignored (2 of 2)"
-    ));
+    assert!(status(&model).contains("(4 of 4)"));
     press(&mut model, "j");
     assert!(!status(&model).contains("config.toml"));
 }

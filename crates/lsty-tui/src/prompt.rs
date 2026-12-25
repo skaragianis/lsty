@@ -6,7 +6,9 @@ use std::{borrow::Cow, ops::Range};
 use lsty_core::{
     case::lower,
     dates::Clock,
-    errs::{self, Clause, Code, Count, Lsty, Msg, Notice, Source, Tasks},
+    errs::{
+        self, Clause, Code, Count, Error, Lsty, Msg, Notice, Source, Tasks,
+    },
     keys::Action,
     list::{Task, TaskId},
     ops::{self, Env, Outcome, Target},
@@ -24,7 +26,7 @@ use crate::{
     history::Again,
     line::{Line, LineKind},
     messages,
-    model::{Lost, Model},
+    model::{Model, Owed},
     press::{Answer, decide},
     search::alternative,
     text::{Span, fit, pad, put, width_of},
@@ -267,7 +269,7 @@ impl Model {
             // an open menu shows labels of the old reading
             *comp = None;
             if prompt.places.iter().any(|&at| moves.changed_outside(at)) {
-                self.lost = Lost::Seen;
+                self.lost.owe(Owed::Seen);
             }
             let places = prompt.places.iter().copied();
             let told = moves.all_told(places.clone(), &self.snap);
@@ -329,8 +331,8 @@ impl Model {
             return;
         };
         let (kind, count) = (prompt.kind, prompt.count);
-        let seen =
-            std::mem::take(&mut prompt.split) || self.lost == Lost::Seen;
+        let seen = std::mem::take(&mut prompt.split)
+            || self.lost.owed() == Owed::Seen;
         let text = field.text().trim_matches(is_sep).to_owned();
         let tasks = self.prompt_tasks();
         if seen || tasks.is_empty() {
@@ -557,30 +559,48 @@ impl Model {
             .collect()
     }
 
-    /// The line above the status line: the candidates of the prompt, or
-    /// its error, or why the search does not parse.
-    fn above(&self) -> Option<Vec<Span<'_>>> {
+    /// What the row above the status line holds, in order: the
+    /// candidates of the prompt, why the search does not parse, the
+    /// message.
+    pub(crate) fn above_holds(&self) -> Option<Above<'_>> {
         let line = self.line.as_ref()?;
         if let Some(comp) = &line.comp {
-            return Some(comp.spans(usize::from(self.width)));
+            return Some(Above::Strip(comp));
         }
         if let LineKind::Search(_, Some(error)) = &line.kind {
-            // No model shows the list yet, so a hint that named a task
-            // would name it by the wrong number: it names none.
-            let words = messages::hinted(error).render(
-                |name| {
-                    debug_assert!(false, "a query hint names a task");
-                    name.cli()
-                },
-                &Lsty::TUI,
-                false,
-            );
-            let message = errs::lossy(&words);
-            return Some(vec![Span::new(message, Some(Slot::Error))]);
+            return Some(Above::Unparsed(error));
         }
-        let message = self.message.text()?;
-        (self.message.tone == messages::Tone::Alert)
-            .then(|| vec![Span::new(message, Some(Slot::Error))])
+        self.message.text().map(|_| Above::Message)
+    }
+
+    /// Tells whether the message is hidden by the row's other contents,
+    /// so that no key took it down unseen.
+    pub(crate) fn message_waits(&self) -> bool {
+        matches!(
+            self.above_holds(),
+            Some(Above::Strip(_) | Above::Unparsed(_))
+        )
+    }
+
+    fn above(&self) -> Option<Vec<Span<'_>>> {
+        match self.above_holds()? {
+            Above::Strip(comp) => Some(comp.spans(usize::from(self.width))),
+            Above::Unparsed(error) => {
+                // No model shows the list yet, so a hint that named a task
+                // would name it by the wrong number: it names none.
+                let words = messages::hinted(error).render(
+                    |name| {
+                        debug_assert!(false, "a query hint names a task");
+                        name.cli()
+                    },
+                    &Lsty::TUI,
+                    false,
+                );
+                let message = errs::lossy(&words);
+                Some(vec![Span::new(message, Some(Slot::Error))])
+            }
+            Above::Message => self.message_span().map(|span| vec![span]),
+        }
     }
 
     /// Draws what the prompt has to say on row `y`, over the list.
@@ -599,6 +619,13 @@ impl Model {
         crate::draw::clear(buf, Rect::new(0, y, cells, 1), &self.styles);
         put(buf, (0, y), w, &line, &self.styles);
     }
+}
+
+/// What the row above an open line holds.
+pub(crate) enum Above<'a> {
+    Strip(&'a Completion),
+    Unparsed(&'a Error),
+    Message,
 }
 
 /// The candidates of `pool` that match `word`, whatever the case (see

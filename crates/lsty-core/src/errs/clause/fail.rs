@@ -175,8 +175,6 @@ pub enum Fail {
     /// A file operation on a path failed, as the system call under it
     /// did when it is given, then why.
     Io(Op, Box<IoPaths>, Box<Self>),
-    /// The rename of a file onto another failed, and why.
-    Rename(PathBuf, PathBuf, Box<Self>),
     /// What failed, by its name as written, then why.
     At(String, Box<Self>),
     /// The option of lsty's command line, then why.
@@ -461,7 +459,6 @@ pub enum Usage {
     TuiNeedsTerminal,
     AgentsById,
     OnlySelected,
-    ExpectNeedsText,
     /// The count of `--expect`, then of line references.
     ExpectCount(usize, usize),
     AgentNoCommand,

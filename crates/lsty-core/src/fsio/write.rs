@@ -1,23 +1,30 @@
 use std::{
     ffi::{OsStr, OsString},
+    fmt::Write as _,
     fs::{self, File},
     io::{self, Write},
     os::{
         fd::{AsFd, BorrowedFd, OwnedFd},
         unix::ffi::OsStrExt,
     },
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use rustix::{
-    fs::{AtFlags, CWD, Mode, OFlags, fchmod, openat, renameat, unlinkat},
+    fs::{
+        AtFlags, CWD, FileType, Mode, OFlags, fchmod, fstat, openat, renameat,
+        statat, unlinkat,
+    },
     io::Errno,
 };
 
-use super::{Hooks, base_name, folder_of, read::MAX_LEN};
+use self::pending::{Entry, Pending, pending_name};
+use super::{
+    Hooks, Stamp, base_name, base_name_text, folder_of, read::MAX_LEN,
+};
 use crate::{
     errs,
-    errs::{Op, io_at},
+    errs::{Clause, Field, Op, Words, io_at, lossy_path},
 };
 
 /// The mode of a new file before the umask.
@@ -60,31 +67,234 @@ fn write_within<H: Hooks + ?Sized>(
     write_in_within(Target { folder, file }, data, hooks, max)
 }
 
-/// Writes each of `files` (a resolved path with the mode it was read with,
-/// and its data) in order, as `write` does, but opens each folder once and
-/// writes every file of it through that handle, so a folder renamed
-/// between two writes cannot take the later one.
-pub(crate) fn write_all<H: Hooks + ?Sized>(
-    files: &[(Kept<'_>, &[u8])],
+/// A file of [`write_all`]: where it goes, the stamp it was read with (none
+/// when it was not there) and its new bytes.
+#[derive(Clone, Copy)]
+pub(crate) struct Planned<'a> {
+    pub(crate) kept: Kept<'a>,
+    pub(crate) read: Option<Stamp>,
+    pub(crate) data: &'a [u8],
+}
+
+/// The folders a write holds open, each once, so a folder renamed between
+/// two steps cannot take a later one.
+#[derive(Default)]
+struct Folders<'a>(Vec<(&'a Path, OwnedFd)>);
+
+impl<'a> Folders<'a> {
+    /// The place of the folder of `path`, opened when it is new.
+    fn slot(&mut self, path: &'a Path) -> errs::Result<usize> {
+        let dir = folder_of(path);
+        if let Some(at) = self.0.iter().position(|(d, _)| *d == dir) {
+            return Ok(at);
+        }
+        self.0.push((dir, open_folder(path)?));
+        Ok(self.0.len() - 1)
+    }
+
+    fn fd(&self, slot: usize) -> BorrowedFd<'_> {
+        self.0[slot].1.as_fd()
+    }
+}
+
+/// Writes each of `files` in order, as `write` does, but opens each folder
+/// once and writes every file of it through that handle. Two or more files
+/// first write down, in the file `pending` names the folder of, what is
+/// still to rename, so a stop after the first rename leaves a record of
+/// the rest.
+pub(crate) fn write_all<'a, H: Hooks + ?Sized>(
+    pending: &'a Path,
+    files: &[Planned<'a>],
     hooks: &H,
 ) -> errs::Result<()> {
-    let mut open: Vec<(&Path, OwnedFd)> = Vec::new();
-    let mut slots = Vec::new();
-    for &(Kept { path, .. }, _) in files {
-        let dir = folder_of(path);
-        let slot = if let Some(at) = open.iter().position(|(d, _)| *d == dir) {
-            at
-        } else {
-            open.push((dir, open_folder(path)?));
-            open.len() - 1
+    write_all_within(pending, files, hooks, MAX_LEN)
+}
+
+/// `write_all`, refusing data over `max` bytes.
+fn write_all_within<'a, H: Hooks + ?Sized>(
+    pending: &'a Path,
+    files: &[Planned<'a>],
+    hooks: &H,
+    max: u64,
+) -> errs::Result<()> {
+    let mut folders = Folders::default();
+    let slots = files
+        .iter()
+        .map(|f| folders.slot(f.kept.path))
+        .collect::<errs::Result<Vec<_>>>()?;
+    if files.len() < 2 {
+        for (f, slot) in files.iter().zip(slots) {
+            let folder = folders.fd(slot);
+            let target = Target {
+                folder,
+                file: f.kept,
+            };
+            write_in_within(target, f.data, hooks, max)?;
+        }
+        return Ok(());
+    }
+    let record = folders.slot(pending)?;
+    Several {
+        files,
+        folders,
+        slots,
+        record,
+        pending,
+        staged: Pending {
+            entries: Vec::with_capacity(files.len()),
+        },
+        recorded: None,
+        hooks,
+        max,
+    }
+    .run()
+}
+
+/// A write of two or more files, with its folders open.
+struct Several<'a, 'h, H: ?Sized> {
+    files: &'h [Planned<'a>],
+    folders: Folders<'a>,
+    slots: Vec<usize>,
+    record: usize,
+    pending: &'a Path,
+    /// The files whose temps are written.
+    staged: Pending<'a>,
+    /// The record's name, when it is the write's own to remove.
+    recorded: Option<OsString>,
+    hooks: &'h H,
+    max: u64,
+}
+
+impl<'a, H: Hooks + ?Sized> Several<'a, '_, H> {
+    fn target(&self, i: usize) -> Target<'_> {
+        let folder = self.folders.fd(self.slots[i]);
+        Target {
+            folder,
+            file: self.files[i].kept,
+        }
+    }
+
+    fn run(mut self) -> errs::Result<()> {
+        self.stage().inspect_err(|_| self.discard())?;
+        self.rename_all()?;
+        self.drop_record();
+        Ok(())
+    }
+
+    /// Writes every temp, then the record of them, and syncs the folders
+    /// that hold one of them but the first file's, which its rename syncs.
+    fn stage(&mut self) -> errs::Result<()> {
+        for f in self.files {
+            check_len(f.kept.path, f.data, self.max)?;
+        }
+        for (i, f) in self.files.iter().enumerate() {
+            let (temp, temp_stamp) =
+                write_temp(self.target(i), f.data, self.hooks)?;
+            self.staged.entries.push(Entry {
+                target: f.kept.path,
+                temp,
+                read: f.read,
+                temp_stamp,
+            });
+        }
+        let record = Target {
+            folder: self.folders.fd(self.record),
+            file: Kept {
+                path: self.pending,
+                mode: None,
+            },
         };
-        slots.push(slot);
+        let bytes = self.staged.bytes();
+        let name = pending_name(self.pending);
+        // Anything but a file at the record's name is not lsty's: the
+        // write goes on without a record and leaves it. A file there is
+        // gone, for the finish before the write removed it.
+        let filled = fill_temp(record, &name, &bytes, self.hooks);
+        if filled.is_ok() || !is_other(record.folder, &name) {
+            self.recorded = Some(name);
+            filled?;
+        }
+        for (n, (dir, fd)) in self.folders.0.iter().enumerate() {
+            if n != self.slots[0] {
+                sync_folder(fd.as_fd(), dir, self.hooks)?;
+            }
+        }
+        Ok(())
     }
-    for (&(file, data), slot) in files.iter().zip(slots) {
-        let folder = open[slot].1.as_fd();
-        write_in(Target { folder, file }, data, hooks)?;
+
+    /// Renames in order. A rename that fails at the first file leaves
+    /// nothing behind; after it the record and the later temps stay, for a
+    /// finish.
+    fn rename_all(&self) -> errs::Result<()> {
+        let mut renamed = 0;
+        for (i, entry) in self.staged.entries.iter().enumerate() {
+            self.rename_one(i, entry, &mut renamed)
+                .map_err(|e| self.stopped(renamed, e))?;
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// Renames file `i`, `entry`, counting it in `renamed` as soon as it is.
+    fn rename_one(
+        &self,
+        i: usize,
+        entry: &Entry<'a>,
+        renamed: &mut usize,
+    ) -> errs::Result<()> {
+        let (dir, shown) = (self.folders.fd(self.slots[i]), entry.target);
+        self.hooks.before_rename(shown)?;
+        let moved = move_into(dir, shown, &entry.temp);
+        if i == 0 && moved.is_err() {
+            self.discard();
+        }
+        moved?;
+        *renamed += 1;
+        settle(dir, shown, self.hooks)
+    }
+
+    /// `e`, which stopped the write after `renamed` of its files: when
+    /// that is some and not all, it says which were written and which not,
+    /// with the written ones as a field, and the hint when the record of
+    /// the rest is on disk.
+    fn stopped(&self, renamed: usize, e: errs::Error) -> errs::Error {
+        if renamed == 0 || renamed == self.files.len() {
+            return e;
+        }
+        let (written, left) = self.files.split_at(renamed);
+        let names = |files: &[Planned<'_>]| {
+            files.iter().map(|f| base_name_text(f.kept.path)).collect()
+        };
+        let paths = written.iter().map(|f| lossy_path(f.kept.path)).collect();
+        let e = e
+            .led_by(Clause::Stopped(names(written), names(left)))
+            .with_field("written", Field::Strs(paths));
+        if self.recorded.is_some() {
+            e.with_hint(Words::NextWrite)
+        } else {
+            e
+        }
+    }
+
+    fn drop_record(&self) {
+        if let Some(name) = &self.recorded {
+            remove_quietly(self.folders.fd(self.record), name);
+        }
+    }
+
+    /// Removes every temp written and the record.
+    fn discard(&self) {
+        for (entry, &slot) in self.staged.entries.iter().zip(&self.slots) {
+            remove_quietly(self.folders.fd(slot), &entry.temp);
+        }
+        self.drop_record();
+    }
+}
+
+/// Whether `name` in the folder `dir` is there and not a file.
+fn is_other(dir: BorrowedFd<'_>, name: &OsStr) -> bool {
+    statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|s| {
+        FileType::from_raw_mode(s.st_mode) != FileType::RegularFile
+    })
 }
 
 fn open_folder(path: &Path) -> errs::Result<OwnedFd> {
@@ -122,21 +332,47 @@ fn write_in_within<H: Hooks + ?Sized>(
     max: u64,
 ) -> errs::Result<()> {
     let (dir, shown) = (target.folder, target.file.path);
-    let name = base_name(shown);
+    check_len(shown, data, max)?;
+    let (temp, _) = write_temp(target, data, hooks)?;
+    hooks.before_rename(shown)?;
+    move_into(dir, shown, &temp)
+        .inspect_err(|_| remove_quietly(dir, &temp))?;
+    settle(dir, shown, hooks)
+}
+
+/// Refuses `data` over `max` bytes.
+fn check_len(shown: &Path, data: &[u8], max: u64) -> errs::Result<()> {
     if data.len() as u64 > max {
         let err = io::ErrorKind::FileTooLarge.into();
         return Err(io_at((Op::Write, shown), (Op::Write, shown), err));
     }
-    write_temp(target, data, hooks)?;
-    hooks.before_rename(shown)?;
-    let temp = temp_name(name);
-    if let Err(e) = renameat(dir, &temp, dir, name) {
-        remove_quietly(dir, &temp);
-        let cause = rename_cause(e.into());
-        return Err(errs::io_rename(&temp_path(shown), shown, cause));
-    }
+    Ok(())
+}
+
+/// Renames `temp` of the folder `dir` over `shown`.
+fn move_into(
+    dir: BorrowedFd<'_>,
+    shown: &Path,
+    temp: &OsStr,
+) -> errs::Result<()> {
+    renameat(dir, temp, dir, base_name(shown)).map_err(|e| {
+        let at = folder_of(shown).join(temp);
+        io_at(
+            (Op::Write, shown),
+            (Op::Rename, &at),
+            rename_cause(e.into()),
+        )
+    })
+}
+
+/// The steps after a rename: the folder sync, and the hooks around it.
+fn settle<H: Hooks + ?Sized>(
+    dir: BorrowedFd<'_>,
+    shown: &Path,
+    hooks: &H,
+) -> errs::Result<()> {
     hooks.after_rename(shown)?;
-    sync_folder(dir, shown, hooks)?;
+    sync_folder(dir, folder_of(shown), hooks)?;
     hooks.after_dir_sync(shown)?;
     Ok(())
 }
@@ -152,10 +388,9 @@ fn rename_cause(err: io::Error) -> io::Error {
 
 fn sync_folder<H: Hooks + ?Sized>(
     dir: BorrowedFd<'_>,
-    shown: &Path,
+    at: &Path,
     hooks: &H,
 ) -> errs::Result<()> {
-    let at = folder_of(shown);
     let fail = |op| move |e| io_at((Op::Sync, at), (op, at), e);
     let folder = dir.try_clone_to_owned().map_err(fail(Op::Open))?;
     hooks.sync_dir(&File::from(folder)).map_err(fail(Op::Sync))
@@ -163,14 +398,18 @@ fn sync_folder<H: Hooks + ?Sized>(
 
 /// `.<file>.lsty-<pid>.tmp`.
 fn temp_name(name: &OsStr) -> OsString {
-    let mut temp = OsString::from(".");
+    // Room for the longest number, so that this is one allocation.
+    let mut temp = OsString::with_capacity(name.len() + 21);
+    temp.push(".");
     temp.push(name);
-    temp.push(format!(".lsty-{}.tmp", std::process::id()));
+    // Writing to a string cannot fail.
+    write!(temp, ".lsty-{}.tmp", std::process::id()).unwrap_or_default();
     temp
 }
 
 /// The temp file of `path`, in its folder.
-fn temp_path(path: &Path) -> PathBuf {
+#[cfg(test)]
+fn temp_path(path: &Path) -> std::path::PathBuf {
     path.with_file_name(temp_name(base_name(path)))
 }
 
@@ -179,43 +418,62 @@ fn remove_quietly(dir: BorrowedFd<'_>, temp: &OsStr) {
     unlinkat(dir, temp, AtFlags::empty()).unwrap_or_default();
 }
 
+/// Writes the temp file of `target`, synced, and returns its name and
+/// stamp. A failure removes it.
 fn write_temp<H: Hooks + ?Sized>(
     target: Target<'_>,
     data: &[u8],
     hooks: &H,
-) -> errs::Result<()> {
+) -> errs::Result<(OsString, Stamp)> {
     let (dir, shown) = (target.folder, target.file.path);
-    fill_temp(target, data, hooks).inspect_err(|_| {
-        remove_quietly(dir, &temp_name(base_name(shown)));
-    })
-}
-
-fn fill_temp<H: Hooks + ?Sized>(
-    target: Target<'_>,
-    data: &[u8],
-    hooks: &H,
-) -> errs::Result<()> {
-    let shown = target.file.path;
-    let temp = &temp_path(shown);
-    let at = |op: Op| move |e| io_at((Op::Write, shown), (op, temp), e);
-    let mut file = create_temp(target)?;
-    file.write_all(data).map_err(at(Op::Write))?;
-    hooks.sync_file(&file).map_err(at(Op::Sync))?;
-    // The file is closed by dropping it. std cannot report a failed close,
-    // and the data is already synced, so nothing is lost by not seeing it.
-    Ok(())
-}
-
-fn create_temp(target: Target<'_>) -> errs::Result<File> {
-    let (dir, shown) = (target.folder, target.file.path);
-    let mode = target.file.mode;
-    let name = base_name(shown);
-    let (temp, at) = (temp_name(name), temp_path(shown));
-    let fail = |op, e: Errno| io_at((Op::Write, shown), (op, &at), e.into());
-    match unlinkat(dir, &temp, AtFlags::empty()) {
-        Err(e) if e != Errno::NOENT => return Err(fail(Op::Remove, e)),
+    let name = temp_name(base_name(shown));
+    // A temp of this name left by a process that had this one's id.
+    match unlinkat(dir, &name, AtFlags::empty()) {
+        Err(e) if e != Errno::NOENT => {
+            let at = folder_of(shown).join(&name);
+            return Err(io_at(
+                (Op::Write, shown),
+                (Op::Remove, &at),
+                e.into(),
+            ));
+        }
         _ => {}
     }
+    let stamp = fill_temp(target, &name, data, hooks)
+        .inspect_err(|_| remove_quietly(dir, &name))?;
+    Ok((name, stamp))
+}
+
+/// Makes the file `name` in the folder of `target`, with `data`, synced.
+fn fill_temp<H: Hooks + ?Sized>(
+    target: Target<'_>,
+    name: &OsStr,
+    data: &[u8],
+    hooks: &H,
+) -> errs::Result<Stamp> {
+    let shown = target.file.path;
+    let at = |op| {
+        move |e| {
+            let temp = folder_of(shown).join(name);
+            io_at((Op::Write, shown), (op, &temp), e)
+        }
+    };
+    let mut file = create_temp(target, name)?;
+    file.write_all(data).map_err(at(Op::Write))?;
+    hooks.sync_file(&file).map_err(at(Op::Sync))?;
+    let stat = fstat(&file).map_err(|e| at(Op::Lstat)(e.into()))?;
+    // The file is closed by dropping it. std cannot report a failed close,
+    // and the data is already synced, so nothing is lost by not seeing it.
+    Ok(Stamp::of_temp(&stat))
+}
+
+fn create_temp(target: Target<'_>, temp: &OsStr) -> errs::Result<File> {
+    let (dir, shown) = (target.folder, target.file.path);
+    let mode = target.file.mode;
+    let fail = |op, e: Errno| {
+        let at = folder_of(shown).join(temp);
+        io_at((Op::Write, shown), (op, &at), e.into())
+    };
     let flags = OFlags::WRONLY
         | OFlags::CREATE
         | OFlags::EXCL
@@ -223,7 +481,7 @@ fn create_temp(target: Target<'_>) -> errs::Result<File> {
         | OFlags::CLOEXEC;
     let open = mode.unwrap_or(NEW_FILE_MODE);
     let file = File::from(
-        openat(dir, &temp, flags, open).map_err(|e| fail(Op::Open, e))?,
+        openat(dir, temp, flags, open).map_err(|e| fail(Op::Open, e))?,
     );
     if let Some(mode) = mode {
         fchmod(&file, mode).map_err(|e| fail(Op::Chmod, e))?;
@@ -231,25 +489,67 @@ fn create_temp(target: Target<'_>) -> errs::Result<File> {
     Ok(file)
 }
 
-/// Removes the temp files of `path` left by a crash. The caller holds the
-/// exclusive lock.
-pub(crate) fn clean_orphans(path: &Path) -> errs::Result<()> {
+/// Removes the temp files of `path` left by a crash, unless the record of
+/// a write of `path` that stopped is there, a file of that name: its
+/// temps are what finishes it. Tells whether it is. A temp that the record
+/// of another list in the folder names is what finishes that one, and stays
+/// too. The caller holds the exclusive lock.
+pub(crate) fn clean_orphans(path: &Path) -> errs::Result<bool> {
     let dir = folder_of(path);
-    let base = base_name(path);
+    let base = base_name(path).as_bytes();
     let open = |e| io_at((Op::Read, dir), (Op::Open, dir), e);
     let next = |e| io_at((Op::Read, dir), (Op::Readdirent, dir), e);
+    let (mut orphans, mut records) = (Vec::new(), Vec::new());
     for entry in fs::read_dir(dir).map_err(open)? {
         let entry = entry.map_err(next)?;
-        if entry.file_type().map_err(next)?.is_dir()
-            || !is_orphan_name(entry.file_name().as_bytes(), base.as_bytes())
-        {
+        let kind = entry.file_type().map_err(next)?;
+        if kind.is_dir() {
             continue;
         }
-        let full = entry.path();
+        let name = entry.file_name();
+        if kind.is_file() && is_record_name(name.as_bytes(), base) {
+            return Ok(true);
+        }
+        if is_orphan_name(name.as_bytes(), base) {
+            orphans.push(name);
+        } else if kind.is_file()
+            && name.as_bytes().ends_with(pending::SUFFIX.as_bytes())
+        {
+            records.push(name);
+        }
+    }
+    remove_orphans(dir, orphans, &records)?;
+    Ok(false)
+}
+
+/// Removes the temps `orphans` of the folder `dir` that none of its
+/// `records` names.
+fn remove_orphans(
+    dir: &Path,
+    mut orphans: Vec<OsString>,
+    records: &[OsString],
+) -> errs::Result<()> {
+    // The records are read only when there is a temp to remove, which an
+    // ordinary write does not find.
+    if orphans.is_empty() {
+        return Ok(());
+    }
+    for record in records {
+        let kept = pending::named(&dir.join(record))?;
+        orphans.retain(|temp| !kept.contains(temp));
+    }
+    for temp in orphans {
+        let full = dir.join(temp);
         fs::remove_file(&full)
             .map_err(|e| io_at((Op::Remove, &full), (Op::Remove, &full), e))?;
     }
     Ok(())
+}
+
+/// Whether `name` is `.<base>.lsty-pending`.
+fn is_record_name(name: &[u8], base: &[u8]) -> bool {
+    let rest = name.strip_prefix(b".").and_then(|r| r.strip_prefix(base));
+    rest == Some(pending::SUFFIX.as_bytes())
 }
 
 /// Whether `name` is `.<base>.lsty-<digits>.tmp`.
@@ -269,5 +569,9 @@ fn is_orphan_name(name: &[u8], base: &[u8]) -> bool {
     !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
 }
 
+mod pending;
+pub(crate) use pending::{Settled, finish_pending, known};
+#[cfg(test)]
+mod pending_tests;
 #[cfg(test)]
 mod write_tests;

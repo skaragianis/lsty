@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use lsty_core::{
-    errs::{Fixed, Notice, Nr, Source},
+    errs::{Clause, Fixed, Notice, Nr, Source},
     keys::{Action, Mode},
     list::{Snapshot, TaskId},
     ops::Landing,
@@ -13,7 +13,7 @@ use lsty_core::{
 use crate::{
     counts::ids_of,
     history::StepId,
-    model::{Lost, Model},
+    model::{Lost, Model, Owed},
     press::Refusal,
     rows::Row,
     track::{Moves, Place, landed_at, text},
@@ -296,7 +296,7 @@ impl Model {
         let Some(at) = self.cursor_place() else {
             return;
         };
-        self.lost = Lost::None;
+        self.lost = Lost::default();
         self.reset_keys();
         self.visual = Some(at);
     }
@@ -315,7 +315,7 @@ impl Model {
             ENDED.with(|n| n.set(n.get() + 1));
         }
         if self.visual.take().is_some() {
-            self.lost = Lost::None;
+            self.lost = Lost::default();
         }
         self.reset_keys();
     }
@@ -408,8 +408,8 @@ impl Model {
     /// selection and the loss; the cursor stays.
     pub(crate) fn say_changed(&mut self) {
         self.exit_visual();
-        self.lost = Lost::None;
-        self.look_again(Fixed::ListChanged);
+        self.lost = Lost::default();
+        self.look_again(Clause::Said(Fixed::ListChanged));
     }
 
     /// Ends a loss of the keys typed with them, unless what holds them (a
@@ -417,10 +417,11 @@ impl Model {
     /// selection a reading ended stays as what was seen.
     pub(crate) fn end_lost_keys(&mut self) {
         let held = self.line.is_some() || self.visual.is_some();
-        match self.lost {
-            Lost::Keys(..) if !held => self.lost = Lost::None,
-            Lost::Selection => self.lost = Lost::Seen,
-            Lost::None | Lost::Keys(..) | Lost::Seen => {}
+        if !held {
+            self.lost.end_keys();
+        }
+        if self.lost.owed() == Owed::Selection {
+            self.lost.owe(Owed::Seen);
         }
     }
 
@@ -570,7 +571,7 @@ impl Model {
             self.last_visual = None;
             // An open prompt says what became of its own tasks.
             if self.prompt().is_none() {
-                self.lost = Lost::Selection;
+                self.lost.owe(Owed::Selection);
             }
             return;
         };

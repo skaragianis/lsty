@@ -1,11 +1,14 @@
 //! `reopen`: un-complete done tasks.
 
+use std::cell::OnceCell;
+
 use super::{
     claim::HUMAN_NAME,
     env::{Actor, Env},
     lifecycle::{ClaimOpts, claimed, emptied},
+    moves::Fit,
     refs::Target,
-    restore::{finish_restore, restore_task},
+    restore::{finish_move_back, move_back},
     result::Outcome,
     run::run,
     staged::Path,
@@ -15,7 +18,7 @@ use super::{
 use crate::{
     errs::{Back, Fixed, Of, Result, Source},
     list::{State, TaskId},
-    todotxt::{Holds, Line, Parts, TokenView, anchored, is_wontdo},
+    todotxt::{Holds, Kind, Line, Parts, Stamp, anchored, needs_date},
 };
 
 /// Un-completes each done target; an archived one moves back to the todo
@@ -45,25 +48,17 @@ fn reopen_task(
     id: TaskId,
     opts: ClaimOpts,
 ) -> Result<()> {
+    let half = finish_move_back(tx, id)?;
     let source = tx.task(id).ok_or_else(gone)?.source();
-    // A reopen that stopped half way left a copy in each file: the todo
-    // copy is the task, and the done-file one goes.
-    let copy = tx.copy_in(source.pick(Source::Done, Source::Todo), id);
-    let id = match (source, &copy) {
-        (_, Some((copy, key))) => {
-            let (todo, done) = source.pick((id, *copy), (*copy, id));
-            finish_restore(tx, done, todo, key)?;
-            todo
-        }
-        (Source::Done, None) => {
-            return restore_task(tx, env, id, opts);
-        }
-        (Source::Todo, None) => id,
-    };
+    if half.is_none() && source == Source::Done {
+        return move_back(tx, env, id, opts);
+    }
+    let finished = half.is_some();
+    let id = half.unwrap_or(id);
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
     if task.state() != State::Done {
-        if copy.is_none() {
+        if !finished {
             tx.say(name.of(Of::Fixed(Fixed::AlreadyOpen)));
         }
         return Ok(());
@@ -102,20 +97,101 @@ pub(super) fn unfinished(
 /// can only delete.
 pub fn reopens_empty(line: &Line) -> bool {
     let leaves = leaves(line);
-    line.holds() > Holds::Nothing && line.tokens().all(|t| leaves(&t))
+    line.holds() > Holds::Nothing && line.texts().all(|t| leaves(&t))
 }
 
-/// Whether reopening takes the token `t` of `line` off: `wontdo:true`, the
-/// `pri:` and `ended:` tags, and the `owner:` of a decision on a task never
-/// started, which only says who decided.
-fn leaves(line: &Line) -> impl Fn(&TokenView<'_>) -> bool {
-    let wontdo = line.has_wontdo();
-    let decided = wontdo && !line.tags().underway;
-    move |t| {
-        (wontdo && is_wontdo(t))
-            || t.is_tag(b"pri")
-            || t.is_tag(b"ended")
-            || (decided && t.is_tag(b"owner"))
+/// Whether `open` is the line that reopening `line` gives, on whatever day
+/// it was, spaces aside; or the one a move once gave for a line with no
+/// priority or creation date, its first word `(B)` as the priority: whole,
+/// or as `fit` asks. Whether a claim started one that is so but for its claim
+/// is `Ask::may_fit`'s to ask.
+pub(super) fn reopens_to(line: &Line, open: &Line, fit: Fit) -> bool {
+    let is = open.parts();
+    let own = line.parts().created;
+    // Asked first, as they tell most lines apart for the least.
+    let dated = own.is_none_or(|own| is.created == Some(own));
+    if is.done || !dated {
+        return false;
+    }
+    if !may_reopen_to(line, open, fit) {
+        return false;
+    }
+    let priority = line.restored_priority();
+    let word = is
+        .priority
+        .filter(|_| priority.is_none() && is.created.is_none());
+    if priority.or(word) != is.priority || !reopens_dated(own, &is) {
+        return false;
+    }
+    let word = word.map(|p| [b'(', p.letter(), b')']);
+    let word = word.iter().map(|w| (Kind::Word, &w[..]));
+    fit.of(kept(line), word.chain(open.texts()))
+}
+
+/// Whether the first words of the two lines and their ends let `open` be
+/// what reopening `line` gives, as `fit` asks.
+fn may_reopen_to(line: &Line, open: &Line, fit: Fit) -> bool {
+    let mut words = line.first_word().into_iter().zip(open.first_word());
+    if open.priority().is_none() && words.any(|(a, b)| a != b) {
+        return false;
+    }
+    // A claim ends most lines: another one shows at once from there.
+    let mut ends = kept(line).rev().zip(open.texts().rev());
+    fit == Fit::ButClaims || ends.all(|(a, b)| a.1 == b.1)
+}
+
+/// The kind and text of each token of `line` that reopening it keeps.
+pub(super) fn kept(
+    line: &Line,
+) -> impl DoubleEndedIterator<Item = (Kind, &[u8])> {
+    let leaves = leaves(line);
+    line.texts().filter(move |t| !leaves(t))
+}
+
+/// Whether the creation date of `open` is `own`, that of the done line, or
+/// the one a reopen gives a line without: its text needs one in front.
+fn reopens_dated(own: Option<Stamp>, open: &Parts<'_>) -> bool {
+    own == open.created || (own.is_none() && needs_date(open))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often a fact of a whole line was worked out to tell what
+    /// reopening takes off it, so that a test can hold it to once.
+    pub(super) static ASKED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Counts one fact of a line worked out (`ASKED`).
+fn asked() {
+    #[cfg(test)]
+    ASKED.set(ASKED.get() + 1);
+}
+
+/// Whether reopening takes a token of `line`, its kind and text, off:
+/// `wontdo:true`, the `pri:` and `ended:` tags, and the `owner:` of a
+/// decision on a task never started, which only says who decided.
+fn leaves(line: &Line) -> impl Fn(&(Kind, &[u8])) -> bool {
+    // Asked only for a tag it decides, and of the line once.
+    let (wontdo, underway) = (OnceCell::new(), OnceCell::new());
+    let wontdo = move || {
+        *wontdo.get_or_init(|| {
+            asked();
+            line.has_wontdo()
+        })
+    };
+    let underway = move || {
+        *underway.get_or_init(|| {
+            asked();
+            line.tags().underway
+        })
+    };
+    move |&(kind, text)| {
+        kind == Kind::Tag
+            && (text.starts_with(b"pri:")
+                || text.starts_with(b"ended:")
+                || (text == b"wontdo:true" && wontdo())
+                || (text.starts_with(b"owner:") && wontdo() && !underway()))
     }
 }
 
@@ -144,7 +220,9 @@ fn reopened_line(line: &Line, env: &Env<'_>, takeover: bool) -> Line {
     };
     let leaves = leaves(line);
     anchored(&parts, env.clock.today_stamp(), |open| {
-        let open = open.cut(|t| leaves(t) || (takeover && is_claim_tag(t)));
+        let open = open.cut(|t| {
+            leaves(&(t.kind, t.text)) || (takeover && is_claim_tag(t))
+        });
         if takeover { claimed(&open, env) } else { open }
     })
 }

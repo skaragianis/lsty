@@ -30,7 +30,7 @@ impl Said {
         self.text.as_deref()
     }
 
-    /// The messages the text says.
+    /// The messages the text says, without its lead ([`Said::lead`]).
     pub(crate) fn said(&self) -> &[Msg] {
         &self.msgs
     }
@@ -89,6 +89,20 @@ impl Said {
         let looks = self.looks;
         self.put(said, selected);
         self.looks = looks;
+    }
+
+    /// Says `lead` first, before what is up, until other text is put up:
+    /// of a write that stopped, which the write of the input settled. One
+    /// given up comes after a warning or a refusal: it is too long to
+    /// leave room for it at 80 columns. What the text says
+    /// ([`Said::said`]) stays what was up.
+    pub(crate) fn lead(&mut self, lead: Msg) {
+        let said = std::mem::take(&mut self.msgs);
+        let mut all = said.clone();
+        let first = self.tone == Tone::Notice || lead.says_finish();
+        all.insert(if first { 0 } else { all.len() }, lead);
+        self.rename(all, self.selected);
+        self.msgs = said;
     }
 
     /// Puts `new` in the place of the first `n` messages.

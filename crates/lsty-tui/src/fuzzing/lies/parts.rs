@@ -97,9 +97,7 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
             second,
             back,
         } => moved(first, second, back),
-        C::Archived(file, at) => {
-            vec![Part::File(file), Part::Name(Slot::Maybe(at))]
-        }
+        C::Archived(f, at) => vec![Part::File(f), Part::Name(Slot::Maybe(at))],
         C::FinishedMove(at, id) => {
             vec![Part::Name(Slot::One(at)), Part::NotInWords(id)]
         }
@@ -151,6 +149,8 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
         C::NothingReady(skips) => return unchecked(skips),
         C::Fail(fail) => return unchecked(fail),
         C::Logged(text) | C::Command(text) => return unchecked(text),
+        C::Pending(files, how) => panic!("a write stopped: {files:?} {how:?}"),
+        C::Stopped(w, l) => panic!("a write stopped: {w:?} {l:?}"),
     })
 }
 

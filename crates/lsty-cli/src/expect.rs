@@ -32,9 +32,9 @@ impl Call<'_> {
     ///
     /// # Errors
     ///
-    /// A usage error for an empty guard text, a count of guards that is
-    /// not zero or one per number, or an agent's number; `expect_mismatch`
-    /// for the first of an agent's numbers whose guard does not hold.
+    /// A usage error for a count of guards that is not zero or one per
+    /// number, or an agent's number; `expect_mismatch` for the first of an
+    /// agent's numbers whose guard does not hold.
     pub(crate) fn bind<'t>(
         &self,
         refs: impl IntoIterator<Item = &'t mut Target>,
@@ -46,7 +46,7 @@ impl Call<'_> {
             **target = target.clone().placed(|n| self.line_at(n, None))?;
         }
         let exact = !self.ops.actor.is_human();
-        check_expects(expects, nrs.len(), exact)?;
+        check_expects(expects, nrs.len())?;
         for (target, text) in nrs.iter_mut().zip(expects) {
             target.set_expect(text.as_str(), exact);
         }
@@ -179,7 +179,7 @@ impl Call<'_> {
 }
 
 fn on_done(target: &Target) -> bool {
-    matches!(target.line(), Some((Source::Done, _)))
+    target.source() == Some(Source::Done)
 }
 
 /// Whether an agent may give `command` the numbers `nrs`, each guarded.
@@ -193,12 +193,8 @@ pub(crate) fn selected_only() -> Error {
     usage(Usage::OnlySelected).with_hint(Words::NoRefs)
 }
 
-/// An agent's text is exact, and empty only for a line with no text; a
-/// human's matches a part of the line, which nothing empty narrows.
-fn check_expects(expects: &[String], nrs: usize, exact: bool) -> Result<()> {
-    if !exact && expects.iter().any(|e| e.trim().is_empty()) {
-        return Err(usage(Usage::ExpectNeedsText));
-    }
+/// A guard for each number, or none.
+fn check_expects(expects: &[String], nrs: usize) -> Result<()> {
     if expects.is_empty() || expects.len() == nrs {
         return Ok(());
     }

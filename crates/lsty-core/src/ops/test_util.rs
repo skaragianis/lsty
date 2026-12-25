@@ -236,7 +236,8 @@ pub(super) fn lines(rows: &[&str]) -> String {
 
 /// What a write did that a test holds to a cost: lines looked at for an
 /// id, tasks a loop walk reached, tasks a class search entered, messages
-/// indexed or looked at, rows a pass over a whole file visited, and
+/// indexed or looked at, rows a pass over a whole file visited, lines
+/// compared token by token, facts of a line a reopening asks, and
 /// allocation calls.
 #[derive(Debug, Default)]
 pub(super) struct Counted {
@@ -246,6 +247,8 @@ pub(super) struct Counted {
     pub(super) calls: u64,
     pub(super) sought: usize,
     pub(super) scanned: usize,
+    pub(super) compared: usize,
+    pub(super) asked: usize,
 }
 
 /// What `run` counts, from nothing.
@@ -255,6 +258,8 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
     crate::list::ENTERED.set(0);
     super::claim::SOUGHT.set(0);
     super::staged::SCANNED.set(0);
+    super::moves::COMPARED.set(0);
+    super::reopen::ASKED.set(0);
     let calls = measure(run).count_total;
     Counted {
         calls,
@@ -263,6 +268,8 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
         entered: crate::list::ENTERED.get(),
         sought: super::claim::SOUGHT.get(),
         scanned: super::staged::SCANNED.get(),
+        compared: super::moves::COMPARED.get(),
+        asked: super::reopen::ASKED.get(),
     }
 }
 
@@ -276,6 +283,7 @@ pub(super) fn grows_linearly(at: &str, size: impl Fn(usize) -> Counted) {
         ("entered", small.entered, large.entered),
         ("sought", small.sought, large.sought),
         ("scanned", small.scanned, large.scanned),
+        ("compared", small.compared, large.compared),
     ];
     for (what, small, large) in counts {
         assert!(

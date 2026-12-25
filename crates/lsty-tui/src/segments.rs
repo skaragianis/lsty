@@ -45,10 +45,19 @@ impl Segments {
     }
 }
 
-/// The field of `text` with the cursor at `at`.
+/// The field of `text` with the cursor at `at`. Where that is against an
+/// `id:` the field does not lock, a gap opens there, between the two.
 pub(crate) fn line_field(text: &str, at: usize, lock_id: bool) -> Field {
-    let seg = Segments::of(text, lock_id);
-    Field::locked(text, &seg.ro, seg.floor, at)
+    let mut seg = Segments::of(text, true);
+    let at = at.max(seg.floor);
+    // Only the `id:` of a twin is not locked, so there is one: the last.
+    let id = seg.ro.pop_if(|_| !lock_id);
+    let Some(id) = id.filter(|id| [id.start, id.end].contains(&at)) else {
+        return Field::locked(text, &seg.ro, seg.floor, at);
+    };
+    let (before, after) = text.split_at(at);
+    let at = at + usize::from(id.end == at);
+    Field::locked(&format!("{before} {after}"), &seg.ro, seg.floor, at)
 }
 
 /// Where each cluster of `text` starts, and then where it ends, in
@@ -71,8 +80,7 @@ pub(crate) fn at_end(text: &str, lock_id: bool) -> Field {
 
 /// The field of `text` with the cursor at the start of its description.
 pub(crate) fn described(text: &str, lock_id: bool) -> Field {
-    let seg = Segments::of(text, lock_id);
-    Field::locked(text, &seg.ro, seg.floor, seg.desc)
+    line_field(text, Segments::of(text, lock_id).desc, lock_id)
 }
 
 /// `text` without the free text of its description, and the position

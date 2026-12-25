@@ -70,7 +70,7 @@ fn no_loop(
     let mut read = false;
     let mut first = None;
     for (at, target) in waiting.iter().enumerate() {
-        let Some(task) = tx.task_of(target) else {
+        let Some(task) = tx.accepted(target) else {
             continue;
         };
         let snap = &tx.snap;

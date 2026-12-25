@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use lsty_cli::Places;
+use lsty_cli::{Inline, Places};
 use lsty_core::{
     dates::Clock,
     errs::{
@@ -43,6 +43,28 @@ impl Chosen {
     /// reading the list shows.
     pub(crate) fn target(&self) -> Target {
         Target::at(self.source, i64::from(self.nr.get()))
+    }
+}
+
+/// What a write gives, out of which `attempt` takes what it says first.
+pub(crate) trait Noted {
+    /// Takes out what the write says first: of a write that stopped,
+    /// which it settled.
+    fn take_note(&mut self) -> Option<Msg>;
+}
+
+impl Noted for Outcome {
+    fn take_note(&mut self) -> Option<Msg> {
+        Self::take_note(self)
+    }
+}
+
+impl Noted for Inline {
+    fn take_note(&mut self) -> Option<Msg> {
+        match self {
+            Self::Wrote(outcome) => outcome.take_note(),
+            Self::Read(_) => None,
+        }
     }
 }
 
@@ -193,8 +215,9 @@ impl Model {
 
     /// Runs `run` over an environment of the current files, as the
     /// human, aimed from the reading the list shows; the clock is the one
-    /// it used.
-    pub(crate) fn attempt<T>(
+    /// it used. What it says first, of a write that stopped, is taken out
+    /// of what it gives, for the status line to put first.
+    pub(crate) fn attempt<T: Noted>(
         &self,
         run: impl FnOnce(&Env<'_>) -> errs::Result<T>,
     ) -> errs::Result<(T, Clock)> {
@@ -209,9 +232,16 @@ impl Model {
         env.aim = Some(&self.snap);
         let read = Cell::new(None);
         env.read_back = Some(&read);
-        let ran = run(&env);
+        let mut ran = run(&env);
         if let Some(snap) = read.take() {
             self.live.read.set(Some((snap, clock.clone())));
+        }
+        let note = match &mut ran {
+            Ok(done) => done.take_note(),
+            Err(e) => e.note().is_some().then(|| e.take_note()).flatten(),
+        };
+        if note.is_some() {
+            self.live.lead.set(note);
         }
         Ok((ran?, clock))
     }
@@ -590,7 +620,7 @@ impl Model {
     pub(crate) fn fail(&mut self, e: &errs::Error) {
         if e.code() == Code::ExpectMismatch {
             self.exit_visual();
-            self.lost = Lost::None;
+            self.lost = Lost::default();
         }
         let said = if e.code() == Code::LockTimeout {
             Clause::Screen(Screen::Busy(self.base_name())).into()
@@ -604,7 +634,12 @@ impl Model {
         }
         // Its names are lines of the list the core refused against, which
         // `show_read` names them by once it is shown; a failure names none.
-        let failure = |c: &Clause| matches!(c, Clause::Fail(_));
+        let failure = |c: &Clause| {
+            matches!(
+                c,
+                Clause::Fail(_) | Clause::Stopped(..) | Clause::Pending(..)
+            )
+        };
         let named = !e.said().clauses().iter().all(failure);
         let said = named.then(|| (e.said().clone(), self.message.count()));
         self.live.refused = (said, Hint::of(e));

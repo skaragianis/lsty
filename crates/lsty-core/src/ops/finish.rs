@@ -147,8 +147,8 @@ fn refuse_unready(
 /// The tasks the targets name: a prerequisite among them is done by the
 /// time the task waiting for it is, so it does not block.
 fn named_tasks(tx: &Tx, targets: &[Target]) -> HashSet<TaskId> {
-    let found = targets.iter().filter_map(|t| tx.found(t));
-    found.map(Task::task_id).collect()
+    let found = |t| tx.task_of(t).map(Task::task_id);
+    targets.iter().filter_map(found).collect()
 }
 
 /// Why, and what follows it, a command says about a task that is already
@@ -189,7 +189,7 @@ fn spawns_from_done(
     if unmarked == Unmarked::PassOver {
         return false;
     }
-    targets.iter().filter_map(|t| tx.found(t)).any(|task| {
+    targets.iter().filter_map(|t| tx.task_of(t)).any(|task| {
         let line = tx.snapshot().line(task);
         task.source() == Source::Done
             && !line.is_done()
@@ -209,7 +209,7 @@ fn archive_done(tx: &mut Tx, id: TaskId, done: Arc<[u8]>) -> Result<()> {
     tx.did(Clause::Archived(file, Some(at)));
     if let Some(key) = over {
         tx.write_over([line]);
-        tx.say_interrupted(line, &key)?;
+        tx.say_interrupted(line, key)?;
     }
     Ok(())
 }

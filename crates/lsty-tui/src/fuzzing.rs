@@ -41,7 +41,9 @@ mod twins;
 mod waits;
 
 use archived::claimed_by;
-use behind::{bare_behind, followed, rewrites, rewriting, tag_behind, tag_of};
+use behind::{
+    bare_behind, followed, rewrites, rewriting, tag_behind, tag_of, unfollowed,
+};
 use claims::{
     Claim, Held, Reopen, back_to, echoes_held, heads, said_held,
     said_of_lines, touched,
@@ -79,7 +81,7 @@ use crate::{
     insert::Draft,
     line::LineKind,
     messages::{Tone, notice},
-    model::{Lost, Model},
+    model::{Model, Owed},
     msg::Msg,
     press::{Answer, Command, opens_field, writes_line},
     prompt::Kind as PromptKind,
@@ -414,19 +416,25 @@ impl Side {
         trail: &[String],
     ) {
         self.model.flush_refilter();
-        let held: Vec<Place> = (self.model.rows.iter())
+        let held: Vec<Vec<Place>> = (self.model.rows.iter())
             .filter(|r| r.sticky)
-            .flat_map(|r| followed(r.place(), kept))
+            .map(|r| followed(r.place(), kept))
             .collect();
         read(&mut self.model);
         let m = &self.model;
         let scope = m.scope();
-        for row in m.rows.iter().filter(|r| r.sticky) {
-            assert!(
-                held.contains(&row.place()),
-                "sticky row {:?} was not sticky before the reading: {trail:?}",
-                row.place()
+        let rows = || m.rows.iter().filter(|r| r.sticky);
+        let now: Vec<Place> = rows().map(Row::place).collect();
+        if let Some(i) = unfollowed(&held, &now) {
+            panic!(
+                "sticky row {:?} was not sticky before the reading ({} rows \
+                 sticky, {} before): {trail:?}",
+                now[i],
+                now.len(),
+                held.len()
             );
+        }
+        for row in rows() {
             let task = m.snap.task(row.id);
             assert!(
                 task.is_some_and(|t| !scope.holds(&m.snap, t)),
@@ -619,11 +627,11 @@ impl Side {
             return Vec::new();
         };
         // A prompt right after a selection a reading ended is on no task.
-        if m.lost == Lost::Selection && PromptKind::of(action).is_some() {
+        if m.lost.owed() == Owed::Selection && PromptKind::of(action).is_some()
+        {
             return vec![NOWHERE];
         }
-        let lost =
-            m.lost != Lost::None && !opens_field(action) && !dim(answer);
+        let lost = !m.lost.is_none() && !opens_field(action) && !dim(answer);
         if lost || !writes_line(m.aimed(action)) {
             return Vec::new();
         }
