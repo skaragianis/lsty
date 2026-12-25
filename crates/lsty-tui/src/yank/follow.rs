@@ -30,7 +30,7 @@ fn cut_from(step: &Step) -> impl Iterator<Item = &[u8]> {
 }
 
 /// The ids of the `id:` words of `raw`; its own is one of them.
-fn id_words(raw: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(super) fn id_words(raw: &[u8]) -> impl Iterator<Item = &[u8]> {
     let words = raw.split(|&b| b == b' ' || b == b'\t');
     words.filter_map(|w| w.strip_prefix(b"id:"))
 }

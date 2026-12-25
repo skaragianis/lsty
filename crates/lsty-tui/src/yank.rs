@@ -3,7 +3,7 @@
 //! take them from it.
 
 use std::{
-    cell::OnceCell,
+    cell::{LazyCell, OnceCell},
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     iter,
     sync::Arc,
@@ -35,6 +35,7 @@ use crate::{
 mod follow;
 pub(crate) mod owed;
 
+use follow::id_words;
 use owed::{Early, Owed};
 
 /// A line of the last yank.
@@ -365,8 +366,8 @@ struct Write<'a> {
     off: OnceCell<Unlinked>,
     /// The lines it left that may wait for a task, by their number.
     linked: OnceCell<BTreeMap<Nr, &'a [u8]>>,
-    /// The ids those may wait for, in order.
-    awaited: OnceCell<Vec<&'a [u8]>>,
+    /// The ids those may wait for.
+    awaited: OnceCell<HashSet<&'a [u8]>>,
 }
 
 impl<'a> Write<'a> {
@@ -387,7 +388,18 @@ impl<'a> Write<'a> {
 
     fn off(&self) -> &Unlinked {
         self.off.get_or_init(|| {
-            let off = self.file.map(|file| unlinked_by_id(file, |_| true));
+            // A new write takes off only links to the lines it takes out: of
+            // a few ids, no other link of a long line is looked at.
+            let few = 8;
+            let out = LazyCell::new(|| {
+                let out = self.changes.iter().filter(|c| took_out(c));
+                let ids = out.flat_map(|c| id_words(&c.before));
+                ids.take(few + 1).collect::<Vec<_>>()
+            });
+            let all = self.step.rewound();
+            let wanted =
+                |id: &[u8]| all || out.len() > few || out.contains(&id);
+            let off = self.file.map(|file| unlinked_by_id(file, wanted));
             off.unwrap_or_default()
         })
     }
@@ -412,10 +424,11 @@ impl<'a> Write<'a> {
             for raw in self.linked().values() {
                 may_name(raw, &mut note);
             }
-            ids.sort_unstable();
-            ids
+            ids.dedup();
+            // sized at once: a set that grows hashes them all again
+            ids.into_iter().collect()
         });
-        awaited.binary_search(&id).is_ok()
+        awaited.contains(id)
     }
 
     /// The changes, walked for one question of all dependents.
@@ -811,12 +824,16 @@ pub(crate) fn lost_deps(
     to: &[u8],
     wanted: impl Fn(&[u8]) -> bool,
 ) -> Vec<Vec<u8>> {
-    let (from, to) = (Line::parse(from), Line::parse(to));
-    let had = from.tags();
-    let still: HashSet<_> = to.deps().collect();
-    (had.distinct_deps().iter())
-        .filter(|d| wanted(d) && !still.contains(*d))
-        .map(|d| d.to_vec())
+    if !may_name(from, &wanted) {
+        return Vec::new();
+    }
+    let from = Line::parse(from);
+    let to = may_name(to, &wanted).then(|| Line::parse(to));
+    let still = to.iter().flat_map(Line::deps).filter(|d| wanted(d));
+    let mut still: HashSet<_> = still.collect();
+    (from.deps())
+        .filter(|d| wanted(d) && still.insert(d))
+        .map(<[u8]>::to_vec)
         .collect()
 }
 
