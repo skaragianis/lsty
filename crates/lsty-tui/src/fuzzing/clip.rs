@@ -720,7 +720,8 @@ impl Since {
 /// wrote (`wrote`, its lines where `moved` puts them).
 fn rank((row, line): &Stood, files: (&Files, &Files), moved: &Moved) -> usize {
     let above = |q: &usize| *q < row.unwrap_or(0);
-    taken_out(line, files, moved).take_while(above).count()
+    let same = |l: &[u8]| l == line;
+    taken_out(same, files, moved).take_while(above).count()
 }
 
 /// The row an undo or a redo that wrote `wrote` over `read` gives back the
@@ -825,10 +826,11 @@ fn take(rest: &mut Vec<&[u8]>, line: &[u8]) -> bool {
     at.map(|at| rest.swap_remove(at)).is_some()
 }
 
-/// The rows of `read` that hold `line` and that a key took out: blanked or
-/// taken out of what it wrote (`wrote`, its lines where `moved` puts them).
+/// The rows of `read` whose line is `one` of those asked for and that a key
+/// took out: blanked or taken out of what it wrote (`wrote`, its lines where
+/// `moved` puts them).
 fn taken_out<'a>(
-    line: &'a [u8],
+    one: impl Fn(&[u8]) -> bool + 'a,
     (read, wrote): (&'a Files, &'a Files),
     moved: &'a Moved,
 ) -> impl Iterator<Item = usize> + 'a {
@@ -838,7 +840,7 @@ fn taken_out<'a>(
             let to = at(moved, q).and_then(|to| w.get(to));
             to.is_none_or(|l| blank(l))
         };
-        r[q] == line && out()
+        one(r[q]) && out()
     })
 }
 
@@ -964,10 +966,11 @@ fn given(
         .collect()
 }
 
-/// The links a write that took `line` out with a `dep:` on its id left on
-/// it, the undo and redo stacks then `stacks` long, the lines where `moved`
-/// put them; none when it did not take it out or unlinked nothing. An undo
-/// (`way`) undid a paste, which took them from the cut `gave` says.
+/// The links a write left on the id of `line` when it took out a line with
+/// that id, whatever its words are by then, and the `dep:` on it, the undo
+/// and redo stacks then `stacks` long, the lines where `moved` put them;
+/// none when it took out no such line or unlinked nothing. An undo (`way`)
+/// undid a paste, which took them from the cut `gave` says.
 fn unlinks(
     line: &[u8],
     ((stacks, way), moved): (Stacks, &Moved),
@@ -975,7 +978,8 @@ fn unlinks(
     gave: &[Gave],
 ) -> Option<Links> {
     let id = Line::parse(line).tags().id?.to_vec();
-    taken_out(line, (before, wrote), moved).next()?;
+    let has_id = |l: &[u8]| Line::parse(l).tags().id == Some(&id[..]);
+    taken_out(has_id, (before, wrote), moved).next()?;
     let has = |line: &[u8]| Line::parse(line).tags().deps.contains(&&id[..]);
     let unlinked = |was: &[u8], now: &[u8]| has(was) && !has(now);
     let pairs = Some(redepped(moved, (before, wrote), unlinked))
