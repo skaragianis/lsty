@@ -9,8 +9,8 @@ use super::{
     clause::{
         Added, After, Back, Before, Blocker, ById, Call, Clause, Count, Did,
         Fail, Failed, File, First, Fixed, Given, Hidden, Hint, Notice, Of,
-        Pass, Phrase, Screen, Settle, Show, Shown, Skip, Status, Tasks, Waits,
-        Way, Words,
+        Pass, Phrase, Reach, Screen, Settle, Show, Shown, Skip, Status, Tasks,
+        Waits, Way, Words,
     },
     quote,
     said::Part,
@@ -737,7 +737,7 @@ fn hint_words(w: W<'_>, keys: Before, words: Words) -> W<'_> {
         Words::OneId => w.t("a task has one id"),
         Words::IdKept => w.t(id_kept!()),
         Words::Bar => w.t("write a|b, without spaces around the bar"),
-        Words::Dd => w.t("use dd to delete"),
+        Words::Dd => w.t("use ").t(before(keys)).t("dd to delete"),
         Words::AddThenDo => w.t("add it, then do it"),
         Words::AddOpenThenDo => w.t("add it open, then do it"),
         Words::AddThenStart => w.t("add it, then start it"),
@@ -768,24 +768,36 @@ fn failed(what: &Failed, why: &Fail) -> String {
     }
 }
 
-/// That the archived task `name` can't be waited for, and why.
-fn unlinked(name: &Shown, why: &str) -> String {
-    format!("{name} is archived and {why} — x reopens it first")
+/// `said`, and the step that does what it `does`: `key`, or its `command`
+/// where the key would act on other tasks.
+fn led(
+    said: String,
+    reach: &Reach,
+    (key, command): (&str, &str),
+    does: &str,
+) -> String {
+    let (keys, step) = match reach {
+        Reach::Key(keys) => (keys, key.to_owned()),
+        Reach::Rows(keys, rows) => {
+            let rows: Vec<_> = rows.iter().map(ToString::to_string).collect();
+            (keys, format!(":{command} {}", rows.join(",")))
+        }
+        Reach::Away => return said,
+    };
+    format!("{said} — {}{step} {does}", before(*keys))
 }
 
-/// The `esc` times `<Esc>` a step comes after, and `then`; nothing for none.
-fn after_esc(esc: usize, then: &str) -> String {
-    if esc == 0 {
-        String::new()
-    } else {
-        format!("{}{then} ", "<Esc>".repeat(esc))
-    }
+/// `said` of closed tasks, and the step that `reopens` them.
+fn led_to_x(said: String, reach: &Reach, reopens: &str) -> String {
+    led(said, reach, ("x", "reopen"), reopens)
 }
 
-/// The `keys` a command comes after, and `, then`; nothing for none.
+/// The `keys` a command or a key comes after, and `, then`; nothing for
+/// none.
 fn before(keys: Before) -> String {
     match keys {
-        Before::Esc(n) => after_esc(n, ", then"),
+        Before::Esc(0) => String::new(),
+        Before::Esc(n) => format!("{}, then ", "<Esc>".repeat(n)),
         Before::EscGv => "<Esc>gv, then ".to_owned(),
         Before::Discard => "<C-g>, then ".to_owned(),
     }
@@ -804,39 +816,50 @@ fn shows(show: &Show) -> String {
     });
     let gc = show.gc().then(|| "gc".to_owned());
     let steps: Vec<_> = gc.into_iter().chain(switches).collect();
-    let then = if names.is_empty() { "" } else { ", then" };
-    let step = after_esc(show.esc(), then) + &steps.join(" and ");
+    let step = before(show.keys()) + &steps.join(" and ");
     let many = usize::from(show.gc()) + names.len() > 1;
     let shows = if many { "show" } else { "shows" };
     format!("{step} {shows}")
+}
+
+/// That reopening would leave the tasks `names` empty, and what deletes
+/// them.
+fn emptied(names: &[Shown], reach: &Reach) -> String {
+    let (has, deletes) = match names {
+        [_] => ("has", "deletes it"),
+        _ => ("have", "deletes them"),
+    };
+    let names: Vec<String> = names.iter().map(ToString::to_string).collect();
+    let said = format!("{} {has} nothing to reopen", names.join(", "));
+    led(said, reach, ("dd", "del"), deletes)
 }
 
 fn on_screen<'a>(w: W<'a>, screen: &'a Screen) -> W<'a> {
     let words = match screen {
         Screen::Notice(notice) => notice.words().to_owned(),
         Screen::Busy(file) => fail::busy(file),
-        Screen::Archived(name) => format!("{name} is archived — x reopens it"),
-        Screen::Closed(name) => format!("{name} is done — x reopens it"),
-        Screen::NoId(name) => unlinked(name, "has no id"),
-        Screen::IdFindsNone(name) => {
-            unlinked(name, "its id finds no single task")
+        Screen::Archived(name, reach) => {
+            led_to_x(format!("{name} is archived"), reach, "reopens it")
         }
-        Screen::Emptied(names, alone) => {
-            let (has, step) = match (names.as_slice(), alone) {
-                ([_], true) => ("has", "it"),
-                ([_], false) => ("has", "it on its own"),
-                (_, true) => ("have", "them"),
-                (_, false) => ("have", "each on its own"),
-            };
-            let names: Vec<String> =
-                names.iter().map(ToString::to_string).collect();
-            format!(
-                "{} {has} nothing to reopen \u{2014} dd deletes {step}",
-                names.join(", ")
-            )
+        Screen::Closed(name, reach) => {
+            led_to_x(format!("{name} is done"), reach, "reopens it")
         }
-        Screen::Sorted(field) => {
-            format!("sorted by {field} — press s for manual order")
+        Screen::AllDone(reach) => {
+            led_to_x("all are done".to_owned(), reach, "reopens them")
+        }
+        Screen::NoId(name, reach) => {
+            let said = format!("{name} is archived and has no id");
+            led_to_x(said, reach, "reopens it first")
+        }
+        Screen::IdFindsNone(name, reach) => {
+            let why = "its id finds no single task";
+            let said = format!("{name} is archived and {why}");
+            led_to_x(said, reach, "reopens it first")
+        }
+        Screen::Emptied(names, reach) => emptied(names, reach),
+        Screen::Sorted(field, keys) => {
+            let keys = before(*keys);
+            format!("sorted by {field} — {keys}:sort manual for manual order")
         }
         Screen::Opened(what) => format!("opened {what}"),
         Screen::Set(words, path) => saved(words, path.as_deref()),
@@ -905,7 +928,6 @@ impl Notice {
             Self::DueToday => "already due today or done",
             Self::SomeDone => "some are done — nothing changed",
             Self::SomeArchived => "some are archived — nothing changed",
-            Self::AllDone => "all are done — x reopens them",
             Self::PutBack => "put back as it was",
             Self::NoLink => "no link on this task",
             Self::NoLastVisual => "no selection to select again",
@@ -1360,7 +1382,7 @@ mod tests {
                         Before::Discard,
                         Hint::Words(Words::Dd),
                     )),
-                "undid: 1 stopped — use dd to delete",
+                "undid: 1 stopped — use <C-g>, then dd to delete",
             ),
         ]
     }
@@ -1382,47 +1404,68 @@ mod tests {
              changed, try again",
             ),
             (
-                screen(Screen::Archived(Shown::Words("t".into()))),
-                "t is archived — x reopens it",
-            ),
-            (
-                screen(Screen::Closed(Shown::Done(Nr::new(3).unwrap()))),
-                "done:3 is done — x reopens it",
-            ),
-            (
-                screen(Screen::NoId(Shown::Line(Nr::new(3).unwrap()))),
-                "line 3 is archived and has no id — x reopens it first",
-            ),
-            (
-                screen(Screen::Emptied(vec![Shown::Row(1)], true)),
-                "1 has nothing to reopen — dd deletes it",
-            ),
-            (
-                screen(Screen::Emptied(vec![Shown::Row(1)], false)),
-                "1 has nothing to reopen — dd deletes it on its own",
-            ),
-            (
-                screen(Screen::Emptied(
-                    vec![Shown::Row(1), Shown::Row(2)],
-                    true,
+                screen(Screen::Archived(
+                    Shown::Words("t".into()),
+                    Reach::Key(Before::Esc(1)),
                 )),
-                "1, 2 have nothing to reopen — dd deletes them",
+                "t is archived — <Esc>, then x reopens it",
             ),
             (
-                screen(Screen::Emptied(
-                    vec![Shown::Id("k".into()), Shown::Row(2)],
-                    false,
+                screen(Screen::Closed(
+                    Shown::Done(Nr::new(3).unwrap()),
+                    Reach::Rows(Before::Esc(1), vec![4]),
                 )),
-                "id:k, 2 have nothing to reopen — dd deletes each on its own",
+                "done:3 is done — <Esc>, then :reopen 4 reopens it",
             ),
             (
-                screen(Screen::Sorted("due".into())),
-                "sorted by due — press s for manual order",
+                screen(Screen::AllDone(Reach::Key(Before::EscGv))),
+                "all are done — <Esc>gv, then x reopens them",
             ),
+            (screen(Screen::AllDone(Reach::Away)), "all are done"),
             (screen(Screen::Opened("a.md".into())), "opened a.md"),
             (
                 screen(Screen::Set("wrap=on".into(), None)),
                 "wrap=on for this session",
+            ),
+        ]
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 11.
+    fn rows_11() -> Vec<(Msg, &'static str)> {
+        vec![
+            (
+                screen(Screen::NoId(
+                    Shown::Line(Nr::new(3).unwrap()),
+                    Reach::Key(Before::Esc(1)),
+                )),
+                "line 3 is archived and has no id — <Esc>, then x reopens \
+                 it first",
+            ),
+            (
+                screen(Screen::IdFindsNone(
+                    Shown::Row(1),
+                    Reach::Key(Before::EscGv),
+                )),
+                "1 is archived and its id finds no single task — <Esc>gv, \
+                 then x reopens it first",
+            ),
+            (
+                screen(Screen::Emptied(
+                    vec![Shown::Row(1)],
+                    Reach::Key(Before::EscGv),
+                )),
+                "1 has nothing to reopen — <Esc>gv, then dd deletes it",
+            ),
+            (
+                screen(Screen::Emptied(
+                    vec![Shown::Id("k".into()), Shown::Row(2)],
+                    Reach::Rows(Before::Esc(0), vec![1, 2]),
+                )),
+                "id:k, 2 have nothing to reopen — :del 1,2 deletes them",
+            ),
+            (
+                screen(Screen::Sorted("due".into(), Before::Esc(1))),
+                "sorted by due — <Esc>, then :sort manual for manual order",
             ),
         ]
     }
@@ -1485,8 +1528,8 @@ mod tests {
     /// Rows of [`each_clause_says_its_words`], part 9: the steps that show
     /// a task no row shows.
     fn rows_9() -> Vec<(Msg, &'static str)> {
-        let show = |esc, gc, switches: &[Hidden]| {
-            Show::new(esc, gc, switches.to_vec())
+        let show = |keys, gc, switches: &[Hidden]| {
+            Show::new(keys, gc, switches.to_vec())
         };
         let hidden = |show| screen(Screen::Hidden(show));
         let two = Nr::new(2).unwrap();
@@ -1494,26 +1537,28 @@ mod tests {
         let all = &[Hidden::Done, Hidden::Later, Hidden::Blocked];
         vec![
             (
-                of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(Screen::Hidden(show(0, false, &[])))),
+                of("1", Of::Fixed(Fixed::IsDone)).with(Clause::Screen(
+                    Screen::Hidden(show(Before::Esc(0), false, &[])),
+                )),
                 "1 is done, not shown — gc shows it",
             ),
             (
-                hidden(show(0, true, &[Hidden::Done])),
+                hidden(show(Before::Esc(0), true, &[Hidden::Done])),
                 ", not shown — gc and the Done switch in [5] Filters show it",
             ),
             (
-                of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(shows(show(0, false, &[])))),
+                of("1", Of::Fixed(Fixed::IsDone)).with(Clause::Screen(shows(
+                    show(Before::Esc(0), false, &[]),
+                ))),
                 "1 is done — gc shows line 2",
             ),
             (
-                screen(shows(show(0, false, &[Hidden::Later]))),
+                screen(shows(show(Before::Esc(0), false, &[Hidden::Later]))),
                 " — the Later switch in [5] Filters shows line 2",
             ),
             (
                 screen(shows(show(
-                    0,
+                    Before::Esc(0),
                     false,
                     &[Hidden::Later, Hidden::Blocked],
                 ))),
@@ -1521,7 +1566,7 @@ mod tests {
                  line 2",
             ),
             (
-                screen(shows(show(1, true, all))),
+                screen(shows(show(Before::Esc(1), true, all))),
                 " — <Esc>, then gc and the Done, Later and Blocked switches \
                  in [5] Filters show line 2",
             ),
@@ -1695,6 +1740,7 @@ mod tests {
             rows_8(),
             rows_9(),
             rows_10(),
+            rows_11(),
         ]
         .concat();
         for (mut msg, want) in table {

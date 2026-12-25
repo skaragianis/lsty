@@ -4,8 +4,8 @@
 use lsty_core::{
     errs::{
         self, Added, After, Back as Whose, Before, Clause as C, Fixed, Given,
-        Hint, Notice, Of as O, Phrase, Role, Screen, Show, Shown, Source,
-        TaskWords, Verb, Waits, Way, Words, lossy,
+        Hint, Notice, Of as O, Phrase, Reach, Role, Screen, Show, Shown,
+        Source, TaskWords, Verb, Waits, Way, Words, lossy,
     },
     ops::Pass,
     todotxt::Line,
@@ -359,8 +359,8 @@ pub(super) enum Then {
     Undep(Name, Vec<Name>),
     /// Give the task, whose `id:` is on another line too, a new one.
     NewId(Name),
-    /// Show a task the command would name, after so many `<Esc>`.
-    Step(usize),
+    /// Show a task the command would name.
+    Step,
 }
 
 impl Blocked {
@@ -980,8 +980,8 @@ pub(super) struct Clause {
 pub(super) enum Hinted {
     Run(Verb, Vec<Name>, After),
     Words(Words),
-    /// Show the task a command would name, after so many `<Esc>`.
-    Step(usize),
+    /// Show the task a command would name.
+    Step,
     /// Open the loop a reopen of the task would close.
     Cut(Then),
 }
@@ -1038,10 +1038,39 @@ pub(super) struct Message {
     /// It was said where tasks are selected, which leaves out the names
     /// a selection gives and a hint of one task.
     pub(super) selected: bool,
-    /// The keys each command it names comes after, and whether the command
+    /// The keys each command or key it names comes after, and whether that
     /// is aimed at the tasks selected.
     pub(super) keys: Vec<(Before, bool)>,
+    /// The step of a key it names, when it refuses closed tasks.
+    pub(super) led: Option<Led>,
     pub(super) clauses: Vec<Clause>,
+}
+
+/// How a message leads to `x`, or to `dd` where `dd` is what it names.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Led {
+    pub(super) reach: Reach,
+    /// The tasks `dd` deletes; none where `x` reopens those of the press.
+    pub(super) deletes: Vec<Name>,
+}
+
+impl Led {
+    fn of(screen: &Screen) -> Option<Self> {
+        let (reach, deletes) = if let Screen::Emptied(names, reach) = screen {
+            (reach, names.iter().map(Name::shown).collect())
+        } else if let Screen::Closed(_, reach)
+        | Screen::Archived(_, reach)
+        | Screen::NoId(_, reach)
+        | Screen::IdFindsNone(_, reach)
+        | Screen::AllDone(reach) = screen
+        {
+            (reach, Vec::new())
+        } else {
+            return None;
+        };
+        let reach = reach.clone();
+        Some(Self { reach, deletes })
+    }
 }
 
 impl Message {
@@ -1084,18 +1113,19 @@ impl Message {
             if let C::Hint(keys, hint) | C::Tail(keys, hint) = c {
                 return Some((*keys, aimed(hint, selected)?));
             }
-            let C::Screen(Screen::NewId(_, keys) | Screen::RenewId(_, keys)) =
-                c
-            else {
-                return None;
-            };
-            Some((*keys, false))
+            let C::Screen(screen) = c else { return None };
+            keyed(screen)
         });
         let keys = keys.collect();
+        let led = all.iter().find_map(|(_, c, _)| {
+            let C::Screen(screen) = c else { return None };
+            Led::of(screen)
+        });
         Self {
             way,
             selected,
             keys,
+            led,
             clauses,
         }
     }
@@ -1144,7 +1174,7 @@ impl Message {
 }
 
 /// Whether the command of `hint` is aimed at the tasks `selected`: whether
-/// it leaves its own out; `None` for a hint that is no command to type.
+/// it leaves its own out; `None` for a hint that names nothing to press.
 pub(super) fn aimed(mut hint: &Hint, selected: bool) -> Option<bool> {
     while let Hint::Blocked(Some(or)) = hint {
         hint = or;
@@ -1158,7 +1188,11 @@ pub(super) fn aimed(mut hint: &Hint, selected: bool) -> Option<bool> {
         | Hint::RenewId(..)
         | Hint::ById(_)
         | Hint::Words(
-            Words::Help | Words::HelpCommands | Words::Claimed | Words::Addm,
+            Words::Help
+            | Words::HelpCommands
+            | Words::Claimed
+            | Words::Addm
+            | Words::Dd,
         ) => Some(false),
         Hint::Blocked(_)
         | Hint::PriorityFirst(_)
@@ -1167,6 +1201,34 @@ pub(super) fn aimed(mut hint: &Hint, selected: bool) -> Option<bool> {
         | Hint::KeptIn(_)
         | Hint::NowOn(..) => None,
     }
+}
+
+/// The keys the key or the command that `screen` names comes after, and
+/// whether it is of the tasks `selected`; `None` where it names neither.
+fn keyed(screen: &Screen) -> Option<(Before, bool)> {
+    Some(match screen {
+        Screen::Hidden(show) | Screen::Shows(show, _) => (show.keys(), false),
+        Screen::NewId(_, keys) | Screen::RenewId(_, keys) => (*keys, false),
+        // the closed are read by `Led`; those of `:sort` are not read
+        Screen::Closed(..)
+        | Screen::Archived(..)
+        | Screen::NoId(..)
+        | Screen::IdFindsNone(..)
+        | Screen::AllDone(_)
+        | Screen::Emptied(..)
+        | Screen::Sorted(..)
+        | Screen::Notice(_)
+        | Screen::Busy(_)
+        | Screen::Opened(_)
+        | Screen::Set(..)
+        | Screen::Theme(..)
+        | Screen::Sticky
+        | Screen::Links(_)
+        | Screen::Failed(..)
+        | Screen::Warning(..)
+        | Screen::Filter(_)
+        | Screen::Value(_) => return None,
+    })
 }
 
 /// Reads the clause `c`, of a message of the role `role`, into `out`, where
@@ -1303,15 +1365,19 @@ fn shut(out: &mut [Clause]) -> Option<&mut Option<Hinted>> {
 
 /// What the screen words `screen` say; those that follow a twin are read
 /// into the twin of the last clause of `out` instead.
+#[expect(clippy::too_many_lines, reason = "every screen is listed")]
 fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
     Some(match screen {
-        Screen::Closed(at) => Kind::Closed(at.clone(), Shut::Done),
-        Screen::Archived(at) => Kind::Closed(at.clone(), Shut::Archived),
-        Screen::NoId(at) => Kind::Closed(at.clone(), Shut::NoId),
-        Screen::IdFindsNone(at) => Kind::Closed(at.clone(), Shut::IdFindsNone),
+        Screen::Closed(at, _) => Kind::Closed(at.clone(), Shut::Done),
+        Screen::Archived(at, _) => Kind::Closed(at.clone(), Shut::Archived),
+        Screen::NoId(at, _) => Kind::Closed(at.clone(), Shut::NoId),
+        Screen::IdFindsNone(at, _) => {
+            Kind::Closed(at.clone(), Shut::IdFindsNone)
+        }
+        Screen::AllDone(_) => Kind::Over(Over::AllDone),
         // in place of a command, so a hint of the clause before it, where
         // that one names its task by a line
-        Screen::Hidden(show) => {
+        Screen::Hidden(_) => {
             match out.last_mut() {
                 Some(Clause {
                     kind: Kind::Twins(twins),
@@ -1322,12 +1388,12 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
                         Kind::Blocked(Blocked { then, .. })
                         | Kind::Cycle(Cycle { then, .. }),
                     ..
-                }) => *then = Some(Then::Step(show.esc())),
+                }) => *then = Some(Then::Step),
                 Some(c)
                     if matches!(c.name, Some(Name::Line(_)))
                         || matches!(c.kind, Kind::Is(_)) =>
                 {
-                    c.hint = Some(Hinted::Step(show.esc()));
+                    c.hint = Some(Hinted::Step);
                 }
                 _ => {}
             }
@@ -1354,8 +1420,10 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
         Screen::RenewId(at, _) => Kind::Renew(Name::shown(at)),
         Screen::Sticky => return None,
         Screen::Notice(notice) => notice_kind(*notice),
-        Screen::Busy(_) | Screen::Emptied(..) => Kind::Unmade,
-        Screen::Sorted(_)
+        Screen::Busy(_) => Kind::Unmade,
+        // its step is held by `Side::lead`
+        Screen::Emptied(..)
+        | Screen::Sorted(..)
         | Screen::Opened(_)
         | Screen::Set(..)
         | Screen::Theme(..)
@@ -1601,7 +1669,6 @@ const fn notice_kind(notice: Notice) -> Kind {
     match notice {
         Notice::SomeDone => Kind::Over(Over::SomeDone),
         Notice::SomeArchived => Kind::Over(Over::SomeArchived),
-        Notice::AllDone => Kind::Over(Over::AllDone),
         Notice::DueToday => Kind::Over(Over::DueToday),
         Notice::NoLink => Kind::Over(Over::NoLink),
         Notice::Refused | Notice::DepRefused | Notice::Gone => Kind::Stale,

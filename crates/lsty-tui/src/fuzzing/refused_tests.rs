@@ -1,7 +1,7 @@
 //! The checks of the `hints` property: what a refused key says of the
 //! task it names, and that it writes nothing.
 
-use lsty_core::errs::{After, Call, Verb};
+use lsty_core::errs::{After, Before, Call, Reach, Verb};
 
 use super::*;
 use crate::fuzzing::{
@@ -145,11 +145,11 @@ pub(super) fn closed_lines(shown: Option<Shown>) {
         b"x D\nx F id:b\nx G id:old/key".to_vec(),
     ];
     let closed =
-        |name: Option<Shown>, at, after, said: fn(Shown) -> Screen| {
+        |name: Option<Shown>, at, after, said: fn(Shown, Reach) -> Screen| {
             let (mut press, over) = (press(&rows, &[]), [at]);
             (press.closed, press.listed, press.over) = (name, &listed, &over);
             press.files = [&NONE, after];
-            press.said = read([C::Screen(said(Shown::Row(1)))]);
+            press.said = read([C::Screen(said(Shown::Row(1), Reach::Away))]);
             let held = || echoes_held(&press, &rows, &Board::default());
             catch_unwind(AssertUnwindSafe(held)).is_ok()
         };
@@ -158,7 +158,7 @@ pub(super) fn closed_lines(shown: Option<Shown>) {
             shown.clone(),
             (0, 0),
             &NONE,
-            Screen::Closed as fn(_) -> _,
+            Screen::Closed as fn(_, _) -> _,
             true,
         ),
         (shown.clone(), (0, 1), &NONE, Screen::Closed, false),
@@ -175,7 +175,7 @@ pub(super) fn closed_lines(shown: Option<Shown>) {
         (shown, (1, 0), &NONE, Screen::IdFindsNone, false),
     ];
     for (name, at, after, said, held) in table {
-        let s = said(Shown::Row(1));
+        let s = said(Shown::Row(1), Reach::Away);
         assert!(closed(name, at, after, said) == held, "{s:?} at {at:?}");
     }
 }

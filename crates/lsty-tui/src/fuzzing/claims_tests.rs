@@ -72,7 +72,6 @@ const TWO: &str = "G started:2026-09-29T0700Z owner:agent2 owner:agent3";
 fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
     Press {
         said: read([]),
-        escapes: 0,
         was: rows,
         listed: &NONE,
         closed: None,

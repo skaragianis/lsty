@@ -141,6 +141,9 @@ pub(super) fn a_done_task_is_taken_back_by_the_step_that_works() {
     // the `:` line of a refusal is still open
     let first = |call: &str| refused(&format!(" — use <Esc>{call} first"));
     let passed = |says: &str| format!("is already won't do; use {says}");
+    // `lead` holds the form of its numbers
+    let emptied = "1, 2 have nothing to reopen — :del 1".to_owned();
+    each_says(&[("x pri:A\nx pri:B\nG", &["2x"], emptied)]);
     each_says_over(
         done,
         &[
@@ -308,6 +311,7 @@ fn each_says_over(done: &str, rows: &[Said<'_>]) {
         }
         let shown = screen(&side.model, 150, 16).join("\n");
         assert!(shown.contains(says), "{todo}: {pressed:?}: {shown}");
+        side.lead(&[shown]);
     }
 }
 

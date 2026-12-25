@@ -20,8 +20,8 @@ use crate::{
     msg::Msg,
     press::{Answer, decide},
     test_util::{
-        alone, deps, keys, model_of, plain, press, screen, started, workdir,
-        workdir_model,
+        alone, deps, files, keys, model_of, plain, press, screen, started,
+        step_of, workdir, workdir_model,
     },
 };
 
@@ -987,37 +987,62 @@ fn the_hints_follow_a_count() {
 
 /// Over done lines that reopening would empty, in either file, alone or
 /// beside others, `x` reads `x reopen` (dim) and names them by their places
-/// with the step that works, which a refused `d` names too; with an open
-/// task it is `x done`, lit.
+/// with the step that works, which a refused `d` names too: `dd` where it
+/// deletes those lines and no other, else their `:del`: typed as printed, it
+/// does. With an open task it is `x done`, lit.
 #[test]
 fn the_hints_of_x_over_lines_with_nothing_to_reopen() {
     let todo = "x 2026-09-30 pri:C\n";
     let done = "x 2026-09-01 Old\nx 2026-09-01 pri:A\n";
     let one = "has nothing to reopen \u{2014} dd deletes it";
-    let mixed = format!("{one} on its own");
-    let two =
-        "1, 3 have nothing to reopen \u{2014} dd deletes each on its own";
+    // `dd` would delete the line of the cursor, or all that is selected
+    let del = |n| format!("{n} {}", one.replace("dd", &format!(":del {n}")));
+    let left = format!("2 {}", one.replace("dd", "<Esc>, then dd"));
+    let over = |n| del(n).replace(":del", "<Esc>, then :del");
+    let two = "1, 3 have nothing to reopen \u{2014} <Esc>, then :del 1,3 \
+               deletes them";
+    let line = format!("1 {}", one.replace("dd", "<Esc>gv, then dd"));
     let cases = [
         ((todo, ""), "", "x", format!("1 {one}")),
         (
             ("x 2026-09-01 Done\nx 2026-09-30 pri:C\n", ""),
             "2",
             "t",
-            format!("2 {mixed}"),
+            del(2),
         ),
         (("", done), "j", "x", format!("2 {one}")),
         (("", done), "j", "T", format!("2 {one}")),
-        (("", done), "vj", "x", format!("2 {mixed}")),
-        (("", done), "vj", "d", format!("2 {mixed}")),
-        ((todo, done), "2", "x", format!("1 {mixed}")),
-        ((todo, done), "vj", "d", format!("1 {mixed}")),
+        // of two tasks, the one the cursor is left on
+        (("", done), "vj", "x", left.clone()),
+        (("", done), "vj", "d", left),
+        ((todo, done), "2", "x", format!("1 {one}")),
+        ((todo, done), "vj", "d", over(1)),
+        // typed in NORMAL, away from the last selection
+        ((todo, done), "v<Esc>G", ":'<lt>,'>wontdo<CR>", line.clone()),
+        ((todo, ""), "v", "x", format!("1 {one}")),
+        ((todo, ""), "V", ":wontdo<CR>", line),
         ((todo, done), "vG", "x", two.to_owned()),
     ];
-    for (files, typed, key, said) in cases {
-        let (_dir, mut model) = hinted(files, None, "", typed);
+    for (list, typed, key, said) in cases {
+        let (dir, mut model) = hinted(list, None, "", typed);
         assert!(shown_dim(&model, 200).contains("x reopen"), "{typed}");
         keys(&mut model, key);
         assert_eq!(model.message.text(), Some(&*said), "{typed}{key}");
+        // a file left with no task holds an empty line
+        let lines = || {
+            String::from_utf8_lossy(&files(dir.path()).concat())
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let mut left = lines();
+        let (names, _) = said.split_once(" ha").unwrap_or_default();
+        for name in names.rsplit(", ") {
+            left.remove(name.parse::<usize>().unwrap() - 1);
+        }
+        keys(&mut model, &step_of(&said, "deletes"));
+        assert_eq!(lines(), left, "{typed}{key}: {said}");
     }
 
     let open = ("Open\nx 2026-09-30 pri:C\n", "");

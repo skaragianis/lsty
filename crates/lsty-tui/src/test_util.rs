@@ -294,6 +294,16 @@ pub(crate) fn keys(model: &mut Model, notation: &str) -> Vec<Cmd> {
     cmds
 }
 
+/// The keys of the step the message `said` ends with, typed as printed: what
+/// comes before ` {does}`, a command run.
+pub(crate) fn step_of(said: &str, does: &str) -> String {
+    let step = said.rsplit_once(" — ").map(|(_, step)| step);
+    let step = step.and_then(|s| s.split_once(&format!(" {does}")));
+    let (step, _) = step.unwrap_or_else(|| panic!("nothing {does}: {said}"));
+    let run = if step.contains(':') { "<CR>" } else { "" };
+    step.replace(", then ", "") + run
+}
+
 /// The line above the status line.
 pub(crate) fn above(model: &Model) -> String {
     let lines = screen(model, 80, 24);

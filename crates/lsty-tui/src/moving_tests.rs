@@ -23,7 +23,7 @@ use crate::{
     msg::{Cmd, Msg},
     test_util::{
         Board, alone, click, deps, expiry, files, held_lock, keys, load_of,
-        model_with, press, reload, screen, started, todo_of, workdir,
+        model_with, press, reload, screen, started, step_of, todo_of, workdir,
         workdir_model,
     },
 };
@@ -193,23 +193,34 @@ fn archive_rows_are_not_moved_or_passed() {
     assert_eq!(model.message.text(), Some("3 is archived"));
 }
 
-// A sorted view does not move, and does not write.
+// A sorted view does not move, and does not write; the step it names, typed
+// as printed, gives the manual order from every sort.
 #[test]
 fn a_sorted_view_refuses_to_move() {
     let dir = workdir("A\n(A) B\n");
-    let mut model = model_of(dir.path());
     let before = modified(dir.path());
-    press(&mut model, "sJ");
-    assert_eq!(
-        model.message.text(),
-        Some("sorted by priority — press s for manual order")
-    );
-    press(&mut model, "K");
-    press(&mut model, "sssJ");
-    assert_eq!(
-        model.message.text(),
-        Some("sorted by done, newest first — press s for manual order")
-    );
+    let from = [
+        ("", ""),
+        ("V", "<Esc>, then "),
+        ("zi<C-w>2", ""),
+        ("V<Esc>zi<C-w>2gv", "<Esc><Esc>, then "),
+    ];
+    let sorts = SortField::NAMES.iter().filter(|name| {
+        SortField::parse(name).is_some_and(|f| f != SortField::File)
+    });
+    for (sort, (first, ends)) in sorts.flat_map(|s| from.map(|f| (s, f))) {
+        let mut model = model_of(dir.path());
+        keys(&mut model, &format!(":sort {sort}<CR>{first}"));
+        let name = model.sort.name();
+        let said =
+            format!("sorted by {name} — {ends}:sort manual for manual order");
+        for key in ["J", "K"] {
+            press(&mut model, key);
+            assert_eq!(model.message.text(), Some(&*said), "{first}{key}");
+        }
+        keys(&mut model, &step_of(&said, "for manual order"));
+        assert_eq!(model.sort, SortField::File, "{sort} {first}");
+    }
     assert_eq!(todo_of(dir.path()), "A\n(A) B\n");
     assert_eq!(modified(dir.path()), before);
 }
@@ -1939,7 +1950,8 @@ const STOPS: &[Stops] = &[
             Hold(Some(&Unsynced("todo.txt"))),
             Keys("jx", "unsynced", (1, 0)),
             Hold(None),
-            Keys("dd", "B is archived — x reopens it", (1, 0)),
+            // its row leaves with the key, and `x` is then of A
+            Keys("dd", "B is archived", (1, 0)),
         ],
         ["A\n\n", "x 2026-09-29 B\n"],
     ),

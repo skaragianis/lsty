@@ -6,7 +6,8 @@ use lsty_core::{
     errs::{
         Added, After, Back, Before, Blocker, ById, Clause as C, Count, Did,
         File, First, Fixed, Given, Hint, Name, Notice, Of as O, Pass, Phrase,
-        Screen, Show, Shown, TaskWords, Tasks, Token, Verb, Waits, Way, Words,
+        Reach, Screen, Show, Shown, TaskWords, Tasks, Token, Verb, Waits, Way,
+        Words,
     },
     priority::Priority,
     todotxt::Holder,
@@ -35,7 +36,7 @@ pub(super) enum Part<'a> {
     Count(Lie, &'a mut usize),
     /// Whether the words say one thing or the other.
     Flag(Lie, &'a mut bool),
-    /// The keys a command comes after.
+    /// The keys a command or a key comes after.
     Keys(&'a mut Before),
     /// A priority.
     Priority(Lie, &'a mut Priority),
@@ -349,7 +350,7 @@ fn by_id(by: &mut ById) -> Vec<Part<'_>> {
     }
 }
 
-/// The parts of a hint, and the keys before it when it is a command.
+/// The parts of a hint, and the keys before it when it names what to press.
 fn keyed<'a>(
     keys: &'a mut Before,
     hint: &'a mut Hint,
@@ -360,15 +361,31 @@ fn keyed<'a>(
     Ok(parts)
 }
 
+/// The keys before the step of a key, when one is said.
+const fn reached(reach: &mut Reach) -> Option<&mut Before> {
+    match reach {
+        #[expect(unused_variables, reason = "held with the keys, as one")]
+        Reach::Rows(keys, rows) => Some(keys),
+        Reach::Key(keys) => Some(keys),
+        Reach::Away => None,
+    }
+}
+
 /// The parts of the screen words `screen`.
 fn on_screen(screen: &mut Screen) -> Result<Vec<Part<'_>>, Unchecked> {
     Ok(match screen {
-        Screen::Archived(at)
-        | Screen::Closed(at)
-        | Screen::NoId(at)
-        | Screen::IdFindsNone(at) => vec![Part::Shown(at)],
+        Screen::Archived(at, reach)
+        | Screen::Closed(at, reach)
+        | Screen::NoId(at, reach)
+        | Screen::IdFindsNone(at, reach) => {
+            let keys = reached(reach).map(Part::Keys);
+            [Part::Shown(at)].into_iter().chain(keys).collect()
+        }
         Screen::NewId(at, keys) | Screen::RenewId(at, keys) => {
             vec![Part::Shown(at), Part::Keys(keys)]
+        }
+        Screen::AllDone(reach) => {
+            reached(reach).map(Part::Keys).into_iter().collect()
         }
         Screen::Shows(show, at) => {
             vec![Part::Shown(at), Part::Sibling(Leaf::Hidden(show))]
@@ -377,9 +394,7 @@ fn on_screen(screen: &mut Screen) -> Result<Vec<Part<'_>>, Unchecked> {
             vec![Part::Sibling(Leaf::Notice(some))]
         }
         // each lied as said over no rows ([`super::over_nothing`])
-        Screen::Notice(
-            Notice::AllDone | Notice::DueToday | Notice::NoLink,
-        ) => Vec::new(),
+        Screen::Notice(Notice::DueToday | Notice::NoLink) => Vec::new(),
         #[expect(unused_variables, reason = "the reader passes over it")]
         Screen::Hidden(show) => Vec::new(),
         Screen::Notice(
@@ -406,11 +421,11 @@ fn on_screen(screen: &mut Screen) -> Result<Vec<Part<'_>>, Unchecked> {
             | Notice::TooSmall),
         ) => return unchecked(notice),
         Screen::Busy(text)
-        | Screen::Sorted(text)
         | Screen::Opened(text)
         | Screen::Filter(text)
         | Screen::Value(text) => return unchecked(text),
-        Screen::Emptied(at, all) => return unchecked((at, all)),
+        Screen::Sorted(field, keys) => return unchecked((field, keys)),
+        Screen::Emptied(at, reach) => return unchecked((at, reach)),
         Screen::Set(key, value) | Screen::Theme(key, value) => {
             return unchecked((key, value));
         }

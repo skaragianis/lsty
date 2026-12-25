@@ -2,7 +2,10 @@ use std::collections::HashMap;
 
 use lsty_core::{
     dates::Date,
-    errs::{Back, Clause as C, Fixed, Of as O, Screen, Shown, Source},
+    errs::{
+        Back, Before, Clause as C, Fixed, Of as O, Reach, Screen, Shown,
+        Source,
+    },
 };
 
 use super::{At, Lie, List, found, other_row, spoken_of, told_of};
@@ -19,7 +22,6 @@ fn press<'a>(
 ) -> Press<'a> {
     Press {
         said: read([]),
-        escapes: 0,
         was: rows,
         listed: files,
         closed: None,
@@ -73,7 +75,8 @@ fn a_name_lie_names_a_row_not_spoken_of() {
         let press = press(&rows, &files, seen);
         other_row(near, &spoken_of(&truth, &press, &rows), &press, &rows)
     };
-    let closed = C::Screen(Screen::Closed(Shown::Row(1)));
+    let closed =
+        C::Screen(Screen::Closed(Shown::Row(1), Reach::Key(Before::Esc(0))));
     assert_eq!(other(&[closed], &[], 1), Some(3));
     let id = || C::Of(id("x"), O::Line(b"a".to_vec()));
     assert_eq!(other(&[fixed(1, Fixed::Deleted)], &[], 1), Some(3));

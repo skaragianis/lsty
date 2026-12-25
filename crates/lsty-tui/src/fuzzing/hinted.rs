@@ -1,31 +1,26 @@
 //! The hint a message says after a clause, read against the rule of the
 //! clause's kind.
 
+use std::mem::take;
+
 use lsty_core::{
-    errs::{After, Before, Verb, Words},
+    errs::{After, Before, Reach, Verb, Words},
     ops::Pass,
+    todotxt::Line,
 };
 
 use super::{
     At, Focus, Keys, Press, Rows, Side, Spot,
     archived::{REOPEN, step_back},
+    files_read, keys, line, line_at,
     said::{Clause, Echo, Hinted, Kind, Name, Tagged, Unwritten},
     waits::{cut_held, reopened},
 };
+use crate::test_util::step_of;
 
 impl Side {
-    /// How many `<Esc>` lead back to the list in NORMAL: one for the line
-    /// that has the keys and one for VISUAL while the list has the focus,
-    /// which the `:` line ends with it.
-    pub(super) fn escapes(&self) -> usize {
-        let line = matches!(self.model.keys_to(), Keys::Line);
-        let listed = self.model.focus == Focus::List;
-        let visual = self.model.visual.is_some() && listed && !self.on_colon();
-        usize::from(line) + usize::from(visual)
-    }
-
-    /// The keys a command comes after, `aimed` at the tasks selected or
-    /// not. A line and a field take what is typed, so they end first: the
+    /// The keys a command or a key comes after, `aimed` at the tasks selected
+    /// or not. A line and a field take what is typed, so they end first: the
     /// `:` line takes the selection with it, which `gv` gives back to an
     /// aimed command. One that names its tasks would be of the selection:
     /// that ends too, after the panel that has the focus.
@@ -52,6 +47,97 @@ impl Side {
     }
 }
 
+/// The keys a message leads to and the lines they are to change, or none.
+pub(super) type Steps = Option<(String, Vec<Spot>)>;
+
+impl Side {
+    /// What the message of `press` leads to: checked to be a key that acts on
+    /// the lines it names and on no other, else the command of the numbers
+    /// they have among the rows `now`, and no step where one has no row. None
+    /// where the list is not the one the key was pressed on.
+    pub(super) fn led(&self, press: &Press<'_>, now: &Rows) -> Steps {
+        let led = press.said.led.as_ref()?;
+        let m = &self.model;
+        if *press.listed != files_read(m) {
+            return None;
+        }
+        let place = |at| now.iter().find(|r| *r.1 == at).map(|r| *r.0);
+        let of: Vec<Spot> = if led.deletes.is_empty() {
+            press.over.to_vec()
+        } else {
+            let row = |n: &Name| now.get(&n.row()?).copied();
+            led.deletes.iter().map(row).collect::<Option<_>>()?
+        };
+        let spots = |(a, b): (usize, usize)| -> Vec<Spot> {
+            let rows = &m.rows[a.min(b)..=a.max(b)];
+            rows.iter().map(|r| line(r.place())).collect()
+        };
+        let last = || m.last_visual_rows().ok().filter(|_| self.on_colon());
+        let picked = m.selected_rows().or_else(last).map(spots);
+        let acts = matches!(m.focus, Focus::List | Focus::Detail);
+        let on = |rows: Option<Vec<Spot>>| acts && rows.as_ref() == Some(&of);
+        let cursor = (!m.rows.is_empty()).then(|| spots((m.cursor, m.cursor)));
+        let want = if on(picked) {
+            Reach::Key(self.ends(true))
+        } else if on(cursor) {
+            Reach::Key(self.ends(false))
+        } else {
+            let rows = of.iter().map(|&at| place(at)).collect();
+            Option::map_or(rows, Reach::Away, |rows| {
+                Reach::Rows(self.ends(false), rows)
+            })
+        };
+        assert_eq!(led.reach, want, "the step of a key: {}", press.name);
+        if led.reach == Reach::Away {
+            return None;
+        }
+        let reopens = led.deletes.is_empty();
+        let does = if reopens { "reopens" } else { "deletes" };
+        Some((step_of(m.message.text()?, does), of))
+    }
+
+    /// Presses what the last message led to and checks that it changed the
+    /// lines the message named and no other. A line that shares its `id:`
+    /// with one of them, as the half an interrupted move left does, may go
+    /// with it.
+    pub(super) fn lead(&mut self, trail: &[String]) {
+        let Some((typed, of)) = take(&mut self.led) else {
+            return;
+        };
+        let before = self.files();
+        keys(&mut self.model, &typed);
+        let (said, after) = (self.model.message.text(), self.files());
+        let mut left: Vec<&[u8]> =
+            after.iter().flat_map(|f| lines(f)).collect();
+        let mut gone: Vec<&[u8]> =
+            before.iter().flat_map(|f| lines(f)).collect();
+        gone.retain(|l| {
+            let at = left.iter().position(|a| a == l);
+            at.map(|at| left.swap_remove(at)).is_none()
+        });
+        let id = |l: &[u8]| Line::parse(l).tags().id.map(<[u8]>::to_vec);
+        let mut ids = Vec::new();
+        for at in of {
+            let line = line_at(&before, at).unwrap_or_default();
+            let went = gone.iter().position(|l| *l == line);
+            assert!(
+                went.is_some(),
+                "{typed} left {at:?}: {said:?}: {trail:?}"
+            );
+            went.map(|i| gone.swap_remove(i));
+            ids.extend(id(line));
+        }
+        let half = |l: &&[u8]| id(l).is_some_and(|id| ids.contains(&id));
+        let others = gone.iter().all(half);
+        assert!(others, "{typed} changed {gone:?}: {said:?}: {trail:?}");
+    }
+}
+
+/// The lines of a file.
+fn lines(file: &[u8]) -> impl Iterator<Item = &[u8]> {
+    file.split(|b| *b == b'\n')
+}
+
 /// Whether the hint after `c` is the one the rule of its kind gives, none
 /// for a kind with no hint: of a task it would empty, `del` of it alone
 /// (core `lifecycle.rs` `emptied`), the step that shows it when only its line
@@ -72,7 +158,7 @@ pub(super) fn hint_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
         let names = || c.name.iter().cloned().collect();
         let alone = || Hinted::Run(Verb::Del, names(), After::None);
         matches!(c.name, Some(Name::Line(_)))
-            .then_some(Hinted::Step(press.escapes))
+            .then_some(Hinted::Step)
             .or_else(|| (!press.said.selected).then(alone))
     } else if let Some(words) = words(&c.kind) {
         Some(Hinted::Words(words))

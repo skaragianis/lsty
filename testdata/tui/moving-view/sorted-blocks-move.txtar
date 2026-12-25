@@ -29,7 +29,7 @@ Gamma
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sorted by priority — press s for manual order  sort(priority)  n new  x done         2|3  9.9.9
+ N  sorted by priority — :sort manual for manual order  sort(priority)  n new  x done    2|3  9.9.9
 -- a-file --
 Beta
 (A) Alpha

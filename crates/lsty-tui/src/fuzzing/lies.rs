@@ -13,8 +13,8 @@ use jiff::civil::Date;
 use lsty_core::{
     errs::{
         self, Added, After, Back, Before, Clause as C, Count, Did, Fixed,
-        Lsty, Notice, Of as O, Pass, Phrase, Screen, Show, Shown, Source,
-        TaskWords, Tasks, Verb, Waits, Way, Words, render_all,
+        Lsty, Notice, Of as O, Pass, Phrase, Reach, Screen, Show, Shown,
+        Source, TaskWords, Tasks, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
     todotxt::{Holder, Line, Nr, Tags, TokenView},
@@ -448,11 +448,14 @@ fn of_part(c: &C, k: usize, at: &At<'_, '_>) -> Vec<(Lie, C)> {
 /// `AllDone`, `DueToday` and `NoLink`, each said alone, of no rows.
 fn over_nothing() -> Vec<(Lie, Vec<errs::Msg>)> {
     let over = [
-        (Lie::AllDoneOverNone, Notice::AllDone),
-        (Lie::DueTodayOverNone, Notice::DueToday),
-        (Lie::NoLinkOverNone, Notice::NoLink),
+        (
+            Lie::AllDoneOverNone,
+            Screen::AllDone(Reach::Key(Before::default())),
+        ),
+        (Lie::DueTodayOverNone, Screen::Notice(Notice::DueToday)),
+        (Lie::NoLinkOverNone, Screen::Notice(Notice::NoLink)),
     ];
-    let said = |n| vec![C::Screen(Screen::Notice(n)).into()];
+    let said = |n| vec![C::Screen(n).into()];
     over.into_iter().map(|(lie, n)| (lie, said(n))).collect()
 }
 
@@ -465,7 +468,7 @@ const HOLDER: &str = "agent9";
 /// A day no line is due on.
 const DAY: &str = "1999-01-01";
 
-/// The keys a command may come after.
+/// The keys a command or a key may come after.
 const KEYS: [Before; 5] = [
     Before::Esc(0),
     Before::Esc(1),
@@ -732,7 +735,9 @@ impl Leaf<'_> {
                 let others = [
                     other_hidden(show),
                     Show::new(
-                        usize::from(show.esc() == 0),
+                        Before::Esc(usize::from(
+                            show.keys() == Before::Esc(0),
+                        )),
                         show.gc(),
                         show.switches().to_vec(),
                     ),
@@ -906,7 +911,7 @@ fn other_hidden(show: &Show) -> Show {
         Some(what) => switches.push(what),
         None => _ = switches.pop(),
     }
-    Show::new(show.esc(), show.gc(), switches)
+    Show::new(show.keys(), show.gc(), switches)
 }
 
 /// The notice `notice` that some line the key is over is done (`SomeDone`)
@@ -997,26 +1002,31 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
 /// has an id lsty may write; said of a line it is false of.
 fn shut_sibling(screen: &Screen, press: &Press<'_>) -> Option<(Lie, Screen)> {
     Some(match screen {
-        Screen::Closed(at) => {
-            (Lie::ClosedAsArchived, Screen::Archived(at.clone()))
+        Screen::Closed(at, reach) => {
+            let archived = Screen::Archived(at.clone(), reach.clone());
+            (Lie::ClosedAsArchived, archived)
         }
-        Screen::Archived(at) if shut_held(Shut::IdFindsNone, press) => {
-            (Lie::ArchivedAsNoId, Screen::NoId(at.clone()))
+        Screen::Archived(at, reach) if shut_held(Shut::IdFindsNone, press) => {
+            (Lie::ArchivedAsNoId, Screen::NoId(at.clone(), reach.clone()))
         }
-        Screen::Archived(at) if !shut_held(Shut::NoId, press) => {
-            (Lie::ArchivedAsIdFindsNone, Screen::IdFindsNone(at.clone()))
-        }
-        Screen::NoId(at) => {
-            (Lie::NoIdAsIdFindsNone, Screen::IdFindsNone(at.clone()))
-        }
-        Screen::IdFindsNone(at) => {
-            (Lie::IdFindsNoneAsNoId, Screen::NoId(at.clone()))
-        }
-        Screen::Archived(_)
+        Screen::Archived(at, reach) if !shut_held(Shut::NoId, press) => (
+            Lie::ArchivedAsIdFindsNone,
+            Screen::IdFindsNone(at.clone(), reach.clone()),
+        ),
+        Screen::NoId(at, reach) => (
+            Lie::NoIdAsIdFindsNone,
+            Screen::IdFindsNone(at.clone(), reach.clone()),
+        ),
+        Screen::IdFindsNone(at, reach) => (
+            Lie::IdFindsNoneAsNoId,
+            Screen::NoId(at.clone(), reach.clone()),
+        ),
+        Screen::Archived(..)
+        | Screen::AllDone(_)
         | Screen::Notice(_)
         | Screen::Busy(_)
         | Screen::Emptied(..)
-        | Screen::Sorted(_)
+        | Screen::Sorted(..)
         | Screen::Opened(_)
         | Screen::Set(..)
         | Screen::Hidden(_)

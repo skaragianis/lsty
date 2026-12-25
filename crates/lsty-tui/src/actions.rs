@@ -5,20 +5,21 @@ use std::{
     borrow::Cow,
     cell::{Cell, OnceCell},
     collections::HashMap,
+    slice::from_ref,
 };
 
 use lsty_cli::{Inline, Places};
 use lsty_core::{
     dates::Clock,
     errs::{
-        self, After, Clause, Code, Count, Did, Fixed, Given, Msg, Notice, Nr,
-        Of, Role, Screen, Show, Shown, Source, Tasks, Verb,
+        self, Clause, Code, Count, Did, Fixed, Msg, Notice, Nr, Of, Reach,
+        Role, Screen, Show, Shown, Source, Tasks,
     },
     keys::Action,
-    list::{Claim, Snapshot, TaskId},
+    list::{Claim, Snapshot, Task, TaskId},
     ops::{
-        self, Actor, ClaimOpts, DoOpts, Env, FileRecord, Keeps, Outcome, Pass,
-        PriPair, Target, UndoRecord, Unmarked, held_back, passing,
+        self, ClaimOpts, DoOpts, Env, FileRecord, Outcome, Pass, PriPair,
+        Target, UndoRecord, Unmarked, reopens,
     },
     todotxt::{Line, Priority},
 };
@@ -32,6 +33,7 @@ use crate::{
     model::{Lost, Model},
     press::{self, Answer, Command, Refusal},
     prompt::summarize,
+    rows::Row,
     track::{Moves, Place, Stepped, Touched, Wrote, place_of, vanished},
 };
 
@@ -192,6 +194,23 @@ impl Noted for Inline {
     }
 }
 
+/// Whether the words of the refusal `why` over `tasks` name `x`.
+fn names_x(why: Refusal, tasks: &[TaskId]) -> bool {
+    match why {
+        Refusal::AllDone => true,
+        Refusal::Closed | Refusal::Archived | Refusal::NoId(_) => {
+            tasks.len() == 1
+        }
+        Refusal::Quiet
+        | Refusal::Changed
+        | Refusal::Sorted
+        | Refusal::Says(_)
+        | Refusal::Emptied
+        | Refusal::DueToday
+        | Refusal::SomeDone => false,
+    }
+}
+
 impl Model {
     /// Does a task action over the task under the cursor, or `count`
     /// tasks from it.
@@ -238,15 +257,7 @@ impl Model {
         };
         let aimed = selected.then(|| self.targets_of(tasks));
         let aimed = aimed.unwrap_or_default();
-        let mut result = self.attempt(|env| {
-            let env = Env {
-                aimed: &aimed,
-                dry: !passes,
-                unmarked: Unmarked::PassOver,
-                ..env.clone()
-            };
-            self.perform(&env, command, tasks)
-        });
+        let mut result = self.run_over((command, !passes), &aimed, tasks);
         let mut left = Left::default();
         if let Ok((outcome, _)) = &mut result {
             if passes {
@@ -281,6 +292,24 @@ impl Model {
         }
         self.scroll();
         true
+    }
+
+    /// Runs `command` over `tasks`, `dry` or to write, as a key does.
+    fn run_over(
+        &self,
+        (command, dry): (Command, bool),
+        aimed: &[Target],
+        tasks: &[TaskId],
+    ) -> errs::Result<(Outcome, Clock)> {
+        self.attempt(|env| {
+            let env = Env {
+                aimed,
+                dry,
+                unmarked: Unmarked::PassOver,
+                ..env.clone()
+            };
+            self.perform(&env, command, tasks)
+        })
     }
 
     /// Whether the message of the write under way counts the tasks it passed
@@ -711,53 +740,60 @@ impl Model {
     /// Says why a press over `tasks` writes nothing: in the error style when
     /// a task stands in the way, else as a plain message.
     pub(crate) fn refuse(&mut self, why: Refusal, tasks: &[TaskId]) {
-        let archived = Notice::SomeArchived;
-        // Words that would name `x`, which a row with nothing to reopen
-        // refuses too.
-        let names_x = tasks.len() == 1 || why == Refusal::AllDone;
-        let said = match why {
-            Refusal::Quiet => return,
-            Refusal::Sorted => Screen::Sorted(self.sort.name().to_owned()),
+        if why == Refusal::Changed {
+            return self.look_again(Fixed::ListChanged);
+        }
+        // the step is said of the rows left once the message shows
+        self.release_sticky();
+        let Some(said) = self.refusal_said(why, tasks) else {
+            return;
+        };
+        let warns = matches!(why, Refusal::Sorted | Refusal::Says(_));
+        self.message.tone = if warns { Tone::Warning } else { Tone::Alert };
+        let over = self.over_selected();
+        self.message.put(vec![Clause::Screen(said).into()], over);
+    }
+
+    /// What a refused press over `tasks` says: none where it says nothing, or
+    /// where an error said it.
+    fn refusal_said(
+        &mut self,
+        why: Refusal,
+        tasks: &[TaskId],
+    ) -> Option<Screen> {
+        // `x`, which these words would name, refuses a row with nothing to
+        // reopen, a twin and a loop, too
+        if names_x(why, tasks) {
+            if tasks.iter().any(|id| self.empties(*id)) {
+                return Some(self.emptied(tasks));
+            }
+            if self.stays_closed(tasks) {
+                return None;
+            }
+        }
+        let archived = Screen::Notice(Notice::SomeArchived);
+        Some(match why {
+            Refusal::Quiet | Refusal::Changed => return None,
+            Refusal::Sorted => {
+                let name = self.sort.name().to_owned();
+                Screen::Sorted(name, self.keys_before(false))
+            }
             Refusal::Says(notice) => Screen::Notice(notice),
             Refusal::Emptied => self.emptied(tasks),
-            Refusal::Closed
-            | Refusal::Archived
-            | Refusal::NoId(_)
-            | Refusal::AllDone
-                if names_x && tasks.iter().any(|id| self.empties(*id)) =>
-            {
-                self.emptied(tasks)
-            }
-            Refusal::Closed
-            | Refusal::Archived
-            | Refusal::NoId(_)
-            | Refusal::AllDone
-                if self.stays_closed(tasks) =>
-            {
-                let answer = Answer::CoreRefuses(Command::Reopen);
-                self.answered(answer, tasks, self.visual.is_some());
-                return;
-            }
             Refusal::Closed | Refusal::Archived => {
                 self.named(tasks, Screen::Archived, archived)
             }
-            Refusal::NoId(has_id) => match self.no_id(tasks, has_id) {
-                Ok(said) => said,
-                Err(twins) => return self.fail(&twins),
-            },
+            Refusal::NoId(has_id) => {
+                let said = self.no_id(tasks, has_id);
+                said.map_err(|twins| self.fail(&twins)).ok()?
+            }
             Refusal::AllDone => {
-                self.named(tasks, Screen::Closed, Notice::AllDone)
+                let all = Screen::AllDone(self.reach(tasks));
+                self.named(tasks, Screen::Closed, all)
             }
             Refusal::DueToday => Screen::Notice(Notice::DueToday),
             Refusal::SomeDone => Screen::Notice(Notice::SomeDone),
-            Refusal::Changed => return self.look_again(Fixed::ListChanged),
-        };
-        let said = Clause::Screen(said);
-        if matches!(why, Refusal::Sorted | Refusal::Says(_)) {
-            self.warn(said);
-        } else {
-            self.alert(said);
-        }
+        })
     }
 
     /// The words of why no id finds the task pressed, or the error of the
@@ -773,24 +809,20 @@ impl Model {
             None if has_id => Screen::IdFindsNone,
             None => Screen::NoId,
         };
-        Ok(self.named(tasks, one, Notice::SomeArchived))
+        let some = Screen::Notice(Notice::SomeArchived);
+        Ok(self.named(tasks, one, some))
     }
 
-    /// Whether a refused press is over one closed task that `x` cannot reopen,
-    /// for another line with its id or a loop it would be on: words that name
-    /// `x` would be untrue.
-    fn stays_closed(&self, tasks: &[TaskId]) -> bool {
-        let [id] = tasks else { return false };
-        let reopen = (Verb::Reopen, After::None);
-        let by = (&Actor::Human, Given::default());
-        let keeps = Keeps::default();
-        let asked = (&self.snap, &keeps);
-        self.snap.task(*id).is_some_and(|task| {
-            // of a line of the todo file, `passing` leaves it to the reopening
-            // to name the twin
-            held_back(asked, task, Source::Todo, |t| t == task) == Some(true)
-                || passing(asked, task, reopen, by) != Ok(Verb::Reopen)
-        })
+    /// Whether `x` refuses the closed `tasks`, for another line with the id
+    /// of one or a loop one would be on, having said so: words that name `x`
+    /// would be untrue. It is tried only where the list does not prove that
+    /// it goes through.
+    fn stays_closed(&mut self, tasks: &[TaskId]) -> bool {
+        if reopens(&self.snap, tasks) {
+            return false;
+        }
+        let tried = self.run_over((Command::Reopen, true), &[], tasks);
+        tried.map_err(|e| self.fail(&e)).is_err()
     }
 
     /// Whether the task is done, with nothing to reopen.
@@ -802,20 +834,50 @@ impl Model {
     /// The refusal of `x` or `dd` over `tasks`, naming by their places the
     /// ones with nothing to reopen.
     fn emptied(&self, tasks: &[TaskId]) -> Screen {
-        let alone = tasks.iter().all(|id| self.empties(*id));
-        let at = self.places_of(tasks.iter().filter(|id| self.empties(**id)));
-        Screen::Emptied(at, alone)
+        let of: Vec<_> = tasks
+            .iter()
+            .copied()
+            .filter(|id| self.empties(*id))
+            .collect();
+        let places = self.lines();
+        let shown = of.iter().filter_map(|id| self.snap.task(*id));
+        let shown = shown.map(|task| self.shown_as(task, &places));
+        Screen::Emptied(shown.collect(), self.reach(&of))
     }
 
-    /// The places of `tasks` in the list shown.
-    fn places_of<'a>(
-        &self,
-        tasks: impl Iterator<Item = &'a TaskId>,
-    ) -> Vec<Shown> {
+    /// `task` by its row, or by its words when no row shows it.
+    fn shown_as(&self, task: &Task, places: &Places) -> Shown {
+        let words = || Shown::Words(messages::words_of(self.snap.line(task)));
+        places
+            .get(&place_of(task))
+            .map_or_else(words, |&at| Shown::Row(at))
+    }
+
+    /// How a message leads to a key on the tasks `of` it names, and on no
+    /// other. The key acts on the tasks selected, on those that `gv` selects
+    /// once the `:` line is closed, or on the cursor's; on none where a panel
+    /// with no tasks has the focus.
+    fn reach(&self, of: &[TaskId]) -> Reach {
+        let acts = matches!(self.focus, Focus::List | Focus::Detail);
+        let is = |rows: &[Row]| acts && rows.iter().map(|r| &r.id).eq(of);
+        let again = || {
+            let last =
+                self.on_colon().then(|| self.last_visual_rows().ok())?;
+            last.map(|(a, c)| (a.min(c), a.max(c)))
+        };
+        let picked = self.selected_rows().or_else(again);
+        if picked.is_some_and(|(lo, hi)| is(self.rows_between(lo, hi))) {
+            return Reach::Key(self.keys_before(true));
+        }
+        let keys = self.keys_before(false);
+        if self.rows.get(self.cursor).is_some_and(|r| is(from_ref(r))) {
+            return Reach::Key(keys);
+        }
         let places = self.lines();
-        let at =
-            tasks.filter_map(|id| places.get(&place_of(self.snap.task(*id)?)));
-        at.map(|&at| Shown::Row(at)).collect()
+        let row =
+            |id: &TaskId| places.get(&place_of(self.snap.task(*id)?)).copied();
+        let rows: Option<Vec<_>> = of.iter().map(row).collect();
+        rows.map_or(Reach::Away, |rows| Reach::Rows(keys, rows))
     }
 
     /// A refusal: `one` of the name of a lone task, `many` of several (or
@@ -825,20 +887,23 @@ impl Model {
     fn named(
         &self,
         tasks: &[TaskId],
-        one: fn(Shown) -> Screen,
-        many: Notice,
+        one: fn(Shown, Reach) -> Screen,
+        many: Screen,
     ) -> Screen {
         let lone = match tasks {
             [id] => self.snap.task(*id),
             _ => None,
         };
         let Some(task) = lone else {
-            return Screen::Notice(many);
+            return many;
         };
         let todo = task.source() == Source::Todo;
-        let place = todo.then(|| self.lines().get(&place_of(task)).copied());
-        let words = || Shown::Words(messages::words_of(self.snap.line(task)));
-        one(place.flatten().map_or_else(words, Shown::Row))
+        let places = if todo {
+            self.lines()
+        } else {
+            Places::default()
+        };
+        one(self.shown_as(task, &places), self.reach(tasks))
     }
 
     /// Shows a refusal of the keys in the error style.
@@ -909,20 +974,15 @@ impl Model {
             let mut named = self.placed([msg.clone()], places);
             named.pop().unwrap_or_default()
         };
-        // the detail panel takes the keys of NORMAL, over a selection too;
-        // the `<Esc>` of a `:` line ends VISUAL too
-        let visual = self.focus == Focus::List
-            && !self.on_colon()
-            && self.visual.is_some();
-        let esc = usize::from(self.line.is_some()) + usize::from(visual);
+        let keys = self.keys_before(false);
         let show = |at: Option<&errs::At>| {
             at.and_then(task).map_or_else(
-                || Show::new(esc, false, Vec::new()),
-                |t| scope.shown_by(&self.snap, t, esc),
+                || Show::new(keys, false, Vec::new()),
+                |t| scope.shown_by(&self.snap, t, keys),
             )
         };
         let aimed = self.over_selected().then(|| self.keys_before(true));
-        hint.tail((places, self.keys_before(false), aimed), show, said)
+        hint.tail((places, keys, aimed), show, said)
     }
 }
 
