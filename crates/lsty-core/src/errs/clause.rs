@@ -914,20 +914,23 @@ pub enum Screen {
     Notice(Notice),
     /// The file named is locked by another writer.
     Busy(String),
-    /// The one archived task, by its row or its words, can't take the key.
-    Archived(Shown),
-    /// The one done task can't take the key.
-    Closed(Shown),
-    /// The archived task has no id for a `dep:`.
-    NoId(Shown),
+    /// The one archived task, by its row or its words, can't take the key;
+    /// `x` does.
+    Archived(Shown, Reach),
+    /// The one done task can't take the key; `x` does.
+    Closed(Shown, Reach),
+    /// Every task is done, and can't take the key; `x` does.
+    AllDone(Reach),
+    /// The archived task has no id for a `dep:`; `x` comes first.
+    NoId(Shown, Reach),
     /// The archived task's id, not one lsty may write, finds no task for
-    /// a `dep:`.
-    IdFindsNone(Shown),
-    /// Reopening would leave the tasks named empty; `true` when the press
-    /// covers no other task.
-    Emptied(Vec<Shown>, bool),
-    /// The view is sorted by this field.
-    Sorted(String),
+    /// a `dep:`; `x` comes first.
+    IdFindsNone(Shown, Reach),
+    /// Reopening would leave the tasks named empty; `dd` deletes them.
+    Emptied(Vec<Shown>, Reach),
+    /// The view is sorted by this field; `:sort manual` ends that, after
+    /// its keys.
+    Sorted(String, Before),
     /// What was opened.
     Opened(String),
     /// A setting was set, and saved to the path when it was.
@@ -958,8 +961,8 @@ pub enum Screen {
     Value(String),
 }
 
-/// The keys that lead from where a message is read to where the command it
-/// names runs as printed.
+/// The keys that lead from where a message is read to where the command or
+/// the key it names runs as printed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Before {
     /// So many `<Esc>`.
@@ -976,28 +979,41 @@ impl Default for Before {
     }
 }
 
+/// How the step of a key is said of the tasks a message names: a key acts
+/// on the selection or the cursor's task, whichever tasks those are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// After these keys the key acts on exactly those tasks.
+    Key(Before),
+    /// It would act on others: the command of the key, after these keys, on
+    /// the numbers of the rows the tasks have.
+    Rows(Before, Vec<usize>),
+    /// One of the tasks has no row, so no step is said.
+    Away,
+}
+
 /// The steps that show a task no row shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Show {
-    esc: usize,
+    keys: Before,
     gc: bool,
     switches: Vec<Hidden>,
 }
 
 impl Show {
     /// `gc` when `gc` or when no switch is named, so there is always a
-    /// step; then each of `switches`, all after `esc` presses of `<Esc>`.
+    /// step; then each of `switches`, all after `keys`.
     #[must_use]
-    pub const fn new(esc: usize, gc: bool, switches: Vec<Hidden>) -> Self {
+    pub const fn new(keys: Before, gc: bool, switches: Vec<Hidden>) -> Self {
         let gc = gc || switches.is_empty();
-        Self { esc, gc, switches }
+        Self { keys, gc, switches }
     }
 
-    /// How many `<Esc>` come first: an open line and VISUAL take neither
-    /// `gc` nor a switch.
+    /// The keys that come first: an open line or field and VISUAL take
+    /// neither `gc` nor a switch.
     #[must_use]
-    pub const fn esc(&self) -> usize {
-        self.esc
+    pub const fn keys(&self) -> Before {
+        self.keys
     }
 
     /// Whether `gc` is a step.
@@ -1040,7 +1056,6 @@ pub enum Notice {
     DueToday,
     SomeDone,
     SomeArchived,
-    AllDone,
     PutBack,
     NoLink,
     NoLastVisual,

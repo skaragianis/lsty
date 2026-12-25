@@ -23,7 +23,7 @@ C
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- V  sorted by priority — press s for manual order  sort(priority)  x done              3|3│2  9.9.9
+ V  sorted by priority — <Esc>, then :sort manual for manual order  sort(priority)     3|3│2  9.9.9
 -- a-file --
 B
 (B) A

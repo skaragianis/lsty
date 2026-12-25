@@ -23,7 +23,7 @@ Buy bread +home
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  empty task — use dd to delete  sort(manual)  <CR> commit  <C-g> cancel           1|2│1|0  9.9.9
+ I  empty task — use <C-g>, then dd to delete  sort(manual)  <CR> commit             1|2│1|0  9.9.9
 -- a-file --
 Buy milk
 Buy bread +home
@@ -37,7 +37,7 @@ Buy bread +home
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  empty task — use dd to delete  sort(manual)  <CR> commit  <C-g> cancel           2|2│1|6  9.9.9
+ I  empty task — use <C-g>, then dd to delete  sort(manual)  <CR> commit             2|2│1|6  9.9.9
 -- b-file --
 Buy milk
 Buy bread +home

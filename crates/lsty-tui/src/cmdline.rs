@@ -1,6 +1,8 @@
 //! The `:` line: the commands of the screen itself, and every command
 //! of the command line run as one write or shown as a read.
 
+use std::cell::OnceCell;
+
 use lsty_cli::{
     Inline, Shown, inline_command, inline_names, run_inline, takes_no_tasks,
 };
@@ -9,7 +11,7 @@ use lsty_core::{
     dates::Clock,
     errs::{self, Code, Error, Fail, Invalid, Msg, Tui},
     keys::Action,
-    list::{SortField, Task},
+    list::{SortField, Task, TaskId},
     ops::{Env, Target, Unmarked},
     theme,
 };
@@ -188,6 +190,8 @@ pub(crate) fn invalid(command: &str, problem: Fail) -> Error {
 struct Range {
     targets: Vec<Target>,
     refusal: Option<Refusal>,
+    /// The tasks it refused, once it did.
+    refused: OnceCell<Vec<TaskId>>,
 }
 
 /// Whether a command wrote nothing.
@@ -244,16 +248,10 @@ impl Model {
         }
         words[0] = first;
         let (ids, tasks) = if range {
-            let Some((lo, hi)) = self.range_rows() else {
+            let Some((ids, range)) = self.range_of(&words[0]) else {
                 return Vec::new();
             };
-            let rows = self.rows_between(lo, hi);
-            let ids = ids_of(rows);
-            let at =
-                |row: &Row| Target::at(row.source, i64::from(row.nr.get()));
-            let targets = rows.iter().map(at).collect();
-            let refusal = self.range_refusal(&words[0], lo, hi);
-            (ids, Some(Range { targets, refusal }))
+            (ids, Some(range))
         } else {
             (Vec::new(), None)
         };
@@ -262,7 +260,31 @@ impl Model {
             cmds = m.run_words(&words, own, tasks.as_ref());
             cmds.is_some()
         });
+        self.say_refused(tasks.as_ref());
         cmds.unwrap_or_default()
+    }
+
+    /// Says why the command over `range` was refused, if it was: once the
+    /// selection is back, as the hint is of it.
+    fn say_refused(&mut self, range: Option<&Range>) {
+        if let Some(range) = range
+            && let (Some(why), Some(of)) = (range.refusal, range.refused.get())
+        {
+            self.refuse(why, of);
+        }
+    }
+
+    /// The tasks of the range the line named, for `command`.
+    fn range_of(&mut self, command: &str) -> Option<(Vec<TaskId>, Range)> {
+        let (lo, hi) = self.range_rows()?;
+        let rows = self.rows_between(lo, hi);
+        let at = |row: &Row| Target::at(row.source, i64::from(row.nr.get()));
+        let range = Range {
+            targets: rows.iter().map(at).collect(),
+            refusal: self.range_refusal(command, lo, hi),
+            refused: OnceCell::new(),
+        };
+        Some((ids_of(rows), range))
     }
 
     /// Runs the words of a line that parsed: the number jump, a command of
@@ -444,7 +466,7 @@ impl Model {
                 // reading it ran on taken.
                 let refusal =
                     range.and_then(|r| r.refusal).filter(|_| no_op(&shown.0));
-                if let (Some(why), (Inline::Wrote(out), clock)) =
+                if let (Some(_), (Inline::Wrote(out), clock)) =
                     (refusal, &shown)
                 {
                     self.accept_read(out.read(), clock);
@@ -453,7 +475,7 @@ impl Model {
                         .filter_map(|t| self.snap.at(t.source(), t.nr()))
                         .map(Task::task_id)
                         .collect();
-                    self.refuse(why, &chosen);
+                    range.map(|r| r.refused.set(chosen));
                     return false;
                 }
                 self.show_inline(shown, words, tasks.map(<[_]>::len));

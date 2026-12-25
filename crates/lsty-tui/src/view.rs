@@ -3,7 +3,7 @@
 
 use lsty_core::{
     config::Hidden,
-    errs::Show,
+    errs::{Before, Show},
     list::{Snapshot, Task},
     query::{self, Category, Query},
 };
@@ -33,15 +33,15 @@ impl Scope<'_> {
             || self.asked.contains(&Category::Archived)
     }
 
-    /// Every step that shows `task` of `snap`, after `esc` presses of
-    /// `<Esc>`: `gc` when the filter text does not match it, which drops
-    /// the categories that text asks for, then each switch that still
-    /// hides it once those before are on.
+    /// Every step that shows `task` of `snap`, after `keys`: `gc` when the
+    /// filter text does not match it, which drops the categories that text
+    /// asks for, then each switch that still hides it once those before are
+    /// on.
     pub(crate) fn shown_by(
         &self,
         snap: &Snapshot,
         task: &Task,
-        esc: usize,
+        keys: Before,
     ) -> Show {
         let gc = !self.query.matches(snap, task, &self.ctx);
         let asked: &[Category] = if gc { &[] } else { &self.asked };
@@ -51,7 +51,7 @@ impl Scope<'_> {
             switches.push(what);
             shows.flip(what);
         }
-        Show::new(esc, gc, switches)
+        Show::new(keys, gc, switches)
     }
 }
 

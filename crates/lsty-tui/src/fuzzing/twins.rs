@@ -252,11 +252,9 @@ impl Refusal<'_> {
     }
 
     /// The line `at` of todo.txt is no row, and `show` has each switch that
-    /// is off and hides it, `gc` when none does, after the `<Esc>` to the
-    /// list.
+    /// is off and hides it, `gc` when none does.
     fn shown_by(&self, show: &Show, at: Spot) {
         let name = self.press.name;
-        assert_eq!(show.esc(), self.press.escapes, "{name}");
         assert!(!self.rows.values().any(|r| *r == at), "shown: {name}");
         let line = line_at(self.press.files[1], at)
             .unwrap_or_else(|| panic!("no line {at:?}: {name}"));

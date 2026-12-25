@@ -355,6 +355,8 @@ struct Side {
     steps: claims::Steps,
     /// The last selection, while the fuzz knows which lines it held.
     last: Option<remembered::Remembered>,
+    /// What the message of the last step leads to ([`Side::lead`]).
+    led: hinted::Steps,
     /// The files before the last key, in a list that keeps them: only the
     /// replay of a failed run, which says them ([`hints_property`]).
     before_key: Option<Files>,
@@ -401,6 +403,7 @@ impl Side {
             clip: Clip::default(),
             steps: claims::Steps::default(),
             last: None,
+            led: None,
             before_key: None,
         }
     }
@@ -516,7 +519,6 @@ impl Side {
         let draft = pressed::draft(&self.model, typed, [&before.0, &wrote]);
         let mut press = Press {
             said: Message::shown(&self.model.message),
-            escapes: self.escapes(),
             was: &was,
             listed: &listed,
             closed,
@@ -553,6 +555,7 @@ impl Side {
             }
             _ => {}
         }
+        self.led = self.led(&press, &now).filter(|_| unread.is_none());
         self.hold(&press, &now, [&before.0, &wrote]);
         press.keep_rows();
         self.remember(made, &press, (asked, unread.is_none()));
@@ -591,6 +594,7 @@ impl Side {
         for &(keys, aimed) in &press.said.keys {
             assert_eq!(keys, self.ends(aimed), "keys of a hint: {name}");
         }
+        self.led(press, now);
         claims::counts_held(press, &self.board, &self.clip);
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
@@ -1505,8 +1509,10 @@ fn hints_run(data: &[u8], keeps: bool) -> Result<(), Box<dyn Any + Send>> {
     catch_unwind(AssertUnwindSafe(|| {
         let mut bytes = steps.iter().copied();
         while let Some(op) = bytes.next() {
+            side.led = None;
             step(&mut side, op, &mut bytes, &mut trail);
         }
+        side.lead(&trail);
     }))
     .inspect_err(|_| {
         if let Some(before) = &side.before_key {

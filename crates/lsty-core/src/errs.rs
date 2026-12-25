@@ -17,9 +17,9 @@ pub use clause::{
     Accepted, Access, Added, After, Back, Before, Blocker, ById, Call, Clause,
     Count, Did, Fail, Failed, File, Filter, First, Fixed, FoundBy, Given,
     Hidden, Hint, Invalid, Notice, Of, Op, Operator, Pass, Phrase, Piece,
-    Refusal, Role, Screen, Section, SetIn, Settle, Shell, Show, Shown, Skip,
-    Status, Sys, TaskWords, Tasks, Token, Tui, Usage, Verb, Waits, Way, Why,
-    Words,
+    Reach, Refusal, Role, Screen, Section, SetIn, Settle, Shell, Show, Shown,
+    Skip, Status, Sys, TaskWords, Tasks, Token, Tui, Usage, Verb, Waits, Way,
+    Why, Words,
 };
 pub use quote::{Escapes, Guard, SHELL, quote, shown};
 pub(crate) use said::{LineRef, Staged, StagedRow};

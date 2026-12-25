@@ -158,7 +158,7 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
         }
         Step(switches, n) => {
             let nr = lsty_core::todotxt::Nr::new(n).unwrap();
-            let show = Show::new(0, false, Vec::from(switches));
+            let show = Show::new(Before::Esc(0), false, Vec::from(switches));
             Some(C::Screen(Screen::Shows(show, Place::Line(nr))))
         }
         Of(source) => {
@@ -312,7 +312,6 @@ fn passes(
     let run = || {
         let press = Press {
             said,
-            escapes: 0,
             was: &rows,
             listed: before,
             closed: None,

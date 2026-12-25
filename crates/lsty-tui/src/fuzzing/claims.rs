@@ -395,7 +395,8 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
         }
         (None, Kind::Over(over)) => over_held(*over, press),
         (None, Kind::Closed(name, shut)) => {
-            press.closed.as_ref() == Some(name) && shut_held(*shut, press)
+            closed_now(press, now).as_ref() == Some(name)
+                && shut_held(*shut, press)
         }
         (None, Kind::NoTask(typed)) => match typed.strip_prefix("id:") {
             Some(id) => holders(files[1], id.as_bytes()).is_empty(),
@@ -409,6 +410,20 @@ fn left_held(c: &Clause, press: &Press<'_>, now: &Rows) -> Option<bool> {
         }
         _ => return None,
     })
+}
+
+/// [`Press::closed`], by the rows left where the key let go of the sticky
+/// tasks, its own among them or not.
+fn closed_now(press: &Press<'_>, now: &Rows) -> Option<Shown> {
+    let closed = press.closed.clone()?;
+    let stays = now.len() == press.was.len();
+    let (&[at], Shown::Row(_), false) = (press.over, &closed, stays) else {
+        return Some(closed);
+    };
+    let row = now.iter().find(|(_, shown)| **shown == at);
+    let line = Line::parse(line_at(press.listed, at).unwrap_or_default());
+    let words = || Shown::Words(words_of(&line));
+    Some(row.map_or_else(words, |(row, _)| Shown::Row(*row)))
 }
 
 /// Whether the one line the rule of a refused key read (of the files the

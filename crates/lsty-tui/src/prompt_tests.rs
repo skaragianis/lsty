@@ -408,7 +408,7 @@ const COUNTED: &[Counted] = &[
     (
         "A id:a\ndep:a\n",
         "/A<CR>Vd",
-        "line 2 would be empty, not shown \u{2014} <Esc> gc shows it",
+        "line 2 would be empty, not shown \u{2014} <Esc>, then gc shows it",
     ),
     (
         "A id:a dep:old/key\nB id:old/key dep:a t:2099-01-01\n",
@@ -419,17 +419,17 @@ const COUNTED: &[Counted] = &[
     (
         "A id:k\nB id:k\nC\n",
         "/C<CR>V:dep on id:k<CR>",
-        "id:k is on 2 lines \u{2014} <Esc> gc shows line 1",
+        "id:k is on 2 lines \u{2014} <Esc>, then gc shows line 1",
     ),
     (
         "A id:k\nB id:k\nC\n",
         "/C<CR>gtdep:k<CR>",
-        "id:k is on 2 lines \u{2014} <Esc> gc shows line 1",
+        "id:k is on 2 lines \u{2014} <Esc>, then gc shows line 1",
     ),
     (
         "A id:k\nB id:k\nC\n",
         "/C<CR>Vgtdep:k<CR>",
-        "id:k is on 2 lines \u{2014} <Esc><Esc> gc shows line 1",
+        "id:k is on 2 lines \u{2014} <Esc><Esc>, then gc shows line 1",
     ),
     // the refusal names the lines that stay, not another one selected
     (
@@ -437,17 +437,22 @@ const COUNTED: &[Counted] = &[
         ":set auto_archive<CR>/+A<CR>:untag 1 +A<CR>2x",
         "id:b is on 2 lines, also on line 3 \u{2014} gc shows line 1",
     ),
-    // VISUAL takes an `<Esc>` only while the list has the focus: from [2]
-    // the one that leaves the panel keeps it
+    // from [2] one `<Esc>` leaves the panel and one ends VISUAL
     (
         "A id:a\ndep:a\n",
         "/A<CR>V<Esc>zi<C-w>2gvdd",
-        "line 2 would be empty, not shown \u{2014} gc shows it",
+        "line 2 would be empty, not shown \u{2014} <Esc><Esc>, then gc shows it",
     ),
     (
         "A id:k\nB id:k\nC\n",
         "/C<CR>V<Esc>zi<C-w>2gvgtdep:k<CR>",
-        "id:k is on 2 lines \u{2014} <Esc> gc shows line 1",
+        "id:k is on 2 lines \u{2014} <Esc><Esc><Esc>, then gc shows line 1",
+    ),
+    // a field takes `gc` as text
+    (
+        "A id:k\nB id:k\nC\n",
+        "/C<CR>A dep:k<Esc>",
+        "id:k is on 2 lines \u{2014} <C-g>, then gc shows line 1",
     ),
     // every switch that hides the first twin is named, Later before Blocked
     (
@@ -502,7 +507,7 @@ const COUNTED: &[Counted] = &[
     (
         "x 2026-12-01 A id:k\nB id:k\nD\n",
         ":set hidden_tasks=<CR>/D<CR>:do id:k<CR>",
-        "id:k is on 2 lines \u{2014} <Esc> gc shows line 1",
+        "id:k is on 2 lines \u{2014} <Esc>, then gc shows line 1",
     ),
     // an id looked up acts on no line: the hint is of the first line `:id`
     // can take, though the first twin has no row and another has
@@ -988,7 +993,7 @@ const COUNTED: &[Counted] = &[
     (
         ALL_DONE,
         "Vj:Wontdo<CR>",
-        "all are done \u{2014} x reopens them",
+        "all are done \u{2014} <Esc>gv, then x reopens them",
     ),
     // A task passed over has no claim note, in the press or the history.
     (DUE_CLAIMED, "2gD", "1 task due today; 1 task already due"),
@@ -1451,7 +1456,7 @@ fn a_hint_shows_the_step_only_for_a_task_that_cannot_be_typed() {
     for (hint, want) in rows {
         let show = |at: Option<&errs::At>| {
             let later = at.filter(|at| at.nr == nr(2)).map(|_| Hidden::Later);
-            Show::new(0, false, later.into_iter().collect())
+            Show::new(Before::Esc(0), false, later.into_iter().collect())
         };
         let at = (&Places::new(), Before::default(), None);
         let got = hint.tail(at, show, Clone::clone);
@@ -1472,19 +1477,41 @@ fn a_hint_shows_the_step_only_for_a_task_that_cannot_be_typed() {
     assert_eq!(errs::lossy(&got), " \u{2014} gc shows line 9");
 }
 
+/// Of each row of [`COUNTED`] with a command after `<C-g>`, what the command
+/// says and what the keys of the row say after it.
+const STEPS: [[&str; 2]; 6] = [
+    [
+        "1 done: A; id:a is on 2 lines of todo.txt",
+        "2: a text edit can't change a stamp \u{2014} use <C-g>, then :do 2",
+    ],
+    [
+        "1 is now id:bzzn (was id:a)",
+        "1: a text edit can't change a stamp \u{2014} use <C-g>, then :do 1",
+    ],
+    ["1 is now id:2gx1 (was id:k)", "1 added as id:t002: Z"],
+    ["1 is now id:2gx1 (was id:k)", "2 added as id:t002: Z"],
+    ["1 no longer waits for 2", "1 added as id:t002: Z"],
+    ["2 no longer waits for 1", "3 added as id:t002: Z"],
+];
+
 #[test]
 fn several_tasks_are_counted() {
+    let mut steps = STEPS.iter();
     for &(list, typed, want) in COUNTED {
         let got = said_of(list, 41, typed);
         assert_eq!(got.as_deref(), Some(want), "{typed}");
-        // the command after the keys, typed as printed, clears the refusal
-        if let Some((_, call)) = want.split_once("<C-g>, then ") {
+        // the command after the keys, typed as printed, runs
+        if let Some((_, call)) = want.split_once("<C-g>, then :") {
             let call = call.split(" gives ").next().unwrap_or(call);
             let call = call.trim_end_matches(" first");
-            let again = format!("{typed}<C-g>{call}<CR>{typed}");
-            assert_ne!(said_of(list, 41, &again), got, "{again}");
+            let step = format!("{typed}<C-g>:{call}<CR>");
+            let says = [&step, &format!("{step}{typed}")]
+                .map(|typed| said_of(list, 41, typed).unwrap_or_default());
+            let want = steps.next().map(|says| says.map(str::to_owned));
+            assert_eq!(Some(says), want, "{step}");
         }
     }
+    assert_eq!(steps.next(), None, "a step no row has");
 }
 
 #[test]

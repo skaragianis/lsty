@@ -933,7 +933,7 @@ fn the_field_shows_its_number_only_with_the_numbers_on() {
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table")]
 fn a_field_opens_a_gap_before_a_twins_id() {
-    const EMPTY: &str = "empty task — use dd to delete";
+    const EMPTY: &str = "empty task — use <C-g>, then dd to delete";
     let t = "x 2026-09-01 Twin id:k\n";
     let s = "";
     let a = "(A) id:k";

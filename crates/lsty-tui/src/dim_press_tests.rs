@@ -326,6 +326,7 @@ fn a_refused_press_does_not_wait_for_a_held_lock() {
     let blocked = Some(blocked);
     for (shown, first, to, key, says) in [
         (CLOSED, "gg", REOPENED, "T", done),
+        (CLOSED, "gg", "New\n", "T", done),
         ("", "", "New\n", "x", None),
         ("", "", "New\n", "dd", None),
         (BLOCKED, "jVj", NO_BLOCKER, "x", by_x),

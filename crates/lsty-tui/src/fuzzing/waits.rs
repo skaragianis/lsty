@@ -297,7 +297,7 @@ pub(super) fn blocked(
         }
         (None, _) => Some(Then::Finish(None)),
     };
-    let then = typable(then, press.escapes);
+    let then = typable(then);
     let want = Blocked {
         by: by.collect(),
         cycle: !back.is_empty(),
@@ -400,9 +400,7 @@ fn cuts(press: &Press<'_>, now: &Rows, at: Spot) -> Option<Vec<Then>> {
     let at = half_of(files, at);
     let (open, there) = opened(files, &[at]);
     let first = *links_back(&open, there[0]).first()?;
-    let step = |from, on: &[Spot]| {
-        typable(Some(undep(now, files, from, on)), press.escapes)
-    };
+    let step = |from, on: &[Spot]| typable(Some(undep(now, files, from, on)));
     if at.0 == 0 {
         return Some(step(at, &[first]).into_iter().collect());
     }
@@ -433,7 +431,7 @@ pub(super) fn cut_held(
     let cuts = cuts(press, now, task)?;
     Some(match &c.hint {
         Some(Hinted::Cut(then)) => cuts.contains(then),
-        Some(Hinted::Step(escapes)) => cuts.contains(&Then::Step(*escapes)),
+        Some(Hinted::Step) => cuts.contains(&Then::Step),
         hint => hint.is_none() && cuts.is_empty(),
     })
 }
@@ -478,7 +476,7 @@ fn waited(files: &Files, with: &[Spot]) -> bool {
 
 /// `then`, or, where it would name a task by its line, which no command
 /// does, the step that shows it.
-fn typable(then: Option<Then>, escapes: usize) -> Option<Then> {
+fn typable(then: Option<Then>) -> Option<Then> {
     let line = |n: &Name| matches!(n, Name::Line(_));
     let lost = match &then {
         Some(Then::Finish(Some(names)) | Then::Do(names)) => {
@@ -488,11 +486,7 @@ fn typable(then: Option<Then>, escapes: usize) -> Option<Then> {
         Some(Then::NewId(name)) => line(name),
         _ => false,
     };
-    if lost {
-        Some(Then::Step(escapes))
-    } else {
-        then
-    }
+    if lost { Some(Then::Step) } else { then }
 }
 
 /// The tasks the hint of a do over `targets`, refused as blocked at `at`,
@@ -591,7 +585,7 @@ pub(super) fn cycle_opens(press: &Press<'_>, now: &Rows, said: &Cycle) {
         }
         undep(now, files, from, &on)
     });
-    let then = typable(then, press.escapes);
+    let then = typable(then);
     assert_eq!(said.then, then, "{said:?}: {key}");
 }
 

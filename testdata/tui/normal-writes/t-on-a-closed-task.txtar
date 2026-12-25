@@ -55,7 +55,7 @@ x 2026-09-01 Decided wontdo:true
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  all are done — x reopens them  sort(manual)  n new  x reopen  gD today  dd delete    2|3  9.9.9
+ N  all are done — :reopen 2,3 reopens them  sort(manual)  n new  x reopen  gD today     2|3  9.9.9
 -- selection-refused --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  2   Open                                                                                        │
