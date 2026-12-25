@@ -97,10 +97,10 @@ fn reopen_held(
     let Some(task) = c.name.as_ref().map(line) else {
         return false;
     };
-    // the core reads the step off the files before the key
-    let step = |at, with: &[Spot]| step_back(press.files[0], at, with);
-    let was = press.back(task).unwrap_or(task);
-    let alone = step(was, &[was]);
+    // read off the files the key left, which the person runs it on; a
+    // refusal left them as they were
+    let step = |at, with: &[Spot]| step_back(press.files[1], at, with);
+    let alone = step(task, &[task]);
     let each = call.contains(&task)
         && call.iter().all(|&at| step(at, call) == REOPEN);
     match (press.said.selected, each) {

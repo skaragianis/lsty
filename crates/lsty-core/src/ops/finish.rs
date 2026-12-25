@@ -153,8 +153,8 @@ fn finish_task(
     // file, and a press on tasks leaves it be.
     let left_be = source == Source::Done && env.unmarked == Unmarked::PassOver;
     if line.is_done() || left_be {
-        let (why, hint) = already_done(tx, id, line, opts.wontdo);
-        tx.pass(id, (why, None), hint);
+        let (why, back) = already_done(line, opts.wontdo);
+        tx.pass(id, (why, None), back);
         return Ok(());
     }
     refuse_unready(tx, env, task, fin)?;
@@ -205,24 +205,17 @@ fn named_tasks(tx: &Tx, targets: &[Target]) -> HashSet<TaskId> {
     targets.iter().filter_map(found).collect()
 }
 
-/// Why, and what follows it, a command says about a task that is already
-/// done, won't do or (an unmarked line of the done file) archived: the way
-/// to change that, as the task was given, unless the command repeats it.
-pub(super) fn already_done(
-    tx: &Tx,
-    id: TaskId,
-    line: &Line,
-    wontdo: bool,
-) -> (Pass, Option<Hint>) {
+/// Why a command passes over a task that is already done, won't do or (an
+/// unmarked line of the done file) archived, and whether the way to change
+/// that follows, as it does unless the command repeats it.
+pub(super) fn already_done(line: &Line, wontdo: bool) -> (Pass, bool) {
     let why = closed_as(line);
     let repeats = if wontdo {
         Pass::AlreadyWontdo
     } else {
         Pass::AlreadyDone
     };
-    let task = tx.task(id).filter(|_| why != repeats);
-    let hint = task.map(|task| tx.step(task, Verb::Reopen, After::First));
-    (why, hint)
+    (why, why != repeats)
 }
 
 /// What a command that passes over the closed task of `line` says it is.

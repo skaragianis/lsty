@@ -768,22 +768,51 @@ impl Tx {
         self.messages.push(message.into());
     }
 
-    /// Adds a message that says why a task was left as it was: the
-    /// reason, then `tail`.
+    /// Adds a message that says why a task was left as it was, which
+    /// [`Tx::steps_back`] ends with the step `back` from it.
     pub(super) fn pass(
         &mut self,
         id: TaskId,
         (why, due): (Pass, Option<Date>),
-        hint: Option<Hint>,
+        back: bool,
     ) {
         // Every pass is of the task the call is on, the last one marked.
         self.passes.push(Passed {
             at: self.primary.len().saturating_sub(1),
             why,
             message_at: Some(self.messages.len()),
+            back,
         });
-        let said = self.name(id).of(Of::Pass(why, due.map(Into::into)));
-        self.say(hint.into_iter().fold(said, Msg::with));
+        let mut said = self.name(id).of(Of::Pass(why, due.map(Into::into)));
+        if back {
+            said.clauses_mut().reserve(1);
+        }
+        self.say(said);
+    }
+
+    /// Ends what was said of each closed task passed over with the step back
+    /// from it, which the person takes on the list `after` the write: there
+    /// the task is the one of `tasks` at its place.
+    pub(super) fn steps_back(
+        &self,
+        messages: &mut [Msg],
+        tasks: &[TaskId],
+        after: &Snapshot,
+    ) {
+        let keeps = Keeps::default();
+        for pass in self.passes.iter().filter(|p| p.back) {
+            let read = self.primary.get(pass.at).and_then(|p| p.was);
+            let now = tasks.get(pass.at).and_then(|&t| after.task(t));
+            let said = pass.message_at.and_then(|at| messages.get_mut(at));
+            let (Some(read), Some(now), Some(said)) = (read, now, said) else {
+                continue;
+            };
+            let by = (&self.actor, self.given);
+            let want = (Verb::Reopen, After::First);
+            let named = (self.typed(read), now);
+            let hint = step_of((after, &keeps, by), want, named, None);
+            said.clauses_mut().push(hint.into());
+        }
     }
 
     /// Takes out the passes that are untrue once the plan is over: a move
