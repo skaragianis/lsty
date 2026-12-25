@@ -75,10 +75,9 @@ impl<'a> Text<'a> for Vec<u8> {
     }
 }
 
-/// The text and the names of a message, built in order, and the keys its
-/// commands come after.
+/// The text and the names of a message, built in order.
 #[derive(Default)]
-struct W<'a>(Vec<Part<'a>>, Before);
+struct W<'a>(Vec<Part<'a>>);
 
 impl<'a> W<'a> {
     fn t(mut self, text: impl Text<'a>) -> Self {
@@ -94,16 +93,10 @@ impl<'a> W<'a> {
         self
     }
 
-    /// The message with its commands after `keys`.
-    fn after(self, keys: &Before) -> Self {
-        Self(self.0, *keys)
-    }
-
     /// A command the caller runs, as the call ran: its list and its actor;
-    /// after its keys.
-    fn lsty(self) -> Self {
-        let keys = before(self.1);
-        self.t(keys).program()
+    /// after its `keys`.
+    fn lsty(self, keys: Before) -> Self {
+        self.t(before(keys)).program()
     }
 
     /// How a command starts.
@@ -232,8 +225,8 @@ fn said(clause: &Clause) -> W<'_> {
         Clause::TakesNoTasks(name) => w.t(name).t(" takes no selected tasks"),
         Clause::NothingReady(skips) => w.t(nothing_ready(skips)),
         Clause::Said(said) => w.t(fixed_words(*said)),
-        Clause::Hint(keys, hint) => hinted(w.after(keys), hint),
-        Clause::Tail(keys, hint) => hinted(w.t(" — ").after(keys), hint),
+        Clause::Hint(keys, hint) => hinted(w, *keys, hint),
+        Clause::Tail(keys, hint) => hinted(w.t(" \u{2014} "), *keys, hint),
         Clause::Way(way, true) => w.t(way_words(*way, "undid", "redid")),
         Clause::Way(way, false) => {
             w.t("can't ").t(way_words(*way, "undo", "redo"))
@@ -604,40 +597,43 @@ fn nothing_ready(skips: &[(usize, Skip)]) -> String {
     }
 }
 
-fn hinted<'a>(w: W<'a>, hint: &'a Hint) -> W<'a> {
+/// The words of `hint`, its command after `keys`.
+fn hinted<'a>(w: W<'a>, keys: Before, hint: &'a Hint) -> W<'a> {
     match hint {
-        Hint::Run(call) => ran(w.t("use ").lsty(), call),
+        Hint::Run(call) => ran(w.t("use ").lsty(keys), call),
         Hint::Undep(task, on) => {
-            let w = w.t("use ").lsty().t("undep ").n(task).t(" on");
+            let w = w.t("use ").lsty(keys).t("undep ").n(task).t(" on");
             on.iter().fold(w, |w, b| w.t(" ").n(b)).t(" first")
         }
         Hint::Blocked(or) => {
             let w = w.t("finish what it waits for first");
             match or {
-                Some(or) => hinted(w.t(", or "), or),
+                Some(or) => hinted(w.t(", or "), keys, or),
                 None => w,
             }
         }
-        Hint::StartFirst(call) => ran(w.t("start it first: ").lsty(), call),
+        Hint::StartFirst(call) => {
+            ran(w.t("start it first: ").lsty(keys), call)
+        }
         Hint::NewId(at, expect) => w
             .t("use ")
-            .lsty()
+            .lsty(keys)
             .t("id ")
             .n(at)
             .t(format!(" {expect} to give one a new id")),
         Hint::RenewId(at, expect) => w
             .t("use ")
-            .lsty()
+            .lsty(keys)
             .t("id ")
             .n(at)
             .t(format!(" {expect} to give it a new id")),
-        Hint::ById(by) => by_id(w, by),
+        Hint::ById(by) => by_id(w, keys, by),
         Hint::PriorityFirst(p) => {
             w.t(format!("give the priority first, as ({p})"))
         }
         // no command to type as it is
         Hint::Usage(synopsis) => w.t("usage: ").program().t(synopsis),
-        Hint::Words(words) => hint_words(w, *words),
+        Hint::Words(words) => hint_words(w, keys, *words),
         Hint::KeptIn(path) => w.t(format!("your text is in {path}")),
         Hint::NowOn(id, names) => {
             w.t(format!("id:{id} is now on ")).list(names)
@@ -674,12 +670,12 @@ fn options(w: W<'_>, given: Given) -> W<'_> {
 }
 
 /// A hint that names tasks by id in place of their numbers.
-fn by_id<'a>(w: W<'a>, by: &'a ById) -> W<'a> {
+fn by_id<'a>(w: W<'a>, keys: Before, by: &'a ById) -> W<'a> {
     match by {
         ById::Use(verb, handle, expect, given) => {
             let w = w
                 .t("use id: \u{2014} ")
-                .lsty()
+                .lsty(keys)
                 .t(format!("{} {handle} {expect}", verb.name()));
             options(w, *given)
         }
@@ -695,22 +691,22 @@ fn by_id<'a>(w: W<'a>, by: &'a ById) -> W<'a> {
     }
 }
 
-fn hint_words(w: W<'_>, words: Words) -> W<'_> {
+fn hint_words(w: W<'_>, keys: Before, words: Words) -> W<'_> {
     match words {
-        Words::Help => w.t("run \"").lsty().t("help\""),
+        Words::Help => w.t("run \"").lsty(keys).t("help\""),
         Words::HelpCommands => {
-            w.t("run \"").lsty().t("help\" for the commands")
+            w.t("run \"").lsty(keys).t("help\" for the commands")
         }
         Words::Ended => w.t("ended: is written by lsty do"),
         Words::OwnBlocked => w.t("work on the blocker or stop the claim"),
         Words::Unstarted => w.t("write it without started:"),
         Words::Claimed => w
             .t("pick another task with ")
-            .lsty()
+            .lsty(keys)
             .t("next; pass --takeover only when told to"),
         Words::Takeover => w.t("use --takeover"),
         Words::NextWrite => w.t("the next write finishes it"),
-        Words::Addm => w.t("use ").lsty().t("addm for several tasks"),
+        Words::Addm => w.t("use ").lsty(keys).t("addm for several tasks"),
         Words::IdEachLine => w.t("write id:ID in each line"),
         Words::PrefixWord => {
             w.t("the text is only a prefix-like word; reword it first")
