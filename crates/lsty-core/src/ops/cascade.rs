@@ -249,11 +249,12 @@ impl Tx {
         now: &Line,
     ) {
         for i in said.each(Some(at)) {
-            if let Some(Clause::Of(name, Of::Line(text))) =
+            let Some(Clause::Of(name, Of::Line(text))) =
                 self.messages.get(i).and_then(Msg::clause)
-                && text == line.raw()
-                && *name == self.row_name(at)
-            {
+            else {
+                continue;
+            };
+            if text == line.raw() && *name == self.row_name(at) {
                 let fixed = name.clone().of(Of::Line(now.raw().to_vec()));
                 self.messages[i] = fixed;
             }
