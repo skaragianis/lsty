@@ -638,7 +638,7 @@ impl Model {
             || self.message.said().to_vec(),
             |said| self.placed([said], &places),
         );
-        said.extend(hint.map(|hint| self.hint_tail(&hint, &places)));
+        said.extend(hint.map(|hint| self.hint_tail(&hint, places)));
         self.message.rename(said, self.over_selected());
     }
 
@@ -890,7 +890,16 @@ impl Model {
 
     /// What follows the message of a refusal: `hint`, its twins whose id
     /// may change named by `places` or by what keeps them out of the list.
-    pub(crate) fn hint_tail(&self, hint: &Hint, places: &Places) -> Msg {
+    /// The keys before a command close the field of a new task, whose row
+    /// goes: those below it have the place they are left at.
+    pub(crate) fn hint_tail(&self, hint: &Hint, mut places: Places) -> Msg {
+        if self.new_field() {
+            let below = self.field_at() + 1;
+            for at in places.values_mut() {
+                *at -= usize::from(*at > below);
+            }
+        }
+        let places = &places;
         let scope = self.scope();
         let task = |at: &errs::At| self.snap.at(at.source, at.nr);
         let said = |msg: &Msg| {

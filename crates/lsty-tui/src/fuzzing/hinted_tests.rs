@@ -241,7 +241,8 @@ pub(super) fn a_closed_task_is_kept_off_a_loop() {
 }
 
 /// The step back from a task passed over names the rows of the list the key
-/// left, one above it added or gone, and works as it is said.
+/// left, one above it added or gone, and works as it is said; after a new
+/// task refused, those of the list once the keys before it close its field.
 pub(super) fn a_step_back_is_of_the_list_the_key_left() {
     let all = ":set hidden_tasks=<CR>";
     let beside = "P id:p dep:b\nx 2026-09-01 B id:b dep:p wontdo:true";
@@ -266,6 +267,18 @@ pub(super) fn a_step_back_is_of_the_list_the_key_left() {
             gone,
             &[put, all, ":do 1,3<CR>", ":undep 2 on 1<CR>"],
             format!("2 {apart} 1"),
+        ),
+        (
+            "A id:k\nC\nB id:k",
+            &["O", "Z dep:k", "<CR>"],
+            " — <C-g>, then :id 1 gives one a new id".to_owned(),
+        ),
+        (
+            "A id:a dep:w\nB id:w dep:a",
+            &["gO", "Z", "<CR>"],
+            "2 → 3 → 2 is a dependency cycle — use <C-g>, then :undep 1 on 2 \
+             first"
+                .to_owned(),
         ),
     ]);
 }

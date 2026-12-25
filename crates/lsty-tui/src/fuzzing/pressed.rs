@@ -148,11 +148,22 @@ impl<'a> Press<'a> {
     /// Names the task of the open field ([`Press::draft`]), which no list
     /// shows as a row, by its words, as one a refused paste would have added
     /// is: the message names it by the place the field stands in. Only an
-    /// echo and a loop do: any other clause names a row.
+    /// echo and a loop do: any other clause names a row. A command it hints
+    /// ([`Clause::each_typed`]) is typed once the field is closed, so names
+    /// each row below by the place it then has, which is read here as the row
+    /// the list still shows it at.
     pub(super) fn name_draft(&mut self) {
         let Some((place, line)) = self.draft else {
             return;
         };
+        let drawn = |n: &mut Name| {
+            if let Name::Row(at) = n {
+                *at += usize::from(*at >= place);
+            }
+        };
+        for c in &mut self.said.clauses {
+            c.each_typed(drawn);
+        }
         let words = Name::Words(words_of(&Line::parse(line.as_bytes())));
         let of_draft =
             |c: &&mut Clause| matches!(c.kind, Kind::Echo(_) | Kind::Cycle(_));
