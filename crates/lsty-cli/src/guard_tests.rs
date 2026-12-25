@@ -771,8 +771,78 @@ fn an_agent_gets_from_a_blocked_start_to_a_start() {
 /// the command said last having run in between.
 type Back<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
 
-/// Calls on closed tasks, where the way back from one depends on the list.
+/// Calls on closed tasks, or beside them, where the step to give depends on
+/// the list.
 const BACKS: &[Back<'_>] = &[
+    // the id of the task would name its old record, on a loop
+    (
+        "A\nT id:t dep:t\n",
+        "x 2026-09-01 T id:t dep:t\n",
+        "--human do --archive 2",
+        &[
+            "use lsty --human id done:1 --expect 'T' to give one a new id",
+            "use lsty --human do 2 --archive --ignore-blocked\n",
+        ],
+    ),
+    // which stays where it is, or waits for no task that waits for it
+    (
+        "A\nT id:t dep:t\n",
+        "x 2026-09-01 T id:t dep:t\n",
+        "--human do 2",
+        &["use lsty --human do 2 --ignore-blocked\n"],
+    ),
+    (
+        "T id:t dep:u\nU id:u\n",
+        "x 2026-09-01 T id:t dep:u\n",
+        "--human do --archive 1",
+        &["or use lsty --human do 1 --archive --ignore-blocked\n"],
+    ),
+    // the last of the tasks it waits for leads back, two tasks on
+    (
+        "T id:t dep:z\nZ id:z\nW id:w\nU id:u dep:v\nV id:v dep:t\n",
+        "x 2026-09-01 T id:t dep:w dep:u\n",
+        "--human do --archive 1",
+        &["use lsty --human id done:1 --expect 'T' to give one a new id"],
+    ),
+    // the half of an interrupted move is written over
+    (
+        "A\nT id:t dep:t\n",
+        "x 2026-09-29 T id:t dep:t\n",
+        "--human do --archive 2",
+        &["use lsty --human do 2 --archive --ignore-blocked\n"],
+    ),
+    // the old records of both would be on a loop, of one they are not
+    (
+        "T id:t dep:z\nU id:u\nZ id:z\n",
+        "x 2026-09-01 T id:t dep:u\nx 2026-09-01 U id:u dep:t\n",
+        "--human do --archive 1,2",
+        &["or use lsty --human do 1 --archive --ignore-blocked\n"],
+    ),
+    (
+        "T id:t dep:z\nU id:u\nZ id:z\n",
+        "x 2026-09-01 T id:t dep:u\nx 2026-09-01 U id:u dep:t\n",
+        "--human do 1,2",
+        &["or use lsty --human do 1 2 --ignore-blocked\n"],
+    ),
+    (
+        "T id:t dep:z\nU id:u\nZ id:z\n",
+        "x 2026-09-01 T id:t\nx 2026-09-01 U id:u\n",
+        "--human do --archive 1,2",
+        &["or use lsty --human do 1 2 --archive --ignore-blocked\n"],
+    ),
+    // the links lead to the first twin, whichever is named first
+    (
+        "T id:t dep:t\nV id:t dep:z\nZ id:z\n",
+        "x 2026-09-01 T id:t dep:t\n",
+        "--human do --archive 2,1",
+        &["use lsty --human id done:1 --expect 'T' to give one a new id"],
+    ),
+    (
+        "T id:t dep:z\nV id:t\nZ id:z\n",
+        "x 2026-09-01 T id:t dep:z\n",
+        "--human do --archive 1,2",
+        &["or use lsty --human do 1 2 --archive --ignore-blocked\n"],
+    ),
     // the archived task takes the id the way back needs
     (
         "G id:c\n",

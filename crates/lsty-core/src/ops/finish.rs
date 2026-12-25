@@ -8,7 +8,7 @@ use super::{
     env::{Actor, Env, Unmarked},
     ids::Taken,
     lifecycle::{DoOpts, refuse_blocked, refuse_unstarted},
-    moves::{Keeps, held_back},
+    moves::{Halves, Keeps, held_back},
     refs::Target,
     result::{Outcome, renewal},
     run::run,
@@ -28,11 +28,22 @@ const WONTDO: &[u8] = b"wontdo:true";
 
 /// What the refusal of the blocked `task` tells to do, by a call that
 /// `archives` what it completes or not.
-fn do_blocked_hint(tx: &Tx, task: &Task, archives: bool) -> Option<Hint> {
+fn do_blocked_hint(
+    tx: &Tx,
+    env: &Env<'_>,
+    task: &Task,
+    archives: bool,
+) -> Option<Hint> {
     let typed = tx.typed(task.task_id());
-    let again = tx.call_step(Verb::Do, (task, typed), After::IgnoreBlocked)?;
+    let mut again =
+        tx.call_step(Verb::Do, (task, typed), After::IgnoreBlocked)?;
     let snap = tx.snapshot();
-    if let Some(renew) = unarchived((snap, &tx.keeps), &again, archives) {
+    if archives && several_heirs(snap, &again) {
+        // what they lead to once all are named is not known
+        again = tx.step(task, Verb::Do, After::IgnoreBlocked)?;
+    }
+    let on = (snap, &tx.keeps, env);
+    if let Some(renew) = unarchived(on, &again, archives) {
         return Some(renew);
     }
     // Nothing on a cycle can be finished first.
@@ -43,14 +54,75 @@ fn do_blocked_hint(tx: &Tx, task: &Task, archives: bool) -> Option<Hint> {
 }
 
 /// The step before the call `again`, which `archives` what it completes or
-/// not, when it cannot archive a task: to give that one a new id.
+/// not, when it cannot archive a task: to give a new id to that one, or to
+/// the archived line that its id would name on a loop.
 pub(super) fn unarchived(
-    (snap, keeps): (&Snapshot, &Keeps),
+    (snap, keeps, env): (&Snapshot, &Keeps, &Env<'_>),
     again: &Hint,
     archives: bool,
 ) -> Option<Hint> {
-    let held = held_in((snap, keeps), again).filter(|_| archives)?;
+    if !archives {
+        return None;
+    }
+    let held = held_in((snap, keeps), again)
+        .or_else(|| looped_in(snap, env, again))?;
     Some(renewal(snap, held, snap.name(held, held.handle())))
+}
+
+/// The tasks that the call `again` moves to the done file: a done one is
+/// passed over, and stays.
+fn moved_by<'a>(
+    snap: &'a Snapshot,
+    again: &Hint,
+) -> impl Iterator<Item = &'a Task> {
+    let names = if let Hint::Run(call) = again {
+        call.names()
+    } else {
+        &[]
+    };
+    let tasks = names.iter().filter_map(|name| match name.place {
+        Some(Place::Read(nr)) => snap.at(name.source, nr),
+        _ => None,
+    });
+    tasks.filter(|t| t.state() != State::Done)
+}
+
+/// Each task that the call `again` archives, with the line of the done file
+/// that its id names from then on, where that one waits for a task.
+fn heirs<'a>(
+    snap: &'a Snapshot,
+    again: &Hint,
+) -> impl Iterator<Item = (&'a Task, &'a Task)> {
+    moved_by(snap, again).filter_map(|task| {
+        let heir = snap.ring(task, true).next()?;
+        (!snap.waits(heir).is_empty()).then_some((task, heir))
+    })
+}
+
+/// Whether the ids of the tasks that `again` archives name several lines
+/// that wait for a task from then on.
+fn several_heirs(snap: &Snapshot, again: &Hint) -> bool {
+    let mut lines = heirs(snap, again).map(|(_, heir)| heir);
+    lines.next().is_some_and(|first| lines.any(|t| t != first))
+}
+
+/// The line of the done file that the call `again` is refused for: the id of
+/// the task it archives names it from then on, on a loop. The half of that
+/// task is written over, and is the task.
+fn looped_in<'a>(
+    snap: &'a Snapshot,
+    env: &Env<'_>,
+    again: &Hint,
+) -> Option<&'a Task> {
+    let (task, heir) = heirs(snap, again).next()?;
+    // the links that will lead to `heir` lead there now
+    let named = snap.first_with(snap.id_text(task)?)?.task_id();
+    if !snap.leads_to(heir, named) {
+        return None;
+    }
+    let done = completion(env, snap.line(task), false).shared();
+    let half = Halves::default().ahead(snap, task, &done);
+    (half != Some(heir)).then_some(heir)
 }
 
 /// The first task the call `again` cannot archive: another line with its id
@@ -59,14 +131,7 @@ fn held_in<'a>(
     (snap, keeps): (&'a Snapshot, &Keeps),
     again: &Hint,
 ) -> Option<&'a Task> {
-    let Hint::Run(call) = again else { return None };
-    let named = call.names().iter().filter_map(|name| match name.place {
-        Some(Place::Read(nr)) => snap.at(name.source, nr),
-        _ => None,
-    });
-    // a done one is passed over, and stays
-    let moved: Vec<&Task> =
-        named.filter(|t| t.state() != State::Done).collect();
+    let moved: Vec<&Task> = moved_by(snap, again).collect();
     let mut ids = TaskSet::default();
     for task in &moved {
         ids.insert(task.task_id(), snap.tasks().len());
@@ -192,7 +257,7 @@ fn refuse_unready(
         // the call hinted names no line of the done file, which could keep
         // it from archiving
         let archives = fin.opts.archive.resolve(env.config.auto_archive);
-        let hint = || do_blocked_hint(tx, task, archives);
+        let hint = || do_blocked_hint(tx, env, task, archives);
         refuse_blocked(tx, (id, task), hint, env.actor.is_human())?;
     }
     Ok(())
