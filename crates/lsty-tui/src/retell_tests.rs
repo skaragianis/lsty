@@ -162,7 +162,7 @@ const LINE_LOOP_LOST: &str = "can't undo: line 1 → 1 → line 1 would be a \
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is what `p` pastes.
-const REFUSED: [Row<'_>; 69] = [
+const REFUSED: [Row<'_>; 70] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -735,6 +735,19 @@ const REFUSED: [Row<'_>; 69] = [
         ],
         "moved 3 tasks; relinked 3; a dependent of c changed since; \
          dep:c not restored",
+    ),
+    // and those of cuts of one line, dropped one after the other
+    (
+        "A id:a\nB id:b\nC dep:a dep:b\nD dep:a\nE dep:b\n",
+        &[
+            Keys(":del 1<CR>:del 1<CR>"),
+            Outside("\n\nC\nD now\nE now\n"),
+            Keys("uu"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; relinked 1; a dependent of b changed since; \
+         dep:b not restored; 2 dependents of a changed since; \
+         dep:a not restored",
     ),
     // a tag lsty has no meaning for is the person's text, as a `file:`
     (

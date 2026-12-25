@@ -3,8 +3,9 @@
 
 use super::{
     BackAgain, CANNOT, DONE, DONE_LIST,
-    Do::{Copied, Hold, Keys, Lock, Read, Rows, Write, WriteDone},
+    Do::{Copied, Hold, Keys, Lock, Opened, Read, Rows, Write, WriteDone},
     Edited, Held, LINKS, LOST, REDONE, StoppedCut, Stops, TEXT, TODO_HELD,
+    Unread,
 };
 
 const ON_LOOP: &str = "Alpha id:a dep:b\nBeta id:b dep:a\nC\n";
@@ -878,6 +879,30 @@ pub(super) const ROWS: &[StoppedCut] = &[
             "\nH q\nI\nJ dep:a\nD\nA id:a\n(B) 2026-09-29 id:t001\n",
             "\nx 2026-09-01 Archived\n",
         ],
+    ),
+    // A cut whose own list could not be read back: what another program did
+    // to a line of its links since is seen all the same.
+    (
+        "A id:a\nH dep:a\nI dep:a\nB id:b\nD\n",
+        &[
+            Hold(Some(&Unread)),
+            Keys(":del 1<CR>", "unsynced", (1, 0)),
+            Hold(None),
+            Opened,
+            Write("\nH\nI q\nB id:b\nD\n"),
+            Read,
+            Write("\nH\nI\nB id:b\nD\n"),
+            Read,
+            Write("\nH q\nI\nB id:b\nD\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "moved 1 task; 2 dependents of a changed since; dep:a not \
+                 restored",
+                (1, 0),
+            ),
+        ],
+        ["\nH q\nI\nB id:b\nD\nA id:a\n", DONE_LIST],
     ),
 ];
 

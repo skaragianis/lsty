@@ -1446,6 +1446,17 @@ impl Hooks for Shut {
     }
 }
 
+/// A press whose file is in place, but which no one can read until
+/// [`Do::Opened`].
+struct Unread;
+
+impl Hooks for Unread {
+    fn after_rename(&self, target: &Path) -> io::Result<()> {
+        fs::set_permissions(target, fs::Permissions::from_mode(0o000))?;
+        Err(io::Error::other("unsynced"))
+    }
+}
+
 const TODO_HELD: &str = "done.txt was written, todo.txt was not; held — the \
                          next write finishes it";
 const DONE_HELD: &str = "todo.txt was written, done.txt was not; held — the \
