@@ -189,7 +189,8 @@ fn an_unreadable_clipboard_pastes_the_last_yank() {
     );
 }
 
-/// A dep that a line names twice, past the eighth, is lost once.
+/// A dep that a line names twice, past the eighth, is lost once, and one not
+/// asked for is not.
 #[test]
 fn a_dep_named_twice_among_many_is_lost_once() {
     let many = "B dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:a dep:a";
@@ -197,6 +198,9 @@ fn a_dep_named_twice_among_many_is_lost_once() {
         crate::yank::lost_deps(many.as_bytes(), b"B dep:b", |_| true),
         [b"c", b"d", b"e", b"f", b"g", b"h", b"i", b"a"].map(|d| d.to_vec())
     );
+    let not_c = |dep: &[u8]| dep != b"c";
+    let lost = crate::yank::lost_deps(b"B dep:c dep:a", b"B", not_c);
+    assert_eq!(lost, [b"a"]);
 }
 
 /// The writes of another program, each to the todo file and the done

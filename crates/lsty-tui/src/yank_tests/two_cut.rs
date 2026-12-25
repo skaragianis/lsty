@@ -168,6 +168,19 @@ const TWO_CUT: &[[&str; 4]] = &[
         "\n\nS dep:b\nC dep:b dep:a k some longer words\nD\nA id:a\nB id:b\n",
         "moved 2 tasks; relinked 1, 2",
     ],
+    // both cuts undone, the lines yanked, and both cut again by a redo
+    [
+        "C dep:a dep:b\n",
+        "udddduuggVjy<C-r><C-r>Gp",
+        "\n\nC dep:a dep:b\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1",
+    ],
+    [
+        "C dep:a dep:b\n",
+        "ujddggdduuggVjy<C-r><C-r>Gp",
+        "\n\nC dep:a dep:b\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1",
+    ],
     // a link the person took off between, and a word added
     [
         "C dep:a dep:b\n",
@@ -180,6 +193,43 @@ const TWO_CUT: &[[&str; 4]] = &[
         "ugg2yy:del 1<CR>:del 1<CR>ggA z<CR>Gp",
         "\n\nC z\nD\nA id:a\nB id:b\n",
         "moved 2 tasks; 1 changed since; dep:a not restored; 1 changed since; dep:b not restored",
+    ],
+    // links the person took off and put on again keep their new order
+    [
+        "C dep:a dep:b dep:zz\n",
+        "uggyy:del 1<CR>:untag 2 dep:b<CR>:tag 2 dep:b<CR>Gp",
+        "\nB id:b\nC dep:zz dep:b dep:a\nD\nA id:a\n",
+        "moved 1 task; relinked 2",
+    ],
+    // and one taken off that no cut took stays off
+    [
+        "C dep:b dep:a\n",
+        "uggyy:del 2<CR>GkgTdep:a<CR>Gp",
+        "A id:a\n\nC\nD\n2026-09-29 A id:t001\n",
+        "pasted 1 task",
+    ],
+    // of two cuts that left the line alike but for links, the one that left
+    // it as it is puts the link where it was
+    [
+        "dep:a C dep:b\n",
+        "uggyy:del 1<CR>GoA id:a<CR><Esc>:tag 2 dep:a<CR>\
+         :untag 2 dep:b<CR>:del 4<CR>:tag 2 dep:b<CR>Gp",
+        "\nB id:b\ndep:a C dep:b\nD\nA id:a\n\n",
+        "moved 1 task; relinked 2",
+    ],
+    // a date a later cut put in front, with a link given since; and one
+    // the person put, where no cut would
+    [
+        "dep:b dep:a 2026-01-01 Foo\n",
+        "uggjyy:del 2<CR>:del 1<CR>GoN id:n<CR><Esc>gggtdep:n<CR>Gp",
+        "\n\n2026-09-29 2026-01-01 Foo dep:n dep:b\nD\n2026-09-29 N id:n\nB id:b\n",
+        "moved 1 task; relinked 1",
+    ],
+    [
+        "dep:a dep:zz dep:b 2026-01-01 Foo\n",
+        "uggyy:del 1<CR>:untag 2 dep:zz<CR>GkI2026-09-29 <CR>Gp",
+        "\nB id:b\n2026-09-29 dep:b 2026-01-01 Foo\nD\nA id:a\n",
+        "moved 1 task; 2 changed since; dep:a not restored",
     ],
     // where the text would become a date, the link goes at the end
     [
