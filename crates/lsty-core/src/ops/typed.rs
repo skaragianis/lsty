@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     dates::{self, Date},
-    errs::{Error, Fixed, Given, Name, Of, Result, Words, lossy},
+    errs::{Error, Fixed, Given, Hint, Name, Of, Result, Words, lossy},
     list::TaskId,
     todotxt::{Holds, Kind, Line, Rec, TokenView, trim_gaps_end},
 };
@@ -101,7 +101,8 @@ fn no_text(tx: &Tx, id: TaskId, cur: &Line) -> Error {
         return tx.stamp_word_refusal(id);
     }
     let said = Fixed::EmptyTask.into();
-    wrong_state(tx.snapshot(), task, task.state(), said, Words::Dd)
+    let hint = Some(Hint::Words(Words::Dd));
+    wrong_state(tx.snapshot(), task, task.state(), said, hint)
 }
 
 /// The tags of `text` that `old` does not hold; a tag `old` holds twice

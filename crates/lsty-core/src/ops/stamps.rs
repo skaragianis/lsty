@@ -81,7 +81,7 @@ impl Tx {
             return Err(self.stamp_word_refusal(id));
         }
         if self.id_fixed(task, cur) {
-            let said = (Fixed::IdNeverChanged, Msg::default());
+            let said = (Fixed::IdNeverChanged, None);
             return Err(self.refused(task, handle, said));
         }
         if old.is_done()
@@ -126,24 +126,25 @@ pub(super) fn word_read(old: &Line, cur: &Line, path: Path) -> bool {
 impl Tx {
     /// The hint for a change of the done mark, if there is one: a done
     /// mark that was a word of the text is the stamp word.
-    fn life_hint(&self, cur: &Line, id: TaskId, path: Path) -> Option<Hint> {
+    fn life_hint(&self, cur: &Line, id: TaskId, path: Path) -> Option<Msg> {
         let old = self.line(id)?;
         let task = self.task(id)?;
         let run =
             |verb| self.call_step(verb, (task, self.typed(id)), After::None);
-        if !old.is_done() && cur.is_done() {
-            Some(if own(old, cur, path, b"x") {
-                Hint::Words(Words::StampWord)
-            } else {
-                let again = run(Verb::Do);
-                unarchived((&self.snap, &self.keeps), &again, self.archives)
-                    .unwrap_or(again)
-            })
+        let on = (&*self.snap, &self.keeps);
+        let renew = |again: &Hint| unarchived(on, again, self.archives);
+        let hint = if !old.is_done() && cur.is_done() {
+            if own(old, cur, path, b"x") {
+                return Some(Words::StampWord.into());
+            }
+            let again = run(Verb::Do);
+            again.as_ref().and_then(renew).or(again)
         } else if old.is_done() && !cur.is_done() {
-            Some(run(Verb::Reopen))
+            run(Verb::Reopen)
         } else {
-            None
-        }
+            return None;
+        };
+        Some(hint.map_or_default(Msg::from))
     }
 
     /// Whether `cur` changes the id of `task`, which only a twin may.
@@ -159,7 +160,7 @@ impl Tx {
         &self,
         task: &Task,
         handle: String,
-        (said, hint): (Fixed, Msg),
+        (said, hint): (Fixed, Option<Hint>),
     ) -> Error {
         let said = self.snap.name(task, handle).of(Of::Fixed(said));
         wrong_state(&self.snap, task, task.state(), said, hint)
@@ -194,7 +195,7 @@ impl Tx {
             (task, self.typed(id)),
             After::Priority(priority),
         );
-        let said = (Fixed::PriorityByTag, hint.into());
+        let said = (Fixed::PriorityByTag, hint);
         self.refused(task, self.handle(id), said)
     }
 }

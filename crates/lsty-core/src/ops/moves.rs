@@ -4,7 +4,7 @@
 
 use std::{
     borrow::Cow,
-    cell::{Cell, OnceCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     iter::successors,
     mem,
@@ -619,7 +619,7 @@ pub(super) struct Halves {
 impl Halves {
     /// The other half of `task`, which shares its id, as a move back finds
     /// it when no line is paired yet.
-    fn back<'a>(
+    pub(super) fn back<'a>(
         &mut self,
         snap: &'a Snapshot,
         task: &'a Task,
@@ -981,7 +981,7 @@ fn left_beside(
     match (there.next(), there.next()) {
         (None, _) => Some(true),
         (Some(other), None) => {
-            let half = Halves::default().back(snap, other);
+            let half = keeps.back(snap, other);
             let stays = |line: &Task| !leaves(line) && Some(line) != half;
             Some(snap.ring(task, false).any(stays))
         }
@@ -997,7 +997,7 @@ fn half_held(
     task: &Task,
     leaves: impl Fn(&Task) -> bool,
 ) -> bool {
-    let half = Halves::default().back(snap, task);
+    let half = keeps.back(snap, task);
     let stays = |line: &Task| !leaves(line) && Some(line) != half;
     half.is_some()
         && snap.ring(task, true).any(stays)
@@ -1125,16 +1125,27 @@ pub(super) fn reopens<'s>(
 
 /// Which lines are the halves of a stopped move that is whole, as one command
 /// asks it: of the lines of an id for the first who ask, of every line at
-/// once when more do.
+/// once when more do. And what finds the half of each: none is ever paired.
 #[derive(Debug, Default)]
 pub struct Keeps {
     walked: Cell<usize>,
     whole: OnceCell<TaskSet>,
     /// What its hints have read of the [`ROOM`].
     read: Cell<usize>,
+    halves: RefCell<Option<Halves>>,
 }
 
 impl Keeps {
+    /// The other half of `task`, as [`Halves::back`] finds it.
+    pub(super) fn back<'a>(
+        &self,
+        snap: &'a Snapshot,
+        task: &'a Task,
+    ) -> Option<&'a Task> {
+        let mut halves = self.halves.borrow_mut();
+        halves.get_or_insert_default().back(snap, task)
+    }
+
     /// Whether another line with the id of `task` keeps `task` in the done
     /// file: none does when a line of the todo file is its whole half, as
     /// reopening it finishes their move, whatever stays.

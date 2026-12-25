@@ -5,8 +5,10 @@ use crate::{
     errs::{After, Given, Verb},
     list::{Snapshot, State, Task, test_util::snapshot},
     ops::{
-        Actor, Keeps, held_back, passing,
+        Actor, Keeps, append, held_back, passing,
+        step::goes_to,
         test_util::{Counted, counted, snapshot as read},
+        undo_apply_tests::target,
     },
 };
 
@@ -67,24 +69,31 @@ fn agrees((todo, done): (&[&str], &[&str]), chosen: u32, op: Op) {
     let dir = folder(text(todo), Some(&text(done)));
     let refused = apply(&dir.env(), op, &refs).err().map(|e| e.code());
     assert_eq!(held, refused, "{name}");
-    step_agrees((&snap, &keeps), &picked, refused.is_some(), &name);
+    steps_agree((&snap, &keeps), &picked, refused.is_some(), &name);
 }
 
-/// The step a hint names for a line of the done file `picked` alone: a new id
-/// when its reopen is `refused`.
-fn step_agrees(
-    list: (&Snapshot, &Keeps),
+/// Asks, of a line of the done file `picked` alone, for the step a hint
+/// names, and, when no line holds it back, whether `goes_to` finds its half.
+fn steps_agree(
+    (snap, keeps): (&Snapshot, &Keeps),
     picked: &[&Task],
-    refused: bool,
+    is_held: bool,
     name: &str,
 ) {
-    if let [task] = *picked
-        && task.source() == Source::Done
-    {
-        let by = (&Actor::Human, Given::default());
-        let want = (Verb::Reopen, After::None);
-        let step = passing(list, task, want, by);
-        assert_eq!(step == Ok(Verb::Id), refused, "{name}: step");
+    let [task] = *picked else {
+        return;
+    };
+    if task.source() == Source::Todo {
+        return;
+    }
+    let by = (&Actor::Human, Given::default());
+    let step = passing((snap, keeps), task, (Verb::Reopen, After::None), by);
+    assert_eq!(step == Ok(Verb::Id), is_held, "{name}: step");
+    let first = snap.ring(task, true).next();
+    let first = first.filter(|t| t.state() == State::Done && !is_held);
+    if let Some(first) = first {
+        let half = keeps.back(snap, task) == Some(first);
+        assert_eq!(goes_to(snap, task, first), half, "{name}: half");
     }
 }
 
@@ -107,6 +116,9 @@ fn a_task_is_held_back_as_the_call_refuses_it() {
     // another text of its day, or a second record of it, is no half
     agrees((&TODO[1..], &[DONE[2], b, c]), 0b01100, Op::Reopen);
     agrees((&TODO[2..], &[a, a, b, c]), 0b01110, Op::Reopen);
+    // nor is the first of two copies
+    let tagged = "x 2026-09-28 B id:k t:1";
+    agrees((&[tagged, TODO[0]], &[a]), 0b100, Op::Reopen);
     for todo in lists(&TODO) {
         for done in &dones {
             all_agree((&todo, done), todo.len() + done.len(), Op::Reopen);
@@ -131,6 +143,28 @@ fn only_a_line_of_the_done_file_passes_as_a_new_id() {
     assert_eq!(passes(1, Verb::Pri), Some(Verb::Pri));
     assert_eq!(passes(2, Verb::Restore), Some(Verb::Id));
     assert_eq!(passes(2, Verb::Del), Some(Verb::Id));
+}
+
+/// An edit refused for `n` lines of the done file with the `id` of each, all
+/// named, first alone and then with a copy of each in the todo file: the hint
+/// asks of each whether another line keeps it there, and what it is once
+/// open.
+pub(in crate::ops) fn refused_on_done(
+    n: usize,
+    id: fn(usize) -> String,
+) -> Counted {
+    let done = (0..n).map(|i| format!("x 2026-09-01 D{i} id:{}\n", id(i)));
+    let done = done.collect::<String>();
+    let dirs = ["", &done].map(|copies| {
+        folder(format!("A id:a\nB dep:a\n{copies}"), Some(&done))
+    });
+    let all = (1..=n).map(|i| format!("done:{i}")).collect::<Vec<_>>();
+    let all = target(&all.join(","));
+    counted(|| {
+        for dir in &dirs {
+            append(&dir.env(), &all, "x").expect_err("archived");
+        }
+    })
 }
 
 /// The light of `x` over the `n` done rows of `todo`, and over every other

@@ -767,8 +767,8 @@ fn an_agent_gets_from_a_blocked_start_to_a_start() {
     }
 }
 
-/// A list and its done file, a call of a person, and what it says each time
-/// it runs, the command said last having run in between.
+/// A list and its done file, a call, and what it says each time it runs,
+/// the command said last having run in between.
 type Back<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
 
 /// Calls on closed tasks, where the way back from one depends on the list.
@@ -777,8 +777,324 @@ const BACKS: &[Back<'_>] = &[
     (
         "G id:c\n",
         "x 2026-09-01 A id:a\nx 2026-09-02 C id:c wontdo:true\n",
-        "do --archive 1 done:2",
+        "--human do --archive 1 done:2",
         &["done:2 is already won't do; use lsty --human id done:2 first"],
+    ),
+    // a reopen would close a loop, which the step before it opens
+    (
+        "x 2026-09-01 T id:t dep:p\nP id:p dep:t\n",
+        "",
+        "--human pri 1 A",
+        &[
+            "1 is done\nhint: use lsty --human undep 1 on 2 first",
+            "1 is done\nhint: use lsty --human reopen 1 first",
+            "1 prioritized (A)",
+        ],
+    ),
+    // which would leave a twin of its half too: that is told first
+    (
+        "x 2026-09-01 T id:t dep:p\nP id:p dep:t\n",
+        "x 2026-09-01 T id:t dep:p\nx 2026-09-01 B id:t\n",
+        "--human pri 1 A",
+        &[
+            "use lsty --human id done:2 --expect 'B' to give one a new id",
+            "use lsty --human undep 1 on 2 first",
+            "use lsty --human reopen 1 first",
+            "1 prioritized (A)",
+        ],
+    ),
+    // each task by the name the call has for it
+    (
+        "x 2026-09-01 T id:t dep:p\nP id:p dep:t\n",
+        "",
+        "--owner bot start id:t",
+        &[
+            "use lsty --owner bot undep id:t on id:p first",
+            "use lsty --owner bot reopen id:t first",
+            "t started",
+        ],
+    ),
+    (
+        "P id:p dep:t\nx 2026-09-01 T id:t dep:p\n",
+        "",
+        "--human pri id:t A",
+        &["t is done\nhint: use lsty --human undep id:t on 1 first"],
+    ),
+    // by the link the todo file holds, however long the loop
+    (
+        "P id:p dep:q\nQ id:q dep:w\n",
+        "x 2026-09-01 W id:w dep:p\n",
+        "--human pri done:1 A",
+        &[
+            "archived\nhint: use lsty --human undep 2 on done:1 first",
+            "archived\nhint: use lsty --human reopen done:1 first",
+        ],
+    ),
+    // of two that wait for it, the first; by the last branch of a list too
+    (
+        "P id:p dep:w dep:q\nQ id:q dep:w\n",
+        "x 2026-09-01 W id:w dep:p\n",
+        "--human pri done:1 A",
+        &["use lsty --human undep 1 on done:1 first"],
+    ),
+    (
+        "x 2026-09-01 T id:t dep:a\nA id:a dep:b dep:c\nB id:b\nC id:c dep:t\n",
+        "",
+        "--human pri 1 A",
+        &["use lsty --human undep 1 on 2 first"],
+    ),
+    // the task that waits is on a loop already, which `undep` opens too
+    (
+        "P id:p dep:w dep:q\nQ id:q dep:p\n",
+        "x 2026-09-01 W id:w dep:p\n",
+        "--human pri done:1 A",
+        &[
+            "use lsty --human undep 1 on 2 done:1 first",
+            "use lsty --human reopen done:1 first",
+        ],
+    ),
+    // the half an interrupted move left is the one that opens
+    (
+        "T id:t dep:a\nx 2026-09-01 A id:a dep:t\n",
+        "x 2026-09-01 A id:a dep:t\n",
+        "--human start done:1",
+        &[
+            "use lsty --human undep 2 on 1 first",
+            "use lsty --human reopen done:1 first",
+        ],
+    ),
+    (
+        "x 2026-09-01 T id:t dep:p\nP id:p dep:t\n",
+        "x 2026-09-01 T id:t dep:p\n",
+        "--human pri 1 A",
+        &["1 is done\nhint: use lsty --human undep 1 on 2 first"],
+    ),
+    (
+        "T id:t dep:t\n",
+        "x 2026-09-01 T id:t dep:t\n",
+        "--human pri done:1 A",
+        &["use lsty --human reopen done:1 first"],
+    ),
+    (
+        "T id:t dep:t\nK\n",
+        "x 2026-09-01 T id:t dep:t\n",
+        "--human wontdo done:1 2",
+        &[
+            "use lsty --human reopen done:1 first\n2 won't",
+            "1 already gone",
+        ],
+    ),
+    // an agent's number is given the id that finds the task, not a reopen
+    // that would close a loop, and no step where no id does
+    (
+        "P id:p dep:t\n",
+        "x 2026-09-01 T id:t dep:p\n",
+        "--owner bot undep id:p on done:1",
+        &["agents name tasks by id\nhint: use id:t for done:1\n"],
+    ),
+    (
+        "P id:p dep:t\nx 2026-09-01 T id:t dep:p\n",
+        "x 2026-09-01 T id:t dep:p\n",
+        "--owner bot undep id:p on done:1",
+        &["agents name tasks by id\n"],
+    ),
+    (
+        "P id:p dep:t\nx 2026-09-01 T id:t dep:p\n",
+        "x 2026-09-01 T id:t dep:p\n",
+        "--owner bot restore done:1",
+        &["agents name tasks by id\n"],
+    ),
+    (
+        "P id:p dep:t\n",
+        "x 2026-09-01 N\nx 2026-09-01 T id:t dep:p\n",
+        "--owner bot reopen done:1 done:2",
+        &["agents name tasks by id\nhint: use id:t for done:2\n"],
+    ),
+    // no loop goes through a task that stays closed
+    (
+        "x 2026-09-01 T id:t dep:p\nx 2026-09-01 P id:p dep:q\nQ id:q dep:t\n",
+        "",
+        "--human pri 1 A",
+        &["use lsty --human reopen 1 first", "1 prioritized (A)"],
+    ),
+    // the todo file holds no link to cut
+    (
+        "",
+        "x 2026-09-01 S id:s dep:s\n",
+        "--human pri done:1 A",
+        &["done:1 is archived\n"],
+    ),
+    (
+        "x 2026-09-01 S id:s dep:s\n",
+        "",
+        "--human pri 1 A",
+        &[
+            "use lsty --human undep 1 on 1 first",
+            "use lsty --human reopen 1 first",
+        ],
+    ),
+    // tasks that would close a loop together are opened one at a time
+    (
+        "x 2026-09-01 A id:a dep:b\nx 2026-09-01 B id:b dep:a\n",
+        "",
+        "--human start 1,2",
+        &[
+            "1 is done\nhint: use lsty --human reopen 1 first",
+            "2 is done\nhint: use lsty --human undep 2 on 1 first",
+            "2 is done\nhint: use lsty --human reopen 1 2 first",
+        ],
+    ),
+    // and so are those an open task ties together
+    (
+        "x 2026-09-01 A id:a dep:o\nO id:o dep:b\n\
+         x 2026-09-01 B id:b dep:a\n",
+        "",
+        "--human pri 1,3 A",
+        &[
+            "1 is done\nhint: use lsty --human reopen 1 first",
+            "3 is done\nhint: use lsty --human undep 3 on 1 first",
+            "3 is done\nhint: use lsty --human reopen 1 3 first",
+        ],
+    ),
+    // links that all point one way close none
+    (
+        "x 2026-09-01 A id:a dep:b dep:o\nx 2026-09-01 B id:b dep:o\nO id:o\n",
+        "",
+        "--human pri 1,2 A",
+        &[
+            "1 is done\nhint: use lsty --human reopen 1 2 first",
+            "2 prioritized (A)",
+        ],
+    ),
+    // nor do those between the open tasks of the call
+    (
+        "x 2026-09-01 A id:a\nB dep:c\nC id:c dep:e\nD dep:c\nE id:e\n",
+        "",
+        "--human start 1,2,3,4",
+        &["use lsty --human reopen 1 2 3 4 first"],
+    ),
+    // nor do records of one id, where there are no links; with links, which
+    // one an id finds hangs on the order they are opened in
+    (
+        "x 2026-09-03 T id:t\n",
+        "x 2026-09-01 T id:t\nx 2026-09-02 T id:t\n",
+        "--human start done:1,done:2",
+        &["use lsty --human reopen done:1 done:2 first"],
+    ),
+    (
+        "K\n",
+        "x 2026-09-01 A id:t\nx 2026-09-02 B id:t dep:t\n",
+        "--human pri done:2,done:1 A",
+        &[
+            "use lsty --human id done:2 first",
+            "use lsty --human reopen done:2 done:1 first",
+        ],
+    ),
+    // a half need not wait for what its archived line waits for: the links
+    // are those of the half
+    (
+        "x 2026-09-01 A id:a dep:p\nP id:p dep:a\n",
+        "x 2026-09-01 A id:a\n",
+        "--human pri done:1 A",
+        &[
+            "use lsty --human undep 1 on 2 first",
+            "use lsty --human reopen done:1 first",
+        ],
+    ),
+    (
+        "x 2026-09-01 A id:a\nx 2026-09-01 P id:p dep:c\n\
+         x 2026-09-01 C id:c dep:z\nZ id:z\n",
+        "x 2026-09-01 A id:a dep:p\n",
+        "--human pri done:1,2,3 A",
+        &["use lsty --human reopen done:1 2 3 first"],
+    ),
+    // which waits for none where the archived line does
+    (
+        "x 2026-09-01 A id:a\nP id:p dep:b\nx 2026-09-01 B id:b dep:p\nK\n",
+        "x 2026-09-01 A id:a dep:p\n",
+        "--human wontdo done:1 3 4",
+        &["use lsty --human reopen done:1 first\n3 is already done; \
+           use lsty --human undep 3 on 2 first"],
+    ),
+    // nor is an archived line of another day, asked before the half
+    (
+        "P id:p dep:u\nx 2026-09-01 D id:u dep:p\n",
+        "x 2026-09-02 E id:u\n",
+        "--human wontdo done:1 2",
+        &["use lsty --human reopen done:1 first\n2 is already done; \
+           use lsty --human undep 2 on 1 first"],
+    ),
+    (
+        "P id:p dep:u\nx 2026-09-01 D id:u dep:p\n",
+        "x 2026-09-02 E id:u dep:p\n",
+        "--human wontdo done:1 2",
+        &[
+            "use lsty --human reopen done:1 first\n2 is already done; \
+             use lsty --human undep 2 on 1 first",
+            "2 is already done; use lsty --human reopen 2 first",
+            "2 won't do: D",
+        ],
+    ),
+    // of tasks passed over, the first keeps its step
+    (
+        "x 2026-09-01 T id:t dep:p\nP id:p dep:t\nK\n",
+        "",
+        "--human wontdo 1,3",
+        &["1 is already done; use lsty --human undep 1 on 2 first\n3 won't"],
+    ),
+    // one an open task waits for beside it is not proven to be on none
+    (
+        "x 2026-09-01 T id:t dep:p\nP id:p dep:t dep:q\nQ id:q dep:u\n\
+         x 2026-09-01 U id:u dep:p\nK\n",
+        "",
+        "--human wontdo 1,4,5",
+        &["use lsty --human undep 1 on 2 first\n4 is already done\n5 won't"],
+    ),
+    // one passed over is no part of the loop asked of the next
+    (
+        "x 2026-09-01 T id:t dep:y\nY id:y\nx 2026-09-01 U id:u dep:z\n\
+         Z id:z dep:t\nK\n",
+        "",
+        "--human wontdo 1,3,5",
+        &["use lsty --human reopen 1 first\n\
+           3 is already done; use lsty --human reopen 3 first\n5 won't"],
+    ),
+    // the numbers are those of the list the write left, once it adds a line
+    // above; one it archives leaves its line blank
+    (
+        "R id:r due:2026-12-25 rec:1d\nP id:p dep:b\n\
+         x 2026-09-01 B id:b wontdo:true dep:p\n",
+        "",
+        "--human do 1,3",
+        &["3 is already won't do; use lsty --human undep 4 on 3 first"],
+    ),
+    (
+        "R due:2026-12-25 rec:1d\nx 2026-09-01 A id:a\n\
+         x 2026-09-01 B id:b wontdo:true\n",
+        "",
+        "--human do 1,3",
+        &["3 is already won't do; use lsty --human reopen 4 first"],
+    ),
+    (
+        "R due:2026-12-25 rec:1d\nP id:p dep:b\n\
+         x 2026-09-01 B id:b wontdo:true dep:p\n",
+        "",
+        "--human do --archive 1,3",
+        &["3 is already won't do; use lsty --human undep 4 on 3 first"],
+    ),
+    // an id stays the name, and so does a number that did not move
+    (
+        "R due:2026-12-25 rec:1d\nP id:p dep:b\n\
+         x 2026-09-01 B id:b wontdo:true dep:p\n",
+        "",
+        "--human do 1,id:b",
+        &["use lsty --human undep id:b on 3 first"],
+    ),
+    (
+        "R\nx 2026-09-01 B id:b wontdo:true\n",
+        "",
+        "--human do 1,02",
+        &["02 is already won't do; use lsty --human reopen 02 first"],
     ),
 ];
 
@@ -789,13 +1105,14 @@ fn the_way_back_from_a_closed_task_runs() {
             .file("todo.txt", todo)
             .file("done.txt", done)
             .var("TODO_FILE", "todo.txt");
-        let line = format!("--human {call}");
-        let args: Vec<&str> = line.split(' ').collect();
+        let args: Vec<&str> = call.split(' ').collect();
         for want in *says {
             let ran = fake.run(&args);
             let said = ran.err.clone() + &ran.out;
-            assert!(said.contains(want), "{call}: {said}");
-            let runs = usize::from(want.contains("use lsty "));
+            // one with its line end is the last said: no hint follows it
+            let last = !want.ends_with('\n') || said.ends_with(want);
+            assert!(said.contains(want) && last, "{call}: {said}");
+            let runs = want.matches("use lsty ").count();
             assert_eq!(runs_as_printed(&fake, &ran, &args), runs, "{said}");
             for step in said.lines().filter_map(call_in) {
                 let step: Vec<&str> =

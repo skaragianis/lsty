@@ -10,9 +10,10 @@ use lsty_core::{
 
 use super::{
     At, Files, Kind, Link, Name, Press, Rows, Spot,
+    archived::{REOPEN, step_back},
     claims::twins,
     done_of, id_at, line_at,
-    said::{Blocked, Cycle, Then},
+    said::{Blocked, Clause, Cycle, Hinted, Then},
 };
 use crate::messages::words_of;
 
@@ -354,6 +355,125 @@ fn undep(now: &Rows, files: &Files, from: Spot, on: &[Spot]) -> Then {
     }
     let on = drawn(now, on.to_vec()).into_iter().map(name);
     Then::Undep(name(from), on.collect())
+}
+
+/// The closed line of the todo file that the links to the closed line `at`
+/// lead to and a reopen of it goes over: the half an interrupted move left
+/// of a line of the done file; else `at`.
+fn half_of(files: &Files, at: Spot) -> Spot {
+    let line = |at| Line::parse(line_at(files, at).unwrap_or_default());
+    let id = id_at(files, at).filter(|_| at.0 == 1);
+    let held = id.map_or_default(|id| on_file(files, 0, id.as_bytes()));
+    let half = |&t: &Spot| line(t).is_done() && line(t).copy_of(&line(at));
+    held.into_iter().find(half).unwrap_or(at)
+}
+
+/// `files` as they are once the lines `with` are open, and where each is
+/// then: one of the done file goes to the end of the todo file.
+fn opened(files: &Files, with: &[Spot]) -> (Files, Vec<Spot>) {
+    let mut lines =
+        [0, 1].map(|f| files[f].split(|b| *b == b'\n').collect::<Vec<_>>());
+    let mut after = Vec::new();
+    for &(file, at) in with {
+        // without its mark, whose dates are then words of its text
+        let line = lines[file][at].strip_prefix(b"x ");
+        let line = line.unwrap_or(lines[file][at]);
+        if file == 0 {
+            lines[0][at] = line;
+            after.push((0, at));
+        } else {
+            lines[1][at] = b"";
+            after.push((0, lines[0].len()));
+            lines[0].push(line);
+        }
+    }
+    (lines.map(|l| l.join(&b'\n')), after)
+}
+
+/// The steps that open the loop the closed line `at` of `files` would be on
+/// once open: the `undep` of it on the first task it leaves by, or, for a
+/// line of the done file, of a task of the loop that waits for it, which
+/// takes off each other `dep:` that keeps that one on a loop. `None` when it
+/// would be on none.
+fn cuts(press: &Press<'_>, now: &Rows, at: Spot) -> Option<Vec<Then>> {
+    let files = press.files[1];
+    let at = half_of(files, at);
+    let (open, there) = opened(files, &[at]);
+    let first = *links_back(&open, there[0]).first()?;
+    let step = |from, on: &[Spot]| {
+        typable(Some(undep(now, files, from, on)), press.escapes)
+    };
+    if at.0 == 0 {
+        return Some(step(at, &[first]).into_iter().collect());
+    }
+    let steps = spots(files).filter_map(|from| {
+        let on_loop = links_back(&open, from).contains(&there[0]);
+        let mut on = links_back(files, from);
+        on.push(at);
+        on_loop.then(|| step(from, &on)).flatten()
+    });
+    Some(steps.collect())
+}
+
+/// Whether the hint after `c`, the closed `task` a reopen would put on a
+/// loop, is one of the [`cuts`] of it, or none where there are none; `None`
+/// for a task it would put on no loop. A task passed over beside others that
+/// an open one waits for has no hint, proven or not.
+pub(super) fn cut_held(
+    c: &Clause,
+    press: &Press<'_>,
+    now: &Rows,
+    task: Spot,
+) -> Option<bool> {
+    let beside = matches!(c.kind, Kind::Echo(_)) && press.seen.len() > 1;
+    let unsaid = beside && c.hint.is_none();
+    if unsaid && waited(press.files[1], &[task]) {
+        return Some(true);
+    }
+    let cuts = cuts(press, now, task)?;
+    Some(match &c.hint {
+        Some(Hinted::Cut(then)) => cuts.contains(then),
+        Some(Hinted::Step(escapes)) => cuts.contains(&Then::Step(*escapes)),
+        hint => hint.is_none() && cuts.is_empty(),
+    })
+}
+
+/// Whether the product proves that the closed lines `with` of `files` all
+/// reopen together, none then on a loop; `None` when they do not, or the
+/// `task` is none of them.
+pub(super) fn reopened(
+    files: &Files,
+    task: Spot,
+    with: &[Spot],
+) -> Option<bool> {
+    let lines: Vec<Spot> = with.iter().map(|&at| half_of(files, at)).collect();
+    let (open, lines) = opened(files, &lines);
+    let together = with.contains(&task)
+        && with.iter().all(|&at| step_back(files, at, with) == REOPEN)
+        && lines.iter().all(|&at| links_back(&open, at).is_empty());
+    together.then(|| !unsure(files, with))
+}
+
+/// Whether the product need not prove that the closed lines `with` would be
+/// on no loop once all of them are open: a line waits for one of them, or
+/// two of the done file have one id that a line of the todo file has too.
+fn unsure(files: &Files, with: &[Spot]) -> bool {
+    let ids = with.iter().filter(|at| at.0 == 1);
+    let ids: Vec<_> = ids.filter_map(|&at| id_at(files, at)).collect();
+    let twice = |id: &&_| ids.iter().filter(|other| other == id).count() > 1;
+    let mut twins = ids.iter().filter(twice);
+    twins.any(|id| !on_file(files, 0, id.as_bytes()).is_empty())
+        || waited(files, with)
+}
+
+/// Whether an open line of `files`, or one of the closed lines `with`, waits
+/// for one of these: no loop, but no proof of none by one look at each link
+/// either.
+fn waited(files: &Files, with: &[Spot]) -> bool {
+    let with: Vec<Spot> = with.iter().map(|&at| half_of(files, at)).collect();
+    let (open, with) = opened(files, &with);
+    let mut waiting = spots(&open).flat_map(|at| open_blockers(&open, at));
+    waiting.any(|b| with.contains(&b))
 }
 
 /// `then`, or, where it would name a task by its line, which no command

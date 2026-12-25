@@ -321,13 +321,12 @@ impl Tx {
             let new = claims.any(|t| !was.contains(t));
             return Ok(starts(task, old, &cur, new).then_some(id));
         }
-        let hint: Msg =
-            if was.iter().filter(ended).ne(now.iter().filter(ended)) {
-                Words::Ended.into()
-            } else {
-                let stops = now.len() <= was.len();
-                self.claim_hint(actor, (id, task), stops)
-            };
+        let hint = if was.iter().filter(ended).ne(now.iter().filter(ended)) {
+            Some(Hint::Words(Words::Ended))
+        } else {
+            let stops = now.len() <= was.len();
+            self.claim_hint(actor, (id, task), stops)
+        };
         let said = self.name(id).of(Of::Fixed(Fixed::ClaimByText));
         Err(wrong_state(&self.snap, task, task.state(), said, hint))
     }
@@ -339,18 +338,17 @@ impl Tx {
         actor: &Actor,
         (id, task): (TaskId, &Task),
         stops: bool,
-    ) -> Msg {
+    ) -> Option<Hint> {
         let old = self.snap.line(task);
         let held = !old.is_done()
             && old.tags().underway
             && other_holder(old, actor).is_none();
         // its own: `start` would only say it is underway
         if held && !stops {
-            return Msg::default();
+            return None;
         }
         let verb = if stops { Verb::Stop } else { Verb::Start };
         self.call_step(verb, (task, self.typed(id)), After::None)
-            .into()
     }
 
     /// Refuses a start of a task that waits for another.

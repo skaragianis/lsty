@@ -28,18 +28,18 @@ const WONTDO: &[u8] = b"wontdo:true";
 
 /// What the refusal of the blocked `task` tells to do, by a call that
 /// `archives` what it completes or not.
-fn do_blocked_hint(tx: &Tx, task: &Task, archives: bool) -> Hint {
+fn do_blocked_hint(tx: &Tx, task: &Task, archives: bool) -> Option<Hint> {
     let typed = tx.typed(task.task_id());
-    let again = tx.call_step(Verb::Do, (task, typed), After::IgnoreBlocked);
+    let again = tx.call_step(Verb::Do, (task, typed), After::IgnoreBlocked)?;
     let snap = tx.snapshot();
     if let Some(renew) = unarchived((snap, &tx.keeps), &again, archives) {
-        return renew;
+        return Some(renew);
     }
     // Nothing on a cycle can be finished first.
     if task.cycle() {
-        return again;
+        return Some(again);
     }
-    Hint::Blocked(Some(Box::new(again)))
+    Some(Hint::Blocked(Some(Box::new(again))))
 }
 
 /// The step before the call `again`, which `archives` what it completes or

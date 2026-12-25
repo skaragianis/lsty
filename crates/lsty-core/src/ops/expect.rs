@@ -35,7 +35,8 @@ pub fn name_by_id(snap: &Snapshot, targets: &mut [&mut Target]) -> bool {
 /// first other target that `command` is not the `verb` for (else the
 /// first), `verb` of it with the task's own text as its guard, so that
 /// running it as given works: `lsty id` for a task with no such id, and
-/// the step that reaches a done.txt line by number.
+/// the step that reaches a done.txt line by number. Where no `verb` works,
+/// the id of the task, or nothing when no id finds it.
 ///
 /// # Errors
 ///
@@ -45,7 +46,7 @@ pub fn id_hint(
     snap: &Snapshot,
     targets: &[&Target],
     (command, plain, given): (&str, Option<&[String]>, Given),
-    verb: impl Fn(&Target, &Task) -> Verb,
+    verb: impl Fn(&Target, &Task) -> Option<Verb>,
 ) -> Result<Msg> {
     let tasks = targets.iter().map(|t| resolve(snap, t));
     let tasks: Vec<&Task> = tasks.collect::<Result<_>>()?;
@@ -63,11 +64,19 @@ pub fn id_hint(
             // The one the command's own verb does not take, when there is one.
             let (target, task) = ids()
                 .filter_map(std::result::Result::err)
-                .find(|(t, task)| verb(t, task).name() != command)
+                .find(|(t, task)| {
+                    verb(t, task).is_none_or(|verb| verb.name() != command)
+                })
                 .unwrap_or(first);
-            let (verb, handle) = (verb(target, task), target.handle());
-            let expect = expect_arg(snap, task);
-            let by = ById::Use(verb, handle, expect, verb.takes(given));
+            let handle = target.handle();
+            let by = if let Some(verb) = verb(target, task) {
+                let expect = expect_arg(snap, task);
+                ById::Use(verb, handle, expect, verb.takes(given))
+            } else if let Some(id) = snap.found_id(task) {
+                ById::Each(vec![(id.text(), handle)])
+            } else {
+                return Ok(Msg::default());
+            };
             return Ok(Hint::ById(by).into());
         }
     };

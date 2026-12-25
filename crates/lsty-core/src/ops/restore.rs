@@ -11,7 +11,7 @@ use super::{
     tx::{Picked, Tx, gone, wrong_state},
 };
 use crate::{
-    errs::{After, Fixed, Msg, Of, Result, Source, Verb},
+    errs::{After, Fixed, Of, Result, Source, Verb},
     list::{State, Task, TaskId},
     todotxt::Line,
 };
@@ -58,9 +58,9 @@ fn need_archived(tx: &mut Tx, target: &Target) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
     let said = tx.name(id).of(Of::Fixed(Fixed::NotArchived));
     let hint = if task.state() == State::Done {
-        tx.step(task, Verb::Reopen, After::None).into()
+        tx.step(task, Verb::Reopen, After::None)
     } else {
-        Msg::default()
+        None
     };
     Err(wrong_state(tx.snapshot(), task, task.state(), said, hint))
 }
