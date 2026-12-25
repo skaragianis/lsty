@@ -114,19 +114,28 @@ pub(super) fn undep_hint(
 }
 
 /// To take the `dep:` on each of `on` off the task `from`, named `typed`.
-/// An agent names tasks by id alone: where no id finds one of them, the
-/// step is first to give that one an id that does.
+/// An agent names tasks by id alone, and an `undep` on a task whose id is
+/// on another line too is refused: the step is first to give the one it
+/// cannot name an id that finds it. `from` among `on` has the id of `typed`,
+/// which this write may give it.
 pub(super) fn undep_step<'a>(
     snap: &'a Snapshot,
     (from, typed): (&'a Task, Name),
     on: impl Iterator<Item = &'a Task>,
     human: bool,
 ) -> Hint {
-    let on = on.map(|t| (t, snap.name(t, t.handle())));
+    let given = typed.id.clone();
+    let on = on.map(|t| {
+        let mut name = snap.name(t, t.handle());
+        if t == from {
+            name.id.clone_from(&given);
+        }
+        (t, name, t.found())
+    });
     let mut names = Vec::new();
-    for (task, name) in iter::once((from, typed)).chain(on) {
+    for (task, name, runs) in iter::once((from, typed, true)).chain(on) {
         names.push(match name.id.clone().or_else(|| snap.found_id(task)) {
-            _ if human => name,
+            _ if human && runs => name,
             Some(id) => {
                 let typed = format!("id:{id}");
                 name.typed(typed)

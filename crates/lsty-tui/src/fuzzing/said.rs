@@ -373,6 +373,8 @@ pub(super) enum Then {
     Do(Vec<Name>),
     /// Take the `dep:` of the task off each of the others first.
     Undep(Name, Vec<Name>),
+    /// Give the task, whose `id:` is on another line too, a new one.
+    NewId(Name),
     /// Show a task the command would name, after so many `<Esc>`.
     Step(usize),
 }
@@ -1269,10 +1271,17 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
             return None;
         }
         Screen::NewId(_) | Screen::Hidden(..) => {
-            let Some(Kind::Twins(twins)) = last(out) else {
-                panic!("{screen:?} after {:?}", out.last());
-            };
-            twins.then(screen);
+            match (last(out), screen) {
+                (Some(Kind::Twins(twins)), _) => twins.then(screen),
+                (
+                    Some(
+                        Kind::Blocked(Blocked { then, .. })
+                        | Kind::Cycle(Cycle { then, .. }),
+                    ),
+                    Screen::NewId(at),
+                ) => *then = Some(Then::NewId(Name::shown(at))),
+                (kind, _) => panic!("{screen:?} after {kind:?}"),
+            }
             return None;
         }
         Screen::RenewId(at) => Kind::Renew(Name::shown(at)),

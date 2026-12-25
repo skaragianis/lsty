@@ -715,6 +715,29 @@ const STARTS: &[Start] = &[
         ],
         true,
     ),
+    // and where it waits for itself, on both sides
+    (
+        "A id:a+b dep:a+b started:2026-09-29T0800Z owner:agent1\n",
+        "A id:3p3n dep:3p3n started:2026-09-29T0800Z owner:agent1\n",
+        &[
+            "1 is now id:3p3n (was id:a+b); id:3p3n now waits for id:3p3n",
+            "3p3n resumed: A",
+            "3p3n is blocked by 1 (A) (dependency cycle); \
+             use lsty undep id:3p3n on id:3p3n first",
+        ],
+        true,
+    ),
+    (
+        "A id:a dep:a started:2026-09-29T0800Z owner:agent1\nC id:a\n",
+        "A id:bzzn dep:bzzn started:2026-09-29T0800Z owner:agent1\nC id:a\n",
+        &[
+            "1 is now id:bzzn (was id:a); id:bzzn now waits for id:bzzn",
+            "bzzn resumed: A",
+            "bzzn is blocked by 1 (A) (dependency cycle); \
+             use lsty undep id:bzzn on id:bzzn first",
+        ],
+        true,
+    ),
 ];
 
 #[test]

@@ -5,16 +5,20 @@ use lsty_core::errs::{self, Clause, Screen, Show, Shown, Unseen};
 
 /// What follows a refusal on the status line: the hint of the core, or for
 /// a twin the line acted on, none when its id was looked up, and the lines
-/// it is on in file order, or the line of a task whose own id finds none,
+/// it is on in file order, or the line of a task that needs a new id,
 /// named once the list they were read from shows. Each line of a twin is
-/// a twin, so `:id` may change it.
+/// a twin, so `:id` may change it. `Renew` is of a task whose own id finds
+/// none, or, `shared`, of one another line has too.
 pub(crate) enum Hint {
     Said(errs::Msg),
     Twin {
         acted: Option<errs::At>,
         lines: Vec<errs::At>,
     },
-    Renew(errs::At),
+    Renew {
+        at: errs::At,
+        shared: bool,
+    },
 }
 
 impl Hint {
@@ -23,13 +27,22 @@ impl Hint {
     /// other lines of a twin is of a task acted on, the one its hint names.
     pub(crate) fn of(e: &errs::Error) -> Option<Self> {
         let hint = e.hint_said()?;
-        if let Some(Clause::Hint(errs::Hint::RenewId(name, _))) =
-            hint.clauses().first()
+        let twins = e.code() == errs::Code::Ambiguous;
+        let renewed = match hint.clauses().first() {
+            Some(Clause::Hint(errs::Hint::RenewId(name, _))) => {
+                Some((name, false))
+            }
+            Some(Clause::Hint(errs::Hint::NewId(name, _))) if !twins => {
+                Some((name, true))
+            }
+            _ => None,
+        };
+        if let Some((name, shared)) = renewed
             && let Some(at) = at(name)
         {
-            return Some(Self::Renew(at));
+            return Some(Self::Renew { at, shared });
         }
-        if e.code() != errs::Code::Ambiguous {
+        if !twins {
             return Some(Self::Said(hint.clone()));
         }
         let refs = match e.field("refs") {
@@ -88,14 +101,19 @@ impl Hint {
                 return said;
             }
             Self::Twin { acted, lines } => (acted.as_ref(), lines),
-            Self::Renew(at) => {
+            Self::Renew { at, shared } => {
                 let row = places.get(at).map(|&row| Shown::Row(row));
                 let shown =
                     row.unwrap_or_else(|| Shown::unrowed(at.source, at.nr));
                 if !shown.typed() {
                     return lone(Some(*at)).into();
                 }
-                return Clause::Screen(Screen::RenewId(shown)).into();
+                let screen = if *shared {
+                    Screen::NewId(shown)
+                } else {
+                    Screen::RenewId(shown)
+                };
+                return Clause::Screen(screen).into();
             }
         };
         let row = |at: &errs::At| places.get(at).map(|&row| Shown::Row(row));

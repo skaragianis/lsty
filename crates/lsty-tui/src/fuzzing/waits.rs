@@ -55,6 +55,11 @@ pub(super) fn found_by(files: &Files, id: &str) -> Result<Option<Spot>, ()> {
     }
 }
 
+/// The `id:` of the line `b` when it finds that very line.
+fn own_id(files: &Files, b: Spot) -> Option<String> {
+    id_at(files, b).filter(|id| found_by(files, id) == Ok(Some(b)))
+}
+
 /// The line a `dep:` on `id` links to: the first of its `holders`, even
 /// when the id finds none of them.
 fn linked(files: &Files, id: &[u8]) -> Option<Spot> {
@@ -226,7 +231,7 @@ fn now_waits(
 /// `now`, else by the `id:` that finds it, else by its line.
 fn called(now: &Rows, files: &Files, b: Spot) -> Name {
     let row = now.iter().find(|(_, s)| **s == b).map(|(row, _)| *row);
-    let id = id_at(files, b).filter(|id| found_by(files, id) == Ok(Some(b)));
+    let id = own_id(files, b);
     let line = || match (b, id) {
         (_, Some(id)) => Name::Id(id),
         ((0, at), None) => Name::Line(at + 1),
@@ -243,9 +248,8 @@ fn called(now: &Rows, files: &Files, b: Spot) -> Name {
 /// targets, none in a selection; of a start (a field, a prompt, `t`, a `.`
 /// of either of the last two), says to finish what it waits for first. On
 /// a cycle, where nothing can be finished
-/// first, a do's hint only repeats it, and `t`'s takes off the `dep:` on each
-/// prerequisite that leads back. A text that starts one is refused as the
-/// loop.
+/// first, a do's hint only repeats it, and `t`'s opens it ([`undep`]). A
+/// text that starts one is refused as the loop.
 pub(super) fn blocked(
     press: &Press<'_>,
     now: &Rows,
@@ -277,8 +281,7 @@ pub(super) fn blocked(
             }
         }),
         (None, false) if press.aim == Some(Action::ToggleStart) => {
-            let on = back.iter().map(|&b| name(b));
-            Some(Then::Undep(name(at), on.collect()))
+            Some(undep(now, listed, at, &back))
         }
         (None, _) => Some(Then::Finish(None)),
     };
@@ -294,6 +297,17 @@ pub(super) fn blocked(
     );
 }
 
+/// The step that takes the `dep:` on each of `on` off the line `from`: the
+/// `undep`, or, as that is refused for a task whose `id:` does not find it,
+/// a new id for the first such task.
+fn undep(now: &Rows, files: &Files, from: Spot, on: &[Spot]) -> Then {
+    let name = |b: Spot| called(now, files, b);
+    if let Some(&shared) = on.iter().find(|&&b| own_id(files, b).is_none()) {
+        return Then::NewId(name(shared));
+    }
+    Then::Undep(name(from), on.iter().map(|&b| name(b)).collect())
+}
+
 /// `then`, or, where it would name a task by its line, which no command
 /// does, the step that shows it.
 fn typable(then: Option<Then>, escapes: usize) -> Option<Then> {
@@ -303,6 +317,7 @@ fn typable(then: Option<Then>, escapes: usize) -> Option<Then> {
             names.iter().any(line)
         }
         Some(Then::Undep(task, on)) => line(task) || on.iter().any(line),
+        Some(Then::NewId(name)) => line(name),
         _ => false,
     };
     if lost {
@@ -401,13 +416,12 @@ pub(super) fn cycle_opens(press: &Press<'_>, now: &Rows, said: &Cycle) {
     } else {
         links.map_while(|l| l).find(in_todo)
     };
-    let name = |b: Spot| called(now, files, b);
     let then = link.map(|(from, to)| {
         let mut on = links_back(files, from);
         if !on.contains(&to) {
             on.push(to);
         }
-        Then::Undep(name(from), on.into_iter().map(name).collect())
+        undep(now, files, from, &on)
     });
     let then = typable(then, press.escapes);
     assert_eq!(said.then, then, "{said:?}: {key}");

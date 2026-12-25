@@ -1192,7 +1192,10 @@ fn a_hint_shows_the_step_only_for_a_task_that_cannot_be_typed() {
     let nr = |n| Nr::new(n).unwrap_or_else(|| panic!("no line {n}"));
     let named = errs::Name::on_screen;
     let said = |hint| Hint::Said(Clause::Hint(hint).into());
-    let renew = |source| Hint::Renew(errs::At { source, nr: nr(2) });
+    let renew = |source| Hint::Renew {
+        at: errs::At { source, nr: nr(2) },
+        shared: false,
+    };
     let undep = errs::Hint::Undep(
         named(Shown::Line(nr(2))),
         vec![named(Shown::Row(1))],
