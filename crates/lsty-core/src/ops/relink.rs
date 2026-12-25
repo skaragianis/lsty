@@ -185,18 +185,7 @@ fn same_but_links(left: &[u8], orig: &[u8]) -> bool {
         let words = <[u8]>::split(raw, |b| *b == b' ');
         words.filter(|w| !w.starts_with(b"dep:"))
     };
-    let (mut was, mut now) = (words(left), words(orig));
-    loop {
-        match (was.next(), now.next()) {
-            (None, None) => return true,
-            (was, now) if was == now => {}
-            (Some(word), Some(_)) => {
-                let rest = iter::once(word).chain(was);
-                return rest.eq(now) && dated(left, orig);
-            }
-            _ => return false,
-        }
-    }
+    words(left).eq(words(orig)) || dated(left, orig)
 }
 
 /// Whether a cut of the links that only `left` has writes `orig`, less those
@@ -313,10 +302,9 @@ impl Tx {
         }
         let back = cut_of(relink, &row.orig).and_then(|cut| {
             let reads = now.as_ref().unwrap_or(&had);
-            let as_left = now.is_none() && *row.orig == *cut.after;
             let whole = paste
                 .before_cut(cut, (&line.id, relink.nr), &had)
-                .filter(|whole| as_left || holds(whole, reads));
+                .filter(|whole| holds(whole, reads));
             let appended = || {
                 let dep = [b"dep:", id].concat();
                 now.as_ref().unwrap_or(&had).append_token(&dep).ok()
