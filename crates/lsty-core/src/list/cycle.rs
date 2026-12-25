@@ -257,6 +257,28 @@ impl Snapshot {
         }
     }
 
+    /// Whether `task` waits for `to`, at any depth, done tasks on the way
+    /// counted. A mark for each task, where [`Loops`] keeps the path.
+    pub(crate) fn leads_to(&self, task: &Task, to: TaskId) -> bool {
+        let mut seen = vec![false; self.tasks.len()];
+        let mut later = Vec::new();
+        let mut next = Some(task);
+        while let Some(at) = next {
+            let mut is_new = |wait: &TaskId| {
+                let mark = seen.get_mut(wait.index());
+                mark.is_some_and(|seen| !std::mem::replace(seen, true))
+            };
+            let mut waits = self.waits(at).iter().copied();
+            // a long walk is a chain: its one link takes no turn in `later`
+            let first = waits.next().filter(&mut is_new);
+            if waits.len() > 0 {
+                later.extend(waits.filter(is_new));
+            }
+            next = first.or_else(|| later.pop()).and_then(|t| self.task(t));
+        }
+        seen.get(to.index()).copied().unwrap_or_default()
+    }
+
     /// The loops that links of `links` close in this list: one walk, or
     /// several each kept within its class.
     pub(crate) fn loops(&self, links: Links) -> Loops<'_> {

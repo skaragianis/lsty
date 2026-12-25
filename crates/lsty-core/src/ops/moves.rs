@@ -598,6 +598,20 @@ pub(super) struct Sent<'a> {
     raw: &'a Arc<[u8]>,
 }
 
+impl Sent<'_> {
+    /// The first free line of the file it goes to that holds the bytes of the
+    /// task or those it writes.
+    fn proven(self, halves: &mut Halves, all: Sharers<'_>) -> Option<usize> {
+        let mine = all.line.raw();
+        let bytes = [Some(mine), Some(&**self.raw).filter(|raw| *raw != mine)];
+        let first = bytes.into_iter().flatten().filter_map(|bytes| {
+            let is = |line: &Line| line.raw() == bytes;
+            halves.free_of(all.of(self.dest, Ask::Bytes(bytes)), is)
+        });
+        first.min()
+    }
+}
+
 /// Whether a move of `task`, back without `to`, may find its other half: of
 /// an open task of the todo file it finds none, as nothing tells a done line
 /// of its words from a record of an earlier day.
@@ -656,6 +670,20 @@ impl Halves {
             to.is_none() && found.is_some_and(same)
         });
         (found, crowded)
+    }
+
+    /// The half of `task`, which shares its id, that a move of it to the done
+    /// file, which writes `raw`, goes over when no line is paired yet.
+    pub(super) fn ahead<'a>(
+        &mut self,
+        snap: &'a Snapshot,
+        task: &'a Task,
+        raw: &Arc<[u8]>,
+    ) -> Option<&'a Task> {
+        let all = Sharers::new(snap, task, snap.id_text(task)?);
+        let dest = Source::Done;
+        let sent = Sent { dest, raw };
+        self.find(all, Some(sent), |halves, all| sent.proven(halves, all))
     }
 
     /// The other half of the task (see [`Tx::copy_in`]).
@@ -840,17 +868,9 @@ impl Tx {
         id: TaskId,
         raw: Arc<[u8]>,
     ) -> Result<(LineRef, Over)> {
-        let half =
-            self.copy_in(id, Some(Sent { dest, raw: &raw }), |halves, all| {
-                let mine = all.line.raw();
-                let bytes =
-                    [Some(mine), Some(&*raw).filter(|raw| *raw != mine)];
-                let first = bytes.into_iter().flatten().filter_map(|bytes| {
-                    let is = |line: &Line| line.raw() == bytes;
-                    halves.free_of(all.of(dest, Ask::Bytes(bytes)), is)
-                });
-                first.min()
-            });
+        let sent = Sent { dest, raw: &raw };
+        let half = self
+            .copy_in(id, Some(sent), |halves, all| sent.proven(halves, all));
         let (line, over) = match half {
             Some((copy, key)) => {
                 self.set(copy, &raw, Path::Action);

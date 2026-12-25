@@ -3,6 +3,7 @@
 //! `pri`, not by a `pri:` tag.
 
 use super::{
+    env::Env,
     finish::unarchived,
     lifecycle::{emptied, hollowed},
     pri::parse_letter,
@@ -21,11 +22,11 @@ use crate::{
 impl Tx {
     /// Checks every line staged on the text path against the line it
     /// replaces, and refuses any write that leaves a task with no text.
-    pub(super) fn check_stamps(&self) -> Result<()> {
+    pub(super) fn check_stamps(&self, env: &Env<'_>) -> Result<()> {
         for source in [Source::Todo, Source::Done] {
             for row in self.file(source).rows() {
                 self.check_emptied(row)?;
-                self.check_row(row)?;
+                self.check_row(env, row)?;
             }
         }
         Ok(())
@@ -51,30 +52,29 @@ impl Tx {
         })
     }
 
-    fn check_row(&self, row: &Row) -> Result<()> {
+    fn check_row(&self, env: &Env<'_>, row: &Row) -> Result<()> {
         let Some(cur) = row.edited_line() else {
             return Ok(());
         };
         if row.added {
             new_line_error(&cur)?;
         } else if let Some(id) = row.task {
-            self.stamp_error(id, &cur, row.path)?;
+            self.stamp_error(env, (&cur, id, row.path))?;
         }
         self.check_written_tags(row, &cur)
     }
 
     /// Refuses a change `cur` makes to the stamps of task `id` that a text
     /// on `path` may not make.
-    pub(super) fn stamp_error(
+    fn stamp_error(
         &self,
-        id: TaskId,
-        cur: &Line,
-        path: Path,
+        env: &Env<'_>,
+        (cur, id, path): (&Line, TaskId, Path),
     ) -> Result<()> {
         let handle = self.handle(id);
         let task = self.snap.task(id).ok_or_else(gone)?;
         let old = self.snap.line(task);
-        if let Some(hint) = self.life_hint(cur, id, path) {
+        if let Some(hint) = self.life_hint(env, (cur, id, path)) {
             return Err(stamped(&self.snap, id, &handle, hint));
         }
         if word_read(old, cur, path) {
@@ -126,12 +126,16 @@ pub(super) fn word_read(old: &Line, cur: &Line, path: Path) -> bool {
 impl Tx {
     /// The hint for a change of the done mark, if there is one: a done
     /// mark that was a word of the text is the stamp word.
-    fn life_hint(&self, cur: &Line, id: TaskId, path: Path) -> Option<Msg> {
+    fn life_hint(
+        &self,
+        env: &Env<'_>,
+        (cur, id, path): (&Line, TaskId, Path),
+    ) -> Option<Msg> {
         let old = self.line(id)?;
         let task = self.task(id)?;
         let run =
             |verb| self.call_step(verb, (task, self.typed(id)), After::None);
-        let on = (&*self.snap, &self.keeps);
+        let on = (&*self.snap, &self.keeps, env);
         let renew = |again: &Hint| unarchived(on, again, self.archives);
         let hint = if !old.is_done() && cur.is_done() {
             if own(old, cur, path, b"x") {

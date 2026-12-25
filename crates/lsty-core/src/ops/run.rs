@@ -185,7 +185,7 @@ where
     let started = tx.check_claims(env)?;
     // Ids first: a clash is told as one, not as a dep that names it.
     tx.check_ids()?;
-    tx.check_stamps()?;
+    tx.check_stamps(env)?;
     // No rule after the stamps asks about the lines of an id: what
     // answers it goes before the checks that build the list after.
     tx.forget_holders();
