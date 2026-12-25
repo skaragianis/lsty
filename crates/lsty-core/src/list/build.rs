@@ -155,8 +155,8 @@ struct Derived {
     todo_tasks: usize,
     agents: Span,
     by_id: Vec<usize>,
-    extra_ids: Vec<Vec<u8>>,
-    warned: Vec<ids::Warned>,
+    extra_ids: Box<[Vec<u8>]>,
+    warned: Box<[ids::Warned]>,
 }
 
 impl Snapshot {
@@ -183,12 +183,9 @@ impl Snapshot {
             by_id: derived.by_id,
             extra_ids: derived.extra_ids,
             warned: derived.warned,
+            looped: Box::default(),
         };
-        for at in cycle::members(&snap) {
-            if let Some(task) = snap.tasks.get_mut(at) {
-                task.cycle = true;
-            }
-        }
+        cycle::mark(&mut snap);
         snap
     }
 }
@@ -213,8 +210,8 @@ fn derive(todo: &File, done: &File, params: &Params, serial: u32) -> Derived {
         todo_tasks,
         agents: lines.agents,
         by_id,
-        extra_ids: lines.extra_ids,
-        warned,
+        extra_ids: lines.extra_ids.into(),
+        warned: warned.into(),
     }
 }
 

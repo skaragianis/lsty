@@ -175,8 +175,8 @@ impl Call<'_> {
                 (true, _) => Verb::Reopen,
             };
             let by = (&self.ops.actor, given);
-            passing((snap, &keeps), task, (want, After::None), by)
-                .unwrap_or(want)
+            // none passes only where a reopen would close a loop
+            passing((snap, &keeps), task, (want, After::None), by).ok()
         };
         let call = (name, self.plain_call(&targets), given);
         match id_hint(snap, &targets, call, verb) {

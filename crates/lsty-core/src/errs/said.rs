@@ -707,7 +707,7 @@ impl Clause {
     }
 
     /// Gives each name of the clause to `each`, in the order it says them.
-    fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
+    pub fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
         self.each_part(&mut |part| match part {
             Names::One(name) => each(name),
             Names::Set(names) | Names::Path(names) => {

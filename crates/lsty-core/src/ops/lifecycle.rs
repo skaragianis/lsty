@@ -1,7 +1,7 @@
 //! What `start`, `stop`, `do` and `reopen` share: their flags, the blocked
 //! check and the edits of a line's claim and priority tokens.
 
-use std::iter;
+use std::{cell::Cell, iter};
 
 use super::{
     env::{Actor, Env, Toggle},
@@ -107,10 +107,10 @@ pub(super) fn emptied(tx: &Tx, id: TaskId) -> Error {
 
 /// Refuses a task that waits for another open task, with the `hint` it
 /// then builds, its blockers named `by_actor`.
-pub(super) fn refuse_blocked<H: Into<Msg>>(
+pub(super) fn refuse_blocked(
     tx: &Tx,
     (id, task): (TaskId, &Task),
-    hint: impl FnOnce() -> H,
+    hint: impl FnOnce() -> Option<Hint>,
     human: bool,
 ) -> Result<()> {
     if !task.blocked() {
@@ -119,7 +119,7 @@ pub(super) fn refuse_blocked<H: Into<Msg>>(
     let snap = tx.snapshot();
     let said = blocked_said(snap, task, tx.name(id), &by_actor(snap, human));
     let err = blocked_error(snap, task, said, &|b| snap.ref_of(b));
-    Err(err.with_hint(hint()))
+    Err(err.with_hint(hint().map_or_default(Msg::from)))
 }
 
 /// For the task `id`, named `task`, on a cycle, where nothing it waits
@@ -136,6 +136,27 @@ pub(super) fn undep_hint(
     Some(undep_step(snap, (from, task), backs, human))
 }
 
+/// To cut the link of the task `from`, named `name`, to `to`, with each
+/// other that leads `from` back to itself: a write that leaves it on a loop
+/// is refused.
+pub(super) fn cut_step(
+    snap: &Snapshot,
+    (from, name): (&Task, Name),
+    to: &Task,
+    human: bool,
+) -> Hint {
+    // `to` last, unless it is one of the others
+    let left = Cell::new(Some(to));
+    let backs = snap.blockers_back(from.task_id()).inspect(|&b| {
+        if b == to.task_id() {
+            left.set(None);
+        }
+    });
+    let backs = backs.filter_map(|b| snap.task(b));
+    let on = backs.chain(iter::from_fn(|| left.take()));
+    undep_step(snap, (from, name), on, human)
+}
+
 /// To take the `dep:` on each of `on` off the task `from`, named `typed`.
 /// An agent names tasks by id alone, and an `undep` on a task whose id is
 /// on another line too is refused: the step is first to give the one it
@@ -143,31 +164,37 @@ pub(super) fn undep_hint(
 /// which this write may give it.
 pub(super) fn undep_step<'a>(
     snap: &'a Snapshot,
-    (from, typed): (&'a Task, Name),
+    (from, mut typed): (&'a Task, Name),
     on: impl Iterator<Item = &'a Task>,
     human: bool,
 ) -> Hint {
-    let given = typed.id.clone();
-    let on = on.map(|t| {
+    // whether a call finds `task` by `name`: by its id where a number does not
+    let finds = |task: &Task, name: &mut Name, runs: bool| {
+        if human && runs {
+            return true;
+        }
+        let id = name.id.clone().or_else(|| snap.found_id(task));
+        if let Some(id) = &id {
+            name.typed = format!("id:{id}");
+        }
+        id.is_some()
+    };
+    if !finds(from, &mut typed, true) {
+        return renewal(snap, from, typed);
+    }
+    // most loops are left by one link
+    let mut names = Vec::with_capacity(1);
+    for t in on {
         let mut name = snap.name(t, t.handle());
         if t == from {
-            name.id.clone_from(&given);
+            name.id.clone_from(&typed.id);
         }
-        (t, name, t.found())
-    });
-    let mut names = Vec::new();
-    for (task, name, runs) in iter::once((from, typed, true)).chain(on) {
-        names.push(match name.id.clone().or_else(|| snap.found_id(task)) {
-            _ if human && runs => name,
-            Some(id) => {
-                let typed = format!("id:{id}");
-                name.typed(typed)
-            }
-            None => return renewal(snap, task, name),
-        });
+        if !finds(t, &mut name, t.found()) {
+            return renewal(snap, t, name);
+        }
+        names.push(name);
     }
-    let from = names.remove(0);
-    Hint::Undep(from, names)
+    Hint::Undep(typed, names)
 }
 
 /// That `task`, named `name`, is blocked as `snap` has it, with each

@@ -345,7 +345,8 @@ impl Cycle {
     }
 }
 
-/// The hint after a blocked task or a loop.
+/// The hint after a blocked task or a loop, or a closed one whose reopening
+/// would close one.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Then {
     /// Finish what it waits for first, or (`Some`) repeat the do with
@@ -981,6 +982,8 @@ pub(super) enum Hinted {
     Words(Words),
     /// Show the task a command would name, after so many `<Esc>`.
     Step(usize),
+    /// Open the loop a reopen of the task would close.
+    Cut(Then),
 }
 
 impl Clause {
@@ -1271,6 +1274,12 @@ fn moved(
     (Some(first), Kind::Moved(Move { from, to, via }))
 }
 
+/// The hint after the clause before, when that says its task is closed.
+fn shut(out: &mut [Clause]) -> Option<&mut Option<Hinted>> {
+    let last = out.last_mut()?;
+    matches!(last.kind, Kind::Is(_)).then_some(&mut last.hint)
+}
+
 /// What the screen words `screen` say; those that follow a twin are read
 /// into the twin of the last clause of `out` instead.
 fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
@@ -1293,11 +1302,18 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
                         | Kind::Cycle(Cycle { then, .. }),
                     ..
                 }) => *then = Some(Then::Step(show.esc())),
-                Some(c) if matches!(c.name, Some(Name::Line(_))) => {
+                Some(c)
+                    if matches!(c.name, Some(Name::Line(_)))
+                        || matches!(c.kind, Kind::Is(_)) =>
+                {
                     c.hint = Some(Hinted::Step(show.esc()));
                 }
                 _ => {}
             }
+            return None;
+        }
+        Screen::NewId(at, _) if let Some(hint) = shut(out) => {
+            *hint = Some(Hinted::Cut(Then::NewId(Name::shown(at))));
             return None;
         }
         Screen::NewId(..) | Screen::Shows(..) => {
@@ -1363,10 +1379,10 @@ fn hinted(hint: &Hint, out: &mut [Clause], selected: bool) {
             Hinted::Run(call.verb(), names, call.after())
         }
         Hint::Words(words) => Hinted::Words(*words),
-        Hint::Undep(..)
-        | Hint::Blocked(_)
+        Hint::Undep(..) => Hinted::Cut(Then::of(hint, selected)),
+        Hint::NewId(name, _) => Hinted::Cut(Then::NewId(Name::of(name))),
+        Hint::Blocked(_)
         | Hint::StartFirst(_)
-        | Hint::NewId(..)
         | Hint::RenewId(..)
         | Hint::ById(_)
         | Hint::PriorityFirst(_)

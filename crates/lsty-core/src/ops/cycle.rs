@@ -5,13 +5,13 @@ use std::cell::LazyCell;
 
 use super::{
     env::Env,
-    lifecycle::{for_actor, undep_step},
+    lifecycle::{cut_step, for_actor},
     run::Rules,
     staged::{LineRef, Path, Row},
     tx::Tx,
 };
 use crate::{
-    errs::{Clause, Code, Error, Field, Hint, Name, Ref, Result, Source},
+    errs::{Clause, Code, Error, Field, Name, Ref, Result, Source},
     list::{Loops, Snapshot, Task, TaskId},
     todotxt::{FEW, Line, scan},
 };
@@ -31,7 +31,10 @@ impl Tx {
         let human = env.actor.is_human();
         let err = self.cycle_error(&after, &path, human);
         Err(match self.link_to_cut(&after, &path, rules) {
-            Some(link) => err.with_hint(self.way_out(link, human)),
+            Some((from, to)) => {
+                let named = (from, self.snap.name(from, from.handle()));
+                err.with_hint(cut_step(&self.snap, named, to, human))
+            }
             None => err,
         })
     }
@@ -164,19 +167,6 @@ impl Tx {
             // the step it refuses is dropped
             Rules::Skip => None,
         }
-    }
-
-    /// The step that opens a loop: its link cut, with each other that leads
-    /// its task back to itself.
-    fn way_out(&self, (from, to): (&Task, &Task), human: bool) -> Hint {
-        let mut on: Vec<TaskId> =
-            self.snap.blockers_back(from.task_id()).collect();
-        if !on.contains(&to.task_id()) {
-            on.push(to.task_id());
-        }
-        let on = on.into_iter().filter_map(|t| self.snap.task(t));
-        let name = self.snap.name(from, from.handle());
-        undep_step(&self.snap, (from, name), on, human)
     }
 
     /// The task `task` of the list the write leaves as a refusal names it

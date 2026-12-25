@@ -183,6 +183,93 @@ pub(super) fn a_done_task_is_taken_back_by_the_step_that_works() {
     );
 }
 
+/// A task a reopen would put on a loop has the loop opened first, by a link
+/// the todo file holds: over a selection too, which that step is not of. It
+/// has no step where the todo file holds none.
+pub(super) fn a_closed_task_is_kept_off_a_loop() {
+    let pair = "P id:p dep:t\nx 2026-09-01 T id:t dep:p\nK";
+    let open = "P id:p dep:t";
+    let all = ":set hidden_tasks=<CR>";
+    let each = ":pri A<CR>";
+    let pri = |n: &str| format!(":pri {n} A<CR>");
+    let done = |says: &str| format!("is done{says}");
+    let archived = |says: &str| format!("is archived{says}");
+    let cut = " — use <Esc>, then :undep 2 on 1 first";
+    let shut = "x 2026-09-01 T id:t dep:p";
+    let kept = " — use <Esc>, then :undep 1 on 2 first";
+    each_says(&[
+        (pair, &[all, &pri("2")], done(cut)),
+        (pair, &[all, "j", "V", each], done(cut)),
+        (pair, &[all, "V", "G", each], done(cut)),
+        (
+            "P id:p dep:t\nx 2026-09-01 T id:t dep:p wontdo:true",
+            &[all, ":do 2<CR>"],
+            "2 is already won't do; use :undep 2 on 1 first".to_owned(),
+        ),
+        (
+            "A id:a\nx 2026-09-01 T id:t dep:u\nx 2026-09-01 U id:u dep:t",
+            &[all, "j", "V", "j", each],
+            done("\n"),
+        ),
+        // the task that waits needs a new id before it can be named
+        (
+            "P id:p dep:t\nx 2026-09-01 T id:t dep:p\nQ id:p",
+            &[all, &pri("2")],
+            done(" — <Esc>, then :id 1 gives one a new id"),
+        ),
+    ]);
+    each_says_over(
+        shut,
+        &[
+            (open, &[all, &pri("2")], archived(kept)),
+            (open, &[all, "j", "V", each], archived(kept)),
+        ],
+    );
+    each_says_over(
+        "x 2026-09-01 S id:s dep:s",
+        &[("G", &[all, &pri("2")], archived("\n"))],
+    );
+    // two records of one id beside a copy are proven to be on none for each
+    // alone, not together
+    let new_id = " — use <Esc>, then :id 4 first";
+    let twice = "x 2026-09-01 T id:t\nx 2026-09-02 T id:t";
+    let copy = "P dep:q\nQ id:q\nx 2026-09-03 T id:t";
+    each_says_over(
+        twice,
+        &[(copy, &[all, "G", "k", "V", "G", each], archived(new_id))],
+    );
+}
+
+/// The step back from a task passed over names the rows of the list the key
+/// left, one above it added or gone, and works as it is said.
+pub(super) fn a_step_back_is_of_the_list_the_key_left() {
+    let all = ":set hidden_tasks=<CR>";
+    let beside = "P id:p dep:b\nx 2026-09-01 B id:b dep:p wontdo:true";
+    let next = &format!("R due:2026-09-30 rec:1d\n{beside}");
+    let gone = &format!("R\n{beside}");
+    let put = ":set auto_archive<CR>";
+    let passed = |says: &str| format!("is already won't do; use :{says}");
+    let apart = "no longer waits for";
+    each_says(&[
+        (next, &[all, ":do 1,3<CR>"], passed("undep 4 on 3 first")),
+        (
+            next,
+            &[all, ":do 1,3<CR>", ":undep 4 on 3<CR>"],
+            format!("4 {apart} 3"),
+        ),
+        (
+            gone,
+            &[put, all, ":do 1,3<CR>"],
+            passed("undep 2 on 1 first"),
+        ),
+        (
+            gone,
+            &[put, all, ":do 1,3<CR>", ":undep 2 on 1<CR>"],
+            format!("2 {apart} 1"),
+        ),
+    ]);
+}
+
 /// The step to a task the Later switch hides.
 const SWITCH: &str = ", not shown — the Later switch in [5] Filters shows it";
 

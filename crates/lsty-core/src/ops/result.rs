@@ -303,8 +303,8 @@ impl Sealed {
         if no_op && silent {
             messages.push(Fixed::NothingChanged.into());
         }
-        tx.steps_back(&mut messages, &tasks, &after);
         tx.place_names(&mut messages, &after);
+        tx.steps_back(&mut messages, &tasks, &after);
         tx.place_names(&mut notes, &after);
         let untrue = tx.untrue_passes();
         // A write that only took blank lines away has nothing to undo.

@@ -586,6 +586,8 @@ fn a_press_says_only_what_it_did() {
     hinted::a_blocked_twin_is_given_a_new_id();
     hinted::a_selection_ends_before_a_new_id();
     hinted::a_done_task_is_taken_back_by_the_step_that_works();
+    hinted::a_closed_task_is_kept_off_a_loop();
+    hinted::a_step_back_is_of_the_list_the_key_left();
 }
 
 /// Another program rewrites a selected task and puts it back, with a line

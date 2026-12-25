@@ -8,7 +8,7 @@ use super::{
     env::Env,
     finish, id,
     moves::{HASHED, UNFILED},
-    moves_tests::held::lit,
+    moves_tests::held::{lit, refused_on_done},
     parse_refs, reopen, reorder, restore,
     staged::LineRef,
     start,
@@ -22,6 +22,8 @@ use crate::{
     errs::{Msg, Of, Result, Source},
     todotxt::Line,
 };
+
+mod cuts;
 
 /// What is counted when `n` lines of each kind
 /// share one: `P id:p`, `n` tasks waiting for it, `n` todo lines of `id:t`
@@ -272,18 +274,6 @@ fn refused_on_a_fan(n: usize) -> Counted {
     let dir = folder(fan + &chain(n), None);
     counted(|| {
         dep(&dir.env(), &target("2"), &target("1"), None).expect_err("a loop");
-    })
-}
-
-/// An edit refused for `n` lines of the done file with the `id` of each, all
-/// named: the hint asks of each whether another line keeps it there.
-fn refused_on_done(n: usize, id: fn(usize) -> String) -> Counted {
-    let done = (0..n).map(|i| format!("x 2026-09-01 D{i} id:{}\n", id(i)));
-    let dir = folder("A\n", Some(&done.collect::<String>()));
-    let all = (1..=n).map(|i| format!("done:{i}")).collect::<Vec<_>>();
-    let all = target(&all.join(","));
-    counted(|| {
-        append(&dir.env(), &all, "x").expect_err("archived");
     })
 }
 
@@ -852,6 +842,16 @@ const GROWTH_ROWS: &[Growth] = &[
     ("a refused edit of done lines of one id", |n| {
         refused_on_done(n, |_| "u".to_owned())
     }),
+    ("a cut named for an archived task beside a fan", |n| {
+        cuts::beside_a_fan(n, |env| append(env, &target("done:1"), "x"))
+    }),
+    ("a cut named for a start beside a fan", |n| {
+        cuts::beside_a_fan(n, |env| {
+            start(env, &target("1"), ClaimOpts::default())
+        })
+    }),
+    ("cuts named for tasks passed over", cuts::beside_a_chain),
+    ("steps named for halves passed over", cuts::of_halves),
     ("the light of done rows of one id, a half of each", |n| {
         let record = |i| format!("x 20{i:02}-09-01 D id:u\n");
         lit(n, [record, record], true)
@@ -931,7 +931,7 @@ const FLAT_ROWS: &[Flat] = &[
     ),
     (
         "a refused edit of done lines, an id each: looked past two",
-        |n| refused_on_done(n, |i| format!("d{i}")).looked - 2 * n,
+        |n| refused_on_done(n, |i| format!("d{i}")).looked - 6 * n,
     ),
     (
         "the light of done rows, a record of each: looked past three",

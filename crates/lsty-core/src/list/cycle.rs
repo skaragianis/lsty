@@ -12,9 +12,24 @@ use super::snapshot::{Snapshot, Task, TaskId};
 /// `Snapshot::blockers`.
 pub(crate) type Links = for<'a> fn(&'a Snapshot, &Task) -> &'a [TaskId];
 
-/// The places of the tasks that are part of a cycle: a path of one or more
-/// blocker edges leads from each back to itself. Linear in tasks and edges.
-pub(super) fn members(snap: &Snapshot) -> Vec<usize> {
+/// The place of a task on a cycle, and its class: tasks of one class each
+/// lead to each other.
+pub(super) type Looped = (usize, u32);
+
+/// Marks the tasks that are part of a cycle: a path of one or more blocker
+/// edges leads from each back to itself. Linear in tasks and edges but for
+/// the sort of those found.
+pub(super) fn mark(snap: &mut Snapshot) {
+    snap.looped = members(snap);
+    for &(at, _) in &snap.looped {
+        if let Some(task) = snap.tasks.get_mut(at) {
+            task.cycle = true;
+        }
+    }
+}
+
+/// The tasks that are part of a cycle, by place.
+pub(super) fn members(snap: &Snapshot) -> Box<[Looped]> {
     let mut search = Tarjan::new(snap, Snapshot::blockers);
     search.cyclic = Some(Vec::new());
     // A task without blockers is a component of its own and on no cycle:
@@ -28,7 +43,17 @@ pub(super) fn members(snap: &Snapshot) -> Vec<usize> {
             search.search(root);
         }
     }
-    search.cyclic.unwrap_or_default()
+    classes(&search.nodes, search.cyclic.unwrap_or_default())
+}
+
+/// Each task of `cyclic` with its class, in the order of the list.
+#[cold]
+fn classes(nodes: &[Node], cyclic: Vec<usize>) -> Box<[Looped]> {
+    let class = |m: usize| nodes.get(m).map_or(UNSEEN, |n| n[NUMBER]);
+    let mut looped: Box<[Looped]> =
+        cyclic.into_iter().map(|m| (m, class(m))).collect();
+    looped.sort_unstable();
+    looped
 }
 
 /// Where a task is in a search, as its number and its low-link. Number
@@ -189,10 +214,14 @@ impl Snapshot {
         &self,
         task: TaskId,
     ) -> impl Iterator<Item = TaskId> + '_ {
-        let on_cycle = self.task(task).filter(|t| t.cycle());
+        let class = |t: TaskId| {
+            let at = self.looped.binary_search_by_key(&t.index(), |l| l.0);
+            Some(self.looped.get(at.ok()?)?.1)
+        };
+        let own = class(task);
+        let on_cycle = own.and_then(|_| self.task(task));
         let blockers = on_cycle.map_or(&[][..], |t| self.blockers(t));
-        let back = move |&b: &TaskId| self.path_to(b, task, Self::blockers);
-        blockers.iter().copied().filter(move |b| back(b).is_some())
+        blockers.iter().copied().filter(move |&b| class(b) == own)
     }
 
     /// Whether each task is `to` or waits for it, at any depth, by task
@@ -219,6 +248,15 @@ impl Snapshot {
         found
     }
 
+    /// What opening closed tasks of this list would close.
+    pub(crate) const fn opening(&self) -> Opening<'_> {
+        Opening {
+            snap: self,
+            marks: Vec::new(),
+            later: Vec::new(),
+        }
+    }
+
     /// The loops that links of `links` close in this list: one walk, or
     /// several each kept within its class.
     pub(crate) fn loops(&self, links: Links) -> Loops<'_> {
@@ -229,17 +267,237 @@ impl Snapshot {
             search: OnceCell::new(),
         }
     }
+}
 
-    /// The shortest path from one task to another along the links `links`
-    /// gives, both included, or `None` when there is none.
-    pub(crate) fn path_to(
-        &self,
-        from: TaskId,
-        to: TaskId,
-        links: Links,
-    ) -> Option<Vec<TaskId>> {
-        Walk::new([from].into_iter(), links).to(self, to, |_| true)
+/// The links at both ends of a closed task on the loop of open tasks it
+/// would be on once open.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Back {
+    /// The prerequisite the task leaves by.
+    pub(crate) first: TaskId,
+    /// The task of the loop that waits for the task.
+    pub(crate) last: TaskId,
+}
+
+/// What a closed task would be once it alone is open.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Alone {
+    /// On no loop of open tasks.
+    Free,
+    /// On a loop of open tasks.
+    Loop(Back),
+    /// Not known: an open task an earlier walk reached waits for it.
+    Unproven,
+}
+
+/// An open task a walk reached.
+const SEEN: u8 = 1;
+/// A closed task asked about: alone, or with the others of its call.
+const ASKED: u8 = 2;
+/// A closed task an open one that a walk reached waits for.
+const MET: u8 = 4;
+
+/// What opening closed tasks of a list would close. The walks of one value
+/// share their marks: they visit a task once, however many tasks are asked
+/// about. Nothing is allocated before the first walk.
+pub(crate) struct Opening<'a> {
+    pub(crate) snap: &'a Snapshot,
+    /// The marks of each task by its index, empty until one is made.
+    marks: Vec<u8>,
+    /// The places of the open tasks to walk from yet.
+    later: Vec<u32>,
+}
+
+impl Opening<'_> {
+    fn mark(&self, task: TaskId) -> u8 {
+        self.marks.get(task.index()).copied().unwrap_or(0)
     }
+
+    fn mark_mut(&mut self, task: TaskId) -> Option<&mut u8> {
+        if self.marks.is_empty() {
+            self.marks = vec![0; self.snap.tasks.len()];
+        }
+        self.marks.get_mut(task.index())
+    }
+
+    /// Whether `task` is open and no walk reached it.
+    fn unseen(&self, task: TaskId) -> bool {
+        self.mark(task) & SEEN == 0
+            && self.snap.task(task).is_some_and(Task::is_open)
+    }
+
+    /// What the closed `task` would be once it alone is open.
+    pub(crate) fn alone(&mut self, task: &Task) -> Alone {
+        let (me, waits) = (task.task_id(), self.snap.waits(task));
+        if waits.is_empty() {
+            return Alone::Free;
+        }
+        if waits.contains(&me) {
+            return Alone::Loop(Back {
+                first: me,
+                last: me,
+            });
+        }
+        if waits.iter().any(|&w| self.unseen(w)) {
+            if let Some(mark) = self.mark_mut(me) {
+                *mark |= ASKED;
+            }
+            let back = self.walk(waits);
+            if let Some(mark) = self.mark_mut(me) {
+                *mark &= !ASKED;
+            }
+            if let Some(back) = back {
+                return Alone::Loop(back);
+            }
+        }
+        if self.mark(me) & MET == 0 {
+            Alone::Free
+        } else {
+            Alone::Unproven
+        }
+    }
+
+    /// Whether the closed tasks `closed` are proven to be on no loop once
+    /// all of them are open: no open task they reach waits for one of them,
+    /// and the links between them all point the same way in the list, which
+    /// those of no loop do.
+    pub(crate) fn together<'t>(
+        &mut self,
+        closed: impl Iterator<Item = &'t Task> + Clone,
+    ) -> bool {
+        let snap = self.snap;
+        if !snap.has_links() {
+            return true;
+        }
+        let mut waiting = closed.filter(|task| !snap.waits(task).is_empty());
+        if !waiting.clone().all(|task| self.ask(task.task_id())) {
+            return false;
+        }
+        let mut ways = Ways::default();
+        waiting.all(|task| {
+            let waits = snap.waits(task);
+            ways.unseen = false;
+            for &to in waits {
+                self.look(task.task_id(), to, &mut ways);
+            }
+            let Ways { up, down, unseen } = ways;
+            !(up && down || unseen && self.walk(waits).is_some())
+        })
+    }
+
+    /// Asks about the closed `task` with others: whether no open task a walk
+    /// reached waits for it.
+    fn ask(&mut self, task: TaskId) -> bool {
+        self.mark_mut(task).is_some_and(|mark| {
+            *mark |= ASKED;
+            *mark & MET == 0
+        })
+    }
+
+    /// Adds the link of the closed task `from` to `to` to `ways`.
+    fn look(&self, from: TaskId, to: TaskId, ways: &mut Ways) {
+        if self.mark(to) & ASKED == 0 {
+            ways.unseen |= self.unseen(to);
+        } else {
+            ways.up |= to.index() <= from.index();
+            ways.down |= to.index() >= from.index();
+        }
+    }
+
+    /// The first of `starts` that leads to an open task waiting for a task
+    /// asked about, and that open task.
+    fn walk(&mut self, starts: &[TaskId]) -> Option<Back> {
+        starts.iter().find_map(|&first| {
+            let last = self.waiter(first)?;
+            Some(Back { first, last })
+        })
+    }
+
+    /// Walks the open tasks from `first` on that no walk reached, all of
+    /// them, as another task asked about may rely on the marks: the first
+    /// that waits for a task asked about.
+    fn waiter(&mut self, first: TaskId) -> Option<TaskId> {
+        if !self.unseen(first) {
+            return None;
+        }
+        *self.mark_mut(first)? |= SEEN;
+        let (snap, marks) = (self.snap, self.marks.as_mut_slice());
+        let (mut found, mut next) = (None, snap.task(first));
+        while let Some(at) = next {
+            let closed = at.links.waits != at.links.blockers;
+            if closed && meets(snap, marks, at) {
+                found.get_or_insert_with(|| at.task_id());
+            }
+            next = only(snap, marks, at)
+                .or_else(|| branch(snap, marks, at, &mut self.later));
+        }
+        found
+    }
+}
+
+/// Marks the closed tasks that the open task `at` waits for as met, and
+/// whether one of them is asked about.
+#[inline(never)]
+fn meets(snap: &Snapshot, marks: &mut [u8], at: &Task) -> bool {
+    let mut asked = false;
+    for to in snap.waits(at).iter().skip(snap.blockers(at).len()) {
+        if let Some(mark) = marks.get_mut(to.index()) {
+            asked |= *mark & ASKED != 0;
+            *mark |= MET;
+        }
+    }
+    asked
+}
+
+/// The open task to walk to from `at`, when it is the only one `at` waits
+/// for and no walk reached it: the lane of a chain, which a long walk is.
+#[inline]
+fn only<'a>(
+    snap: &'a Snapshot,
+    marks: &mut [u8],
+    at: &Task,
+) -> Option<&'a Task> {
+    if at.links.blockers != 1 {
+        return None;
+    }
+    let to = snap.first_wait(at)?;
+    let mark = marks.get_mut(to.index()).filter(|m| **m & SEEN == 0)?;
+    *mark |= SEEN;
+    snap.task(to)
+}
+
+/// The open task to walk to from `at`: the first of those it waits for that
+/// no walk reached, the others left for `later`, else one left.
+#[inline]
+fn branch<'a>(
+    snap: &'a Snapshot,
+    marks: &mut [u8],
+    at: &Task,
+    later: &mut Vec<u32>,
+) -> Option<&'a Task> {
+    let mut next = None;
+    for &to in snap.blockers(at) {
+        let mark = marks.get_mut(to.index())?;
+        if *mark & SEEN != 0 {
+            continue;
+        }
+        *mark |= SEEN;
+        if next.is_none() {
+            next = Some(slot(to));
+        } else {
+            later.push(slot(to));
+        }
+    }
+    snap.tasks.get(next.or_else(|| later.pop())? as usize)
+}
+
+/// Which way the links between the tasks of a call point in the list, and
+/// whether one of them waits for an open task no walk reached.
+#[derive(Clone, Copy, Default)]
+struct Ways {
+    up: bool,
+    down: bool,
+    unseen: bool,
 }
 
 /// A breadth-first walk along one kind of link from its starts, that goes

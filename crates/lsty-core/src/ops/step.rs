@@ -6,7 +6,7 @@ use std::{cell::OnceCell, iter::once};
 use super::{
     Actor,
     claim::held_by_other,
-    lifecycle::undep_hint,
+    lifecycle::{cut_step, undep_hint},
     moves::{Keeps, Reopened, held_back, may_leave_twin, reopens},
     refs::Target,
     reopen::reopens_empty,
@@ -14,7 +14,9 @@ use super::{
 };
 use crate::{
     errs::{After, Call, Given, Hint, Name, Source, Verb, Words},
-    list::{Claim, Snapshot, State, Task, TaskSet, expect_arg},
+    list::{
+        Alone, Claim, Opening, Snapshot, State, Task, TaskSet, expect_arg,
+    },
 };
 
 /// Why no call passes.
@@ -24,6 +26,8 @@ pub enum Stop {
     Blocked,
     /// Another actor holds the task.
     Claimed,
+    /// The task would be on a loop of open tasks once open.
+    Loop,
 }
 
 /// The verb of the call that passes the checks of `task` in `snap` when
@@ -38,21 +42,112 @@ pub enum Stop {
 ///
 /// # Errors
 ///
-/// Why no call passes: a task to start or finish is blocked, or another
-/// holds it.
+/// Why no call passes: a task to start or finish is blocked, another holds
+/// it, or the call would put it on a loop.
 pub fn passing(
     (snap, keeps): (&Snapshot, &Keeps),
     task: &Task,
-    (want, after): (Verb, After),
+    want: (Verb, After),
     by: (&Actor, Given),
+) -> Result<Verb, Stop> {
+    let alone = || alone(&mut snap.opening(), task);
+    passing_if((snap, keeps, by), task, want, alone)
+}
+
+/// [`passing`], where `alone` says what `task` would be once open.
+fn passing_if(
+    (snap, keeps, by): (&Snapshot, &Keeps, (&Actor, Given)),
+    task: &Task,
+    (want, after): (Verb, After),
+    alone: impl FnOnce() -> Alone,
 ) -> Result<Verb, Stop> {
     let verb = own_step(snap, task, (want, after), by)?;
     // a line with an id is never emptied, so no `del` is meant instead
-    Ok(if keeps.held(snap, task) {
-        Verb::Id
+    if keeps.held(snap, task) {
+        Ok(Verb::Id)
+    } else if opens(task, verb) && !matches!(alone(), Alone::Free) {
+        Err(Stop::Loop)
     } else {
-        verb
-    })
+        Ok(verb)
+    }
+}
+
+/// The task a reopen of the closed `task` leaves open: for an archived one
+/// the half in the todo file, where an interrupted move left one. The links
+/// to its id lead there.
+#[inline]
+fn half_or<'s>(
+    (snap, keeps): (&'s Snapshot, &Keeps),
+    task: &'s Task,
+) -> &'s Task {
+    if !across(snap, task) {
+        return task;
+    }
+    let left = keeps.back(snap, task).filter(|t| !t.is_open());
+    left.unwrap_or(task)
+}
+
+/// Whether `task` is archived, a line of the todo file has its id, and it or
+/// the first such line waits for a task: else neither is on a loop once open,
+/// and the half is not looked for.
+#[inline]
+fn across(snap: &Snapshot, task: &Task) -> bool {
+    let waits = |line: &Task| !snap.waits(line).is_empty();
+    first_across(snap, task).is_some_and(|first| waits(task) || waits(first))
+}
+
+/// The line of the todo file that the links to the id of the archived `task`
+/// lead to, when one has it.
+#[inline]
+fn first_across<'s>(snap: &'s Snapshot, task: &Task) -> Option<&'s Task> {
+    let archived = task.source() == Source::Done;
+    archived.then(|| snap.ring(task, true).next()).flatten()
+}
+
+/// What the closed `task`, which no line beside it holds back, would be once
+/// it alone is open. Of an archived one whose id is in the todo file, only the
+/// first line there may be on a loop, and only the half of `task` opens.
+fn alone(opening: &mut Opening<'_>, task: &Task) -> Alone {
+    let snap = opening.snap;
+    match first_across(snap, task) {
+        None => opening.alone(task),
+        // no walk but for the half: it would leave the next unproven
+        Some(first) if !first.is_open() && goes_to(snap, task, first) => {
+            opening.alone(first)
+        }
+        Some(_) => Alone::Free,
+    }
+}
+
+/// Whether `first`, a closed task and the first line of the todo file with the
+/// id of the archived `task`, is its half ([`Keeps::back`]), when no line
+/// beside `task` holds it back (see [`Keeps::held`]). One with its bytes is.
+/// Beside other archived lines no other is, as `task` is then a whole half;
+/// alone it has the only copy of its day, and each open line that it may
+/// reopen to is a copy.
+pub(super) fn goes_to(snap: &Snapshot, task: &Task, first: &Task) -> bool {
+    let line = snap.line(task);
+    let copies = |other: &&Task| {
+        let other = snap.line(other);
+        !other.of_other_day(line.day()) && other.copy_of(line)
+    };
+    line.raw() == snap.line(first).raw()
+        || !task.id_beside()
+            && snap.ring(task, true).filter(copies).eq([first])
+}
+
+/// Whether no link needs the half of the archived `task`, or no other line
+/// of its file has the id: the half is found without a look at each line of
+/// the id for each task of a call, and a reopen of the others changes no link
+/// to it.
+#[inline]
+fn near(snap: &Snapshot, task: &Task) -> bool {
+    !snap.has_links() || snap.next_twin(task).is_none_or(|t| t == task)
+}
+
+/// Whether `verb` leaves the closed `task` open.
+fn opens(task: &Task, verb: Verb) -> bool {
+    matches!(verb, Verb::Reopen | Verb::Restore) && !task.is_open()
 }
 
 /// [`passing`] but for the other lines with the id of `task`.
@@ -163,14 +258,14 @@ fn own_step_in(
 /// A task of a call and the target that names it, `None` for the one refused.
 pub(super) type Called<'t> = (Option<&'t Target>, &'t Task);
 
-/// `call` when each task of it passes as `want` with all of them in it, in an
-/// order that runs: as typed, or else with the lines of the todo file first
-/// (see [`reopens`]).
+/// `call` when each task of it passes as `want` with all of them in it, and
+/// what each is once open is near to find, in an order that runs: as typed, or
+/// else with the lines of the todo file first (see [`reopens`]).
 fn each_passes<'t>(
     (snap, keeps, by): (&'t Snapshot, &Keeps, (&Actor, Given)),
     (want, after): (Verb, After),
     call: Vec<Called<'t>>,
-    alone: &Alone<'t>,
+    lone: &Lone<'t>,
 ) -> Option<Vec<Called<'t>>> {
     let mut ids = TaskSet::default();
     for (_, task) in &call {
@@ -187,20 +282,28 @@ fn each_passes<'t>(
                     asks = asks || (reopening && may_leave_twin(snap, task));
                     true
                 }
-                Source::Done => {
-                    let asked = (snap, keeps);
-                    held_back(asked, task, Source::Todo, named) == Some(false)
-                }
+                Source::Done => comes_back((snap, keeps), task, named),
             }
     });
     if !passes {
         return None;
     }
     if asks {
-        in_order((snap, keeps), call, alone)
+        in_order((snap, keeps), call, lone)
     } else {
         Some(call)
     }
+}
+
+/// Whether the archived `task` is known to move back with the lines `named`,
+/// what it is once open near to find.
+fn comes_back(
+    (snap, keeps): (&Snapshot, &Keeps),
+    task: &Task,
+    named: impl Fn(&Task) -> bool,
+) -> bool {
+    held_back((snap, keeps), task, Source::Todo, named) == Some(false)
+        && near(snap, task)
 }
 
 /// The `call` of a reopening that may leave twins, in the order known to
@@ -208,14 +311,14 @@ fn each_passes<'t>(
 fn in_order<'t>(
     asked: (&'t Snapshot, &Keeps),
     mut call: Vec<Called<'t>>,
-    alone: &Alone<'t>,
+    lone: &Lone<'t>,
 ) -> Option<Vec<Called<'t>>> {
     let leaves = |call: &[Called<'t>]| {
         if call.len() == 1 {
-            return alone.leaves(asked);
+            return lone.leaves(asked);
         }
         let tasks = call.iter().map(|&(_, task)| task);
-        reopens(asked, tasks, alone.held(asked))
+        reopens(asked, tasks, lone.held(asked))
     };
     match leaves(&call) {
         Reopened::Runs => return Some(call),
@@ -232,13 +335,13 @@ fn in_order<'t>(
 }
 
 /// What reopening the refused line alone leaves, asked once for a hint.
-struct Alone<'t> {
+struct Lone<'t> {
     refused: &'t Task,
     left: OnceCell<Reopened<'t>>,
     twinned: OnceCell<bool>,
 }
 
-impl<'t> Alone<'t> {
+impl<'t> Lone<'t> {
     /// Whether it is a line of the todo file that may leave a twin, while the
     /// room is open to tell.
     fn twinned(&self, (snap, keeps): (&Snapshot, &Keeps)) -> bool {
@@ -264,9 +367,15 @@ impl<'t> Alone<'t> {
     }
 
     /// The hint its reopening prints when it leaves a twin (see
-    /// [`twin_hint`]).
-    fn hint(&self, asked: (&'t Snapshot, &Keeps)) -> Option<Hint> {
-        self.twinned(asked)
+    /// [`twin_hint`]), where `passed` is that step: a reopening is refused
+    /// for a twin it leaves before a loop it closes.
+    fn hint(
+        &self,
+        asked: (&'t Snapshot, &Keeps),
+        passed: Result<Verb, Stop>,
+    ) -> Option<Hint> {
+        let reopens = matches!(passed, Ok(Verb::Reopen) | Err(Stop::Loop));
+        (reopens && self.twinned(asked))
             .then(|| twin_hint(asked, self))
             .flatten()
     }
@@ -289,53 +398,79 @@ fn names_of(
 /// refusal names, as `name` calls it, when `want` then `after` is wanted
 /// by `actor`: over `call`, the targets of the call it is one of, when
 /// each of them passes as `want` in an order, a do past the prerequisites
-/// in it; else of it alone, named even over a selection when the call is
-/// another than `want`. On a cycle, where nothing it waits for can be
-/// finished first, a do is past its blockers and a start takes off the
-/// `dep:` that leads back. None passing, the words of why. A reopening of
+/// in it, and none is on a loop once all are open; else of it alone, named
+/// even over a selection when the call is another than `want`. On a cycle,
+/// where nothing it waits for can be finished first, a do is past its
+/// blockers and a start takes off the `dep:` that leads back; that of a
+/// closed task which would be on a loop once open cuts it. None passing, the
+/// words of why, or nothing where no step is known to work. A reopening of
 /// it alone that leaves a twin has the hint of its own refusal.
 pub(super) fn step_of<'t>(
     (snap, keeps, by): (&'t Snapshot, &Keeps, (&Actor, Given)),
-    (want, after): (Verb, After),
-    (name, refused): (Name, &'t Task),
+    want: (Verb, After),
+    named: (Name, &'t Task),
     call: Option<Vec<Called<'t>>>,
-) -> Hint {
+) -> Option<Hint> {
+    let (name, refused) = named;
+    let named = (move || name, refused);
+    step_in((&mut snap.opening(), keeps, by), want, named, call)
+}
+
+/// [`step_of`] that shares the walks of `opening`, and makes the name only
+/// for a step that says it.
+pub(super) fn step_in<'t>(
+    (opening, keeps, by): (&mut Opening<'t>, &Keeps, (&Actor, Given)),
+    (want, after): (Verb, After),
+    (name, refused): (impl FnOnce() -> Name, &'t Task),
+    call: Option<Vec<Called<'t>>>,
+) -> Option<Hint> {
+    let snap = opening.snap;
     hinted();
     let cycle = want == Verb::Do && refused.cycle();
     let after = if cycle { After::IgnoreBlocked } else { after };
     let (left, twinned) = (OnceCell::new(), OnceCell::new());
-    let alone = Alone {
+    let lone = Lone {
         refused,
         left,
         twinned,
     };
     let each =
-        |call| each_passes((snap, keeps, by), (want, after), call, &alone);
+        |call| each_passes((snap, keeps, by), (want, after), call, &lone);
+    let (human, mut back) = (by.0.is_human(), None);
     if let Some(call) = call.and_then(each) {
-        let names = names_of(snap, &call, &name);
-        return chosen((snap, by), (want, want), (names, &call), after);
+        // asked first: a walk of the call would leave it unproven
+        back = opens(refused, want).then(|| alone(opening, refused));
+        let tasks = call.iter().map(|&(_, task)| task);
+        let closed = tasks.filter(|task| opens(task, want));
+        let closed = closed.map(|task| half_or((snap, keeps), task));
+        if opening.together(closed) {
+            let called = (names_of(snap, &call, &name()), &call[..]);
+            return Some(chosen((snap, by), (want, want), called, after));
+        }
     }
-    let verb = match passing((snap, keeps), refused, (want, after), by) {
+    let ask = || *back.get_or_insert_with(|| alone(opening, refused));
+    let passed = passing_if((snap, keeps, by), refused, (want, after), ask);
+    if let Some(hint) = lone.hint((snap, keeps), passed) {
+        return Some(hint);
+    }
+    let verb = match passed {
         Ok(verb) => verb,
-        Err(Stop::Claimed) => return Hint::Words(Words::Claimed),
+        Err(Stop::Claimed) => return Some(Hint::Words(Words::Claimed)),
         Err(Stop::Blocked) => {
-            let (id, human) = (refused.task_id(), by.0.is_human());
-            let undep = undep_hint(snap, id, name, human);
-            return undep.unwrap_or(Hint::Blocked(None));
+            let undep = undep_hint(snap, refused.task_id(), name(), human);
+            return Some(undep.unwrap_or(Hint::Blocked(None)));
+        }
+        Err(Stop::Loop) => {
+            return cut_back(snap, (name, refused), back, human);
         }
     };
-    if verb == Verb::Reopen
-        && let Some(hint) = alone.hint((snap, keeps))
-    {
-        return hint;
-    }
     let name = if verb == want {
-        name.alone()
+        name().alone()
     } else {
-        name.own()
+        name().own()
     };
     let named = (vec![name], &[(None, refused)][..]);
-    chosen((snap, by), (verb, want), named, after)
+    Some(chosen((snap, by), (verb, want), named, after))
 }
 
 /// The hint the reopening of `refused` alone, a line of the todo file, prints
@@ -344,13 +479,41 @@ pub(super) fn step_of<'t>(
 #[inline(never)]
 fn twin_hint<'t>(
     (snap, keeps): (&'t Snapshot, &Keeps),
-    alone: &Alone<'t>,
+    lone: &Lone<'t>,
 ) -> Option<Hint> {
-    let Reopened::Twin(stays) = alone.leaves((snap, keeps)) else {
+    let Reopened::Twin(stays) = lone.leaves((snap, keeps)) else {
         return None;
     };
     let at = format!("done:{}", stays.nr());
     Some(Hint::NewId(snap.name(stays, at), expect_arg(snap, stays)))
+}
+
+/// The step that opens the loop the closed `refused`, called `name`, would
+/// be on once open: of the two links at its ends, the one the todo file
+/// holds is cut. Nothing when it is not known which.
+fn cut_back(
+    snap: &Snapshot,
+    (name, refused): (impl FnOnce() -> Name, &Task),
+    back: Option<Alone>,
+    human: bool,
+) -> Option<Hint> {
+    let Some(Alone::Loop(back)) = back else {
+        return None;
+    };
+    // of an archived one only the first line across is on a loop (`alone`)
+    let task = first_across(snap, refused).unwrap_or(refused);
+    let (from, to) = if task.source() == Source::Todo {
+        (task, snap.task(back.first)?)
+    } else {
+        (snap.task(back.last)?, task)
+    };
+    let name = if from == refused {
+        name()
+    } else {
+        snap.name(from, from.handle())
+    };
+    let held = from.source() == Source::Todo;
+    held.then(|| cut_step(snap, (from, name), to, human))
 }
 
 /// What the hint of `verb` says after its call when `want` then `after` was

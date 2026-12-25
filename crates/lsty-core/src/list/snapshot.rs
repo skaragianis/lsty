@@ -10,7 +10,7 @@ use std::{
 
 use jiff::Timestamp;
 
-use super::{FoundId, ids::Warned};
+use super::{FoundId, cycle::Looped, ids::Warned};
 use crate::{
     config::Config,
     dates::{Clock, format_elapsed},
@@ -478,8 +478,10 @@ pub struct Snapshot {
     pub(super) agents: Span,
     pub(super) by_id: Vec<usize>,
     /// The values of second and later `id:` tags on a line, sorted.
-    pub(super) extra_ids: Vec<Vec<u8>>,
-    pub(super) warned: Vec<Warned>,
+    pub(super) extra_ids: Box<[Vec<u8>]>,
+    pub(super) warned: Box<[Warned]>,
+    /// The tasks on a cycle, by place.
+    pub(super) looped: Box<[Looped]>,
 }
 
 /// A position in a store of the snapshot, kept as `u32` in a task.

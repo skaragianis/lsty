@@ -4,7 +4,8 @@ use allocation_counter::measure;
 use jiff::Timestamp;
 
 use super::{
-    Claim, ENTERED, REACHED, Snapshot, State, Task, TaskId, cycle, load,
+    Alone, Claim, ENTERED, REACHED, Snapshot, State, Task, TaskId, Walk,
+    cycle, load,
     test_util::{clock, found, params, snapshot},
 };
 use crate::{
@@ -343,20 +344,73 @@ fn cycles() {
     assert_eq!(asked.count_total, 1);
 }
 
+/// Who waits for a task, and which of its blockers lead back to it, are what
+/// the paths say, in each list of three open lines too.
 #[test]
 fn waiting_on_agrees_with_the_blocker_paths() {
-    for row in CYCLES {
-        let snap = snapshot(row.todo, &[]);
+    let rows = CYCLES.iter().map(|row| snapshot(row.todo, &[]));
+    let open = (0..1 << 12).filter(|n| n & 0x888 == 0).map(three);
+    for snap in rows.chain(open) {
+        let leads = |from: TaskId, to| {
+            let mut walk = Walk::new([from].into_iter(), Snapshot::blockers);
+            walk.loop_to(&snap, to, |_| true).is_some()
+        };
         for to in snap.tasks() {
+            let me = to.task_id();
+            let mut back = snap.blockers(to).to_vec();
+            back.retain(|&b| leads(b, me));
+            assert_eq!(snap.blockers_back(me).collect::<Vec<_>>(), back);
             let waiting = snap.waiting_on(to.task_id());
             for from in snap.tasks() {
                 let (a, b) = (from.task_id(), to.task_id());
-                let path = snap.path_to(a, b, Snapshot::blockers).is_some();
-                let same = a == b;
                 let got = waiting.get(a.index()) == Some(&true);
-                assert!(same || got == path, "{}", row.name);
+                assert!(a == b || got == leads(a, b), "{a:?} to {b:?}");
             }
         }
+    }
+}
+
+/// The `n`th list of three lines, each done or open and waiting for any of
+/// the three: four bits a line, the highest for its mark.
+fn three(n: usize) -> Snapshot {
+    let lines = [0, 4, 8].map(|at| {
+        let of = [" dep:0", " dep:1", " dep:2"].into_iter().enumerate();
+        let of = of.filter(|(to, _)| n >> (at + to) & 1 == 1);
+        let deps: String = of.map(|(_, dep)| dep).collect();
+        let mark = ["", "x 2026-09-28 "][n >> (at + 3) & 1];
+        format!("{mark}T id:{}{deps}", at / 4)
+    });
+    snapshot(&lines.each_ref().map(String::as_str), &[])
+}
+
+/// What is said of the done tasks of a list is what the list is once they
+/// are open: of the first asked about exactly, of each after it, whose walk
+/// leaves out what is seen, or of all together, never that one on a loop is
+/// on none.
+#[test]
+fn a_reopen_closes_the_loops_it_is_said_to() {
+    let lists: Vec<Snapshot> = (0..1 << 12).map(three).collect();
+    for (n, snap) in lists.iter().enumerate() {
+        let done = |i: usize| n >> (4 * i + 3) & 1 == 1;
+        let closed = snap.tasks().iter().enumerate().filter(|&(i, _)| done(i));
+        let mut shared = snap.opening();
+        for (nth, (i, task)) in closed.clone().enumerate() {
+            let looped = lists[n & !(8 << (4 * i))].tasks()[i].cycle();
+            match shared.alone(task) {
+                Alone::Free => assert!(!looped, "{n}: {i} is on a loop"),
+                Alone::Loop(back) => {
+                    assert!(looped, "{n}: {i} is on no loop");
+                    let last = snap.task(back.last).expect("last");
+                    assert!(snap.waits(task).contains(&back.first), "{n}");
+                    assert!(snap.waits(last).contains(&task.task_id()), "{n}");
+                }
+                Alone::Unproven => assert!(nth > 0, "{n}: {i} is asked first"),
+            }
+        }
+        let all = lists[n & !0x888].tasks();
+        let free = !closed.clone().any(|(i, _)| all[i].cycle());
+        let said = snap.opening().together(closed.map(|(_, task)| task));
+        assert!(free || !said, "{n}: together on a loop");
     }
 }
 

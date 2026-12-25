@@ -10,6 +10,7 @@ use super::{
     At, Focus, Keys, Press, Rows, Side, Spot,
     archived::{REOPEN, step_back},
     said::{Clause, Echo, Hinted, Kind, Name, Tagged, Unwritten},
+    waits::{cut_held, reopened},
 };
 
 impl Side {
@@ -86,7 +87,11 @@ pub(super) fn hint_held(c: &Clause, press: &Press<'_>, now: &Rows) -> bool {
 /// of them and each would reopen with the others (`Tx::call_step` of a
 /// command that calls each; `:dep` calls none). Over a selection the hint
 /// is of the call where it can be, and leaves out the tasks a `reopen`
-/// names: one of the task alone is then not said at all.
+/// names: one of the task alone is then not said at all. A task that would
+/// be on a loop once open has a cut of it ([`cut_held`]), none where the todo
+/// file holds no link to cut. Of a call that would close a loop, or that is
+/// unsure ([`reopened`]), only the task is named. The product need not prove
+/// a task passed over beside others on none, which then has no hint.
 fn reopen_held(
     c: &Clause,
     press: &Press<'_>,
@@ -99,32 +104,40 @@ fn reopen_held(
     };
     // read off the files the key left, which the person runs it on; a
     // refusal left them as they were
-    let step = |at, with: &[Spot]| step_back(press.files[1], at, with);
-    let alone = step(task, &[task]);
-    let each = call.contains(&task)
-        && call.iter().all(|&at| step(at, call) == REOPEN);
-    match (press.said.selected, each) {
-        (true, true) => runs(c, REOPEN, &[], line),
-        (true, false) if alone == REOPEN => c.hint.is_none(),
-        _ => {
-            runs(c, alone, &[task], line)
-                || each && runs(c, REOPEN, call, line)
+    let files = press.files[1];
+    let alone = step_back(files, task, &[task]);
+    let held = cut_held(c, press, now, task).filter(|_| alone == REOPEN);
+    held.unwrap_or_else(|| {
+        let selected = press.said.selected;
+        // over a selection each task is left out that `reopen` alone names
+        let (apart, names): (_, &[Spot]) = if selected {
+            (Some(alone).filter(|&step| step != REOPEN), &[])
+        } else {
+            (Some(alone), call)
+        };
+        let apart = runs(c, apart, &[task], line);
+        let whole = runs(c, Some(REOPEN), names, line);
+        match reopened(files, task, call) {
+            Some(true) if selected => whole,
+            Some(_) => whole || apart,
+            None => apart,
         }
-    }
+    })
 }
 
 /// Whether the hint after `c` runs `step` on the lines `of`, `line` that of
-/// a name.
+/// a name; whether there is none for no step.
 fn runs(
     c: &Clause,
-    step: (Verb, After),
+    step: Option<(Verb, After)>,
     of: &[Spot],
     line: impl Fn(&Name) -> Spot,
 ) -> bool {
     let Some(Hinted::Run(verb, names, after)) = &c.hint else {
-        return false;
+        return c.hint.is_none() && step.is_none();
     };
-    (*verb, *after) == step && names.iter().map(line).eq(of.iter().copied())
+    let names = names.iter().map(line);
+    step == Some((*verb, *after)) && names.eq(of.iter().copied())
 }
 
 /// The fixed words a refusal of `kind` hints with: on a stamp-like word of

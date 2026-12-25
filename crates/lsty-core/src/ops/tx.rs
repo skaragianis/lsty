@@ -20,14 +20,14 @@ use super::{
     reopen::reopens_empty,
     result::Passed,
     staged::{LineRef, Mark, Path, Row, StagedFile, scanned},
-    step::{Called, step_of},
+    step::{Called, step_in, step_of},
 };
 use crate::{
     dates::Date,
     discover::FileState,
     errs::{
-        After, Code, Error, Field, Fixed, Given, Hint, Msg, Name, Nr, Of,
-        Place, Result, Source, Staged, StagedRow, Verb, Words,
+        After, Clause, Code, Error, Field, Fixed, Given, Hint, Msg, Name, Nr,
+        Of, Place, Result, Source, Staged, StagedRow, Verb, Words,
     },
     fsio,
     list::{FoundId, Snapshot, State, Task, TaskId, TaskSet},
@@ -792,16 +792,18 @@ impl Tx {
 
     /// Ends what was said of each closed task passed over with the step back
     /// from it, which the person takes on the list `after` the write: there
-    /// the task is the one of `tasks` at its place.
+    /// the task is the one of `tasks` at its place, and each name of the step
+    /// is of that list.
     pub(super) fn steps_back(
         &self,
         messages: &mut [Msg],
         tasks: &[TaskId],
         after: &Snapshot,
     ) {
-        let keeps = Keeps::default();
+        let (mut opening, keeps) = (after.opening(), Keeps::default());
         for pass in self.passes.iter().filter(|p| p.back) {
             let read = self.primary.get(pass.at).and_then(|p| p.was);
+            let read = read.and_then(|id| self.snap.task(id));
             let now = tasks.get(pass.at).and_then(|&t| after.task(t));
             let said = pass.message_at.and_then(|at| messages.get_mut(at));
             let (Some(read), Some(now), Some(said)) = (read, now, said) else {
@@ -809,10 +811,26 @@ impl Tx {
             };
             let by = (&self.actor, self.given);
             let want = (Verb::Reopen, After::First);
-            let named = (self.typed(read), now);
-            let hint = step_of((after, &keeps, by), want, named, None);
-            said.clauses_mut().push(hint.into());
+            let named = (|| self.name_after(read, after, now), now);
+            let asked = (&mut opening, &keeps, by);
+            if let Some(hint) = step_in(asked, want, named, None) {
+                let mut hint = Clause::from(hint);
+                hint.each_name(&mut settle);
+                said.clauses_mut().push(hint);
+            }
         }
+    }
+
+    /// The task `read` as the caller typed it, which is `now` in the list
+    /// `after` the write.
+    fn name_after(&self, read: &Task, after: &Snapshot, now: &Task) -> Name {
+        let name = after.name(now, self.handle(read.task_id()));
+        let mut name = self.naming(read.task_id(), name);
+        // a number typed is of the list read
+        if !name.by_id && read.line_ref() != now.line_ref() {
+            name.typed = now.handle();
+        }
+        name
     }
 
     /// Takes out the passes that are untrue once the plan is over: a move
@@ -870,16 +888,17 @@ pub(super) fn gone() -> Error {
     Error::new(Code::NoTask, Fixed::NoSuchTask)
 }
 
-/// A `wrong_state` error about `task`, whose `state` field is `state`.
+/// A `wrong_state` error about `task`, whose `state` field is `state`, with
+/// the `hint` of a step that works, if there is one.
 pub(super) fn wrong_state(
     snap: &Snapshot,
     task: &Task,
     state: State,
     said: Msg,
-    hint: impl Into<Msg>,
+    hint: Option<Hint>,
 ) -> Error {
     Error::new(Code::WrongState, said)
-        .with_hint(hint)
+        .with_hint(hint.map_or_default(Msg::from))
         .with_task(snap.ref_of(task))
         .with_field("state", Field::Str(state.as_str().to_owned()))
 }
@@ -911,8 +930,13 @@ impl Tx {
 
     /// The task `id` as the caller typed it.
     pub(super) fn typed(&self, id: TaskId) -> Name {
+        self.naming(id, self.name(id))
+    }
+
+    /// `name`, typed as [`Tx::handle`] has it, as the caller typed the task
+    /// `id`.
+    fn naming(&self, id: TaskId, name: Name) -> Name {
         let row = self.snap.task(id).and_then(|task| self.row(task));
-        let name = self.name(id);
         if !row.is_some_and(|row| row.id_typed) {
             return name;
         }
@@ -934,7 +958,12 @@ impl Tx {
     /// The hint of the call that passes for `task` alone, when `want` then
     /// `after` is wanted: nothing is said for a selection, which `want`
     /// would take as a whole ([`step_of`]).
-    pub(super) fn step(&self, task: &Task, want: Verb, after: After) -> Hint {
+    pub(super) fn step(
+        &self,
+        task: &Task,
+        want: Verb,
+        after: After,
+    ) -> Option<Hint> {
         let name = self.typed(task.task_id());
         let by = (&self.actor, self.given);
         step_of(
@@ -955,7 +984,7 @@ impl Tx {
         want: Verb,
         (refused, name): (&Task, Name),
         after: After,
-    ) -> Hint {
+    ) -> Option<Hint> {
         let alone = matches!(after, After::Priority(_));
         let mut inside = false;
         let mut call: Vec<Called<'_>> = Vec::with_capacity(self.called.len());
@@ -978,13 +1007,22 @@ impl Tx {
     }
 }
 
+/// Gives a name taken from the list the write left its line there, for
+/// good: its row is one of that list, not a staged one. A name that has
+/// its place already keeps it.
+fn settle(name: &mut Name) {
+    if let StagedRow::Row(at) = std::mem::take(&mut name.row) {
+        name.place = Nr::from_index(at.index).map(Place::Written);
+    }
+}
+
 /// The refusal of a change to a done or archived `task`, which `name`
-/// calls as the caller did; `hint` tells how to reopen it.
+/// calls as the caller did; `hint` tells how to reopen it, where a step does.
 pub(super) fn closed(
     snap: &Snapshot,
     task: &Task,
     name: Name,
-    hint: Hint,
+    hint: Option<Hint>,
 ) -> Error {
     let said = task.source().pick(Fixed::IsDone, Fixed::IsArchived);
     wrong_state(snap, task, State::Done, name.of(Of::Fixed(said)), hint)
@@ -1003,5 +1041,5 @@ pub(super) fn stamped(
     let said = snap
         .name(task, handle.to_owned())
         .of(Of::Fixed(Fixed::StampByText));
-    wrong_state(snap, task, task.state(), said, hint)
+    wrong_state(snap, task, task.state(), said, None).with_hint(hint)
 }
