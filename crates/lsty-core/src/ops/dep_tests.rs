@@ -1301,19 +1301,18 @@ const CLAIM_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "a replace that stops its task names the claim it held",
-        todo: "A id:a\nB started:2026-09-29T0800Z owner:agent2\n",
+        name: "a replace that stops its task names the claim it held, and \
+               says a like one that is not stopped with its claim",
+        todo: "A id:a\nB started:2026-09-29T0800Z owner:agent2\nC dep:a started:2026-09-29T0900Z owner:a3\n",
         done: None,
         steps: &[step(
-            Call::Replace(
-                "2",
-                "B dep:a started:2026-09-29T0900Z owner:agent3",
-            ),
+            Call::Replace("2,3", "B dep:a started:2026-09-29T0900Z owner:a3"),
             said_ok(
-                "A id:a\nB dep:a\n",
+                "A id:a\nB dep:a\nB dep:a started:2026-09-29T0900Z owner:a3\n",
                 &[
                     "2 B dep:a",
                     "2 stopped: waits for 1 (was claimed by agent2)",
+                    "3 B dep:a started:2026-09-29T0900Z owner:a3",
                 ],
             ),
         )],
