@@ -38,7 +38,7 @@ pub(super) fn sorted(ids: &[&[u8]]) -> Vec<usize> {
         .filter(|(_, id)| !id.is_empty())
         .map(|(i, _)| i)
         .collect();
-    order.sort_unstable_by_key(|&i| (ids.get(i), i));
+    order.sort_unstable_by_key(|&i| (ids[i], i));
     order
 }
 
