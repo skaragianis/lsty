@@ -178,7 +178,7 @@ impl Clip {
         let same = [Some(since.who), since.maybe];
         links.line_in(since, before).is_some_and(|line| {
             let cut =
-                |s: &Since| same.contains(&Some(s.who)) && s.left == line;
+                |s: &Since| same.contains(&Some(s.who)) && s.as_left(line);
             let left = |l: &Links| l.since.iter().any(cut);
             let waits = Line::parse(line).tags().deps.contains(&&links.id[..]);
             waits || self.links.iter().filter(|l| l.uncut()).any(left)
@@ -271,6 +271,13 @@ pub(super) struct Since {
     /// The key after the cut that gave it its `dep:` back, by the depth it
     /// left.
     back: Option<usize>,
+}
+
+impl Since {
+    /// Whether `line` is the line the write left, but for its `dep:` tags.
+    fn as_left(&self, line: &[u8]) -> bool {
+        line == self.left || but_deps(line) == but_deps(&self.left)
+    }
 }
 
 /// What writes behind the list did to a dependent: whether one moved or
@@ -1211,7 +1218,7 @@ pub(super) fn unrelinked(
     let mut short: Vec<Vec<u8>> = (clip.usable())
         .filter(|l| {
             l.free().any(|s| {
-                l.line_in(s, before) == Some(&s.left[..])
+                l.line_in(s, before).is_some_and(|line| s.as_left(line))
                     && !waits(l, s)
                     && !excused(l, s)
             })
