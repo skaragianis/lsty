@@ -136,6 +136,51 @@ const TWO_CUT: &[[&str; 4]] = &[
          B id:b\n",
         "pasted 2 tasks (1 task moved); relinked 1",
     ],
+    // cut one after the other, in either order, one of them pasted or both
+    [
+        "C dep:a dep:b\n",
+        "ugg2yy:del 1<CR>:del 1<CR>Gp",
+        "\n\nC dep:a dep:b\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1",
+    ],
+    [
+        "C dep:b dep:a\n",
+        "ugg2yy:del 2<CR>:del 1<CR>Gp",
+        "\n\nC dep:b dep:a\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1",
+    ],
+    [
+        "C dep:a dep:b\n",
+        "uggyy:del 1<CR>:del 1<CR>Gp",
+        "\n\nC dep:a\nD\nA id:a\n",
+        "moved 1 task; relinked 1",
+    ],
+    [
+        "dep:a dep:b 2026-01-01 Foo\n",
+        "ugg2yy:del 1<CR>:del 1<CR>Gp",
+        "\n\ndep:a dep:b 2026-01-01 Foo\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1",
+    ],
+    // the short line has the later cut go first, which puts its own link in
+    [
+        "S dep:b\nC dep:b dep:a k some longer words\n",
+        "ugg2yy:del 2<CR>:del 1<CR>Gp",
+        "\n\nS dep:b\nC dep:b dep:a k some longer words\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1, 2",
+    ],
+    // a link the person took off between, and a word added
+    [
+        "C dep:a dep:b\n",
+        "uggyy:del 1<CR>gg:untag 2 dep:b<CR>Gp",
+        "\nB id:b\nC dep:a\nD\nA id:a\n",
+        "moved 1 task; relinked 2",
+    ],
+    [
+        "C dep:a dep:b\n",
+        "ugg2yy:del 1<CR>:del 1<CR>ggA z<CR>Gp",
+        "\n\nC z\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; 1 changed since; dep:a not restored; 1 changed since; dep:b not restored",
+    ],
     // where the text would become a date, the link goes at the end
     [
         "dep:b 2026-01-01 Foo dep:a\n",

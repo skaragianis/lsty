@@ -10,7 +10,7 @@ use std::{
 use super::{cascade::follow, landing::Stand, staged::Row, tx::Tx};
 use crate::{
     errs::{Clause, FoundId, Msg, Name, Nr, lossy},
-    todotxt::{Line, TokenView},
+    todotxt::{Line, TokenView, anchored_cut},
 };
 
 /// A dependent that a delete unlinked: where its line is now, and its
@@ -147,13 +147,56 @@ struct Giver<'a> {
 }
 
 /// The cut of `relink` whose links a paste gives back: the one that left
-/// the dependent as `orig`, the line as read.
+/// the dependent as `orig`, the line as read, or else as `orig` but for
+/// links other writes took or gave since.
 fn cut_of<'r>(relink: &'r Relink, orig: &[u8]) -> Option<&'r Relink> {
     if relink.lost {
         return None;
     }
-    iter::successors(Some(relink), |r| r.older.as_deref())
+    let cuts = || iter::successors(Some(relink), |r| r.older.as_deref());
+    cuts()
         .find(|r| *orig == *r.after)
+        .or_else(|| cuts().find(|r| same_but_links(&r.after, orig)))
+}
+
+/// Whether the line `left`, as a cut left it, and `orig` are one but for
+/// `dep:` links, and for the creation date that a later cut put in front of
+/// a text which would else read as a stamp.
+fn same_but_links(left: &[u8], orig: &[u8]) -> bool {
+    let words = |raw| {
+        let words = <[u8]>::split(raw, |b| *b == b' ');
+        words.filter(|w| !w.starts_with(b"dep:"))
+    };
+    let (mut was, mut now) = (words(left), words(orig));
+    loop {
+        match (was.next(), now.next()) {
+            (None, None) => return true,
+            (was, now) if was == now => {}
+            (Some(word), Some(_)) => {
+                let rest = iter::once(word).chain(was);
+                return rest.eq(now) && dated(left, orig);
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Whether a cut of the links that only `left` has writes `orig`, less those
+/// only it has, with the creation date it has.
+fn dated(left: &[u8], orig: &[u8]) -> bool {
+    let (left, orig) = (Line::parse(left), Line::parse(orig));
+    let Some(date) = orig.parts().created else {
+        return false;
+    };
+    let less = |line: &Line, other: &Line| {
+        let has: HashSet<&[u8]> = other.deps().collect();
+        let only =
+            |t: &TokenView<'_>| t.is_tag(b"dep") && !has.contains(t.value);
+        anchored_cut(line, date, only)
+    };
+    less(&left, &orig).is_some_and(|left| {
+        less(&orig, &left).is_some_and(|orig| left.raw() == orig.raw())
+    })
 }
 
 impl Pasted<'_> {
@@ -188,7 +231,7 @@ impl Pasted<'_> {
     fn before_cut(
         &self,
         cut: &Relink,
-        nr: Option<Nr>,
+        (id, nr): (&[u8], Option<Nr>),
         had: &Line,
     ) -> Option<Line> {
         // sized at once: a set that grows hashes them all again
@@ -197,6 +240,7 @@ impl Pasted<'_> {
         let lost = |t: &TokenView<'_>| {
             t.is_tag(b"dep")
                 && !still.contains(t.value)
+                && t.value != id
                 && !self.gives(t.value, nr, had.raw())
         };
         let line = Line::parse_shared(&cut.before).cut_checked(lost).ok()?;
@@ -208,6 +252,12 @@ impl Pasted<'_> {
             |d: &[u8]| self.copies.get(d).filter(|_| !still.contains(d));
         follow(copy, &line)
     }
+}
+
+/// Whether `line` has every link of `other`, in its order.
+fn holds(line: &Line, other: &Line) -> bool {
+    let mut has = line.deps();
+    other.deps().all(|dep| has.any(|d| d == dep))
 }
 
 /// Whether `line` has a `dep:` on `id`.
@@ -244,10 +294,11 @@ impl Tx {
             return Ok(Some(name));
         }
         let back = cut_of(relink, &row.orig).and_then(|cut| {
-            let whole = match now {
-                None => paste.before_cut(cut, relink.nr, &had),
-                Some(_) => None,
-            };
+            let reads = now.as_ref().unwrap_or(&had);
+            let as_left = now.is_none() && *row.orig == *cut.after;
+            let whole = paste
+                .before_cut(cut, (&line.id, relink.nr), &had)
+                .filter(|whole| as_left || holds(whole, reads));
             let appended = || {
                 let dep = [b"dep:", id].concat();
                 now.as_ref().unwrap_or(&had).append_token(&dep).ok()
