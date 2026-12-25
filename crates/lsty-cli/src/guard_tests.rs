@@ -767,6 +767,45 @@ fn an_agent_gets_from_a_blocked_start_to_a_start() {
     }
 }
 
+/// A list and its done file, a call of a person, and what it says each time
+/// it runs, the command said last having run in between.
+type Back<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
+
+/// Calls on closed tasks, where the way back from one depends on the list.
+const BACKS: &[Back<'_>] = &[
+    // the archived task takes the id the way back needs
+    (
+        "G id:c\n",
+        "x 2026-09-01 A id:a\nx 2026-09-02 C id:c wontdo:true\n",
+        "do --archive 1 done:2",
+        &["done:2 is already won't do; use lsty --human id done:2 first"],
+    ),
+];
+
+#[test]
+fn the_way_back_from_a_closed_task_runs() {
+    for (todo, done, call, says) in BACKS {
+        let fake = Fake::new()
+            .file("todo.txt", todo)
+            .file("done.txt", done)
+            .var("TODO_FILE", "todo.txt");
+        let line = format!("--human {call}");
+        let args: Vec<&str> = line.split(' ').collect();
+        for want in *says {
+            let ran = fake.run(&args);
+            let said = ran.err.clone() + &ran.out;
+            assert!(said.contains(want), "{call}: {said}");
+            let runs = usize::from(want.contains("use lsty "));
+            assert_eq!(runs_as_printed(&fake, &ran, &args), runs, "{said}");
+            for step in said.lines().filter_map(call_in) {
+                let step: Vec<&str> =
+                    step.iter().map(String::as_str).collect();
+                assert_eq!(fake.run(&step).code, 0, "{call}: {step:?}");
+            }
+        }
+    }
+}
+
 /// The words a message may give after a call.
 const TAILS: &[&str] =
     &[" first", " to give one a new id", " to give it a new id"];

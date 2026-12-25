@@ -32,8 +32,8 @@ pub fn due(env: &Env<'_>, targets: &[Target], input: &str) -> Result<Outcome> {
             // A task that is finished keeps its due date.
             let line = tx.line_of(id)?.clone();
             if tx.task(id).is_some_and(|t| t.state() == State::Done) {
-                let (why, hint) = already_done(tx, id, &line, false);
-                tx.pass(id, (why, None), hint);
+                let (why, back) = already_done(&line, false);
+                tx.pass(id, (why, None), back);
                 return Ok(());
             }
             match resolved {
@@ -54,7 +54,7 @@ fn set_due(tx: &mut Tx, env: &Env<'_>, id: TaskId, date: Date) -> Result<()> {
     };
     let next = match apply_tag(tx, id, &line, &tag)? {
         Applied::Kept => {
-            tx.pass(id, (Pass::AlreadyDue, Some(date)), None);
+            tx.pass(id, (Pass::AlreadyDue, Some(date)), false);
             return Ok(());
         }
         Applied::Added(next) | Applied::Set(next, _) => next,

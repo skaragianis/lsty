@@ -23,7 +23,12 @@ pub(super) struct Passed {
     pub(super) at: usize,
     pub(super) why: Pass,
     pub(super) message_at: Option<usize>,
+    /// Whether what it said ends with the step back from the closed task.
+    pub(super) back: bool,
 }
+
+/// A call may pass over every task of the list.
+const _: () = assert!(size_of::<Passed>() == 4 * size_of::<usize>());
 
 /// What an operation did. The ids in it belong to the list the
 /// operation read (`before`) or to the list it left (all the others), so
@@ -298,6 +303,7 @@ impl Sealed {
         if no_op && silent {
             messages.push(Fixed::NothingChanged.into());
         }
+        tx.steps_back(&mut messages, &tasks, &after);
         tx.place_names(&mut messages, &after);
         tx.place_names(&mut notes, &after);
         let untrue = tx.untrue_passes();

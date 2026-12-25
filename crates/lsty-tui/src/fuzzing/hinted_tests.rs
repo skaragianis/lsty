@@ -172,6 +172,15 @@ pub(super) fn a_done_task_is_taken_back_by_the_step_that_works() {
         "x 2026-09-01 B id:t\nx 2026-09-01 A id:t",
         &[(half, &[all, "j", "V", "j", due], first("gv, then :reopen"))],
     );
+    // the write archives a task beside it with its id
+    each_says_over(
+        "x 2026-09-02 C id:t wontdo:true",
+        &[(
+            "G id:t",
+            &[":set auto_archive<CR>", all, ":do 1,2<CR>"],
+            passed(":id 1 first"),
+        )],
+    );
 }
 
 /// The step to a task the Later switch hides.
@@ -220,7 +229,7 @@ fn press(side: &mut Side, key: &str) {
             .map(|r| crate::fuzzing::line(r.place()))
             .collect()
     } else {
-        text.split(' ').filter_map(row).collect()
+        text.split([' ', ',']).filter_map(row).collect()
     };
     side.checked("<CR>", &[]);
 }

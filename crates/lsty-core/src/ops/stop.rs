@@ -49,7 +49,7 @@ fn stop_task(tx: &mut Tx, env: &Env<'_>, id: TaskId) -> Result<()> {
     let Some(stopped) =
         doing.and_then(|l| anchored_cut(l, today, is_claim_tag))
     else {
-        tx.pass(id, (Pass::NotUnderway, None), None);
+        tx.pass(id, (Pass::NotUnderway, None), false);
         return Ok(());
     };
     tx.set_line(id, stopped, Path::Action);

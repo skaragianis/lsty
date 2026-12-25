@@ -75,7 +75,7 @@ fn restart_task(
     let task = tx.task(id).ok_or_else(gone)?;
     let snap = tx.snapshot();
     let Some(holder) = held_by_other(snap, &env.actor, task) else {
-        tx.pass(id, (Pass::Underway, None), None);
+        tx.pass(id, (Pass::Underway, None), false);
         return Ok(());
     };
     let holder = Holder::from(holder);
