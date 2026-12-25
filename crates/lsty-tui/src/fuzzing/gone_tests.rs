@@ -400,6 +400,25 @@ fn changes_are_said() {
             &["gg", "j", "dd", "p"],
             "relinked 2; 2 stopped: waits for 3 (was claimed by a)",
         ),
+        (
+            (
+                0,
+                "A\nB id:b\nstarted:2026-09-29T0700Z 2026-09-01 C dep:b \
+                 owner:a",
+            ),
+            &["gg", "j", "dd", "p"],
+            "relinked 2; 2 stopped: waits for 3 (was claimed by a)",
+        ),
+        (
+            (0, "A\nB id:b\nstarted:2026-09-29T0700Z x C dep:b"),
+            &["gg", "j", "dd", "p"],
+            "relinked 2; 2 stopped: waits for 3",
+        ),
+        (
+            (0, "A\nB id:b\ndep:b 2026-09-01 C"),
+            &["gg", "j", "dd", "p"],
+            "moved 1 task; relinked 2",
+        ),
     ] {
         let mut side = Side::new(todo.as_bytes(), setup);
         for key in pressed {

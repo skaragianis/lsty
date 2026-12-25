@@ -145,3 +145,20 @@ fn an_undo_says_each_claim_its_write_changed() {
         );
     }
 }
+
+/// A text that would read as a stamp once its tags are off has today's date
+/// put in front, and off again when they come back.
+pub(super) fn dated_lines_hold() {
+    let today = Date::parse("2026-09-30").unwrap();
+    for (said, was, now, want) in [
+        (&[&Same::Cut][..], "owner:a x F", "2026-09-30 x F", true),
+        (&[&Same::Cut], "owner:a x F", "2026-09-29 x F", false),
+        (&[&Same::Cut], "owner:a F", "2026-09-30 F", false),
+        (&[&Same::Unblocked], "dep:t x F", "2026-09-30 x F", true),
+        (&[&Same::Relinked], "2026-09-30 x F", "dep:t x F", true),
+        (&[&Same::Relinked], "2026-09-29 x F", "dep:t x F", false),
+    ] {
+        let held = all_hold(said, now.as_bytes(), was.as_bytes(), today);
+        assert_eq!(held, want, "{was} -> {now}");
+    }
+}

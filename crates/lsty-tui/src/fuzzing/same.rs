@@ -74,7 +74,17 @@ pub(super) fn follows(now: &[u8], id: &str) -> bool {
 /// it, together, and by nothing else: of a line stopped and named by
 /// another clause too, the claim tags, which it had, are off before the
 /// other is judged.
-pub(super) fn all_hold(said: &[&Same], now: &[u8], was: &[u8]) -> bool {
+pub(super) fn all_hold(
+    said: &[&Same],
+    now: &[u8],
+    was: &[u8],
+    today: Date,
+) -> bool {
+    let (now, was) = (Line::parse(now), Line::parse(was));
+    let (now, was) = (
+        &undated(&now, &was, today)[..],
+        &undated(&was, &now, today)[..],
+    );
     let (cut, rest): (Vec<&Same>, Vec<_>) =
         said.iter().partition(|s| matches!(s, Same::Cut));
     if cut.is_empty() || rest.is_empty() {
@@ -82,6 +92,23 @@ pub(super) fn all_hold(said: &[&Same], now: &[u8], was: &[u8]) -> bool {
     }
     let left = but_claim(was).join(&b' ');
     left != was && rest.iter().all(|s| s.holds(now, &left))
+}
+
+/// The line `now` less the creation date the press put in front of its
+/// text, which without one would read as a stamp: `today`, on a line that
+/// was `was` and had none.
+fn undated(now: &Line, was: &Line, today: Date) -> Vec<u8> {
+    let today = today.to_string();
+    let put = now.created() == Some(&today) && was.created().is_none();
+    let head = lossy(now.head());
+    let bare = match head.rsplit_once(&today) {
+        Some((front, _)) if put => {
+            [front.as_bytes(), now.description()].concat()
+        }
+        _ => return now.raw().to_vec(),
+    };
+    let stamp = Line::parse(&bare).description() != now.description();
+    if stamp { bare } else { now.raw().to_vec() }
 }
 
 /// The words of a line but its claim tags.
