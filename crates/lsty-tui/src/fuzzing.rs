@@ -16,6 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use lsty_cli::inline_command;
 use lsty_core::{
     config::{Config, Hidden},
+    dates::Date,
     errs::{Notice, Pass, Source, lossy},
     keys::{Action, Matcher, Mode, Outcome, Stroke, parse_keys},
     todotxt::{Line, TokenView},
@@ -604,9 +605,8 @@ impl Side {
         let step = self.steps.dropped(press.way(), stacks);
         clip::owed_held(&self.clip, press, step, (&self.board, files[1]));
         archived_as(now, press);
-        let [before, wrote] = files;
         let moves = press.moves();
-        let kept = || kept_lines(before, wrote, &seen, &written, !moves);
+        let kept = || kept_lines(files, &seen, &written, !moves, press.today);
         assert!(press.history() || kept(), "wrote on lines not seen: {name}");
     }
 
@@ -1295,19 +1295,19 @@ fn minute(model: &mut Model) {
     model.update(msg);
 }
 
-/// Whether a press kept every line of `before` but the `seen` ones (a file
-/// and a line each): all still there, in their order, and, `in_place`
-/// when it moves no line and keeps their number, each where it was. Lines
-/// it adds may go anywhere. A `written` line, a dependent the press says it
-/// unblocked or relinked (by its line after the write), may change in its
-/// `dep:` but nowhere else; one it says it stopped, in its claim tags; one
-/// two clauses name, as they say together (see `all_hold`).
+/// Whether a press kept every line of the files `before` it but the `seen`
+/// ones (a file and a line each): all still there, in their order, and,
+/// `in_place` when it moves no line and keeps their number, each where it
+/// was. Lines it adds may go anywhere. A `written` line, a dependent the
+/// press says it unblocked or relinked (by its line after the write), may
+/// change in its `dep:` but nowhere else; one it says it stopped, in its
+/// claim tags; one two clauses name, as they say together (see `all_hold`).
 fn kept_lines(
-    before: &[Vec<u8>; 2],
-    after: &[Vec<u8>; 2],
+    [before, after]: [&[Vec<u8>; 2]; 2],
     seen: &[(usize, usize)],
     written: &[Written],
     in_place: bool,
+    today: Date,
 ) -> bool {
     (0..2).all(|file| {
         let was: Vec<_> = before[file].split(|b| *b == b'\n').collect();
@@ -1319,7 +1319,8 @@ fn kept_lines(
         let same = |line: &[u8], (j, now): (usize, &[u8])| {
             let said = written.iter().filter(|(at, _)| *at == (file, j));
             let said: Vec<_> = said.map(|(_, same)| same).collect();
-            now == line || !said.is_empty() && all_hold(&said, now, line)
+            now == line
+                || !said.is_empty() && all_hold(&said, now, line, today)
         };
         if in_place && was.len() == now.len() {
             others.all(|(i, line)| same(line, (i, now[i])))

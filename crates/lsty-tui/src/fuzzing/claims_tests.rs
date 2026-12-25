@@ -445,7 +445,7 @@ fn ids_are_given_as_put_id_gives_them() {
         (&[cut], claimed, "F dep:t", false),
         (&[cut], claimed, "F", true),
     ] {
-        let held = all_hold(said, now.as_bytes(), was.as_bytes());
+        let held = all_hold(said, now.as_bytes(), was.as_bytes(), today);
         assert_eq!(held, want, "{was} -> {now}");
     }
 }
@@ -456,11 +456,17 @@ fn ids_are_given_as_put_id_gives_them() {
 fn a_stopped_clause_names_the_claim_the_line_held() {
     for (was, holder, want) in CUTS {
         let line = was.as_bytes();
-        let cut = all_hold(&[&Same::Cut], b"G", line);
+        let cut = all_hold(
+            &[&Same::Cut],
+            b"G",
+            line,
+            Date::parse("2026-09-30").unwrap(),
+        );
         let cut = cut && claimed_by(holder, line);
         assert_eq!(cut, want, "{holder:?}: {was}");
     }
     waits_name_their_tasks();
+    told::dated_lines_hold();
     // A stopped task named by its `id:` is the line that holds it, the todo
     // file's first, whatever twins the done file has; an id two lines of
     // the first file that holds it share names no task.
