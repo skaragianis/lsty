@@ -7,10 +7,10 @@ use std::{borrow::Cow, fmt};
 use super::{
     Name, Source,
     clause::{
-        Added, After, Back, Blocker, ById, Call, Clause, Count, Did, Fail,
-        Failed, File, First, Fixed, Given, Hidden, Hint, Notice, Of, Pass,
-        Phrase, Screen, Settle, Show, Shown, Skip, Status, Tasks, Waits, Way,
-        Words,
+        Added, After, Back, Before, Blocker, ById, Call, Clause, Count, Did,
+        Fail, Failed, File, First, Fixed, Given, Hidden, Hint, Notice, Of,
+        Pass, Phrase, Screen, Settle, Show, Shown, Skip, Status, Tasks, Waits,
+        Way, Words,
     },
     quote,
     said::Part,
@@ -25,7 +25,7 @@ pub(super) const fn between(prev: &Clause, next: &Clause) -> &'static str {
         (Clause::Screen(Screen::Filter(_)), _)
         | (
             _,
-            Clause::Tail(_)
+            Clause::Tail(..)
             | Clause::Screen(
                 Screen::Hidden(_)
                 | Screen::Shows(..)
@@ -75,9 +75,10 @@ impl<'a> Text<'a> for Vec<u8> {
     }
 }
 
-/// The text and the names of a message, built in order.
+/// The text and the names of a message, built in order, and the keys its
+/// commands come after.
 #[derive(Default)]
-struct W<'a>(Vec<Part<'a>>);
+struct W<'a>(Vec<Part<'a>>, Before);
 
 impl<'a> W<'a> {
     fn t(mut self, text: impl Text<'a>) -> Self {
@@ -93,13 +94,26 @@ impl<'a> W<'a> {
         self
     }
 
-    /// A command the caller runs, as the call ran: its list and its actor.
-    fn lsty(mut self) -> Self {
+    /// The message with its commands after `keys`.
+    fn after(self, keys: &Before) -> Self {
+        Self(self.0, *keys)
+    }
+
+    /// A command the caller runs, as the call ran: its list and its actor;
+    /// after its keys.
+    fn lsty(self) -> Self {
+        let keys = before(self.1);
+        self.t(keys).program()
+    }
+
+    /// How a command starts.
+    fn program(mut self) -> Self {
         self.0.push(Part::Lsty);
         self
     }
 
-    /// The refused call given again, where a shell can read it back.
+    /// The refused call given again, where a shell can read it back: only
+    /// an agent's is, so no keys come before it.
     fn again(mut self, call: &'a ById) -> Self {
         self.0.push(Part::Again(call));
         self
@@ -218,8 +232,8 @@ fn said(clause: &Clause) -> W<'_> {
         Clause::TakesNoTasks(name) => w.t(name).t(" takes no selected tasks"),
         Clause::NothingReady(skips) => w.t(nothing_ready(skips)),
         Clause::Said(said) => w.t(fixed_words(*said)),
-        Clause::Hint(hint) => hinted(w, hint),
-        Clause::Tail(hint) => hinted(w.t(" \u{2014} "), hint),
+        Clause::Hint(keys, hint) => hinted(w.after(keys), hint),
+        Clause::Tail(keys, hint) => hinted(w.t(" — ").after(keys), hint),
         Clause::Way(way, true) => w.t(way_words(*way, "undid", "redid")),
         Clause::Way(way, false) => {
             w.t("can't ").t(way_words(*way, "undo", "redo"))
@@ -621,8 +635,9 @@ fn hinted<'a>(w: W<'a>, hint: &'a Hint) -> W<'a> {
         Hint::PriorityFirst(p) => {
             w.t(format!("give the priority first, as ({p})"))
         }
-        Hint::Usage(synopsis) => w.t("usage: ").lsty().t(synopsis),
-        Hint::Words(words) => w.join(hint_words(*words)),
+        // no command to type as it is
+        Hint::Usage(synopsis) => w.t("usage: ").program().t(synopsis),
+        Hint::Words(words) => hint_words(w, *words),
         Hint::KeptIn(path) => w.t(format!("your text is in {path}")),
         Hint::NowOn(id, names) => {
             w.t(format!("id:{id} is now on ")).list(names)
@@ -680,9 +695,7 @@ fn by_id<'a>(w: W<'a>, by: &'a ById) -> W<'a> {
     }
 }
 
-fn hint_words<'a>(words: Words) -> W<'a> {
-    let w = W::default();
-    let run = |verb| W::default().t("use ").lsty().t(verb);
+fn hint_words(w: W<'_>, words: Words) -> W<'_> {
     match words {
         Words::Help => w.t("run \"").lsty().t("help\""),
         Words::HelpCommands => {
@@ -697,7 +710,7 @@ fn hint_words<'a>(words: Words) -> W<'a> {
             .t("next; pass --takeover only when told to"),
         Words::Takeover => w.t("use --takeover"),
         Words::NextWrite => w.t("the next write finishes it"),
-        Words::Addm => run("addm for several tasks"),
+        Words::Addm => w.t("use ").lsty().t("addm for several tasks"),
         Words::IdEachLine => w.t("write id:ID in each line"),
         Words::PrefixWord => {
             w.t("the text is only a prefix-like word; reword it first")
@@ -760,6 +773,15 @@ fn after_esc(esc: usize, then: &str) -> String {
     }
 }
 
+/// The `keys` a command comes after, and `, then`; nothing for none.
+fn before(keys: Before) -> String {
+    match keys {
+        Before::Esc(n) => after_esc(n, ", then"),
+        Before::EscGv => "<Esc>gv, then ".to_owned(),
+        Before::Discard => "<C-g>, then ".to_owned(),
+    }
+}
+
 /// The steps that show a task no row shows: `gc shows`, before the task.
 fn shows(show: &Show) -> String {
     let names: Vec<_> = show.switches().iter().map(|w| w.label()).collect();
@@ -814,13 +836,11 @@ fn on_screen<'a>(w: W<'a>, screen: &'a Screen) -> W<'a> {
         }
         Screen::Hidden(show) => format!(", not shown — {} it", shows(show)),
         Screen::Shows(show, at) => format!(" — {} {at}", shows(show)),
-        Screen::NewId(at, esc) => {
-            let esc = after_esc(*esc, ", then");
-            format!(" — {esc}:id {at} gives one a new id")
+        Screen::NewId(at, keys) => {
+            format!(" — {}:id {at} gives one a new id", before(*keys))
         }
-        Screen::RenewId(at, esc) => {
-            let esc = after_esc(*esc, ", then");
-            format!(" — {esc}:id {at} gives it a new id")
+        Screen::RenewId(at, keys) => {
+            format!(" — {}:id {at} gives it a new id", before(*keys))
         }
         Screen::Sticky => "hides at the next key or in 2 seconds".to_owned(),
         Screen::Links(n) => format!("this task has {}", counted(*n, "link")),
@@ -1327,7 +1347,10 @@ mod tests {
             (
                 Msg::from(Clause::Way(Way::Undo, true))
                     .with(Clause::Of(n("1"), Of::Fixed(Fixed::Stopped)))
-                    .with(Clause::Tail(Hint::Words(Words::Dd))),
+                    .with(Clause::Tail(
+                        Before::Discard,
+                        Hint::Words(Words::Dd),
+                    )),
                 "undid: 1 stopped — use dd to delete",
             ),
         ]
@@ -1510,8 +1533,9 @@ mod tests {
                 "use id:k3 — lsty append id:k3 \"$(printf 'a\\011b')\"",
             ),
             (
-                of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(Screen::NewId(Shown::Row(2), 0))),
+                of("1", Of::Fixed(Fixed::IsDone)).with(Clause::Screen(
+                    Screen::NewId(Shown::Row(2), Before::Esc(0)),
+                )),
                 "1 is done — :id 2 gives one a new id",
             ),
             (
@@ -1549,6 +1573,47 @@ mod tests {
                 .into(),
                 "did not finish the write that stopped: todo.txt, done.txt \
                  changed since",
+            ),
+        ]
+    }
+
+    /// Rows of [`each_clause_says_its_words`], part 10: the keys a command
+    /// comes after, before each hint that is one.
+    fn rows_10() -> Vec<(Msg, &'static str)> {
+        vec![
+            (
+                of("1", Of::Fixed(Fixed::IsDone)).with(Clause::Screen(
+                    Screen::RenewId(Shown::Row(2), Before::Discard),
+                )),
+                "1 is done — <C-g>, then :id 2 gives it a new id",
+            ),
+            (
+                of("1", Of::Fixed(Fixed::IsDone)).with(Clause::Tail(
+                    Before::Esc(2),
+                    Hint::Undep(n("1"), vec![n("2")]),
+                )),
+                "1 is done — use <Esc><Esc>, then lsty undep 1 on 2 first",
+            ),
+            (
+                of("1", Of::Fixed(Fixed::IsDone)).with(Clause::Hint(
+                    Before::EscGv,
+                    Hint::StartFirst(alone(Verb::Start, "1")),
+                )),
+                "1 is done; start it first: <Esc>gv, then lsty start 1",
+            ),
+            (
+                of("1", Of::Fixed(Fixed::IsDone)).with(Clause::Tail(
+                    Before::Esc(1),
+                    Hint::Words(Words::Addm),
+                )),
+                "1 is done — use <Esc>, then lsty addm for several tasks",
+            ),
+            (
+                of("1", Of::Fixed(Fixed::IsDone)).with(Clause::Tail(
+                    Before::Esc(1),
+                    Hint::Usage("pri REF PRI"),
+                )),
+                "1 is done — usage: lsty pri REF PRI",
             ),
         ]
     }
@@ -1620,6 +1685,7 @@ mod tests {
             rows_7(),
             rows_8(),
             rows_9(),
+            rows_10(),
         ]
         .concat();
         for (mut msg, want) in table {

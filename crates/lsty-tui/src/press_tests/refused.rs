@@ -61,9 +61,8 @@ fn a_refused_key_says_what_it_always_said() {
     // on a cycle, where nothing it waits for can be finished first
     const LOOP: &str = "A id:a dep:b\nB id:b dep:a\n";
     const START: &str = "A started:2026-09-29T0900Z<CR>";
-    const ON_IT: &str =
-        "1 → 2 → 1 is a dependency cycle — use :undep 1 on 2 first";
-    const DEL: &str = "1 is done — use :del 1";
+    const ON_IT: &str = "1 → 2 → 1 is a dependency cycle — use <C-g>, then :undep 1 on 2 first";
+    const DEL: &str = "1 is done — use <Esc>, then :del 1";
     let one = ["a", "i", "I", "cc", "gO", "J", "K"];
     let one = one.map(|key| ("", OLD, "", key, ONE, true));
     let some = ["J", "K", "d", "gd", "gD"];

@@ -45,7 +45,7 @@ pub(super) const IN_ROWS: [super::after_a_copy::Said; 12] = [
         "",
         "/+x<CR>s:dep 1 on 3<CR>",
         "id:k is on 4 lines, also on 2, 4, line 2 \
-         — :id 3 gives one a new id",
+         — <Esc>, then :id 3 gives one a new id",
     ),
     (
         "A id:a\n",
@@ -67,8 +67,7 @@ pub(super) const IN_ROWS: [super::after_a_copy::Said; 12] = [
         "(C) A id:a\n(A) B id:b\nW dep:a dep:b\n(D) Q\n",
         "",
         "s:do 4 3<CR>",
-        "task 4 is blocked by 1 (B), 2 (A) \
-         — finish what it waits for first, or use :do 4 3 --ignore-blocked",
+        "task 4 is blocked by 1 (B), 2 (A) — finish what it waits for first, or use <Esc>, then :do 4 3 --ignore-blocked",
     ),
 ];
 const WAITERS: &str = "A id:a\n(C) B dep:a\n(A) C dep:a\n";

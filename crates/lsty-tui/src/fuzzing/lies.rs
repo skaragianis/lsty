@@ -12,9 +12,9 @@ use std::{
 use jiff::civil::Date;
 use lsty_core::{
     errs::{
-        self, Added, After, Back, Clause as C, Count, Did, Fixed, Lsty,
-        Notice, Of as O, Pass, Phrase, Screen, Show, Shown, Source, TaskWords,
-        Tasks, Verb, Waits, Way, Words, render_all,
+        self, Added, After, Back, Before, Clause as C, Count, Did, Fixed,
+        Lsty, Notice, Of as O, Pass, Phrase, Screen, Show, Shown, Source,
+        TaskWords, Tasks, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
     todotxt::{Holder, Line, Nr, Tags, TokenView},
@@ -178,7 +178,7 @@ pub(crate) enum Lie {
     ArchivedAsIdFindsNone,
     NoIdAsIdFindsNone,
     IdFindsNoneAsNoId,
-    IdStepEsc,
+    HintKeys,
     HiddenSwitch,
     TakesNoTasksCommand,
     NoTaskHeld,
@@ -465,6 +465,15 @@ const HOLDER: &str = "agent9";
 /// A day no line is due on.
 const DAY: &str = "1999-01-01";
 
+/// The keys a command may come after.
+const KEYS: [Before; 5] = [
+    Before::Esc(0),
+    Before::Esc(1),
+    Before::Esc(2),
+    Before::EscGv,
+    Before::Discard,
+];
+
 /// A value a part's role writes in place ([`Part::lie`]).
 pub(super) trait Put {
     fn put(&mut self, value: &str);
@@ -551,6 +560,7 @@ impl Part<'_> {
             Self::NotInWords(v) => first.then(|| put(v, ID, Lie::NotInWords)),
             Self::Count(lie, n) => nth(n, [(lie, *n + 1)], j),
             Self::Flag(lie, b) => nth(b, [(lie, !*b)], j),
+            Self::Keys(v) => nth(v, KEYS.map(|k| (Lie::HintKeys, k)), j),
             Self::Priority(lie, p) => {
                 let other = if *p == Priority::A { b'B' } else { b'A' };
                 nth(p, Priority::new(other).map(|p| (lie, p)), j)
@@ -591,6 +601,7 @@ impl Part<'_> {
             | Self::Date(..)
             | Self::Count(..)
             | Self::Flag(..)
+            | Self::Keys(_)
             | Self::Priority(..)
             | Self::Typed(..)
             | Self::Value(..)
@@ -967,8 +978,8 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
         | C::Count(..)
         | C::NothingReady(_)
         | C::Said(_)
-        | C::Hint(_)
-        | C::Tail(_)
+        | C::Hint(..)
+        | C::Tail(..)
         | C::Way(..)
         | C::TakesNoTasks(_)
         | C::NoTask(_)

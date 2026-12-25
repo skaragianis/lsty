@@ -5,10 +5,11 @@ use lsty_core::{
         DetailPosition,
         DetailPosition::{Bottom, Right},
     },
+    errs::Before,
     keys::{Action, Mode},
 };
 
-use crate::{model::Model, sidebar::FILTERS, text::scrolled};
+use crate::{line::LineKind, model::Model, sidebar::FILTERS, text::scrolled};
 
 /// Where the keyboard is: the list, a panel of the sidebar or the detail
 /// panel.
@@ -104,6 +105,31 @@ impl Model {
             Keys::Field
         } else {
             Keys::List
+        }
+    }
+
+    /// Whether the `:` line is open.
+    pub(crate) fn on_colon(&self) -> bool {
+        let kind = self.line.as_ref().map(|l| &l.kind);
+        matches!(kind, Some(LineKind::Command))
+    }
+
+    /// The keys that lead from here to where a command a message names runs
+    /// as printed: with the selection when it is `aimed` at that, else in
+    /// NORMAL. The `<Esc>` of a panel gives the list the focus, that of a
+    /// prompt the part it was opened from, that of the `:` line ends VISUAL.
+    pub(crate) fn keys_before(&self, aimed: bool) -> Before {
+        let panel = usize::from(self.focus != Focus::List);
+        let selected = self.visual.is_some() && !aimed;
+        let ends = usize::from(selected) * (1 + panel);
+        match self.keys_to() {
+            Keys::List => Before::Esc(ends),
+            Keys::Line if !self.on_colon() => Before::Esc(1 + ends),
+            Keys::Line if aimed => Before::EscGv,
+            Keys::Line => Before::Esc(1),
+            Keys::Field => Before::Discard,
+            // no write is refused under these
+            Keys::Picker | Keys::Theme | Keys::Output => Before::Esc(1 + ends),
         }
     }
 

@@ -4,15 +4,15 @@
 
 use lsty_core::{
     errs::{
-        Added, After, Back, Blocker, ById, Clause as C, Count, Did, File,
-        First, Fixed, Given, Hint, Name, Notice, Of as O, Pass, Phrase,
+        Added, After, Back, Before, Blocker, ById, Clause as C, Count, Did,
+        File, First, Fixed, Given, Hint, Name, Notice, Of as O, Pass, Phrase,
         Screen, Show, Shown, TaskWords, Tasks, Token, Verb, Waits, Way, Words,
     },
     priority::Priority,
     todotxt::Holder,
 };
 
-use super::{Lie, Put, unchecked};
+use super::{super::said::aimed, Lie, Put, unchecked};
 
 /// A part of a clause, by its role; one that carries a [`Lie`] is named by
 /// the form it is of.
@@ -35,6 +35,8 @@ pub(super) enum Part<'a> {
     Count(Lie, &'a mut usize),
     /// Whether the words say one thing or the other.
     Flag(Lie, &'a mut bool),
+    /// The keys a command comes after.
+    Keys(&'a mut Before),
     /// A priority.
     Priority(Lie, &'a mut Priority),
     /// What the files are said not to hold.
@@ -129,7 +131,7 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
         C::DependentGone(id, n) => dependents(id, n, GONE),
         C::Count(count) => counted(count)?,
         C::Said(fixed) => vec![Part::Sibling(Leaf::Fixed(fixed))],
-        C::Hint(hint) | C::Tail(hint) => hinted(hint)?,
+        C::Hint(keys, hint) | C::Tail(keys, hint) => keyed(keys, hint)?,
         C::Way(way, done) => vec![
             Part::Sibling(Leaf::Way(way)),
             Part::Flag(Lie::WayCant, done),
@@ -347,6 +349,17 @@ fn by_id(by: &mut ById) -> Vec<Part<'_>> {
     }
 }
 
+/// The parts of a hint, and the keys before it when it is a command.
+fn keyed<'a>(
+    keys: &'a mut Before,
+    hint: &'a mut Hint,
+) -> Result<Vec<Part<'a>>, Unchecked> {
+    let command = aimed(hint, false).is_some();
+    let mut parts = hinted(hint)?;
+    parts.extend(command.then_some(Part::Keys(keys)));
+    Ok(parts)
+}
+
 /// The parts of the screen words `screen`.
 fn on_screen(screen: &mut Screen) -> Result<Vec<Part<'_>>, Unchecked> {
     Ok(match screen {
@@ -354,8 +367,8 @@ fn on_screen(screen: &mut Screen) -> Result<Vec<Part<'_>>, Unchecked> {
         | Screen::Closed(at)
         | Screen::NoId(at)
         | Screen::IdFindsNone(at) => vec![Part::Shown(at)],
-        Screen::NewId(at, esc) | Screen::RenewId(at, esc) => {
-            vec![Part::Shown(at), Part::Count(Lie::IdStepEsc, esc)]
+        Screen::NewId(at, keys) | Screen::RenewId(at, keys) => {
+            vec![Part::Shown(at), Part::Keys(keys)]
         }
         Screen::Shows(show, at) => {
             vec![Part::Shown(at), Part::Sibling(Leaf::Hidden(show))]

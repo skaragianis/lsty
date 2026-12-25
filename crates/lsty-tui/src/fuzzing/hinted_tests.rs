@@ -138,17 +138,22 @@ pub(super) fn a_done_task_is_taken_back_by_the_step_that_works() {
     let all = ":set hidden_tasks=<CR>";
     let due = ":due 2027-01-01<CR>";
     let refused = |says: &str| format!("is archived{says}");
-    let first = |call: &str| refused(&format!(" — use :{call} first"));
+    // the `:` line of a refusal is still open
+    let first = |call: &str| refused(&format!(" — use <Esc>{call} first"));
     let passed = |says: &str| format!("is already won't do; use {says}");
     each_says_over(
         done,
         &[
-            ("G", &[all, ":dep 2 on 1<CR>"], first("id 2")),
-            ("G", &[all, ":dep 4 on 1<CR>"], first("reopen 4")),
-            ("G", &[all, "j", "V", "j", due], first("reopen")),
-            ("G", &[all, "2j", "V", "j", due], first("id 3")),
+            ("G", &[all, ":dep 2 on 1<CR>"], first(", then :id 2")),
+            ("G", &[all, ":dep 4 on 1<CR>"], first(", then :reopen 4")),
+            ("G", &[all, "j", "V", "j", due], first("gv, then :reopen")),
+            ("G", &[all, "2j", "V", "j", due], first(", then :id 3")),
             ("G", &[all, "3j", "V", "j", due], refused("\n")),
-            ("G", &[all, "4j", "V", "j", due], refused(" — use :del 5")),
+            (
+                "G",
+                &[all, "4j", "V", "j", due],
+                refused(" — use <Esc>, then :del 5"),
+            ),
             ("G", &[all, ":do 5<CR>"], passed(":del 5")),
             ("G", &[all, ":do 6<CR>"], passed(":id 6 first")),
         ],
@@ -159,13 +164,13 @@ pub(super) fn a_done_task_is_taken_back_by_the_step_that_works() {
     each_says_over(
         "x 2026-09-01 A id:t\nx 2026-09-02 A id:t",
         &[
-            (half, &[all, ":dep 3 on 1<CR>"], first("reopen 3")),
-            (half, &[all, ":dep 4 on 1<CR>"], first("id 4")),
+            (half, &[all, ":dep 3 on 1<CR>"], first(", then :reopen 3")),
+            (half, &[all, ":dep 4 on 1<CR>"], first(", then :id 4")),
         ],
     );
     each_says_over(
         "x 2026-09-01 B id:t\nx 2026-09-01 A id:t",
-        &[(half, &[all, "j", "V", "j", due], first("reopen"))],
+        &[(half, &[all, "j", "V", "j", due], first("gv, then :reopen"))],
     );
 }
 

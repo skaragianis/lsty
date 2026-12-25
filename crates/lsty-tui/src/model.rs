@@ -450,9 +450,8 @@ impl Model {
         if self.live.wrote || !new {
             return;
         }
-        if self.release_sticky() {
-            self.rename_no_op();
-        }
+        let left = self.release_sticky();
+        self.rename_no_op(left);
     }
 
     /// Drops the rows an earlier input kept in sight, so that the places a

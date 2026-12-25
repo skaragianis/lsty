@@ -27,7 +27,6 @@ use crate::{
     focus::Focus,
     hint::Hint,
     history::{Again, Heard, Step, StepId, pairs_of},
-    line::LineKind,
     live::same_state,
     messages::{self, Tone},
     model::{Lost, Model},
@@ -640,21 +639,33 @@ impl Model {
             |said| self.placed([said], &places),
         );
         said.extend(hint.map(|hint| self.hint_tail(&hint, &places)));
-        // A `:` line typed without the range does not run over the tasks
-        // selected, so its hint is not aimed at them.
-        let selected = self.visual.is_some() && !self.live.unranged;
-        self.message.rename(said, selected);
+        self.message.rename(said, self.over_selected());
+    }
+
+    /// Whether a refusal is of the tasks selected: a `:` line typed without
+    /// the range does not run over them, so its hint is not aimed at them.
+    fn over_selected(&self) -> bool {
+        self.visual.is_some() && !self.live.unranged
     }
 
     /// Names the tasks of a message of a write that changed nothing by the
-    /// rows left once the rows kept in sight went, if it still shows.
-    pub(crate) fn rename_no_op(&mut self) {
+    /// rows left once the rows kept in sight went (`left`), if it still
+    /// shows, and gives its hints the keys from where the write left the
+    /// person: a selection it was over stays.
+    pub(crate) fn rename_no_op(&mut self, left: bool) {
         let Some((msgs, count)) = self.live.no_op.take() else {
             return;
         };
         if self.message.count() == count && self.message.text().is_some() {
-            let said = self.placed(msgs, &self.lines());
-            self.message.put(said, self.visual.is_some());
+            if left {
+                let said = self.placed(msgs, &self.lines());
+                self.message.put(said, self.visual.is_some());
+            }
+            // one passed over is of one task, never aimed at the selection
+            let keys = self.keys_before(false);
+            if keys != errs::Before::default() {
+                self.message.key(keys);
+            }
         }
     }
 
@@ -886,25 +897,20 @@ impl Model {
             let mut named = self.placed([msg.clone()], places);
             named.pop().unwrap_or_default()
         };
-        let visual = usize::from(self.visual.is_some());
-        // the detail panel takes the keys of NORMAL, over a selection too,
-        // and its `<Esc>` gives the list the focus
-        let panel = usize::from(self.focus != Focus::List);
-        let (esc, ends) = match self.line.as_ref().map(|l| &l.kind) {
-            // its `<Esc>` ends VISUAL too
-            Some(LineKind::Command) => (1, visual),
-            line => {
-                let line = usize::from(line.is_some());
-                (line + visual * (1 - panel), visual * (line + panel + 1))
-            }
-        };
+        // the detail panel takes the keys of NORMAL, over a selection too;
+        // the `<Esc>` of a `:` line ends VISUAL too
+        let visual = self.focus == Focus::List
+            && !self.on_colon()
+            && self.visual.is_some();
+        let esc = usize::from(self.line.is_some()) + usize::from(visual);
         let show = |at: Option<&errs::At>| {
             at.and_then(task).map_or_else(
                 || Show::new(esc, false, Vec::new()),
                 |t| scope.shown_by(&self.snap, t, esc),
             )
         };
-        hint.tail((places, ends), show, said)
+        let aimed = self.over_selected().then(|| self.keys_before(true));
+        hint.tail((places, self.keys_before(false), aimed), show, said)
     }
 }
 

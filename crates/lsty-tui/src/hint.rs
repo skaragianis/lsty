@@ -3,7 +3,7 @@
 use std::iter::once;
 
 use lsty_cli::Places;
-use lsty_core::errs::{self, Clause, Screen, Show, Shown};
+use lsty_core::errs::{self, Before, Clause, Screen, Show, Shown};
 
 /// What follows a refusal on the status line: the hint of the core, or for
 /// a twin the line its step is of, and the lines after it that the step may
@@ -24,10 +24,10 @@ impl Hint {
         let hint = e.hint_said()?;
         let twins = e.code() == errs::Code::Ambiguous;
         let renewed = match hint.clauses().first() {
-            Some(Clause::Hint(errs::Hint::RenewId(name, _))) => {
+            Some(Clause::Hint(_, errs::Hint::RenewId(name, _))) => {
                 Some((name, false))
             }
-            Some(Clause::Hint(errs::Hint::NewId(name, _))) if !twins => {
+            Some(Clause::Hint(_, errs::Hint::NewId(name, _))) if !twins => {
                 Some((name, true))
             }
             _ => None,
@@ -70,11 +70,12 @@ impl Hint {
     /// of the done file. When it can take none, the steps `show` gives show
     /// that line, or the first. A command that would name a task by a line
     /// or words gives way to the step that shows it. A renewal names its
-    /// line by its row, else by its line. Either `:id` comes after the `esc`
-    /// times `<Esc>` that end the selection it would be of.
+    /// line by its row, else by its line. A command comes after the keys
+    /// `before`, or after `aimed` where tasks are selected and it takes
+    /// them, so leaves their names out.
     pub(crate) fn tail(
         &self,
-        (places, esc): (&Places, usize),
+        (places, before, aimed): (&Places, Before, Option<Before>),
         show: impl Fn(Option<&errs::At>) -> Show,
         said: impl Fn(&errs::Msg) -> errs::Msg,
     ) -> errs::Msg {
@@ -89,18 +90,21 @@ impl Hint {
             Self::Said(hint) => {
                 let mut said = said(hint);
                 if let Some(first) = said.clauses_mut().first_mut()
-                    && let Clause::Hint(hint) = first
+                    && let Clause::Hint(_, hint) = first
                 {
                     let hint = hint.clone();
                     // `NowOn` is no command: it tells the lines
                     let command = !matches!(hint, errs::Hint::NowOn(..));
-                    let lost = first
-                        .names_mut()
+                    let names = first.names_mut();
+                    let out = names.iter().any(|n| n.left_out(true));
+                    let keys = aimed.filter(|_| out).unwrap_or(before);
+                    let lost = names
                         .into_iter()
                         .find(|n| n.shown.as_ref().is_some_and(|s| !s.typed()))
                         .filter(|_| command)
                         .map(|n| at(n));
-                    *first = lost.map_or(Clause::Tail(hint), lone);
+                    let tail = || Clause::Tail(keys, hint);
+                    *first = lost.map_or_else(tail, lone);
                 }
                 return said;
             }
@@ -108,13 +112,13 @@ impl Hint {
                 let mut lines = once(step).chain(rest).map(shown);
                 lines.find(Shown::typed).map_or_else(
                     || Screen::Shows(show(Some(step)), shown(step)),
-                    |at| Screen::NewId(at, esc),
+                    |at| Screen::NewId(at, before),
                 )
             }
             Self::Renew { at, shared } => match shown(at) {
                 named if !named.typed() => return lone(Some(*at)).into(),
-                named if *shared => Screen::NewId(named, esc),
-                named => Screen::RenewId(named, esc),
+                named if *shared => Screen::NewId(named, before),
+                named => Screen::RenewId(named, before),
             },
         };
         Clause::Screen(screen).into()

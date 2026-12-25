@@ -45,4 +45,4 @@ D id:d dep:c
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- I  3 → 4 → 3 is a dependency cycle — use :undep 3 on 4 first  sort(manual)        3|4│18|17  9.9.9
+ I  3 → 4 → 3 is a dependency cycle — use <C-g>, then :undep 3 on 4 first  sort(manual)

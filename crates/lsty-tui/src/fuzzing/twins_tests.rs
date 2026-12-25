@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use lsty_core::{
     config::Config,
     dates::Date,
-    errs::{Clause as C, Screen, Show, Shown as Place, Source},
+    errs::{Before, Clause as C, Screen, Show, Shown as Place, Source},
 };
 
 use super::*;
@@ -148,11 +148,13 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
     let twins = C::Twins(id.into(), lines, also.iter().map(at).collect());
     let then = match after {
         Bare => None,
-        NewId(n) => Some(C::Screen(Screen::NewId(Place::Row(n), 0))),
+        NewId(n) => {
+            Some(C::Screen(Screen::NewId(Place::Row(n), Before::default())))
+        }
         NewIdDone(n) => {
             let nr = lsty_core::todotxt::Nr::new(n).unwrap();
             let at = Place::unrowed(Source::Done, nr);
-            Some(C::Screen(Screen::NewId(at, 0)))
+            Some(C::Screen(Screen::NewId(at, Before::default())))
         }
         Step(switches, n) => {
             let nr = lsty_core::todotxt::Nr::new(n).unwrap();

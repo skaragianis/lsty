@@ -9,9 +9,9 @@ use std::{
 use lsty_core::{
     dates::Date,
     errs::{
-        Added, Back as Whose, Blocker, Clause as C, Count, Did, Fixed, Hint,
-        Of as O, Pass, Phrase, Screen, Shown, Source, Tasks, Token, Waits,
-        Way, Words,
+        Added, Back as Whose, Before, Blocker, Clause as C, Count, Did, Fixed,
+        Hint, Of as O, Pass, Phrase, Screen, Shown, Source, Tasks, Token,
+        Waits, Way, Words,
     },
 };
 
@@ -780,7 +780,7 @@ fn waits_name_their_tasks() {
         ),
         (O::BlockedBy(by, false), Kind::Blocked(blocked)),
     ];
-    let tail = C::Tail(Hint::Blocked(None));
+    let tail = C::Tail(Before::default(), Hint::Blocked(None));
     let first = |said: Vec<C>| {
         let clause = read(said).clauses.remove(0);
         (clause.name, clause.kind)

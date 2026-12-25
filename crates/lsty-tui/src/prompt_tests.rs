@@ -3,7 +3,7 @@ use std::{fs, ops::Range, path::Path};
 use lsty_cli::Places;
 use lsty_core::{
     config::{Config, Hidden},
-    errs::{self, After, Call, Clause, Lsty, Nr, Show, Shown, Verb},
+    errs::{self, After, Before, Call, Clause, Lsty, Nr, Show, Shown, Verb},
     theme::Slot,
 };
 
@@ -319,6 +319,12 @@ const ALL_DONE: &str =
 const DUE_CLAIMED: &str =
     "A started:2026-09-29T0800Z owner:agent1 due:2026-09-29\nB\n";
 
+/// Two tasks that wait for each other.
+const LOOPED: &str = "A id:a dep:w\nB id:w dep:a\n";
+
+/// A task a `do` passes over.
+const PASSED_OVER: &str = "x 2026-09-01 E wontdo:true\nB\n";
+
 type Counted = (&'static str, &'static str, &'static str);
 
 /// The list, the keys and the message they leave, in a narrow window.
@@ -343,7 +349,7 @@ const COUNTED: &[Counted] = &[
     (
         "C|x 2026-12-01 A id:k\nx 2026-12-01 B id:k\n",
         "/A<CR>:reopen done:2<CR>",
-        "id:k is on 2 lines, also on 1 \u{2014} :id done:2 gives one a new id",
+        "id:k is on 2 lines, also on 1 \u{2014} <Esc>, then :id done:2 gives one a new id",
     ),
     // twins no row shows: the hint names what brings them into view
     (
@@ -503,7 +509,7 @@ const COUNTED: &[Counted] = &[
     (
         "x 2026-12-01 A id:k\nB id:k\nD\n",
         ":set hidden_tasks=<CR>/B<CR>:do id:k<CR>",
-        "id:k is on 2 lines \u{2014} :id 1 gives one a new id",
+        "id:k is on 2 lines \u{2014} <Esc>, then :id 1 gives one a new id",
     ),
     // the line the key acted on has no row, another twin has: the hint is
     // of the line acted on, never of the twin a row shows
@@ -550,14 +556,13 @@ const COUNTED: &[Counted] = &[
     (
         "Blocker id:b\nA\nBlocker id:b\n",
         ":set auto_archive<CR>:do 1<CR>",
-        "id:b is on 2 lines, also on 3 \u{2014} :id 1 gives one a new id",
+        "id:b is on 2 lines, also on 3 \u{2014} <Esc>, then :id 1 gives one a new id",
     ),
     // an id lsty may not write: its twins are named as any twin's
     (
         "Blocker id:old/key\nA\nBlocker id:old/key\n",
         ":set auto_archive<CR>:do 1<CR>",
-        "id:old/key is on 2 lines, also on 3 \u{2014} :id 1 gives one a new \
-         id",
+        "id:old/key is on 2 lines, also on 3 \u{2014} <Esc>, then :id 1 gives one a new id",
     ),
     (
         "Blocker id:old/key\nA\nBlocker id:old/key\n",
@@ -576,7 +581,7 @@ const COUNTED: &[Counted] = &[
     (
         "A id:d\nB id:d\nC|x 2026-09-28 D id:d\n",
         ":dep 3 on 4<CR>",
-        "id:d is on 3 lines, also on 1, 2 — :id 4 gives one a new id",
+        "id:d is on 3 lines, also on 1, 2 — <Esc>, then :id 4 gives one a new id",
     ),
     (
         "A id:d\nB id:d\nC|x 2026-09-28 D id:d\n",
@@ -588,7 +593,7 @@ const COUNTED: &[Counted] = &[
     (
         "A\nB id:k\n|x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n",
         ":restore done:2<CR>",
-        "id:k is on 2 lines, also on 3 \u{2014} :id 3 gives one a new id",
+        "id:k is on 2 lines, also on 3 \u{2014} <Esc>, then :id 3 gives one a new id",
     ),
     (
         "A\nB id:k\n|x 2026-09-28 B id:k\nx 2026-09-27 B id:k\n",
@@ -599,7 +604,7 @@ const COUNTED: &[Counted] = &[
     (
         "C id:old/key\nW\n",
         ":dep 2 on 1<CR>",
-        "id old/key is not a valid id \u{2014} :id 1 gives it a new id",
+        "id old/key is not a valid id \u{2014} <Esc>, then :id 1 gives it a new id",
     ),
     (
         "C id:old/key\nW\n",
@@ -751,30 +756,131 @@ const COUNTED: &[Counted] = &[
     (
         "A id:a\nC id:a\n",
         ":prepend 1 'x '<CR>",
-        "1: a text edit can't change a stamp — use :do 1",
+        "1: a text edit can't change a stamp — use <Esc>, then :do 1",
     ),
     (
         "A id:a\nC id:a\n",
         ":set auto_archive<CR>:prepend 1 'x '<CR>",
-        "1: a text edit can't change a stamp — :id 1 gives one a new id",
+        "1: a text edit can't change a stamp \
+         — <Esc>, then :id 1 gives one a new id",
     ),
     ("A\nB\n", "Vjgt+x<CR>", "2 tasks changed"),
     (
         "A\nB\n",
         "Vj:append pri:B<CR>",
-        "1: a priority isn't set by tag \u{2014} use :pri B",
+        "1: a priority isn't set by tag \u{2014} use <Esc>gv, then :pri B",
     ),
     // a line typed without the range does not run over the selection
     (
         "A\nB\nC\n",
         "Vj:<C-u>append 3 pri:B<CR>",
-        "3: a priority isn't set by tag \u{2014} use :pri 3 B",
+        "3: a priority isn't set by tag \u{2014} use <Esc>, then :pri 3 B",
     ),
     // and the next key over the selection does
     (
         "A\nB\nC\n",
         ":append 3 pri:B<CR><Esc>Vjgtpri:B<CR>",
-        "1: a priority isn't set by tag \u{2014} use :pri B",
+        "1: a priority isn't set by tag \u{2014} use <Esc>, then :pri B",
+    ),
+    // each place a hint is put up in: the keys that lead from it to where
+    // its command runs as it is printed
+    (
+        LOOPED,
+        "t",
+        "task 1 is blocked by 2 (B) (dependency cycle) \
+         \u{2014} use :undep 1 on 2 first",
+    ),
+    (
+        LOOPED,
+        "Vjt",
+        "task 1 is blocked by 2 (B) (dependency cycle) \
+         \u{2014} use <Esc>, then :undep 1 on 2 first",
+    ),
+    (
+        LOOPED,
+        "Vj<Esc>zi<C-w>2gvt",
+        "task 1 is blocked by 2 (B) (dependency cycle) \
+         \u{2014} use <Esc><Esc>, then :undep 1 on 2 first",
+    ),
+    (
+        LOOPED,
+        "zi<C-w>2t",
+        "task 1 is blocked by 2 (B) (dependency cycle) \
+         \u{2014} use :undep 1 on 2 first",
+    ),
+    (
+        LOOPED,
+        ":start 1<CR>",
+        "task 1 is blocked by 2 (B) (dependency cycle) \
+         \u{2014} use <Esc>, then :undep 1 on 2 first",
+    ),
+    (
+        LOOPED,
+        "Vj:start<CR>",
+        "task 1 is blocked by 2 (B) (dependency cycle) \
+         \u{2014} use <Esc>, then :undep 1 on 2 first",
+    ),
+    (
+        LOOPED,
+        "Vjgdtoday<CR>",
+        "1 \u{2192} 2 \u{2192} 1 is a dependency cycle \
+         \u{2014} use <Esc><Esc>, then :undep 1 on 2 first",
+    ),
+    (
+        "A id:z dep:b\nB id:b\n",
+        "Vx",
+        "task 1 is blocked by 2 (B) \u{2014} finish what it waits for \
+         first, or use :do --ignore-blocked",
+    ),
+    (
+        "A id:z dep:b\nB id:b\n",
+        "V<Esc>zi<C-w>2gvx",
+        "task 1 is blocked by 2 (B) \u{2014} finish what it waits for \
+         first, or use :do --ignore-blocked",
+    ),
+    (
+        "A id:z dep:b\nB id:b\n",
+        ":do 1<CR>",
+        "task 1 is blocked by 2 (B) \u{2014} finish what it waits for \
+         first, or use <Esc>, then :do 1 --ignore-blocked",
+    ),
+    (
+        "A id:a\nC id:a\n",
+        "Ix <CR>",
+        "1: a text edit can't change a stamp \u{2014} use <C-g>, then :do 1",
+    ),
+    (
+        "A id:a\nC id:a\n",
+        ":set auto_archive<CR>Ix <CR>",
+        "1: a text edit can't change a stamp \
+         \u{2014} <C-g>, then :id 1 gives one a new id",
+    ),
+    (
+        "A\nB\n",
+        "gtpri:B<CR>",
+        "1: a priority isn't set by tag \u{2014} use <Esc>, then :pri 1 B",
+    ),
+    // no command to type, so no keys
+    (
+        "A\n",
+        ":pri 1<CR>",
+        "missing argument \u{2014} usage: :pri REFS PRIORITY [REFS PRIORITY…]",
+    ),
+    // passed over: the selection stays when nothing was written, else ends
+    (
+        PASSED_OVER,
+        "Vgd2030-01-01<CR>",
+        "1 is already won't do; use <Esc>, then :reopen 1 first",
+    ),
+    (
+        PASSED_OVER,
+        "V:do<CR>",
+        "1 is already won't do; use :reopen 1 first",
+    ),
+    (
+        PASSED_OVER,
+        ":do 1<CR>",
+        "1 is already won't do; use :reopen 1 first",
     ),
     (
         "A\nB\n",
@@ -1279,7 +1385,7 @@ const COUNTED: &[Counted] = &[
 fn a_hint_shows_the_step_only_for_a_task_that_cannot_be_typed() {
     let nr = |n| Nr::new(n).unwrap_or_else(|| panic!("no line {n}"));
     let named = errs::Name::on_screen;
-    let said = |hint| Hint::Said(Clause::Hint(hint).into());
+    let said = |hint| Hint::Said(Clause::from(hint).into());
     let renew = |source| Hint::Renew {
         at: errs::At { source, nr: nr(2) },
         shared: false,
@@ -1318,7 +1424,8 @@ fn a_hint_shows_the_step_only_for_a_task_that_cannot_be_typed() {
             let later = at.filter(|at| at.nr == nr(2)).map(|_| Hidden::Later);
             Show::new(0, false, later.into_iter().collect())
         };
-        let got = hint.tail((&Places::new(), 0), show, Clone::clone);
+        let at = (&Places::new(), Before::default(), None);
+        let got = hint.tail(at, show, Clone::clone);
         let got =
             errs::render_all(&[got], crate::said::shown, &Lsty::TUI, false);
         assert_eq!(errs::lossy(&got), want);
